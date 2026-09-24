@@ -36,7 +36,7 @@ ScalerS7_set_mode(self, mode = c("fast", "slow"), ...)
 
 \item{amount}{(undocumented)}
 
-\item{mode}{(undocumented)}
+\item{mode}{One of "fast", "slow".}
 }
 \description{
 Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
