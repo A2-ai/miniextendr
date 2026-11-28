@@ -385,4 +385,69 @@ test_that("a cause can be any kind, report no call, and have its own parent", {
   expect_null(root$parent)
 })
 
+test_that("a cause R raised is e$parent as it is", {
+  e <- tryCatch(miniextendr:::test_condition_with_r_parent(), pkg_error_read = function(e) e)
+  expect_identical(conditionMessage(e), "could not read the table")
+  expect_false(inherits(e, "pkg_r_cause"))
+  expect_identical(
+    e$parent,
+    tryCatch(
+      stop(errorCondition("bad row", class = "pkg_r_cause", row = 3L, call = quote(read_row(3L)))),
+      error = identity
+    )
+  )
+  expect_identical(conditionCall(e$parent), quote(read_row(3L)))
+})
+
+test_that("from_data of an R error has R's message and R's condition as its parent", {
+  e <- tryCatch(miniextendr:::test_condition_from_data_r_parent(), error = identity)
+  expect_s3_class(e, "rust_error")
+  expect_false(inherits(e, "pkg_r_cause"))
+  expect_identical(conditionMessage(e), "bad row")
+  expect_identical(class(e$parent), c("pkg_r_cause", "error", "condition"))
+  expect_identical(e$parent$row, 3L)
+})
+
+test_that("an argument conversion that evaluates R keeps R's error as the cause", {
+  expect_identical(miniextendr:::test_condition_checked_row(2L), 2L)
+  e <- tryCatch(miniextendr:::test_condition_checked_row(3L), error = identity)
+  expect_identical(e$param, "row")
+  expect_match(conditionMessage(e), "row out of range", fixed = TRUE)
+  expect_false(inherits(e, "pkg_row_error"))
+  expect_identical(
+    e$parent,
+    tryCatch(
+      stop(errorCondition("row out of range", class = "pkg_row_error", row = 3L)),
+      error = identity
+    )
+  )
+})
+
+test_that("a cause given its own call reports it", {
+  e <- tryCatch(miniextendr:::test_condition_parent_given_call(), error = identity)
+  expect_identical(conditionMessage(e$parent), "no such file")
+  expect_identical(conditionCall(e$parent), quote(read_setting(path)))
+  expect_false(identical(conditionCall(e), conditionCall(e$parent)))
+})
+
+test_that("a cause chain stays intact under gctorture", {
+  skip_gc_stress_if_disabled()
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE), add = TRUE)
+
+  ok <- 0L
+  for (i in seq_len(5L)) {
+    e <- tryCatch(miniextendr:::test_condition_with_r_parent(), error = identity)
+    cond <- miniextendr:::gc_stress_condition_parent()
+    if (identical(class(e$parent), c("pkg_r_cause", "error", "condition")) &&
+        identical(e$parent$row, 3L) &&
+        identical(class(cond), c("mx_gc_cause", "error", "condition")) &&
+        identical(cond$row, 3L)) {
+      ok <- ok + 1L
+    }
+  }
+  gctorture(FALSE)
+  expect_equal(ok, 5L)
+})
+
 # endregion

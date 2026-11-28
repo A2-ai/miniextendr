@@ -561,6 +561,16 @@ pub fn counter_raise_error_with_data(counter_sexp: SEXP) {
     counter.raise_error_with_data();
 }
 
+/// Call `raise_error_with_parents` on any Counter
+///
+/// @param counter_sexp An ExternalPtr to any type implementing Counter
+/// @export
+#[miniextendr]
+pub fn counter_raise_error_with_parents(counter_sexp: SEXP) {
+    let counter = unsafe { CounterView::from_sexp(counter_sexp) };
+    counter.raise_error_with_parents();
+}
+
 // endregion
 
 // region: Simple utility functions for testing

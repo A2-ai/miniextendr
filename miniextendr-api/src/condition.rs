@@ -308,6 +308,122 @@ pub struct RCondition {
     pub data: Option<ConditionData>,
     /// Which call the condition reports; a message never reports one.
     pub call: ConditionCall,
+    /// The cause, raised as `e$parent` ([`with_parent`](Self::with_parent)).
+    pub parent: Option<ConditionParent>,
+}
+
+/// The cause of a condition, raised as its `e$parent`
+/// ([`RCondition::with_parent`], [`RError::with_parent`]).
+///
+/// The cause is not signalled, and its classes stay out of the condition's
+/// own class vector.
+#[derive(Debug, Clone)]
+pub enum ConditionParent {
+    /// A condition Rust built: `e$parent` is built like the condition itself,
+    /// with its own classes, fields, call and parent.
+    Rust(Box<RCondition>),
+    /// The condition object R raised: `e$parent` is that object as it is,
+    /// with R's classes, fields and call.
+    R(RConditionObject),
+}
+
+impl From<RCondition> for ConditionParent {
+    fn from(cause: RCondition) -> Self {
+        ConditionParent::Rust(Box::new(cause))
+    }
+}
+
+/// The condition the evaluation raised (for a failure R raised nothing for,
+/// a parse failure say, the `simpleError` Rust built with the message).
+impl From<&crate::expression::REvalError> for ConditionParent {
+    fn from(e: &crate::expression::REvalError) -> Self {
+        // SAFETY: an `REvalError` lives on R's main thread and roots its
+        // condition.
+        ConditionParent::R(unsafe {
+            RConditionObject::new(e.condition(), e.message().to_owned(), e.classes().to_vec())
+        })
+    }
+}
+
+impl From<crate::expression::REvalError> for ConditionParent {
+    fn from(e: crate::expression::REvalError) -> Self {
+        ConditionParent::from(&e)
+    }
+}
+
+/// An R condition object kept as a cause ([`ConditionParent::R`]).
+///
+/// The object is on R's precious list until the last copy drops. Copies share
+/// it, so cloning one, or the condition holding it, does not touch R, and it
+/// can move to another thread with the condition. Dropped on R's main
+/// thread, the object is released at once; dropped on another thread, it is
+/// released by R's next evaluation from Rust. The message and classes are
+/// read when the object is kept, so they can be read on any thread.
+#[derive(Clone)]
+pub struct RConditionObject(std::sync::Arc<KeptConditionObject>);
+
+struct KeptConditionObject {
+    object: crate::SEXP,
+    message: String,
+    classes: Vec<String>,
+}
+
+// SAFETY: the object is read only on R's main thread (when a tagged value is
+// built from the condition holding it), and released there (`Drop`).
+unsafe impl Sync for KeptConditionObject {}
+
+impl Drop for KeptConditionObject {
+    /// Release the object on R's main thread. On another thread it goes to
+    /// the main thread over the channel abandoned R exits use, and the next
+    /// evaluation releases it; when that channel is full or not open the
+    /// object stays preserved: a leak, not a crash.
+    fn drop(&mut self) {
+        if crate::is_r_main_thread() {
+            unsafe { crate::sys::R_ReleaseObject(self.object) }
+        } else if let Some(tx) = crate::unwind_protect::ABANDONED_SENDER.get() {
+            let _ = tx.try_send(self.object);
+        }
+    }
+}
+
+impl RConditionObject {
+    /// Keep `object`, with its `message` and `classes`.
+    ///
+    /// # Safety
+    ///
+    /// R's main thread; `object` rooted until this returns.
+    pub(crate) unsafe fn new(object: crate::SEXP, message: String, classes: Vec<String>) -> Self {
+        unsafe { crate::sys::R_PreserveObject(object) };
+        RConditionObject(std::sync::Arc::new(KeptConditionObject {
+            object,
+            message,
+            classes,
+        }))
+    }
+
+    /// The condition's message (`conditionMessage()`).
+    pub fn message(&self) -> &str {
+        &self.0.message
+    }
+
+    /// The condition's class vector (`class()`).
+    pub fn classes(&self) -> &[String] {
+        &self.0.classes
+    }
+
+    /// The object, rooted while `self` lives. Read it on R's main thread only.
+    pub(crate) fn sexp(&self) -> crate::SEXP {
+        self.0.object
+    }
+}
+
+impl std::fmt::Debug for RConditionObject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RConditionObject")
+            .field("message", &self.0.message)
+            .field("classes", &self.0.classes)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RCondition {
@@ -348,6 +464,10 @@ impl RCondition {
     /// `"result_err"`. Both are R errors with the same classes and fields.
     /// A `data()` field with a reserved name (`message`, `call`, `kind`)
     /// panics here, as in a generated `Err` arm.
+    ///
+    /// The cause `e` carries is kept as the parent. For an
+    /// [`REvalError`](crate::expression::REvalError) that is the condition R
+    /// raised: the error has R's message, and `e$parent` is R's object.
     #[track_caller]
     pub fn from_data<E: RConditionData + ?Sized>(e: &E) -> RCondition {
         RCondition {
@@ -356,6 +476,7 @@ impl RCondition {
             class: e.class(),
             data: check_err_fields(e.data(), e.__mx_keeps_internal_fields()),
             call: e.call(),
+            parent: e.__mx_parent(),
         }
     }
 
@@ -373,6 +494,7 @@ impl RCondition {
                 class: self.class,
                 data: self.data,
                 call: self.call,
+                parent: self.parent,
             },
         )
     }
@@ -380,18 +502,23 @@ impl RCondition {
     /// This condition with `parent` as its cause, as `rlang::abort(parent = )`
     /// chains conditions.
     ///
-    /// R gets the cause as the field `e$parent`: a condition object with its
-    /// own classes, message and fields (and its own parent, if it has one),
-    /// built like the condition itself but not signalled. The cause's classes
-    /// stay out of this condition's class vector, so a handler written for
-    /// the cause's class does not catch this condition; code that wants the
-    /// cause branches on it: `inherits(e$parent, "pkg_error_config")`.
+    /// R gets the cause as the field `e$parent`, not signalled. The cause's
+    /// classes stay out of this condition's class vector, so a handler
+    /// written for the cause's class does not catch this condition; code that
+    /// wants the cause branches on it: `inherits(e$parent, "pkg_error_config")`.
     ///
-    /// The cause reports the call the transport captured, which is this
-    /// condition's unless this one was given a call, or none when it was
-    /// raised with `call = none`; a call given to the cause itself
-    /// ([`ConditionCall::Given`]) is not kept (#2414). A second `with_parent` replaces the first,
-    /// and the cause replaces a `data` field this condition names `parent`.
+    /// - An [`RCondition`](struct@RCondition) cause is a condition object
+    ///   built like this one, with its own classes, message, fields and
+    ///   parent. It reports its call choice: a given call
+    ///   ([`ConditionCall::Given`]), none for `call = none`, else the call the
+    ///   transport captured, which is this condition's unless this one was
+    ///   given a call.
+    /// - An [`REvalError`](crate::expression::REvalError) cause is the
+    ///   condition R raised, as it is: `e$parent` has R's classes, fields
+    ///   and call.
+    ///
+    /// A second `with_parent` replaces the first, and the cause replaces a
+    /// `data` field this condition names `parent`.
     ///
     /// ```ignore
     /// match catch_condition(|| load_config(path)) {
@@ -405,20 +532,9 @@ impl RCondition {
     ///     .raise(),
     /// }
     /// ```
-    pub fn with_parent(mut self, parent: RCondition) -> Self {
-        let encoded = parent.into_tagged_rvalue();
-        let fields = self.data.get_or_insert_with(Vec::new);
-        fields.retain(|(name, _)| name != PARENT_FIELD);
-        fields.push((PARENT_FIELD.to_owned(), encoded));
+    pub fn with_parent(mut self, parent: impl Into<ConditionParent>) -> Self {
+        self.parent = Some(parent.into());
         self
-    }
-
-    /// The condition as the tagged value the R raise helper reads (`error`,
-    /// `kind`, `class`, `call`, `data`), in [`RValue`](crate::RValue) form so
-    /// it can travel inside another condition's data ([`Self::with_parent`]).
-    fn into_tagged_rvalue(self) -> crate::RValue {
-        let (kind, parts) = self.into_parts();
-        tagged_rvalue(kind, parts)
     }
 
     /// The payload of [`crate::arg_error!`] and [`ArgError::raise`]: the
@@ -439,6 +555,7 @@ impl RCondition {
                 crate::RValue::from(param.into()),
             )]),
             call,
+            parent: None,
         }
     }
 }
@@ -545,10 +662,13 @@ pub fn catch_condition<T>(f: impl FnOnce() -> T) -> Result<T, RCondition> {
 
 /// A condition of `kind` as the tagged value the R raise helper reads
 /// (`error`, `kind`, `class`, `call`, `data`), in [`RValue`](crate::RValue)
-/// form, so it can travel inside another condition's data: a cause
-/// ([`RCondition::with_parent`], `e$parent`) or a failed element
+/// form, so it can travel inside another condition's data: a failed element
 /// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements),
 /// `e$errors`).
+///
+/// `RValue` holds no call and no R object, so a given call is the captured
+/// one here, and a cause R raised ([`ConditionParent::R`]) is dropped
+/// (#2414). A cause Rust built travels as the `.mx_parent` field.
 pub(crate) fn tagged_rvalue(kind: &str, parts: ErrParts) -> crate::RValue {
     use crate::RValue;
     let text = |value: String| RValue::Character(vec![Some(value)]);
@@ -557,12 +677,18 @@ pub(crate) fn tagged_rvalue(kind: &str, parts: ErrParts) -> crate::RValue {
     } else {
         RValue::Character(parts.class.into_iter().map(Some).collect())
     };
-    // `RValue` holds no call, so a given call is the captured one here (#2414).
     let call = match parts.call {
         ConditionCall::Inherit | ConditionCall::Given(_) => RValue::Null,
         ConditionCall::None => RValue::Logical(vec![Some(false)]),
     };
-    let data = parts.data.map_or(RValue::Null, |fields| {
+    let mut fields = parts.data;
+    if let Some(ConditionParent::Rust(cause)) = parts.parent {
+        let (kind, parts) = cause.into_parts();
+        fields
+            .get_or_insert_with(Vec::new)
+            .push((PARENT_FIELD.to_owned(), tagged_rvalue(kind, parts)));
+    }
+    let data = fields.map_or(RValue::Null, |fields| {
         RValue::List(
             fields
                 .into_iter()
@@ -972,6 +1098,7 @@ macro_rules! error {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
+            parent: ::core::option::Option::None,
         })
     }};
 }
@@ -1074,6 +1201,7 @@ macro_rules! warning {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
+            parent: ::core::option::Option::None,
         })
     }};
 }
@@ -1131,6 +1259,7 @@ macro_rules! message {
             class: ::std::vec::Vec::new(),
             data: $crate::__mx_condition_data!($data),
             call: $crate::condition::ConditionCall::Inherit,
+            parent: ::core::option::Option::None,
         })
     };
     ($($arg:tt)*) => {
@@ -1140,6 +1269,7 @@ macro_rules! message {
             class: ::std::vec::Vec::new(),
             data: ::std::option::Option::None,
             call: $crate::condition::ConditionCall::Inherit,
+            parent: ::core::option::Option::None,
         })
     };
 }
@@ -1201,6 +1331,7 @@ macro_rules! condition {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
+            parent: ::core::option::Option::None,
         })
     }};
 }
@@ -1523,9 +1654,12 @@ const fn str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-/// The `data` field under which [`RCondition::with_parent`] sends a cause to
-/// R; the raise helper turns it into the condition object `e$parent`.
-const PARENT_FIELD: &str = ".mx_parent";
+/// The `data` field under which a condition's cause
+/// ([`RCondition::parent`], [`RError::with_parent`]) reaches R: the tagged
+/// value built for it, added when the condition's own tagged value is built.
+/// The raise helper turns it into the condition object `e$parent`. Never a
+/// field of [`RConditionData::data`].
+pub(crate) const PARENT_FIELD: &str = ".mx_parent";
 
 /// The `data` field under which a container's failed conversion
 /// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)) sends
@@ -1535,9 +1669,11 @@ const PARENT_FIELD: &str = ".mx_parent";
 pub(crate) const ERRORS_FIELD: &str = ".mx_errors";
 
 /// Whether `name` is a field the framework itself puts among a condition's
-/// data ([`PARENT_FIELD`], [`ERRORS_FIELD`]).
+/// data ([`ERRORS_FIELD`]). A cause is never one: it travels as the
+/// condition's `parent`, and [`PARENT_FIELD`] is added only when the tagged
+/// value is built.
 fn is_internal_field(name: &str) -> bool {
-    name == PARENT_FIELD || name == ERRORS_FIELD
+    name == ERRORS_FIELD
 }
 
 /// Runtime half of the reserved-name check, for computed field names (the
@@ -1687,11 +1823,10 @@ pub trait RConditionData {
     fn argument_message(&self) -> Option<String> {
         None
     }
-    /// Internal: whether the framework's own fields among
-    /// [`data()`](RConditionData::data) are what they say, which the
-    /// generated `Err` arms pass on: a `.mx_parent` field is a cause
-    /// [`RCondition::with_parent`] attached (`e$parent`), a `.mx_errors`
-    /// field the failed elements of a container's conversion (`e$errors`,
+    /// Internal: whether the framework's own field among
+    /// [`data()`](RConditionData::data) is what it says, which the generated
+    /// `Err` arms pass on: a `.mx_errors` field is the failed elements of a
+    /// container's conversion (`e$errors`,
     /// [`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)).
     /// Every other reserved name is refused ([`check_condition_data`]). True
     /// for an [`RCondition`](struct@RCondition), an
@@ -1712,6 +1847,17 @@ pub trait RConditionData {
     fn __mx_r_condition(&self) -> Option<crate::SEXP> {
         None
     }
+
+    /// Internal: the cause, raised as `e$parent` of a condition built from
+    /// this value ([`RCondition::from_data`], the conversion into
+    /// [`SexpError`](crate::from_r::SexpError), a generated `Err` arm). An
+    /// [`RCondition`](struct@RCondition) or an [`RError`] gives the one
+    /// attached with `with_parent`, an
+    /// [`REvalError`](crate::expression::REvalError) the condition R raised.
+    #[doc(hidden)]
+    fn __mx_parent(&self) -> Option<ConditionParent> {
+        None
+    }
 }
 
 /// [`check_condition_data`] for an `Err` arm's fields, passing the
@@ -1730,8 +1876,8 @@ fn check_err_fields(
     })
 }
 
-/// [`check_condition_field_name`], passing the framework's own fields
-/// (`.mx_parent`, `.mx_errors`) when `keeps_internal_fields`.
+/// [`check_condition_field_name`], passing the framework's own field
+/// (`.mx_errors`) when `keeps_internal_fields`.
 #[track_caller]
 fn check_err_field(name: String, keeps_internal_fields: bool) -> String {
     if keeps_internal_fields && is_internal_field(&name) {
@@ -1785,12 +1931,19 @@ pub struct RError {
     class: Vec<String>,
     data: ConditionData,
     call: ConditionCall,
-    argument_message: Option<String>,
+    /// A `Box<str>`, not a `String`, so that `RError` (and the
+    /// [`SexpError`](crate::from_r::SexpError) holding one) stays under
+    /// clippy's `result_large_err` size.
+    argument_message: Option<Box<str>>,
     /// Converted from an [`RCondition`](struct@RCondition) or an
-    /// [`IntoRError`](crate::into_r_error::IntoRError): a `.mx_parent` field
-    /// is the cause it carried, a `.mx_errors` field its failed elements
+    /// [`IntoRError`](crate::into_r_error::IntoRError): a `.mx_errors` field
+    /// is its failed elements
     /// ([`RConditionData::__mx_keeps_internal_fields`]).
     keeps_internal_fields: bool,
+    /// The cause, raised as `e$parent` ([`RError::with_parent`]); boxed to
+    /// keep [`SexpError`](crate::from_r::SexpError), the `Err` of every
+    /// conversion, small.
+    parent: Option<Box<ConditionParent>>,
 }
 
 impl RError {
@@ -1803,6 +1956,7 @@ impl RError {
             call: ConditionCall::Inherit,
             argument_message: None,
             keeps_internal_fields: false,
+            parent: None,
         }
     }
 
@@ -1856,7 +2010,18 @@ impl RError {
     /// }
     /// ```
     pub fn argument_message(mut self, message: impl Into<String>) -> Self {
-        self.argument_message = Some(message.into());
+        self.argument_message = Some(message.into().into_boxed_str());
+        self
+    }
+
+    /// This error with `parent` as its cause, raised as `e$parent`, as
+    /// [`RCondition::with_parent`] attaches one. A
+    /// [`SexpError`](crate::from_r::SexpError) converted with `?` from an
+    /// [`REvalError`](crate::expression::REvalError) already has R's
+    /// condition as its cause; `RError::from(e)` keeps only the message, so
+    /// attach it here: `RError::new(e.message()).with_parent(e)`.
+    pub fn with_parent(mut self, parent: impl Into<ConditionParent>) -> Self {
+        self.parent = Some(Box::new(parent.into()));
         self
     }
 
@@ -1879,6 +2044,11 @@ impl RError {
     /// The structured fields as attached (unprefixed).
     pub fn fields(&self) -> &ConditionData {
         &self.data
+    }
+
+    /// The cause, if one is attached ([`RError::with_parent`]).
+    pub fn parent(&self) -> Option<&ConditionParent> {
+        self.parent.as_deref()
     }
 }
 
@@ -1917,10 +2087,13 @@ impl RConditionData for RError {
         self.call.clone()
     }
     fn argument_message(&self) -> Option<String> {
-        self.argument_message.clone()
+        self.argument_message.as_deref().map(str::to_owned)
     }
     fn __mx_keeps_internal_fields(&self) -> bool {
         self.keeps_internal_fields
+    }
+    fn __mx_parent(&self) -> Option<ConditionParent> {
+        self.parent.as_deref().cloned()
     }
 }
 
@@ -1956,12 +2129,15 @@ impl RConditionData for RCondition {
     fn call(&self) -> ConditionCall {
         self.call.clone()
     }
-    /// A `.mx_parent` field is the cause [`RCondition::with_parent`]
-    /// attached (a refusal [`catch_condition`] caught carries one), a
-    /// `.mx_errors` field the failed elements of an
+    /// A `.mx_errors` field is the failed elements of an
     /// [`IntoRError`](crate::into_r_error::IntoRError) it was built from.
     fn __mx_keeps_internal_fields(&self) -> bool {
         true
+    }
+    /// The cause [`RCondition::with_parent`] attached (a refusal
+    /// [`catch_condition`] caught carries one).
+    fn __mx_parent(&self) -> Option<ConditionParent> {
+        self.parent.clone()
     }
 }
 
@@ -1986,8 +2162,9 @@ impl<E: RConditionData> From<E> for crate::from_r::SexpError {
             class: e.class(),
             data: e.data().unwrap_or_default(),
             call: e.call(),
-            argument_message: e.argument_message(),
+            argument_message: e.argument_message().map(String::into_boxed_str),
             keeps_internal_fields: e.__mx_keeps_internal_fields(),
+            parent: e.__mx_parent().map(Box::new),
         })
     }
 }
@@ -2079,6 +2256,8 @@ pub struct ErrParts {
     pub class: Vec<String>,
     pub data: Option<ConditionData>,
     pub call: ConditionCall,
+    /// The cause, built into the tagged value as `.mx_parent` (`e$parent`).
+    pub parent: Option<ConditionParent>,
 }
 
 /// Autoref-specialisation probe, first stage, preferred arm: `E: RConditionData`.
@@ -2153,6 +2332,7 @@ impl<E: std::fmt::Debug> ErrPartsDebug for &E {
     fn __mx_fallback_parts(&self, _prefix: &str) -> ErrParts {
         ErrParts {
             r_condition: None,
+            parent: None,
             message: format!("{self:?}"),
             class: Vec::new(),
             data: None,
@@ -2200,8 +2380,15 @@ macro_rules! __mx_result_err_parts {
 #[doc(hidden)]
 #[track_caller]
 pub fn into_r_err_parts<E: RConditionData + ?Sized>(e: &E) -> ErrParts {
+    let r_condition = e.__mx_r_condition();
     ErrParts {
-        r_condition: e.__mx_r_condition(),
+        // R's own condition is raised as it is, so no parent is built for it.
+        parent: if r_condition.is_some() {
+            None
+        } else {
+            e.__mx_parent()
+        },
+        r_condition,
         message: e.message(),
         class: e.class(),
         data: check_err_fields(e.data(), e.__mx_keeps_internal_fields()),
@@ -2239,6 +2426,7 @@ impl<E: RConditionData> ConversionErrClassed for E {
     fn __mx_conversion_parts(&self, _expected_known: bool) -> ErrParts {
         ErrParts {
             r_condition: None,
+            parent: self.__mx_parent(),
             message: self.message(),
             class: self.class(),
             data: check_err_fields(self.data(), self.__mx_keeps_internal_fields()),
@@ -2278,6 +2466,7 @@ pub trait ConversionErrBuiltin {
 fn builtin_reason_parts(message: String) -> ErrParts {
     ErrParts {
         r_condition: None,
+        parent: None,
         message,
         class: Vec::new(),
         data: None,
@@ -2311,12 +2500,16 @@ impl ConversionErrBuiltin for crate::from_r::SexpNaError {
 
 /// A `SexpError` also carries the classes and fields of the check refusals
 /// ([`SexpError::Condition`](crate::from_r::SexpError::Condition)) whose
-/// reasons its message reports, directly or from an `Either` arm.
+/// reasons its message reports, directly or from an `Either` arm, and the
+/// cause of the first one that has one.
 impl ConversionErrBuiltin for crate::from_r::SexpError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
         let mut parts = builtin_reason_parts(self.r_reason(expected_known));
         let mut data = ConditionData::new();
         for refusal in self.reported_conditions() {
+            if parts.parent.is_none() {
+                parts.parent = refusal.parent().cloned();
+            }
             for class in refusal.classes() {
                 if !parts.class.contains(class) {
                     parts.class.push(class.clone());
@@ -2354,6 +2547,7 @@ impl<E: std::fmt::Display> ConversionErrDisplay for &E {
     fn __mx_conversion_parts(&self, _expected_known: bool) -> ErrParts {
         ErrParts {
             r_condition: None,
+            parent: None,
             message: self.to_string(),
             class: Vec::new(),
             data: None,
@@ -2593,6 +2787,7 @@ pub fn conversion_err_parts(
         mut class,
         data,
         call: _,
+        parent,
     } = parts;
     let message = arg_message.unwrap_or_else(|| format!("{prefix}: {message}"));
     for extra in crate_class {
@@ -2622,6 +2817,7 @@ pub fn conversion_err_parts(
         class,
         data: Some(fields),
         call: ConditionCall::Inherit,
+        parent,
     }
 }
 
@@ -2641,6 +2837,7 @@ pub fn conversion_err_parts(
 pub fn arg_check_parts(message: &str, param: &str, crate_class: &[&str]) -> ErrParts {
     ErrParts {
         r_condition: None,
+        parent: None,
         message: message.to_string(),
         class: crate_class.iter().map(|c| (*c).to_string()).collect(),
         data: Some(vec![(CONVERSION_PARAM_FIELD.to_string(), param.into())]),
@@ -3188,6 +3385,7 @@ pub fn serde_err_parts<E: ?Sized + ::serde::Serialize + std::fmt::Display>(
     check_distinct_field_names(&data, &renames);
     ErrParts {
         r_condition: None,
+        parent: None,
         message,
         class,
         data: check_condition_data((!data.is_empty()).then_some(data)),
@@ -3431,6 +3629,7 @@ macro_rules! serde_condition {
                     class: __mx_parts.class,
                     data: __mx_parts.data,
                     call: __mx_parts.call,
+                    parent: __mx_parts.parent,
                 }
             }
         }
@@ -3687,6 +3886,12 @@ impl RCondition {
         // to root (a Latin-1 name's translation lives on R's memory stack), and
         // every element read is reachable from `sexp`, so the existing `_guard`
         // OwnedProtect suffices.
+        //
+        // The cause travels as the field `.mx_parent`, a nested tagged value
+        // (see `error_value::condition_parts_value`), read back into `parent`:
+        // one whose message slot holds a condition object is the condition R
+        // raised, kept as it is; any other is decoded like this one.
+        let mut parent: Option<ConditionParent> = None;
         let data: Option<ConditionData> = if len >= 5 {
             let data_sexp = sexp.vector_elt(4);
             if data_sexp.is_nil() || !data_sexp.is_list() {
@@ -3705,7 +3910,33 @@ impl RCondition {
                             _ => continue,
                         }
                     };
-                    if let Ok(value) = crate::RValue::try_from_sexp(data_sexp.vector_elt(i)) {
+                    let value = data_sexp.vector_elt(i);
+                    if name == PARENT_FIELD {
+                        // A tagged value is a list; read its message slot
+                        // only then (`VECTOR_ELT` raises on anything else).
+                        let object = (value.is_list()
+                            && value.len() >= 1
+                            && value.inherits_class(c"rust_condition_value"))
+                        .then(|| value.vector_elt(0))
+                        .filter(|object| object.inherits_class(c"condition"));
+                        parent = if let Some(object) = object {
+                            // SAFETY: R's main thread; `object` is reachable
+                            // from the guarded `sexp`.
+                            Some(ConditionParent::R(unsafe {
+                                RConditionObject::new(
+                                    object,
+                                    crate::expression::condition_message(object),
+                                    crate::expression::string_vector(object.get_class()),
+                                )
+                            }))
+                        } else {
+                            // SAFETY: R's main thread.
+                            unsafe { Self::from_tagged_sexp(value) }
+                                .map(|cause| ConditionParent::Rust(Box::new(cause)))
+                        };
+                        continue;
+                    }
+                    if let Ok(value) = crate::RValue::try_from_sexp(value) {
                         fields.push((name, value));
                     }
                 }
@@ -3758,6 +3989,7 @@ impl RCondition {
             class,
             data,
             call,
+            parent,
         })
     }
 }
