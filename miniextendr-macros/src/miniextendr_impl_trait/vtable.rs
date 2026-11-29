@@ -61,6 +61,15 @@ pub(super) fn generate_vtable_static(
         }
         _ => format_ident!("Unknown"),
     };
+    // The type's own tag, whichever module the impl is in, or none for a type
+    // without an erased form (`abi::ConcreteTagFallback`, #2440).
+    let concrete_tag = quote::quote! {
+        {
+            #[allow(unused_imports)]
+            use ::miniextendr_api::abi::ConcreteTagFallback as _;
+            <#concrete_type>::__MX_CONCRETE_TAG
+        }
+    };
 
     // Extract type name for naming (simplified - handles Path types)
     let type_name_str = type_to_symbol_name(concrete_type);
@@ -298,9 +307,7 @@ pub(super) fn generate_vtable_static(
         #[allow(non_upper_case_globals)]
         static #dispatch_entry_name: ::miniextendr_api::registry::TraitDispatchEntry =
             ::miniextendr_api::registry::TraitDispatchEntry {
-                concrete_tag: ::miniextendr_api::abi::mx_tag_from_path(
-                    ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#type_ident))
-                ),
+                concrete_tag: #concrete_tag,
                 trait_tag: ::miniextendr_api::abi::mx_tag_from_path(#trait_tag),
                 vtable: unsafe {
                     // SAFETY: vtable is a static reference valid for program lifetime

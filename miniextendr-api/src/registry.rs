@@ -802,8 +802,9 @@ unsafe impl Sync for SidecarPropEntry {}
 /// Trait dispatch entry mapping (concrete_tag, trait_tag) → vtable.
 #[repr(C)]
 pub struct TraitDispatchEntry {
-    /// Tag identifying the concrete type.
-    pub concrete_tag: mx_tag,
+    /// Tag identifying the concrete type: `None` for a type no erased object
+    /// can hold (no `#[derive(ExternalPtr)]`), whose row matches nothing.
+    pub concrete_tag: Option<mx_tag>,
     /// Tag identifying the trait interface.
     pub trait_tag: mx_tag,
     /// Pointer to the trait's vtable (cast from `&'static SomeVTable`).
@@ -855,7 +856,7 @@ unsafe impl Send for AltrepRegistration {}
 pub unsafe extern "C" fn universal_query(ptr: *mut mx_erased, trait_tag: mx_tag) -> *const c_void {
     let concrete_tag = unsafe { (*(*ptr).base).concrete_tag };
     for entry in trait_dispatch().iter() {
-        if entry.concrete_tag == concrete_tag && entry.trait_tag == trait_tag {
+        if entry.concrete_tag == Some(concrete_tag) && entry.trait_tag == trait_tag {
             return entry.vtable;
         }
     }

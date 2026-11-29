@@ -934,6 +934,15 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     // Unwrap Group tokens (macro_rules! wraps $concrete_type:ty and $trait_path:path
     // in invisible groups)
     let concrete_type = unwrap_group_type(&tpie_input.concrete_type);
+    // The type's own tag, whichever module registers the impl, or none for a
+    // type without an erased form (`abi::ConcreteTagFallback`, #2440).
+    let concrete_tag = quote::quote! {
+        {
+            #[allow(unused_imports)]
+            use ::miniextendr_api::abi::ConcreteTagFallback as _;
+            <#concrete_type>::__MX_CONCRETE_TAG
+        }
+    };
     let trait_path = &tpie_input.trait_path;
     let class_system = tpie_input.class_system;
 
@@ -1106,9 +1115,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         #[allow(non_upper_case_globals)]
         static #dispatch_entry_name: ::miniextendr_api::registry::TraitDispatchEntry =
             ::miniextendr_api::registry::TraitDispatchEntry {
-                concrete_tag: ::miniextendr_api::abi::mx_tag_from_path(
-                    ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#type_ident))
-                ),
+                concrete_tag: #concrete_tag,
                 trait_tag: ::miniextendr_api::abi::mx_tag_from_path(#trait_tag),
                 vtable: unsafe {
                     ::std::ptr::from_ref(&#vtable_static_name).cast::<::std::os::raw::c_void>()

@@ -253,7 +253,7 @@ fn format_trait_dispatch_slice(out: &mut String, trait_dispatches: &[&TraitDispa
         // dispatch-free files carry no unused imports — see format_body.
         writeln!(
             out,
-            "        concrete_tag: ::miniextendr_api::abi::mx_tag::new(0x{:016x}, 0x{:016x}),",
+            "        concrete_tag: ::core::option::Option::Some(::miniextendr_api::abi::mx_tag::new(0x{:016x}, 0x{:016x})),",
             row.concrete_tag.lo, row.concrete_tag.hi
         )
         .unwrap();
@@ -361,12 +361,15 @@ fn read_runtime_slices() -> (Vec<CallDefRow>, Vec<AltrepRegRow>, Vec<TraitDispat
         })
         .collect();
 
+    // A row without a concrete tag matches nothing, so the snapshot drops it.
     let trait_dispatches: Vec<TraitDispatchRow> = MX_TRAIT_DISPATCH
         .iter()
-        .map(|t: &TraitDispatchEntry| TraitDispatchRow {
-            concrete_tag: t.concrete_tag,
-            trait_tag: t.trait_tag,
-            vtable_symbol: t.vtable_symbol.to_string(),
+        .filter_map(|t: &TraitDispatchEntry| {
+            Some(TraitDispatchRow {
+                concrete_tag: t.concrete_tag?,
+                trait_tag: t.trait_tag,
+                vtable_symbol: t.vtable_symbol.to_string(),
+            })
         })
         .collect();
 
