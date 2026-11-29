@@ -64,6 +64,14 @@ preceded by the line `<!-- docs-examples-check -->` is `cargo check`ed by
 A marked block must compile as written, its own `use` lines included. Mark a
 block once it is complete; leave fragments (`...`, `/* ... */`) unmarked.
 
+**Content is not templated**: Zola 0.23 (Tera2) renders every content file
+as a Tera template, so `{{`/`{%` in Markdown would be evaluated. The docs
+quote such text (rlang's `{{ col }}`, GitHub Actions' `${{ secrets.X }}`), so
+`site/config.toml` sets `skip_content_templating = ["**/*.md"]` and every page
+is plain Markdown. A page that needs a Tera component must be taken out of
+that glob. CI's Zola version is pinned in two places: `ci.yml` (Docs Link
+Check) and `pages.yml`.
+
 **Cross-renderer anchor gotcha**: GitHub's heading slugifier and Zola's
 disagree on several characters — most importantly, Zola always folds
 underscores to hyphens (`Set_elt` → `set-elt`) while GitHub preserves them,
