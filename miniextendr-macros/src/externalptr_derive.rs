@@ -234,7 +234,7 @@
 //! ```ignore
 //! static __MX_BASE_VTABLE_MyCounter: mx_base_vtable = mx_base_vtable {
 //!     drop: ErasedObject::<MyCounter>::drop_raw,
-//!     concrete_tag: __MX_TAG_MyCounter,
+//!     concrete_tag: Option::unwrap(<MyCounter>::__MX_CONCRETE_TAG),
 //!     query: ErasedObject::<MyCounter>::query,
 //!     data_offset: ErasedObject::<MyCounter>::DATA_OFFSET,
 //! };
@@ -2792,7 +2792,9 @@ fn generate_snapshot_registration(input: &DeriveInput) -> TokenStream {
 /// Generate the type-erased wrapper infrastructure for trait ABI dispatch.
 ///
 /// For `#[derive(ExternalPtr)] struct MyCounter { ... }` generates:
-/// - `__MX_TAG_MyCounter` - concrete type tag (FNV-1a hash of module_path + type)
+/// - `MyCounter::__MX_CONCRETE_TAG` - inherent const, `Some` of the type's
+///   concrete tag (`TYPE_ID_CSTR` hashed); every trait impl's dispatch row
+///   reads it, from whichever module the impl is in (#2440)
 /// - `__MX_BASE_VTABLE_MyCounter` - base vtable with trait/sidecar query
 /// - `__mx_wrap_MyCounter` - constructor returning `*mut mx_erased`
 fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
@@ -2807,23 +2809,25 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
     let type_name = crate::naming::unraw(type_ident);
 
     let base_vtable_name = quote::format_ident!("__MX_BASE_VTABLE_{}", type_name);
-    let concrete_tag_name = quote::format_ident!("__MX_TAG_{}", type_name);
     let wrap_fn_name = quote::format_ident!("__mx_wrap_{}", type_name);
     let source_loc_doc = crate::source_location_doc(type_ident.span());
-    let tag_path = format!("::{}", type_ident);
 
     quote::quote! {
-        #[doc(hidden)]
-        #[allow(non_upper_case_globals)]
-        const #concrete_tag_name: ::miniextendr_api::abi::mx_tag =
-            ::miniextendr_api::abi::mx_tag_from_path(::core::concat!(::core::module_path!(), #tag_path));
+        impl #type_ident {
+            /// The type's concrete tag in the trait ABI.
+            #[doc(hidden)]
+            pub const __MX_CONCRETE_TAG: ::core::option::Option<::miniextendr_api::abi::mx_tag> =
+                ::core::option::Option::Some(::miniextendr_api::abi::mx_tag_from_bytes(
+                    <#type_ident as ::miniextendr_api::externalptr::TypedExternal>::TYPE_ID_CSTR,
+                ));
+        }
 
         #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static #base_vtable_name: ::miniextendr_api::abi::mx_base_vtable =
             ::miniextendr_api::abi::mx_base_vtable {
                 drop: ::miniextendr_api::abi::ErasedObject::<#type_ident>::drop_raw,
-                concrete_tag: #concrete_tag_name,
+                concrete_tag: ::core::option::Option::unwrap(<#type_ident>::__MX_CONCRETE_TAG),
                 query: ::miniextendr_api::abi::ErasedObject::<#type_ident>::query,
                 data_offset: ::miniextendr_api::abi::ErasedObject::<#type_ident>::DATA_OFFSET,
             };
