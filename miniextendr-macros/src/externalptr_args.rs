@@ -157,13 +157,17 @@ pub(crate) fn replace_self(ty: &syn::Type, self_ty: Option<&syn::Type>) -> syn::
 
 /// The statement converting the borrowed argument `ident` (of type `arg`) to
 /// its handle, given its R-facing failure arm (`err_arm`, an `Err(e) =>`
-/// match arm). `self_ty` replaces `Self`.
+/// match arm). `self_ty` replaces `Self`. With `target`, the witness of a
+/// copied trait signature (#2123), the handle's type comes from the concrete
+/// method instead of the written `T`, which may resolve only in the
+/// declaration's module (#2134).
 pub(crate) fn handle_conversion(
     ident: &syn::Ident,
-    sexp_ident: &syn::Ident,
+    sexp: &impl quote::ToTokens,
     ty: &syn::Type,
     arg: &ExternalArg,
     self_ty: Option<&syn::Type>,
+    target: Option<&syn::Ident>,
     err_arm: TokenStream,
 ) -> TokenStream {
     let handle = handle_ident(ident);
@@ -178,16 +182,29 @@ pub(crate) fn handle_conversion(
     }
     let value = replace_self(&arg.value, self_ty);
     let span = arg.value.span();
-    let convert = if arg.optional {
-        quote_spanned! {span=> __mx_optional_external_arg }
-    } else {
-        quote_spanned! {span=> __mx_external_arg }
-    };
     let mutability = arg.mode.is_exclusive().then(|| quote! { mut });
+    let conversion = match target {
+        Some(target) => {
+            let convert = if arg.optional {
+                quote_spanned! {span=> optional_external_handle }
+            } else {
+                quote_spanned! {span=> external_handle }
+            };
+            quote_spanned! {span=> #target.#convert(#sexp) }
+        }
+        None => {
+            let convert = if arg.optional {
+                quote_spanned! {span=> __mx_optional_external_arg }
+            } else {
+                quote_spanned! {span=> __mx_external_arg }
+            };
+            quote_spanned! {span=> ::miniextendr_api::from_r::#convert::<#value>(#sexp) }
+        }
+    };
     // Spanned on `T`, like the borrows: every use of `T: TypedExternal` is a
     // free function's bound there, so a `T` without it is one error.
     quote_spanned! {span=>
-        let #mutability #handle = match ::miniextendr_api::from_r::#convert::<#value>(#sexp_ident) {
+        let #mutability #handle = match #conversion {
             ::core::result::Result::Ok(v) => v,
             #err_arm
         };
@@ -202,6 +219,7 @@ pub(crate) fn arg_borrows(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     unborrowed: &[String],
     self_ty: Option<&syn::Type>,
+    inferred: bool,
 ) -> TokenStream {
     let mut borrows = TokenStream::new();
     for arg in inputs {
@@ -217,60 +235,72 @@ pub(crate) fn arg_borrows(
         if unborrowed.contains(&crate::naming::ident_name(&pat.ident)) {
             continue;
         }
-        let name = &pat.ident;
-        let handle = handle_ident(name);
-        let guard = format_ident!(
-            "__mx_guard_{}",
-            crate::naming::unraw(name),
-            span = proc_macro2::Span::mixed_site()
-        );
-        let value = replace_self(&external.value, self_ty);
-        let span = external.value.span();
-        let api = quote_spanned! {span=> ::miniextendr_api::externalptr };
-        borrows.extend(match (external.mode, external.optional) {
-            (Mode::Shared, false) => quote_spanned! {span=>
-                let #guard = #api::__mx_borrow::<#value>(&#handle);
-                let #name = #api::__mx_shared::<#value>(&#guard);
-            },
-            (Mode::Exclusive, false) => quote_spanned! {span=>
-                let mut #guard = #api::__mx_borrow_mut::<#value>(&mut #handle);
-                let #name = #api::__mx_exclusive::<#value>(&mut #guard);
-            },
-            (Mode::SharedView, false) => quote_spanned! {span=>
-                let #name = #api::__mx_borrow::<#value>(&#handle);
-            },
-            (Mode::ExclusiveView, false) => quote_spanned! {span=>
-                let #name = #api::__mx_borrow_mut::<#value>(&mut #handle);
-            },
-            (Mode::Shared, true) => quote_spanned! {span=>
-                let #guard = ::core::option::Option::map(
-                    ::core::option::Option::as_ref(&#handle), #api::__mx_borrow::<#value>,
-                );
-                let #name = ::core::option::Option::map(
-                    ::core::option::Option::as_ref(&#guard), #api::__mx_shared::<#value>,
-                );
-            },
-            (Mode::Exclusive, true) => quote_spanned! {span=>
-                let mut #guard = ::core::option::Option::map(
-                    ::core::option::Option::as_mut(&mut #handle), #api::__mx_borrow_mut::<#value>,
-                );
-                let #name = ::core::option::Option::map(
-                    ::core::option::Option::as_mut(&mut #guard), #api::__mx_exclusive::<#value>,
-                );
-            },
-            (Mode::SharedView, true) => quote_spanned! {span=>
-                let #name = ::core::option::Option::map(
-                    ::core::option::Option::as_ref(&#handle), #api::__mx_borrow::<#value>,
-                );
-            },
-            (Mode::ExclusiveView, true) => quote_spanned! {span=>
-                let #name = ::core::option::Option::map(
-                    ::core::option::Option::as_mut(&mut #handle), #api::__mx_borrow_mut::<#value>,
-                );
-            },
-        });
+        let value = (!inferred).then(|| replace_self(&external.value, self_ty));
+        borrows.extend(arg_borrow(&pat.ident, &external, value.as_ref()));
     }
     borrows
+}
+
+/// The borrow of one borrowed external parameter `name`, from the handle
+/// [`handle_conversion`] bound. `value` is its `T` with `Self` replaced;
+/// `None` when the handle's type came from a copied signature's witness,
+/// which the borrow functions then infer from the handle.
+pub(crate) fn arg_borrow(
+    name: &syn::Ident,
+    external: &ExternalArg,
+    value: Option<&syn::Type>,
+) -> TokenStream {
+    let handle = handle_ident(name);
+    let guard = format_ident!(
+        "__mx_guard_{}",
+        crate::naming::unraw(name),
+        span = proc_macro2::Span::mixed_site()
+    );
+    let span = external.value.span();
+    let api = quote_spanned! {span=> ::miniextendr_api::externalptr };
+    let turbofish = value.map(|value| quote_spanned! {span=> ::<#value> });
+    match (external.mode, external.optional) {
+        (Mode::Shared, false) => quote_spanned! {span=>
+            let #guard = #api::__mx_borrow #turbofish(&#handle);
+            let #name = #api::__mx_shared #turbofish(&#guard);
+        },
+        (Mode::Exclusive, false) => quote_spanned! {span=>
+            let mut #guard = #api::__mx_borrow_mut #turbofish(&mut #handle);
+            let #name = #api::__mx_exclusive #turbofish(&mut #guard);
+        },
+        (Mode::SharedView, false) => quote_spanned! {span=>
+            let #name = #api::__mx_borrow #turbofish(&#handle);
+        },
+        (Mode::ExclusiveView, false) => quote_spanned! {span=>
+            let #name = #api::__mx_borrow_mut #turbofish(&mut #handle);
+        },
+        (Mode::Shared, true) => quote_spanned! {span=>
+            let #guard = ::core::option::Option::map(
+                ::core::option::Option::as_ref(&#handle), #api::__mx_borrow #turbofish,
+            );
+            let #name = ::core::option::Option::map(
+                ::core::option::Option::as_ref(&#guard), #api::__mx_shared #turbofish,
+            );
+        },
+        (Mode::Exclusive, true) => quote_spanned! {span=>
+            let mut #guard = ::core::option::Option::map(
+                ::core::option::Option::as_mut(&mut #handle), #api::__mx_borrow_mut #turbofish,
+            );
+            let #name = ::core::option::Option::map(
+                ::core::option::Option::as_mut(&mut #guard), #api::__mx_exclusive #turbofish,
+            );
+        },
+        (Mode::SharedView, true) => quote_spanned! {span=>
+            let #name = ::core::option::Option::map(
+                ::core::option::Option::as_ref(&#handle), #api::__mx_borrow #turbofish,
+            );
+        },
+        (Mode::ExclusiveView, true) => quote_spanned! {span=>
+            let #name = ::core::option::Option::map(
+                ::core::option::Option::as_mut(&mut #handle), #api::__mx_borrow_mut #turbofish,
+            );
+        },
+    }
 }
 
 #[cfg(test)]

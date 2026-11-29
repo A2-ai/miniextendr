@@ -79,7 +79,11 @@
 //!   `self: ExternalPtrMut<'_, Self>` for instance methods, or none for static methods.
 //!   Borrowed-owner receivers require `Self: TypedExternal`; their emitted Rust
 //!   signatures are associated functions accepting the handle by value.
-//! - **Arguments**: Types that implement `TryFromSexp`
+//! - **Arguments**: Types that implement `TryFromSexp` (the View converts
+//!   them with `IntoR`); a borrowed external value (`&T` / `&mut T`, the
+//!   views, an `Option` of one), which the View takes as its R object and the
+//!   shim borrows for the call; `&Dots`, which the View passes as its list.
+//!   An alias reference takes `#[miniextendr(convert(p))]` (#2134)
 //! - **Return**: Types that implement `IntoR`, or `()`
 //! - **No generics**: Methods cannot have generic type parameters
 //! - **No async**: Async methods are not supported
@@ -545,6 +549,9 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
                 .as_ref()
                 .map(|name| quote::quote!(#[miniextendr(r_name = #name)]));
             let skip_attr = info.skip.then(|| quote::quote!(#[miniextendr(skip)]));
+            // Every impl converts the declaration's `convert` parameters
+            // (#2134): its written methods, inherited defaults and empty impls.
+            let convert_attr = info.convert_attr();
             // Copied signatures name every parameter as the declaration's
             // metadata does (`arg<i>` for a pattern), since the generated
             // wrappers pass each argument by name.
@@ -576,12 +583,12 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
             // impl-local types.
             if method.default.is_some() {
                 method_metadata.push(quote::quote! {
-                    #(#docs)* #r_name_attr #skip_attr #sig {}
+                    #(#docs)* #r_name_attr #skip_attr #convert_attr #sig {}
                 });
             } else {
                 let params = &info.param_names;
                 method_metadata.push(quote::quote! {
-                    #(#docs)* #r_name_attr #skip_attr fn #name(#(#params: ()),*);
+                    #(#docs)* #r_name_attr #skip_attr #convert_attr fn #name(#(#params: ()),*);
                 });
             }
             if !has_generics && assoc_types.is_empty() && !info.skip {
@@ -591,7 +598,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
                     .map(crate::naming::name_ident)
                     .unwrap_or_else(|| name.clone());
                 tpie_method_metadata.push(quote::quote! {
-                    method { r_name = #r_name; #(#docs)* #sig; }
+                    method { r_name = #r_name; #(#docs)* #convert_attr #sig; }
                 });
             }
         }
@@ -704,8 +711,15 @@ fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String
             },
         );
         push(&mut tag, &method.param_types.len().to_string());
-        for ty in &method.param_types {
-            push(&mut tag, &quote::ToTokens::to_token_stream(ty).to_string());
+        for (name, ty) in method.param_names.iter().zip(&method.param_types) {
+            // A `convert` reference crosses as its converted value, any other
+            // as an external object (#2134): different ABIs for one type.
+            let ty = quote::ToTokens::to_token_stream(ty).to_string();
+            if method.converts(name) {
+                push(&mut tag, &format!("convert {ty}"));
+            } else {
+                push(&mut tag, &ty);
+            }
         }
         let result = method
             .return_type
@@ -737,13 +751,21 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let param_names = &method.param_names;
     let param_types = &method.param_types;
 
-    // Generate function parameters
+    // Generate function parameters. A borrowed external value (`&T`, `&mut
+    // T`, a view, or an `Option` of one) is the R object here: the View has
+    // no owner to pass for a bare reference, and the shim borrows the value
+    // from the object (#2134).
     let params: Vec<_> = param_names
         .iter()
         .zip(param_types.iter())
-        .map(|(name, ty)| {
-            quote::quote! { #name: #ty }
-        })
+        .map(
+            |(name, ty)| match crate::trait_self_ref::Unconverted::of(ty, method.converts(name)) {
+                Some(crate::trait_self_ref::Unconverted::External(_)) => {
+                    quote::quote! { #name: ::miniextendr_api::SEXP }
+                }
+                _ => quote::quote! { #name: #ty },
+            },
+        )
         .collect();
 
     // Generate self receiver
@@ -762,14 +784,19 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
         .iter()
         .zip(param_types.iter())
         .map(|(name, ty)| {
-            if crate::miniextendr_fn::get_missing_inner_type(ty).is_some() {
-                quote::quote! {
-                    ::miniextendr_api::trait_abi::missing_to_sexp(#name)
+            match crate::trait_self_ref::Unconverted::of(ty, method.converts(name)) {
+                // The dots cross as their list, the external value as its
+                // object (#2134).
+                Some(crate::trait_self_ref::Unconverted::Dots) => quote::quote! { #name.inner },
+                Some(crate::trait_self_ref::Unconverted::External(_)) => quote::quote! { #name },
+                None if crate::miniextendr_fn::get_missing_inner_type(ty).is_some() => {
+                    quote::quote! {
+                        ::miniextendr_api::trait_abi::missing_to_sexp(#name)
+                    }
                 }
-            } else {
-                quote::quote! {
+                None => quote::quote! {
                     ::miniextendr_api::trait_abi::to_sexp(#name)
-                }
+                },
             }
         })
         .collect();
@@ -905,6 +932,7 @@ fn generate_method_shim(
                 i,
                 &argv,
                 None,
+                method.converts(name),
             )
         })
         .collect();
@@ -915,7 +943,14 @@ fn generate_method_shim(
             .iter()
             .zip(&method.param_types)
             .enumerate()
-            .map(|(index, (name, ty))| (index, crate::naming::ident_name(name), ty)),
+            .map(|(index, (name, ty))| {
+                (
+                    index,
+                    crate::naming::ident_name(name),
+                    ty,
+                    method.converts(name),
+                )
+            }),
         &argv,
         None,
     );
@@ -947,6 +982,13 @@ fn generate_method_shim(
     let self_borrows = self_refs
         .iter()
         .map(|(name, mutable, _)| crate::trait_self_ref::borrow(name, *mutable));
+    let external_borrows = method
+        .param_names
+        .iter()
+        .zip(&method.param_types)
+        .map(|(name, ty)| {
+            crate::trait_self_ref::external_borrow(name, ty, method.converts(name), &impl_t, false)
+        });
 
     // Generate method call (uses __ImplT). The receiver borrows the value's
     // RefCell for the rest of the shim, through the result conversion.
@@ -1041,6 +1083,7 @@ fn generate_method_shim(
                 #(#arg_extractions)*
                 #alias_checks
                 #(#self_borrows)*
+                #(#external_borrows)*
 
                 // Call method
                 #receiver
@@ -1112,6 +1155,29 @@ struct MethodInfo {
     /// Override the R-facing method name (from `#[miniextendr(r_name = "...")]`).
     /// When set, R wrappers and TPIE metadata use this name instead of the Rust ident.
     r_name: Option<String>,
+    /// The parameters `#[miniextendr(convert(...))]` names (#2110), sorted:
+    /// references converted through their own `TryFromSexp`, not borrowed as
+    /// external values.
+    convert: Vec<String>,
+}
+
+impl MethodInfo {
+    /// Whether the parameter `name` is `convert`.
+    fn converts(&self, name: &syn::Ident) -> bool {
+        self.convert.contains(&crate::naming::ident_name(name))
+    }
+
+    /// The `#[miniextendr(convert(...))]` attribute the metadata hands every
+    /// impl (#2134), if any.
+    fn convert_attr(&self) -> Option<TokenStream> {
+        (!self.convert.is_empty()).then(|| {
+            let names = self
+                .convert
+                .iter()
+                .map(|name| crate::naming::name_ident(name));
+            quote::quote!(#[miniextendr(convert(#(#names),*))])
+        })
+    }
 }
 
 // region: Self-type detection helpers
@@ -1338,12 +1404,16 @@ fn compute_extra_bounds(
         if method.return_type.as_ref().is_some_and(type_contains_self) {
             needs_into_r = true;
         }
-        // &Self in params → __ImplT: TypedExternal + 'static
-        if method
-            .param_types
-            .iter()
-            .any(|ty| crate::type_inspect::self_ref_mutability(ty).is_some())
-        {
+        // &Self in params → __ImplT: TypedExternal + 'static, as for an
+        // external value of type Self (`Option<&Self>`, a view of Self).
+        if method.param_names.iter().zip(&method.param_types).any(|(name, ty)| {
+            crate::type_inspect::self_ref_mutability(ty).is_some()
+                || matches!(
+                    crate::trait_self_ref::Unconverted::of(ty, method.converts(name)),
+                    Some(crate::trait_self_ref::Unconverted::External(external))
+                        if matches!(&external.value, syn::Type::Path(p) if p.path.is_ident("Self"))
+                )
+        }) {
             needs_typed_external = true;
         }
 
@@ -1367,8 +1437,10 @@ fn compute_extra_bounds(
 
         // Full param type bounds for trait type params.
         // Instead of bare `T: TryFromSexp`, we add `Vec<T>: TryFromSexp` etc.
-        for param_ty in &method.param_types {
-            if crate::type_inspect::self_ref_mutability(param_ty).is_none() {
+        for (name, param_ty) in method.param_names.iter().zip(&method.param_types) {
+            if crate::type_inspect::self_ref_mutability(param_ty).is_none()
+                && crate::trait_self_ref::Unconverted::of(param_ty, method.converts(name)).is_none()
+            {
                 let has_param = trait_param_idents
                     .iter()
                     .any(|p| type_contains_ident(param_ty, p));
@@ -1443,9 +1515,12 @@ fn build_where_predicates(
 fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     let name = method.sig.ident.clone();
 
-    // Check for #[miniextendr(skip)] and #[miniextendr(r_name = "...")]
+    // Check for #[miniextendr(skip)], #[miniextendr(r_name = "...")] and
+    // #[miniextendr(convert(p, ...))]
     let mut skip = false;
     let mut r_name: Option<String> = None;
+    let mut per_param = std::collections::HashMap::new();
+    let mut convert_span = None;
     for attr in &method.attrs {
         if !attr.path().is_ident("miniextendr") {
             continue;
@@ -1456,16 +1531,38 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             } else if meta.path.is_ident("r_name") {
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
+            } else if meta.path.is_ident("convert") {
+                convert_span.get_or_insert(syn::spanned::Spanned::span(&meta.path));
+                crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
             } else if meta.path.is_ident("formal") {
                 return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
             } else {
                 return Err(meta.error(
-                    "unknown #[miniextendr] option on trait method; expected `skip` or `r_name`",
+                    "unknown #[miniextendr] option on trait method; expected `skip`, `r_name` \
+                     or `convert`",
                 ));
             }
             Ok(())
         })?;
     }
+    // `convert(p)` (#2110) names references the shims, the View and every
+    // impl's wrapper convert through their own `TryFromSexp`, not borrow as
+    // external values (#2134).
+    if let Some(span) = convert_span {
+        crate::miniextendr_fn::finalize_method_param_attrs(
+            &mut per_param,
+            &method.sig.inputs,
+            &[],
+            &std::collections::HashMap::new(),
+            span,
+        )?;
+    }
+    let mut convert: Vec<String> = per_param
+        .into_iter()
+        .filter(|(_, attrs)| attrs.convert)
+        .map(|(name, _)| name)
+        .collect();
+    convert.sort();
 
     if !skip {
         crate::miniextendr_fn::require_safe_wrapper(&method.sig, "mark it `#[miniextendr(skip)]`")?;
@@ -1563,6 +1660,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
         return_type,
         skip,
         r_name,
+        convert,
     })
 }
 

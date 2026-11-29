@@ -263,6 +263,46 @@ pub fn add_around(obj: SEXP, f: SEXP) -> i32 {
     view.add_around(f)
 }
 
+/// Call `Weighs::weigh` through the View
+///
+/// The View takes the weight as its R object; the implementing package
+/// converts it and borrows it for the call (#2134).
+/// @param obj An ExternalPtr to any type implementing Weighs
+/// @param weight A weight the implementing package made
+/// @return The object's value plus the weight's
+/// @export
+#[miniextendr]
+pub fn weigh(obj: SEXP, weight: SEXP) -> i32 {
+    let view = unsafe { shared_traits::WeighsView::from_sexp(obj) };
+    view.weigh(weight)
+}
+
+/// Call `Weighs::load` through the View
+///
+/// The implementing package holds the weight mutably for the call.
+/// @param obj An ExternalPtr to any type implementing Weighs
+/// @param weight A weight the implementing package made
+/// @return NULL, invisibly
+/// @export
+#[miniextendr]
+pub fn load_weight(obj: SEXP, weight: SEXP) {
+    let view = unsafe { shared_traits::WeighsView::from_sexp(obj) };
+    view.load(weight);
+}
+
+/// Call `Weighs::count_dots` through the View
+///
+/// The View passes the dots as their list.
+/// @param obj An ExternalPtr to any type implementing Weighs
+/// @param ... Any arguments
+/// @return How many arguments the dots hold
+/// @export
+#[miniextendr]
+pub fn count_dots(obj: SEXP, dots: &miniextendr_api::dots::Dots) -> i32 {
+    let view = unsafe { shared_traits::WeighsView::from_sexp(obj) };
+    view.count_dots(dots)
+}
+
 /// Check if an object implements the Counter trait
 /// @param sexp Any R object
 /// @return TRUE if the object implements Counter trait

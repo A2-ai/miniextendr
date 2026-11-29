@@ -167,3 +167,30 @@ mod aliased_signature {
 pub use aliased_signature::{
     AliasedValues as RenamedValues, AliasedValuesVTable, TAG_AliasedValues,
 };
+
+/// A value trait methods borrow: [`Weighs`] takes it as `&Weight` (#2134).
+///
+/// producer.pkg makes one (`new_weight()`); its shims borrow it for a call.
+pub struct Weight {
+    /// The weight's value.
+    pub value: i32,
+}
+
+miniextendr_api::impl_typed_external!(Weight);
+
+/// A trait whose methods take a borrowed external value and the dots (#2134).
+///
+/// Implemented by `SimpleCounter` in producer.pkg and called by consumer.pkg
+/// through `WeighsView`, which takes the `Weight` as its R object and the dots
+/// as their list.
+#[miniextendr]
+pub trait Weighs {
+    /// The implementor's value plus the weight's.
+    fn weigh(&self, weight: &Weight) -> i32;
+
+    /// Add the implementor's value to the weight, held mutably for the call.
+    fn load(&self, weight: &mut Weight);
+
+    /// How many arguments the dots hold.
+    fn count_dots(&self, dots: &miniextendr_api::dots::Dots) -> i32;
+}

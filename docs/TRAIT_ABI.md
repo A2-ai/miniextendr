@@ -293,6 +293,33 @@ parameter mutably, and the method gets a plain reference. An
 method reads it with `borrow()` / `borrow_mut()` (`EXTERNALPTR.md`,
 "Arguments").
 
+A borrowed external value, `&T` / `&mut T` for a `TypedExternal` `T` other
+than `Self`, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, or
+an `Option` of one, is borrowed by the shim for the call, as an inherent
+method's wrapper borrows it (`EXTERNALPTR.md`, "Arguments"; #2134): after the
+alias checks, exclusively for `&mut T` / `ExternalPtrMut`, and a conflict
+with a running call, the receiver's own borrow included, is a
+`miniextendr_borrow_conflict` error. A Rust reference carries no R object, so
+the View takes the parameter as the object itself, a `SEXP` (`NULL` for an
+`Option`'s `None`), and the shim converts it: an object of another type is
+the argument's conversion error, with `e$param`. The type check is the
+producer's `Any` downcast, so the object must be one the implementing package
+made (`EXTERNALPTR.md`, "Concrete Type Safety and Cross-Package Dispatch").
+
+A `&Dots` parameter is the method's `...`. An impl's R wrapper passes
+`list(...)` as for an inherent method; the View passes the list its `Dots`
+holds (`dots.inner`), so a View caller builds `Dots { inner: list }` or passes
+`&Dots::empty()`. `LazyDots` stays refused: its frame is no value that can
+cross.
+
+The macro tells an external `&T` from a reference that converts through its
+own `TryFromSexp` by the type as written, and can't see through an alias
+(`type Values = [i32]`). The declaration names such a parameter
+`#[miniextendr(convert(values))]` (#2110): the View then converts it with
+`IntoR` like any value, and every impl, inherited defaults included, reads it
+back with `TryFromSexp`. The option is part of the ABI tag, and the impls take
+it from the declaration.
+
 A trait method takes no `&RngGuard` (a compile error): the guard is no R value,
 so it can't cross. Draw inside `with_rng(|rng| ...)` in the body (`RNG.md`,
 "Trait Methods"; #2196).

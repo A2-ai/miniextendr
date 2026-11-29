@@ -357,6 +357,61 @@ fn view_method_roots_arguments_and_result() {
     );
 }
 
+/// The View takes a borrowed external value as its R object and passes the
+/// dots' list; a `convert` reference keeps its type (#2134).
+#[test]
+fn view_method_takes_external_values_as_objects() {
+    let method: syn::TraitItemFn = syn::parse2(quote::quote! {
+        #[miniextendr(convert(values))]
+        fn mix(&self, other: &mut Counter, maybe: Option<&Counter>, values: &Values, dots: &Dots) -> i32;
+    })
+    .unwrap();
+    let info = extract_method_info(&method).unwrap();
+    assert_eq!(info.convert, ["values"]);
+    let view = generate_view_method(&info).unwrap().to_string();
+    for (param, arg) in [
+        (
+            "other : :: miniextendr_api :: SEXP",
+            "__mx_roots . protect_raw (other)",
+        ),
+        (
+            "maybe : :: miniextendr_api :: SEXP",
+            "__mx_roots . protect_raw (maybe)",
+        ),
+        ("values : & Values", "trait_abi :: to_sexp (values)"),
+        ("dots : & Dots", "__mx_roots . protect_raw (dots . inner)"),
+    ] {
+        assert!(view.contains(param), "{param}: {view}");
+        assert!(view.contains(arg), "{arg}: {view}");
+    }
+}
+
+/// `convert` names declared parameters, and changes the trait's ABI tag: the
+/// same type crosses as a converted value instead of an object (#2134).
+#[test]
+fn declaration_convert_is_checked_and_tagged() {
+    let method: syn::TraitItemFn = syn::parse2(quote::quote! {
+        #[miniextendr(convert(missing))]
+        fn total(&self, values: &Values) -> i32;
+    })
+    .unwrap();
+    assert!(extract_method_info(&method).is_err());
+    let tag = |method: proc_macro2::TokenStream| {
+        let method: syn::TraitItemFn = syn::parse2(method).unwrap();
+        let info = extract_method_info(&method).unwrap();
+        trait_abi_tag_path(&quote::format_ident!("Reads"), &[info])
+    };
+    let converted = tag(quote::quote! {
+        #[miniextendr(convert(values))]
+        fn total(&self, values: &Values) -> i32;
+    });
+    let borrowed = tag(quote::quote! {
+        fn total(&self, values: &Values) -> i32;
+    });
+    assert_ne!(converted, borrowed);
+    assert!(converted.contains("convert & Values"), "{converted}");
+}
+
 /// A method with no arguments and no return value has nothing to root.
 #[test]
 fn view_method_without_arguments_or_result_opens_no_scope() {

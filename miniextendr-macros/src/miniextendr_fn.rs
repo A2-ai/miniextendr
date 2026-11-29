@@ -3917,8 +3917,8 @@ pub(crate) fn refuse_lazy_dots_in_trait_method(
             return Err(syn::Error::new_spanned(
                 &pt.ty,
                 "a trait method cannot take `LazyDots`: its arguments cross the trait ABI as \
-                 converted values, and `LazyDots` is the generated wrapper's frame. Take it on \
-                 an inherent impl method or a standalone function",
+                 converted values, and `LazyDots` is the generated wrapper's frame. Take `&Dots` \
+                 (the forced list), or take it on an inherent impl method or a standalone function",
             ));
         }
     }
