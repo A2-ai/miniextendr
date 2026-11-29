@@ -4,6 +4,7 @@ mod r_test_utils;
 
 use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use miniextendr_api::coerce::Coerced;
+use miniextendr_api::condition::ConditionParent;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::prelude::{SEXP, SexpExt};
 use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
@@ -41,9 +42,18 @@ fn embedded_scalar_returns_a_provider_error_without_an_mx_boundary() {
                 panic!("expected the provider's condition, got {result:?}");
             };
             // R's message; R's classes belong with R's condition object, not
-            // on the condition miniextendr would build from this error.
+            // on the condition miniextendr would build from this error. The
+            // object itself is the error's cause.
             assert_eq!(error.message_str(), "embedded element failed");
             assert!(error.classes().is_empty(), "{:?}", error.classes());
+            let Some(ConditionParent::R(cause)) = error.parent() else {
+                panic!(
+                    "expected R's condition as the cause, got {:?}",
+                    error.parent()
+                );
+            };
+            assert_eq!(cause.message(), "embedded element failed");
+            assert_eq!(cause.classes()[0], "embedded_scalar_error");
         }
     });
 }
@@ -141,6 +151,16 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
         };
         assert_eq!(error.message_str(), "length failed");
         assert!(error.classes().is_empty(), "{:?}", error.classes());
+        let Some(ConditionParent::R(cause)) = error.parent() else {
+            panic!(
+                "expected R's condition as the cause, got {:?}",
+                error.parent()
+            );
+        };
+        assert_eq!(
+            cause.classes(),
+            ["matrix_length_error", "error", "condition"]
+        );
     });
 }
 
@@ -197,6 +217,13 @@ fn standalone_matrix_cell_panics_and_column_returns_provider_condition() {
         };
         assert_eq!(error.message_str(), "matrix read failed");
         assert!(error.classes().is_empty(), "{:?}", error.classes());
+        let Some(ConditionParent::R(cause)) = error.parent() else {
+            panic!(
+                "expected R's condition as the cause, got {:?}",
+                error.parent()
+            );
+        };
+        assert_eq!(cause.classes(), ["matrix_read_error", "error", "condition"]);
         let column = matrix.copy_column_to_r(0).unwrap();
         assert_eq!(column.real_elt(0), 17.0);
     });

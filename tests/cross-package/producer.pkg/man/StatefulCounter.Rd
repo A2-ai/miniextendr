@@ -19,6 +19,7 @@
 \alias{StatefulCounter$Counter$raise_condition_classed}
 \alias{StatefulCounter$Counter$raise_error_with_data}
 \alias{StatefulCounter$Counter$raise_arg_error}
+\alias{StatefulCounter$Counter$raise_error_with_parents}
 \alias{StatefulCounter$Resettable$reset}
 \alias{StatefulCounter$Resettable$is_default}
 \title{StatefulCounter Class}
@@ -89,6 +90,11 @@ Raise an \verb{arg_error!()} for argument \code{mode} — verifies that the
 argument error keeps \code{e$kind == "conversion"} and \code{e$param} across the
 trait-ABI boundary and takes the implementing package's
 \code{conversion_error_class}, whichever package calls it.
+
+Raise an error whose cause is a Rust condition with its own call,
+whose own cause is the condition R raised: verifies that both kinds of
+cause (\code{e$parent}, #1874) survive the trait-ABI re-panic, the given
+call included.
 
 Reset to the default state.
 

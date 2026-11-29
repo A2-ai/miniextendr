@@ -74,6 +74,37 @@ pub trait Counter {
     /// trait-ABI boundary and takes the implementing package's
     /// `conversion_error_class`, whichever package calls it.
     fn raise_arg_error(&self, mode: String);
+
+    /// Raise an error whose cause is a Rust condition with its own call,
+    /// whose own cause is the condition R raised: verifies that both kinds of
+    /// cause (`e$parent`, #1874) survive the trait-ABI re-panic, the given
+    /// call included.
+    fn raise_error_with_parents(&self) {
+        // SAFETY: R's main thread, inside the vtable shim's boundary.
+        let r_cause = unsafe {
+            miniextendr_api::expression::r_eval_str_global(
+                "stop(errorCondition('r cause', class = 'cross_r_cause', row = 3L, \
+                 call = quote(read_row(3L))))",
+            )
+        }
+        .expect_err("stop() raises");
+        let rust_cause = miniextendr_api::condition::RCondition {
+            message: "rust cause".into(),
+            class: vec!["cross_rust_cause".into()],
+            call: miniextendr_api::RCallValue::new("load")
+                .arg(miniextendr_api::RCallPart::symbol("path"))
+                .into(),
+            ..Default::default()
+        }
+        .with_parent(r_cause);
+        miniextendr_api::condition::RCondition {
+            message: "top".into(),
+            class: vec!["cross_parent_top".into()],
+            ..Default::default()
+        }
+        .with_parent(rust_cause)
+        .raise()
+    }
 }
 
 /// A trait for types that can be reset to their default state.

@@ -18,6 +18,7 @@
 \alias{SimpleCounter$Counter$raise_condition_classed}
 \alias{SimpleCounter$Counter$raise_error_with_data}
 \alias{SimpleCounter$Counter$raise_arg_error}
+\alias{SimpleCounter$Counter$raise_error_with_parents}
 \alias{SimpleCounter$CallsBack$add_around}
 \alias{SimpleCounter$Resettable$reset}
 \alias{SimpleCounter$Resettable$is_default}
@@ -79,6 +80,11 @@ Raise an error with structured data fields — tests ConditionData
 round-trip through from_tagged_sexp slot [4] (issue #996 path-1).
 
 arg_error!() — consumer verifies kind, param and its own crate classes.
+
+Raise an error whose cause is a Rust condition with its own call,
+whose own cause is the condition R raised: verifies that both kinds of
+cause (\code{e$parent}, #1874) survive the trait-ABI re-panic, the given
+call included.
 
 Call the R function \code{f} with no arguments while holding the object
 mutably, then add 1 to it and return the new value.

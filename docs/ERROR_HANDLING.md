@@ -962,10 +962,11 @@ Rules:
   `invalid 'hyper' argument: hyperparameter 'beta' must be non-negative, got -2`.
 - **Reserved names.** `data()` fields must not be `message`, `call`,
   `kind` or `.mx_parent`; a reserved name raises a plain `rust_error`
-  explaining the clash, as for `Result` errors. The one exception is the
-  cause an `RCondition` carries (`with_parent`, or a refusal
-  `catch_condition` caught): a check that returns it, converted into
-  `SexpError`, gives the argument error that cause as `e$parent`.
+  explaining the clash, as for `Result` errors. A cause is not a field: an
+  `RCondition` or `RError` with one (`with_parent`, a refusal
+  `catch_condition` caught) or an `REvalError` (its cause is R's condition),
+  converted into `SexpError`, gives the argument error that cause as
+  `e$parent`.
 - **Fallback.** An error type without the impl keeps the plain class vector.
   The built-in `SexpError` family and `MatchArgError` are reworded as in the
   table above; any other type is rendered with `Display`. The error type
