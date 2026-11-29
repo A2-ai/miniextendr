@@ -4,6 +4,10 @@ description = "A Rust-R interoperability framework for building R packages with 
 compile_sass = true
 build_search_index = true
 generate_feeds = false
+# Zola 0.23 renders every content file as a Tera template. The pages are plain
+# Markdown (the manual is generated from docs/), and docs quote `{{ col }}`
+# (rlang) and `${{ secrets.GITHUB_TOKEN }}` (GitHub Actions) as text.
+skip_content_templating = ["**/*.md"]
 
 [search]
 index_format = "elasticlunr_json"
