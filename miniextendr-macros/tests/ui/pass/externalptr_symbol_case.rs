@@ -40,5 +40,5 @@ fn main() {
     let _: fn(Counter) -> *mut mx_erased = __mx_wrap_Counter;
     let _: fn(counter) -> *mut mx_erased = __mx_wrap_counter;
     let _: fn(r#type) -> *mut mx_erased = __mx_wrap_type;
-    assert_ne!(__MX_TAG_Counter, __MX_TAG_counter);
+    assert_ne!(Counter::__MX_CONCRETE_TAG, counter::__MX_CONCRETE_TAG);
 }

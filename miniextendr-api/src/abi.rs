@@ -406,13 +406,37 @@ pub(crate) const fn fnv1a_64(bytes: &[u8], seed: u64) -> u64 {
 /// The hash is deterministic across compilations.
 #[inline]
 pub const fn mx_tag_from_path(path: &str) -> mx_tag {
-    let bytes = path.as_bytes();
+    mx_tag_from_bytes(path.as_bytes())
+}
+
+/// Create a type tag from bytes: [`mx_tag_from_path`] over a byte slice.
+///
+/// `#[derive(ExternalPtr)]` hashes the type's `TypedExternal::TYPE_ID_CSTR`
+/// with it into the type's concrete tag.
+#[inline]
+pub const fn mx_tag_from_bytes(bytes: &[u8]) -> mx_tag {
     // Use different seeds for lo and hi to get independent hash values
     let lo = fnv1a_64(bytes, FNV1A_64_OFFSET);
     // XOR with a different constant for the second hash to avoid correlation
     let hi = fnv1a_64(bytes, FNV1A_64_OFFSET ^ 0x5555555555555555);
     mx_tag::new(lo, hi)
 }
+
+/// The concrete tag of a type no erased object can hold: none.
+///
+/// `#[derive(ExternalPtr)]` on a non-generic type, the only way to build an
+/// erased object, gives the type an inherent `__MX_CONCRETE_TAG` (`Some` of its
+/// tag), which a path `<Type>::__MX_CONCRETE_TAG` resolves before this blanket
+/// one. A `#[miniextendr]` trait impl's dispatch row reads that path with this
+/// trait in scope, so it names its type's tag from any module of the package
+/// and carries none for a type without an erased form (#2440).
+#[doc(hidden)]
+pub trait ConcreteTagFallback {
+    /// No concrete tag.
+    const __MX_CONCRETE_TAG: Option<mx_tag> = None;
+}
+
+impl<T: ?Sized> ConcreteTagFallback for T {}
 
 #[cfg(test)]
 mod tests;

@@ -117,7 +117,13 @@ interface contract, not Rust type identity: packages must use the same spelling
 and agree on what imported names, aliases and associated types mean. An alias
 and its expanded type can conservatively produce different tags.
 
-Concrete type tags are separate from these trait interface tags.
+Concrete type tags are separate from these trait interface tags. A concrete tag
+hashes the type's `TypedExternal::TYPE_ID_CSTR`. `#[derive(ExternalPtr)]` puts it
+in an inherent `Type::__MX_CONCRETE_TAG`, which the erased object it builds and
+every `#[miniextendr]` trait impl's dispatch row read, so an impl finds its type
+from any module of the package, not only the one with the derive (#2440). An
+impl on a type without the derive (a vctrs class, say) has no erased object to
+match, and its row carries no tag.
 
 ### Erased Header (`mx_erased`)
 
