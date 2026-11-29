@@ -157,6 +157,7 @@ pub struct FailedElement {
     class: Vec<String>,
     data: Option<ConditionData>,
     call: ConditionCall,
+    parent: Option<crate::condition::ConditionParent>,
 }
 
 impl FailedElement {
@@ -167,6 +168,7 @@ impl FailedElement {
             class: parts.class,
             data: parts.data,
             call: parts.call,
+            parent: parts.parent,
         }
     }
 
@@ -195,6 +197,7 @@ impl FailedElement {
     fn entry_rvalue(&self) -> RValue {
         let parts = ErrParts {
             r_condition: None,
+            parent: self.parent.clone(),
             message: self.message.clone(),
             class: self.class.clone(),
             data: self.data.clone(),

@@ -245,7 +245,8 @@ thread at the unwind boundary. Consequently, a live `SEXP` or arbitrary
 `message`, `call` and `kind` are the condition's own slots (the R helper
 splices `data` over them with `utils::modifyList`, on every transport,
 the raising guards included, #1315), `.mx_parent` carries a cause
-attached with [`with_parent`](#chaining-a-cause-with-parent), and
+attached with [`with_parent`](#chaining-a-cause-with-parent) (added when the
+condition is built, never a `data` field itself), and
 `.mx_errors` carries the failed elements of a tuple's conversion (`e$errors`,
 #2282), so they are
 **rejected** as field names: at compile time when the name is a literal or a
@@ -1184,10 +1185,14 @@ The second and third forms raise the package's condition: its classes, then
 for any condition the function raises. `e.classes()` and `e.call()` are what
 R recorded, for a message that wants them. Fields of the caught condition
 other than its message are not copied; read them from `e.condition()` and
-attach the ones a handler needs with `data =`. A `data =` value can't be an R
-object, so the caught R condition itself can't be kept as the new one's
-`parent` yet (#1874); a condition raised in Rust can, with
-[`with_parent`](#chaining-a-cause-with-parent).
+attach the ones a handler needs with `data =`, or keep the caught condition
+itself as the new one's `e$parent` with
+[`with_parent`](#chaining-a-cause-with-parent):
+`RError::new(e.message()).class("pkg_summary_error").with_parent(e)` in the
+third form. `RCondition::from_data(&e)`, and an error converted with `?` into
+a `SexpError` (a conversion's error, a standalone ALTREP provider's, see
+[RARRAY.md](RARRAY.md#element-access)), have R's message and R's condition as
+their parent; `RError::from(e)` keeps only the message.
 
 `unsafe { e.reraise() }` raises the caught condition at once, inside the
 `#[miniextendr]` call, as the first form does once the function returns: it
@@ -1201,11 +1206,18 @@ keep the `String` from `message()`, to carry the failure to another thread.
 
 ## Chaining a cause: `with_parent`
 
-`RCondition::with_parent(cause)` attaches another `RCondition` as the cause,
-the way `rlang::abort(parent = )` chains conditions. R gets the cause as the
-field `e$parent`: a condition object with its own classes, message and fields,
-built like the raised condition but never signalled. A cause can have its own
-parent, so the chain is `e$parent$parent` and so on.
+`RCondition::with_parent(cause)` attaches a cause, the way
+`rlang::abort(parent = )` chains conditions. R gets the cause as the field
+`e$parent`, never signalled:
+
+- an `RCondition` cause is a condition object with its own classes, message,
+  fields and call, built like the raised condition. It can have its own
+  parent, so the chain is `e$parent$parent` and so on;
+- an [`REvalError`](#raising-a-caught-r-error) cause is the condition R
+  raised, as it is: `identical()` to what `tryCatch(..., error = identity)`
+  would have returned, with R's classes, fields and call.
+
+`RError::with_parent` does the same for an `RError`.
 
 ```rust
 use miniextendr_api::condition::{catch_condition, RCondition};
@@ -1246,19 +1258,25 @@ e$parent$line
   condition's, so a handler for `pkg_error_parse` does not catch
   `load_setting()`'s error. Code that cares about the cause tests it:
   `inherits(e$parent, "pkg_error_parse")`.
-- **Call.** The cause reports the call the transport captured, which is the
-  raised condition's unless that one was given a call, or none when the cause
-  was raised with `call = none`. A call given to the cause itself is not kept:
-  the cause travels as an `RValue`, which holds no call (#2414).
+- **Call.** An `RCondition` cause reports its own call choice: a given call,
+  none for `call = none`, else the call the transport captured, which is the
+  raised condition's unless that one was given a call. R's condition reports
+  R's call.
 - **Any kind.** The raised condition and its cause can each be an error,
   warning, message or plain condition.
 - **One parent.** A second `with_parent` replaces the first, and the cause
   replaces a `data` field the condition names `parent`.
-- **Transport.** The cause travels in the reserved data field `.mx_parent`
-  (see [Reserved names](#reserved-names)), so it goes wherever the
-  condition's other `data` fields go.
-- **Only Rust conditions.** The cause is an `RCondition`. An R condition
-  caught as `REvalError` can't be a parent yet (#1874).
+- **Transport.** The cause is the condition's `parent` field
+  (`ConditionParent::Rust` or `ConditionParent::R`). An R object is kept on
+  R's precious list until the last copy of the condition drops, so the
+  condition stays `Send`: dropped on another thread, the object is released
+  by R's next evaluation from Rust. When the condition is raised, the cause's
+  own tagged value goes into the reserved data field `.mx_parent` (see
+  [Reserved names](#reserved-names)), and the trait-ABI vtable shims read it
+  back, so a cause crosses a package boundary too.
+- **Not inside `e$errors`.** A failed element's condition (`e$errors`)
+  travels as an `RValue`, so its own cause is kept only when Rust built it,
+  without a given call (#2414).
 
 A serde `ExternalPtr` type's decoding error reaches R this way: a save that
 fails to decode is refused with the decoding error as `e$parent`
@@ -1464,9 +1482,9 @@ which the R helper already uses as the condition's call when it is neither
 [no-call marker](#conditions-without-a-call): the generated wrapper, deferred
 conditions, the trait-ABI vtable shims (the consumer reads the call back and
 reports it, since a shim captures no call of its own) and the raising guards.
-A condition carried inside another (its `e$parent`, an entry of `e$errors`)
-travels as an `RValue`, which holds no call, so it reports the call the
-transport captured (#2414).
+A cause (`e$parent`) is built with its own call. A condition carried inside
+an entry of `e$errors` travels as an `RValue`, which holds no call, so it
+reports the call the transport captured (#2414).
 
 ## Argument errors from a body
 

@@ -4609,6 +4609,7 @@ pub fn gc_stress_condition_data() {
                 None,
                 Some(data),
                 call_choice.clone(),
+                None,
             )
         };
         // The returned SEXP is unprotected — root it before the readback
@@ -6443,5 +6444,64 @@ pub fn gc_stress_reval_error_object() -> SEXP {
             "a copy without the tryCatch() frame's call"
         );
         cond
+    }
+}
+
+/// Build the tagged value of an error whose cause (a condition Rust built,
+/// with its own call) has the condition R raised as its cause, and read it
+/// back as a trait-ABI View does. Returns R's condition as the nested tagged
+/// value holds it.
+///
+/// Every cause's tagged value is built before the value that holds it and
+/// protected until then; the read-back keeps R's object while the next one
+/// allocates.
+///
+/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+#[miniextendr(noexport)]
+pub fn gc_stress_condition_parent() -> SEXP {
+    use miniextendr_api::condition::{ConditionCall, ConditionParent, RCondition};
+    use miniextendr_api::error_value::rust_condition_value;
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::{RCallPart, RCallValue};
+
+    // SAFETY: R's main thread, inside the call's boundary.
+    let r_cause = unsafe {
+        r_eval_str_global("stop(errorCondition('gc cause', class = 'mx_gc_cause', row = 3L))")
+    }
+    .expect_err("stop() raises");
+    let cause = RCondition {
+        message: "gc rust cause".into(),
+        class: vec!["mx_gc_rust_cause".into()],
+        call: RCallValue::new("gc_call")
+            .arg(RCallPart::symbol("x"))
+            .into(),
+        ..Default::default()
+    }
+    .with_parent(r_cause);
+    let cond = RCondition {
+        message: "gc top".into(),
+        ..Default::default()
+    }
+    .with_parent(cause);
+    // SAFETY: R's main thread, inside this call's boundary.
+    unsafe {
+        let value = OwnedProtect::new(rust_condition_value(cond, None));
+        let back = RCondition::from_tagged_sexp(value.get()).expect("a tagged value");
+        let Some(ConditionParent::Rust(cause)) = back.parent else {
+            panic!("expected the Rust cause, got {:?}", back.parent);
+        };
+        assert!(
+            matches!(cause.call, ConditionCall::Given(_)),
+            "{:?}",
+            cause.call
+        );
+        let Some(ConditionParent::R(object)) = cause.parent else {
+            panic!("expected R's condition, got {:?}", cause.parent);
+        };
+        assert_eq!(object.classes(), ["mx_gc_cause", "error", "condition"]);
+        assert_eq!(object.message(), "gc cause");
+        // Each cause is the only data field of the value that holds it.
+        let rust_cause = value.get().vector_elt(4).vector_elt(0);
+        rust_cause.vector_elt(4).vector_elt(0).vector_elt(0)
     }
 }

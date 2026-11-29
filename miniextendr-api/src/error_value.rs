@@ -112,7 +112,7 @@
 use crate::cached_class::{
     condition_names_sexp, rust_condition_attr_symbol, rust_condition_class_sexp,
 };
-use crate::condition::{ConditionCall, ErrParts, RCondition};
+use crate::condition::{ConditionCall, ConditionParent, ErrParts, PARENT_FIELD, RCondition};
 use crate::sexp_types::CE_UTF8;
 use crate::sys::{self};
 use crate::{IntoR, SEXP, SEXPTYPE, SexpExt};
@@ -200,6 +200,7 @@ pub unsafe fn make_rust_condition_value(
             call,
             None,
             ConditionCall::Inherit,
+            None,
         )
     }
 }
@@ -234,21 +235,43 @@ pub(crate) unsafe fn condition_parts_value(
 ) -> SEXP {
     // SAFETY: forwarded from the caller.
     unsafe {
-        let value = make_rust_condition_value_with_data(
+        let scope = crate::ProtectScope::new();
+        // The cause's own tagged value, built first and protected until the
+        // data list holds it as `.mx_parent`, where the R helper builds
+        // `e$parent` from it. A cause Rust built reports the call this
+        // condition captured unless it has its own; R's condition object is
+        // the message slot of an otherwise empty tagged value, raised as it
+        // is (below). The kept object is released only once that value is
+        // protected.
+        let parent = parts.parent.map(|parent| match parent {
+            ConditionParent::Rust(cause) => scope.protect_raw(rust_condition_value(*cause, call)),
+            ConditionParent::R(object) => scope.protect_raw(condition_parts_value(
+                kind::ERROR,
+                ErrParts {
+                    r_condition: Some(object.sexp()),
+                    message: String::new(),
+                    class: Vec::new(),
+                    data: None,
+                    call: ConditionCall::Inherit,
+                    parent: None,
+                },
+                call,
+            )),
+        });
+        let value = scope.protect_raw(make_rust_condition_value_with_data(
             &parts.message,
             kind,
             &parts.class,
             call,
             parts.data,
             parts.call,
-        );
+            parent,
+        ));
         // R's own condition object goes in the message slot, where the R
         // helper raises it as it is. Copying it without the `tryCatch()`
         // frame's call allocates, so the value is protected meanwhile; the
         // error that gave `cond` roots it.
         if let Some(cond) = parts.r_condition {
-            let scope = crate::ProtectScope::new();
-            let value = scope.protect_raw(value);
             value.set_vector_elt(0, crate::expression::without_try_catch_frame_call(cond));
         }
         value
@@ -399,6 +422,9 @@ pub unsafe fn arg_check_condition_value(
 ///   call. [`ConditionCall::Given`] writes its call, built here (`call` when
 ///   R can't build it). [`RCondition::from_tagged_sexp`] reads either choice
 ///   back across a package boundary.
+/// * `parent` - The tagged value of the condition's cause, already protected
+///   by the caller, added after the `data` fields as `.mx_parent`; the R
+///   helper builds `e$parent` from it.
 pub unsafe fn make_rust_condition_value_with_data(
     message: &str,
     kind: &str,
@@ -406,6 +432,7 @@ pub unsafe fn make_rust_condition_value_with_data(
     call: Option<SEXP>,
     data: Option<crate::condition::ConditionData>,
     call_choice: ConditionCall,
+    parent: Option<SEXP>,
 ) -> SEXP {
     unsafe {
         // PROTECT discipline: every fresh allocation that's live across another
@@ -479,13 +506,18 @@ pub unsafe fn make_rust_condition_value_with_data(
         //   - each field value materialised then immediately stored into the
         //     protected data_list (so it is rooted by the list before the next
         //     field allocates — same shape as `List::from_pairs`).
-        let data_sexp = if let Some(fields) = data {
-            let n: isize = fields
-                .len()
+        // The cause's tagged value, when there is one, is the last field.
+        let data_sexp = if data.is_some() || parent.is_some() {
+            let fields = data.unwrap_or_default();
+            let n: isize = (fields.len() + usize::from(parent.is_some()))
                 .try_into()
                 .expect("condition data length exceeds isize::MAX");
             let data_list = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::VECSXP, n));
             let data_names = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::STRSXP, n));
+            if let Some(parent) = parent {
+                data_list.set_vector_elt(n - 1, parent);
+                data_names.set_string_elt(n - 1, SEXP::charsxp(PARENT_FIELD));
+            }
             for (i, (name, value)) in fields.into_iter().enumerate() {
                 let idx: isize = i.try_into().expect("index exceeds isize::MAX");
                 // Materialise the value and immediately root it in data_list

@@ -529,3 +529,39 @@ test_that("a View's failed result conversion reaches the caller as rust_error", 
 })
 
 # endregion
+
+# region: causes across the trait-ABI boundary (#1874)
+#
+# `counter_raise_error_with_parents(counter)` calls
+#   Counter::raise_error_with_parents() (the trait's default body)
+#     → an error whose cause is a Rust condition with a given call, whose own
+#       cause is the condition R raised
+#     → the vtable shim builds each cause's tagged value into `.mx_parent`
+#     → from_tagged_sexp reads both back into `RCondition::parent`
+#     → the consumer's wrapper raises the chain again.
+
+test_that("both kinds of cause survive the trait-ABI re-panic", {
+  skip_if_not_installed("producer.pkg")
+  library(producer.pkg)
+
+  for (counter in list(new_counter(1L), new_double_counter(1L))) {
+    e <- tryCatch(counter_raise_error_with_parents(counter), cross_parent_top = function(e) e)
+    expect_identical(conditionMessage(e), "top")
+    rust_cause <- e$parent
+    expect_identical(
+      class(rust_cause),
+      c("cross_rust_cause", "rust_error", "simpleError", "error", "condition")
+    )
+    expect_identical(conditionMessage(rust_cause), "rust cause")
+    expect_identical(conditionCall(rust_cause), quote(load(path)))
+    expect_identical(
+      rust_cause$parent,
+      tryCatch(
+        stop(errorCondition("r cause", class = "cross_r_cause", row = 3L, call = quote(read_row(3L)))),
+        error = identity
+      )
+    )
+  }
+})
+
+# endregion

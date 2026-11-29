@@ -45,6 +45,7 @@ fn condition_data_roundtrip_scalars_and_vecs() {
             None,
             Some(fields),
             miniextendr_api::condition::ConditionCall::Inherit,
+            None,
         );
 
         let cond = RCondition::from_tagged_sexp(sexp)
@@ -57,6 +58,7 @@ fn condition_data_roundtrip_scalars_and_vecs() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "test message");
                 assert_eq!(class, vec!["my_test_class"]);
@@ -110,6 +112,7 @@ fn condition_data_roundtrip_no_data() {
             None,
             None, // no data
             miniextendr_api::condition::ConditionCall::Inherit,
+            None,
         );
 
         let cond = RCondition::from_tagged_sexp(sexp).expect("must parse");
@@ -120,6 +123,7 @@ fn condition_data_roundtrip_no_data() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "plain error");
                 assert!(class.is_empty());
@@ -154,6 +158,7 @@ fn condition_data_roundtrip_na_field_survives() {
             None,
             Some(fields),
             miniextendr_api::condition::ConditionCall::Inherit,
+            None,
         );
 
         let cond = RCondition::from_tagged_sexp(sexp).expect("must parse");
@@ -201,6 +206,7 @@ fn condition_data_roundtrip_warning_carries_data() {
             None,
             Some(fields),
             miniextendr_api::condition::ConditionCall::Inherit,
+            None,
         );
 
         let cond = RCondition::from_tagged_sexp(sexp).expect("must parse");
@@ -211,6 +217,7 @@ fn condition_data_roundtrip_warning_carries_data() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "truncated 3 rows");
                 assert_eq!(class, vec!["truncation_warning"]);
@@ -245,6 +252,7 @@ fn condition_class_vector_roundtrip() {
             None,
             None,
             miniextendr_api::condition::ConditionCall::Inherit,
+            None,
         );
         match RCondition::from_tagged_sexp(sexp).expect("tagged") {
             RCondition {
@@ -253,6 +261,7 @@ fn condition_class_vector_roundtrip() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "layered");
                 assert_eq!(class, classes);
@@ -285,6 +294,7 @@ fn result_err_parts_roundtrip() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "too large");
                 assert_eq!(class, vec!["pkg_too_large", "pkg_error"]);
@@ -344,6 +354,7 @@ fn conversion_parts_roundtrip() {
                 class,
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
+                parent: None,
             } => {
                 assert_eq!(message, "invalid 'n' argument: must be positive");
                 assert_eq!(
@@ -385,6 +396,7 @@ fn no_call_marker_roundtrip() {
             None,
             None,
             ConditionCall::None,
+            None,
         );
         let call_slot = sexp.vector_elt(3);
         assert_eq!(call_slot.type_of(), SEXPTYPE::LGLSXP);
@@ -397,6 +409,7 @@ fn no_call_marker_roundtrip() {
                 class,
                 data,
                 call,
+                parent: None,
             } => {
                 assert_eq!(message, "plain");
                 assert_eq!(class, vec!["pkg_override"]);
@@ -588,6 +601,7 @@ unsafe fn make_tagged_with_call_slot(call: miniextendr_api::SEXP) -> miniextendr
                 None,
                 None,
                 ConditionCall::Inherit,
+                None,
             ),
         );
         sexp.get().set_vector_elt(3, call);
@@ -629,6 +643,7 @@ fn arg_error_roundtrip() {
                     class,
                     data,
                     call: got,
+                    parent: None,
                 } => {
                     assert_eq!(message, "'mode' is bad");
                     assert_eq!(class, [CONVERSION_ERROR_CLASS_MARKER]);

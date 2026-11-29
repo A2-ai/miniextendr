@@ -383,12 +383,16 @@ impl Drop for RUnwind {
     }
 }
 
-/// Capacity of the channel carrying abandoned exits' tokens to R's main thread.
+/// Capacity of the channel carrying abandoned exits' tokens and kept
+/// condition objects to R's main thread.
 const ABANDONED_CAPACITY: usize = 64;
 
-/// Sending end of the channel for the tokens of R exits dropped off R's main
-/// thread, where `R_ReleaseObject` would race R. Any thread sends on it.
-static ABANDONED_SENDER: OnceLock<SyncSender<SEXP>> = OnceLock::new();
+/// Sending end of the channel for R objects dropped off R's main thread,
+/// where `R_ReleaseObject` would race R: the tokens of abandoned R exits, and
+/// the condition objects kept as causes
+/// ([`RConditionObject`](crate::condition::RConditionObject)). Any thread
+/// sends on it.
+pub(crate) static ABANDONED_SENDER: OnceLock<SyncSender<SEXP>> = OnceLock::new();
 
 thread_local! {
     /// Receiving end of the abandoned-token channel: set on the thread that
@@ -409,7 +413,8 @@ pub(crate) fn open_abandoned_channel() {
     });
 }
 
-/// Release the tokens of exits dropped off the main thread. An empty channel
+/// Release the objects dropped off the main thread (abandoned exits' tokens,
+/// kept condition objects). An empty channel
 /// is the fast path: `try_iter` stops at once.
 ///
 /// # Safety
@@ -977,6 +982,7 @@ where
                                     call,
                                     None,
                                     call_choice,
+                                    None,
                                 )
                             },
                             call,

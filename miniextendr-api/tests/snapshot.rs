@@ -7,7 +7,9 @@
 
 mod r_test_utils;
 
-use miniextendr_api::condition::{ConditionKind, RCondition, RConditionData, catch_condition};
+use miniextendr_api::condition::{
+    ConditionKind, ConditionParent, RCondition, RConditionData, catch_condition,
+};
 use miniextendr_api::expression::RCall;
 use miniextendr_api::externalptr::{
     ExternalPtr, Sidecar, TypeMismatchError, TypedExternal, rewrite_stored_type_for_tests,
@@ -279,17 +281,13 @@ fn a_save_that_does_not_decode_is_refused_with_its_cause() {
         );
         let RCondition {
             kind: ConditionKind::Error,
-            data,
+            parent: Some(ConditionParent::Rust(cause)),
             ..
         } = &refusal
         else {
             panic!("{refusal:?}")
         };
-        let data = data.as_ref().expect("the parent rides in the data");
-        assert!(
-            data.iter().any(|(name, _)| name == ".mx_parent"),
-            "{data:?}"
-        );
+        assert!(cause.message.contains("-3 is negative"), "{cause:?}");
         // The pointer stays without a value, and refuses again.
         assert!(unsafe { ExternalPtr::<Positive>::wrap_sexp(back.get()) }.is_none());
         assert!(

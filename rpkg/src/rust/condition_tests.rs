@@ -3,7 +3,9 @@
 use miniextendr_api::condition::{
     AsRError, ConditionCall, ConditionKind, RCondition, catch_condition,
 };
-use miniextendr_api::{RValue, miniextendr};
+use miniextendr_api::expression::r_eval_str_global;
+use miniextendr_api::from_r::{SexpError, TryFromSexp};
+use miniextendr_api::{RCallPart, RCallValue, RValue, SEXP, miniextendr};
 
 // region: Simple errors
 
@@ -97,6 +99,7 @@ pub fn test_condition_with_parent_chain() -> i32 {
         class: vec!["pkg_middle".into()],
         data: Some(vec![("step".into(), RValue::Integer(vec![Some(2)]))]),
         call: ConditionCall::None,
+        parent: None,
     }
     .with_parent(root);
     let replaced = RCondition {
@@ -117,6 +120,84 @@ pub fn test_condition_with_parent_chain() -> i32 {
     }
     .with_parent(replaced)
     .with_parent(middle)
+    .raise()
+}
+
+/// The R error `test_condition_with_r_parent` and
+/// `test_condition_from_data_r_parent` take as their cause.
+const R_CAUSE: &str = "stop(errorCondition('bad row', class = 'pkg_r_cause', row = 3L, \
+                       call = quote(read_row(3L))))";
+
+/// An error whose cause is the condition R raised: `e$parent` is R's object
+/// as it is.
+#[miniextendr(noexport)]
+pub fn test_condition_with_r_parent() -> i32 {
+    // SAFETY: R's main thread, inside the call's boundary.
+    let cause = unsafe { r_eval_str_global(R_CAUSE) }.expect_err("stop() raises");
+    RCondition {
+        message: "could not read the table".into(),
+        class: vec!["pkg_error_read".into()],
+        ..Default::default()
+    }
+    .with_parent(cause)
+    .raise()
+}
+
+/// `RCondition::from_data` of an R error: R's message, R's condition as the
+/// parent.
+#[miniextendr(noexport)]
+pub fn test_condition_from_data_r_parent() -> i32 {
+    // SAFETY: R's main thread, inside the call's boundary.
+    let e = unsafe { r_eval_str_global(R_CAUSE) }.expect_err("stop() raises");
+    RCondition::from_data(&e).raise()
+}
+
+/// A row number R checks: past row 2 its conversion evaluates an R check
+/// that raises a classed error, which `?` turns into the conversion error.
+pub struct CheckedRow(i32);
+
+impl TryFromSexp for CheckedRow {
+    type Error = SexpError;
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
+        let row = i32::try_from_sexp(sexp)?;
+        if row > 2 {
+            // SAFETY: R's main thread, inside the call's boundary.
+            unsafe {
+                r_eval_str_global(
+                    "stop(errorCondition('row out of range', class = 'pkg_row_error', row = 3L))",
+                )
+            }?;
+        }
+        Ok(CheckedRow(row))
+    }
+}
+
+/// The row, converted by `CheckedRow`: the argument error of a row past 2
+/// has R's error as its cause.
+/// @param row A row number.
+#[miniextendr(noexport)]
+pub fn test_condition_checked_row(row: CheckedRow) -> i32 {
+    row.0
+}
+
+/// A cause given its own call reports it, not the call of the condition it
+/// causes.
+#[miniextendr(noexport)]
+pub fn test_condition_parent_given_call() -> i32 {
+    let cause = RCondition {
+        message: "no such file".into(),
+        class: vec!["pkg_error_io".into()],
+        call: RCallValue::new("read_setting")
+            .arg(RCallPart::symbol("path"))
+            .into(),
+        ..Default::default()
+    };
+    RCondition {
+        message: "could not load the setting".into(),
+        ..Default::default()
+    }
+    .with_parent(cause)
     .raise()
 }
 

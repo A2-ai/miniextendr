@@ -1567,6 +1567,14 @@ impl crate::condition::RConditionData for REvalError {
     fn __mx_r_condition(&self) -> Option<SEXP> {
         self.raised_by_r.then(|| self.condition())
     }
+
+    /// The condition itself: an error converted from this one (with `?` into
+    /// a [`SexpError`](crate::from_r::SexpError), or by
+    /// [`RCondition::from_data`](crate::condition::RCondition::from_data))
+    /// has R's message, and R's condition object as its `e$parent`.
+    fn __mx_parent(&self) -> Option<crate::condition::ConditionParent> {
+        Some(self.into())
+    }
 }
 
 /// The elements of a character vector (`NA` as `"NA"`); empty for anything
@@ -1575,7 +1583,7 @@ impl crate::condition::RConditionData for REvalError {
 /// # Safety
 ///
 /// R's main thread.
-unsafe fn string_vector(x: SEXP) -> Vec<String> {
+pub(crate) unsafe fn string_vector(x: SEXP) -> Vec<String> {
     if x.type_of() != crate::SEXPTYPE::STRSXP {
         return Vec::new();
     }
@@ -1595,7 +1603,7 @@ unsafe fn string_vector(x: SEXP) -> Vec<String> {
 /// # Safety
 ///
 /// R's main thread; `cond` rooted.
-unsafe fn condition_message(cond: SEXP) -> String {
+pub(crate) unsafe fn condition_message(cond: SEXP) -> String {
     unsafe {
         let call = OwnedProtect::new(RCall::new("conditionMessage").quoted_arg(cond).build());
         if let Caught::Value(message) = try_eval_raw(call.get(), R_BaseEnv) {

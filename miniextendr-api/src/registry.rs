@@ -3669,8 +3669,9 @@ macro_rules! raise_condition_helper_fn {
     .data <- .v$data
     # A cause the Rust side attached (`RCondition::with_parent`) travels as
     # the tagged value `.mx_parent` and becomes the condition object
-    # `e$parent`, as `rlang::abort(parent = )` chains conditions. It is not
-    # signalled, and its classes stay out of this condition's.
+    # `e$parent`, as `rlang::abort(parent = )` chains conditions: built like
+    # this one, or R's own condition object as it is. It is not signalled,
+    # and its classes stay out of this condition's.
     if (is.list(.data) && !is.null(.data[[".mx_parent", exact = TRUE]])) {
       .parent <- .cond(.data[[".mx_parent", exact = TRUE]])
       .data[[".mx_parent"]] <- NULL

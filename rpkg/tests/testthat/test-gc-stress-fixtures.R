@@ -345,6 +345,13 @@ test_that("gc_stress_reval_error_object returns R's condition without the frame 
   expect_null(conditionCall(cond))
 })
 
+test_that("gc_stress_condition_parent keeps R's condition two causes down", {
+  cond <- miniextendr:::gc_stress_condition_parent()
+  expect_identical(class(cond), c("mx_gc_cause", "error", "condition"))
+  expect_identical(conditionMessage(cond), "gc cause")
+  expect_identical(cond$row, 3L)
+})
+
 test_that("vctrs, serde_json and raw-tagged fixtures stay intact under gctorture", {
   skip_gc_stress_if_disabled()
   ns <- getNamespace("miniextendr")

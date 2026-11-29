@@ -94,6 +94,7 @@ fn arg_error_payload() {
             class,
             data,
             call: got_call,
+            parent: None,
         } = cond
         else {
             panic!("expected a conversion RCondition, got {cond:?}");
@@ -167,6 +168,7 @@ fn error_class_vector_and_keyed_data() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "layered");
             assert_eq!(class, vec!["member", "family"]);
@@ -1423,6 +1425,7 @@ fn conversion_err_parts_adds_prefix_param_and_rust_type() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "non-numeric value(s): \"BLQ\" (element 2)".into(),
             class: Vec::new(),
             data: None,
@@ -1446,6 +1449,7 @@ fn conversion_err_parts_adds_prefix_param_and_rust_type() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "must be positive".into(),
             class: vec!["pkg_bad_arg".into(), "pkg_error".into()],
             data: Some(vec![("value".into(), RValue::from(-1))]),
@@ -1465,6 +1469,7 @@ fn conversion_err_parts_adds_prefix_param_and_rust_type() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "got \"abc\"".into(),
             class: Vec::new(),
             data: None,
@@ -1489,6 +1494,7 @@ fn conversion_err_parts_keeps_the_call() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "bad".into(),
             class: Vec::new(),
             data: None,
@@ -1513,6 +1519,7 @@ fn conversion_err_parts_appends_the_crate_class() {
         &crate_class,
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "got character".into(),
             class: Vec::new(),
             data: None,
@@ -1529,6 +1536,7 @@ fn conversion_err_parts_appends_the_crate_class() {
         &crate_class,
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "must be positive".into(),
             class: vec!["pkg_error_negative".into(), "pkg_error".into()],
             data: None,
@@ -1576,6 +1584,7 @@ fn conversion_err_parts_keeps_the_types_own_fields() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "hyperparameter 'beta' must be non-negative".into(),
             class: Vec::new(),
             data: Some(vec![
@@ -1596,6 +1605,7 @@ fn conversion_err_parts_keeps_the_types_own_fields() {
         &[],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "bad".into(),
             class: Vec::new(),
             data: Some(vec![("rust_type".into(), RValue::from("Inner"))]),
@@ -1620,6 +1630,7 @@ fn conversion_err_parts_takes_a_whole_message() {
         &["pkg_error_argument"],
         ErrParts {
             r_condition: None,
+            parent: None,
             message: "got \"zzz\"".into(),
             class: Vec::new(),
             data: None,
@@ -1808,6 +1819,7 @@ fn error_message_only_backcompat() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "plain 42");
             assert!(class.is_empty());
@@ -1827,6 +1839,7 @@ fn error_class_only_backcompat() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "missing field: x");
             assert_eq!(class, vec!["my_error"]);
@@ -1847,6 +1860,7 @@ fn error_single_data_pair() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "v = 41");
             assert!(class.is_empty());
@@ -1881,6 +1895,7 @@ fn error_class_and_data_list_all_value_types() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "out of range");
             assert_eq!(class, vec!["validation_error"]);
@@ -1912,6 +1927,7 @@ fn warning_with_class_and_data() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "dropped");
             assert_eq!(class, vec!["trunc"]);
@@ -1952,6 +1968,7 @@ fn condition_with_class_and_data() {
             class,
             data,
             call: super::ConditionCall::Inherit,
+            parent: None,
         } => {
             assert_eq!(message, "processed 10");
             assert_eq!(class, vec!["progress"]);
@@ -1972,6 +1989,7 @@ fn call_none_on_every_condition_macro() {
             class,
             data,
             call,
+            parent: None,
         } => {
             assert_eq!(message, "plain 1");
             assert!(class.is_empty());
@@ -2006,6 +2024,7 @@ fn call_none_on_every_condition_macro() {
             class,
             data,
             call,
+            parent: None,
         } => {
             assert_eq!(message, "overrides an earlier row");
             assert_eq!(class, vec!["pkg_override"]);
@@ -2237,3 +2256,30 @@ fn debug_fallback_via_macro() {
 }
 
 // endregion
+
+/// A failed element's cause Rust built travels with it into `e$errors`, as
+/// the `.mx_parent` field of its `RValue` tagged value.
+#[test]
+fn tagged_rvalue_keeps_a_rust_cause() {
+    let (kind, parts) = RCondition {
+        message: "element".into(),
+        ..Default::default()
+    }
+    .with_parent(RCondition {
+        message: "cause".into(),
+        class: vec!["pkg_cause".into()],
+        ..Default::default()
+    })
+    .into_parts();
+    let RValue::List(slots) = super::tagged_rvalue(kind, parts) else {
+        panic!("a tagged value is a list");
+    };
+    let (_, RValue::List(data)) = &slots[4] else {
+        panic!("the data slot holds the cause: {:?}", slots[4]);
+    };
+    let [(Some(name), RValue::List(cause))] = data.as_slice() else {
+        panic!("one field, the cause: {data:?}");
+    };
+    assert_eq!(name, ".mx_parent");
+    assert!(matches!(&cause[0].1, RValue::Character(m) if m == &[Some("cause".to_owned())]));
+}
