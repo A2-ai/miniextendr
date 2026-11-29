@@ -1213,7 +1213,7 @@ keep the `String` from `message()`, to carry the failure to another thread.
 - an `RCondition` cause is a condition object with its own classes, message,
   fields and call, built like the raised condition. It can have its own
   parent, so the chain is `e$parent$parent` and so on;
-- an [`REvalError`](#catching-an-r-error-in-rust) cause is the condition R
+- an [`REvalError`](#raising-a-caught-r-error) cause is the condition R
   raised, as it is: `identical()` to what `tryCatch(..., error = identity)`
   would have returned, with R's classes, fields and call.
 
