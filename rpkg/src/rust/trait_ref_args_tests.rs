@@ -140,9 +140,7 @@ pub mod declared {
     }
 }
 
-/// The host of the inherited defaults, derived in the module of its trait
-/// impls (a View finds only an impl written in its type's module, #2440) and
-/// without `RefArgOther` in scope.
+/// The host of the inherited defaults, without `RefArgOther` in scope.
 pub mod implemented {
     use super::declared::{DefaultRefArgs, GenericDefaultRefArgs};
     use miniextendr_api::{ExternalPtr, miniextendr};
