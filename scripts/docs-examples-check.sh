@@ -20,7 +20,8 @@
 # plus N - 2.
 #
 # Usage: scripts/docs-examples-check.sh [file.md ...]
-#   (default: docs/*.md and minirextendr/inst/claude/skills/*/SKILL.md)
+#   (default: docs/*.md, the end-user skills and minirextendr/vignettes/*.Rmd;
+#   a vignette's fences count the same, the marker is an HTML comment)
 # Needs R, like every miniextendr-api build (its build.rs runs `R RHOME`).
 set -euo pipefail
 
@@ -31,7 +32,7 @@ crate="$target/docs-examples"
 if [ "$#" -gt 0 ]; then
   files=("$@")
 else
-  files=("$repo"/docs/*.md "$repo"/minirextendr/inst/claude/skills/*/SKILL.md)
+  files=("$repo"/docs/*.md "$repo"/minirextendr/inst/claude/skills/*/SKILL.md "$repo"/minirextendr/vignettes/*.Rmd)
 fi
 
 rm -rf "$crate/src"

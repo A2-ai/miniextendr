@@ -324,6 +324,7 @@ jobs:
               - 'scripts/docs-to-site.sh'
               - 'scripts/docs-examples-check.sh'
               - 'minirextendr/inst/claude/skills/**'
+              - 'minirextendr/vignettes/**'
               - '.github/workflows/**'
 
   # ===========================================================================
@@ -357,7 +358,7 @@ jobs:
 
   # ===========================================================================
   # Docs examples: `cargo check` the Rust blocks marked
-  # `<!-- docs-examples-check -->` in docs/ and the end-user skills. The docs
+  # `<!-- docs-examples-check -->` in docs/, the end-user skills and the vignettes. The docs
   # filter covers every .rs and Cargo change too, so an API change that
   # breaks a marked example fails here as well as a doc edit does. A separate
   # job rather than a Sync Checks step: Sync Checks skips docs-only changes.

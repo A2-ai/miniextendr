@@ -536,9 +536,10 @@ impl_builtin_altrep_family!(
 //
 // Note: IntoR is NOT implemented here for Vec types because there are already
 // existing IntoR implementations that copy data to R eagerly. To get ALTREP
-// behavior, use wrapper structs:
-//   #[miniextendr(class = "MyVec")]
-//   pub struct MyVecClass(pub Vec<i32>);
+// behavior, call `.into_sexp_altrep()` or put the `Vec` in a struct with a
+// bare `#[derive(Altrep)]`:
+//   #[derive(miniextendr_api::Altrep)]
+//   pub struct MyVec(pub Vec<i32>);
 //
 // Each type uses a static OnceLock to cache the ALTREP class handle, which is
 // registered on first use with the current package's name (from ALTREP_PKG_NAME).

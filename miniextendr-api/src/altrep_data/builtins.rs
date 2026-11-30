@@ -557,13 +557,15 @@ impl_dataptr_vec!(RLogical => i32);
 // Unlike Vec<T>, it has no capacity field - just ptr + len (2 words).
 // This makes it more memory-efficient for fixed-size data.
 //
-// Box<[T]> CAN be used directly with ALTREP via the proc-macro:
+// Box<[T]> CAN be used directly with ALTREP via the derive: a bare
+// `#[derive(Altrep)]` on a struct with one `Box<[i32]>` field exposes it as an
+// integer vector.
 // ```
-// #[miniextendr(class = "BoxedInts")]
-// pub struct BoxedIntsClass(Box<[i32]>);
+// #[derive(miniextendr_api::Altrep)]
+// pub struct BoxedInts(Box<[i32]>);
 // ```
 //
-// Or use these trait implementations in custom wrapper structs.
+// Or use these trait implementations in a manual `Alt*Data` impl.
 
 impl_len_boxed!(i32);
 impl_altinteger_slice!(Box<[i32]>);
