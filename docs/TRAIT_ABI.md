@@ -346,8 +346,11 @@ function body, a trait shim, a guarded callback) the View calls the shim under
 unwind through the caller's frames, so their values drop as well, and the
 caller's boundary resumes it, so the R caller sees the exit unchanged (#1507).
 Outside a boundary nothing could resume it, so the View calls the shim
-directly, and the jump passes over the calling frames. Inside a boundary, each
-View call costs one continuation token (`R_MakeUnwindCont`).
+directly, and the jump passes over the calling frames. Inside a boundary, a
+View call takes the thread's spare continuation token and puts it back when the
+shim returns, so it allocates nothing. A nested call, or the first one after an
+R exit (which keeps its token until the boundary resumes it), makes a token
+with `R_MakeUnwindCont`.
 
 ## Multiple Traits Per Type
 
