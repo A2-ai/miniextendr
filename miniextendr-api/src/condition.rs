@@ -3795,6 +3795,11 @@ impl RCondition {
     /// `"condition"` → the kind of that name. Unknown kinds degrade to
     /// [`ConditionKind::Error`] with the kind string prefixed to the message.
     ///
+    /// A message slot holding the condition object R raised (an
+    /// [`REvalError`](crate::expression::REvalError) as a trait method's
+    /// return conversion error) is read as [`RCondition::from_data`] reads
+    /// that error: R's message, with R's object as the `parent`.
+    ///
     /// # Safety
     ///
     /// Must be called from R's main thread.
@@ -3825,7 +3830,7 @@ impl RCondition {
 
         // It's a tagged SEXP. Read the elements.
         // Both 3-element (legacy) and 4-element (condition) forms have:
-        //   [0] = error message (STRSXP)
+        //   [0] = error message (STRSXP), or the condition object R raised
         //   [1] = kind string (STRSXP)
         //   [2] = class name or NULL (only in 4-element form; absent in legacy)
 
@@ -3839,11 +3844,32 @@ impl RCondition {
             return None;
         }
 
+        // The message slot holds a condition object when the error was the
+        // condition R raised (`RConditionData::__mx_r_condition`: an
+        // `REvalError` as a trait method's return conversion error, #2437).
+        // Read across a View like an `REvalError` converted into a Rust
+        // condition (`RCondition::from_data`): R's message, with R's object
+        // as the cause.
         let msg_sexp = sexp.vector_elt(0);
-        let msg: String = msg_sexp
-            .string_elt_str(0)
-            .unwrap_or("<invalid error message>")
-            .to_string();
+        let r_object = (msg_sexp.is_list() && msg_sexp.inherits_class(c"condition")).then(|| {
+            // SAFETY: R's main thread; `msg_sexp` is reachable from the
+            // guarded `sexp`.
+            unsafe {
+                RConditionObject::new(
+                    msg_sexp,
+                    crate::expression::condition_message(msg_sexp),
+                    crate::expression::string_vector(msg_sexp.get_class()),
+                )
+            }
+        });
+        let msg: String = match &r_object {
+            Some(object) => object.message().to_string(),
+            None if msg_sexp.is_character() => msg_sexp
+                .string_elt_str(0)
+                .unwrap_or("<invalid error message>")
+                .to_string(),
+            None => "<invalid error message>".to_string(),
+        };
 
         let kind_sexp = sexp.vector_elt(1);
         let kind: &str = kind_sexp
@@ -3891,7 +3917,7 @@ impl RCondition {
         // (see `error_value::condition_parts_value`), read back into `parent`:
         // one whose message slot holds a condition object is the condition R
         // raised, kept as it is; any other is decoded like this one.
-        let mut parent: Option<ConditionParent> = None;
+        let mut parent: Option<ConditionParent> = r_object.map(ConditionParent::R);
         let data: Option<ConditionData> = if len >= 5 {
             let data_sexp = sexp.vector_elt(4);
             if data_sexp.is_nil() || !data_sexp.is_list() {
