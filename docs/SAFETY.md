@@ -98,9 +98,16 @@ R_UnwindProtect_C_unwind(
 static R_CONTINUATION_TOKEN: OnceLock<SEXP> = OnceLock::new();
 ```
 
-A single global token (created via `R_MakeUnwindCont`, preserved with
-`R_PreserveObject`) is used for all unwind operations. This avoids leaking
+`with_r_unwind_protect` uses a single global token (created via
+`R_MakeUnwindCont`, preserved with `R_PreserveObject`). This avoids leaking
 one token per thread.
+
+`call_unwinding` (the `R_UnwindProtect` behind `eval_with_handlers`,
+`REnv::get` / `define` and a View call inside a boundary) turns an R exit into
+a Rust unwind (`RUnwind`), so its token must be private to the evaluation that
+exited: the `RUnwind` carries it until the boundary resumes the jump. A call
+that returns gives its token back to a per-thread spare, which the next call
+takes, so only a nested call or the first after an exit makes a token.
 
 **Invariant**: The token is created on first use on the main thread and remains
 valid for the entire R session.
