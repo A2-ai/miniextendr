@@ -3,16 +3,51 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 
+/// How a shim reads one argument that no `TryFromSexp` converts: the dots, or
+/// a borrowed external value (#2134). Every other argument converts. The View
+/// passes the dots' list and takes an external value as its R object.
+pub(crate) enum Unconverted {
+    /// `&Dots`: R's `list(...)`.
+    Dots,
+    /// `&T` / `&mut T` / a view of an `ExternalPtr` type, or an `Option` of
+    /// one, borrowed for the call as a C wrapper borrows it (#2106). Boxed:
+    /// it holds the parsed types, the dots nothing.
+    External(Box<crate::externalptr_args::ExternalArg>),
+}
+
+impl Unconverted {
+    /// `ty`'s kind, unless the parameter is `convert` (#2110), which takes a
+    /// written reference through its own `TryFromSexp`. `&Self` / `&mut Self`
+    /// keep their own handle path ([`borrow`], [`alias_checks`]).
+    pub(crate) fn of(ty: &syn::Type, convert: bool) -> Option<Self> {
+        if crate::type_inspect::self_ref_mutability(ty).is_some() {
+            return None;
+        }
+        if matches!(
+            crate::miniextendr_fn::dots_kind(ty),
+            Some(crate::miniextendr_fn::DotsKind::Forced)
+        ) && matches!(ty, syn::Type::Reference(r) if r.mutability.is_none())
+        {
+            return Some(Self::Dots);
+        }
+        if convert {
+            return None;
+        }
+        crate::externalptr_args::external_arg(ty).map(|external| Self::External(Box::new(external)))
+    }
+}
+
 /// Check native arguments before conversion can create references. Arity
 /// must already be checked, and the caller must be inside the shim's R unwind
-/// boundary. `&Self` uses ExternalPtr handles and its separate address check.
+/// boundary. `&Self` uses ExternalPtr handles and its separate address check;
+/// the dots and borrowed external values convert nothing.
 ///
 /// An argument that [`argument`] converts through plain `TryFromSexp` can be
 /// prepared, so an `Either` is checked against the arm its conversion takes
 /// (#1504): the check declares its [`prepared_binding`], which [`argument`]
-/// converts from.
+/// converts from. Each argument comes with its `convert` flag.
 pub(crate) fn native_borrow_checks<'a>(
-    args: impl IntoIterator<Item = (usize, String, &'a syn::Type)>,
+    args: impl IntoIterator<Item = (usize, String, &'a syn::Type, bool)>,
     argv: &syn::Ident,
     targets: Option<&[syn::Ident]>,
 ) -> TokenStream {
@@ -22,8 +57,10 @@ pub(crate) fn native_borrow_checks<'a>(
     let mut guarded_values = Vec::new();
     let mut metadata = Vec::new();
     let mut preparations = Vec::new();
-    for (index, name, ty) in args {
-        if crate::type_inspect::self_ref_mutability(ty).is_some() {
+    for (index, name, ty, convert) in args {
+        if crate::type_inspect::self_ref_mutability(ty).is_some()
+            || Unconverted::of(ty, convert).is_some()
+        {
             continue;
         }
         let input = quote! { unsafe { *#argv.add(#index) } };
@@ -98,9 +135,15 @@ fn prepared_binding(index: usize) -> syn::Ident {
 }
 
 /// Convert one shim argument with the C wrapper's structured error arm.
-/// Arity and native alias checks must run first. Self handles are borrowed
-/// later, after their address checks; rooted views retain a local scope until
-/// the method's return has been converted.
+/// Arity and native alias checks must run first. Self handles and borrowed
+/// external values are borrowed later ([`borrow`], [`external_borrow`]),
+/// after the address checks; rooted views retain a local scope until the
+/// method's return has been converted. `convert` is the parameter's
+/// `convert` flag (#2110).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument's position, names, type and flags, shared by both shim generators"
+)]
 pub(crate) fn argument(
     name: &syn::Ident,
     diagnostic_name: &str,
@@ -109,10 +152,44 @@ pub(crate) fn argument(
     index: usize,
     argv: &syn::Ident,
     target: Option<&syn::Ident>,
+    convert: bool,
 ) -> TokenStream {
     let target = target.filter(|_| crate::type_inspect::self_ref_mutability(ty).is_none());
     let input = quote! { unsafe { *#argv.add(#index) } };
     let r_name = crate::r_wrapper_builder::normalize_r_arg_string(diagnostic_name);
+    match Unconverted::of(ty, convert) {
+        // The View passes the dots' list (#2134).
+        Some(Unconverted::Dots) => {
+            let storage = format_ident!(
+                "__mx_dots_{}",
+                crate::naming::unraw(name),
+                span = proc_macro2::Span::mixed_site()
+            );
+            return quote! {
+                let #storage = ::miniextendr_api::dots::Dots { inner: #input };
+                let #name = &#storage;
+            };
+        }
+        // The View passes the R object; [`external_borrow`] borrows the
+        // handle after the address checks (#2134).
+        Some(Unconverted::External(external)) => {
+            let self_ty: syn::Type = syn::parse_quote!(#impl_ty);
+            // The error arm reads no witness: the handle's error is the
+            // `SexpError` of every external argument.
+            let err_arm =
+                crate::rust_conversion_builder::shim_conversion_err_arm(&r_name, ty, None, None);
+            return crate::externalptr_args::handle_conversion(
+                name,
+                &input,
+                ty,
+                &external,
+                Some(&self_ty),
+                target,
+                err_arm,
+            );
+        }
+        None => {}
+    }
     let (setup, binding, mut read_ty, mut conversion, rooted) = if let Some(mutable) =
         crate::type_inspect::self_ref_mutability(ty)
     {
@@ -257,6 +334,27 @@ pub(crate) fn borrow(name: &syn::Ident, mutable: bool) -> TokenStream {
             let #name = &*#guard;
         }
     }
+}
+
+/// Borrow a borrowed external argument (`&T`, `&mut T`, a view, or an
+/// `Option` of one) from the handle [`argument`] converted, for the rest of
+/// the shim, as a C wrapper borrows it (#2106, #2134). Nothing for any other
+/// argument. `inferred`: the handle's type came from a copied signature's
+/// witness, so the borrow infers `T` from it.
+pub(crate) fn external_borrow(
+    name: &syn::Ident,
+    ty: &syn::Type,
+    convert: bool,
+    impl_ty: &impl quote::ToTokens,
+    inferred: bool,
+) -> TokenStream {
+    let Some(Unconverted::External(external)) = Unconverted::of(ty, convert) else {
+        return TokenStream::new();
+    };
+    let self_ty: syn::Type = syn::parse_quote!(#impl_ty);
+    let value =
+        (!inferred).then(|| crate::externalptr_args::replace_self(&external.value, Some(&self_ty)));
+    crate::externalptr_args::arg_borrow(name, &external, value.as_ref())
 }
 
 /// Reject overlapping Self arguments before any of their references exist.

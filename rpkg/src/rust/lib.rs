@@ -421,6 +421,7 @@ mod trait_impl_module_tests;
 mod trait_marker_tests;
 mod trait_method_options_tests;
 mod trait_r6_collision;
+mod trait_ref_args_tests;
 mod type_mismatch_tests;
 mod typed_dataframe_tests;
 mod unified_dataframe_tests;

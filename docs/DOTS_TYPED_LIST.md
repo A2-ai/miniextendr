@@ -170,7 +170,7 @@ Where it is accepted:
 - Standalone functions, `s3(...)` functions, and the impl-block methods of every class system: env, R6, S3, S4 (also through S4's `.local` rewrite), S7 (dispatch and the `<Class>_<method>` shortcut) and vctrs (static methods and protocol methods such as `format()`). The R formals are the same as for `&Dots`; the `.Call()` passes `environment()` at the position of `...`.
 - The parameter is taken by value with the whole type `LazyDots` (optionally `LazyDots<'_>` or a path ending in it). `&LazyDots`, `Option<LazyDots>` and `Missing<LazyDots>` are compile errors: the dots are always present (`len()` is 0 when the call passes none).
 - It takes no per-parameter option (`default`, `coerce`, `match_arg`, `no_na`, ...) and no `dots = typed_list!(...)`, which validates a forced list.
-- Trait methods and `extern "C-unwind"` functions refuse it: a trait method's arguments cross the trait ABI as converted values, and `.Call()` reaches an `extern` function without a generated wrapper.
+- Trait methods and `extern "C-unwind"` functions refuse it: a trait method's arguments cross the trait ABI as values, and the frame is none (a trait method takes `&Dots`, which crosses as its list, #2134), and `.Call()` reaches an `extern` function without a generated wrapper.
 - A `LazyDots` value is `!Send`: it stays on R's main thread.
 - A function without one keeps its wrapper byte for byte.
 

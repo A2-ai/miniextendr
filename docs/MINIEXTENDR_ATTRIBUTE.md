@@ -1479,7 +1479,7 @@ impl Person {
 | `not_inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |
 | `no_na(p, q)` | R check `!anyNA(p)`; on a type that reads more values as missing than `anyNA()` sees (`AsNumeric*`, `AsInteger*`, `AsCharacter*`, and aliases or derived newtypes of them), the converted value is checked too; on an `Either`, only after the conversion, for the arm taken ([Parameter Attributes](#parameter-attributes)) |
 | `no_na(p(message = "..."))` | The same check, failing with your message |
-| `convert(p, q)` | Convert the reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait impl methods |
+| `convert(p, q)` | Convert the reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
 | `preconditions` / `no_preconditions` | Keep or drop the type-derived R checks of this method's parameters, over the impl block's (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `preconditions(p, q)` / `no_preconditions(p)` | The same for the named parameters only, over the method's own |
 | `formal(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals-formal)); not on trait methods or S7 property accessors |

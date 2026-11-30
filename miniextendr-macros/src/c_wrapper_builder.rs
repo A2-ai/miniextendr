@@ -599,7 +599,12 @@ impl CWrapperContext {
             .chain(self.convert_params.iter().cloned())
             .collect();
         let self_ty: Option<syn::Type> = self.type_context.as_ref().map(|t| syn::parse_quote!(#t));
-        crate::externalptr_args::arg_borrows(&self.inputs, &unborrowed, self_ty.as_ref())
+        crate::externalptr_args::arg_borrows(
+            &self.inputs,
+            &unborrowed,
+            self_ty.as_ref(),
+            self.inferred_signature.is_some(),
+        )
     }
 
     /// Generates the `extern "C-unwind"` wrapper, which runs on R's main thread.

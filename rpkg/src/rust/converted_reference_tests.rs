@@ -128,6 +128,9 @@ impl ConvertedRefHost {
 
 #[miniextendr]
 pub trait ConvertedReads {
+    /// `Integers` is an alias of `[i32]`, no external value: the
+    /// declaration says so, for its View and every impl (#2134).
+    #[miniextendr(convert(values))]
     fn total(&self, values: &Integers) -> i32;
 }
 
