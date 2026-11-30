@@ -5,11 +5,63 @@
 //! the actual method item instead. Conversion errors remain concrete at the
 //! generated call site, preserving the condition-class probes.
 
-use crate::from_r::NativeBorrow;
+use crate::externalptr::{ExternalPtr, ExternalPtrMut, ExternalPtrRef, TypedExternal};
 use crate::from_r::prepared::Prepared;
+use crate::from_r::{NativeBorrow, SexpError};
 use crate::gc_protect::Root;
 use crate::{SEXP, TryFromRoot, TryFromSexp};
 use core::marker::PhantomData;
+
+/// A borrowed external argument's type (`&T`, `&mut T`, `ExternalPtrRef<'_,
+/// T>`, `ExternalPtrMut<'_, T>`): the `T` whose handle the generated wrapper
+/// converts the argument to, then borrows (#2106, #2134).
+#[doc(hidden)]
+pub trait ExternalArgument {
+    /// The external value the argument borrows.
+    type Value: TypedExternal;
+}
+
+impl<T: TypedExternal> ExternalArgument for &T {
+    type Value = T;
+}
+
+impl<T: TypedExternal> ExternalArgument for &mut T {
+    type Value = T;
+}
+
+impl<T: TypedExternal> ExternalArgument for ExternalPtrRef<'_, T> {
+    type Value = T;
+}
+
+impl<T: TypedExternal> ExternalArgument for ExternalPtrMut<'_, T> {
+    type Value = T;
+}
+
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<A> {
+    /// The handle of a borrowed external argument, converted as a
+    /// wrapper converts a `&T` it can name (`from_r::__mx_external_arg`).
+    pub fn external_handle(&self, input: SEXP) -> Result<ExternalPtr<A::Value>, SexpError> {
+        crate::from_r::__mx_external_arg(input)
+    }
+}
+
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<Option<A>> {
+    /// [`Argument::external_handle`] for an `Option`: `NULL` is `None`.
+    pub fn optional_external_handle(
+        &self,
+        input: SEXP,
+    ) -> Result<Option<ExternalPtr<A::Value>>, SexpError> {
+        crate::from_r::__mx_optional_external_arg(input)
+    }
+}
 
 /// An inferred method argument type, used only by generated wrappers.
 #[doc(hidden)]
@@ -54,6 +106,23 @@ impl<T> Argument<T> {
         T: TryFromRoot<'a>,
     {
         T::try_from_root(input)
+    }
+
+    /// Refuse, when the wrapper is compiled, a `convert` argument taken as
+    /// `&mut` whose converter declares no `NATIVE_BORROW`: the alias check
+    /// would skip it (#2110). A wrapper that can name the type asserts the
+    /// same in a `const` item.
+    pub fn require_native_borrow(&self)
+    where
+        T: TryFromSexp,
+    {
+        const {
+            assert!(
+                T::NATIVE_BORROW.is_some(),
+                "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to declare \
+                 `NATIVE_BORROW`: the wrapper's alias check reads it before any reference exists"
+            );
+        }
     }
 
     /// The ordinary converter's alias-preflight metadata.

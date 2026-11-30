@@ -6,7 +6,7 @@ error[E0277]: `str` is not a type an `ExternalPtr` stores
    |
    = help: the trait `TypedExternal` is not implemented for `str`
    = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `str` through an external pointer, as the object of a `#[miniextendr]` impl or a `&str` / `&mut str` parameter
-   = note: a parameter whose `&str` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl method)
+   = note: a parameter whose `&str` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl or trait method)
 help: the trait `TypedExternal` is implemented for `std::string::String`
   --> $WORKSPACE/miniextendr-api/src/externalptr_std.rs
    |
@@ -43,7 +43,7 @@ error[E0277]: `[i32]` is not a type an `ExternalPtr` stores
    |
    = help: the trait `TypedExternal` is not implemented for `[i32]`
    = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `[i32]` through an external pointer, as the object of a `#[miniextendr]` impl or a `&[i32]` / `&mut [i32]` parameter
-   = note: a parameter whose `&[i32]` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl method)
+   = note: a parameter whose `&[i32]` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl or trait method)
 help: the following other types implement trait `TypedExternal`
   --> $WORKSPACE/miniextendr-api/src/externalptr_std.rs
    |

@@ -1,4 +1,4 @@
-error: unknown #[miniextendr] option on trait method; expected `skip` or `r_name`
+error: unknown #[miniextendr] option on trait method; expected `skip`, `r_name` or `convert`
  --> tests/ui/trait_method_unknown_option.rs:7:19
   |
 7 |     #[miniextendr(typo_option)]

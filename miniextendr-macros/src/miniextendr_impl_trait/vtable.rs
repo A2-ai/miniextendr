@@ -446,6 +446,14 @@ fn generate_concrete_vtable_shims(
 
         let diagnostic_names = declared_param_names(declaration, method_ident)
             .expect("trait metadata includes each callback's argument names");
+        // `convert(p)` (#2110): a reference converted through its own
+        // `TryFromSexp`, not borrowed as an external value (#2134).
+        let converts = |name: &syn::Ident| {
+            method
+                .per_param
+                .get(&crate::naming::ident_name(name))
+                .is_some_and(|attrs| attrs.convert)
+        };
 
         // Generate argument extraction (concrete types, no generics)
         let arg_extractions: Vec<TokenStream> = method
@@ -472,6 +480,7 @@ fn generate_concrete_vtable_shims(
                             .inherited_signature
                             .then(|| crate::trait_signature::argument_ident(&name))
                             .as_ref(),
+                        converts(&name),
                     )
                 } else {
                     quote::quote! {}
@@ -520,7 +529,9 @@ fn generate_concrete_vtable_shims(
                     syn::FnArg::Receiver(_) => None,
                 }))
                 .enumerate()
-                .map(|(index, (_, ty))| (index, diagnostic_names[index].clone(), ty)),
+                .map(|(index, (name, ty))| {
+                    (index, diagnostic_names[index].clone(), ty, converts(name))
+                }),
             &argv,
             targets.as_deref(),
         );
@@ -554,6 +565,22 @@ fn generate_concrete_vtable_shims(
         let self_borrows = self_refs
             .iter()
             .map(|(name, mutable, _)| crate::trait_self_ref::borrow(name, *mutable));
+        let external_borrows: Vec<_> = param_names
+            .iter()
+            .zip(method.sig.inputs.iter().filter_map(|arg| match arg {
+                syn::FnArg::Typed(pt) => Some(pt.ty.as_ref()),
+                syn::FnArg::Receiver(_) => None,
+            }))
+            .map(|(name, ty)| {
+                crate::trait_self_ref::external_borrow(
+                    name,
+                    ty,
+                    converts(name),
+                    concrete_type,
+                    method.inherited_signature,
+                )
+            })
+            .collect();
 
         // Generate method call using fully-qualified syntax to avoid ambiguity
         // with generic trait paths like `RExtend<i32>::method()` where `<` would
@@ -630,6 +657,7 @@ fn generate_concrete_vtable_shims(
                     #(#arg_extractions)*
                     #alias_checks
                     #(#self_borrows)*
+                    #(#external_borrows)*
                     #receiver
                     let result = #invocation;
                     #result_conversion
@@ -641,9 +669,12 @@ fn generate_concrete_vtable_shims(
     quote::quote! { #(#shims)* }
 }
 
-/// Inherit only declaration-level R naming/export metadata. The implementation
-/// owns its execution options, docs and signatures; an explicit impl rename
-/// wins, while a declaration's skipped method is never exported accidentally.
+/// Inherit only declaration-level R naming/export metadata and its
+/// `convert(...)` list. The implementation owns its execution options, docs
+/// and signatures; an explicit impl rename wins, while a declaration's skipped
+/// method is never exported accidentally. A declared `convert` parameter is
+/// `convert` in every impl (#2134): the declaration's shims and View already
+/// treat it so.
 pub(super) fn inherit_method_metadata(
     implementation: &mut ItemImpl,
     declaration: &[syn::TraitItemFn],
@@ -669,6 +700,40 @@ pub(super) fn inherit_method_metadata(
         }
         if inherited.skip && !own.skip {
             method.attrs.push(syn::parse_quote!(#[miniextendr(skip)]));
+        }
+        // Spelled as the impl names the parameter at that position, so it
+        // joins any `convert` the impl writes itself; a pattern takes the
+        // declared name, which the wrappers' rekeying accepts too.
+        let typed = |sig: &syn::Signature| -> Vec<syn::PatType> {
+            sig.inputs
+                .iter()
+                .filter_map(|arg| match arg {
+                    syn::FnArg::Typed(arg) => Some(arg.clone()),
+                    syn::FnArg::Receiver(_) => None,
+                })
+                .collect()
+        };
+        let convert: Vec<syn::Ident> = typed(&declared.sig)
+            .into_iter()
+            .zip(typed(&method.sig))
+            .filter_map(|(declared, own)| {
+                let syn::Pat::Ident(declared) = declared.pat.as_ref() else {
+                    return None;
+                };
+                inherited
+                    .per_param
+                    .get(&crate::naming::ident_name(&declared.ident))
+                    .is_some_and(|attrs| attrs.convert)
+                    .then(|| match own.pat.as_ref() {
+                        syn::Pat::Ident(own) => own.ident.clone(),
+                        _ => declared.ident.clone(),
+                    })
+            })
+            .collect();
+        if !convert.is_empty() {
+            method
+                .attrs
+                .push(syn::parse_quote!(#[miniextendr(convert(#(#convert),*))]));
         }
     }
     Ok(())

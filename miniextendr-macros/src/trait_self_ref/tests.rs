@@ -12,7 +12,7 @@ fn native_preflight_preserves_argument_positions_around_self_references() {
         types
             .iter()
             .enumerate()
-            .map(|(i, ty)| (i, format!("arg{i}"), ty)),
+            .map(|(i, ty)| (i, format!("arg{i}"), ty, false)),
         &argv,
         None,
     );
@@ -25,7 +25,101 @@ fn native_preflight_preserves_argument_positions_around_self_references() {
     assert!(output.contains("__mx_prepared_1"));
     assert!(!output.contains("arg0"));
     assert!(!output.contains("arg2"));
-    assert!(native_borrow_checks([(0, "other".into(), &types[0])], &argv, None).is_empty());
+    assert!(native_borrow_checks([(0, "other".into(), &types[0], false)], &argv, None).is_empty());
+}
+
+/// The dots and a borrowed external value convert nothing, so the alias
+/// preflight skips them; a `convert` reference converts and is checked
+/// (#2134).
+#[test]
+fn native_preflight_skips_dots_and_external_values() {
+    let dots: syn::Type = syn::parse_quote!(&Dots);
+    let other: syn::Type = syn::parse_quote!(&mut Counter);
+    let argv = format_ident!("argv");
+    assert!(
+        native_borrow_checks(
+            [
+                (0, "dots".into(), &dots, false),
+                (1, "other".into(), &other, false)
+            ],
+            &argv,
+            None,
+        )
+        .is_empty()
+    );
+    let output =
+        native_borrow_checks([(0, "values".into(), &other, true)], &argv, None).to_string();
+    assert!(
+        output.contains("< & mut Counter as :: miniextendr_api :: TryFromSexp > :: NATIVE_BORROW"),
+        "{output}"
+    );
+}
+
+/// How a shim reads each kind of argument (#2134): the dots from their
+/// list, an external value as its object's handle (through the witness of a
+/// copied signature), `&Self` and `convert` references as before.
+#[test]
+fn shim_arguments_by_kind() {
+    let argv = format_ident!("argv");
+    let impl_ty = format_ident!("Host");
+    let read = |ty: syn::Type, target: Option<&syn::Ident>, convert: bool| {
+        argument(
+            &format_ident!("x"),
+            "x",
+            &ty,
+            &impl_ty,
+            0,
+            &argv,
+            target,
+            convert,
+        )
+        .to_string()
+    };
+    let dots = read(syn::parse_quote!(&Dots), None, false);
+    assert!(
+        dots.contains("let __mx_dots_x = :: miniextendr_api :: dots :: Dots { inner : unsafe { * argv . add (0usize) } } ; let x = & __mx_dots_x ;"),
+        "{dots}"
+    );
+    let external = read(syn::parse_quote!(&mut Counter), None, false);
+    assert!(external.contains("let mut __mx_ptr_x"), "{external}");
+    assert!(
+        external.contains("__mx_external_arg :: < Counter > (unsafe { * argv . add (0usize) })"),
+        "{external}"
+    );
+    assert!(external.contains("conversion_error_class"), "{external}");
+    let target = format_ident!("__mx_type_x");
+    let inherited = read(syn::parse_quote!(Option<&Counter>), Some(&target), false);
+    assert!(
+        inherited
+            .contains("__mx_type_x . optional_external_handle (unsafe { * argv . add (0usize) })"),
+        "{inherited}"
+    );
+    let own = read(syn::parse_quote!(&Self), None, false);
+    assert!(own.contains("ExternalPtr < Host >"), "{own}");
+    let converted = read(syn::parse_quote!(&Values), None, true);
+    assert!(
+        converted.contains("prepared :: convert :: < & Values >"),
+        "{converted}"
+    );
+}
+
+/// The borrow names `T` unless a witness inferred the handle's type.
+#[test]
+fn external_borrows_name_or_infer_the_value() {
+    let impl_ty = format_ident!("Host");
+    let ty: syn::Type = syn::parse_quote!(&Self);
+    assert!(external_borrow(&format_ident!("x"), &ty, false, &impl_ty, false).is_empty());
+    let ty: syn::Type = syn::parse_quote!(Option<&Self>);
+    let named = external_borrow(&format_ident!("x"), &ty, false, &impl_ty, false).to_string();
+    assert!(named.contains("__mx_borrow :: < Host >"), "{named}");
+    let ty: syn::Type = syn::parse_quote!(&mut Counter);
+    let inferred = external_borrow(&format_ident!("x"), &ty, false, &impl_ty, true).to_string();
+    assert!(
+        inferred.contains("__mx_borrow_mut (& mut __mx_ptr_x)"),
+        "{inferred}"
+    );
+    assert!(!inferred.contains("::<"), "{inferred}");
+    assert!(external_borrow(&format_ident!("x"), &ty, true, &impl_ty, false).is_empty());
 }
 
 #[test]

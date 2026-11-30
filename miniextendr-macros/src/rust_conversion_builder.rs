@@ -399,12 +399,11 @@ impl RustConversionBuilder {
         if self.explicit_conversion(pat_type) {
             let reference = crate::externalptr_args::conversion_reference(ty)
                 .expect("validated convert parameter");
-            let ty = crate::type_inspect::erase_lifetimes(ty);
-            return Some(if reference.mutability.is_none() {
-                quote! { <#ty as ::miniextendr_api::TryFromRoot<'_>>::NATIVE_BORROW }
-            } else {
-                quote! { <#ty as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW }
-            });
+            return Some(self.borrow_metadata_for(
+                ty,
+                &pat_ident.ident,
+                reference.mutability.is_none(),
+            ));
         }
         if crate::type_inspect::call_marker(ty).is_some()
             || crate::type_inspect::unevaluated_param(ty).is_some()
@@ -672,6 +671,13 @@ impl RustConversionBuilder {
             return vec![stmt];
         }
 
+        // A copied trait signature (#2123) may name a type that resolves only
+        // in the declaration's module: its conversions take their type from
+        // the witness inferred from the concrete method instead.
+        let target = self
+            .inferred_types
+            .then(|| crate::trait_signature::argument_ident(ident));
+
         // A borrowed external argument (#2106) converts to its handle here;
         // the C wrapper borrows it after every conversion
         // (`externalptr_args::arg_borrows`).
@@ -683,17 +689,11 @@ impl RustConversionBuilder {
                 ty,
                 &external,
                 self.self_type.as_ref(),
+                target.as_ref(),
                 err_arm,
             );
             return vec![stmt];
         }
-
-        // A copied trait signature (#2123) may name a type that resolves only
-        // in the declaration's module: its plain conversions take their type
-        // from the witness inferred from the concrete method instead.
-        let target = self
-            .inferred_types
-            .then(|| crate::trait_signature::argument_ident(ident));
 
         let param_name = crate::naming::ident_name(ident);
         let layered_choice = self
@@ -743,26 +743,40 @@ impl RustConversionBuilder {
             // Mutable references still use the raw conversion: a
             // copyable Root proves liveness, not exclusive access. The wrapper
             // preflights this converter's metadata before any reference exists.
-            let binding_ty = crate::type_inspect::erase_lifetimes(ty);
             let span = ty.span();
+            let mutable = crate::externalptr_args::conversion_reference(ty)
+                .is_some_and(|r| r.mutability.is_some());
             // `NATIVE_BORROW` defaults to `None`, which the preflight skips: a
             // `&mut` converter that doesn't declare it could alias another
-            // argument unchecked, so its absence is a compile error.
-            let declared = crate::externalptr_args::conversion_reference(ty)
-                .is_some_and(|r| r.mutability.is_some())
-                .then(|| {
-                    quote_spanned! {span=>
-                        const _: () = ::core::assert!(
-                            <#binding_ty as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW
-                                .is_some(),
-                            "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to \
-                             declare `NATIVE_BORROW`: the wrapper's alias check reads it \
-                             before any reference exists"
-                        );
-                    }
-                });
-            let try_expr = quote_spanned! {span=>
-                <#binding_ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(#sexp_ident)
+            // argument unchecked, so its absence is a compile error. A copied
+            // trait signature asks the witness, which checks it when the
+            // wrapper is instantiated (#2134).
+            let (declared, try_expr, binding_ty): (_, _, syn::Type) = match &target {
+                Some(target) => (
+                    mutable.then(|| quote_spanned! {span=> #target.require_native_borrow(); }),
+                    quote_spanned! {span=> #target.convert(#sexp_ident) },
+                    syn::parse_quote!(_),
+                ),
+                None => {
+                    let binding_ty = crate::type_inspect::erase_lifetimes(ty);
+                    (
+                        mutable.then(|| {
+                            quote_spanned! {span=>
+                                const _: () = ::core::assert!(
+                                    <#binding_ty as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW
+                                        .is_some(),
+                                    "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to \
+                                     declare `NATIVE_BORROW`: the wrapper's alias check reads it \
+                                     before any reference exists"
+                                );
+                            }
+                        }),
+                        quote_spanned! {span=>
+                            <#binding_ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(#sexp_ident)
+                        },
+                        binding_ty,
+                    )
+                }
             };
             let stmt = self.conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
             return vec![quote! { #declared #stmt }];

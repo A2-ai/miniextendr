@@ -174,7 +174,7 @@ fn good(x: i32, rest: &Dots, flag: bool) -> i32 { x }
 
 ### "`LazyDots` must be the parameter's whole type, taken by value"
 
-A `LazyDots` parameter is R's `...`, which the wrapper passes as its own frame; it is always present. `&LazyDots`, `Option<LazyDots>` and `Missing<LazyDots>` are refused (take `rest: LazyDots`), and so are a per-parameter option on it (`default`, `coerce`, `match_arg`, `no_na`, ...), `dots = typed_list!(..)` (which validates the forced `list(...)` of a `&Dots` parameter), a trait method taking it (its arguments cross the trait ABI as converted values) and an `extern "C-unwind"` function taking it (no generated wrapper passes the frame). See [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md#dots-left-unforced-lazydots).
+A `LazyDots` parameter is R's `...`, which the wrapper passes as its own frame; it is always present. `&LazyDots`, `Option<LazyDots>` and `Missing<LazyDots>` are refused (take `rest: LazyDots`), and so are a per-parameter option on it (`default`, `coerce`, `match_arg`, `no_na`, ...), `dots = typed_list!(..)` (which validates the forced `list(...)` of a `&Dots` parameter), a trait method taking it (its arguments cross the trait ABI as values, and the frame is none; a trait method takes `&Dots`) and an `extern "C-unwind"` function taking it (no generated wrapper passes the frame). See [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md#dots-left-unforced-lazydots).
 
 ### "dots expects `typed_list!(...)`, `empty`, `empty(allow = [...])`, `forward(allow = [...])` or `data`"
 
@@ -301,7 +301,9 @@ any other `T`, derive `ExternalPtr` or take the argument by value. If the
 reference already implements `TryFromSexp` (including a type alias such as
 `type Text = str`), use `#[miniextendr(convert)]` on the parameter instead.
 On an inherent or trait impl method, use `#[miniextendr(convert(param))]`
-on the method. See [explicit reference conversions](EXTERNALPTR.md#arguments).
+on the method; on a trait declaration's method, use it there, and every impl
+takes it from the declaration (#2134). See
+[explicit reference conversions](EXTERNALPTR.md#arguments).
 
 ### "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to declare `NATIVE_BORROW`"
 

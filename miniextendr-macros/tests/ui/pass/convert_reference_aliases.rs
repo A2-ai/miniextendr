@@ -44,7 +44,10 @@ impl Host {
 }
 
 #[miniextendr]
-pub trait Read { fn total(&self, value: &Values) -> i32; }
+pub trait Read {
+    #[miniextendr(convert(value))]
+    fn total(&self, value: &Values) -> i32;
+}
 #[miniextendr(env)]
 impl Read for Host {
     #[miniextendr(convert(value))]

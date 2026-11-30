@@ -1,7 +1,7 @@
 //! Test: a `LazyDots` parameter on a `#[miniextendr]` trait method.
 //!
-//! Trait-method arguments cross the vtable as converted values, as for
-//! `&Dots`, which trait methods don't take either (#1892).
+//! Trait-method arguments cross the vtable as values: `&Dots` as its list
+//! (#2134), but `LazyDots` is the wrapper's frame (#1892).
 
 use miniextendr_api::{LazyDots, miniextendr};
 

@@ -74,7 +74,7 @@ fn borrows_follow_the_mode() {
         e: Option<ExternalPtrMut<'_, Counter>>,
         m: &Counter,
     ));
-    let borrow = arg_borrows(&sig.inputs, &["m".to_owned()], None).to_string();
+    let borrow = arg_borrows(&sig.inputs, &["m".to_owned()], None, false).to_string();
     assert!(
         borrow.contains("let a = :: miniextendr_api :: externalptr :: __mx_exclusive :: < Counter > (& mut __mx_guard_a)"),
         "{borrow}"
@@ -105,15 +105,28 @@ fn handle_conversion_names_the_concrete_type_and_mutability() {
     let ty: syn::Type = syn::parse_quote!(&mut Self);
     let arg = external_arg(&ty).unwrap();
     let self_ty: syn::Type = syn::parse_quote!(Counter);
-    let stmt = handle_conversion(&ident, &sexp, &ty, &arg, Some(&self_ty), quote! {}).to_string();
+    let stmt =
+        handle_conversion(&ident, &sexp, &ty, &arg, Some(&self_ty), None, quote! {}).to_string();
     assert!(stmt.contains("let mut __mx_ptr_other"), "{stmt}");
     assert!(
         stmt.contains("__mx_external_arg :: < Counter > (arg_0)"),
         "{stmt}"
     );
 
+    // A copied trait signature's witness gives the handle's type (#2134).
+    let target: syn::Ident = syn::parse_quote!(__mx_type_other);
+    let ty: syn::Type = syn::parse_quote!(Option<ExternalPtrRef<'_, Counter>>);
+    let arg = external_arg(&ty).unwrap();
+    let stmt =
+        handle_conversion(&ident, &sexp, &ty, &arg, None, Some(&target), quote! {}).to_string();
+    assert!(
+        stmt.contains("__mx_type_other . optional_external_handle (arg_0)"),
+        "{stmt}"
+    );
+    assert!(!stmt.contains("Counter"), "{stmt}");
+
     let ty: syn::Type = syn::parse_quote!(&'static Counter);
     let arg = external_arg(&ty).unwrap();
-    let stmt = handle_conversion(&ident, &sexp, &ty, &arg, None, quote! {}).to_string();
+    let stmt = handle_conversion(&ident, &sexp, &ty, &arg, None, None, quote! {}).to_string();
     assert!(stmt.contains("compile_error"), "{stmt}");
 }

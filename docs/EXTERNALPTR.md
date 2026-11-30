@@ -414,7 +414,9 @@ impl MyType {
 }
 ```
 
-The method-level `convert(text, other)` form also works on trait impl methods.
+The method-level `convert(text, other)` form also works on trait methods: a
+trait declaration names it once, and every impl takes it from there
+(`TRAIT_ABI.md`, "Argument types").
 The option accepts `&T`, `&mut T`, and `Option` of either. Shared references
 use `TryFromRoot`, whose blanket implementation delegates to
 `TryFromSexp for &'static T` (or `Option<&'static T>`) and shortens the result

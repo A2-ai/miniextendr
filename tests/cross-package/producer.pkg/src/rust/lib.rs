@@ -1033,3 +1033,41 @@ impl shared_traits::RenamedValues<i32> for SimpleCounter {
 pub fn new_counter_external(initial: i32) -> SimpleCounter {
     SimpleCounter::create(initial)
 }
+
+// region: borrowed external values and dots in trait methods (#2134)
+
+/// Borrow a `Weight` and read the dots through the shared trait.
+#[miniextendr]
+impl shared_traits::Weighs for SimpleCounter {
+    fn weigh(&self, weight: &shared_traits::Weight) -> i32 {
+        self.value + weight.value
+    }
+
+    fn load(&self, weight: &mut shared_traits::Weight) {
+        weight.value += self.value;
+    }
+
+    fn count_dots(&self, dots: &miniextendr_api::dots::Dots) -> i32 {
+        i32::try_from(dots.as_list().len()).unwrap()
+    }
+}
+
+/// Make a weight, the value the Weighs trait's methods borrow
+/// @param value Integer scalar.
+/// @return An external pointer to the weight
+/// @export
+#[miniextendr]
+pub fn new_weight(value: i32) -> shared_traits::Weight {
+    shared_traits::Weight { value }
+}
+
+/// Read a weight's value
+/// @param weight A weight from new_weight()
+/// @return The weight's value
+/// @export
+#[miniextendr]
+pub fn weight_value(weight: &shared_traits::Weight) -> i32 {
+    weight.value
+}
+
+// endregion
