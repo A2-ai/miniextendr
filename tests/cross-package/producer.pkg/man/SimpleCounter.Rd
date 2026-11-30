@@ -20,6 +20,7 @@
 \alias{SimpleCounter$Counter$raise_arg_error}
 \alias{SimpleCounter$Counter$raise_error_with_parents}
 \alias{SimpleCounter$CallsBack$add_around}
+\alias{SimpleCounter$CallsBack$warn_and_add}
 \alias{SimpleCounter$Resettable$reset}
 \alias{SimpleCounter$Resettable$is_default}
 \alias{SimpleCounter$AliasedValues$count}
@@ -91,6 +92,9 @@ call included.
 
 Call the R function \code{f} with no arguments while holding the object
 mutably, then add 1 to it and return the new value.
+
+Queue a warning, then add 1 to the object and return the new value.
+The implementing package's shim signals the warning as it returns.
 
 Reset to the default state.
 

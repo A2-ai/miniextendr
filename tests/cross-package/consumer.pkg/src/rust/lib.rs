@@ -303,6 +303,57 @@ pub fn count_dots(obj: SEXP, dots: &miniextendr_api::dots::Dots) -> i32 {
     view.count_dots(dots)
 }
 
+/// Counts the drops of the value the `*_holding` functions keep in their
+/// frame around a View call.
+static FRAME_DROPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// A value in the consumer's frame that counts its drop.
+struct FrameSentinel;
+
+impl Drop for FrameSentinel {
+    fn drop(&mut self) {
+        FRAME_DROPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How many values the `*_holding` functions kept around a View call have
+/// dropped
+/// @return An integer count
+/// @export
+#[miniextendr]
+pub fn frame_drops() -> i32 {
+    FRAME_DROPS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `add_around` with a value in this frame across the View call
+///
+/// An R exit leaving the implementing package's shim (an error or a restart
+/// from `f`) unwinds this frame, so the value drops.
+/// @param obj An ExternalPtr to any type implementing CallsBack
+/// @param f An R function of no arguments
+/// @return The object's value after the call
+/// @export
+#[miniextendr]
+pub fn add_around_holding(obj: SEXP, f: SEXP) -> i32 {
+    let _sentinel = FrameSentinel;
+    let mut view = unsafe { shared_traits::CallsBackView::from_sexp(obj) };
+    view.add_around(f)
+}
+
+/// `CallsBack::warn_and_add` with a value in this frame across the View call
+///
+/// A `tryCatch(warning = )` around the call leaves the implementing
+/// package's shim as it signals the warning, which unwinds this frame.
+/// @param obj An ExternalPtr to any type implementing CallsBack
+/// @return The object's value after the call
+/// @export
+#[miniextendr]
+pub fn warn_and_add_holding(obj: SEXP) -> i32 {
+    let _sentinel = FrameSentinel;
+    let mut view = unsafe { shared_traits::CallsBackView::from_sexp(obj) };
+    view.warn_and_add()
+}
+
 /// Check if an object implements the Counter trait
 /// @param sexp Any R object
 /// @return TRUE if the object implements Counter trait

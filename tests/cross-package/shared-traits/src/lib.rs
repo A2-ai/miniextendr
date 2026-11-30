@@ -148,6 +148,10 @@ pub trait CallsBack {
     /// Call the R function `f` with no arguments while holding the object
     /// mutably, then add 1 to it and return the new value.
     fn add_around(&mut self, f: miniextendr_api::SEXP) -> i32;
+
+    /// Queue a warning, then add 1 to the object and return the new value.
+    /// The implementing package's shim signals the warning as it returns.
+    fn warn_and_add(&mut self) -> i32;
 }
 
 mod aliased_signature {
