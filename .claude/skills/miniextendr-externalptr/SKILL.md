@@ -384,11 +384,17 @@ receive it:
   the same name fail the package load.
   `docs/EXTERNALPTR.md`, "A serde type comes back after `readRDS()`".
 
-- **Cross-package type safety requires the same crate version**: the `TypeId`
-  in `Any::downcast` is per-compilation. Two separate compilations of the same
-  source file (e.g., different Cargo.lock versions of the producer crate) yield
-  different `TypeId`s. Pin the producer crate version in the consumer's
-  `Cargo.toml` to guarantee compatibility.
+- **A concrete type is read across packages only from one build of it**:
+  `Any::downcast` compares `TypeId`s, and a `TypeId` belongs to one Cargo
+  build of the defining crate. Two packages that each build that crate agree
+  only when Cargo built it the same way for both. Pinning the version is not
+  enough: other enabled features or another source path (a vendored copy, a
+  path dependency elsewhere) give another `TypeId` too. The read is then
+  refused with a type mismatch whose message names the same
+  `crate@version::module::Type` on both sides. For behaviour across packages,
+  export a `#[miniextendr]` trait and call it through its View
+  (`docs/TRAIT_ABI.md`), which matches implementations by tag, not `TypeId`
+  (`docs/EXTERNALPTR.md`, "Concrete Type Safety and Cross-Package Dispatch").
 
 ## Related skills
 
