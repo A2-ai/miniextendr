@@ -73,8 +73,7 @@ env:
   # names its cache namespace after its version, so a new release starts from
   # an empty cache that only a push to main can fill. Bump the pin in a pull
   # request: its merge changes this file, so main then runs every
-  # path-filtered job and writes the new namespace. (The Windows job is
-  # label-only and keeps its own pin until #1654.)
+  # path-filtered job and writes the new namespace.
   # SCCACHE_SKIP_CACHE_CHECK (#2396): the server starts without reading and
   # writing `.sccache_check` in the cache. 0.20.0 retries a rate-limited (429)
   # cache request up to six times (mozilla/sccache#2911), that startup check
@@ -1313,17 +1312,15 @@ jobs:
         id: sccache
         uses: mozilla-actions/sccache-action@v0.0.10
         with:
-          version: "v0.19.0"
+          version: "v0.20.0"
         continue-on-error: true
 
-      # Off on Windows: sccache 0.17.0 to 0.19.0 expands cargo's rustc argfile
-      # and spawns rustc with the whole command line (mozilla/sccache#2397).
-      # Cargo 1.100's build-dir layout passes one -L per dependency, so under
-      # R CMD check's deep path datafusion-physical-plan exceeds Windows'
-      # 32767-character limit (os error 206). Fixed by mozilla/sccache#3026,
-      # not yet released. Plain cargo falls back to an argfile itself.
+      # sccache 0.17.0 to 0.19.0 spawned rustc with the whole command line of
+      # cargo's argfile, which under R CMD check's deep path passed Windows'
+      # 32767-character limit (os error 206, #2353); 0.20.0 spawns it through
+      # a response file (mozilla/sccache#3026).
       - name: Set RUSTC_WRAPPER if sccache available
-        if: false && steps.sccache.outcome == 'success'
+        if: steps.sccache.outcome == 'success'
         run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
 
       - name: Cache Cargo
