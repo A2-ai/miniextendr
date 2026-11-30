@@ -405,6 +405,12 @@ impl CallsBack for SimpleCounter {
         self.value += 1;
         self.value
     }
+
+    fn warn_and_add(&mut self) -> i32 {
+        miniextendr_api::defer_warning!("queued by warn_and_add");
+        self.value += 1;
+        self.value
+    }
 }
 
 #[miniextendr]

@@ -155,6 +155,34 @@ use crate::SEXP;
 use crate::abi::mx_tag;
 use std::os::raw::c_void;
 
+/// Call a trait-ABI shim from a View method.
+///
+/// The implementing package's shim resumes an R exit that started in the
+/// method (an R error or restart from R code it evaluated, a queued warning an
+/// exiting handler catches as the shim signals it) with `R_ContinueUnwind`.
+/// Inside a miniextendr boundary the shim runs under
+/// [`call_unwinding`](crate::unwind_protect::call_unwinding), so that jump
+/// stops here and unwinds the caller's Rust frames as an `RUnwind` before the
+/// caller's boundary resumes it (#1507). Outside a boundary nothing could
+/// resume it, so the shim is called directly.
+///
+/// # Safety
+///
+/// R's main thread. `shim` calls the vtable slot and nothing else: it must not
+/// panic, and it holds nothing to drop across an R jump.
+#[doc(hidden)]
+#[inline]
+pub unsafe fn call_shim<F: Fn() -> SEXP>(shim: F) -> SEXP {
+    unsafe extern "C-unwind" fn run<F: Fn() -> SEXP>(data: *mut c_void) -> SEXP {
+        unsafe { (*data.cast::<F>())() }
+    }
+
+    if !crate::unwind_protect::Boundary::active() {
+        return shim();
+    }
+    unsafe { crate::unwind_protect::call_unwinding(run::<F>, (&raw const shim).cast_mut().cast()) }
+}
+
 // region: TraitView - Trait for macro-generated View structs
 
 /// Trait for view types that can be created from SEXP via trait dispatch.

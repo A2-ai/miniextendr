@@ -804,22 +804,35 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     // Generate vtable call. Each converted argument is rooted before the next
     // conversion allocates, and stays rooted for the whole call: the shim reads
     // every `argv` entry back, and SEXP-backed parameters live on in the method
-    // body (the `mx_meth` contract).
-    let owner_argument = method.owner_receiver.map(|_| {
+    // body (the `mx_meth` contract). Everything that can panic (the conversions,
+    // the owner) runs before `call_shim`, whose closure only calls the slot: an
+    // R exit leaving the shim then unwinds this frame and the caller's (#1507).
+    let owner_binding = method.owner_receiver.map(|_| {
         quote::quote! {
-            self.__mx_view.owner().expect("this trait method requires an R-owned receiver"),
+            let __mx_owner = self.__mx_view.owner().expect("this trait method requires an R-owned receiver");
         }
     });
-    let vtable_call = if argc > 0 {
-        quote::quote! {
-            let args: [::miniextendr_api::SEXP; #argc as usize] =
-                [#(__mx_roots.protect_raw(#arg_conversions)),*];
-            ((*self.__mx_view.vtable()).#method_name)(self.__mx_view.data(), #owner_argument #argc, args.as_ptr())
-        }
+    let owner_argument = method.owner_receiver.map(|_| quote::quote! { __mx_owner, });
+    let (args_binding, argv) = if argc > 0 {
+        (
+            quote::quote! {
+                let args: [::miniextendr_api::SEXP; #argc as usize] =
+                    [#(__mx_roots.protect_raw(#arg_conversions)),*];
+                let __mx_argv = args.as_ptr();
+            },
+            quote::quote! { __mx_argv },
+        )
     } else {
-        quote::quote! {
-            ((*self.__mx_view.vtable()).#method_name)(self.__mx_view.data(), #owner_argument 0, ::std::ptr::null())
-        }
+        (quote::quote! {}, quote::quote! { ::std::ptr::null() })
+    };
+    let vtable_call = quote::quote! {
+        #args_binding
+        let __mx_slot = (*self.__mx_view.vtable()).#method_name;
+        let __mx_data = self.__mx_view.data();
+        #owner_binding
+        ::miniextendr_api::trait_abi::call_shim(move || {
+            __mx_slot(__mx_data, #owner_argument #argc, #argv)
+        })
     };
 
     // Generate return type handling. A returned value is rooted across the

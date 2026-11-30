@@ -336,6 +336,19 @@ a `#[miniextendr]` caller raises it as an R condition with its `rust_*`
 classes. None of them raises a bare R error, so Rust values on either side of
 the call are dropped normally.
 
+An R exit that starts in the method leaves the shim as R raised it: an R error
+or a restart from R code the method evaluates with `eval_with_handlers`, or a
+queued warning that an exiting handler (`tryCatch(warning = )`) catches as the
+shim signals it. The shim drops the method's Rust values, then resumes the exit
+with `R_ContinueUnwind`. Inside a miniextendr boundary (a `#[miniextendr]`
+function body, a trait shim, a guarded callback) the View calls the shim under
+`call_unwinding`, which stops that jump at the View. The jump becomes a Rust
+unwind through the caller's frames, so their values drop as well, and the
+caller's boundary resumes it, so the R caller sees the exit unchanged (#1507).
+Outside a boundary nothing could resume it, so the View calls the shim
+directly, and the jump passes over the calling frames. Inside a boundary, each
+View call costs one continuation token (`R_MakeUnwindCont`).
+
 ## Multiple Traits Per Type
 
 A single type can implement multiple traits. All are automatically registered via `#[miniextendr]`:
