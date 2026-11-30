@@ -187,9 +187,10 @@ carrying the provider error's message, with R's condition object as its
 cause (`RError::parent()`, `e$parent` when the error is raised): R's classes,
 fields and call stay with that object.
 
-That bridge costs one small R allocation (a continuation token) per `get()`
-on an ALTREP array. To read many cells of an ALTREP matrix, copy whole
-columns with `copy_column_to_r()` instead.
+That bridge runs each `get()` on an ALTREP array under its own
+`R_UnwindProtect`; inside a `#[miniextendr]` call it reuses one continuation
+token, so it allocates nothing. To read many cells of an ALTREP matrix, copy
+whole columns with `copy_column_to_r()` instead.
 
 ### Dimensions
 
