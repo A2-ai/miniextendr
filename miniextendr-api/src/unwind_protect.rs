@@ -305,10 +305,11 @@ impl Drop for Boundary {
 /// `R_ContinueUnwind`, and R carries on to the context it was jumping to, with
 /// the condition object and call it was jumping with.
 ///
-/// The continuation token is private to one evaluation and preserved until
-/// the exit resumes, so R code that a destructor runs during the unwind (a
-/// protected call of its own, which reuses the shared token) cannot overwrite
-/// the pending jump or let the collector reclaim it (#1507).
+/// The continuation token is private to the evaluation that exited and
+/// preserved until the exit resumes, so R code that a destructor runs during
+/// the unwind (a protected call of its own, which reuses the shared token)
+/// cannot overwrite the pending jump or let the collector reclaim it (#1507).
+/// [`call_unwinding`] reuses a token only after an evaluation that returned.
 pub(crate) struct RUnwind {
     /// `R_MakeUnwindCont()`, preserved: the jump target and the value R was
     /// jumping with.
@@ -584,13 +585,26 @@ pub unsafe fn call_unwinding(
         data: *mut c_void,
         token: SEXP,
         boundary: u64,
+        value: SEXP,
+    }
+
+    thread_local! {
+        /// A preserved continuation token kept between calls, so a call that
+        /// returns costs no `R_MakeUnwindCont` and no preserve/release. A
+        /// call takes it (a nested call makes its own), an R exit keeps its
+        /// token in the `RUnwind`, and a return puts it back.
+        static SPARE_TOKEN: Cell<Option<SEXP>> = const { Cell::new(None) };
     }
 
     unsafe extern "C-unwind" fn trampoline(data: *mut c_void) -> SEXP {
-        let data = unsafe { &*data.cast::<CallData>() };
+        let data = unsafe { &mut *data.cast::<CallData>() };
         // An R exit from here jumps to `R_UnwindProtect`, over no Rust frame
-        // that holds anything to drop.
-        unsafe { (data.fun)(data.data) }
+        // that holds anything to drop. The value stays out of the token
+        // (`R_UnwindProtect` stores the trampoline's value in it), which
+        // outlives the call: nothing between this return and
+        // `R_UnwindProtect`'s allocates, so the value needs no root there.
+        data.value = unsafe { (data.fun)(data.data) };
+        SEXP::nil()
     }
 
     unsafe extern "C-unwind" fn cleanup(data: *mut c_void, jump: Rboolean) {
@@ -612,23 +626,30 @@ pub unsafe fn call_unwinding(
     let boundary = BOUNDARY.with(Cell::get);
     Boundary::without_inherited(|| unsafe {
         release_abandoned_off_main();
-        let token = sys::R_MakeUnwindCont();
-        sys::R_PreserveObject(token);
+        let token = SPARE_TOKEN.with(Cell::take).unwrap_or_else(|| {
+            let token = sys::R_MakeUnwindCont();
+            sys::R_PreserveObject(token);
+            token
+        });
         let mut data = CallData {
             fun,
             data,
             token,
             boundary,
+            value: SEXP::nil(),
         };
-        let value = R_UnwindProtect_C_unwind(
+        R_UnwindProtect_C_unwind(
             Some(trampoline),
             (&raw mut data).cast(),
             Some(cleanup),
             (&raw mut data).cast(),
             token,
         );
-        sys::R_ReleaseObject(token);
-        value
+        // A nested call that returned first left its token; keep one.
+        if let Some(other) = SPARE_TOKEN.with(|spare| spare.replace(Some(token))) {
+            sys::R_ReleaseObject(other);
+        }
+        data.value
     })
 }
 
