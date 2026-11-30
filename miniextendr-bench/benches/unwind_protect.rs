@@ -98,3 +98,23 @@ fn unwind_nested_5() {
 // benchmarks require subprocess isolation since the error/panic longjmps past the divan
 // harness. These paths are tested for correctness in rpkg/tests/testthat/test-subprocess-isolated.R.
 // endregion
+
+// region: call_unwinding — R code under R_UnwindProtect, an R exit as a Rust unwind
+
+unsafe extern "C-unwind" fn return_nil(_data: *mut std::ffi::c_void) -> miniextendr_api::SEXP {
+    miniextendr_api::SEXP::nil()
+}
+
+/// One evaluation under `call_unwinding` that returns: the continuation token
+/// and the `R_UnwindProtect` frame, with nothing evaluated (a View call's
+/// guard, `REnv::get`, `eval_with_handlers` pay this per call).
+#[divan::bench]
+fn call_unwinding_noop() {
+    // SAFETY: R's main thread; `return_nil` never exits, so no boundary has
+    // to resume anything.
+    let out = unsafe {
+        miniextendr_api::unwind_protect::call_unwinding(return_nil, std::ptr::null_mut())
+    };
+    divan::black_box(out);
+}
+// endregion
