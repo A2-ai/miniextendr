@@ -417,6 +417,18 @@ mod serde_past_limit {
         });
     }
 
+    /// Scalar elements are rooted one by one too, until `end` coalesces them
+    /// into an atomic vector.
+    #[test]
+    fn scalar_sequence_past_limit() {
+        with_r_thread(|| {
+            let values: Vec<i32> = (0..PAST_LIMIT).map(|i| i32::try_from(i).unwrap()).collect();
+            let sexp = RSerializer::to_sexp(&values).unwrap();
+            assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
+            assert_eq!(sexp.xlength(), PAST_LIMIT_ISIZE);
+        });
+    }
+
     #[test]
     fn map_past_limit() {
         with_r_thread(|| {
