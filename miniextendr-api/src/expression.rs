@@ -951,26 +951,20 @@ impl RCall {
     ///
     /// Must be called from the R main thread.
     ///
-    /// # Panics
-    ///
-    /// Panics if `pkg` or `fun_name` contain a null byte.
-    ///
     /// # Errors
     ///
-    /// R's error if the namespace lookup fails (package not installed, or no
-    /// such function).
+    /// A `simpleError` if either name contains a NUL byte, or R's condition if
+    /// namespace lookup fails (package not installed, or no such function).
     pub unsafe fn namespaced(pkg: &str, fun_name: &str) -> Result<Self, REvalError> {
         unsafe {
             // Build (:: pkg fun_name) as a LANGSXP and evaluate it to get the closure.
             let ns_op = Rf_install(c"::".as_ptr());
-            let pkg_sym = {
-                let c = CString::new(pkg).expect("pkg name must not contain null bytes");
-                Rf_install(c.as_ptr())
-            };
-            let fun_sym = {
-                let c = CString::new(fun_name).expect("fun name must not contain null bytes");
-                Rf_install(c.as_ptr())
-            };
+            let pkg = CString::new(pkg)
+                .map_err(|_| REvalError::simple_error("package name contains a NUL byte"))?;
+            let fun = CString::new(fun_name)
+                .map_err(|_| REvalError::simple_error("function name contains a NUL byte"))?;
+            let pkg_sym = Rf_install(pkg.as_ptr());
+            let fun_sym = Rf_install(fun.as_ptr());
 
             // Build `(:: pkg fun_name)` pairlist from back to front.
             let scope = crate::gc_protect::ProtectScope::new();

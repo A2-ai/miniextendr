@@ -1,6 +1,22 @@
 use super::*;
 use crate::Verbosity;
 
+#[test]
+fn malformed_vendored_manifest_is_reported_without_rewriting_it() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    std::fs::write(source.path().join("Cargo.toml"), "[workspace]\n")?;
+    let vendor = tempfile::tempdir()?;
+    let manifest = vendor.path().join("Cargo.toml");
+    let broken = "[package]\nversion.workspace = true\ninvalid = [\n";
+    std::fs::write(&manifest, broken)?;
+
+    let err = resolve_workspace_inheritance(vendor.path(), source.path(), Verbosity(0))
+        .expect_err("invalid vendored manifest must fail");
+    assert!(err.to_string().contains(&manifest.display().to_string()));
+    assert_eq!(std::fs::read_to_string(manifest)?, broken);
+    Ok(())
+}
+
 // region: collect_git_urls (#256)
 //
 // These cover the problematic shapes called out in the review: the old

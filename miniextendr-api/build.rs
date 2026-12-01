@@ -5,21 +5,24 @@
 //! builds against. The link flags affect tests, examples, and cdylib crates
 //! that depend on miniextendr-api.
 
+#![warn(clippy::unwrap_used, clippy::expect_used)]
+
 use std::env;
 use std::process::Command;
 
-fn main() {
+fn main() -> Result<(), String> {
     // Set stack size flags for R compatibility (R expects larger stacks)
     set_stack_size_flags();
 
     // Always link to R. This keeps tests/binaries consistent and avoids
     // feature-gated link failures.
-    let r_home = link_to_r();
+    let r_home = link_to_r()?;
 
     emit_r_version_cfgs(r_home.as_deref());
 
     // Ensure rebuild on feature changes
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_NONAPI");
+    Ok(())
 }
 
 fn set_stack_size_flags() {
@@ -104,7 +107,7 @@ fn emit_r_version_cfgs(r_home: Option<&str>) {
 
 /// Resolve `R_HOME` and link libR; returns `R_HOME`, or `None` on a wasm32
 /// target, which resolves no R.
-fn link_to_r() -> Option<String> {
+fn link_to_r() -> Result<Option<String>, String> {
     // Skip libR resolution on wasm32 targets (webR / wasm32-unknown-emscripten
     // and friends). cargo check never links and the toolchain doesn't ship a
     // host R, so the rest of this function is pure overhead/breakage there.
@@ -112,36 +115,33 @@ fn link_to_r() -> Option<String> {
     // to the build script binary's host arch, not the requested cross-compile
     // target. See issue #482.
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-        return None;
+        return Ok(None);
     }
 
     // Resolve R home directory.
     let r_home = if let Ok(val) = env::var("R_HOME") {
         val
     } else {
-        let output = Command::new("R")
-            .args(["RHOME"])
-            .output()
-            .expect("Failed to run `R RHOME` (set R_HOME or put `R` on PATH)");
+        let output = Command::new("R").args(["RHOME"]).output().map_err(|err| {
+            format!("Failed to run `R RHOME`: {err}. Set R_HOME or put R on PATH.")
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            panic!(
-                "`R RHOME` failed with exit code {:?}.\n\
-                 Ensure R is installed and on PATH, or set R_HOME.\n\
-                 stderr: {}",
-                output.status.code(),
-                stderr
-            );
+            return Err(format!(
+                "`R RHOME` failed ({}): {}. Set R_HOME or check the R installation.",
+                output.status,
+                stderr.trim_end()
+            ));
         }
 
         let r_home = String::from_utf8(output.stdout)
-            .expect("`R RHOME` output not UTF-8")
+            .map_err(|err| format!("`R RHOME` returned invalid UTF-8: {err}"))?
             .trim()
             .to_string();
 
         if r_home.is_empty() {
-            panic!("`R RHOME` returned empty output. Set R_HOME explicitly.");
+            return Err("`R RHOME` returned empty output. Set R_HOME explicitly.".into());
         }
 
         r_home
@@ -149,7 +149,7 @@ fn link_to_r() -> Option<String> {
 
     // Verify R_HOME directory exists
     if !std::path::Path::new(&r_home).is_dir() {
-        panic!("R_HOME directory does not exist: {}", r_home);
+        return Err(format!("R_HOME directory does not exist: {r_home}"));
     }
 
     println!("cargo:rerun-if-env-changed=R_HOME");
@@ -171,7 +171,7 @@ fn link_to_r() -> Option<String> {
         link_blas_lapack(&r_home, &target_os, &r_libdir);
     }
 
-    Some(r_home)
+    Ok(Some(r_home))
 }
 
 /// Links R's own LAPACK and BLAS for cargo-built targets (`blas-lapack`).
