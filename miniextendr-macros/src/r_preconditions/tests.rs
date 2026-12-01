@@ -345,17 +345,17 @@ fn guards_raise_the_argument_error_with_the_given_call() {
     assert_eq!(
         output.guards(None),
         vec![
-            "if (!isTRUE(is.integer(n))) .miniextendr_arg_error(\"n\", \"must be integer\")",
+            "if (!is.integer(n)) .miniextendr_arg_error(\"n\", \"must be integer\")",
             "if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error(\"n\", \"must have length 1\")",
-            "if (!isTRUE(is.double(xs))) .miniextendr_arg_error(\"xs\", \"must be double\")",
+            "if (!is.double(xs)) .miniextendr_arg_error(\"xs\", \"must be double\")",
         ]
     );
     assert_eq!(
         output.guards(Some(".mx_call")),
         vec![
-            "if (!isTRUE(is.integer(n))) .miniextendr_arg_error(\"n\", \"must be integer\", .mx_call)",
+            "if (!is.integer(n)) .miniextendr_arg_error(\"n\", \"must be integer\", .mx_call)",
             "if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error(\"n\", \"must have length 1\", .mx_call)",
-            "if (!isTRUE(is.double(xs))) .miniextendr_arg_error(\"xs\", \"must be double\", .mx_call)",
+            "if (!is.double(xs)) .miniextendr_arg_error(\"xs\", \"must be double\", .mx_call)",
         ]
     );
     let no_params: syn::Signature = syn::parse_str("fn g()").unwrap();
@@ -776,7 +776,7 @@ fn as_character_vec_with_no_na_checks_na_then_type() {
         out.guards(None),
         vec![
             "if (!isTRUE(!anyNA(x))) .miniextendr_arg_error(\"x\", \"must not contain NA\")",
-            "if (!isTRUE(is.atomic(x))) .miniextendr_arg_error(\"x\", \"must be atomic\")",
+            "if (!is.atomic(x)) .miniextendr_arg_error(\"x\", \"must be atomic\")",
         ]
     );
 }
@@ -875,7 +875,7 @@ fn vector_param_single_guard() {
     );
     assert_eq!(
         output.guards(None),
-        vec!["if (!isTRUE(is.double(x))) .miniextendr_arg_error(\"x\", \"must be double\")"]
+        vec!["if (!is.double(x)) .miniextendr_arg_error(\"x\", \"must be double\")"]
     );
 }
 
@@ -1070,7 +1070,7 @@ fn unchecked_drops_one_parameter_and_keeps_its_named_checks() {
     assert_eq!(
         guards,
         vec![
-            "if (!isTRUE(is.integer(n))) .miniextendr_arg_error(\"n\", \"must be integer\")",
+            "if (!is.integer(n)) .miniextendr_arg_error(\"n\", \"must be integer\")",
             "if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error(\"n\", \"must have length 1\")",
             "if (!isTRUE(!anyNA(xs))) .miniextendr_arg_error(\"xs\", \"must not contain NA\")",
         ]
@@ -1178,7 +1178,7 @@ fn inherits_precedes_the_type_check() {
         out.guards(None),
         vec![
             "if (!isTRUE(inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_obj'\")",
-            "if (!isTRUE(is.list(x))) .miniextendr_arg_error(\"x\", \"must be a list\")",
+            "if (!is.list(x)) .miniextendr_arg_error(\"x\", \"must be a list\")",
         ]
     );
 }
@@ -1196,7 +1196,7 @@ fn inherits_message_covers_the_type_checks() {
         out.guards(None),
         vec![
             "if (!isTRUE(inherits(x, \"pkg_unit\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_unit\")",
-            "if (!isTRUE(is.double(x))) .miniextendr_arg_error(\"x\", message = \"need a pkg_unit\")",
+            "if (!is.double(x)) .miniextendr_arg_error(\"x\", message = \"need a pkg_unit\")",
             "if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error(\"x\", message = \"need a pkg_unit\")",
         ]
     );
@@ -1230,7 +1230,7 @@ fn no_na_keeps_its_own_message() {
         vec![
             "if (!isTRUE(!anyNA(x))) .miniextendr_arg_error(\"x\", \"must not contain NA\")",
             "if (!isTRUE(inherits(x, \"pkg_num\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_num\")",
-            "if (!isTRUE(is.double(x))) .miniextendr_arg_error(\"x\", message = \"need a pkg_num\")",
+            "if (!is.double(x)) .miniextendr_arg_error(\"x\", message = \"need a pkg_num\")",
         ]
     );
 }
@@ -1388,7 +1388,7 @@ fn inherits_and_not_inherits_compose() {
         vec![
             "if (!isTRUE(inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
             "if (!isTRUE(!inherits(x, \"pkg_old\"))) .miniextendr_arg_error(\"x\", message = \"pkg_old is retired\")",
-            "if (!isTRUE(is.list(x))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
+            "if (!is.list(x)) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
         ]
     );
     // A `not_inherits` message alone leaves the type check's wording.
@@ -1399,7 +1399,7 @@ fn inherits_and_not_inherits_compose() {
     );
     assert_eq!(
         out.guards(None)[1],
-        "if (!isTRUE(is.list(x))) .miniextendr_arg_error(\"x\", \"must be a list\")"
+        "if (!is.list(x)) .miniextendr_arg_error(\"x\", \"must be a list\")"
     );
 }
 
@@ -1532,7 +1532,7 @@ fn inherits_hints_precede_the_check_in_written_order() {
             "if (!isTRUE(inherits(model, \"pkg_model\") || !inherits(model, \"data.frame\"))) .miniextendr_arg_error(\"model\", message = \"a data frame: use `col_dose()`\")",
             "if (!isTRUE(inherits(model, \"pkg_model\") || !inherits(model, c(\"pkg_fit\", \"pkg_results\")))) .miniextendr_arg_error(\"model\", message = \"a fit: use `fit$model`\")",
             "if (!isTRUE(inherits(model, \"pkg_model\"))) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\")",
-            "if (!isTRUE(is.list(model))) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\")",
+            "if (!is.list(model)) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\")",
         ]
     );
     // Without its own message the check keeps the generated one; several
@@ -1984,7 +1984,7 @@ fn custom_messages_are_passed_verbatim_by_name() {
         vec![
             "if (!isTRUE(!anyNA(model))) .miniextendr_arg_error(\"model\", message = \"no NA in `model`\")",
             "if (!isTRUE(inherits(model, c(\"pkg_a\", \"pkg_b\")))) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model`; see pkg_model().\")",
-            "if (!isTRUE(is.list(model))) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model`; see pkg_model().\")",
+            "if (!is.list(model)) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model`; see pkg_model().\")",
         ]
     );
     let caller = out.guards(Some(".mx_call"));

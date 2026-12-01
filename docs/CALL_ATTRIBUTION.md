@@ -168,7 +168,7 @@ call ([below](#a-helper-in-between-call)):
 ```r
 call_attr_caller_impl <- function(x, .call = NULL) {
   .mx_call <- .miniextendr_caller_call(.call)
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", .mx_call)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", .mx_call)
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", .mx_call)
   .val <- .Call(C_mypkg_call_attr_caller_impl, .call = .mx_call, x)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
@@ -339,7 +339,7 @@ pub fn call_arg_verb(x: i32, #[miniextendr(match_arg)] mode: Mode) -> Result<i32
 ```r
 call_arg_verb <- function(x, mode = c("Fast", "Safe", "Debug"), .call = NULL) {
   .mx_call <- if (is.null(.call)) sys.call() else .miniextendr_caller_call(.call, own = TRUE)
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", .mx_call)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", .mx_call)
   ...
 }
 
@@ -494,7 +494,7 @@ pub fn no_call_verb(x: i32, #[miniextendr(match_arg)] mode: Mode) -> Result<i32,
 
 ```r
 no_call_verb <- function(x, mode = c("Fast", "Safe", "Debug")) {
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", NULL)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", NULL)
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", NULL)
   mode <- .miniextendr_match_arg(mode, c("Fast", "Safe", "Debug"), "mode", NULL)
   .val <- .Call(C_mypkg_no_call_verb, .call = FALSE, x, mode)
