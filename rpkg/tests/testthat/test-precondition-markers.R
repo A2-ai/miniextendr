@@ -40,6 +40,14 @@ test_that("Checked keeps a parameter's checks under the function's no_preconditi
   expect_conversion(caught(f(1L, "a")), "tol", "'tol' must be a single double: got character", "f64")
 })
 
+test_that("an error forced by a direct type check reports the wrapper call", {
+  f <- miniextendr:::pm_checked
+  e <- caught(f(stop("argument expression failed"), 0.5))
+  expect_s3_class(e, "simpleError")
+  expect_identical(conditionMessage(e), "argument expression failed")
+  expect_equal(conditionCall(e), quote(f(stop("argument expression failed"), 0.5)))
+})
+
 test_that("a classed integer with an unknown length raises the length error", {
   rlang::local_bindings(length.mx_guard_na = function(x) NA_integer_, .env = globalenv())
   x <- structure(1L, class = "mx_guard_na")
