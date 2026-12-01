@@ -10,7 +10,7 @@ expression: wrapper
 #' @importFrom vctrs new_vctr new_rcrd new_list_of vec_ptype2 vec_cast vec_ptype_abbr
 #' @export
 new_percent <- function(x) {
-  if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
+  if (!is.double(x)) .miniextendr_arg_error("x", "must be double")
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Percent__new, .call = sys.call(), x)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -46,7 +46,7 @@ vec_cast.Percent.Percent <- function(x, to, ...) x
 #' @rdname Percent
 #' @export
 percent_extra <- function(x, ...) {
-  if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
+  if (!is.double(x)) .miniextendr_arg_error("x", "must be double")
   .val <- .Call(C_miniextendr_macros_Percent__extra, .call = sys.call(), x, environment())
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .val
@@ -60,7 +60,7 @@ percent_extra <- function(x, ...) {
 #' @method format Percent
 #' @export
 format.Percent <- function(x, ...) {
-  if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
+  if (!is.double(x)) .miniextendr_arg_error("x", "must be double")
   .val <- .Call(C_miniextendr_macros_Percent__format_percent, .call = sys.call(), x, environment())
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .val

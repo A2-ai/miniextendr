@@ -15,7 +15,7 @@ methods::setClass("Engine", slots = c(ptr = "externalptr"))
 #' @rdname Engine
 #' @export
 Engine <- function(n) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Engine__new, .call = sys.call(), n)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))

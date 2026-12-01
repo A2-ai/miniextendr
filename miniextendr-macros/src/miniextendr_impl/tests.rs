@@ -875,7 +875,7 @@ fn env_method_not_inherits() {
         "if (!isTRUE(is.null(tau) || (is.logical(tau) && length(tau) == 1L && is.na(tau)) || is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error(\"tau\", \"must be NULL or numeric, logical, character, or factor\")",
         "if (!isTRUE(inherits(x, \"mx_obj\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'mx_obj'\")",
         "if (!isTRUE(!inherits(x, \"mx_old\"))) .miniextendr_arg_error(\"x\", \"must not inherit from 'mx_old'\")",
-        "if (!isTRUE(is.list(x))) .miniextendr_arg_error(\"x\", \"must be a list\")",
+        "if (!is.list(x)) .miniextendr_arg_error(\"x\", \"must be a list\")",
     ];
     let positions: Vec<usize> = guards
         .iter()
@@ -1318,7 +1318,7 @@ fn r6_active_binding_setter_emits_preconditions_and_condition_guard() {
     assert!(
         wrapper.contains(
             "  } else {\n\
-             \x20   if (!isTRUE(is.double(value))) .miniextendr_arg_error(\"value\", \"must be double\")\n\
+             \x20   if (!is.double(value)) .miniextendr_arg_error(\"value\", \"must be double\")\n\
              \x20   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error(\"value\", \"must have length 1\")\n"
         ),
         "active-binding setter branch must emit the standalone setter's precondition guards, renamed to 'value'\n{}",
@@ -1678,7 +1678,7 @@ fn coerce_sampler() -> syn::ItemImpl {
 /// what a coercing conversion takes (whole-number doubles, logicals, raws)
 /// or integers only.
 fn int_check_coerces(wrapper: &str, param: &str) -> bool {
-    let exact = format!("if (!isTRUE(is.integer({param}))) ");
+    let exact = format!("if (!is.integer({param})) ");
     let coercing = format!("if (!isTRUE(is.integer({param}) || is.logical({param}) || ");
     match (wrapper.contains(&exact), wrapper.contains(&coercing)) {
         (true, false) => false,
@@ -10964,7 +10964,7 @@ fn dots_policy_check_in_each_class_system() {
         methods(quote::quote!(s3(generic = "level"))),
     ));
     let line = format!(
-        "level.Fit <- function(x, level, ...) {{\n  {}\n  if (!isTRUE(is.double(level)))",
+        "level.Fit <- function(x, level, ...) {{\n  {}\n  if (!is.double(level))",
         check("c(\"x\", \"level\")", ", call = environment()")
     );
     assert!(s3.contains(&line), "{s3}");
@@ -11175,7 +11175,7 @@ fn method_formal_missing_default_in_each_class_system() {
 /// The method's argument checks and prelude name the formals.
 fn assert_formal_checks(wrapper: &str) {
     for needle in [
-        "if (!isTRUE(is.logical(na.rm))) .miniextendr_arg_error(\"na.rm\", \"must be logical\"",
+        "if (!is.logical(na.rm)) .miniextendr_arg_error(\"na.rm\", \"must be logical\"",
         "anyNA(conf.level)",
         ".miniextendr_arg_error(\"conf.level\"",
         "trim.mode <- .miniextendr_match_arg(trim.mode, ",

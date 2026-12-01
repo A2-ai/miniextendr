@@ -7,7 +7,7 @@
 //! them the Rust conversion still refuses bad input, with the same
 //! argument-error condition (`e$param`, `e$rust_type`, `kind =
 //! "conversion"`); only the message is the conversion's. Dropping them saves
-//! one `isTRUE()` guard per check on a hot path.
+//! one guard per check on a hot path.
 //!
 //! Whether a parameter keeps them is decided per parameter, the most specific
 //! spelling first:

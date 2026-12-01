@@ -32,10 +32,18 @@ expect_conversion <- function(e, param, message, rust_type) {
 test_that("Checked keeps a parameter's checks under the function's no_preconditions", {
   f <- miniextendr:::pm_checked
   expect_identical(f(2L, 0.5), 1)
-  expect_r_check(caught(f("x", 0.5)), "n", "'n' must be integer")
+  e <- caught(f("x", stop("forced tol")))
+  expect_r_check(e, "n", "'n' must be integer")
+  expect_equal(conditionCall(e), quote(f("x", stop("forced tol"))))
   expect_r_check(caught(f(1:2, 0.5)), "n", "'n' must have length 1")
   # `tol` follows the function: the conversion words it.
   expect_conversion(caught(f(1L, "a")), "tol", "'tol' must be a single double: got character", "f64")
+})
+
+test_that("a classed integer with an unknown length raises the length error", {
+  rlang::local_bindings(length.mx_guard_na = function(x) NA_integer_, .env = globalenv())
+  x <- structure(1L, class = "mx_guard_na")
+  expect_r_check(caught(miniextendr:::pm_checked(x, 0.5)), "n", "'n' must have length 1")
 })
 
 test_that("Unchecked drops one parameter's checks and keeps the others'", {

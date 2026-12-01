@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7818
 expression: wrapper
 ---
 #' @title Bag Class
@@ -13,7 +12,7 @@ Bag <- new.env(parent = emptyenv())
 #' @name Bag$new
 #' @rdname Bag
 Bag$new <- function(values) {
-  if (!isTRUE(is.double(values))) .miniextendr_arg_error("values", "must be double")
+  if (!is.double(values)) .miniextendr_arg_error("values", "must be double")
   .val <- .Call(C_miniextendr_macros_Bag__new, .call = sys.call(), values)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   self <- .val
@@ -26,7 +25,7 @@ Bag$new <- function(values) {
 #' @name Bag$extra
 #' @rdname Bag
 Bag$extra <- function(n, ...) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Bag__extra, .call = sys.call(), .mx_self, n, environment())
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
