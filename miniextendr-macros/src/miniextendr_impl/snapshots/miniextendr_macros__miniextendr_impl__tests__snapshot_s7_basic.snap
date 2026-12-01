@@ -53,8 +53,7 @@ if (!base::exists("get", mode = "function")) {
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
 S7::method(get, Counter) <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = sys.call(), x@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 #' Fast-path shortcut for the `get` S7 method on `Counter`.
@@ -71,8 +70,7 @@ S7::method(get, Counter) <- function(x, ...) {
 #' @export Counter_get
 Counter_get <- function(.mx_self, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = sys.call(), .mx_self@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 .__MX_GENERIC_DOC__(kind="S7", generic="increment", class="Counter", export=true, dispatch="x", no_dots=false)

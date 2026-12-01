@@ -31,8 +31,7 @@ if (!exists("s4_get", where = topenv(environment()), inherits = FALSE)) methods:
 #' @exportMethod s4_get
 methods::setMethod("s4_get", "Counter", function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = sys.call(), x@ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 
 .__MX_GENERIC_DOC__(kind="S4", generic="s4_increment", class="Counter", export=true)

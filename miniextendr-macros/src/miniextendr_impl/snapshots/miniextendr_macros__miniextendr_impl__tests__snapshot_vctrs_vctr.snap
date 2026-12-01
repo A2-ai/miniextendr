@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 4593
 expression: generate_vctrs_r_wrapper(&parsed)
 ---
 # Percent::new (<unspecified>:1:1)
@@ -48,8 +47,7 @@ vec_cast.Percent.Percent <- function(x, to, ...) x
 percent_value <- function(amounts) {
   if (!isTRUE(is.double(amounts))) .miniextendr_arg_error("amounts", "must be double")
   .val <- .Call(C_miniextendr_macros_Percent__value, .call = sys.call(), amounts)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 # Percent::scale (<unspecified>:1:1)
@@ -63,6 +61,5 @@ percent_scale <- function(amounts, factor) {
   if (!isTRUE(is.double(factor))) .miniextendr_arg_error("factor", "must be double")
   if (!isTRUE(length(factor) == 1L)) .miniextendr_arg_error("factor", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Percent__scale, .call = sys.call(), amounts, factor)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }

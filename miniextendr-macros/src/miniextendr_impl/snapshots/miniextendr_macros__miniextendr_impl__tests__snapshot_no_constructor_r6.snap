@@ -28,6 +28,5 @@ Handle <- R6::R6Class("Handle",
 #' @description Method `id`.
 Handle$set("public", "id", function() {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
