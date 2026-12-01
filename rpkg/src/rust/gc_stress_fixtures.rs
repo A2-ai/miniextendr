@@ -5820,40 +5820,65 @@ miniextendr_api::if_r_4_6! {
 
 // endregion
 
-// region: ListAccumulator (#1907)
+// region: ListAccumulator (#1907) and the bounded ProtectScope
 
 /// Push fresh, unrooted SEXPs into a `ListAccumulator` that grows on every
-/// push (capacity 1, then doubling), through `push_sexp`, `push` and
-/// `push_named`. Under `gctorture(TRUE)` each growth collects: a value not
-/// rooted before the growth would be freed and read back as garbage.
+/// push (capacity 1, then doubling), through `push` and `push_named`. Under
+/// `gctorture(TRUE)` each growth collects: a value not rooted before the
+/// growth would be freed and read back as garbage.
 ///
 /// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
 #[miniextendr(noexport)]
 pub fn gc_stress_list_accumulator() -> SEXP {
-    use miniextendr_api::{ListAccumulator, ProtectScope};
-    unsafe {
-        let scope = ProtectScope::new();
-        let mut acc = ListAccumulator::named(&scope, 1);
-        for i in 0..12_i32 {
-            let n = isize::try_from(i + 1).expect("small length");
-            let fresh = miniextendr_api::sys::Rf_allocVector(SEXPTYPE::INTSXP, n);
-            match i % 3 {
-                0 => acc.push_sexp(fresh),
-                1 => acc.push(fresh),
-                _ => acc.push_named(&format!("v{i}"), fresh),
-            }
+    use miniextendr_api::ListAccumulator;
+    let mut acc = ListAccumulator::named(1);
+    for i in 0..12_i32 {
+        let n = isize::try_from(i + 1).expect("small length");
+        let fresh = unsafe { miniextendr_api::sys::Rf_allocVector(SEXPTYPE::INTSXP, n) };
+        if i % 3 == 2 {
+            acc.push_named(&format!("v{i}"), fresh);
+        } else {
+            acc.push(fresh);
         }
-        let list = acc.into_root().get();
-        for i in 0..12_isize {
-            let elt = list.vector_elt(i);
-            assert_eq!(elt.type_of(), SEXPTYPE::INTSXP, "element {i} was collected");
-            assert_eq!(elt.xlength(), i + 1, "element {i} was collected");
-        }
-        list
     }
+    let list = acc.into_list();
+    for i in 0..12_isize {
+        let elt = list.as_sexp().vector_elt(i);
+        assert_eq!(elt.type_of(), SEXPTYPE::INTSXP, "element {i} was collected");
+        assert_eq!(elt.xlength(), i + 1, "element {i} was collected");
+    }
+    list.into_sexp()
 }
 
-// endregion
+/// Protect past `ProtectScope::STACK_ROOTS` fresh values through one scope,
+/// allocating between them, then build a list from the rooted values (the
+/// per-row shape a downstream crate used). The values past the first
+/// `STACK_ROOTS` live in one list the scope holds, which grows as they come;
+/// under `gctorture(TRUE)` one it lost would be freed and read back as
+/// garbage.
+///
+/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+#[miniextendr(noexport)]
+pub fn gc_stress_protect_scope_spill() -> SEXP {
+    use miniextendr_api::{List, ProtectScope};
+    let n = usize::try_from(ProtectScope::STACK_ROOTS).expect("positive") + 36;
+    unsafe {
+        let scope = ProtectScope::new();
+        let values: Vec<SEXP> = (0..n)
+            .map(|i| {
+                let i = i32::try_from(i).expect("small index");
+                let value = scope.protect_raw(vec![i, -i].into_sexp());
+                let _garbage = miniextendr_api::sys::Rf_allocVector(SEXPTYPE::INTSXP, 8);
+                value
+            })
+            .collect();
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        for (i, value) in (0..).zip(&values) {
+            assert_eq!(value.as_slice::<i32>(), [i, -i], "value {i} was collected");
+        }
+        List::from_raw_values(values).as_sexp()
+    }
+}
 
 // region: Preserved (#1999) and REnv bindings (#1997)
 

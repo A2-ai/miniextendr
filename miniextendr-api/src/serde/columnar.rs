@@ -1947,7 +1947,7 @@ impl ColumnBuffer {
                 let roots = roots.get_or_insert_with(|| {
                     crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY)
                 });
-                let sexp = value.serialize(super::ser::RSerializer)?;
+                let sexp = super::ser::RSerializer::to_sexp(value)?;
                 v.push(Some(roots.root(sexp)));
             }
         }

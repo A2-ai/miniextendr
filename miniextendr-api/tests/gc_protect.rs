@@ -5,10 +5,10 @@
 
 mod r_test_utils;
 
-use miniextendr_api::SEXPTYPE;
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope, Protected, tls};
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::sys::Rf_allocVector;
+use miniextendr_api::{SEXPTYPE, SexpExt};
 
 // region: Balance tests
 
@@ -43,11 +43,40 @@ fn protect_scope_balance_large() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
 
-        for i in 0..100 {
-            let _ = scope.protect(SEXP::scalar_integer(i));
-        }
+        let values: Vec<_> = (0..100)
+            .map(|i| scope.protect(SEXP::scalar_integer(i)))
+            .collect();
 
-        assert_eq!(scope.count(), 100);
+        // The first `STACK_ROOTS` on the stack, the rest in one list on it.
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        miniextendr_api::sys::R_gc();
+        for (i, value) in (0..).zip(&values) {
+            assert_eq!(value.as_slice::<i32>(), [i]);
+        }
+    });
+}
+
+/// The list's entry would land above a guard made after the scope, whose
+/// drop would pop it: the scope panics instead.
+#[test]
+fn protect_scope_refuses_its_list_above_a_newer_entry() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        for i in 0..ProtectScope::STACK_ROOTS {
+            scope.protect_raw(SEXP::scalar_integer(i));
+        }
+        let newer = OwnedProtect::new(SEXP::scalar_integer(-1));
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scope.protect_raw(SEXP::scalar_integer(ProtectScope::STACK_ROOTS))
+        }));
+        let message = refused.expect_err("an out-of-order spill must panic");
+        let message = message
+            .downcast_ref::<String>()
+            .expect("a formatted panic message");
+        assert!(message.contains("out of LIFO order"), "{message}");
+        // The refused value's entry is on top: `newer` pops it, and the
+        // scope pops `newer`'s with its own, so the stack ends balanced.
+        drop(newer);
     });
 }
 // endregion
@@ -136,29 +165,6 @@ fn reprotect_slot_value_updates() {
 
         assert!(std::ptr::eq(slot.get().0, updated.0));
         assert!(std::ptr::eq(root.0, updated.0));
-    });
-}
-// endregion
-
-// region: Escape hatch tests
-
-#[test]
-fn disarm_scope_no_unprotect() {
-    r_test_utils::with_r_thread(|| unsafe {
-        // Create a scope, protect some values, then disarm
-        // This would leak if not careful, but tests the escape hatch works
-        let scope = ProtectScope::new();
-        let _a = scope.protect(SEXP::scalar_integer(1));
-        let _b = scope.protect(SEXP::scalar_integer(2));
-
-        assert_eq!(scope.count(), 2);
-
-        // Disarm - scope won't unprotect on drop
-        scope.disarm();
-
-        // We need to manually unprotect to avoid leaking
-        // (In real code, this would be handled by some other mechanism)
-        miniextendr_api::sys::Rf_unprotect(2);
     });
 }
 // endregion

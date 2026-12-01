@@ -105,33 +105,6 @@ fn tls_protect_panics_outside_scope() {
 }
 // endregion
 
-// region: Escape hatch tests
-
-#[test]
-fn disarm_prevents_unprotect() {
-    let scope = unsafe { ProtectScope::new() };
-    assert!(scope.armed.get());
-
-    unsafe { scope.disarm() };
-    assert!(!scope.armed.get());
-
-    // Scope will drop without calling Rf_unprotect (can't test actual R call)
-}
-
-#[test]
-fn rearm_restores_unprotect() {
-    let scope = unsafe { ProtectScope::new() };
-
-    unsafe {
-        scope.disarm();
-        assert!(!scope.armed.get());
-
-        scope.rearm();
-        assert!(scope.armed.get());
-    }
-}
-// endregion
-
 // region: Counter tracking tests
 
 #[test]

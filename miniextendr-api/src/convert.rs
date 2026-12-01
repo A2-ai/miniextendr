@@ -634,19 +634,19 @@ impl<T: crate::vctrs::IntoVctrs> IntoR for AsVctrs<T> {
 ///
 /// Prefer typed value types (`i32`, `String`, `Vec<T>`, …) over raw
 /// [`crate::SEXP`]. With a typed `V`, each value's `into_sexp()` runs *inside*
-/// [`AsNamedList::into_sexp`][IntoR::into_sexp], which allocates and protects
-/// the list first and stores each value in it as soon as it is converted — no
-/// allocation ever fires while a sibling value sits unprotected, and the list
-/// is the only protect-stack entry, however many pairs there are.
+/// [`AsNamedList::into_sexp`][IntoR::into_sexp], immediately before the value is
+/// protected and placed into the list — no allocation ever fires while a sibling
+/// value sits unprotected.
 ///
 /// A raw `SEXP` value (`V = SEXP`) is **GC-fragile and must not be used**. The
 /// caller has to build the `SEXP` values *in an earlier frame* (each `into_sexp()`
-/// allocates) and then hand them to `AsNamedList`; the list is built later, in
-/// the generated wrapper, so there is **no call site at which a
+/// allocates) and then hand them to `AsNamedList`; the deferred `from_raw_pairs`
+/// runs later, in the generated wrapper, so there is **no call site at which a
 /// `ProtectScope` can span both value construction and the deferred list build**.
-/// `into_sexp` cannot retroactively protect values that were already built and
-/// unrooted in the caller — that *construction* window is the latent
-/// use-after-free. Stable Rust cannot exclude one concrete type from a
+/// The internal protection added in `into_sexp` (below) closes the *receipt →
+/// `from_raw_pairs`* window but cannot retroactively protect values that were
+/// already built and unrooted in the caller — that *construction* window is the
+/// latent use-after-free. Stable Rust cannot exclude one concrete type from a
 /// `V: IntoR` blanket, so this is enforced by convention (and the MXL302 lint on
 /// the `into_sexp()`-in-`vec!` idiom) rather than the type system; passing typed
 /// values sidesteps the hazard entirely.
@@ -684,11 +684,20 @@ impl<K: AsRef<str>, V: IntoR> IntoR for AsNamedList<Vec<(K, V)>> {
     }
 
     fn into_sexp(self) -> crate::SEXP {
-        // `from_pairs` allocates and protects the list first, then stores each
-        // value as soon as it is converted (#1030): no sibling sits unprotected
-        // across an allocation, and the stack holds the list and its names
-        // whatever the length.
-        List::from_pairs(self.0).into_sexp()
+        // SAFETY: `into_sexp` for `#[miniextendr]` return values runs on the R
+        // main thread. Each value's `into_sexp()` is built and immediately
+        // `protect_raw`-rooted before the next value's allocation, mirroring the
+        // `#[derive(IntoList)]` codegen — no sibling sits unprotected across an
+        // allocation. The scope drops after `from_raw_pairs` returns. (#1030)
+        unsafe {
+            let scope = crate::gc_protect::ProtectScope::new();
+            let pairs: Vec<(K, crate::SEXP)> = self
+                .0
+                .into_iter()
+                .map(|(k, v)| (k, scope.protect_raw(v.into_sexp())))
+                .collect();
+            List::from_raw_pairs(pairs).into_sexp()
+        }
     }
 }
 
@@ -704,8 +713,17 @@ impl<K: AsRef<str>, V: IntoR, const N: usize> IntoR for AsNamedList<[(K, V); N]>
     }
 
     fn into_sexp(self) -> crate::SEXP {
-        // See the `Vec<(K, V)>` impl above.
-        List::from_pairs(Vec::from(self.0)).into_sexp()
+        // SAFETY: see the `Vec<(K, V)>` impl above — main thread, each value
+        // rooted before the next allocates. (#1030)
+        unsafe {
+            let scope = crate::gc_protect::ProtectScope::new();
+            let pairs: Vec<(K, crate::SEXP)> = self
+                .0
+                .into_iter()
+                .map(|(k, v)| (k, scope.protect_raw(v.into_sexp())))
+                .collect();
+            List::from_raw_pairs(pairs).into_sexp()
+        }
     }
 }
 
@@ -721,10 +739,17 @@ impl<K: AsRef<str>, V: Clone + IntoR> IntoR for AsNamedList<&[(K, V)]> {
     }
 
     fn into_sexp(self) -> crate::SEXP {
-        // See the `Vec<(K, V)>` impl above. The clones are Rust values; each
-        // converts only once the list holding it exists.
-        let pairs: Vec<(&K, V)> = self.0.iter().map(|(k, v)| (k, v.clone())).collect();
-        List::from_pairs(pairs).into_sexp()
+        // SAFETY: see the `Vec<(K, V)>` impl above — main thread, each value
+        // rooted before the next allocates. (#1030)
+        unsafe {
+            let scope = crate::gc_protect::ProtectScope::new();
+            let pairs: Vec<(&K, crate::SEXP)> = self
+                .0
+                .iter()
+                .map(|(k, v)| (k, scope.protect_raw(v.clone().into_sexp())))
+                .collect();
+            List::from_raw_pairs(pairs).into_sexp()
+        }
     }
 }
 

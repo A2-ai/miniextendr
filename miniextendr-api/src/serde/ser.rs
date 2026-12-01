@@ -6,7 +6,6 @@
 use super::error::RSerdeError;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
-use crate::protect_pool::ProtectPool;
 use crate::sys::Rf_allocVector;
 use crate::{SEXP, SEXPTYPE, SexpExt};
 use serde::ser::{self, Serialize};
@@ -40,12 +39,17 @@ use serde::ser::{self, Serialize};
 /// let sexp = RSerializer::to_sexp(&p).unwrap();
 /// // Result: list(x = 1.0, y = 2.0)
 /// ```
-pub struct RSerializer;
+///
+/// The field is private, so a value is serialized through
+/// [`to_sexp`](Self::to_sexp): each container serializer holds a
+/// [`ProtectScope`], and only serde's own nesting opens and ends them in the
+/// LIFO order those scopes need.
+pub struct RSerializer(());
 
 impl RSerializer {
     /// Serialize a Rust value to an R SEXP.
-    pub fn to_sexp<T: Serialize>(value: &T) -> Result<SEXP, RSerdeError> {
-        value.serialize(RSerializer)
+    pub fn to_sexp<T: ?Sized + Serialize>(value: &T) -> Result<SEXP, RSerdeError> {
+        value.serialize(RSerializer(()))
     }
 }
 
@@ -177,7 +181,7 @@ impl ser::Serializer for RSerializer {
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         // Newtype variant: list(VariantName = value)
-        let inner = value.serialize(RSerializer)?;
+        let inner = value.serialize(RSerializer(()))?;
         Ok(make_tagged_list(variant, inner))
     }
 
@@ -248,23 +252,21 @@ pub struct SeqSerializer {
     all_scalar: bool,
     /// An element is an `RObject`, which stays an element of a list.
     has_object: bool,
-    /// Keeps element SEXPs rooted until `.end()` assembles the container,
-    /// off the protect stack: a sequence may be longer than the stack, and
-    /// the serializer drops in any order, `Err` paths included.
-    roots: ProtectPool,
+    /// Keeps element SEXPs protected until `.end()` assembles the container;
+    /// drop balances the protect stack even on early-`Err` paths.
+    scope: ProtectScope,
 }
 
 impl SeqSerializer {
     fn new(len: Option<usize>) -> Self {
-        let len = len.unwrap_or(0);
         SeqSerializer {
-            elements: Vec::with_capacity(len),
+            elements: Vec::with_capacity(len.unwrap_or(0)),
             element_type: None,
             all_scalar: true,
             has_object: false,
-            // Serializers run on the R main thread: every method allocates
-            // through the R API.
-            roots: ProtectPool::new(len),
+            // SAFETY: serializers run on the R main thread — every method
+            // allocates through the R API.
+            scope: unsafe { ProtectScope::new() },
         }
     }
 }
@@ -275,7 +277,7 @@ impl ser::SerializeSeq for SeqSerializer {
 
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
         super::robject::forget_written();
-        let elem = value.serialize(RSerializer)?;
+        let elem = value.serialize(RSerializer(()))?;
         self.has_object |= super::robject::is_written(elem);
 
         // Track homogeneity for smart dispatch
@@ -292,9 +294,10 @@ impl ser::SerializeSeq for SeqSerializer {
             _ => {}
         }
 
-        // Root the element through the later serializations; the pool
-        // releases it when `self` drops after `.end()`.
-        self.elements.push(self.roots.root(elem));
+        // Protect intermediate SEXP from GC during subsequent serializations;
+        // the scope unprotects when `self` drops after `.end()`.
+        let elem = unsafe { self.scope.protect_raw(elem) };
+        self.elements.push(elem);
         Ok(())
     }
 
@@ -349,7 +352,7 @@ impl ser::SerializeTupleVariant for TupleVariantSerializer {
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         // `inner_list` arrives unprotected; `make_tagged_list` roots it before
-        // allocating the wrapper list. `self.inner.roots` drops with `self`.
+        // allocating the wrapper list. `self.inner.scope` drops with `self`.
         let inner_list = create_r_list(&self.inner.elements);
         Ok(make_tagged_list(self.variant, inner_list))
     }
@@ -359,9 +362,8 @@ impl ser::SerializeTupleVariant for TupleVariantSerializer {
 pub struct MapSerializer {
     keys: Vec<String>,
     values: Vec<SEXP>,
-    /// Keeps value SEXPs rooted until `.end()` assembles the named list, off
-    /// the protect stack, as [`SeqSerializer`] does.
-    roots: ProtectPool,
+    /// Keeps value SEXPs protected until `.end()` assembles the named list.
+    scope: ProtectScope,
 }
 
 impl MapSerializer {
@@ -370,9 +372,9 @@ impl MapSerializer {
         MapSerializer {
             keys: Vec::with_capacity(cap),
             values: Vec::with_capacity(cap),
-            // Serializers run on the R main thread: every method allocates
-            // through the R API.
-            roots: ProtectPool::new(cap),
+            // SAFETY: serializers run on the R main thread — every method
+            // allocates through the R API.
+            scope: unsafe { ProtectScope::new() },
         }
     }
 }
@@ -383,15 +385,16 @@ impl ser::SerializeMap for MapSerializer {
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
         // Keys must be strings for R named lists
-        let key_sexp = key.serialize(RSerializer)?;
+        let key_sexp = key.serialize(RSerializer(()))?;
         let key_str = sexp_to_string(key_sexp)?;
         self.keys.push(key_str);
         Ok(())
     }
 
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let val = value.serialize(RSerializer)?;
-        self.values.push(self.roots.root(val));
+        let val = value.serialize(RSerializer(()))?;
+        let val = unsafe { self.scope.protect_raw(val) };
+        self.values.push(val);
         Ok(())
     }
 
@@ -427,7 +430,7 @@ impl ser::SerializeStruct for StructSerializer {
         key: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        let val = value.serialize(RSerializer)?;
+        let val = value.serialize(RSerializer(()))?;
         let val = unsafe { self.scope.protect_raw(val) };
         self.fields.push((key, val));
         Ok(())

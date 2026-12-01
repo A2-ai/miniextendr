@@ -169,7 +169,8 @@ pub fn has_active_scope() -> bool {
     SCOPE_STACK.with(|stack| !stack.borrow().is_empty())
 }
 
-/// Get the current scope's protection count.
+/// Get the current scope's protect-stack entries
+/// ([`ProtectScope::count`](super::ProtectScope::count)).
 ///
 /// Returns `None` if no scope is active.
 #[inline]

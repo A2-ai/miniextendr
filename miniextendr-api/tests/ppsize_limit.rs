@@ -3,8 +3,8 @@
 //! This test initializes R with a small protect stack (10000 entries) to verify that:
 //! 1. `ReprotectSlot` doesn't grow the protect stack on repeated `set()` calls
 //! 2. Safe container insertion methods work correctly under constrained stack
-//! 3. The framework's own list, call and serde builders hold a bounded number
-//!    of entries however many elements they build
+//! 3. A `ProtectScope` and the framework's own list, call and serde builders
+//!    hold a bounded number of entries however many elements they root
 //!
 //! **Important**: This test has its own R initialization with `--max-ppsize=10000`,
 //! so it cannot share the `r_test_utils` module used by other tests.
@@ -149,30 +149,67 @@ fn reprotect_slot_no_overflow() {
     });
 }
 
-/// Test that ProtectScope with normal protect DOES grow the stack.
-///
-/// We protect fewer values than the limit to verify the pattern works,
-/// while staying under the 10000 limit to avoid crashing.
+/// One scope protects twice the stack's worth of values: it takes
+/// `STACK_ROOTS` entries and one more for the list holding the rest, and
+/// every value survives the collections in between.
 #[test]
-fn protect_scope_grows_stack() {
+fn protect_scope_is_bounded() {
     with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
-        let initial_count = scope.count();
-
-        // Protect 1000 values (within the 10000 limit)
-        for _ in 0..1000 {
-            let _ = scope.protect(Rf_allocVector(SEXPTYPE::INTSXP, 1));
+        let values: Vec<SEXP> = (0..PAST_LIMIT)
+            .map(|i| {
+                let value = scope.protect_raw(i32::try_from(i).unwrap().into_sexp());
+                // Garbage between the values, collected below.
+                let _ = Rf_allocVector(SEXPTYPE::INTSXP, 16);
+                value
+            })
+            .collect();
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        miniextendr_api::sys::R_gc();
+        let _ = Rf_allocVector(SEXPTYPE::INTSXP, PAST_LIMIT_ISIZE);
+        for (i, value) in values.iter().enumerate() {
+            assert_eq!(value.as_slice::<i32>(), [i32::try_from(i).unwrap()]);
         }
+    });
+}
 
-        // Count should be 1000
+/// The per-row shape a downstream crate used: protect each row's value
+/// through a scope, then assemble the list from the rooted values.
+#[test]
+fn per_row_scope_protect_past_limit() {
+    with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let rows: Vec<SEXP> = (0..PAST_LIMIT)
+            .map(|i| scope.protect_raw(vec![i32::try_from(i).unwrap(), 0].into_sexp()))
+            .collect();
+        let list = scope.protect_raw(List::from_raw_values(rows).as_sexp());
+        assert_eq!(list.xlength(), PAST_LIMIT_ISIZE);
         assert_eq!(
-            scope.count(),
-            initial_count + 1000,
-            "ProtectScope::protect should grow the stack"
+            list.vector_elt(PAST_LIMIT_ISIZE - 1).as_slice::<i32>()[0],
+            19_999
         );
     });
 }
 
+/// `from_values` / `from_pairs` over lazy iterators: each element is built
+/// from several allocations and goes into the list as it is made.
+#[test]
+fn from_iterator_past_limit() {
+    with_r_thread(|| {
+        let rows = List::from_values((0..PAST_LIMIT).map(|i| {
+            let i = i32::try_from(i).unwrap();
+            List::from_pairs([("id", vec![i]), ("twice", vec![2 * i])])
+        }));
+        let rows = miniextendr_api::Preserved::new(rows);
+        assert_eq!(rows.xlength(), PAST_LIMIT_ISIZE);
+        let last = rows.vector_elt(PAST_LIMIT_ISIZE - 1);
+        assert_eq!(unsafe { last.vector_elt(1).as_slice::<i32>() }, [39_998]);
+
+        let named =
+            List::from_pairs((0..PAST_LIMIT).map(|i| (format!("k{i}"), i32::try_from(i).unwrap())));
+        assert_eq!(named.as_sexp().xlength(), PAST_LIMIT_ISIZE);
+    });
+}
 /// Test ListBuilder with constrained protect stack.
 ///
 /// The builder protects only the list. A child that goes into it straight after
@@ -297,28 +334,6 @@ fn nested_list_under_constraint() {
     });
 }
 
-/// Test that exceeding the stack limit without proper patterns would fail.
-///
-/// This test demonstrates what happens when you exceed the limit.
-/// We protect close to the limit to verify the bound patterns are necessary.
-#[test]
-fn exceed_limit_without_reprotect() {
-    with_r_thread(|| unsafe {
-        // This test verifies the limit is in effect by trying to exceed it
-        // in a controlled way (using nested scopes to avoid actual overflow)
-        let scope = ProtectScope::new();
-
-        // Protect 9000 values - close to but under the 10000 limit
-        for _ in 0..9000 {
-            let _ = scope.protect(Rf_allocVector(SEXPTYPE::INTSXP, 1));
-        }
-
-        assert_eq!(scope.count(), 9000);
-
-        // We're at 9000, the limit is 10000. R uses some slots internally,
-        // so we're close to the edge. The test succeeds if we didn't crash.
-    });
-}
 // endregion
 
 // region: Conversions past the stack limit
@@ -326,7 +341,8 @@ fn exceed_limit_without_reprotect() {
 // Each conversion below builds a container of `PAST_LIMIT` elements, twice the
 // stack. One protect entry per element overflows it (R raises "protect():
 // protection stack overflow"); the conversions allocate the container first and
-// insert each element as it is made, or root the elements off the stack.
+// insert each element as it is made, root the elements off the stack, or
+// protect them through a scope, which holds at most 65 entries.
 
 #[test]
 fn as_named_list_vec_past_limit() {
@@ -395,6 +411,46 @@ fn rcall_build_past_limit() {
         });
         // The function plus one cell per argument.
         assert_eq!(call.build().xlength(), PAST_LIMIT_ISIZE + 1);
+    });
+}
+
+#[derive(miniextendr_api::DataFrameRow)]
+struct WideRow {
+    id: i32,
+    #[dataframe(expand)]
+    values: Vec<i32>,
+}
+
+#[derive(miniextendr_api::DataFrameRow)]
+#[dataframe(align, tag = "kind")]
+enum WideEvent {
+    Values {
+        #[dataframe(expand)]
+        values: Vec<i32>,
+    },
+    Empty,
+}
+
+/// An auto-expanded field makes one column per element of the longest row
+/// (#2452); the derive roots each through its scope, which stays bounded.
+#[test]
+fn dataframe_row_auto_expand_past_limit() {
+    use miniextendr_api::dataframe::IntoDataFrame;
+    with_r_thread(|| {
+        let wide: Vec<i32> = (0..PAST_LIMIT).map(|i| i32::try_from(i).unwrap()).collect();
+        let frame = vec![WideRow {
+            id: 1,
+            values: wide.clone(),
+        }]
+        .into_dataframe()
+        .unwrap();
+        assert_eq!(frame.as_sexp().xlength(), PAST_LIMIT_ISIZE + 1);
+
+        let frame = vec![WideEvent::Values { values: wide }, WideEvent::Empty]
+            .into_dataframe()
+            .unwrap();
+        // The tag column plus one per element.
+        assert_eq!(frame.as_sexp().xlength(), PAST_LIMIT_ISIZE + 1);
     });
 }
 

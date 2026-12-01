@@ -111,7 +111,7 @@ test_that("gc_stress_altrep_string_cache returns the written values", {
 
 # endregion
 
-# region: ListAccumulator (#1907) ---------------------------------------------
+# region: ListAccumulator (#1907) and the bounded ProtectScope ---------------
 
 test_that("gc_stress_list_accumulator keeps every pushed value under gctorture", {
   skip_gc_stress_if_disabled()
@@ -128,6 +128,16 @@ test_that("gc_stress_list_accumulator names every element of a named accumulator
     names(res),
     c("", "", "v2", "", "", "v5", "", "", "v8", "", "", "v11")
   )
+})
+
+test_that("gc_stress_protect_scope_spill keeps values past the scope's stack entries", {
+  skip_gc_stress_if_disabled()
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE), add = TRUE)
+  res <- miniextendr:::gc_stress_protect_scope_spill()
+  gctorture(FALSE)
+  expect_length(res, 100L)
+  expect_identical(res[[100]], c(99L, -99L))
 })
 
 # endregion
