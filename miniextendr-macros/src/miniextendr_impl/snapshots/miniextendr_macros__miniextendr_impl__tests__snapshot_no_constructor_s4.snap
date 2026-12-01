@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 9166
 expression: "generate_s4_r_wrapper(&constructorless_handle(ClassSystem::S4))"
 ---
 #' @title Handle S4 Class
@@ -19,6 +18,5 @@ if (!exists("s4_id", where = topenv(environment()), inherits = FALSE)) methods::
 #' @exportMethod s4_id
 methods::setMethod("s4_id", "Handle", function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = sys.call(), x@ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })

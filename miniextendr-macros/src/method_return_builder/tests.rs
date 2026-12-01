@@ -6,11 +6,10 @@ fn test_direct_return() {
         .with_strategy(ReturnStrategy::Direct);
 
     let lines = builder.build();
-    // .val <- <call>; if (inherits(.val, "rust_condition_value") && ...) return(...); .val
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 2);
     assert!(lines[0].contains(".val <- .Call(C_Counter__value, self)"));
     assert!(lines[1].contains("inherits(.val, \"rust_condition_value\")"));
-    assert_eq!(lines[2], "  .val");
+    assert!(lines[1].ends_with(".miniextendr_value(.val, sys.call()) else .val"));
 }
 
 #[test]
@@ -88,7 +87,7 @@ fn test_return_other_class_list_marker() {
 fn standalone_body_call_default_is_configurable() {
     let default = crate::method_return_builder::standalone_body(".Call(C_f, x)", ".val", "  ");
     assert!(
-        default.contains(".miniextendr_raise_condition(.val, sys.call())"),
+        default.contains(".miniextendr_value(.val, sys.call()) else .val"),
         "{default}"
     );
     let caller = crate::method_return_builder::standalone_body_with_call_default(
@@ -98,7 +97,7 @@ fn standalone_body_call_default_is_configurable() {
         ".mx_call",
     );
     assert!(
-        caller.contains(".miniextendr_raise_condition(.val, .mx_call))"),
+        caller.contains(".miniextendr_value(.val, .mx_call) else .val"),
         "{caller}"
     );
     assert!(!caller.contains("sys.call()"), "{caller}");

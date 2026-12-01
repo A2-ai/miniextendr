@@ -43,6 +43,5 @@ if (!base::exists("id", mode = "function")) {
 #' @export
 id.Handle <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = environment(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }

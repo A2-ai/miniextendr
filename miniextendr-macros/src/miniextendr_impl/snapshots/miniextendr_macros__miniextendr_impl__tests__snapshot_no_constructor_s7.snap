@@ -43,8 +43,7 @@ if (!base::exists("id", mode = "function")) {
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
 S7::method(id, Handle) <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = sys.call(), x@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 #' Fast-path shortcut for the `id` S7 method on `Handle`.
@@ -61,6 +60,5 @@ S7::method(id, Handle) <- function(x, ...) {
 #' @export Handle_id
 Handle_id <- function(.mx_self, ...) {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = sys.call(), .mx_self@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
