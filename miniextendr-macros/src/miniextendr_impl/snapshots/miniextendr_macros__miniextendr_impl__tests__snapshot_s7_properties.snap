@@ -20,9 +20,9 @@ Range <- S7::new_class("Range",
   ),
   constructor = function(start, end, .ptr = NULL) {
     if (is.null(.ptr)) {
-      if (!isTRUE(is.double(start))) .miniextendr_arg_error("start", "must be double")
+      if (!is.double(start)) .miniextendr_arg_error("start", "must be double")
       if (!isTRUE(length(start) == 1L)) .miniextendr_arg_error("start", "must have length 1")
-      if (!isTRUE(is.double(end))) .miniextendr_arg_error("end", "must be double")
+      if (!is.double(end)) .miniextendr_arg_error("end", "must be double")
       if (!isTRUE(length(end) == 1L)) .miniextendr_arg_error("end", "must have length 1")
     }
     if (!is.null(.ptr)) {

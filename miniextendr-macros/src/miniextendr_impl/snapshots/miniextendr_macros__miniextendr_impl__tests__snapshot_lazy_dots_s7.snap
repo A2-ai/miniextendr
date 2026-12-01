@@ -15,7 +15,7 @@ Bag <- S7::new_class("Bag",
   ),
   constructor = function(values, .ptr = NULL) {
     if (is.null(.ptr)) {
-      if (!isTRUE(is.double(values))) .miniextendr_arg_error("values", "must be double")
+      if (!is.double(values)) .miniextendr_arg_error("values", "must be double")
     }
     if (!is.null(.ptr)) {
       S7::new_object(S7::S7_object(), .ptr = .ptr)
@@ -52,7 +52,7 @@ if (!base::exists("extra", mode = "function")) {
 }
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
 S7::method(extra, Bag) <- function(x, n, ...) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Bag__extra, .call = sys.call(), x@.ptr, n, environment())
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -72,7 +72,7 @@ S7::method(extra, Bag) <- function(x, n, ...) {
 #' @rdname Bag
 #' @export Bag_extra
 Bag_extra <- function(.mx_self, n, ...) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Bag__extra, .call = sys.call(), .mx_self@.ptr, n, environment())
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val

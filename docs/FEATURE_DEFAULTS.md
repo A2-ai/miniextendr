@@ -180,8 +180,8 @@ impl MyType {
 
 The `no-preconditions-default` feature applies `no_preconditions` to every
 `#[miniextendr]` function and impl block that says nothing else: the
-generated wrappers drop their R-side type checks, one `isTRUE()` guard per
-check. It is the lowest spelling that decides: a parameter's own
+generated wrappers drop their R-side type checks. It is the lowest spelling
+that decides: a parameter's own
 (`Checked<T>` / `Unchecked<T>`, the per-parameter or method-list
 `preconditions` / `no_preconditions`), then the function's or method's, the
 impl block's, and the crate's `[package.metadata.miniextendr] preconditions =
@@ -201,12 +201,11 @@ no call under `call = none`), so conditions, including deferred warnings,
 name the call as written either way
 (see [CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md)).
 
-Each dropped check saves one `isTRUE()` guard on every call. On the rpkg
-fixtures (installed, byte-compiled wrappers, `bench::mark`, median of five
-one-second runs on an arm64 Mac), a one-argument `i32` identity takes 1.4 µs
-with the checks and 0.7 µs without (`fast_i32_default` /
-`fast_i32_no_preconditions`), about 2×; a three-argument sum takes 3.0 µs and
-0.9 µs (`fast_sum3_default` / `fast_sum3_no_preconditions`), about 3.3×.
+Base storage predicates such as `is.integer(x)` return a single nonmissing
+logical. A wrapper tests them directly. Checks such as `length(x) == 1L`
+keep `isTRUE()` because a method can return `NA`. The cost of the checks
+can be measured with the `fast_i32_default` / `fast_i32_no_preconditions`
+and `fast_sum3_default` / `fast_sum3_no_preconditions` fixture pairs.
 
 ```rust
 // With the no-preconditions-default feature enabled:
