@@ -362,6 +362,30 @@ fn add_path_to_dep(dep: &mut toml_edit::Item, name: &str) -> bool {
     }
 }
 
+const INHERITABLE_PACKAGE_FIELDS: &[&str] = &[
+    "version",
+    "edition",
+    "authors",
+    "description",
+    "documentation",
+    "readme",
+    "homepage",
+    "repository",
+    "license",
+    "license-file",
+    "keywords",
+    "categories",
+    "rust-version",
+    "exclude",
+    "include",
+    "publish",
+];
+const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "build-dependencies", "dev-dependencies"];
+
+fn inherits_workspace(item: &toml_edit::Item) -> bool {
+    item.get("workspace").and_then(toml_edit::Item::as_bool) == Some(true)
+}
+
 /// Resolve `*.workspace = true` fields in a directly-copied crate's Cargo.toml
 ///
 /// When cargo package can't run (unpublished deps), we copy the crate directly.
@@ -374,33 +398,38 @@ pub fn resolve_workspace_inheritance(
     v: crate::Verbosity,
 ) -> Result<()> {
     let cargo_toml = vendor_crate_dir.join("Cargo.toml");
-    if !cargo_toml.exists() {
-        return Ok(());
-    }
-
-    let content = std::fs::read_to_string(&cargo_toml)?;
-    if !content.contains("workspace = true") && !content.contains("workspace=true") {
-        return Ok(()); // no workspace inheritance to resolve
-    }
-
-    // Find workspace root
-    let ws_root = match crate::find_workspace_root(original_crate_dir) {
-        Ok(r) => r,
-        Err(_) => return Ok(()), // not in a workspace, nothing to resolve
-    };
-
-    let ws_manifest = ws_root.join("Cargo.toml");
-    if !ws_manifest.exists() {
-        return Ok(());
-    }
-
-    let ws_content = std::fs::read_to_string(&ws_manifest)?;
-    let ws_doc: toml_edit::DocumentMut = ws_content
-        .parse()
-        .with_context(|| format!("failed to parse {}", ws_manifest.display()))?;
+    let content = std::fs::read_to_string(&cargo_toml)
+        .with_context(|| format!("failed to read {}", cargo_toml.display()))?;
     let mut doc: toml_edit::DocumentMut = content
         .parse()
         .with_context(|| format!("failed to parse {}", cargo_toml.display()))?;
+
+    let package_inherits = doc.get("package").is_some_and(|pkg| {
+        INHERITABLE_PACKAGE_FIELDS
+            .iter()
+            .any(|&field| pkg.get(field).is_some_and(inherits_workspace))
+    });
+    let dependency_inherits = DEPENDENCY_SECTIONS.iter().any(|&section| {
+        doc.get(section)
+            .and_then(toml_edit::Item::as_table_like)
+            .is_some_and(|deps| deps.iter().any(|(_, dep)| inherits_workspace(dep)))
+    });
+    if !package_inherits && !dependency_inherits {
+        return Ok(());
+    }
+
+    let ws_root = crate::find_workspace_root(original_crate_dir).with_context(|| {
+        format!(
+            "failed to locate workspace for {}",
+            original_crate_dir.join("Cargo.toml").display()
+        )
+    })?;
+    let ws_manifest = ws_root.join("Cargo.toml");
+    let ws_content = std::fs::read_to_string(&ws_manifest)
+        .with_context(|| format!("failed to read {}", ws_manifest.display()))?;
+    let ws_doc: toml_edit::DocumentMut = ws_content
+        .parse()
+        .with_context(|| format!("failed to parse {}", ws_manifest.display()))?;
 
     // Resolve [package] fields: version, edition, authors, etc.
     if let Some(ws_pkg) = ws_doc.get("workspace").and_then(|w| w.get("package"))
@@ -411,7 +440,7 @@ pub fn resolve_workspace_inheritance(
 
     // Resolve [dependencies] workspace refs
     if let Some(ws_deps) = ws_doc.get("workspace").and_then(|w| w.get("dependencies")) {
-        for section in &["dependencies", "build-dependencies", "dev-dependencies"] {
+        for section in DEPENDENCY_SECTIONS {
             if let Some(deps) = doc.get_mut(section) {
                 resolve_dep_workspace_fields(deps, ws_deps);
             }
@@ -434,60 +463,15 @@ pub fn resolve_workspace_inheritance(
 
 /// Replace `field.workspace = true` with the actual value from workspace package
 fn resolve_table_workspace_fields(pkg: &mut toml_edit::Item, ws_pkg: &toml_edit::Item) {
-    let Some(pkg_table) = pkg.as_table_mut() else {
+    let Some(pkg) = pkg.as_table_like_mut() else {
         return;
     };
-    let Some(ws_table) = ws_pkg.as_table() else {
-        return;
-    };
-
-    let fields = [
-        "version",
-        "edition",
-        "authors",
-        "description",
-        "documentation",
-        "readme",
-        "homepage",
-        "repository",
-        "license",
-        "license-file",
-        "keywords",
-        "categories",
-        "rust-version",
-        "exclude",
-        "include",
-        "publish",
-    ];
-
-    for field in fields {
-        if let Some(val) = pkg_table.get(field) {
-            // Check if it's { workspace = true }
-            let is_ws = val
-                .as_table()
-                .and_then(|t| t.get("workspace"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-                || val
-                    .as_inline_table()
-                    .and_then(|t| t.get("workspace"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
-                || val.as_bool().unwrap_or(false)
-                    && pkg_table.get(&format!("{}.workspace", field)).is_some();
-
-            // Also handle the dotted key form: version.workspace = true
-            // toml_edit parses this as a subtable with key "workspace"
-            let is_ws_dotted = val
-                .as_table()
-                .map(|t| t.len() == 1 && t.contains_key("workspace"))
-                .unwrap_or(false);
-
-            if (is_ws || is_ws_dotted)
-                && let Some(ws_val) = ws_table.get(field)
-            {
-                pkg_table.insert(field, ws_val.clone());
-            }
+    for &field in INHERITABLE_PACKAGE_FIELDS {
+        if let Some(value) = pkg.get_mut(field)
+            && inherits_workspace(value)
+            && let Some(inherited) = ws_pkg.get(field)
+        {
+            *value = inherited.clone();
         }
     }
 }
@@ -503,46 +487,15 @@ fn resolve_dep_workspace_fields(deps: &mut toml_edit::Item, ws_deps: &toml_edit:
 
     let keys: Vec<String> = deps_table.iter().map(|(k, _)| k.to_string()).collect();
     for key in keys {
-        let is_ws_ref = deps_table
-            .get(&key)
-            .and_then(|v| {
-                v.as_table()
-                    .and_then(|t| t.get("workspace"))
-                    .and_then(|v| v.as_bool())
-                    .or_else(|| {
-                        v.as_inline_table()
-                            .and_then(|t| t.get("workspace"))
-                            .and_then(|v| v.as_bool())
-                    })
-            })
-            .unwrap_or(false);
-
-        if is_ws_ref && let Some(ws_dep) = ws_table.get(&key) {
-            // Get extra fields from the crate's dep (like features, optional)
-            let extra_features: Option<toml_edit::Array> = deps_table
-                .get(&key)
-                .and_then(|v| {
-                    v.as_table()
-                        .and_then(|t| t.get("features"))
-                        .and_then(|f| f.as_array())
-                        .or_else(|| {
-                            v.as_inline_table()
-                                .and_then(|t| t.get("features"))
-                                .and_then(|f| f.as_array())
-                        })
-                })
+        if let Some(dep) = deps_table.get(&key)
+            && inherits_workspace(dep)
+            && let Some(ws_dep) = ws_table.get(&key)
+        {
+            let extra_features = dep
+                .get("features")
+                .and_then(toml_edit::Item::as_array)
                 .cloned();
-
-            let extra_optional: Option<bool> = deps_table.get(&key).and_then(|v| {
-                v.as_table()
-                    .and_then(|t| t.get("optional"))
-                    .and_then(|f| f.as_bool())
-                    .or_else(|| {
-                        v.as_inline_table()
-                            .and_then(|t| t.get("optional"))
-                            .and_then(|f| f.as_bool())
-                    })
-            });
+            let extra_optional = dep.get("optional").and_then(toml_edit::Item::as_bool);
 
             // Replace with workspace definition
             deps_table.insert(&key, ws_dep.clone());

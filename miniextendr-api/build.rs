@@ -168,7 +168,7 @@ fn link_to_r() -> Result<Option<String>, String> {
     }
 
     if env::var_os("CARGO_FEATURE_BLAS_LAPACK").is_some() {
-        link_blas_lapack(&r_home, &target_os, &r_libdir);
+        link_blas_lapack(&r_home, &target_os, &r_libdir)?;
     }
 
     Ok(Some(r_home))
@@ -190,14 +190,14 @@ fn link_to_r() -> Result<Option<String>, String> {
 /// path to R's bundled `libgfortran.5.dylib`), and nothing here is Fortran.
 /// `FLIBS` would add `-L/opt/gfortran/...` and `-lgfortran`, which fail to
 /// resolve on machines without the Fortran toolchain.
-fn link_blas_lapack(r_home: &str, target_os: &str, r_libdir: &str) {
+fn link_blas_lapack(r_home: &str, target_os: &str, r_libdir: &str) -> Result<(), String> {
     // R's front end. CI's lint job points R_HOME at an empty directory
     // (clippy never links), so without the front end there is nothing to
     // query, exactly as the -lR above then names a missing library.
     let r_bin = if cfg!(windows) { "bin/R.exe" } else { "bin/R" };
     let r = std::path::Path::new(r_home).join(r_bin);
     if !r.is_file() {
-        return;
+        return Ok(());
     }
     // libR's directory already has a search path and an rpath; R's own
     // libRblas / libRlapack usually live there too.
@@ -206,18 +206,19 @@ fn link_blas_lapack(r_home: &str, target_os: &str, r_libdir: &str) {
         let output = Command::new(&r)
             .args(["CMD", "config", var])
             .output()
-            .unwrap_or_else(|e| panic!("failed to run `R CMD config {var}`: {e}"));
+            .map_err(|err| format!("failed to run `R CMD config {var}`: {err}"))?;
         if !output.status.success() {
-            panic!(
-                "`R CMD config {var}` failed ({:?}): {}",
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr)
-            );
+            return Err(format!(
+                "`R CMD config {var}` failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim_end()
+            ));
         }
         let flags = String::from_utf8(output.stdout)
-            .unwrap_or_else(|_| panic!("`R CMD config {var}` output is not UTF-8"));
+            .map_err(|err| format!("`R CMD config {var}` returned invalid UTF-8: {err}"))?;
         emit_link_flags(&flags, target_os, &mut seen_dirs);
     }
+    Ok(())
 }
 
 /// Turns linker flags from `R CMD config` into cargo directives.
