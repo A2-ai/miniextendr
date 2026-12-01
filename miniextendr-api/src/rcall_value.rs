@@ -162,18 +162,21 @@ impl RCallValue {
     pub(crate) unsafe fn build(self) -> SEXP {
         unsafe {
             // Each part is allocated here, not rooted anywhere yet: protect it
-            // before the next allocation, and the tail as it grows.
+            // before the next allocation, and the tail as it grows. Two slots,
+            // whatever the argument count: the part being added, and the
+            // pairlist built so far, whose head cell reaches every cell after it.
             let scope = crate::ProtectScope::new();
             let function = scope.protect_raw(self.function.build());
-            let mut tail = SEXP::nil();
+            let part = scope.protect_with_index(SEXP::nil());
+            let tail = scope.protect_with_index(SEXP::nil());
             for (name, value) in self.args.into_iter().rev() {
-                let value = scope.protect_raw(value.build());
-                tail = scope.protect_raw(value.cons(tail));
+                part.set(value.build());
+                tail.set(part.get().cons(tail.get()));
                 if let Some(name) = name {
-                    tail.set_tag(install(&name));
+                    tail.get().set_tag(install(&name));
                 }
             }
-            function.lcons(tail)
+            function.lcons(tail.get())
         }
     }
 }

@@ -749,23 +749,22 @@ impl RCall {
     pub unsafe fn build(&self) -> SEXP {
         unsafe {
             // Build the argument pairlist from back to front using Rf_cons.
-            // ProtectScope tracks all intermediate cons cells and the final
-            // LANGSXP head, then unprotects them all on drop. The returned
-            // call is unprotected — caller protects it if needed.
+            // The arguments are rooted by the builder. One slot holds the
+            // pairlist built so far, whose head cell reaches every cell after
+            // it, so the stack holds one entry whatever the argument count.
             let scope = ProtectScope::new();
-
-            let mut tail = SEXP::nil();
+            let tail = scope.protect_with_index(SEXP::nil());
             for (name, value) in self.args.iter().rev() {
-                tail = scope.protect_raw(value.cons(tail));
+                tail.set(value.cons(tail.get()));
                 if let Some(c_name) = name {
-                    tail.set_tag(Rf_install(c_name.as_ptr()));
+                    tail.get().set_tag(Rf_install(c_name.as_ptr()));
                 }
             }
 
-            // Prepend the function as LANGSXP head.
-            // ProtectScope drops here; the call is unprotected on return
-            // (callers re-protect via OwnedProtect before invoking eval).
-            scope.protect_raw(self.fun.lcons(tail))
+            // Prepend the function as LANGSXP head. The scope drops here; the
+            // call is unprotected on return (callers re-protect via
+            // OwnedProtect before invoking eval).
+            self.fun.lcons(tail.get())
         }
     }
 

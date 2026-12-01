@@ -6,6 +6,7 @@
 use super::error::RSerdeError;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
+use crate::protect_pool::ProtectPool;
 use crate::sys::Rf_allocVector;
 use crate::{SEXP, SEXPTYPE, SexpExt};
 use serde::ser::{self, Serialize};
@@ -247,21 +248,23 @@ pub struct SeqSerializer {
     all_scalar: bool,
     /// An element is an `RObject`, which stays an element of a list.
     has_object: bool,
-    /// Keeps element SEXPs protected until `.end()` assembles the container;
-    /// drop balances the protect stack even on early-`Err` paths.
-    scope: ProtectScope,
+    /// Keeps element SEXPs rooted until `.end()` assembles the container,
+    /// off the protect stack: a sequence may be longer than the stack, and
+    /// the serializer drops in any order, `Err` paths included.
+    roots: ProtectPool,
 }
 
 impl SeqSerializer {
     fn new(len: Option<usize>) -> Self {
+        let len = len.unwrap_or(0);
         SeqSerializer {
-            elements: Vec::with_capacity(len.unwrap_or(0)),
+            elements: Vec::with_capacity(len),
             element_type: None,
             all_scalar: true,
             has_object: false,
-            // SAFETY: serializers run on the R main thread — every method
-            // allocates through the R API.
-            scope: unsafe { ProtectScope::new() },
+            // Serializers run on the R main thread: every method allocates
+            // through the R API.
+            roots: ProtectPool::new(len),
         }
     }
 }
@@ -289,10 +292,9 @@ impl ser::SerializeSeq for SeqSerializer {
             _ => {}
         }
 
-        // Protect intermediate SEXP from GC during subsequent serializations;
-        // the scope unprotects when `self` drops after `.end()`.
-        let elem = unsafe { self.scope.protect_raw(elem) };
-        self.elements.push(elem);
+        // Root the element through the later serializations; the pool
+        // releases it when `self` drops after `.end()`.
+        self.elements.push(self.roots.root(elem));
         Ok(())
     }
 
@@ -347,7 +349,7 @@ impl ser::SerializeTupleVariant for TupleVariantSerializer {
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         // `inner_list` arrives unprotected; `make_tagged_list` roots it before
-        // allocating the wrapper list. `self.inner.scope` drops with `self`.
+        // allocating the wrapper list. `self.inner.roots` drops with `self`.
         let inner_list = create_r_list(&self.inner.elements);
         Ok(make_tagged_list(self.variant, inner_list))
     }
@@ -357,8 +359,9 @@ impl ser::SerializeTupleVariant for TupleVariantSerializer {
 pub struct MapSerializer {
     keys: Vec<String>,
     values: Vec<SEXP>,
-    /// Keeps value SEXPs protected until `.end()` assembles the named list.
-    scope: ProtectScope,
+    /// Keeps value SEXPs rooted until `.end()` assembles the named list, off
+    /// the protect stack, as [`SeqSerializer`] does.
+    roots: ProtectPool,
 }
 
 impl MapSerializer {
@@ -367,9 +370,9 @@ impl MapSerializer {
         MapSerializer {
             keys: Vec::with_capacity(cap),
             values: Vec::with_capacity(cap),
-            // SAFETY: serializers run on the R main thread — every method
-            // allocates through the R API.
-            scope: unsafe { ProtectScope::new() },
+            // Serializers run on the R main thread: every method allocates
+            // through the R API.
+            roots: ProtectPool::new(cap),
         }
     }
 }
@@ -388,8 +391,7 @@ impl ser::SerializeMap for MapSerializer {
 
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
         let val = value.serialize(RSerializer)?;
-        let val = unsafe { self.scope.protect_raw(val) };
-        self.values.push(val);
+        self.values.push(self.roots.root(val));
         Ok(())
     }
 

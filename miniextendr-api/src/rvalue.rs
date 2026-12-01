@@ -78,29 +78,21 @@ impl IntoR for RValue {
 
 /// Build a `VECSXP` from list pairs, recursing into each child.
 ///
-/// Each child `SEXP` is `protect_raw`-rooted before the next child allocates —
-/// the same GC discipline as `AsNamedList::into_sexp` (#1030/#1045), required
-/// under `gctorture`. The scope drops once the list is built.
+/// The list is allocated and protected first and each child is stored in it as
+/// soon as it is converted, so no child sits unrooted while the next one
+/// allocates (#1030/#1045), and the protect stack holds the list (and its
+/// names) whatever the length.
 fn list_into_sexp(pairs: Vec<(Option<String>, RValue)>) -> SEXP {
     use crate::list::List;
-    // SAFETY: `IntoR::into_sexp` for `#[miniextendr]` return values runs on the R
-    // main thread.
-    unsafe {
-        let scope = crate::gc_protect::ProtectScope::new();
-        if pairs.iter().any(|(name, _)| name.is_some()) {
-            // Named (R fills unnamed slots with ""). `from_raw_pairs` sets names.
-            let named: Vec<(String, SEXP)> = pairs
-                .into_iter()
-                .map(|(name, val)| (name.unwrap_or_default(), scope.protect_raw(val.into_sexp())))
-                .collect();
-            List::from_raw_pairs(named).into_sexp()
-        } else {
-            let values: Vec<SEXP> = pairs
-                .into_iter()
-                .map(|(_, val)| scope.protect_raw(val.into_sexp()))
-                .collect();
-            List::from_raw_values(values).into_sexp()
-        }
+    if pairs.iter().any(|(name, _)| name.is_some()) {
+        // Named (R fills unnamed slots with ""). `from_pairs` sets names.
+        let named: Vec<(String, RValue)> = pairs
+            .into_iter()
+            .map(|(name, val)| (name.unwrap_or_default(), val))
+            .collect();
+        List::from_pairs(named).into_sexp()
+    } else {
+        List::from_values(pairs.into_iter().map(|(_, val)| val).collect()).into_sexp()
     }
 }
 
