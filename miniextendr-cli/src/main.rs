@@ -5,6 +5,8 @@
 //! framework runtime lives in `miniextendr-api` and the scaffolding for
 //! end-user packages in the `minirextendr` R package.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod bridge;
 mod cli;
 mod commands;

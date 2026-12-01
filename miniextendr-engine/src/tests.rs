@@ -8,6 +8,18 @@ use std::sync::Mutex;
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
+fn invalid_startup_argument_reports_its_index_and_byte_offset() {
+    let args = vec!["R".to_owned(), "xé\0y".to_owned()];
+    assert!(matches!(
+        c_arguments(args),
+        Err(REngineError::ArgumentContainsNul {
+            index: 1,
+            position: 3
+        })
+    ));
+}
+
+#[test]
 fn sentinel_is_false_before_initialization() {
     assert!(
         !r_initialized_sentinel(),

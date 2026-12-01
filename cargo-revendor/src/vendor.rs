@@ -305,10 +305,10 @@ pub fn rewrite_crate_path_deps(
                     changed = true;
                     if v.info() {
                         eprintln!(
-                            "  Rewrote {}.{} in {}/Cargo.toml",
+                            "  Rewrote {}.{} in {}",
                             section,
                             pkg.name,
-                            cargo_toml.parent().unwrap().display()
+                            cargo_toml.display()
                         );
                     }
                 }
@@ -329,11 +329,8 @@ fn add_path_to_dep(dep: &mut toml_edit::Item, name: &str) -> bool {
         toml_edit::Item::Value(toml_edit::Value::String(version_str)) => {
             let version = version_str.value().to_string();
             let mut inline = toml_edit::InlineTable::new();
-            inline.insert("version", toml_edit::value(&version).into_value().unwrap());
-            inline.insert(
-                "path",
-                toml_edit::value(&correct_path).into_value().unwrap(),
-            );
+            inline.insert("version", toml_edit::Value::from(version));
+            inline.insert("path", toml_edit::Value::from(correct_path));
             *dep = toml_edit::Item::Value(toml_edit::Value::InlineTable(inline));
             true
         }
@@ -343,10 +340,7 @@ fn add_path_to_dep(dep: &mut toml_edit::Item, name: &str) -> bool {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             if current.as_deref() != Some(&correct_path) {
-                table.insert(
-                    "path",
-                    toml_edit::value(&correct_path).into_value().unwrap(),
-                );
+                table.insert("path", toml_edit::Value::from(correct_path));
                 true
             } else {
                 false
@@ -401,8 +395,12 @@ pub fn resolve_workspace_inheritance(
     }
 
     let ws_content = std::fs::read_to_string(&ws_manifest)?;
-    let ws_doc: toml_edit::DocumentMut = ws_content.parse().unwrap_or_default();
-    let mut doc: toml_edit::DocumentMut = content.parse().unwrap_or_default();
+    let ws_doc: toml_edit::DocumentMut = ws_content
+        .parse()
+        .with_context(|| format!("failed to parse {}", ws_manifest.display()))?;
+    let mut doc: toml_edit::DocumentMut = content
+        .parse()
+        .with_context(|| format!("failed to parse {}", cargo_toml.display()))?;
 
     // Resolve [package] fields: version, edition, authors, etc.
     if let Some(ws_pkg) = ws_doc.get("workspace").and_then(|w| w.get("package"))
@@ -425,8 +423,8 @@ pub fn resolve_workspace_inheritance(
         std::fs::write(&cargo_toml, &new_content)?;
         if v.debug() {
             eprintln!(
-                "    Resolved workspace inheritance in {}/Cargo.toml",
-                vendor_crate_dir.file_name().unwrap().to_string_lossy()
+                "    Resolved workspace inheritance in {}",
+                cargo_toml.display()
             );
         }
     }
@@ -586,7 +584,7 @@ fn copy_crate_dir(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src).min_depth(1) {
         let entry = entry?;
-        let relative = entry.path().strip_prefix(src).unwrap();
+        let relative = entry.path().strip_prefix(src)?;
 
         // Skip build artifacts and VCS dirs
         let first_component = relative
@@ -1075,7 +1073,9 @@ pub fn freeze_manifest(
                 if let Some(pkg) = local_pkgs
                     .iter()
                     .find(|pkg| pkg.name == dependency_package_name(alias.get(), dep))
-                    && dep_declares_path(dep)
+                    && let Some(dep) = dep.as_table_like_mut()
+                    && dep.contains_key("path")
+                    && !dep.contains_key("git")
                 {
                     rewrite_dep_for_vendor_patch(dep);
                     frozen_path_deps.insert(pkg.name.clone());
@@ -1175,7 +1175,7 @@ pub fn freeze_manifest(
         if vendor_dir.join(&dir_name).exists() {
             let rel = format!("{}/{}", vendor_rel, dir_name);
             let mut inline = toml_edit::InlineTable::new();
-            inline.insert("path", toml_edit::value(&rel).into_value().unwrap());
+            inline.insert("path", toml_edit::Value::from(rel));
             patch_table.insert(
                 name,
                 toml_edit::Item::Value(toml_edit::Value::InlineTable(inline)),
@@ -1215,23 +1215,6 @@ pub fn freeze_manifest(
     Ok(())
 }
 
-/// Whether a manifest dependency entry is declared as a path dependency.
-///
-/// True only for `foo = { path = "..." }` (inline or full table). A `git = `
-/// dep is false even if a `[patch]` resolves it to a local crate during
-/// vendoring: it stays an external git dep in the frozen manifest. A bare
-/// version string (`foo = "1"`, crates.io) is false — it resolves via source
-/// replacement, not a vendor/ path rewrite.
-fn dep_declares_path(dep: &toml_edit::Item) -> bool {
-    match dep {
-        toml_edit::Item::Value(toml_edit::Value::InlineTable(t)) => {
-            t.contains_key("path") && !t.contains_key("git")
-        }
-        toml_edit::Item::Table(t) => t.contains_key("path") && !t.contains_key("git"),
-        _ => false,
-    }
-}
-
 /// Cargo dependency keys can be aliases; filesystem slots use the package name.
 pub(crate) fn dependency_package_name<'a>(alias: &'a str, dep: &'a toml_edit::Item) -> &'a str {
     dep.as_table_like()
@@ -1242,8 +1225,7 @@ pub(crate) fn dependency_package_name<'a>(alias: &'a str, dep: &'a toml_edit::It
 
 /// Keep dependency options and aliases while resolving through `[patch.crates-io]`.
 /// The caller has already established that this entry is a path dependency.
-fn rewrite_dep_for_vendor_patch(dep: &mut toml_edit::Item) {
-    let table = dep.as_table_like_mut().expect("path dependency is a table");
+fn rewrite_dep_for_vendor_patch(table: &mut dyn toml_edit::TableLike) {
     table.remove("path");
     if !table.contains_key("version") {
         table.insert("version", toml_edit::value("*"));
