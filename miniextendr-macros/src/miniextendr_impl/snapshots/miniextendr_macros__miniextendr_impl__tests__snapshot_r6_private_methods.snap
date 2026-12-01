@@ -33,14 +33,12 @@ Secure <- R6::R6Class("Secure",
 # Secure::internal_compute (<unspecified>:1:1)
 Secure$set("private", "internal_compute", function() {
   .val <- .Call(C_miniextendr_macros_Secure__internal_compute, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 
 # Secure::public_api (<unspecified>:1:1)
 #' @description Method `public_api`.
 Secure$set("public", "public_api", function() {
   .val <- .Call(C_miniextendr_macros_Secure__public_api, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })

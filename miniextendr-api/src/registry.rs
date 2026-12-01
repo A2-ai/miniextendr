@@ -3631,6 +3631,14 @@ pub(crate) const RAISE_CONDITION_HELPER_FN: &str =
 const WRAPPER_RAISE_CONDITION_HELPER_FN: &str =
     raise_condition_helper_fn!(".miniextendr_frame_call");
 
+/// The fast path in a plain-return wrapper has already checked the class.
+/// An unmarked value with that class is an ordinary R return value.
+#[cfg(not(target_arch = "wasm32"))]
+const VALUE_HELPER: &str = r#".miniextendr_value <- function(.val, .call_default) {
+  if (isTRUE(attr(.val, "__rust_condition__"))) .miniextendr_raise_condition(.val, .call_default) else .val
+}
+"#;
+
 /// Shared method lookup for environment classes. Each returned closure gets
 /// its own receiver-binding frame. An inherent method keeps its original
 /// enclosure behind that frame, so native symbols and author-supplied R code
@@ -3749,6 +3757,7 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
     let scalar = uses(".miniextendr_match_arg(");
     let several = uses(".miniextendr_match_arg_several(");
     for (needed, helper) in [
+        (uses(".miniextendr_value("), VALUE_HELPER),
         (caller, CALLER_CALL_HELPER),
         (
             uses(".miniextendr_field_at") || uses(".miniextendr_field_index_error"),

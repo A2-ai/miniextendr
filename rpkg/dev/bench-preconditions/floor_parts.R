@@ -16,8 +16,7 @@ cmp <- function(f) {
 generated <- ns$pcb_i32_u
 full <- cmp(function(x) {
   .val <- .Call(C_miniextendr_pcb_i32_u, .call = sys.call(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 # The comparison is only meaningful while the hand copy is the generated body.
 same <- identical(deparse(body(full)), deparse(body(generated)))
@@ -29,8 +28,7 @@ if (!same) {
 no_post <- cmp(function(x) .Call(C_miniextendr_pcb_i32_u, .call = sys.call(), x))
 no_syscall <- cmp(function(x) {
   .val <- .Call(C_miniextendr_pcb_i32_u, .call = NULL, x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 bare <- cmp(function(x) .Call(C_miniextendr_pcb_i32_u, .call = NULL, x))
 res <- list()

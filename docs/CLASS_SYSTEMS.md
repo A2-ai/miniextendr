@@ -110,8 +110,7 @@ Counter$new <- function(initial) {
 
 Counter$value <- function() {
   .val <- .Call(C_mypkg_Counter__value, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 Counter$inc <- function() {

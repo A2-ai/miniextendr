@@ -12,6 +12,10 @@ fn optional_preamble_helpers_follow_fragment_dependencies() {
     };
     assert!(render("f <- function() .Call(C_f)").is_empty());
 
+    let plain = render("f <- function() .miniextendr_value(.val, sys.call())");
+    assert!(plain.contains(".miniextendr_value <- function"));
+    assert!(!plain.contains(".miniextendr_caller_call <- function"));
+
     let caller = render("f <- function() .miniextendr_caller_call()");
     assert!(caller.contains(".miniextendr_caller_call <- function"));
     assert!(caller.contains(".miniextendr_arg_error <- function"));
@@ -1830,6 +1834,7 @@ fn preamble_cites_no_issue_numbers() {
             "WRAPPER_RAISE_CONDITION_HELPER_FN",
             WRAPPER_RAISE_CONDITION_HELPER_FN,
         ),
+        ("VALUE_HELPER", VALUE_HELPER),
         ("CALLER_CALL_HELPER", CALLER_CALL_HELPER),
         ("FRAME_CALL_HELPER", FRAME_CALL_HELPER),
         ("FIELD_AT_HELPER", FIELD_AT_HELPER),
