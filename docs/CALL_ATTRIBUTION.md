@@ -183,14 +183,16 @@ Error in call_attr_caller(-1L) : x must be positive, got -1
 Error in call_attr_caller(1.5) : 'x' must be integer
 ```
 
-The R-side checks take the caller's call under this option (#1548). Every
-wrapper emits each precondition as a guard,
-`if (!isTRUE(<check>)) .miniextendr_arg_error("<p>", "<requirement>")`, whose
-helper raises the same argument error as a failed Rust conversion (#1591) and
-by default reports the wrapper's own call, the frame `stopifnot()` used to
-report (`isTRUE()` keeps `stopifnot()`'s failure semantics, and the guards are
-cheaper than the `stopifnot()` call they replaced); the choice helpers default
-to the same frame. With that default a Rust-side failure would name the public
+The R-side checks take the caller's call under this option (#1548). When a
+check fails, `.miniextendr_arg_error()` raises the same class of argument error
+as a failed Rust conversion (#1591). It defaults to the wrapper's own call,
+as do the choice helpers. The wrapper tests base storage predicates such as
+`is.integer(x)` directly. If forcing `x` itself raises an R error, R supplies
+its call. For example, `verb(stop("failed"))` reports `verb(stop("failed"))`
+where the former guard reported `isTRUE(is.integer(x))`. The guard still uses
+`isTRUE()` where a check can return `NA`, such as `length(x) == 1L`.
+
+With the default call, a Rust-side failure would name the public
 function and a bad choice or a non-integer argument the bridge
 (`verb_impl(...)`). A `call = caller` wrapper therefore passes `.mx_call` to
 every precondition guard, and the caller's call to every choice parameter's
