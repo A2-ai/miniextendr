@@ -13,7 +13,7 @@ test_that("gc_stress_iter_to_dataframe returns a valid data.frame", {
   df <- miniextendr:::gc_stress_iter_to_dataframe()
   expect_s3_class(df, "data.frame")
   expect_equal(nrow(df), 50L)
-  expect_equal(ncol(df), 4L)
+  expect_equal(ncol(df), 5L)
 })
 
 test_that("gc_stress_iter_to_dataframe survives gctorture(TRUE)", {
@@ -27,7 +27,7 @@ test_that("gc_stress_iter_to_dataframe survives gctorture(TRUE)", {
 
   df <- miniextendr:::gc_stress_iter_to_dataframe()
   expect_equal(nrow(df), 50L)
-  expect_equal(ncol(df), 4L)
+  expect_equal(ncol(df), 5L)
 })
 
 # DataFrameBuilder::with_schema (#693) — pre-declared schema skips first-row

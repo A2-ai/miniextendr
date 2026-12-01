@@ -2335,8 +2335,10 @@ pub fn gc_stress_dataframe_to_vec_nested() -> i32 {
 /// Exercise `iter_to_dataframe` PROTECT discipline under GC pressure.
 ///
 /// Synthesizes 50 rows via an iterator and runs them through
-/// `iter_to_dataframe`, verifying that the per-builder `ProtectScope` keeps
-/// every protected SEXP live across the fill loop and `assemble_dataframe`.
+/// `iter_to_dataframe`, verifying that the builder's `ProtectPool` keeps every
+/// list-column cell live across the fill loop and `assemble_dataframe`. The
+/// same rows go through `vec_to_dataframe`, which roots its list-column cells
+/// in a pool of its own; both frames' cells are read back.
 ///
 /// No arguments — suitable for the fast gctorture no-arg sweep.
 #[cfg(feature = "serde")]
@@ -2344,7 +2346,8 @@ pub fn gc_stress_dataframe_to_vec_nested() -> i32 {
 pub fn gc_stress_iter_to_dataframe() -> SEXP {
     use crate::serde::Serialize;
     use miniextendr_api::into_r::IntoR as _;
-    use miniextendr_api::serde::iter_to_dataframe;
+    use miniextendr_api::prelude::SexpExt as _;
+    use miniextendr_api::serde::{iter_to_dataframe, vec_to_dataframe};
 
     #[derive(Serialize)]
     #[serde(crate = "crate::serde")]
@@ -2353,19 +2356,43 @@ pub fn gc_stress_iter_to_dataframe() -> SEXP {
         value: f64,
         label: String,
         flag: Option<i32>,
+        // A list column: one R object per row, held until assembly.
+        values: Vec<i32>,
     }
 
-    let df = iter_to_dataframe(
-        (0i32..50).map(|i| StreamRow {
+    let rows: Vec<StreamRow> = (0i32..50)
+        .map(|i| StreamRow {
             id: i,
             value: f64::from(i) * 1.5,
             label: format!("row_{i}"),
             flag: if i % 3 == 0 { None } else { Some(i * 2) },
-        }),
-        None,
-    )
-    .expect("gc_stress_iter_to_dataframe: iter_to_dataframe failed");
-    df.into_sexp()
+            values: vec![i, -i],
+        })
+        .collect();
+
+    let streamed = iter_to_dataframe(rows.iter(), None)
+        .expect("gc_stress_iter_to_dataframe: iter_to_dataframe failed");
+    let collected =
+        vec_to_dataframe(&rows).expect("gc_stress_iter_to_dataframe: vec_to_dataframe failed");
+
+    // Allocation-free readback: a collected cell would read as garbage.
+    for frame in [streamed.as_sexp(), collected.as_sexp()] {
+        let cells = frame.vector_elt(4);
+        for (i, row) in rows.iter().enumerate() {
+            let cell = cells.vector_elt(isize::try_from(i).unwrap());
+            assert_eq!(
+                cell.integer_elt(0),
+                row.values[0],
+                "list cell collected/garbled"
+            );
+            assert_eq!(
+                cell.integer_elt(1),
+                row.values[1],
+                "list cell collected/garbled"
+            );
+        }
+    }
+    streamed.into_sexp()
 }
 
 /// Exercise `dispatch_to_dataframes` PROTECT discipline under GC pressure.
@@ -4867,18 +4894,19 @@ pub fn gc_stress_alloc_wrappers() -> i32 {
 /// Exercise the `AsNamedList<Vec<(String, V)>>` deferred-conversion path under
 /// GC pressure.
 ///
-/// `AsNamedList::into_sexp` builds each value's `SEXP` and hands the lot to
-/// `List::from_raw_pairs`. Before #1030 the values were collected unprotected
+/// `AsNamedList::into_sexp` goes through `List::from_pairs`, which allocates
+/// and protects the list first and stores each value as soon as it is
+/// converted. Before #1030 the values were collected unprotected
 /// (`.map(|(k, v)| (k, v.into_sexp())).collect()`), so an earlier value sat
 /// unrooted while a later value's `into_sexp()` allocated — a use-after-free
-/// under `gctorture(TRUE)`. The fix wraps each `v.into_sexp()` in
-/// `ProtectScope::protect_raw` so every sibling stays rooted across the next
-/// allocation.
+/// under `gctorture(TRUE)`. Rooting each one on the protect stack fixed that
+/// but overflowed the stack past 50 000 pairs; converting inside the list
+/// roots every sibling with the list's one entry.
 ///
 /// This fixture drives a *typed* heterogeneous list (the GC-safe replacement
 /// for the old raw-`SEXP`-value fixture): a mix of character, integer and
 /// double scalar values (each scalar allocation can fire GC), repeated enough
-/// times that `from_raw_pairs`'s own `charsxp`/`SET_VECTOR_ELT` allocations
+/// times that `from_pairs`'s own `charsxp`/`SET_VECTOR_ELT` allocations
 /// interleave with the value builds. Honest readback: every element is read
 /// back through `VECTOR_ELT` and compared, so a collected value would surface
 /// as a wrong/garbage element rather than silently passing.
@@ -4905,7 +4933,7 @@ pub fn gc_stress_as_named_list_deferred() {
         })
         .collect();
 
-    // Drive the production conversion path (defers to `from_raw_pairs`).
+    // Drive the production conversion path (`List::from_pairs`).
     let sexp = AsNamedList(pairs).into_sexp();
 
     // Allocation-free honest readback: a collected value SEXP would be garbage.

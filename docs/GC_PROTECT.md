@@ -564,6 +564,37 @@ for i in 0..n {
 R's default `--max-ppsize` is 50000. Unbounded patterns can overflow this limit
 with large inputs. Bounded patterns handle any size.
 
+The common unbounded shape is a list with one element per input row, built
+from SEXPs that exist before the list does:
+
+```rust
+// Unbounded: every cell holds a stack entry until `scope` drops.
+let scope = ProtectScope::new();
+let cells: Vec<SEXP> = rows
+    .iter()
+    .map(|row| scope.protect_raw(row_object(row)))
+    .collect();
+List::from_raw_values(cells)
+```
+
+At 50 000 rows this stops with `protect(): protection stack overflow`. Build
+the list first and store each cell as it is made, so the stack holds the list
+alone:
+
+```rust
+// Bounded: the list is allocated first; each cell goes straight into it.
+let list = List::from_values(rows.iter().map(row_value).collect());
+// Or, from an iterator of `IntoR` values (`ListAccumulator` underneath):
+let list: SEXP = collect_list(&scope, rows.iter().map(row_value)).get();
+```
+
+When the cells must exist before their list does, root them in a
+`ProtectPool` (`pool.root(cell)`), which holds no stack entry per value, then
+pass them to `List::from_raw_values`. The framework's own builders follow the
+same rule: `List::from_pairs` / `from_values`, `AsNamedList`, `RValue::List`,
+the serde serializers' sequences and maps, and serde data-frame list columns
+all keep the stack flat whatever the length.
+
 ## Refcount Arenas
 
 Legacy: new code uses `ProtectPool`, which has the same VECSXP backing without

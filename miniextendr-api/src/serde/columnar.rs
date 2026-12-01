@@ -140,8 +140,9 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
     // GC'd before `assemble_dataframe` reads them — surfaced under
     // `gctorture(TRUE)` and on glibc-strict R runtimes. A pool, not the
     // protect stack: a list column holds one SEXP per row, and a frame may
-    // have more rows than the stack has entries.
-    let mut roots = crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY);
+    // have more rows than the stack has entries. Created with the first
+    // Generic cell, so a frame without list columns allocates none.
+    let mut roots: Option<crate::ProtectPool> = None;
 
     // Phase 3: Fill columns from all rows
     let mut filled = vec![false; ncol];
@@ -1012,8 +1013,9 @@ pub struct SerdeRowBuilder<T: Serialize> {
     /// Initial capacity hint; if `Some`, columns are allocated with this capacity.
     nrow_hint: Option<usize>,
     /// Roots the SEXPs of `ColumnBuffer::Generic` cells until `finish` assembles
-    /// them: one per row, off the protect stack.
-    roots: crate::ProtectPool,
+    /// them: one per row, off the protect stack. Created with the first such
+    /// cell.
+    roots: Option<crate::ProtectPool>,
     /// When true, each push runs a Union-mode discovery pass and adds any
     /// previously-unseen fields (back-filling NA on existing rows).
     grow: bool,
@@ -1031,9 +1033,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             filled: Vec::new(),
             nrow: 0,
             nrow_hint,
-            // The builder is constructed on the R main thread; the pool is
-            // `!Send`, so the builder cannot leave it.
-            roots: crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY),
+            roots: None,
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1110,8 +1110,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             filled,
             nrow: 0,
             nrow_hint,
-            // The builder is constructed on the R main thread.
-            roots: crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY),
+            roots: None,
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1898,7 +1897,7 @@ impl ColumnBuffer {
     fn push_value<T: ?Sized + Serialize>(
         &mut self,
         value: &T,
-        roots: &mut crate::ProtectPool,
+        roots: &mut Option<crate::ProtectPool>,
     ) -> Result<(), RSerdeError> {
         match self {
             ColumnBuffer::Logical(v) => {
@@ -1943,7 +1942,11 @@ impl ColumnBuffer {
                 // The returned SEXP is freshly allocated and unrooted; root it
                 // in the caller's pool so it survives the GC pressure from
                 // subsequent rows' fills and from `assemble_dataframe`'s own
-                // allocations.
+                // allocations. The pool exists before the value does:
+                // creating it allocates.
+                let roots = roots.get_or_insert_with(|| {
+                    crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY)
+                });
                 let sexp = value.serialize(super::ser::RSerializer)?;
                 v.push(Some(roots.root(sexp)));
             }
@@ -2233,7 +2236,7 @@ struct ColumnFiller<'a> {
     col_count: usize,
     is_top_level: bool,
     pending_key: Option<String>,
-    roots: &'a mut crate::ProtectPool,
+    roots: &'a mut Option<crate::ProtectPool>,
     /// When true, fields not in the schema produce an error instead of being
     /// silently ignored. `SerdeRowBuilder` sets this to enforce first-row
     /// schema; `vec_to_dataframe` leaves it false because its

@@ -614,26 +614,38 @@ use crate::gc_protect::ProtectScope;
 
 /// Builder for constructing lists with efficient protection management.
 ///
-/// `ListBuilder` holds a reference to a [`ProtectScope`], allowing multiple
-/// elements to be inserted without repeatedly protecting/unprotecting each one.
-/// This is more efficient than using [`List::set_elt`] in a loop.
+/// `ListBuilder` allocates the list through a [`ProtectScope`], which keeps it
+/// protected, and then inserts elements without protecting or unprotecting each
+/// one. This is more efficient than using [`List::set_elt`] in a loop.
+///
+/// A child stored with [`set`](Self::set) straight after its allocation, with
+/// nothing allocating in between, needs no protection of its own: the list
+/// roots it from then on. So the builder holds one protect-stack entry whatever
+/// the length. Don't protect each child through the scope in the loop: that
+/// holds one entry per element until the scope drops, and R's stack holds
+/// 50 000 by default (`--max-ppsize`).
 ///
 /// # Example
 ///
 /// ```ignore
-/// unsafe fn build_list(n: isize) -> SEXP {
+/// unsafe fn build_list(n: usize) -> SEXP {
 ///     let scope = ProtectScope::new();
 ///     let builder = ListBuilder::new(&scope, n);
 ///
 ///     for i in 0..n {
-///         // Allocations inside the loop are protected by the scope
-///         let child = scope.alloc_real(10).into_raw();
-///         builder.set(i, child);
+///         // Nothing allocates between the child's allocation and its insertion.
+///         let child = Rf_allocVector(REALSXP, 10);
+///         builder.set(i as isize, child);
 ///     }
 ///
 ///     builder.into_sexp()
 /// }
 /// ```
+///
+/// When a child takes several allocations to build, make it one value whose
+/// conversion allocates the list first: [`List::from_values`] /
+/// [`IntoList`] for a `Vec<T: IntoR>`, [`collect_list`] or
+/// [`ListAccumulator`] for an iterator.
 pub struct ListBuilder<'a> {
     list: SEXP,
     _scope: &'a ProtectScope,
@@ -695,13 +707,18 @@ impl<'a> ListBuilder<'a> {
 
     /// Set an element at the given index.
     ///
-    /// The `child` should be protected by the same scope (or a parent scope).
-    /// Use `scope.protect_raw(...)` before calling this method.
+    /// Inserting does not allocate, and once inserted the child is rooted by the
+    /// protected list. So `child` needs to be rooted only from its allocation
+    /// until this call: a child allocated right before it, with nothing
+    /// allocating in between, needs no protection. Protecting every child
+    /// through the scope in a loop holds one protect-stack entry per element
+    /// (see the [type docs](Self)).
     ///
     /// # Safety
     ///
     /// - `child` must be a valid SEXP
-    /// - `child` should be protected (typically via the same scope)
+    /// - `child` must still be live: rooted, or allocated with no allocation
+    ///   since
     #[inline]
     pub unsafe fn set(&self, idx: isize, child: SEXP) {
         // SAFETY: caller guarantees valid and protected child
@@ -1094,6 +1111,19 @@ impl List {
     ///
     /// The input SEXPs should already be protected or be children of protected
     /// containers. This function protects the list during construction.
+    ///
+    /// The SEXPs exist before the list does, so the caller roots all of them
+    /// at once. Rooting each on the protect stack (`scope.protect_raw` per
+    /// element) holds one entry per element, and R's stack holds 50 000 by
+    /// default (`--max-ppsize`): a list with one element per input row then
+    /// stops with "protect(): protection stack overflow" on large input.
+    /// Convert inside the list instead: [`from_values`](Self::from_values) /
+    /// [`IntoList`] for a `Vec<T: IntoR>` (the list is allocated first and
+    /// each value stored as it is converted), or
+    /// [`collect_list`]/[`ListAccumulator`] for an iterator. When the SEXPs
+    /// must exist first, root them in a
+    /// [`ProtectPool`](crate::protect_pool::ProtectPool), which holds no
+    /// stack entry per value.
     pub fn from_raw_values(values: Vec<SEXP>) -> Self {
         let n: isize = values
             .len()
@@ -1192,6 +1222,11 @@ impl List {
     /// The input SEXPs should already be protected or be children of protected
     /// containers. This function protects the list and names vector during
     /// construction.
+    ///
+    /// As with [`from_raw_values`](Self::from_raw_values), the caller roots
+    /// every value at once: don't put one protect-stack entry per value
+    /// behind a long list. [`from_pairs`](Self::from_pairs) converts each
+    /// value inside the list instead.
     pub fn from_raw_pairs<N>(pairs: Vec<(N, SEXP)>) -> Self
     where
         N: AsRef<str>,

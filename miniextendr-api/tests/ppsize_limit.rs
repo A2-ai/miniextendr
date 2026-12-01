@@ -1,15 +1,17 @@
 //! Tests for protect stack limit (`--max-ppsize`) behavior.
 //!
-//! This test initializes R with a small protect stack (100 entries) to verify that:
+//! This test initializes R with a small protect stack (10000 entries) to verify that:
 //! 1. `ReprotectSlot` doesn't grow the protect stack on repeated `set()` calls
 //! 2. Safe container insertion methods work correctly under constrained stack
+//! 3. The framework's own list, call and serde builders hold a bounded number
+//!    of entries however many elements they build
 //!
-//! **Important**: This test has its own R initialization with `--max-ppsize=100`,
+//! **Important**: This test has its own R initialization with `--max-ppsize=10000`,
 //! so it cannot share the `r_test_utils` module used by other tests.
 //!
 //! Run with:
 //! ```sh
-//! cargo test --manifest-path=miniextendr-api/Cargo.toml --test ppsize_limit
+//! cargo test --manifest-path=miniextendr-api/Cargo.toml --features serde --test ppsize_limit
 //! ```
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -399,7 +401,7 @@ fn rcall_build_past_limit() {
 #[cfg(feature = "serde")]
 mod serde_past_limit {
     use super::*;
-    use miniextendr_api::serde::{RSerializer, vec_to_dataframe};
+    use miniextendr_api::serde::{RSerializer, SerdeRowBuilder, vec_to_dataframe};
     use std::collections::BTreeMap;
 
     /// A sequence whose elements are not scalars becomes a list.
@@ -443,6 +445,27 @@ mod serde_past_limit {
                 })
                 .collect();
             let frame = vec_to_dataframe(&rows).unwrap();
+            let values = frame.as_sexp().vector_elt(1);
+            assert_eq!(values.type_of(), SEXPTYPE::VECSXP);
+            assert_eq!(values.xlength(), PAST_LIMIT_ISIZE);
+        });
+    }
+
+    /// The streaming builder holds the list column's cells between pushes.
+    #[test]
+    fn row_builder_list_column_past_limit() {
+        with_r_thread(|| {
+            let mut builder = SerdeRowBuilder::<Row>::new(Some(PAST_LIMIT));
+            for i in 0..PAST_LIMIT {
+                let i = i32::try_from(i).unwrap();
+                builder
+                    .push(Row {
+                        id: i,
+                        values: vec![i, 0],
+                    })
+                    .unwrap();
+            }
+            let frame = builder.finish();
             let values = frame.as_sexp().vector_elt(1);
             assert_eq!(values.type_of(), SEXPTYPE::VECSXP);
             assert_eq!(values.xlength(), PAST_LIMIT_ISIZE);

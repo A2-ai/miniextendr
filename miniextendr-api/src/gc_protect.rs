@@ -143,13 +143,26 @@
 //!     list.set_elt(i, child);  // protects child during insertion
 //! }
 //!
-//! // EFFICIENT - use ListBuilder with scope
+//! // EFFICIENT - insert each child straight after allocating it
 //! let builder = ListBuilder::new(&scope, n);
 //! for i in 0..n {
-//!     let child = scope.alloc_real(10).into_raw();
-//!     builder.set(i, child);  // child already protected by scope
+//!     let child = Rf_allocVector(REALSXP, 10);
+//!     builder.set(i, child);  // nothing allocated in between; the list roots it now
 //! }
 //! ```
+//!
+//! Inside a loop, root each child through its parent, never through the scope:
+//! `scope.protect_raw(child)` per element holds one protect-stack entry per
+//! element until the scope drops, and R's stack holds 50 000 by default
+//! (`--max-ppsize`). A loop over the rows of the input then stops with
+//! "protect(): protection stack overflow" on large input. When building a child
+//! takes several allocations, build it as one value whose conversion allocates
+//! the parent first: [`List::from_values`](crate::list::List::from_values) /
+//! [`IntoList`](crate::list::IntoList) for `Vec<T: IntoR>`,
+//! [`collect_list`](crate::list::collect_list) or
+//! [`ListAccumulator`](crate::list::ListAccumulator) for an iterator, or a
+//! [`ProtectPool`](crate::protect_pool::ProtectPool) when the children must
+//! exist before their list does.
 //!
 //! See [`List::set_elt`](crate::list::List::set_elt),
 //! [`ListBuilder`](crate::list::ListBuilder), and
