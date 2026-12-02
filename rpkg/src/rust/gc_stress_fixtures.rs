@@ -5852,16 +5852,16 @@ pub fn gc_stress_list_accumulator() -> SEXP {
 
 /// Protect past `ProtectScope::STACK_ROOTS` fresh values through one scope,
 /// allocating between them, then build a list from the rooted values (the
-/// per-row shape a downstream crate used). The values past the first
-/// `STACK_ROOTS` live in one list the scope holds, which grows as they come;
-/// under `gctorture(TRUE)` one it lost would be freed and read back as
-/// garbage.
+/// per-row shape a downstream crate used). Past the first `STACK_ROOTS`, the
+/// first value's entry holds a list of it and the later values, which grows
+/// twice as they come; under `gctorture(TRUE)` one it lost would be freed and
+/// read back as garbage.
 ///
 /// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
 #[miniextendr(noexport)]
 pub fn gc_stress_protect_scope_spill() -> SEXP {
     use miniextendr_api::{List, ProtectScope};
-    let n = usize::try_from(ProtectScope::STACK_ROOTS).expect("positive") + 36;
+    let n = usize::try_from(ProtectScope::STACK_ROOTS).expect("positive") + 200;
     unsafe {
         let scope = ProtectScope::new();
         let values: Vec<SEXP> = (0..n)
@@ -5872,7 +5872,7 @@ pub fn gc_stress_protect_scope_spill() -> SEXP {
                 value
             })
             .collect();
-        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS);
         for (i, value) in (0..).zip(&values) {
             assert_eq!(value.as_slice::<i32>(), [i, -i], "value {i} was collected");
         }

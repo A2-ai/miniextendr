@@ -136,8 +136,9 @@ test_that("gc_stress_protect_scope_spill keeps values past the scope's stack ent
   on.exit(gctorture(FALSE), add = TRUE)
   res <- miniextendr:::gc_stress_protect_scope_spill()
   gctorture(FALSE)
-  expect_length(res, 100L)
-  expect_identical(res[[100]], c(99L, -99L))
+  expect_length(res, 264L)
+  expect_identical(res[[1]], c(0L, 0L))
+  expect_identical(res[[264]], c(263L, -263L))
 })
 
 # endregion

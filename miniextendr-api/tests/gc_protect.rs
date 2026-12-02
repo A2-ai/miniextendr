@@ -47,8 +47,9 @@ fn protect_scope_balance_large() {
             .map(|i| scope.protect(SEXP::scalar_integer(i)))
             .collect();
 
-        // The first `STACK_ROOTS` on the stack, the rest in one list on it.
-        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        // The first `STACK_ROOTS` on the stack; past them, the first value's
+        // entry holds a list of it and the rest.
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS);
         miniextendr_api::sys::R_gc();
         for (i, value) in (0..).zip(&values) {
             assert_eq!(value.as_slice::<i32>(), [i]);
@@ -56,27 +57,99 @@ fn protect_scope_balance_large() {
     });
 }
 
-/// The list's entry would land above a guard made after the scope, whose
-/// drop would pop it: the scope panics instead.
+/// The protect stack's height, read from the index of a probe entry.
+unsafe fn stack_top() -> miniextendr_api::gc_protect::ProtectIndex {
+    let mut idx = 0;
+    unsafe {
+        miniextendr_api::sys::R_ProtectWithIndex(SEXP::nil(), std::ptr::from_mut(&mut idx));
+        miniextendr_api::sys::Rf_unprotect(1);
+    }
+    idx
+}
+
+/// A guard made after the scope's 64th value may sit on top when the 65th
+/// arrives: the list takes over the first value's entry, pushes nothing, and
+/// later values go into it while the guard is alive.
 #[test]
-fn protect_scope_refuses_its_list_above_a_newer_entry() {
+fn protect_scope_spills_under_a_newer_entry() {
     r_test_utils::with_r_thread(|| unsafe {
-        let scope = ProtectScope::new();
-        for i in 0..ProtectScope::STACK_ROOTS {
-            scope.protect_raw(SEXP::scalar_integer(i));
+        let top = stack_top();
+        {
+            let scope = ProtectScope::new();
+            let mut values: Vec<SEXP> = (0..ProtectScope::STACK_ROOTS)
+                .map(|i| scope.protect_raw(SEXP::scalar_integer(i)))
+                .collect();
+            let newer = OwnedProtect::new(SEXP::scalar_integer(-1));
+            for i in ProtectScope::STACK_ROOTS..ProtectScope::STACK_ROOTS + 200 {
+                values.push(scope.protect_raw(SEXP::scalar_integer(i)));
+                let _garbage = Rf_allocVector(SEXPTYPE::INTSXP, 16);
+            }
+            assert_eq!(scope.count(), ProtectScope::STACK_ROOTS);
+            miniextendr_api::sys::R_gc();
+            for (i, value) in (0..).zip(&values) {
+                assert_eq!(value.as_slice::<i32>(), [i], "value {i}");
+            }
+            assert_eq!(newer.get().as_slice::<i32>(), [-1]);
+            drop(newer);
         }
-        let newer = OwnedProtect::new(SEXP::scalar_integer(-1));
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            scope.protect_raw(SEXP::scalar_integer(ProtectScope::STACK_ROOTS))
-        }));
-        let message = refused.expect_err("an out-of-order spill must panic");
-        let message = message
-            .downcast_ref::<String>()
-            .expect("a formatted panic message");
-        assert!(message.contains("out of LIFO order"), "{message}");
-        // The refused value's entry is on top: `newer` pops it, and the
-        // scope pops `newer`'s with its own, so the stack ends balanced.
-        drop(newer);
+        assert_eq!(stack_top(), top);
+    });
+}
+
+/// A scope whose first entry is a `protect_with_index` slot spills into its
+/// first value's entry, never the slot's.
+#[test]
+fn protect_scope_spills_past_a_slot_taken_first() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let top = stack_top();
+        {
+            let scope = ProtectScope::new();
+            let slot = scope.protect_with_index(SEXP::scalar_integer(-1));
+            let values: Vec<SEXP> = (0..200)
+                .map(|i| scope.protect_raw(SEXP::scalar_integer(i)))
+                .collect();
+            assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+            slot.set(SEXP::scalar_integer(-2));
+            miniextendr_api::sys::R_gc();
+            assert_eq!(slot.get().as_slice::<i32>(), [-2]);
+            for (i, value) in (0..).zip(&values) {
+                assert_eq!(value.as_slice::<i32>(), [i], "value {i}");
+            }
+        }
+        assert_eq!(stack_top(), top);
+    });
+}
+
+/// A guard made before the scope and dropped after the scope's first protect
+/// pops that value's entry, so the entry holds the scope's second value by the
+/// 65th: the scope panics rather than let its list unroot it.
+#[test]
+fn protect_scope_refuses_a_spill_after_its_entries_were_popped() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let top = stack_top();
+        {
+            let older = OwnedProtect::new(SEXP::scalar_integer(-1));
+            let scope = ProtectScope::new();
+            scope.protect_raw(SEXP::scalar_integer(0));
+            drop(older);
+            for i in 1..ProtectScope::STACK_ROOTS {
+                scope.protect_raw(SEXP::scalar_integer(i));
+            }
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scope.protect_raw(SEXP::scalar_integer(ProtectScope::STACK_ROOTS))
+            }));
+            let message = refused.expect_err("a spill over popped entries must panic");
+            let message = message
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| message.downcast_ref::<String>().map(String::as_str))
+                .expect("a panic message")
+                .to_owned();
+            assert!(message.contains("out of LIFO order"), "{message}");
+            // The scope's drop pops its 63 entries and `older`'s, which the
+            // guard's own drop left behind.
+        }
+        assert_eq!(stack_top(), top);
     });
 }
 // endregion

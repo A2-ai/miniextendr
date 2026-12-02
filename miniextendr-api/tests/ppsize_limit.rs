@@ -150,8 +150,9 @@ fn reprotect_slot_no_overflow() {
 }
 
 /// One scope protects twice the stack's worth of values: it takes
-/// `STACK_ROOTS` entries and one more for the list holding the rest, and
-/// every value survives the collections in between.
+/// `STACK_ROOTS` entries, the first of which ends up holding a list of the
+/// first value and the rest, and every value survives the collections in
+/// between.
 #[test]
 fn protect_scope_is_bounded() {
     with_r_thread(|| unsafe {
@@ -164,7 +165,7 @@ fn protect_scope_is_bounded() {
                 value
             })
             .collect();
-        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS + 1);
+        assert_eq!(scope.count(), ProtectScope::STACK_ROOTS);
         miniextendr_api::sys::R_gc();
         let _ = Rf_allocVector(SEXPTYPE::INTSXP, PAST_LIMIT_ISIZE);
         for (i, value) in values.iter().enumerate() {
@@ -342,7 +343,7 @@ fn nested_list_under_constraint() {
 // stack. One protect entry per element overflows it (R raises "protect():
 // protection stack overflow"); the conversions allocate the container first and
 // insert each element as it is made, root the elements off the stack, or
-// protect them through a scope, which holds at most 65 entries.
+// protect them through a scope, which holds at most 64 entries.
 
 #[test]
 fn as_named_list_vec_past_limit() {

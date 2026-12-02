@@ -12,7 +12,7 @@ balance `PROTECT`/`UNPROTECT` calls.
 
 | Strategy | Scope | Max Size | Release Order | Use Case |
 |----------|-------|----------|---------------|----------|
-| [PROTECT stack](#protectscope) | Within `.Call` | ~50k (ppsize) entries; a scope takes at most 65 | LIFO | Temporary allocations |
+| [PROTECT stack](#protectscope) | Within `.Call` | ~50k (ppsize) entries; a scope takes at most 64 | LIFO | Temporary allocations |
 | [ProtectPool](#protectpool) | Until released or the pool drops | Unlimited | Any order | Values a struct owns, many values, cross-call roots (10.1 ns/op) |
 | [Preserve list](#preserve-list) (`Preserved`) | Cross-`.Call` | Unlimited | Any order, O(n) release | One long-lived R object |
 | [Refcount arenas](#refcount-arenas) | Flexible | Unlimited | Any order | Legacy - see ProtectPool |
@@ -23,7 +23,7 @@ See [When to Use What](#when-to-use-what) for the decision tree.
 
 | Type | Purpose |
 |------|---------|
-| [`ProtectScope`](#protectscope) | Batch protection, released on drop, at most 65 stack entries |
+| [`ProtectScope`](#protectscope) | Batch protection, released on drop, at most 64 stack entries |
 | [`Root<'scope>`](#root) | Lightweight handle tied to a scope's lifetime |
 | [`OwnedProtect`](#ownedprotect) | Single-value RAII guard for simple cases |
 | [`ReprotectSlot<'scope>`](#reprotectslot) | Protected slot supporting replace-in-place |
@@ -33,13 +33,15 @@ See [When to Use What](#when-to-use-what) for the decision tree.
 The primary tool for managing GC protection. Every value it protects stays
 rooted until it drops. The first `ProtectScope::STACK_ROOTS` (64) values go on
 R's protect stack, popped with one `UNPROTECT(n)` at drop; later values go
-into one list held by one more entry (replaced by a bigger copy when full), so
-a scope never takes more than 65 stack entries, however many values it
+into one list with the first value, and the list takes over the first value's
+entry (`R_Reprotect` by index; replaced by a bigger copy when full), so a
+scope never takes more than 64 stack entries, however many values it
 protects. Being on the stack, the list leaks nothing when an R error jumps
-over the scope. Its entry has to sit right above the scope's other entries:
-protecting the 65th value while a scope or guard made after this one still
-holds entries panics, rather than leave the list where that newer entry's
-drop would pop it.
+over the scope, and it needs no new entry, so entries made after the scope's
+own may sit on top when the 65th value arrives. If a scope or guard made
+before this one was dropped while it held entries, popping some of this
+scope's, the 65th value panics instead of letting the list unroot the value
+that now sits in the first value's entry.
 A loop that protects one value per input row through a scope can't overflow
 the stack. Each `protect_with_index` slot still takes its own entry: R
 addresses it by stack index.
@@ -602,7 +604,7 @@ let cells: Vec<SEXP> = rows
 List::from_raw_values(cells)
 ```
 
-takes 65 stack entries for any number of rows (before the scope was bounded it
+takes 64 stack entries for any number of rows (before the scope was bounded it
 took one per row and overflowed at 50 000). It still keeps every cell alive
 until the scope drops. Building the list first and storing each cell as it is
 made needs no root per cell at all:
@@ -617,7 +619,7 @@ The framework's own builders keep the stack bounded whatever the length.
 store each value in the list as it is made; serde data-frame list columns root
 their cells in a `ProtectPool`; `AsNamedList`, `RValue::List`, the serde
 serializers and `#[derive(DataFrameRow)]` protect through a scope, which holds
-at most 65 entries.
+at most 64 entries.
 
 ## Refcount Arenas
 

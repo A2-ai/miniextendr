@@ -11,8 +11,7 @@
 //! # Core Types
 //!
 //! - [`ProtectScope`] — RAII scope that keeps its values until it drops
-//!   (`UNPROTECT(n)`, at most [`ProtectScope::STACK_ROOTS`] `+ 1` stack
-//!   entries)
+//!   (`UNPROTECT(n)`, at most [`ProtectScope::STACK_ROOTS`] stack entries)
 //! - [`OwnedProtect`] — single-value RAII protect/unprotect
 //! - [`Root`] — lifetime-tied handle to a protected SEXP
 //! - [`ReprotectSlot`] — `PROTECT_WITH_INDEX` + `REPROTECT` for mutable slots
@@ -156,7 +155,7 @@
 //! A child stored in its parent needs no root of its own: the parent roots it.
 //! Protecting each child of a long loop through the scope as well works (the
 //! scope takes at most [`ProtectScope::STACK_ROOTS`] protect-stack entries and
-//! keeps later values in one list on one more), but keeps every child alive
+//! keeps later values in one list held by one of them), but keeps every child alive
 //! until the scope drops. When building a child takes several allocations, build the
 //! list with [`List::from_values`](crate::list::List::from_values) over a lazy
 //! iterator, which stores each child in the list as it is made, or push each
@@ -281,14 +280,13 @@ unsafe impl Protector for crate::protect_pool::ProtectPool {
 /// This is the primary tool for managing GC protection in batch operations.
 /// The first [`STACK_ROOTS`](Self::STACK_ROOTS) values go on R's protect
 /// stack, which the scope pops with one `UNPROTECT(n)` when it drops. Later
-/// values go into one list held by one more stack entry, so a scope takes at
-/// most `STACK_ROOTS + 1` entries however many values it protects: a loop
-/// that protects one value per input row through a scope can't overflow the
-/// stack (`--max-ppsize`, 50 000 by default). On a stack R resets when an
-/// error jumps over the scope, the list leaks nothing. The list's entry must
-/// sit right above the scope's other entries: protecting the value that
-/// creates it while another scope or guard made after this one is alive
-/// panics (see [`new`](Self::new)'s LIFO rule). Each
+/// values go into one list, with the first value, and the list takes over the
+/// first value's stack entry (`R_Reprotect`, by index), so a scope takes at
+/// most `STACK_ROOTS` entries however many values it protects: a loop that
+/// protects one value per input row through a scope can't overflow the stack
+/// (`--max-ppsize`, 50 000 by default). Being on the stack, the list leaks
+/// nothing when an R error jumps over the scope, and entries made after the
+/// scope's own may sit on top of it when the list is made. Each
 /// [`protect_with_index`][Self::protect_with_index] slot takes its own stack
 /// entry, since R addresses it by stack index.
 ///
@@ -326,11 +324,17 @@ unsafe impl Protector for crate::protect_pool::ProtectPool {
 /// } // UNPROTECT(1) - only this scope's protections
 /// ```
 pub struct ProtectScope {
-    /// Protect-stack entries this scope holds; its drop pops them.
-    n: Cell<i32>,
-    /// The stack index of the scope's first entry, once it has one: its
-    /// entries sit at `base..base + n` while the stack is LIFO.
+    /// Protect-stack entries [`protect`](Self::protect) holds, at most
+    /// `STACK_ROOTS`; its drop pops them with the slots'.
+    values: Cell<i32>,
+    /// Protect-stack entries the [`protect_with_index`](Self::protect_with_index)
+    /// slots hold.
+    slots: Cell<i32>,
+    /// The first value's stack index, once there is one. The spill list
+    /// takes this entry over, wherever it sits on the stack.
     base: Cell<ProtectIndex>,
+    /// The first value, which moves into the spill list with it.
+    first: Cell<SEXP>,
     /// The values protected past `STACK_ROOTS`, once there is one.
     spill: Cell<Option<Spill>>,
     // Created only by rooted child conversions. A pool avoids one PROTECT
@@ -339,12 +343,12 @@ pub struct ProtectScope {
     _nosend: NoSendSync,
 }
 
-/// A scope's values past [`ProtectScope::STACK_ROOTS`]: a list held by one of
-/// the scope's stack entries, replaced by a bigger copy when full.
+/// A scope's values past [`ProtectScope::STACK_ROOTS`], with its first value:
+/// a list held by the first value's stack entry, replaced by a bigger copy
+/// when full.
 #[derive(Clone, Copy)]
 struct Spill {
     list: SEXP,
-    idx: ProtectIndex,
     len: R_xlen_t,
     capacity: R_xlen_t,
 }
@@ -368,8 +372,10 @@ impl ProtectScope {
     #[inline]
     pub unsafe fn new() -> Self {
         Self {
-            n: Cell::new(0),
+            values: Cell::new(0),
+            slots: Cell::new(0),
             base: Cell::new(0),
+            first: Cell::new(SEXP::null()),
             spill: Cell::new(None),
             children: ChildRoots::default(),
             _nosend: PhantomData,
@@ -377,8 +383,8 @@ impl ProtectScope {
     }
 
     /// The number of values [`protect`](Self::protect) puts on the protect
-    /// stack; the scope keeps later values in one list, held by one more
-    /// entry.
+    /// stack; the scope keeps later values in one list, held by the first
+    /// value's entry, with the first value.
     ///
     /// Small enough that nested scopes leave R's stack (50 000 entries by
     /// default) nearly free, large enough that the usual scope, a handful of
@@ -394,9 +400,10 @@ impl ProtectScope {
     ///
     /// # Panics
     ///
-    /// When `x` is the value that creates the scope's list and the stack
-    /// holds entries made after the scope's own (a broken LIFO order): the
-    /// list's entry would sit above them, and their drop would unroot it.
+    /// When `x` is the value that creates the scope's list and a scope or
+    /// guard made before this one was dropped while it held entries, popping
+    /// some of this scope's (a broken LIFO order): the first value's entry may
+    /// hold a later value by then, which the list would unroot.
     ///
     /// # Safety
     ///
@@ -421,9 +428,9 @@ impl ProtectScope {
     /// Same as [`protect`][Self::protect].
     #[inline]
     pub unsafe fn protect_raw(&self, x: SEXP) -> SEXP {
-        let n = self.n.get();
+        let n = self.values.get();
         if n > 0 && n < Self::STACK_ROOTS {
-            self.n.set(n + 1);
+            self.values.set(n + 1);
             return unsafe { Rf_protect(x) };
         }
         unsafe { self.protect_first_or_spilled(x) }
@@ -439,13 +446,14 @@ impl ProtectScope {
     #[cold]
     #[inline(never)]
     unsafe fn protect_first_or_spilled(&self, x: SEXP) -> SEXP {
-        let n = self.n.get();
+        let n = self.values.get();
         if n == 0 {
-            // Recorded for the check where the list's entry is pushed.
+            // The spill list takes this entry over.
             let mut idx: ProtectIndex = 0;
             unsafe { R_ProtectWithIndex(x, std::ptr::from_mut(&mut idx)) };
             self.base.set(idx);
-            self.n.set(1);
+            self.first.set(x);
+            self.values.set(1);
             return x;
         }
         let spill = match self.spill.get() {
@@ -455,7 +463,7 @@ impl ProtectScope {
                 let _x = unsafe { OwnedProtect::new(x) };
                 let capacity = spill.capacity.saturating_mul(2);
                 let list = spill.list.resize(capacity);
-                unsafe { R_Reprotect(list, spill.idx) };
+                unsafe { R_Reprotect(list, self.base.get()) };
                 Spill {
                     list,
                     capacity,
@@ -463,30 +471,36 @@ impl ProtectScope {
                 }
             }
             None => {
-                // `x` waits in the entry the list then takes over.
+                // `x` waits on the stack while the list allocates.
                 let mut idx: ProtectIndex = 0;
                 unsafe { R_ProtectWithIndex(x, std::ptr::from_mut(&mut idx)) };
-                self.n.set(n + 1);
-                // The list lives as long as this entry does, so the entry
-                // must be the scope's own top: with an entry made after the
-                // scope's on top of them, that entry's drop would pop the
-                // list's and leave every later value unrooted.
-                assert!(
-                    idx == self.base.get() + n,
-                    "ProtectScope: R's protect stack is out of LIFO order: a scope or \
-                     guard made after this one still holds entries while it protects \
-                     past {} values. Drop it first, or protect through it instead.",
-                    Self::STACK_ROOTS
-                );
+                let base = self.base.get();
+                // The list replaces the first value's entry wherever it sits,
+                // so entries made after the scope's own may sit on top. But
+                // when an older scope or guard has popped some of the scope's
+                // entries, the first value's entry may hold a later value by
+                // now, which the list would unroot.
+                if idx < base + n {
+                    unsafe { Rf_unprotect(1) };
+                    panic!(
+                        "ProtectScope: R's protect stack is out of LIFO order: a scope or \
+                         guard made before this one was dropped while it held entries, \
+                         and unprotected some of this scope's values. Drop this scope \
+                         first."
+                    );
+                }
                 // Doubles when full.
                 let capacity: R_xlen_t = 64;
                 let list = unsafe { SEXP::alloc_list(capacity) };
-                list.set_vector_elt(0, x);
-                unsafe { R_Reprotect(list, idx) };
+                list.set_vector_elt(0, self.first.get());
+                list.set_vector_elt(1, x);
+                unsafe {
+                    R_Reprotect(list, base);
+                    Rf_unprotect(1);
+                }
                 self.spill.set(Some(Spill {
                     list,
-                    idx,
-                    len: 1,
+                    len: 2,
                     capacity,
                 }));
                 return x;
@@ -532,11 +546,7 @@ impl ProtectScope {
     pub unsafe fn protect_with_index<'a>(&'a self, x: SEXP) -> ReprotectSlot<'a> {
         let mut idx: ProtectIndex = 0;
         unsafe { R_ProtectWithIndex(x, std::ptr::from_mut(&mut idx)) };
-        let n = self.n.get();
-        if n == 0 {
-            self.base.set(idx);
-        }
-        self.n.set(n + 1);
+        self.slots.set(self.slots.get() + 1);
         ReprotectSlot {
             idx,
             cur: Cell::new(x),
@@ -573,13 +583,13 @@ impl ProtectScope {
     }
 
     /// The number of protect-stack entries the scope holds, which its drop
-    /// pops: at most [`STACK_ROOTS`](Self::STACK_ROOTS) `+ 1` for
-    /// [`protect`](Self::protect) (the last one holds the list of values past
-    /// `STACK_ROOTS`), plus one per
+    /// pops: at most [`STACK_ROOTS`](Self::STACK_ROOTS) for
+    /// [`protect`](Self::protect) (past that, the first one holds the list of
+    /// the first value and the values past `STACK_ROOTS`), plus one per
     /// [`protect_with_index`](Self::protect_with_index) slot.
     #[inline]
     pub fn count(&self) -> i32 {
-        self.n.get()
+        self.values.get() + self.slots.get()
     }
 
     // region: Allocation + Protection Helpers
@@ -1179,7 +1189,7 @@ impl ProtectScope {
 impl Drop for ProtectScope {
     #[inline]
     fn drop(&mut self) {
-        let n = self.n.replace(0);
+        let n = self.values.replace(0) + self.slots.replace(0);
         if n > 0 {
             unsafe { Rf_unprotect(n) };
         }
