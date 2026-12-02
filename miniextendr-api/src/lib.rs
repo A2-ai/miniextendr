@@ -878,7 +878,7 @@ pub use convert::{AsVctrs, AsVctrsExt};
 pub use into_r::Lazy;
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
-    TryFromList, collect_list,
+    TryFromList,
 };
 pub use missing::{Missing, is_missing_arg};
 pub use named_vector::{AtomicElement, NamedVec, NamedVector};

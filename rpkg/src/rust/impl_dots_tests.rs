@@ -1,7 +1,9 @@
 //! Impl-block dots fixtures for class-system methods and constructors.
 
+use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::dots::Dots;
-use miniextendr_api::{List, miniextendr, typed_list};
+use miniextendr_api::into_r::IntoR;
+use miniextendr_api::{miniextendr, typed_list};
 
 /// R6 class whose constructor and methods accept dots.
 /// @param seed Integer base value.
@@ -83,9 +85,8 @@ impl ImplDotsS3 {
 /// Exercise impl-block dots storage under gctorture without requiring arguments.
 #[miniextendr]
 pub fn gc_stress_impl_dots_methods() -> i32 {
-    let dots_list = List::from_pairs(vec![("a", 1i32), ("b", 2i32)]);
     let dots = Dots {
-        inner: dots_list.as_sexp(),
+        inner: AsNamedList(vec![("a", 1i32), ("b", 2i32)]).into_sexp(),
     };
     let r6 = ImplDotsR6::new(10, &dots);
     let s3 = ImplDotsS3::new(20, &dots);
@@ -128,15 +129,13 @@ impl ImplDotsSugar {
 /// without requiring arguments (golife hiccup #2). Returns `(2 + 4) * 3 = 18`.
 #[miniextendr]
 pub fn gc_stress_impl_dots_sugar() -> f64 {
-    let ctor_dots = List::from_pairs(vec![("scale", 3.0f64)]);
     let ctor = Dots {
-        inner: ctor_dots.as_sexp(),
+        inner: AsNamedList(vec![("scale", 3.0f64)]).into_sexp(),
     };
     let obj = ImplDotsSugar::new(2.0, &ctor);
 
-    let method_dots = List::from_pairs(vec![("bump", 4.0f64)]);
     let md = Dots {
-        inner: method_dots.as_sexp(),
+        inner: AsNamedList(vec![("bump", 4.0f64)]).into_sexp(),
     };
     obj.scaled(&md)
 }

@@ -8,6 +8,7 @@
 
 use miniextendr_api::externalptr::{Computed, ErasedExternalPtr, ExternalPtr, RSidecar, Sidecar};
 use miniextendr_api::into_r::IntoR;
+use miniextendr_api::list::IntoList;
 use miniextendr_api::miniextendr;
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::{ExternalPtrMut, ExternalPtrRef, List, SEXPTYPE, SexpExt, TryFromSexp};
@@ -1069,7 +1070,7 @@ impl SidecarSlotR6 {
     pub fn rebuilt(self, extra: i32) -> Self {
         Self {
             n: self.n + extra,
-            cache: Sidecar::new(Some(List::from_values(vec![extra]))),
+            cache: Sidecar::new(Some(vec![extra].into_list())),
             ..self
         }
     }
@@ -1226,7 +1227,7 @@ pub fn gc_stress_sidecar_fields() {
         .map(|n| ExternalPtr::new(SidecarSlotR6::new(n)))
         .collect();
     for (i, handle) in (0i32..).zip(handles.iter_mut()) {
-        SidecarSlotR6::set_cache(handle, Some(List::from_values(vec![i; 16])));
+        SidecarSlotR6::set_cache(handle, Some(vec![i; 16].into_list()));
         SidecarSlotR6::push_key(handle.borrow_mut(), 100 + i);
     }
     churn();

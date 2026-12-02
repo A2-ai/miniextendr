@@ -12,7 +12,7 @@ balance `PROTECT`/`UNPROTECT` calls.
 
 | Strategy | Scope | Max Size | Release Order | Use Case |
 |----------|-------|----------|---------------|----------|
-| [PROTECT stack](#protectscope) | Within `.Call` | ~50k (ppsize) | LIFO | Temporary allocations |
+| [PROTECT stack](#protectscope) | Within `.Call` | ~50k (ppsize) entries; a scope takes at most 64 | LIFO | Temporary allocations |
 | [ProtectPool](#protectpool) | Until released or the pool drops | Unlimited | Any order | Values a struct owns, many values, cross-call roots (10.1 ns/op) |
 | [Preserve list](#preserve-list) (`Preserved`) | Cross-`.Call` | Unlimited | Any order, O(n) release | One long-lived R object |
 | [Refcount arenas](#refcount-arenas) | Flexible | Unlimited | Any order | Legacy - see ProtectPool |
@@ -23,15 +23,28 @@ See [When to Use What](#when-to-use-what) for the decision tree.
 
 | Type | Purpose |
 |------|---------|
-| [`ProtectScope`](#protectscope) | Batch protection with automatic `UNPROTECT(n)` on drop |
+| [`ProtectScope`](#protectscope) | Batch protection, released on drop, at most 64 stack entries |
 | [`Root<'scope>`](#root) | Lightweight handle tied to a scope's lifetime |
 | [`OwnedProtect`](#ownedprotect) | Single-value RAII guard for simple cases |
 | [`ReprotectSlot<'scope>`](#reprotectslot) | Protected slot supporting replace-in-place |
 
 ## ProtectScope
 
-The primary tool for managing GC protection. Tracks how many values you protect
-and calls `UNPROTECT(n)` when dropped.
+The primary tool for managing GC protection. Every value it protects stays
+rooted until it drops. The first `ProtectScope::STACK_ROOTS` (64) values go on
+R's protect stack, popped with one `UNPROTECT(n)` at drop; later values go
+into one list with the first value, and the list takes over the first value's
+entry (`R_Reprotect` by index; replaced by a bigger copy when full), so a
+scope never takes more than 64 stack entries, however many values it
+protects. Being on the stack, the list leaks nothing when an R error jumps
+over the scope, and it needs no new entry, so entries made after the scope's
+own may sit on top when the 65th value arrives. If a scope or guard made
+before this one was dropped while it held entries, popping some of this
+scope's, the 65th value panics instead of letting the list unroot the value
+that now sits in the first value's entry.
+A loop that protects one value per input row through a scope can't overflow
+the stack. Each `protect_with_index` slot still takes its own entry: R
+addresses it by stack index.
 
 ```rust
 unsafe fn my_call(x: SEXP, y: SEXP) -> SEXP {
@@ -45,7 +58,8 @@ unsafe fn my_call(x: SEXP, y: SEXP) -> SEXP {
 ```
 
 `UNPROTECT(n)` pops the top `n` entries of R's protect stack, whoever pushed
-them, so scopes must drop in LIFO order: don't protect through a scope while a
+them, so scopes must drop in LIFO order (`count()` is the number of entries a
+scope holds): don't protect through a scope while a
 scope or guard made after it is alive, and drop it after every such scope or
 guard. `ProtectScope::new` is `unsafe` and its caller promises this. A scope
 moved into a struct is easy to drop out of order; give the struct a
@@ -389,7 +403,7 @@ fn use_cross_call_state(pool: &mut ProtectPool, k1: ProtectKey, k2: ProtectKey) 
 | Release order | LIFO (drop) | Any order | Any order, O(n) search |
 | Per-op cost | 7.4 ns | 10.1 ns | 13 ns single; O(n²) in bulk |
 | R allocation per insert | None | None (except growth) | One CONSXP |
-| Max objects | ~50k (ppsize) | Unlimited (grows) | Unlimited |
+| Max objects | Unlimited (64 stack entries, the rest in one list) | Unlimited (grows) | Unlimited |
 | Key safety | Lifetime-bound (`Root<'scope>`) | Generational (stale = no-op) | One handle per root (`Preserved`) |
 
 Use `ProtectScope` for temporaries that live only within a single `.Call`
@@ -462,7 +476,7 @@ One long-lived object, such as a field of a value R owns?
 | Many SEXPs that must outlive a `.Call`, any-order release | `ProtectPool::insert` / `release` |
 | One SEXP a Rust value keeps beyond the `.Call` | `Preserved` |
 | Building typed vectors from iterators | `scope.collect()` |
-| Building lists with unknown length | `ListAccumulator` |
+| Building lists with unknown length | `List::from_values` over an iterator, or `ListAccumulator` |
 | Building string vectors | `StrVecBuilder` |
 
 ### The `Protector` trait
@@ -511,7 +525,8 @@ Or use `scope.collect()` for even simpler code.
 
 ### Lists (VECSXP)
 
-**Complex**: Each element might allocate. Use `ListBuilder` or `ListAccumulator`.
+**Complex**: Each element might allocate. Use `ListBuilder`,
+`List::from_values` or `ListAccumulator`.
 
 ```rust
 // Known size
@@ -520,18 +535,33 @@ for i in 0..n {
     builder.set_protected(i, Rf_ScalarInteger(i));
 }
 
-// Unknown size (bounded stack usage)
-let mut acc = ListAccumulator::new(&scope, 4);
+// Any iterator: each value goes into the list as it is made
+let list = List::from_values(items.iter().map(item_value));
+
+// Unknown size, pushed one at a time
+let mut acc = ListAccumulator::new(4);
 for item in items {
     acc.push(item);
 }
+let list = acc.into_list(); // a rooted `BuiltList`
 ```
 
-A pushed value is rooted before the list grows, so `acc.push_sexp(fresh)` is
-safe for a value nothing else roots yet (#1907).
-`ListAccumulator::named(&scope, n)` always sets `names`: `""` for an element
-pushed without one, and `character(0)` when nothing was pushed, so an empty
-named list can still become a zero-column data frame.
+The list grows by doubling and is rooted by the accumulator, so a pushed
+value needs no root of its own, and a fresh value nothing else roots yet is
+safe to push: it is rooted before the list grows (#1907).
+`ListAccumulator::named(n)` always sets `names`: `""` for an element pushed
+with `push`, and `character(0)` when nothing was pushed, so an empty named
+list can still become a zero-column data frame.
+
+`List::from_values`, `List::from_pairs` and the accumulator root the list
+with a `Preserved` handle (one precious-list cell), not a protect-stack entry,
+because the caller's code (an iterator's closure, a value's `IntoR`) runs
+while the list is being built and may protect values of its own. The cost: a
+raw R error (such as "cannot allocate vector") that jumps out of the build
+leaves that root, with the values stored so far, in place until the session
+ends. For a collection you already hold, `vec.into_list()` (values) and
+`AsNamedList(pairs)` root the list on the protect stack instead, which R
+resets on an error.
 
 ### String Vectors (STRSXP)
 
@@ -548,10 +578,16 @@ for i in 0..n {
 
 **Unbounded** (grows with input size):
 ```rust
-for i in 0..n {
-    scope.protect(allocate_something());  // Stack grows to n
-}
+// One protect-stack entry per row, held until `guards` drops.
+let guards: Vec<OwnedProtect> = rows
+    .iter()
+    .map(|row| OwnedProtect::new(row_object(row)))
+    .collect();
 ```
+
+An `OwnedProtect` or a bare `Rf_protect` per element takes one protect-stack
+entry each. R's default `--max-ppsize` is 50000, so a loop over the rows of a
+large input stops with `protect(): protection stack overflow`.
 
 **Bounded** (constant regardless of input):
 ```rust
@@ -561,8 +597,35 @@ for i in 0..n {
 }
 ```
 
-R's default `--max-ppsize` is 50000. Unbounded patterns can overflow this limit
-with large inputs. Bounded patterns handle any size.
+A `ProtectScope` is bounded too: past 64 values it keeps the rest in one list.
+So the per-row shape
+
+```rust
+let scope = ProtectScope::new();
+let cells: Vec<SEXP> = rows
+    .iter()
+    .map(|row| scope.protect_raw(row_object(row)))
+    .collect();
+List::from_raw_values(cells)
+```
+
+takes 64 stack entries for any number of rows (before the scope was bounded it
+took one per row and overflowed at 50 000). It still keeps every cell alive
+until the scope drops. Building the list first and storing each cell as it is
+made needs no root per cell at all:
+
+```rust
+// The list is rooted; each cell goes straight into it.
+let list = List::from_values(rows.iter().map(row_value));
+```
+
+The framework's own builders keep the stack bounded whatever the length.
+`List::from_pairs` / `from_values` and `IntoList` for `Vec`, sets and maps
+store each value in the list as it is made; `DataFrame::builder()` stores each
+column in the frame's list as it is allocated; serde data-frame list columns root
+their cells in a `ProtectPool`; `AsNamedList`, `RValue::List`, the serde
+serializers and `#[derive(DataFrameRow)]` protect through a scope, which holds
+at most 64 entries.
 
 ## Refcount Arenas
 

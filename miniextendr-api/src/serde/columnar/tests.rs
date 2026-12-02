@@ -581,7 +581,7 @@ fn par_build_rejects_new_field() {
 /// Build the merged column buffers the *sequential union* way, for
 /// equivalence comparison. Mirrors `vec_to_dataframe`'s Phases 1–3 minus
 /// the final R assembly. Only valid for Generic-free schemas (no SEXP is
-/// ever pushed, so the ProtectScope stays empty).
+/// ever pushed, so no root pool is created).
 fn seq_union_columns<T: Serialize>(rows: &[T]) -> (Vec<String>, Vec<ColumnBuffer>) {
     let mut acc = SchemaAccumulator::new(SchemaMode::Union);
     for row in rows {
@@ -594,8 +594,8 @@ fn seq_union_columns<T: Serialize>(rows: &[T]) -> (Vec<String>, Vec<ColumnBuffer
         .iter()
         .map(|f| ColumnBuffer::new(f.col_type, rows.len()))
         .collect();
-    // SAFETY (test): no Generic column → the scope is never written to.
-    let scope = unsafe { crate::ProtectScope::new() };
+    // No Generic column, so no pool is created and R is never called.
+    let mut roots = None;
     let mut filled = vec![false; ncol];
     for row in rows {
         let filler = ColumnFiller {
@@ -606,7 +606,7 @@ fn seq_union_columns<T: Serialize>(rows: &[T]) -> (Vec<String>, Vec<ColumnBuffer
             col_count: ncol,
             is_top_level: true,
             pending_key: None,
-            scope: &scope,
+            roots: &mut roots,
             strict: false,
         };
         row.serialize(filler).expect("sequential fill");

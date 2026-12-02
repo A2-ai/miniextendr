@@ -7,7 +7,7 @@
 //!
 //! | Module | Contents |
 //! |--------|----------|
-//! | [`accumulator`] | `ListAccumulator` — dynamic list construction with bounded protect stack |
+//! | [`accumulator`] | `ListAccumulator` — a list of any length, one value at a time |
 //! | [`named`] | `NamedList` — O(1) name-indexed access via `HashMap` index |
 //!
 //! # Core Types
@@ -39,9 +39,9 @@ use std::hash::Hash;
 /// # Examples
 ///
 /// ```no_run
-/// use miniextendr_api::list::List;
+/// use miniextendr_api::list::{IntoList, List};
 ///
-/// let list = List::from_values(vec![1i32, 2, 3]);
+/// let list: List = vec![1i32, 2, 3].into_list();
 /// assert_eq!(list.len(), 3);
 /// let first: Option<i32> = list.get_index(0);
 /// ```
@@ -417,7 +417,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_values(vec![1, 2, 3]);
+    /// let list = vec![1, 2, 3].into_list();
     /// let named = list.set_names_str(&["a", "b", "c"]);
     /// ```
     #[inline]
@@ -614,26 +614,38 @@ use crate::gc_protect::ProtectScope;
 
 /// Builder for constructing lists with efficient protection management.
 ///
-/// `ListBuilder` holds a reference to a [`ProtectScope`], allowing multiple
-/// elements to be inserted without repeatedly protecting/unprotecting each one.
-/// This is more efficient than using [`List::set_elt`] in a loop.
+/// `ListBuilder` allocates the list through a [`ProtectScope`], which keeps it
+/// protected, and then inserts elements without protecting or unprotecting each
+/// one. This is more efficient than using [`List::set_elt`] in a loop.
+///
+/// A child stored with [`set`](Self::set) straight after its allocation, with
+/// nothing allocating in between, needs no protection of its own: the list
+/// roots it from then on, so the builder holds one protect-stack entry
+/// whatever the length. Protecting each child through the scope as well is
+/// not needed; it keeps every child alive until the scope drops (in one list
+/// past [`ProtectScope::STACK_ROOTS`] values).
 ///
 /// # Example
 ///
 /// ```ignore
-/// unsafe fn build_list(n: isize) -> SEXP {
+/// unsafe fn build_list(n: usize) -> SEXP {
 ///     let scope = ProtectScope::new();
 ///     let builder = ListBuilder::new(&scope, n);
 ///
 ///     for i in 0..n {
-///         // Allocations inside the loop are protected by the scope
-///         let child = scope.alloc_real(10).into_raw();
-///         builder.set(i, child);
+///         // Nothing allocates between the child's allocation and its insertion.
+///         let child = Rf_allocVector(REALSXP, 10);
+///         builder.set(i as isize, child);
 ///     }
 ///
 ///     builder.into_sexp()
 /// }
 /// ```
+///
+/// When a child takes several allocations to build, build the list with
+/// [`List::from_values`] over a lazy iterator, which stores each child in the
+/// list as the iterator makes it, or push each child into a
+/// [`ListAccumulator`].
 pub struct ListBuilder<'a> {
     list: SEXP,
     _scope: &'a ProtectScope,
@@ -695,13 +707,18 @@ impl<'a> ListBuilder<'a> {
 
     /// Set an element at the given index.
     ///
-    /// The `child` should be protected by the same scope (or a parent scope).
-    /// Use `scope.protect_raw(...)` before calling this method.
+    /// Inserting does not allocate, and once inserted the child is rooted by the
+    /// protected list. So `child` needs to be rooted only from its allocation
+    /// until this call: a child allocated right before it, with nothing
+    /// allocating in between, needs no protection. Protecting every child
+    /// through the scope in a loop holds one protect-stack entry per element
+    /// (see the [type docs](Self)).
     ///
     /// # Safety
     ///
     /// - `child` must be a valid SEXP
-    /// - `child` should be protected (typically via the same scope)
+    /// - `child` must still be live: rooted, or allocated with no allocation
+    ///   since
     #[inline]
     pub unsafe fn set(&self, idx: isize, child: SEXP) {
         // SAFETY: caller guarantees valid and protected child
@@ -883,8 +900,26 @@ where
     V: IntoR,
 {
     fn into_list(self) -> List {
-        let pairs: Vec<(K, V)> = self.into_iter().collect();
-        List::from_pairs(pairs)
+        // Allocate + protect the list and names first, then store each value
+        // as it converts: no value sits unrooted across an allocation, and the
+        // stack holds two entries whatever the length.
+        let n: isize = self
+            .len()
+            .try_into()
+            .expect("map length exceeds isize::MAX");
+        unsafe {
+            let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
+            let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
+            for (i, (name, val)) in self.into_iter().enumerate() {
+                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+                list.get().set_vector_elt(idx, val.into_sexp());
+                names
+                    .get()
+                    .set_string_elt(idx, SEXP::charsxp(name.as_ref()));
+            }
+            list.get().set_names(names.get());
+            List(list.get())
+        }
     }
 }
 
@@ -943,8 +978,26 @@ where
     V: IntoR,
 {
     fn into_list(self) -> List {
-        let pairs: Vec<(K, V)> = self.into_iter().collect();
-        List::from_pairs(pairs)
+        // Allocate + protect the list and names first, then store each value
+        // as it converts: no value sits unrooted across an allocation, and the
+        // stack holds two entries whatever the length.
+        let n: isize = self
+            .len()
+            .try_into()
+            .expect("map length exceeds isize::MAX");
+        unsafe {
+            let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
+            let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
+            for (i, (name, val)) in self.into_iter().enumerate() {
+                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+                list.get().set_vector_elt(idx, val.into_sexp());
+                names
+                    .get()
+                    .set_string_elt(idx, SEXP::charsxp(name.as_ref()));
+            }
+            list.get().set_names(names.get());
+            List(list.get())
+        }
     }
 }
 
@@ -1045,55 +1098,86 @@ where
 }
 
 impl List {
-    /// Build a list from `(name, value)` pairs, setting `names` in one pass.
-    pub fn from_pairs<N, T>(pairs: Vec<(N, T)>) -> Self
+    /// Build a named list from `(name, value)` pairs: a `Vec`, a map, or any
+    /// iterator.
+    ///
+    /// Each value is converted as the iterator yields it and stored straight
+    /// into the list, which this call roots, so neither a value nor the
+    /// iterator's own allocations need a root, however long the list. An
+    /// empty input gives `names = character(0)`.
+    ///
+    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
+    /// is built, not on the protect stack: the iterator may be the caller's
+    /// code, protecting through an outer scope, which an entry held on the
+    /// stack would break. When a raw R error (such as "cannot allocate
+    /// vector") jumps out of the build, that root, with the values stored so
+    /// far, stays until the session ends. For pairs you already hold,
+    /// [`AsNamedList`](crate::convert::AsNamedList) roots the list on the
+    /// protect stack instead.
+    ///
+    /// The returned view is unrooted: root it before the next allocation.
+    pub fn from_pairs<I, N, T>(pairs: I) -> Self
     where
+        I: IntoIterator<Item = (N, T)>,
         N: AsRef<str>,
         T: IntoR,
     {
-        // Allocate + protect the parent list and names before calling
-        // `into_sexp()` on each value. Pre-collecting `Vec<(N, SEXP)>` would
-        // leave the value SEXPs unrooted across subsequent `into_sexp()` and
-        // the names allocation — same UAF shape as #307.
-        let n: isize = pairs
-            .len()
-            .try_into()
-            .expect("pairs length exceeds isize::MAX");
-        unsafe {
-            let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-            let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, (name, val)) in pairs.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-                list.get().set_vector_elt(idx, val.into_sexp());
-                names
-                    .get()
-                    .set_string_elt(idx, SEXP::charsxp(name.as_ref()));
-            }
-            list.get().set_names(names.get());
-            List(list.get())
+        let pairs = pairs.into_iter();
+        let mut list = ListAccumulator::named(pairs.size_hint().0);
+        for (name, value) in pairs {
+            list.push_named(name.as_ref(), value);
         }
+        List(list.into_sexp())
     }
 
-    /// Build an unnamed list from values.
+    /// Build an unnamed list from values: a `Vec`, a set, or any iterator.
     ///
-    /// Use this for tuple-like structures where positional access is more natural.
-    ///
-    /// # Example
+    /// Each value is converted as the iterator yields it and stored straight
+    /// into the list, which this call roots, so neither a value nor the
+    /// iterator's own allocations need a root, however long the list. Build
+    /// one element per input row as a lazy iterator:
     ///
     /// ```ignore
-    /// let list = List::from_values(vec![1i32, 2i32, 3i32]);
-    /// // R: list(1L, 2L, 3L) - accessed as [[1]], [[2]], [[3]]
+    /// let list = List::from_values(rows.iter().map(|row| row_to_list(row)));
+    /// // R: list(<row 1>, <row 2>, ...)
     /// ```
-    pub fn from_values<T: IntoR>(values: Vec<T>) -> Self {
-        values.into_list()
+    ///
+    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
+    /// is built, not on the protect stack: the iterator may be the caller's
+    /// code, protecting through an outer scope, which an entry held on the
+    /// stack would break. When a raw R error (such as "cannot allocate
+    /// vector") jumps out of the build, that root, with the values stored so
+    /// far, stays until the session ends. For a `Vec` or set you already hold,
+    /// [`IntoList::into_list`] roots the list on the protect stack instead.
+    ///
+    /// The returned view is unrooted: root it before the next allocation.
+    pub fn from_values<I>(values: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: IntoR,
+    {
+        let values = values.into_iter();
+        let mut list = ListAccumulator::new(values.size_hint().0);
+        for value in values {
+            list.push(value);
+        }
+        List(list.into_sexp())
     }
 
-    /// Build an unnamed list from pre-converted SEXPs.
+    /// Build an unnamed list from SEXPs that already exist.
     ///
-    /// # Safety Note
+    /// The caller keeps every input rooted until this returns: each one
+    /// protected, or held by a rooted container. The list itself is protected
+    /// while it is built. Root the inputs through a [`ProtectScope`] (past
+    /// [`ProtectScope::STACK_ROOTS`] values it holds them in one list, with no
+    /// protect-stack entry each) or a
+    /// [`ProtectPool`](crate::protect_pool::ProtectPool); an [`OwnedProtect`]
+    /// per input takes one stack entry each, and R's stack holds 50 000 by
+    /// default (`--max-ppsize`).
     ///
-    /// The input SEXPs should already be protected or be children of protected
-    /// containers. This function protects the list during construction.
+    /// When the values are made for the list,
+    /// [`from_values`](Self::from_values) with a lazy iterator needs none of
+    /// that: it stores each value in the list as it is made.
     pub fn from_raw_values(values: Vec<SEXP>) -> Self {
         let n: isize = values
             .len()
@@ -1173,7 +1257,8 @@ impl List {
             },
             // STRSXP elements are CHARSXPs — must use SET_STRING_ELT (no slice access).
             SEXPTYPE::STRSXP => unsafe {
-                let v = OwnedProtect::new(sys::Rf_allocVector(SEXPTYPE::STRSXP, n as isize));
+                let len = isize::try_from(n).expect("length exceeds isize::MAX");
+                let v = OwnedProtect::new(sys::Rf_allocVector(SEXPTYPE::STRSXP, len));
                 for (i, &elem) in elements.iter().enumerate() {
                     let idx: isize = i.try_into().expect("index exceeds isize::MAX");
                     v.get().set_string_elt(idx, elem.string_elt(0));
@@ -1192,6 +1277,11 @@ impl List {
     /// The input SEXPs should already be protected or be children of protected
     /// containers. This function protects the list and names vector during
     /// construction.
+    ///
+    /// As with [`from_raw_values`](Self::from_raw_values), the caller keeps
+    /// every value rooted until this returns.
+    /// [`from_pairs`](Self::from_pairs) with a lazy iterator stores each
+    /// value in the list as it is made instead.
     pub fn from_raw_pairs<N>(pairs: Vec<(N, SEXP)>) -> Self
     where
         N: AsRef<str>,

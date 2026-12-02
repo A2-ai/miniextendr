@@ -215,7 +215,7 @@ impl BuiltList {
     /// # Safety
     ///
     /// `root` holds a VECSXP.
-    unsafe fn from_root(root: Preserved) -> Self {
+    pub(super) unsafe fn from_root(root: Preserved) -> Self {
         Self {
             // SAFETY: caller guarantees a VECSXP.
             view: unsafe { super::List::from_raw(root.as_sexp()) },

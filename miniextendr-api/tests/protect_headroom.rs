@@ -12,14 +12,17 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
-use miniextendr_api::expression::{eval_with_handlers, r_eval_str_global};
+use miniextendr_api::expression::{RCall, eval_with_handlers, r_eval_str_global};
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::into_r::IntoR;
 use miniextendr_api::prelude::SexpExt as _;
 use miniextendr_api::protect_headroom::{
     protect_stack_depth, protect_stack_size, with_protect_headroom,
 };
+use miniextendr_api::rcall_value::RCallValue;
+use miniextendr_api::rvalue::RValue;
 use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
 use miniextendr_api::{DataFrameRow, IntoList, List, NamedListBuilder, Preserved, SEXP, sys};
 
@@ -344,6 +347,30 @@ fn into_r_for_collections() {
 }
 
 #[test]
+fn as_named_list() {
+    with_r(|| {
+        let pairs = named_ints();
+        assert_eq!(
+            under_headroom(|| AsNamedList(pairs).into_sexp().xlength()),
+            N as isize
+        );
+    });
+}
+
+#[test]
+fn rvalue_list() {
+    with_r(|| {
+        let value = RValue::List(
+            ints()
+                .into_iter()
+                .map(|i| (None, RValue::Integer(vec![Some(i)])))
+                .collect(),
+        );
+        assert_eq!(under_headroom(|| value.into_sexp().xlength()), N as isize);
+    });
+}
+
+#[test]
 fn named_list_builder() {
     with_r(|| {
         let pairs = named_ints();
@@ -358,6 +385,34 @@ fn named_list_builder() {
     });
 }
 
+#[test]
+fn rcall_build() {
+    with_r(|| {
+        let values = ints();
+        let len = under_headroom(|| unsafe {
+            let call = values
+                .into_iter()
+                .fold(RCall::new("list"), |call, value| call.arg_value(value));
+            sys::Rf_xlength(call.build())
+        });
+        // The function and its N arguments.
+        assert_eq!(len, N as isize + 1);
+    });
+}
+
+#[test]
+fn rcall_value_build() {
+    with_r(|| {
+        let call = ints()
+            .into_iter()
+            .fold(RCallValue::new("list"), |call, value| call.arg(value));
+        assert_eq!(
+            under_headroom(|| call.into_sexp().xlength()),
+            N as isize + 1
+        );
+    });
+}
+
 #[derive(Clone, DataFrameRow)]
 struct Row {
     id: i32,
@@ -369,6 +424,13 @@ struct Row {
 enum Event {
     Start { id: i32 },
     Stop { id: i32, reason: String },
+}
+
+#[derive(Clone, DataFrameRow)]
+struct Wide {
+    id: i32,
+    #[dataframe(expand)]
+    values: Vec<i32>,
 }
 
 #[test]
@@ -403,6 +465,21 @@ fn dataframe_row_derive() {
 }
 
 #[test]
+fn dataframe_row_derive_auto_expand() {
+    with_r(|| {
+        // One row whose vector expands into N columns.
+        let rows = vec![Wide {
+            id: 1,
+            values: ints(),
+        }];
+        assert_eq!(
+            under_headroom(|| rows.into_dataframe().unwrap().ncol()),
+            N + 1
+        );
+    });
+}
+
+#[test]
 fn dataframe_builder_rows() {
     with_r(|| {
         let len = under_headroom(|| {
@@ -420,30 +497,116 @@ fn dataframe_builder_rows() {
     });
 }
 
-#[cfg(feature = "serde")]
 #[test]
-fn serde_vec_to_dataframe() {
-    #[derive(serde::Serialize)]
+fn dataframe_builder_columns() {
+    with_r(|| {
+        let ncol = under_headroom(|| {
+            (0..N)
+                .fold(DataFrame::builder(2), |builder, j| {
+                    builder.column::<i32>(format!("c{j}"), |chunk, _| chunk.fill(1))
+                })
+                .build()
+                .ncol()
+        });
+        assert_eq!(ncol, N);
+    });
+}
+
+#[cfg(feature = "serde")]
+mod serde_paths {
+    use super::*;
+    use miniextendr_api::serde::{RSerializer, vec_to_dataframe};
+    use serde::Serialize;
+
+    #[derive(Serialize)]
     struct Point {
         x: i32,
         label: String,
     }
 
-    with_r(|| {
-        let rows: Vec<Point> = ints()
+    #[derive(Serialize)]
+    struct WithList {
+        id: i32,
+        values: Vec<i32>,
+    }
+
+    fn points() -> Vec<Point> {
+        ints()
             .into_iter()
             .map(|x| Point {
                 x,
                 label: x.to_string(),
             })
-            .collect();
-        assert_eq!(
-            under_headroom(|| miniextendr_api::serde::vec_to_dataframe(&rows)
-                .unwrap()
-                .nrow()),
-            N
-        );
-    });
+            .collect()
+    }
+
+    #[test]
+    fn serde_sequence_of_structs() {
+        with_r(|| {
+            let rows = points();
+            let len = under_headroom(|| RSerializer::to_sexp(&rows).unwrap().xlength());
+            assert_eq!(len, N as isize);
+        });
+    }
+
+    #[test]
+    fn serde_sequence_of_scalars() {
+        with_r(|| {
+            let scalars = ints();
+            assert_eq!(
+                under_headroom(|| RSerializer::to_sexp(&scalars).unwrap().xlength()),
+                N as isize
+            );
+        });
+    }
+
+    #[test]
+    fn serde_sequence_of_vecs() {
+        with_r(|| {
+            let nested: Vec<Vec<i32>> = ints().into_iter().map(|i| vec![i, i]).collect();
+            assert_eq!(
+                under_headroom(|| RSerializer::to_sexp(&nested).unwrap().xlength()),
+                N as isize
+            );
+        });
+    }
+
+    #[test]
+    fn serde_map() {
+        with_r(|| {
+            let map: BTreeMap<String, i32> = named_ints().into_iter().collect();
+            let len = under_headroom(|| RSerializer::to_sexp(&map).unwrap().xlength());
+            assert_eq!(len, N as isize);
+        });
+    }
+
+    #[test]
+    fn serde_vec_to_dataframe() {
+        with_r(|| {
+            let rows = points();
+            assert_eq!(
+                under_headroom(|| vec_to_dataframe(&rows).unwrap().nrow()),
+                N
+            );
+        });
+    }
+
+    #[test]
+    fn serde_vec_to_dataframe_list_column() {
+        with_r(|| {
+            let rows: Vec<WithList> = ints()
+                .into_iter()
+                .map(|id| WithList {
+                    id,
+                    values: vec![id, id],
+                })
+                .collect();
+            assert_eq!(
+                under_headroom(|| vec_to_dataframe(&rows).unwrap().nrow()),
+                N
+            );
+        });
+    }
 }
 
 // endregion

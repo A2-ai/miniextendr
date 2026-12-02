@@ -135,6 +135,16 @@ test_that("NamedListBuilder over n groups and n call arguments", {
   expect_length(fits_headroom(function() miniextendr:::pairlist_args(call)), n)
 })
 
+test_that("RCall and RCallValue with n arguments", {
+  args <- as.list(seq_len(n))
+  expect_identical(
+    fits_headroom(function() miniextendr:::quoted_call_ns("base", "list", args)),
+    args
+  )
+  call <- as.call(c(quote(f), args))
+  expect_identical(fits_headroom(function() given_call_roundtrip(call)), call)
+})
+
 test_that("#[derive(DataFrameRow)] over n rows", {
   df <- data.frame(
     x = as.double(seq_len(n)),
@@ -144,15 +154,26 @@ test_that("#[derive(DataFrameRow)] over n rows", {
   expect_identical(nrow(fits_headroom(function() unified_roundtrip(df))), n)
 })
 
+test_that("#[derive(DataFrameRow)] expanding a vector into n columns", {
+  values <- as.list(as.double(seq_len(n)))
+  names(values) <- paste0("values_", seq_len(n))
+  df <- as.data.frame(c(list(name = "a"), values))
+  expect_identical(
+    ncol(fits_headroom(function() reader_auto_roundtrip(df))),
+    n + 1L
+  )
+})
+
 test_that("#[derive(DataFrameRow)] over n rows, in parallel", {
   skip_if_missing_feature("rayon")
   expect_identical(nrow(fits_headroom(function() create_large_par_points(n))), n)
   expect_identical(nrow(fits_headroom(function() create_large_par_events(n))), n)
 })
 
-test_that("DataFrame::builder() over n rows", {
+test_that("DataFrame::builder() over n rows and over n columns", {
   skip_if_missing_feature("rayon")
   expect_identical(nrow(fits_headroom(function() rayon_with_r_dataframe(n))), n)
+  expect_identical(ncol(fits_headroom(function() rayon_dataframe_wide(2L, n))), n)
 })
 
 test_that("IndexMap return", {
@@ -163,6 +184,13 @@ test_that("IndexMap return", {
     fits_headroom(function() indexmap_roundtrip_int(input)),
     input
   )
+})
+
+test_that("serde sequences of integers and of structs", {
+  skip_if_missing_feature("serde")
+  x <- seq_len(n)
+  expect_identical(fits_headroom(function() serde_r_serialize_vec_i32(x)), x)
+  expect_length(fits_headroom(function() serde_r_as_serialize_vec(n)), n)
 })
 
 # endregion

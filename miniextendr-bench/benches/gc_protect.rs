@@ -14,12 +14,12 @@
 //! - `ListBuilder` vs manual list construction
 //! - `StrVecBuilder` vs manual string vector construction
 
-use miniextendr_api::SEXPTYPE;
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectIndex, ProtectScope};
-use miniextendr_api::list::{List, ListAccumulator, ListBuilder, collect_list};
+use miniextendr_api::list::{List, ListAccumulator, ListBuilder};
 use miniextendr_api::sexp_types::CE_UTF8;
 use miniextendr_api::strvec::{StrVec, StrVecBuilder};
 use miniextendr_api::sys::{self, Rf_allocVector, Rf_protect, Rf_unprotect};
+use miniextendr_api::{IntoR, SEXPTYPE};
 use miniextendr_bench::raw_ffi;
 
 fn main() {
@@ -522,44 +522,41 @@ fn reprotect_manual_pattern(iterations: usize) {
 
 // region: ListAccumulator benchmarks (unknown-length list construction)
 
-/// ListAccumulator: unknown-length list with bounded stack
+/// ListAccumulator: unknown length, growing from 4
 #[divan::bench(args = [10, 100, 1000])]
 fn list_accumulator_push(n: usize) {
-    unsafe {
-        let scope = ProtectScope::new();
-        let mut acc = ListAccumulator::new(&scope, 4);
-
-        for i in 0..n {
-            acc.push(i as i32);
-        }
-
-        divan::black_box(acc.into_sexp());
+    let mut acc = ListAccumulator::new(4);
+    for i in 0..n {
+        acc.push(i as i32);
     }
+    divan::black_box(acc.into_sexp());
 }
 
 /// ListAccumulator with exact initial capacity (no growth)
 #[divan::bench(args = [10, 100, 1000])]
 fn list_accumulator_exact_cap(n: usize) {
-    unsafe {
-        let scope = ProtectScope::new();
-        let mut acc = ListAccumulator::new(&scope, n);
-
-        for i in 0..n {
-            acc.push(i as i32);
-        }
-
-        divan::black_box(acc.into_sexp());
+    let mut acc = ListAccumulator::new(n);
+    for i in 0..n {
+        acc.push(i as i32);
     }
+    divan::black_box(acc.into_sexp());
 }
 
-/// collect_list from iterator
+/// List::from_values from an iterator
 #[divan::bench(args = [10, 100, 1000])]
-fn collect_list_iterator(n: usize) {
-    unsafe {
-        let scope = ProtectScope::new();
-        let list = collect_list(&scope, (0..n).map(|i| i as i32));
-        divan::black_box(list.get());
+fn from_values_iterator(n: usize) {
+    let list = List::from_values((0..n).map(|i| i as i32));
+    divan::black_box(list.as_sexp());
+}
+
+/// Many small lists: `Vec<Vec<T>>`-shaped output, one root per inner list
+#[divan::bench(args = [1000, 10000])]
+fn from_values_many_small(n: usize) {
+    let mut keep = ListAccumulator::new(n);
+    for i in 0..n {
+        keep.push(List::from_values([i as i32, 0, 1]));
     }
+    divan::black_box(keep.into_sexp());
 }
 
 /// Naive pattern: Vec<SEXP> then build list (pre-collect for comparison)
@@ -596,8 +593,7 @@ fn accumulator_vs_builder_known_size(n: usize) {
         divan::black_box(builder.into_sexp());
 
         // ListAccumulator (for comparison - handles unknown size)
-        let scope2 = ProtectScope::new();
-        let mut acc = ListAccumulator::new(&scope2, n); // same initial cap
+        let mut acc = ListAccumulator::new(n); // same initial cap
         for i in 0..n {
             acc.push(i as i32);
         }
@@ -608,17 +604,24 @@ fn accumulator_vs_builder_known_size(n: usize) {
 /// Stack pressure test: ListAccumulator maintains O(1) stack
 #[divan::bench(args = [1000, 5000, 10000])]
 fn list_accumulator_stack_pressure(n: usize) {
+    let mut acc = ListAccumulator::new(4);
+    for i in 0..n {
+        acc.push(i as i32);
+    }
+    // Stack usage: none for the list (a precious-list cell roots it), one
+    // while it grows
+    divan::black_box(acc.into_sexp());
+}
+
+/// One scope protecting past `ProtectScope::STACK_ROOTS` values: the rest go
+/// into one preserved list
+#[divan::bench(args = [64, 1000, 10000])]
+fn protect_scope_past_stack_roots(n: usize) {
     unsafe {
         let scope = ProtectScope::new();
-        let mut acc = ListAccumulator::new(&scope, 4);
-
         for i in 0..n {
-            acc.push(i as i32);
+            divan::black_box(scope.protect_raw(raw_ffi::Rf_ScalarInteger(i as i32)));
         }
-
-        // Stack usage: always 2 (list slot + temp slot)
-        // regardless of n
-        divan::black_box(acc.into_sexp());
     }
 }
 // endregion
@@ -684,10 +687,9 @@ fn typed_vector_vs_list(n: usize) {
         let vec = scope1.collect((0..n).map(|i| i as i32));
         divan::black_box(vec.get());
 
-        // List (boxed scalars via collect_list)
-        let scope2 = ProtectScope::new();
-        let list = collect_list(&scope2, (0..n).map(|i| i as i32));
-        divan::black_box(list.get());
+        // List (boxed scalars via List::from_values)
+        let list = List::from_values((0..n).map(|i| i as i32));
+        divan::black_box(list.as_sexp());
     }
 }
 

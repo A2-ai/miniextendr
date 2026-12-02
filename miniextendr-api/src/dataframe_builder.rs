@@ -21,6 +21,7 @@
 //! discipline, and the assembly step are all rayon-independent. The `Send + Sync`
 //! bounds on the fill closures are simply unused when rayon is absent.
 
+use crate::gc_protect::OwnedProtect;
 use crate::{RNativeType, SEXP, SexpExt, with_r_thread};
 
 // region: type-erased column fill machinery
@@ -59,9 +60,9 @@ impl ColPtr {
 
 /// How a column's R storage is materialized after the fill.
 enum ColumnKind {
-    /// Native column: the fill wrote directly into R memory; the SEXP is already
-    /// complete. Holds the allocated (and currently protected) SEXP.
-    Native(SEXP),
+    /// Native column: the fill writes directly into R memory, an R vector
+    /// stored in the frame's list as soon as it was allocated.
+    Native,
     /// Character column: the fill computed `Option<String>` values into a `Vec`
     /// (no R API on fill threads). The `CHARSXP`s are set serially on the R
     /// thread during assembly. `None` becomes `NA_character_`.
@@ -71,13 +72,14 @@ enum ColumnKind {
 /// One registered column: a serial allocation step plus the range filler that
 /// the flattened work-list (or serial loop) dispatches.
 struct ColumnReg {
-    /// Allocates the column's backing storage (R SEXP for native columns, an
-    /// owned `Vec` for character columns) for `nrow` rows. Runs serially on
-    /// R's main thread. Returns the [`ColumnKind`] (carrying the protected SEXP
-    /// or the owned buffer) and the raw data pointer the range filler writes
+    /// Allocates the column's backing storage for `nrow` rows: an R vector for
+    /// a native column, stored straight into the frame's list (the `SEXP`) at
+    /// the column's index (the `isize`), which roots it; an owned `Vec` for a
+    /// character column. Runs serially on R's main thread. Returns the
+    /// [`ColumnKind`] and the raw data pointer the range filler writes
     /// through during the fill phase.
     #[allow(clippy::type_complexity)]
-    alloc: Box<dyn FnOnce(usize) -> (ColumnKind, ColPtr) + Send>,
+    alloc: Box<dyn FnOnce(usize, SEXP, isize) -> (ColumnKind, ColPtr) + Send>,
     /// Builds the type-erased range filler once the data pointer is known.
     make_filler: Box<dyn FnOnce(ColPtr, usize) -> RangeFiller + Send>,
 }
@@ -127,9 +129,10 @@ struct ColumnReg {
 ///
 /// # Phases
 ///
-/// 1. Allocate each column's backing storage **serially on R's main thread**
-///    (native columns get a protected R vector; character columns get an owned
-///    `Vec<Option<String>>`). Strict PROTECT discipline — the dangerous part.
+/// 1. Allocate the frame's list, then each column's backing storage
+///    **serially on R's main thread** (native columns get an R vector, stored
+///    in the list at once; character columns get an owned
+///    `Vec<Option<String>>`).
 /// 2. Fill all columns (parallel flat pass with `rayon`, serial otherwise). No R
 ///    API calls happen inside the parallel region.
 /// 3. Set character `CHARSXP`s serially on the R thread (CHARSXP allocation is
@@ -186,12 +189,13 @@ struct ColumnReg {
 ///
 /// # Protection
 ///
-/// Every native column SEXP is PROTECTed from allocation through insertion into
-/// the `VECSXP`; the `names` / `row.names` / class transients are likewise
-/// protected across each subsequent allocation. Before those temporary guards
-/// drop, [`build`][RDataFrameBuilder::build] transfers the assembled frame into
-/// a GC-rooted [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame). The root is
-/// released when the handle is returned to R via `IntoR` or dropped in Rust.
+/// The frame's `VECSXP` is allocated first and protected for the whole build,
+/// and every column goes into it as soon as it is allocated, so the build holds
+/// one protect-stack entry (two while the `names` are set) however many columns
+/// the frame has. Before that guard drops, [`build`][RDataFrameBuilder::build]
+/// transfers the assembled frame into a GC-rooted
+/// [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame). The root is released
+/// when the handle is returned to R via `IntoR` or dropped in Rust.
 pub struct RDataFrameBuilder {
     nrow: usize,
     names: Vec<String>,
@@ -232,17 +236,17 @@ impl RDataFrameBuilder {
     {
         self.names.push(name.into());
         self.columns.push(ColumnReg {
-            alloc: Box::new(|nrow| {
-                // Allocate + protect the R vector serially on the R thread, then
-                // hand back its data pointer for the fill. The protection is
-                // balanced during assembly in `build`.
-                let (sexp, ptr) = with_r_thread(move || unsafe {
+            alloc: Box::new(|nrow, frame, index| {
+                // Allocate the R vector serially on the R thread and store it in
+                // the frame's list straight away (nothing allocates in between),
+                // which roots it; then hand back its data pointer for the fill.
+                let ptr = with_r_thread(move || unsafe {
                     let sexp =
                         crate::sys::Rf_allocVector_unchecked(T::SEXP_TYPE, nrow as crate::R_xlen_t);
-                    crate::sys::Rf_protect_unchecked(sexp);
-                    (sexp, T::dataptr_mut(sexp))
+                    frame.set_vector_elt_unchecked(index, sexp);
+                    T::dataptr_mut(sexp)
                 });
-                (ColumnKind::Native(sexp), ColPtr(ptr as *mut ()))
+                (ColumnKind::Native, ColPtr(ptr as *mut ()))
             }),
             make_filler: Box::new(move |base: ColPtr, nrow: usize| {
                 Box::new(move |offset: usize, len: usize| {
@@ -280,7 +284,7 @@ impl RDataFrameBuilder {
     ) -> Self {
         self.names.push(name.into());
         self.columns.push(ColumnReg {
-            alloc: Box::new(|nrow| {
+            alloc: Box::new(|nrow, _frame, _index| {
                 // No R allocation here: the fill phase fills an owned Vec.
                 let mut buf: Vec<Option<String>> = (0..nrow).map(|_| None).collect();
                 let ptr = buf.as_mut_ptr();
@@ -337,17 +341,27 @@ impl RDataFrameBuilder {
             "RDataFrameBuilder: nrow {nrow} exceeds i32 maximum for compact row.names"
         );
 
-        // Phase 1: allocate every column's backing storage serially. Native
-        // columns return a freshly-protected R SEXP and its data pointer;
-        // character columns return an owned `Vec<Option<String>>` and its
-        // pointer. We re-protect native columns *as they are allocated* (inside
-        // `alloc`), so the per-column allocation in the next iteration cannot GC
-        // an earlier column. These protections are balanced during assembly.
+        // The frame's list comes first and roots each column from its
+        // allocation on, so the build holds one protect-stack entry whatever
+        // `ncol`. The guard also pops it when a fill panics.
+        let frame = with_r_thread(|| unsafe {
+            OwnedProtect::new(crate::sys::Rf_allocVector_unchecked(
+                crate::SEXPTYPE::VECSXP,
+                ncol as crate::R_xlen_t,
+            ))
+        });
+        let df = frame.get();
+
+        // Phase 1: allocate every column's backing storage serially. A native
+        // column's R vector goes into the frame's list as it is allocated (inside
+        // `alloc`), so the next column's allocation cannot collect it; a
+        // character column returns an owned `Vec<Option<String>>`. Each returns
+        // the pointer its filler writes through.
         let mut kinds: Vec<ColumnKind> = Vec::with_capacity(ncol);
         let mut fillers: Vec<RangeFiller> = Vec::with_capacity(ncol);
-        for col in columns {
+        for (index, col) in columns.into_iter().enumerate() {
             let ColumnReg { alloc, make_filler } = col;
-            let (kind, ptr) = alloc(nrow);
+            let (kind, ptr) = alloc(nrow, df, index as isize);
             kinds.push(kind);
             fillers.push(make_filler(ptr, nrow));
         }
@@ -391,72 +405,28 @@ impl RDataFrameBuilder {
         // closures release before we touch R.
         drop(fillers);
 
-        // Phase 3: assemble on the R thread with strict PROTECT discipline. We
-        // are inside `with_r_thread`, a known-safe context, so `_unchecked` FFI
-        // is correct here (MXL301).
-        //
-        // PROTECT-stack invariant on entry: phase 1 left one protection per
-        // *native* column (character columns hold no SEXP yet). Track that exact
-        // count and balance it precisely.
-        with_r_thread(move || unsafe {
-            use crate::SEXPTYPE::{INTSXP, STRSXP, VECSXP};
+        // Phase 3: assemble on the R thread. We are inside `with_r_thread`, a
+        // known-safe context, so `_unchecked` FFI is correct here (MXL301).
+        let df = with_r_thread(move || unsafe {
+            use crate::SEXPTYPE::{INTSXP, STRSXP};
 
-            // Materialize character columns into protected STRSXPs now (CHARSXP
-            // allocation must be serial on the R thread). Each freshly allocated
-            // STRSXP is protected immediately and stays protected until rooted in
-            // the parent VECSXP, exactly like the native columns.
-            //
-            // `native_protected` counts the protections phase 1 left on the
-            // stack; we add one per character column we protect here.
-            let mut native_protected = 0i32;
-            let mut col_sexps: Vec<SEXP> = Vec::with_capacity(ncol);
-            for kind in kinds {
-                match kind {
-                    ColumnKind::Native(sexp) => {
-                        native_protected += 1;
-                        col_sexps.push(sexp);
-                    }
-                    ColumnKind::Str(values) => {
-                        let sexp =
-                            crate::sys::Rf_allocVector_unchecked(STRSXP, nrow as crate::R_xlen_t);
-                        crate::sys::Rf_protect_unchecked(sexp);
-                        native_protected += 1;
-                        for (i, v) in values.iter().enumerate() {
-                            match v {
-                                Some(s) => {
-                                    sexp.set_string_elt_unchecked(i as isize, SEXP::charsxp(s))
-                                }
-                                None => {
-                                    sexp.set_string_elt_unchecked(i as isize, SEXP::na_string())
-                                }
-                            }
-                        }
-                        col_sexps.push(sexp);
+            // Materialize character columns into STRSXPs now (CHARSXP allocation
+            // must be serial on the R thread). Each STRSXP goes into the frame's
+            // list as soon as it is allocated, so the list roots it while its
+            // CHARSXPs allocate.
+            for (index, kind) in kinds.into_iter().enumerate() {
+                let ColumnKind::Str(values) = kind else {
+                    continue;
+                };
+                let sexp = crate::sys::Rf_allocVector_unchecked(STRSXP, nrow as crate::R_xlen_t);
+                df.set_vector_elt_unchecked(index as isize, sexp);
+                for (i, v) in values.iter().enumerate() {
+                    match v {
+                        Some(s) => sexp.set_string_elt_unchecked(i as isize, SEXP::charsxp(s)),
+                        None => sexp.set_string_elt_unchecked(i as isize, SEXP::na_string()),
                     }
                 }
             }
-            // SAFETY: `native_protected` is a non-negative running count, so the
-            // sign cast to `usize` cannot lose data.
-            #[allow(clippy::cast_sign_loss)]
-            let native_protected_usize = native_protected as usize;
-            debug_assert_eq!(native_protected_usize, ncol);
-
-            // Allocate the parent list and protect it.
-            let df = crate::sys::Rf_allocVector_unchecked(VECSXP, ncol as crate::R_xlen_t);
-            crate::sys::Rf_protect_unchecked(df);
-
-            // Root every column in the parent (SET_VECTOR_ELT does not allocate).
-            for (i, col) in col_sexps.into_iter().enumerate() {
-                df.set_vector_elt_unchecked(i as isize, col);
-            }
-
-            // The columns are now reachable from `df`, so their individual
-            // protections are no longer needed. Drop all `ncol + 1` protections
-            // (the columns and `df`) and immediately re-protect `df` — no
-            // allocation happens between the two calls, so `df` cannot be
-            // collected in the gap.
-            crate::sys::Rf_unprotect_unchecked(native_protected + 1);
-            crate::sys::Rf_protect_unchecked(df);
 
             // names: STRSXP of column names. Protect across CHARSXP allocations.
             let names_sexp = crate::sys::Rf_allocVector_unchecked(STRSXP, ncol as crate::R_xlen_t);
@@ -482,12 +452,11 @@ impl RDataFrameBuilder {
 
             // class = "data.frame" (cached STRSXP — no fresh allocation).
             df.set_class(crate::cached_class::data_frame_class_sexp());
-
-            // Balance the remaining `df` protection. No allocation follows, so
-            // `df` survives until the caller takes ownership.
-            crate::sys::Rf_unprotect_unchecked(1);
             df
-        })
+        });
+        // No allocation follows, so `df` survives until the caller roots it.
+        drop(frame);
+        df
     }
 }
 
