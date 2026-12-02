@@ -626,3 +626,44 @@ and miniextendr's string ALTREP classes cache their elements, so they are safe.
 A root keeps values alive; it does not make access exclusive. Mutable
 references still need their own borrowing contract, so don't derive them from a
 copyable `Root`.
+
+## Testing for one stack entry per element (`with_protect_headroom`)
+
+R's protect stack holds `--max-ppsize` entries: 50 000 by default, and R
+ignores a value below 10 000 or above 500 000. Code that keeps one entry per
+element of its input passes every small test and stops near 50 000 elements
+with `protect(): protection stack overflow`, an R error of class
+`protectStackOverflowError` / `stackOverflowError` that `tryCatch()` catches.
+
+`miniextendr_api::protect_headroom::with_protect_headroom(free, f)` runs `f`
+with at most `free` entries left. It pushes `R_NilValue` until `free` are left
+(one pointer write each into the stack R allocated at startup), runs `f`, and
+pops them. Under `free = 1000` such code overflows at about 1 000 elements, so
+an input of 5 000 elements finds it, on R's default stack, in any session.
+
+```rust
+use miniextendr_api::protect_headroom::with_protect_headroom;
+
+let rows: Vec<Row> = (0..5_000).map(Row::new).collect(); // built outside
+let frame = with_protect_headroom(1_000, || rows.into_dataframe());
+```
+
+- Wrap only the call under test, with its input built outside: R's evaluator
+  takes entries for every nested R call. 1 000 free entries leave plenty for a
+  `.Call()` through a generated R wrapper.
+- The stack comes back after a return, a panic (the fillers are popped, then
+  the unwind continues) and an R error (R resets the stack to the context it
+  jumps to).
+- `protect_stack_size()` finds the size once per session by pushing until R
+  raises the overflow error, caught (`R_PPStackSize` is not part of R's API).
+  `protect_stack_depth()` reads the entries in use through an
+  `R_ProtectWithIndex` probe; compare it before and after a call to check that
+  the call is balanced.
+- Catch the overflow with an exiting handler set up outside the call
+  (`tryCatch(protectStackOverflowError = )`). While R signals it, calling
+  handlers run with only R's 1 000-entry red zone, so one that runs much R code
+  can overflow again.
+- From R: rpkg's `miniextendr:::protect_headroom_call(free, f)` calls `f()`
+  under the harness (`rpkg/tests/testthat/test-protect-headroom.R`). From
+  cargo: `miniextendr-api/tests/protect_headroom.rs`, whose embedded R starts
+  with `--max-ppsize=10000` through `r_test_utils::with_r_thread_args`.

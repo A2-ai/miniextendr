@@ -44,6 +44,9 @@ Any compiling command (`devtools-document`, `rcmdinstall`, `cargo build`, `R CMD
 ## Gctorture fixtures
 Any new path storing SEXPs across allocations (typical: `Vec<SEXP>` / sidecar fields / generic-list buffers / `from_raw_pairs`/`from_raw_values` inputs) needs a no-arg `gc_stress_<feature>()` exported wrapper in `src/rust/gc_stress_fixtures.rs`. The fast gctorture sweep only exercises no-arg exports. The gctorture blocks in `tests/testthat/` are opt-in (`skip_gc_stress_if_disabled()` in `tests/testthat/helper-gc-stress.R`): run `just devtools-test-stress` before committing such a change, since plain `just devtools-test` skips them. See `docs/GCTORTURE_TESTING.md` and #430.
 
+## Headroom tests
+A path that builds a container from n inputs (a list, data-frame, call or serde builder) gets a case in `tests/testthat/test-protect-headroom.R`: it runs the call at ~5 000 elements under 1 000 free protect-stack entries (`fits_headroom(function() ...)`, which calls `miniextendr:::protect_headroom_call(free, f)` from `src/rust/protect_headroom_fixtures.rs`). Code keeping one entry per element then overflows with `protectStackOverflowError` instead of only at 50 000 elements in production. Build the input outside the closure, and use an existing fixture sized by an argument, or add an `n`-sized `noexport` one to `protect_headroom_fixtures.rs`. The tests run in the normal suite, not behind `MINIEXTENDR_STRESS`.
+
 ## Connection ownership in progress fixtures
 
 `RTerm` preserves an R connection but does not close it. When a fixture creates
