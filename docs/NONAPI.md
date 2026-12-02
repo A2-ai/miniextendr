@@ -276,17 +276,22 @@ its author, on a newer one, never sees it. Gate a public item there only when
 the older R has no route to what it returns at all (`get_connection`, the raw
 handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898).
 
-A dependent crate (a package's own Rust code) gets none of these cfgs:
-`miniextendr-api` has no `links` key, so cargo passes no metadata to a
-dependent's build script. Code that uses an R 4.6-only item goes inside
-`miniextendr_api::if_r_4_6! { .. }` (or `if_r_4_6! { { .. } else { .. } }`
-for a fallback), which `miniextendr-api` defines by its own `r_4_6`, so the
-code is kept exactly in the builds that have the item; or the package
-declares `Depends: R (>= 4.6)`. A `#[miniextendr]` function inside the macro
-should be `noexport`: its wrapper exists only on R >= 4.6, and an `export()`
-written into `NAMESPACE` on R 4.6 would break an install on older R. An
-ungated call still compiles on a developer's R 4.6 and fails only on an older
-R's build (#1998).
+A dependent crate (a package's own Rust code) gets the same cfgs.
+`miniextendr-api`'s `links` key lets its build script pass the cfgs it set,
+and every known one, to the build script of each crate that depends on it
+directly (`DEP_MINIEXTENDR_API_R_VERSION_CFGS` and `..._KNOWN`, comma-separated),
+and `miniextendr_lint::build_script()`, the first line of every scaffolded
+package's `build.rs`, sets them there, with a `rustc-check-cfg` line for each
+known one (whether `MINIEXTENDR_LINT` is on or not). So a package writes
+`#[cfg(r_4_6)]` on code that uses an R 4.6-only item, and its cfg agrees with
+`miniextendr-api`'s own, wasm32 and an unreadable header included; or it
+declares `Depends: R (>= 4.6)` and needs no gate. A `#[miniextendr]` function
+under the cfg should be `noexport`: its wrapper exists only on R >= 4.6, and
+an `export()` written into `NAMESPACE` on R 4.6 would break an install on
+older R. An ungated call still compiles on a developer's R 4.6 and fails only
+on an older R's build (#1998). A crate whose build script doesn't call
+`build_script()` (or that reaches `miniextendr-api` only through another
+crate, which gets no `DEP_*` variables) has none of these cfgs.
 
 To add a version, append it to `R_VERSION_CFGS` in `miniextendr-api/build.rs`.
 Test both sides: CI runs `R CMD check` on R 4.4 and release on every PR, and

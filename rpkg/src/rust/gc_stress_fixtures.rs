@@ -5716,106 +5716,104 @@ pub fn gc_stress_lazy_dots() -> Vec<String> {
 }
 
 // Built against R >= 4.6 only, like `LazyDots::state` (#1898).
-miniextendr_api::if_r_4_6! {
-    /// Drive `LazyDots::state` (#1898) under GC pressure: the environments
-    /// of unforced elements, which R stops reaching once it forces them, are
-    /// kept by the `LazyDots` value alone.
-    ///
-    /// The frame's `...` holds `c = w + 1` (written in `fwd`), an `a = z + 1`
-    /// and a `b = z * 2` forwarded from `make` through `fwd`, and an empty
-    /// element; `fwd` and `make` have returned, so their frames are reachable
-    /// only through those promises. Each element's `state` is read, every
-    /// non-empty one forced (R clears its promise's environment), then the
-    /// fixture allocates and collects, and evaluates each expression again in
-    /// the environment `state` reported. Returns, in order: the states before
-    /// and after forcing, the forced values, and the values evaluated again.
-    ///
-    /// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep
-    /// (#430).
-    #[miniextendr(noexport)]
-    pub fn gc_stress_lazy_dots_state() -> Vec<String> {
-        use miniextendr_api::expression::{eval_with_handlers, r_eval_str};
-        use miniextendr_api::{DotState, LazyDots};
+/// Drive `LazyDots::state` (#1898) under GC pressure: the environments
+/// of unforced elements, which R stops reaching once it forces them, are
+/// kept by the `LazyDots` value alone.
+///
+/// The frame's `...` holds `c = w + 1` (written in `fwd`), an `a = z + 1`
+/// and a `b = z * 2` forwarded from `make` through `fwd`, and an empty
+/// element; `fwd` and `make` have returned, so their frames are reachable
+/// only through those promises. Each element's `state` is read, every
+/// non-empty one forced (R clears its promise's environment), then the
+/// fixture allocates and collects, and evaluates each expression again in
+/// the environment `state` reported. Returns, in order: the states before
+/// and after forcing, the forced values, and the values evaluated again.
+///
+/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep
+/// (#430).
+#[cfg(r_4_6)]
+#[miniextendr(noexport)]
+pub fn gc_stress_lazy_dots_state() -> Vec<String> {
+    use miniextendr_api::expression::{eval_with_handlers, r_eval_str};
+    use miniextendr_api::{DotState, LazyDots};
 
-        // SAFETY: main thread (#[miniextendr] body); the frame is rooted for
-        // the whole fixture, and it roots every promise in its `...`.
-        let frame = unsafe {
-            OwnedProtect::new(
-                r_eval_str(
-                    r#"local({
-                        inner <- function(...) environment()
-                        fwd <- function(...) {
-                            w <- 5
-                            inner(c = w + 1, ...)
-                        }
-                        make <- function() {
-                            z <- 42
-                            fwd(a = z + 1, , b = z * 2)
-                        }
-                        make()
-                    })"#,
-                    miniextendr_api::sys::R_BaseEnv,
-                )
-                .expect("the frame evaluates"),
+    // SAFETY: main thread (#[miniextendr] body); the frame is rooted for
+    // the whole fixture, and it roots every promise in its `...`.
+    let frame = unsafe {
+        OwnedProtect::new(
+            r_eval_str(
+                r#"local({
+                    inner <- function(...) environment()
+                    fwd <- function(...) {
+                        w <- 5
+                        inner(c = w + 1, ...)
+                    }
+                    make <- function() {
+                        z <- 42
+                        fwd(a = z + 1, , b = z * 2)
+                    }
+                    make()
+                })"#,
+                miniextendr_api::sys::R_BaseEnv,
             )
-        };
-        let env = frame.get();
-        // SAFETY: `env` is a closure frame with `...` bound, rooted by `frame`.
-        let rest = unsafe { LazyDots::from_wrapper_arg(&env) };
-        let given = [0, 1, 3];
-        let state_name = |state: DotState<'_>| match state {
-            DotState::Missing => "missing",
-            DotState::Value => "value",
-            DotState::Delayed { .. } => "delayed",
-            DotState::Forced => "forced",
-            _ => "other",
-        };
-        let states = || {
-            (0..rest.len())
-                .map(|i| state_name(rest.state(i)))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
+            .expect("the frame evaluates"),
+        )
+    };
+    let env = frame.get();
+    // SAFETY: `env` is a closure frame with `...` bound, rooted by `frame`.
+    let rest = unsafe { LazyDots::from_wrapper_arg(&env) };
+    let given = [0, 1, 3];
+    let state_name = |state: DotState<'_>| match state {
+        DotState::Missing => "missing",
+        DotState::Value => "value",
+        DotState::Delayed { .. } => "delayed",
+        DotState::Forced => "forced",
+        _ => "other",
+    };
+    let states = || {
+        (0..rest.len())
+            .map(|i| state_name(rest.state(i)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
 
-        let mut out = vec![states()];
-        // Borrowed from `rest`, which roots them.
-        let envs: Vec<&SEXP> = given
-            .iter()
-            .map(|&i| match rest.state(i) {
-                DotState::Delayed { env } => env,
-                other => panic!("element {i} is {other:?}, not an unforced promise"),
-            })
-            .collect();
-        let forced: Vec<String> = given
-            .iter()
-            .map(|&i| rest.force(i).real_elt(0).to_string())
-            .collect();
-        out.push(states());
-        // The environments are reachable only through `rest` now.
-        for i in 0..50 {
-            let text =
-                unsafe { OwnedProtect::new(SEXP::scalar_string_from_str(&format!("x{i}"))) };
-            let _list = unsafe { OwnedProtect::new(SEXP::alloc_list(8)) };
-            assert!(text.get().string_elt_str(0).is_some());
-        }
-        unsafe { miniextendr_api::sys::R_gc() };
-        out.push(forced.join(","));
-        out.push(
-            given
-                .iter()
-                .zip(&envs)
-                // SAFETY: as above; each expression is rooted by the frame and
-                // each environment by `rest`. The value is read at once.
-                .map(|(&i, &&env)| {
-                    unsafe { eval_with_handlers(rest.expr(i), env) }
-                        .real_elt(0)
-                        .to_string()
-                })
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-        out
+    let mut out = vec![states()];
+    // Borrowed from `rest`, which roots them.
+    let envs: Vec<&SEXP> = given
+        .iter()
+        .map(|&i| match rest.state(i) {
+            DotState::Delayed { env } => env,
+            other => panic!("element {i} is {other:?}, not an unforced promise"),
+        })
+        .collect();
+    let forced: Vec<String> = given
+        .iter()
+        .map(|&i| rest.force(i).real_elt(0).to_string())
+        .collect();
+    out.push(states());
+    // The environments are reachable only through `rest` now.
+    for i in 0..50 {
+        let text = unsafe { OwnedProtect::new(SEXP::scalar_string_from_str(&format!("x{i}"))) };
+        let _list = unsafe { OwnedProtect::new(SEXP::alloc_list(8)) };
+        assert!(text.get().string_elt_str(0).is_some());
     }
+    unsafe { miniextendr_api::sys::R_gc() };
+    out.push(forced.join(","));
+    out.push(
+        given
+            .iter()
+            .zip(&envs)
+            // SAFETY: as above; each expression is rooted by the frame and
+            // each environment by `rest`. The value is read at once.
+            .map(|(&i, &&env)| {
+                unsafe { eval_with_handlers(rest.expr(i), env) }
+                    .real_elt(0)
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    out
 }
 
 // endregion
