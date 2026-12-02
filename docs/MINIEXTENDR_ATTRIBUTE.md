@@ -597,7 +597,8 @@ as `&Dots` is, but the wrapper passes its own frame, `environment()`, where
 `&Dots` passes `list(...)` (#1892). Nothing is evaluated on the way in: the
 body reads the count, the names and the expressions, sees the empty elements
 (`f(a = )`, `x[1, , , ]`) with `is_missing_arg(i)`, and forces the elements
-it wants with `force(i)` / `try_force(i)`, each in its own environment.
+it wants with `force(i)` / `try_force(i)`, each in its own environment;
+`get(name)` and `for dot in &rest` give the same per element (#2460).
 
 ```rust
 #[miniextendr(s3(generic = "update", class = "mx_lazy"))]

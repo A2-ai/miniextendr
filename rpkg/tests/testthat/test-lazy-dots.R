@@ -448,6 +448,139 @@ test_that("a vctrs static method and format() take LazyDots", {
 
 # endregion
 
+# region: elements by name and in order (#2460)
+
+test_that("iterating gives every element in order and forces nothing", {
+  expect_identical(
+    miniextendr:::lazy_dots_iter_describe(a = stop("forced"), , b = , 4),
+    c("0:a:given", "1::empty", "2:b:empty", "3::given")
+  )
+  # Unnamed, repeated, and none at all.
+  expect_identical(
+    miniextendr:::lazy_dots_iter_describe(stop("x"), stop("y")),
+    c("0::given", "1::given")
+  )
+  expect_identical(
+    miniextendr:::lazy_dots_iter_describe(a = 1, a = stop("forced")),
+    c("0:a:given", "1:a:given")
+  )
+  expect_identical(miniextendr:::lazy_dots_iter_describe(), character(0))
+  # One element per `...length()`, empty ones included.
+  expect_length(miniextendr:::lazy_dots_iter_describe(1, , 3, d = 4, ), 5L)
+  expect_identical(
+    miniextendr:::lazy_dots_iter_exprs(a = x + 1, , stop("forced"), "lit"),
+    list(quote(x + 1), quote(expr = ), quote(stop("forced")), "lit")
+  )
+  # Forwarded dots keep their order behind the forwarding function's own.
+  fwd <- function(...) miniextendr:::lazy_dots_iter_describe(first = y, ...)
+  expect_identical(
+    fwd(stop("forced"), , z = ),
+    c("0:first:given", "1::given", "2::empty", "3:z:empty")
+  )
+})
+
+test_that("forcing through the iterator forces each element where it was written", {
+  y <- 1
+  g <- function(...) {
+    y <- 10
+    miniextendr:::lazy_dots_iter_force(from_g = y, ...)
+  }
+  expect_identical(g(y + 1, , y * 3), list(10, 2, NULL, 3))
+})
+
+test_that("get() finds the first element named exactly that, forcing nothing", {
+  expect_identical(
+    miniextendr:::lazy_dots_get(a = stop("forced"), b = stop("forced"), key = "b"),
+    "1:b:given"
+  )
+  expect_identical(miniextendr:::lazy_dots_get(stop("x"), sel = , key = "sel"), "1:sel:empty")
+  # A miss, an unnamed element, `""` and partial names find nothing.
+  expect_identical(miniextendr:::lazy_dots_get(a = stop("forced"), key = "z"), NA_character_)
+  expect_identical(miniextendr:::lazy_dots_get(stop("x"), , key = ""), NA_character_)
+  expect_identical(miniextendr:::lazy_dots_get(a = 1, stop("x"), key = ""), NA_character_)
+  expect_identical(miniextendr:::lazy_dots_get(width = stop("forced"), key = "w"), NA_character_)
+  # A repeated name gives the first, as `[[` on `list(...)` does.
+  expect_identical(
+    miniextendr:::lazy_dots_get(1, a = stop("forced"), a = stop("forced"), key = "a"),
+    "1:a:given"
+  )
+  expect_identical(list(1, a = 2, a = 3)[["a"]], 2)
+  # An empty `...`.
+  expect_identical(miniextendr:::lazy_dots_get(key = "a"), NA_character_)
+  # `key` follows `...`, so a name that starts like it stays in the dots.
+  expect_identical(miniextendr:::lazy_dots_get(k = stop("forced"), key = "k"), "0:k:given")
+})
+
+test_that("get() forces only the element it finds", {
+  expect_identical(
+    miniextendr:::lazy_dots_get_force(stop("forced"), width = 2 * 3, w = stop("forced"), key = "width"),
+    6
+  )
+  expect_identical(miniextendr:::lazy_dots_get_force(a = 1, a = stop("forced"), key = "a"), 1)
+  expect_null(miniextendr:::lazy_dots_get_force(a = stop("forced"), key = "b"))
+  # A forwarded element is forced where it was written.
+  y <- 1
+  g <- function(...) {
+    y <- 10
+    miniextendr:::lazy_dots_get_force(..., key = "v")
+  }
+  expect_identical(g(u = stop("forced"), v = y + 1), 2)
+  # An empty element raises R's missing-argument error.
+  e <- tryCatch(miniextendr:::lazy_dots_get_force(1, sel = , key = "sel"), error = identity)
+  expect_identical(conditionMessage(e), 'argument "..2" is missing, with no default')
+})
+
+test_that("a byte-compiled caller iterates and looks up the same way", {
+  f <- compiler::cmpfun(function(...) miniextendr:::lazy_dots_iter_describe(...))
+  expect_identical(f(a = , b = stop("forced"), 3), c("0:a:empty", "1:b:given", "2::given"))
+  g <- compiler::cmpfun(function(...) miniextendr:::lazy_dots_get_force(..., key = "b"))
+  expect_identical(g(a = stop("forced"), b = 5), 5)
+  h <- compiler::cmpfun(function() {
+    miniextendr:::lazy_dots_get_force(a = stop("forced"), b = 2 + 3, key = "b")
+  })
+  expect_identical(h(), 5)
+})
+
+test_that("the iterator and get() fixtures hold their values under gctorture", {
+  skip_gc_stress_if_disabled()
+  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
+  run <- function() {
+    y <- 2
+    stopifnot(
+      identical(
+        miniextendr:::lazy_dots_iter_exprs(a = x + 1, , paste0("b", y)),
+        list(quote(x + 1), quote(expr = ), quote(paste0("b", y)))
+      ),
+      identical(miniextendr:::lazy_dots_iter_describe(a = 1, , b = 2), c("0:a:given", "1::empty", "2:b:given")),
+      identical(miniextendr:::lazy_dots_iter_force(y, , paste0("b", y)), list(2, NULL, "b2")),
+      identical(miniextendr:::lazy_dots_get(1, b = , b = 2, key = "b"), "1:b:empty"),
+      identical(miniextendr:::lazy_dots_get_force(a = stop("no"), b = paste0("b", y), key = "b"), "b2")
+    )
+  }
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE), add = TRUE)
+  ok <- 0L
+  fail <- character(0L)
+  for (i in seq_len(5L)) {
+    res <- tryCatch(
+      {
+        run()
+        "ok"
+      },
+      error = function(e) conditionMessage(e)
+    )
+    if (identical(res, "ok")) {
+      ok <- ok + 1L
+    } else {
+      fail <- c(fail, sprintf("iteration %d: %s", i, res))
+    }
+  }
+  gctorture(FALSE)
+  expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
+})
+
+# endregion
+
 # region: gctorture
 
 test_that("the LazyDots fixtures hold their values under gctorture", {

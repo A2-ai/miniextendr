@@ -130,6 +130,8 @@ subset.mx_lazy <- function(x, subset, ...) {
 |---|---|---|
 | `len()` / `is_empty()` | `...length()` | nothing |
 | `names() -> Vec<Option<&str>>` | `...names()`; `None` for an unnamed element | nothing |
+| `get(name) -> Option<LazyDot>` | the element `list(...)[[name]]` picks: the first named exactly `name` | nothing |
+| `iter() -> LazyDotsIter` / `for dot in &rest` | each element in order, as a `LazyDot` | nothing |
 | `is_missing_arg(i) -> bool` | element `i` of `substitute(list(...))` is the empty argument | nothing |
 | `expr(i) -> SEXP` | element `i` of `substitute(list(...))` | nothing |
 | `state(i) -> DotState<'_>`, R >= 4.6 only | `R_GetDotType()`, with the environment of an unforced promise | nothing |
@@ -140,11 +142,29 @@ subset.mx_lazy <- function(x, subset, ...) {
 | `next_method() -> SEXP` | `NextMethod()` | what the next method forces |
 
 - **Indices are 0-based**, as in `List::get_index`: element `i` is R's `..k` with `k = i + 1`. An index past the end panics before anything is forced, as slice indexing does.
+- **Elements by name and in order** (#2460). A `LazyDot` is one element (the `LazyDots` and an index) with `index()`, `name() -> Option<&str>`, `is_missing_arg()`, `expr()`, `force()` and `try_force()`, each the `LazyDots` method for its index. `iter()` (also `for dot in &rest`) gives one per element in order, an `ExactSizeIterator`; iterating forces nothing. `get(name)` gives the first element with exactly that name, as `[[` picks it from `list(...)`: no partial matching (`get("w")` doesn't find `width = 1`), `""` matches nothing, and of a repeated name (`f(a = 1, a = 2)`) the first. `get` forces nothing either. To refuse repeated names, check `names()`, or take `&Dots` with `typed_list!`, which refuses them after forcing every element.
+
+```rust
+use miniextendr_api::{LazyDots, SEXP, miniextendr};
+
+/// `update()` with a step per named argument; an empty `select = ` runs the
+/// step without its argument. `verbose = ` is an option, not a step.
+/// @export
+#[miniextendr(s3(generic = "update", class = "my_obj"))]
+pub fn my_obj_update(object: SEXP, rest: LazyDots) -> SEXP {
+    let verbose = rest.get("verbose").map(|dot| dot.force());
+    for dot in rest.iter().filter(|dot| dot.name() != Some("verbose")) {
+        let arg = if dot.is_missing_arg() { None } else { Some(dot.force()) };
+        // ... run step `dot.name()` with `arg`, logging if `verbose`
+    }
+    object
+}
+```
 - **Forwarded dots.** Each element keeps the environment it was written in, also when another function passed its own dots on (`g <- function(...) f(x, ...)`): `force(i)` forces the element's promise there, and `expr(i)` gives what the caller of `g` wrote.
 - **Empty and missing elements.** `is_missing_arg(i)` is `true` only for a literally empty slot, the element R stores as the missing argument: `f(a = )`, `update(x, select = )`, the empty positions of `x[1, , , ]`. That is what R 4.6's `R_GetDotType()` reports as missing. An element forwarded from a missing argument is not empty: in `g <- function(a) f(1, a)` called as `g()`, element 1 is the promise of `a`, so `is_missing_arg(1)` is `false`, and forcing it raises R's own `argument "a" is missing, with no default`, as `list(...)` would.
 - **Forcing an empty element** raises `argument "..k" is missing, with no default` (classes `evalError`, `missingArgError` from R 4.6, `simpleError` before), with the generated function's own call as its call. A body that accepts empty arguments checks `is_missing_arg(i)` first.
 - **Conditions.** `force(i)` evaluates through `eval_with_handlers` (see [QUOTED_ARGUMENTS.md](QUOTED_ARGUMENTS.md)): the caller's `withCallingHandlers()` / `suppressWarnings()` see what forcing signals, and an error, or the exit of a `tryCatch()` handler, unwinds through the Rust frames (running their destructors) and carries on in R as the original condition. `try_force(i)` evaluates through `try_eval_with_handlers`: warnings and messages still reach the caller's handlers, any other exit unwinds as under `force(i)`, and an R error comes back as `Err(REvalError)` for the body to handle (an empty element included).
-- **Caching.** Forced values are not cached in Rust: R stores a promise's value in the promise, so forcing an element twice evaluates it once. The count is read once per `LazyDots` value. Built against R 4.4 or 4.5, so are the expressions: the first `is_missing_arg` / `expr` call evaluates `substitute(list(...))` in the frame and the value keeps the list, so a loop over the elements copies the expressions once. Built against R 4.6 or later, each call reads element `i` from the frame, copying nothing (except for an element of a dot type the build doesn't know; see R versions below).
+- **Caching.** Forced values are not cached in Rust: R stores a promise's value in the promise, so forcing an element twice evaluates it once. The count and the names are read once per `LazyDots` value: the first `names` / `get` / `LazyDot::name` call reads the names (`...names()`, or `R_DotsNames()` built against R 4.6 or later) and the value keeps them, so a loop over the elements, or `get` in one, reads them once. Built against R 4.4 or 4.5, so are the expressions: the first `is_missing_arg` / `expr` call evaluates `substitute(list(...))` in the frame and the value keeps the list, so a loop over the elements copies the expressions once. Built against R 4.6 or later, each call reads element `i` from the frame, copying nothing (except for an element of a dot type the build doesn't know; see R versions below).
 - **Passing the dots on.** `forward(call)` evaluates an `RCall` in the wrapper's frame with `...` added last, or where `RCall::dots()` put it (`RCall::new("f").dots().named_value("na.rm", true)` is `f(..., na.rm = TRUE)`). R hands the callee each element as the promise it matched: unevaluated, with the environment it was written in. A data-masking function such as `dplyr::group_by()` then evaluates the expressions against its own data, as when R code writes `f(x, ...)`. The function is looked up from the frame (the package namespace, its imports, base, the search path); name one from a suggested package with `RCall::namespaced("dplyr", "group_by")`. Arguments added with `arg_value` / `named_value` are values; a symbol or call added with `arg` is evaluated in the frame, where the wrapper's formals are bound, so pass a language object with `quoted_arg`. Conditions behave as under `force(i)` / `try_force(i)`.
 - **The next S3 method.** `next_method()` evaluates `NextMethod()` in the frame, which is the S3 method's own: R finds the dispatch it is in and calls the next method with the method's arguments as R matched them, the dots passed on unevaluated. Only an `s3(...)` function or an S3 / vctrs impl-block method has a dispatch to continue; anywhere else R raises its own `NextMethod` error.
 
@@ -175,7 +195,7 @@ Where it is accepted:
 - A `LazyDots` value is `!Send`: it stays on R's main thread.
 - A function without one keeps its wrapper byte for byte.
 
-`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures and one class per class system), and `rpkg/tests/testthat/test-lazy-dots.R` tests them. The `state` fixtures (`lazy_dots_states`, `_force_states`, `_envs`, `_eval_masked`) and `gc_stress_lazy_dots_state` are built against R >= 4.6 only, inside `if_r_4_6!`; `rpkg/tests/testthat/test-lazy-dots-state.R` tests them and skips on older R.
+`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures, one class per class system, and the `lazy_dots_iter_*` / `lazy_dots_get*` fixtures for the iterator and `get`), and `rpkg/tests/testthat/test-lazy-dots.R` tests them. The `state` fixtures (`lazy_dots_states`, `_force_states`, `_envs`, `_eval_masked`) and `gc_stress_lazy_dots_state` are built against R >= 4.6 only, inside `if_r_4_6!`; `rpkg/tests/testthat/test-lazy-dots-state.R` tests them and skips on older R.
 
 ### The state of an element: `state(i)`, R >= 4.6
 

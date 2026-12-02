@@ -277,6 +277,118 @@ fn lazy_dots_empty_and_forwarded() {
     });
 }
 
+#[test]
+fn lazy_dots_iterate_the_elements_without_forcing() {
+    r_test_utils::with_r_thread(|| {
+        let parts = eval(FRAME);
+        let frame = parts.get().vector_elt(0);
+        let state = parts.get().vector_elt(1);
+        let dots = unsafe { LazyDots::from_wrapper_arg(&frame) };
+
+        let mut iter = dots.iter();
+        assert_eq!(iter.len(), 4);
+        let first = iter.next().expect("four elements");
+        assert_eq!(iter.len(), 3);
+        assert_eq!(iter.next_back().map(|dot| dot.index()), Some(3));
+        assert_eq!(iter.len(), 2);
+        assert_eq!(first.index(), 0);
+
+        // One handle per element, in order, each the `LazyDots` method for
+        // its index.
+        let seen: Vec<_> = (&dots)
+            .into_iter()
+            .map(|dot| (dot.index(), dot.name(), dot.is_missing_arg()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (0, None, false),
+                (1, None, true),
+                (2, Some("b"), false),
+                (3, Some("c"), false)
+            ]
+        );
+        for dot in &dots {
+            assert_eq!(dot.expr(), dots.expr(dot.index()));
+        }
+        // Nothing above forced anything, `stop('boom')` included.
+        assert_eq!(forced(state), 0);
+
+        // Forcing through a handle forces that element only.
+        let b = dots.iter().nth(2).expect("element 2");
+        assert_eq!(f64::try_from_sexp(b.force()).unwrap(), 2.0);
+        assert_eq!(forced(state), 1);
+        let boom = dots
+            .iter()
+            .last()
+            .expect("element 3")
+            .try_force()
+            .expect_err("`stop('boom')`");
+        assert_eq!(boom.message(), "boom");
+    });
+}
+
+/// `LazyDots` stays covariant in its lifetime (the names cache holds no
+/// `'a`): a longer borrow shortens. A compile-time check.
+#[test]
+fn lazy_dots_is_covariant() {
+    fn shorten<'s, 'l: 's>(dots: &'s LazyDots<'l>) -> &'s LazyDots<'s> {
+        dots
+    }
+    let _ = shorten;
+}
+
+#[test]
+fn lazy_dots_get_by_exact_name() {
+    r_test_utils::with_r_thread(|| {
+        let parts = eval(FRAME);
+        let frame = parts.get().vector_elt(0);
+        let state = parts.get().vector_elt(1);
+        let dots = unsafe { LazyDots::from_wrapper_arg(&frame) };
+
+        let index = |name: &str| dots.get(name).map(|dot| dot.index());
+        assert_eq!(index("b"), Some(2));
+        assert_eq!(index("c"), Some(3));
+        assert_eq!(index("z"), None);
+        // An unnamed element has no name to match.
+        assert_eq!(index(""), None);
+        assert_eq!(dots.get("c").and_then(|dot| dot.name()), Some("c"));
+        assert!(identical(
+            dots.get("c").unwrap().expr(),
+            "quote(stop('boom'))"
+        ));
+        assert_eq!(forced(state), 0);
+
+        let b = dots.get("b").expect("`b` is named");
+        assert_eq!(f64::try_from_sexp(b.force()).unwrap(), 2.0);
+        assert_eq!(forced(state), 1);
+
+        // The first of a repeated name; no partial matching.
+        let frame = eval("(function(...) environment())(a = 1, 2, a = 3, width = 4)");
+        let named = frame.get();
+        let dots = unsafe { LazyDots::from_wrapper_arg(&named) };
+        assert_eq!(dots.get("a").map(|dot| dot.index()), Some(0));
+        assert_eq!(dots.get("width").map(|dot| dot.index()), Some(3));
+        assert!(dots.get("w").is_none());
+        assert!(dots.get("").is_none());
+        assert_eq!(dots.names(), [Some("a"), None, Some("a"), Some("width")]);
+
+        // Nothing named, and nothing at all.
+        let frame = eval("(function(...) environment())(1, 2)");
+        let unnamed = frame.get();
+        let dots = unsafe { LazyDots::from_wrapper_arg(&unnamed) };
+        assert!(dots.get("").is_none());
+        assert!(dots.get("a").is_none());
+        assert!(dots.iter().all(|dot| dot.name().is_none()));
+        let frame = eval("(function(...) environment())()");
+        let empty = frame.get();
+        let dots = unsafe { LazyDots::from_wrapper_arg(&empty) };
+        assert_eq!(dots.iter().len(), 0);
+        assert!(dots.iter().next().is_none());
+        assert!(dots.get("a").is_none());
+    });
+}
+
 // endregion
 
 // region: WrapAsS3

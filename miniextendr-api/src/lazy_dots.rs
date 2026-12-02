@@ -18,7 +18,7 @@
 //! #[miniextendr(s3(generic = "subset", class = "my_tbl"))]
 //! pub fn my_tbl_subset(x: SEXP, subset: SEXP, rest: LazyDots) -> Result<SEXP, String> {
 //!     if !rest.is_empty() {
-//!         let names: Vec<_> = rest.names().into_iter().map(|n| n.unwrap_or("")).collect();
+//!         let names: Vec<_> = rest.iter().map(|dot| dot.name().unwrap_or("")).collect();
 //!         return Err(format!("unsupported arguments: {}", names.join(", ")));
 //!     }
 //!     // ...
@@ -30,6 +30,8 @@
 //! |---|---|---|
 //! | [`len`](LazyDots::len) / [`is_empty`](LazyDots::is_empty) | `...length()` | nothing |
 //! | [`names`](LazyDots::names) | `...names()` | nothing |
+//! | [`get(name)`](LazyDots::get) | the element `list(...)[[name]]` picks: the first named exactly `name` | nothing |
+//! | [`iter()`](LazyDots::iter) / `for dot in &rest` | each element in order, as a [`LazyDot`] | nothing |
 //! | [`is_missing_arg(i)`](LazyDots::is_missing_arg) | element `i` of `substitute(list(...))` is the empty argument | nothing |
 //! | [`expr(i)`](LazyDots::expr) | element `i` of `substitute(list(...))` | nothing |
 //! | `state(i)`, R >= 4.6 only | `R_GetDotType()`, and the environment of an unforced promise | nothing |
@@ -42,6 +44,34 @@
 //! Indices are 0-based, as in [`List::get_index`](crate::List::get_index):
 //! element `i` is R's `..k` with `k = i + 1`. An index past the end panics
 //! before anything is read or forced for it, as slice indexing does.
+//!
+//! # Elements by name and in order
+//!
+//! A [`LazyDot`] is one element: the `LazyDots` and an index, with
+//! [`index`](LazyDot::index), [`name`](LazyDot::name) and the per-element
+//! methods above (`is_missing_arg`, `expr`, `force`, `try_force`), each the
+//! `LazyDots` method for its index. [`iter`](LazyDots::iter) (and `for dot in
+//! &rest`) gives one per element in order, and [`get`](LazyDots::get) the
+//! first element with exactly that name, as `[[` picks it from `list(...)`: no
+//! partial matching, `""` matches nothing, and of a repeated name
+//! (`f(a = 1, a = 2)`) the first. Neither forces anything.
+//!
+//! ```ignore
+//! use miniextendr_api::{LazyDots, SEXP, miniextendr};
+//!
+//! /// `format()` for `my_obj`: an unnamed argument is refused before it is
+//! /// evaluated, and `width` is forced when given.
+//! #[miniextendr(s3(generic = "format", class = "my_obj"))]
+//! pub fn my_obj_format(x: SEXP, rest: LazyDots) -> Result<Vec<String>, String> {
+//!     if let Some(dot) = rest.iter().find(|dot| dot.name().is_none()) {
+//!         return Err(format!("argument ..{} must be named", dot.index() + 1));
+//!     }
+//!     let width = rest.get("width").map(|dot| dot.force());
+//!     // ... format `x` to `width`
+//! #   let _ = (x, width);
+//! #   Ok(Vec::new())
+//! }
+//! ```
 //!
 //! # Forwarded dots
 //!
@@ -147,13 +177,16 @@
 //! - **Forced values are not cached in Rust.** R stores a promise's value in
 //!   the promise, so forcing an element twice evaluates it once and the
 //!   second `force(i)` returns the stored value.
-//! - **The count is read once per value.** Before R 4.6 the expressions are
-//!   too: the first call that needs them evaluates `substitute(list(...))`,
-//!   and the value keeps the result, so a loop over the elements copies the
-//!   expressions once. From R 4.6, `is_missing_arg(i)` and `expr(i)` read
-//!   element `i` from the frame on each call, copying nothing, except for an
-//!   element of a dot type this build doesn't know, which reads the
-//!   expressions as before R 4.6.
+//! - **The count and the names are read once per value.** The first call
+//!   that needs them evaluates `...length()` / `...names()` (from R 4.6,
+//!   `R_DotsLength()` / `R_DotsNames()`), and the value keeps the result, so
+//!   a loop over the elements, or [`get`](LazyDots::get) in one, reads each
+//!   once. Before R 4.6 the expressions are too: the first call that needs
+//!   them evaluates `substitute(list(...))`, and the value keeps the result,
+//!   so a loop over the elements copies the expressions once. From R 4.6,
+//!   `is_missing_arg(i)` and `expr(i)` read element `i` from the frame on
+//!   each call, copying nothing, except for an element of a dot type this
+//!   build doesn't know, which reads the expressions as before R 4.6.
 //!
 //! # Restrictions
 //!
@@ -175,7 +208,9 @@
 //! they cache stay reachable until the call returns. Whenever the list
 //! `substitute(list(...))` gives is read (before R 4.6, or for a dot type a
 //! build against R 4.6 doesn't know), it is rooted by the `LazyDots` value
-//! (`R_PreserveObject`) and released when it drops.
+//! (`R_PreserveObject`) and released when it drops. The names are kept as the
+//! print names of the argument tags, which R never collects; a [`LazyDot`]
+//! holds no R object of its own.
 //!
 //! A promise's environment is different: R clears it when it forces the
 //! promise, so after `force(i)` nothing in the frame reaches the environment
@@ -194,6 +229,9 @@ use crate::from_r::charsxp_to_str_or_panic;
 use crate::gc_protect::OwnedProtect;
 use crate::sexp_ext::PairListExt;
 use crate::{SEXP, SEXPTYPE, SexpExt};
+
+mod element;
+pub use element::{LazyDot, LazyDotsIter};
 
 /// The expressions `substitute(list(...))` gives in the frame, read once:
 /// always before R 4.6, and from R 4.6 only for an element of a dot type
@@ -328,10 +366,10 @@ impl DotType {
 /// /// step without its argument.
 /// #[miniextendr(s3(generic = "update", class = "my_obj"))]
 /// pub fn my_obj_update(object: SEXP, rest: LazyDots) -> SEXP {
-///     for (i, name) in rest.names().into_iter().enumerate() {
-///         let arg = if rest.is_missing_arg(i) { None } else { Some(rest.force(i)) };
-///         // ... run step `name` with `arg`
-/// #       let _ = (name, arg);
+///     for dot in &rest {
+///         let arg = if dot.is_missing_arg() { None } else { Some(dot.force()) };
+///         // ... run step `dot.name()` with `arg`
+/// #       let _ = arg;
 ///     }
 ///     object
 /// }
@@ -341,6 +379,10 @@ pub struct LazyDots<'a> {
     env: SEXP,
     /// The number of elements, read once.
     len: Cell<Option<usize>>,
+    /// `...names()`, read once. Kept at the `'static` that
+    /// `charsxp_to_str_or_panic` gives and handed out as `&'a str`, so the
+    /// cache leaves `LazyDots` covariant in `'a`.
+    names: OnceCell<Vec<Option<&'static str>>>,
     /// `substitute(list(...))`, read once (from R 4.6, only for a dot type
     /// this build doesn't know).
     exprs: OnceCell<Exprs>,
@@ -377,6 +419,7 @@ impl<'a> LazyDots<'a> {
         LazyDots {
             env,
             len: Cell::new(None),
+            names: OnceCell::new(),
             exprs: OnceCell::new(),
             #[cfg(r_4_6)]
             envs: OnceCell::new(),
@@ -418,8 +461,14 @@ impl<'a> LazyDots<'a> {
     /// is kept (`f(a = 1, a = 2)` gives `a`, `a`). Forces nothing.
     ///
     /// The names are the print names of the argument tags, which R keeps for
-    /// the session.
+    /// the session. The first call (or [`Self::get`], or a
+    /// [`LazyDot::name`]) reads them; the value keeps them.
     pub fn names(&self) -> Vec<Option<&'a str>> {
+        self.cached_names().to_vec()
+    }
+
+    /// `...names()` in the frame, read by [`Self::cached_names`].
+    fn read_names(&self) -> Vec<Option<&'static str>> {
         let n = self.len();
         // SAFETY: as in `len`. The strings are symbol print names (or the
         // empty string), which R never collects.
@@ -696,6 +745,11 @@ impl<'a> LazyDots<'a> {
             "index out of bounds: `...` has {len} element{} but the index is {i}",
             if len == 1 { "" } else { "s" },
         );
+    }
+
+    /// The names, read on first use and kept.
+    fn cached_names(&self) -> &[Option<&'static str>] {
+        self.names.get_or_init(|| self.read_names())
     }
 
     /// `substitute(list(...))` in the frame, read on first use and rooted
