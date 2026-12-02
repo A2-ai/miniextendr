@@ -1,0 +1,449 @@
+//! `with_protect_headroom`: code that takes one protect-stack entry per
+//! element overflows on a few thousand elements under it, and the stack comes
+//! back as it was.
+//!
+//! This binary's R starts with `--max-ppsize=10000`, the smallest stack R
+//! accepts, so the size the harness finds can be checked against the option.
+
+mod r_test_utils;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::c_void;
+use std::os::raw::c_int;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
+use miniextendr_api::expression::{eval_with_handlers, r_eval_str_global};
+use miniextendr_api::from_r::TryFromSexp;
+use miniextendr_api::into_r::IntoR;
+use miniextendr_api::prelude::SexpExt as _;
+use miniextendr_api::protect_headroom::{
+    protect_stack_depth, protect_stack_size, with_protect_headroom,
+};
+use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
+use miniextendr_api::{DataFrameRow, IntoList, List, NamedListBuilder, Preserved, SEXP, sys};
+
+// region: R setup and error capture
+
+/// This binary's R stack size, R's floor for `--max-ppsize`.
+const PPSIZE: usize = 10_000;
+
+/// Run `f` on the R thread of this binary, whose R starts with
+/// `--max-ppsize=10000`.
+fn with_r<T, F>(f: F) -> T
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    r_test_utils::with_r_thread_args(&["--max-ppsize=10000"], f)
+}
+
+unsafe extern "C-unwind" {
+    fn R_tryCatchError(
+        body: unsafe extern "C-unwind" fn(*mut c_void) -> SEXP,
+        bdata: *mut c_void,
+        handler: unsafe extern "C-unwind" fn(SEXP, *mut c_void) -> SEXP,
+        hdata: *mut c_void,
+    ) -> SEXP;
+}
+
+/// Run `f` as a `#[miniextendr]` function body runs (in
+/// `with_r_unwind_protect_or_raise`, which resumes R errors and raises
+/// panics), under R's `tryCatch(error = )`: `f`'s value, or the class vector
+/// of the R error it raised.
+fn catch_r_error<T, F: FnOnce() -> T>(f: F) -> Result<T, Vec<String>> {
+    struct Call<F, T> {
+        f: Option<F>,
+        value: Option<T>,
+        classes: Option<Vec<String>>,
+    }
+
+    /// Called from C; holds nothing to drop when R's error jumps out of it.
+    unsafe extern "C-unwind" fn body<F: FnOnce() -> T, T>(data: *mut c_void) -> SEXP {
+        let call = data.cast::<Call<F, T>>();
+        let f = unsafe { (*call).f.take() }.expect("body runs once");
+        let value = with_r_unwind_protect_or_raise(f, None);
+        unsafe { (*call).value = Some(value) };
+        SEXP::nil()
+    }
+
+    unsafe extern "C-unwind" fn handler<F, T>(cond: SEXP, data: *mut c_void) -> SEXP {
+        let call = data.cast::<Call<F, T>>();
+        let classes = Vec::<String>::try_from_sexp(cond.get_class()).unwrap_or_default();
+        unsafe { (*call).classes = Some(classes) };
+        SEXP::nil()
+    }
+
+    let mut call = Call {
+        f: Some(f),
+        value: None,
+        classes: None,
+    };
+    let data = (&raw mut call).cast();
+    unsafe { R_tryCatchError(body::<F, T>, data, handler::<F, T>, data) };
+    match call.classes {
+        Some(classes) => Err(classes),
+        None => Ok(call.value.expect("the body returned")),
+    }
+}
+
+/// The class vector of R's protect-stack overflow error.
+fn overflow_classes() -> Vec<String> {
+    [
+        "protectStackOverflowError",
+        "stackOverflowError",
+        "error",
+        "condition",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// The deliberately faulty pattern: one protect-stack entry per element,
+/// popped at the end. It holds nothing to drop, so R's overflow error jumping
+/// out of the loop skips nothing.
+fn protect_each(n: usize) -> usize {
+    unsafe {
+        for i in 0..n {
+            sys::Rf_protect(sys::Rf_ScalarInteger(c_int::try_from(i).unwrap()));
+        }
+        sys::Rf_unprotect(c_int::try_from(n).unwrap());
+    }
+    n
+}
+
+// endregion
+
+// region: The harness
+
+#[test]
+fn the_size_found_is_max_ppsize() {
+    with_r(|| {
+        // R's own counter, non-API: read here only, in a test binary.
+        unsafe extern "C" {
+            static R_PPStackSize: c_int;
+        }
+        let size = protect_stack_size();
+        eprintln!("protect_stack_size() = {size}");
+        assert_eq!(size, PPSIZE);
+        assert_eq!(size, usize::try_from(unsafe { R_PPStackSize }).unwrap());
+        // Found once: the second call reads the stored value.
+        assert_eq!(protect_stack_size(), PPSIZE);
+    });
+}
+
+#[test]
+fn the_closure_sees_exactly_the_free_entries_asked_for() {
+    with_r(|| {
+        let before = protect_stack_depth();
+        let inside = with_protect_headroom(1_000, protect_stack_depth);
+        eprintln!("depth before = {before}, inside with_protect_headroom(1000) = {inside}");
+        assert_eq!(inside, PPSIZE - 1_000);
+        assert_eq!(protect_stack_depth(), before);
+    });
+}
+
+#[test]
+fn less_headroom_than_asked_for_pushes_nothing() {
+    with_r(|| {
+        let before = protect_stack_depth();
+        let inside = with_protect_headroom(PPSIZE, protect_stack_depth);
+        assert_eq!(inside, before);
+        assert_eq!(protect_stack_depth(), before);
+    });
+}
+
+#[test]
+fn per_element_protection_overflows_under_the_harness() {
+    with_r(|| {
+        let result = catch_r_error(|| with_protect_headroom(1_000, || protect_each(2_000)));
+        eprintln!("protect_each(2000) under with_protect_headroom(1000): {result:?}");
+        assert_eq!(result, Err(overflow_classes()));
+    });
+}
+
+#[test]
+fn per_element_protection_fits_without_the_harness() {
+    with_r(|| {
+        let result = catch_r_error(|| protect_each(2_000));
+        eprintln!("protect_each(2000) without the harness: {result:?}");
+        assert_eq!(result, Ok(2_000));
+    });
+}
+
+#[test]
+fn a_caught_overflow_leaves_the_stack_as_it_was() {
+    with_r(|| {
+        let before = protect_stack_depth();
+        let result = catch_r_error(|| with_protect_headroom(1_000, || protect_each(2_000)));
+        assert_eq!(result, Err(overflow_classes()));
+        let after = protect_stack_depth();
+        eprintln!("depth before the caught overflow = {before}, after = {after}");
+        assert_eq!(after, before);
+        // The limit is back from R's red zone, and the next calls work.
+        assert_eq!(
+            catch_r_error(|| with_protect_headroom(1_000, || protect_each(500))),
+            Ok(500)
+        );
+        assert_eq!(catch_r_error(|| protect_each(2_000)), Ok(2_000));
+        assert_eq!(
+            catch_r_error(|| with_protect_headroom(1_000, protect_stack_depth)),
+            Ok(PPSIZE - 1_000)
+        );
+        assert_eq!(protect_stack_depth(), before);
+    });
+}
+
+#[test]
+fn a_panic_leaves_the_stack_as_it_was() {
+    with_r(|| {
+        let before = protect_stack_depth();
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            with_protect_headroom(1_000, || panic!("boom"));
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(protect_stack_depth(), before);
+    });
+}
+
+#[test]
+fn an_r_error_from_evaluated_code_reaches_the_caller_unchanged() {
+    with_r(|| {
+        let before = protect_stack_depth();
+        let call = Preserved::new(
+            unsafe {
+                r_eval_str_global("quote(stop(errorCondition('boom', class = 'headroom_test')))")
+            }
+            .unwrap(),
+        );
+        // The error leaves `eval_with_handlers` as a Rust unwind, passes the
+        // harness, and `with_r_unwind_protect_or_raise` resumes it.
+        let result = catch_r_error(|| {
+            with_protect_headroom(1_000, || unsafe {
+                eval_with_handlers(call.as_sexp(), sys::R_GlobalEnv)
+            })
+        });
+        assert_eq!(
+            result.map(|_| ()),
+            Err(["headroom_test", "error", "condition"]
+                .map(String::from)
+                .to_vec())
+        );
+        assert_eq!(protect_stack_depth(), before);
+    });
+}
+
+// endregion
+
+// region: Builders of one container from n inputs
+
+/// Elements per input: five times what 1 000 free entries hold.
+const N: usize = 5_000;
+
+/// `f()` with 1 000 protect-stack entries free; fails the test with the R
+/// error's classes if it raises one. `f` returns plain Rust data, so nothing
+/// it built needs a root once the harness returns.
+fn under_headroom<T>(f: impl FnOnce() -> T) -> T {
+    let before = protect_stack_depth();
+    let value = catch_r_error(|| with_protect_headroom(1_000, f))
+        .unwrap_or_else(|classes| panic!("raised an R error under the harness: {classes:?}"));
+    assert_eq!(protect_stack_depth(), before);
+    value
+}
+
+fn ints() -> Vec<i32> {
+    (0..i32::try_from(N).unwrap()).collect()
+}
+
+fn named_ints() -> Vec<(String, i32)> {
+    ints().into_iter().map(|i| (format!("n{i}"), i)).collect()
+}
+
+#[test]
+fn list_from_values() {
+    with_r(|| {
+        let values = ints();
+        assert_eq!(
+            under_headroom(|| List::from_values(values).len()),
+            N as isize
+        );
+    });
+}
+
+#[test]
+fn list_from_pairs() {
+    with_r(|| {
+        let pairs = named_ints();
+        assert_eq!(under_headroom(|| List::from_pairs(pairs).len()), N as isize);
+    });
+}
+
+#[test]
+fn list_from_raw_values_and_pairs() {
+    with_r(|| {
+        // The inputs are the elements of a list rooted outside the harness.
+        let source = Preserved::new(List::from_values(ints()));
+        let values: Vec<SEXP> = (0..N as isize)
+            .map(|i| source.as_sexp().vector_elt(i))
+            .collect();
+        let pairs: Vec<(String, SEXP)> = values
+            .iter()
+            .enumerate()
+            .map(|(i, value)| (format!("n{i}"), *value))
+            .collect();
+        assert_eq!(
+            under_headroom(|| List::from_raw_values(values).len()),
+            N as isize
+        );
+        assert_eq!(
+            under_headroom(|| List::from_raw_pairs(pairs).len()),
+            N as isize
+        );
+    });
+}
+
+#[test]
+fn into_list_for_vec_sets_and_maps() {
+    with_r(|| {
+        let vec = ints();
+        let hash_set: HashSet<i32> = ints().into_iter().collect();
+        let btree_set: BTreeSet<i32> = ints().into_iter().collect();
+        let hash_map: HashMap<String, i32> = named_ints().into_iter().collect();
+        let btree_map: BTreeMap<String, i32> = named_ints().into_iter().collect();
+        assert_eq!(under_headroom(|| vec.into_list().len()), N as isize);
+        assert_eq!(under_headroom(|| hash_set.into_list().len()), N as isize);
+        assert_eq!(under_headroom(|| btree_set.into_list().len()), N as isize);
+        assert_eq!(under_headroom(|| hash_map.into_list().len()), N as isize);
+        assert_eq!(under_headroom(|| btree_map.into_list().len()), N as isize);
+    });
+}
+
+#[test]
+fn into_r_for_collections() {
+    with_r(|| {
+        let strings: Vec<String> = ints().iter().map(i32::to_string).collect();
+        let optional: Vec<Option<String>> = strings.iter().cloned().map(Some).collect();
+        let nested: Vec<Vec<i32>> = ints().into_iter().map(|i| vec![i, i]).collect();
+        let tuples: Vec<(i32, String)> = ints().into_iter().map(|i| (i, i.to_string())).collect();
+        let map_of_vecs: HashMap<String, Vec<i32>> = named_ints()
+            .into_iter()
+            .map(|(k, v)| (k, vec![v]))
+            .collect();
+        assert_eq!(under_headroom(|| strings.into_sexp().xlength()), N as isize);
+        assert_eq!(
+            under_headroom(|| optional.into_sexp().xlength()),
+            N as isize
+        );
+        assert_eq!(under_headroom(|| nested.into_sexp().xlength()), N as isize);
+        assert_eq!(under_headroom(|| tuples.into_sexp().xlength()), N as isize);
+        assert_eq!(
+            under_headroom(|| map_of_vecs.into_sexp().xlength()),
+            N as isize
+        );
+    });
+}
+
+#[test]
+fn named_list_builder() {
+    with_r(|| {
+        let pairs = named_ints();
+        let len = under_headroom(|| {
+            let mut builder = NamedListBuilder::new();
+            for (name, value) in pairs {
+                builder.push(name, value);
+            }
+            builder.into_list().len()
+        });
+        assert_eq!(len, N as isize);
+    });
+}
+
+#[derive(Clone, DataFrameRow)]
+struct Row {
+    id: i32,
+    label: String,
+}
+
+#[derive(Clone, DataFrameRow)]
+#[dataframe(align, tag = "kind")]
+enum Event {
+    Start { id: i32 },
+    Stop { id: i32, reason: String },
+}
+
+#[test]
+fn dataframe_row_derive() {
+    with_r(|| {
+        let rows: Vec<Row> = ints()
+            .into_iter()
+            .map(|id| Row {
+                id,
+                label: id.to_string(),
+            })
+            .collect();
+        let events: Vec<Event> = ints()
+            .into_iter()
+            .map(|id| {
+                if id % 2 == 0 {
+                    Event::Start { id }
+                } else {
+                    Event::Stop {
+                        id,
+                        reason: id.to_string(),
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(under_headroom(|| rows.into_dataframe().unwrap().nrow()), N);
+        assert_eq!(
+            under_headroom(|| events.into_dataframe().unwrap().nrow()),
+            N
+        );
+    });
+}
+
+#[test]
+fn dataframe_builder_rows() {
+    with_r(|| {
+        let len = under_headroom(|| {
+            DataFrame::builder(N)
+                .column::<i32>("x", |chunk, offset| {
+                    for (i, v) in chunk.iter_mut().enumerate() {
+                        *v = i32::try_from(offset + i).unwrap();
+                    }
+                })
+                .column_str("label", |i| Some(i.to_string()))
+                .build()
+                .nrow()
+        });
+        assert_eq!(len, N);
+    });
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn serde_vec_to_dataframe() {
+    #[derive(serde::Serialize)]
+    struct Point {
+        x: i32,
+        label: String,
+    }
+
+    with_r(|| {
+        let rows: Vec<Point> = ints()
+            .into_iter()
+            .map(|x| Point {
+                x,
+                label: x.to_string(),
+            })
+            .collect();
+        assert_eq!(
+            under_headroom(|| miniextendr_api::serde::vec_to_dataframe(&rows)
+                .unwrap()
+                .nrow()),
+            N
+        );
+    });
+}
+
+// endregion

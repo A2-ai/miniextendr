@@ -357,6 +357,22 @@ realistic inputs internally and drives the production code path.
 **Reviewer check**: "does this PR add SEXP storage? if yes, is there a no-arg
 fixture exercising it?" See #430.
 
+**Convention: a headroom test for every path that builds a container from n
+inputs.** Code that keeps one protect-stack entry per element (an
+`Rf_protect` / `OwnedProtect` / `ProtectScope` root per element, a `Vec<SEXP>`
+of stack-rooted values) passes small tests and overflows at R's
+`--max-ppsize` (50 000 by default) with `protectStackOverflowError`.
+`miniextendr_api::protect_headroom::with_protect_headroom(free, f)` runs `f`
+with only `free` entries left, so such a path overflows at about `free`
+elements. A new list, data-frame, call or serde builder that takes n inputs
+gets a test running it at ~5 000 elements under 1 000 free entries:
+`rpkg/tests/testthat/test-protect-headroom.R` (through
+`miniextendr:::protect_headroom_call(free, f)`) or
+`miniextendr-api/tests/protect_headroom.rs`. Build the input outside the call
+under test: R's evaluator takes entries too. **Reviewer check**: "does this PR
+build a container from n inputs? if yes, is there a headroom test?" See
+`docs/GC_PROTECT.md`.
+
 ### Reproducing CI clippy before PR
 
 `just clippy` ≠ CI. Three CI clippy steps must all pass `-D warnings`:

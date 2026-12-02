@@ -887,6 +887,9 @@ pub use protect_pool::{ProtectKey, ProtectPool};
 pub mod refcount_protect;
 pub use refcount_protect::{ArenaGuard, RefCountedArena, ThreadLocalArena};
 
+// Run code with few free protect-stack entries (tests of per-element rooting)
+pub mod protect_headroom;
+
 pub mod allocator;
 pub use allocator::RAllocator;
 

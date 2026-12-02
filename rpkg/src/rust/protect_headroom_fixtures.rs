@@ -1,0 +1,98 @@
+//! Fixtures for `with_protect_headroom`: run an R function with only a few
+//! free protect-stack entries, so that code taking one entry per element of
+//! its input overflows on a few thousand elements
+//! (`tests/testthat/test-protect-headroom.R`).
+
+use std::collections::BTreeMap;
+
+use miniextendr_api::expression::eval_with_handlers;
+use miniextendr_api::gc_protect::OwnedProtect;
+use miniextendr_api::protect_headroom::{
+    protect_stack_depth, protect_stack_size, with_protect_headroom,
+};
+use miniextendr_api::{List, SEXP, miniextendr, sys};
+
+// region: The harness from R
+
+/// Call `f()` with at most `free` protect-stack entries left free, and return
+/// its value. An R error from `f`, the protect-stack overflow included, reaches
+/// the caller as raised.
+/// @param free Number of protect-stack entries to leave free.
+/// @param f A function of no arguments, whose body is the call under test.
+#[miniextendr(noexport)]
+pub fn protect_headroom_call(free: i32, f: SEXP) -> SEXP {
+    let free = usize::try_from(free).expect("free must not be negative");
+    // The call is built before the headroom shrinks: only its evaluation runs
+    // under it.
+    let call = unsafe { OwnedProtect::new(sys::Rf_lang1(f)) };
+    with_protect_headroom(free, || unsafe {
+        eval_with_handlers(call.get(), sys::R_GlobalEnv)
+    })
+}
+
+/// The number of entries R's protect stack holds (`--max-ppsize`).
+#[miniextendr(noexport)]
+pub fn protect_headroom_stack_size() -> i32 {
+    i32::try_from(protect_stack_size()).expect("protect stack larger than i32::MAX")
+}
+
+/// The number of protect-stack entries in use.
+#[miniextendr(noexport)]
+pub fn protect_headroom_stack_depth() -> i32 {
+    i32::try_from(protect_stack_depth()).expect("protect stack larger than i32::MAX")
+}
+
+/// Deliberately faulty: protect one new integer per element, then pop them all.
+/// It holds nothing to drop, so R's overflow error jumping out skips nothing.
+/// @param n Number of entries to protect.
+#[miniextendr(noexport)]
+pub fn protect_headroom_faulty(n: i32) -> i32 {
+    unsafe {
+        for i in 0..n {
+            sys::Rf_protect(sys::Rf_ScalarInteger(i));
+        }
+        sys::Rf_unprotect(n);
+    }
+    n
+}
+
+// endregion
+
+// region: Builders with no fixture sized by an argument elsewhere
+
+/// `List::from_values` of `n` integers.
+/// @param n Number of elements.
+#[miniextendr(noexport)]
+pub fn protect_headroom_list_from_values(n: i32) -> List {
+    List::from_values((0..n).collect::<Vec<i32>>())
+}
+
+/// `List::from_pairs` of `n` named integers.
+/// @param n Number of elements.
+#[miniextendr(noexport)]
+pub fn protect_headroom_list_from_pairs(n: i32) -> List {
+    List::from_pairs((0..n).map(|i| (format!("n{i}"), i)).collect::<Vec<_>>())
+}
+
+/// A map of `n` entries, returned as a named list.
+/// @param n Number of entries.
+#[miniextendr(noexport)]
+pub fn protect_headroom_map(n: i32) -> BTreeMap<String, i32> {
+    (0..n).map(|i| (format!("n{i}"), i)).collect()
+}
+
+/// `n` integer vectors, returned as a list of vectors.
+/// @param n Number of vectors.
+#[miniextendr(noexport)]
+pub fn protect_headroom_nested_vecs(n: i32) -> Vec<Vec<i32>> {
+    (0..n).map(|i| vec![i, i]).collect()
+}
+
+/// `n` tuple rows, returned as a list of lists.
+/// @param n Number of rows.
+#[miniextendr(noexport)]
+pub fn protect_headroom_tuple_rows(n: i32) -> Vec<(i32, String)> {
+    (0..n).map(|i| (i, i.to_string())).collect()
+}
+
+// endregion

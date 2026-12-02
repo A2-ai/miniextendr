@@ -1,0 +1,168 @@
+# Code that keeps one protect-stack entry per element works on small inputs
+# and stops at R's --max-ppsize (50 000 entries by default) with
+# "protect(): protection stack overflow". Under protect_headroom_call(free, f),
+# f() runs with only `free` entries left, so such code overflows at about
+# `free` elements. Inputs are built outside f: R's evaluator takes entries too.
+
+# f()'s value, or the overflow condition it raised.
+under_headroom <- function(f, free = 1000L) {
+  tryCatch(
+    miniextendr:::protect_headroom_call(free, f),
+    protectStackOverflowError = function(e) e
+  )
+}
+
+# f()'s value; fails the test when f() overflows.
+fits_headroom <- function(f, free = 1000L) {
+  value <- under_headroom(f, free)
+  expect_false(inherits(value, "protectStackOverflowError"))
+  value
+}
+
+# region: The harness
+
+test_that("the closure runs with the free entries asked for", {
+  size <- miniextendr:::protect_headroom_stack_size()
+  expect_gte(size, 10000L)
+  inside <- under_headroom(function() miniextendr:::protect_headroom_stack_depth())
+  # R's evaluation of f() and of the probe's own wrapper takes a few entries.
+  expect_gte(inside, size - 1000L)
+  expect_lt(inside, size - 1000L + 100L)
+})
+
+test_that("per-element protection overflows under the harness", {
+  res <- under_headroom(function() miniextendr:::protect_headroom_faulty(2000L))
+  expect_s3_class(res, "protectStackOverflowError")
+  expect_s3_class(res, "stackOverflowError")
+  expect_identical(conditionMessage(res), "protect(): protection stack overflow")
+})
+
+test_that("per-element protection of the same size fits R's own stack", {
+  expect_identical(miniextendr:::protect_headroom_faulty(2000L), 2000L)
+})
+
+test_that("a caught overflow leaves the stack as it was", {
+  before <- miniextendr:::protect_headroom_stack_depth()
+  res <- under_headroom(function() miniextendr:::protect_headroom_faulty(2000L))
+  expect_s3_class(res, "protectStackOverflowError")
+  # Measured at the level of `before`: R code evaluating an argument of
+  # expect_identical() runs deeper and takes a few entries of its own.
+  after <- miniextendr:::protect_headroom_stack_depth()
+  expect_identical(after, before)
+  # The limit is back from R's red zone, and the next calls work.
+  expect_identical(
+    under_headroom(function() miniextendr:::protect_headroom_faulty(500L)),
+    500L
+  )
+  expect_identical(miniextendr:::protect_headroom_faulty(2000L), 2000L)
+  after <- miniextendr:::protect_headroom_stack_depth()
+  expect_identical(after, before)
+})
+
+test_that("an R error from the closure reaches the caller unchanged", {
+  before <- miniextendr:::protect_headroom_stack_depth()
+  err <- tryCatch(
+    miniextendr:::protect_headroom_call(
+      1000L,
+      function() stop(errorCondition("boom", class = "headroom_test"))
+    ),
+    headroom_test = function(e) e
+  )
+  expect_s3_class(err, "headroom_test")
+  expect_identical(conditionMessage(err), "boom")
+  after <- miniextendr:::protect_headroom_stack_depth()
+  expect_identical(after, before)
+})
+
+# endregion
+
+# region: Builders of one container from n inputs
+
+# Five times what 1 000 free entries hold.
+n <- 5000L
+
+test_that("List::from_values and List::from_pairs", {
+  values <- fits_headroom(function() miniextendr:::protect_headroom_list_from_values(n))
+  expect_identical(values[[n]], n - 1L)
+  pairs <- fits_headroom(function() miniextendr:::protect_headroom_list_from_pairs(n))
+  expect_identical(pairs[[paste0("n", n - 1L)]], n - 1L)
+})
+
+test_that("List::from_raw_values over n arguments", {
+  args <- as.list(seq_len(n))
+  forced <- fits_headroom(function() do.call(miniextendr:::lazy_dots_force, args))
+  expect_identical(forced, args)
+  exprs <- fits_headroom(function() do.call(miniextendr:::lazy_dots_exprs, args))
+  expect_identical(exprs, args)
+})
+
+test_that("map, list-of-vectors and tuple-row returns", {
+  map <- fits_headroom(function() miniextendr:::protect_headroom_map(n))
+  expect_length(map, n)
+  nested <- fits_headroom(function() miniextendr:::protect_headroom_nested_vecs(n))
+  expect_identical(nested[[n]], c(n - 1L, n - 1L))
+  rows <- fits_headroom(function() miniextendr:::protect_headroom_tuple_rows(n))
+  expect_identical(rows[[n]], list(n - 1L, as.character(n - 1L)))
+})
+
+test_that("character, match_arg and external-pointer vectors", {
+  x <- as.character(seq_len(n))
+  expect_identical(
+    fits_headroom(function() miniextendr:::encoding_echo_vec_string(x)),
+    x
+  )
+  modes <- rep(c("Fast", "Safe", "Debug"), length.out = n)
+  expect_length(fits_headroom(function() match_arg_return_modes(modes)), n)
+  expect_length(fits_headroom(function() veptr_make_bags(n)), n)
+  expect_length(
+    fits_headroom(function() miniextendr:::test_collect_strings_numbered(n)),
+    n
+  )
+})
+
+test_that("list of list newtypes", {
+  models <- rep(list(structure(list(a = 1), class = "mx_model")), n)
+  expect_identical(
+    fits_headroom(function() miniextendr:::list_newtype_round_trip(models)),
+    models
+  )
+})
+
+test_that("NamedListBuilder over n groups and n call arguments", {
+  df <- data.frame(g = seq_len(n), v = seq_len(n))
+  expect_length(fits_headroom(function() group_by_frames(df, "g")), n)
+  call <- as.call(c(quote(f), as.list(seq_len(n))))
+  expect_length(fits_headroom(function() miniextendr:::pairlist_args(call)), n)
+})
+
+test_that("#[derive(DataFrameRow)] over n rows", {
+  df <- data.frame(
+    x = as.double(seq_len(n)),
+    y = as.double(seq_len(n)),
+    label = as.character(seq_len(n))
+  )
+  expect_identical(nrow(fits_headroom(function() unified_roundtrip(df))), n)
+})
+
+test_that("#[derive(DataFrameRow)] over n rows, in parallel", {
+  skip_if_missing_feature("rayon")
+  expect_identical(nrow(fits_headroom(function() create_large_par_points(n))), n)
+  expect_identical(nrow(fits_headroom(function() create_large_par_events(n))), n)
+})
+
+test_that("DataFrame::builder() over n rows", {
+  skip_if_missing_feature("rayon")
+  expect_identical(nrow(fits_headroom(function() rayon_with_r_dataframe(n))), n)
+})
+
+test_that("IndexMap return", {
+  skip_if_missing_feature("indexmap")
+  input <- as.list(seq_len(n))
+  names(input) <- paste0("k", seq_len(n))
+  expect_identical(
+    fits_headroom(function() indexmap_roundtrip_int(input)),
+    input
+  )
+})
+
+# endregion
