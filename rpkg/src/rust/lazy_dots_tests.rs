@@ -291,24 +291,26 @@ pub fn format_mx_lazy_next(x: SEXP, rest: LazyDots) -> Vec<String> {
 miniextendr_api::if_r_4_6! {
     use miniextendr_api::DotState;
 
-    /// The name of a [`DotState`].
-    fn state_name(state: DotState) -> &'static str {
+    /// The name of a [`DotState`]. `DotState` is `#[non_exhaustive]`, so the
+    /// last arm names a variant a later miniextendr adds.
+    fn state_name(state: DotState<'_>) -> String {
         match state {
-            DotState::Missing => "missing",
-            DotState::Value => "value",
-            DotState::Delayed { .. } => "delayed",
-            DotState::Forced => "forced",
+            DotState::Missing => "missing".to_owned(),
+            DotState::Value => "value".to_owned(),
+            DotState::Delayed { .. } => "delayed".to_owned(),
+            DotState::Forced => "forced".to_owned(),
+            DotState::Unrecognized(code) => format!("unrecognized {code}"),
+            other => format!("{other:?}"),
         }
     }
 
     /// The state of each element: `"missing"`, `"value"`, `"delayed"` or
-    /// `"forced"`. Built against R >= 4.6 only.
+    /// `"forced"` (`"unrecognized <code>"` for a dot type a later R added).
+    /// Built against R >= 4.6 only.
     /// @param ... Anything; nothing is evaluated.
     #[miniextendr(noexport)]
     pub fn lazy_dots_states(rest: LazyDots) -> Vec<String> {
-        (0..rest.len())
-            .map(|i| state_name(rest.state(i)).to_owned())
-            .collect()
+        (0..rest.len()).map(|i| state_name(rest.state(i))).collect()
     }
 
     /// Each element's state before and after forcing it,
@@ -337,7 +339,7 @@ miniextendr_api::if_r_4_6! {
         List::from_raw_values(
             (0..rest.len())
                 .map(|i| match rest.state(i) {
-                    DotState::Delayed { env } => env,
+                    DotState::Delayed { env } => *env,
                     _ => SEXP::nil(),
                 })
                 .collect(),
@@ -362,7 +364,7 @@ miniextendr_api::if_r_4_6! {
             RCall::new("eval")
                 .quoted_arg(rest.expr(0))
                 .arg(data)
-                .arg(env)
+                .arg(*env)
                 .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
         }
     }

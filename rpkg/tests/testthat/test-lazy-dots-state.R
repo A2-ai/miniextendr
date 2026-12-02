@@ -3,10 +3,10 @@
 # src/rust/gc_stress_fixtures.rs (`gc_stress_lazy_dots_state`).
 #
 # `state` reads R 4.6's dots C API, so these fixtures exist only in a build
-# against R >= 4.6 and every test here skips on older R. Only an explicitly
-# byte-compiled caller passes literal constants here: whether a constant
-# arrives as a value or as a promise depends on whether the JIT compiled the
-# calling function.
+# against R >= 4.6 and every test here skips on older R. Literal constants
+# are passed only by an explicitly byte-compiled caller or with the JIT off:
+# whether a constant arrives as a value or as a promise depends on whether R
+# compiled the calling function.
 
 skip_without_dot_state <- function() {
   skip_if(getRversion() < "4.6.0", "LazyDots::state needs a build against R >= 4.6")
@@ -34,6 +34,23 @@ test_that("a byte-compiled caller passes a constant as a value", {
   # expr() of a value is the value itself.
   g <- compiler::cmpfun(function() miniextendr:::lazy_dots_exprs(1, "a"))
   expect_identical(g(), list(1, "a"))
+})
+
+test_that("with the JIT off, an uncompiled caller passes a constant as a promise on every call", {
+  skip_without_dot_state()
+  # Value against Delayed follows R's compiler, not what was written: at the
+  # default JIT level this closure would pass `1` as a value from its second
+  # call on. With the JIT off it is never compiled.
+  old <- compiler::enableJIT(0)
+  on.exit(compiler::enableJIT(old), add = TRUE)
+  w <- function() miniextendr:::lazy_dots_states(1)
+  expect_identical(w(), "delayed")
+  expect_identical(w(), "delayed")
+  expect_identical(w(), "delayed")
+  # What was written is the same either way.
+  e <- function() miniextendr:::lazy_dots_exprs(1)
+  expect_identical(e(), list(1))
+  expect_identical(compiler::cmpfun(e)(), list(1))
 })
 
 test_that("an element is forced after force(), and when its caller forced it", {

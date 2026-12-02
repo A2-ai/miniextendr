@@ -136,6 +136,12 @@
 //! forced and gives its environment, and `expr(i)` is its expression, as
 //! `substitute(list(...))` gives it.
 //!
+//! R marks the dots API experimental, so a later R may report a dot type
+//! this build doesn't know. Nothing panics then: `is_missing_arg(i)` and
+//! `expr(i)` answer for that element through `substitute(list(...))`, as a
+//! build against R 4.4 does, and `state(i)` is `DotState::Unrecognized`
+//! with R's code. `len` and `names` don't depend on the type.
+//!
 //! # Caching
 //!
 //! - **Forced values are not cached in Rust.** R stores a promise's value in
@@ -145,7 +151,9 @@
 //!   too: the first call that needs them evaluates `substitute(list(...))`,
 //!   and the value keeps the result, so a loop over the elements copies the
 //!   expressions once. From R 4.6, `is_missing_arg(i)` and `expr(i)` read
-//!   element `i` from the frame on each call, copying nothing.
+//!   element `i` from the frame on each call, copying nothing, except for an
+//!   element of a dot type this build doesn't know, which reads the
+//!   expressions as before R 4.6.
 //!
 //! # Restrictions
 //!
@@ -164,14 +172,16 @@
 //!
 //! The frame is a `.Call()` argument, which R protects for the call, and the
 //! dots are its `...` binding: the promises, their expressions and the values
-//! they cache stay reachable until the call returns. Before R 4.6, the list
-//! `substitute(list(...))` gives is rooted by the `LazyDots` value
+//! they cache stay reachable until the call returns. Whenever the list
+//! `substitute(list(...))` gives is read (before R 4.6, or for a dot type a
+//! build against R 4.6 doesn't know), it is rooted by the `LazyDots` value
 //! (`R_PreserveObject`) and released when it drops.
 //!
 //! A promise's environment is different: R clears it when it forces the
 //! promise, so after `force(i)` nothing in the frame reaches the environment
 //! `state(i)` reported. The `LazyDots` value roots every environment `state`
-//! hands out until it drops.
+//! hands out until it drops, and a `DotState` borrows the value, so the
+//! environment it carries can't outlive that root.
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::{CStr, CString};
@@ -182,12 +192,12 @@ use std::marker::PhantomData;
 use crate::expression::{RCall, REvalError, eval_with_handlers, try_eval_with_handlers};
 use crate::from_r::charsxp_to_str_or_panic;
 use crate::gc_protect::OwnedProtect;
-#[cfg(not(r_4_6))]
 use crate::sexp_ext::PairListExt;
 use crate::{SEXP, SEXPTYPE, SexpExt};
 
-/// The expressions `substitute(list(...))` gives in the frame, read once.
-#[cfg(not(r_4_6))]
+/// The expressions `substitute(list(...))` gives in the frame, read once:
+/// always before R 4.6, and from R 4.6 only for an element of a dot type
+/// this build doesn't know.
 struct Exprs {
     /// Roots the `list(...)` call until the [`LazyDots`] drops; only held.
     _root: crate::Preserved,
@@ -202,30 +212,105 @@ struct Exprs {
 /// A promise passed on through forwarded dots reports the innermost promise
 /// of its chain: `Forced` once that one was forced, even by another
 /// function, and `Delayed` with its environment otherwise.
+///
+/// `Value` and `Delayed` tell how R passed the element, not what the caller
+/// wrote: whether a constant such as `f(1)` arrives as a value or as a
+/// promise depends on whether R byte-compiled the calling function (see
+/// [`Value`](Self::Value)). To learn what the caller wrote, read
+/// [`LazyDots::expr`].
+///
+/// The enum is `#[non_exhaustive]`: R marks its dots API experimental, and a
+/// later R may add a state, which this build reports as
+/// [`Unrecognized`](Self::Unrecognized) and a later miniextendr may give a
+/// variant of its own. A `match` outside this crate needs a `_` arm.
+///
+/// The lifetime is the borrow of the [`LazyDots`] that read the state, which
+/// roots the environment of a `Delayed` element.
 #[cfg(r_4_6)]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DotState {
+pub enum DotState<'d> {
     /// An empty slot, the missing argument (`f(a = )`, the fourth position of
     /// `x[1, , , ]`): [`LazyDots::is_missing_arg`] is `true`. Forcing it
     /// raises R's missing-argument error.
     Missing,
-    /// A value, not a promise: forcing returns it and evaluates nothing. A
-    /// byte-compiled caller passes a constant this way (`f(1)` in a compiled
-    /// function); an interpreted call passes every argument as a promise.
+    /// A value, not a promise: forcing returns it and evaluates nothing.
+    ///
+    /// A byte-compiled caller passes a constant this way; an interpreted
+    /// call passes every argument as a promise ([`Delayed`](Self::Delayed)).
+    /// Which one a call gets depends on R's compiler, not on what was
+    /// written: a function from an installed package is byte-compiled, and
+    /// R's JIT compiles other closures as they run. At R's default JIT level
+    /// (3), an uncompiled `w <- function() f(1)` passes `1` as a promise on
+    /// its first call and as a value from its second; with the JIT off
+    /// (`R_ENABLE_JIT=0`, `compiler::enableJIT(0)`) it passes a promise on
+    /// every call. Don't branch on `Value` against `Delayed` to learn what
+    /// the caller wrote; read [`LazyDots::expr`].
     Value,
     /// A promise not yet forced: forcing evaluates [`LazyDots::expr`] in
     /// `env`.
     Delayed {
         /// The environment the element will be forced in, where its
         /// expression was written (for a forwarded element, the frame of the
-        /// call that first wrote it). Rooted by the [`LazyDots`] value until
-        /// it drops, so it stays valid after `force(i)`, which makes R drop
+        /// call that first wrote it). Rooted by the [`LazyDots`] value this
+        /// borrows, so it stays valid after `force(i)`, which makes R drop
         /// its own reference.
-        env: SEXP,
+        env: &'d SEXP,
     },
     /// A promise already forced: forcing returns the value R stored in it
     /// and evaluates nothing.
     Forced,
+    /// A dot type this build doesn't know, with the code `R_GetDotType()`
+    /// returned: a state a later R added. Nothing else is read for it;
+    /// [`LazyDots::is_missing_arg`] and [`LazyDots::expr`] still answer for
+    /// the element, through the R calls a build against R 4.4 makes.
+    Unrecognized(c_int),
+}
+
+/// The environments [`LazyDots::state`] handed out (R >= 4.6), allocated on
+/// first use with one slot per element.
+#[cfg(r_4_6)]
+struct Envs {
+    /// A list of `len()` with element `i`'s environment in slot `i`: roots
+    /// each one until the [`LazyDots`] drops, since forcing an element
+    /// clears its promise's environment. Only written.
+    root: crate::Preserved,
+    /// The same environments, which a [`DotState::Delayed`] borrows. Written
+    /// once each: an unforced promise's environment never changes.
+    slots: Box<[OnceCell<SEXP>]>,
+}
+
+/// R's `R_DotType_t`, the type `R_GetDotType()` reports (R >= 4.6).
+#[cfg(r_4_6)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DotType {
+    /// `R_DotTypeValue`.
+    Value,
+    /// `R_DotTypeMissing`.
+    Missing,
+    /// `R_DotTypeDelayed`.
+    Delayed,
+    /// `R_DotTypeForced`.
+    Forced,
+    /// A code this build has no constant for.
+    Unrecognized(c_int),
+}
+
+#[cfg(r_4_6)]
+impl DotType {
+    /// The type `R_GetDotType()` returned as `code`. R marks the dots API
+    /// experimental, so a later R may return a code this build doesn't
+    /// know: that one is `Unrecognized`, and every caller answers for it
+    /// without panicking.
+    fn from_code(code: c_int) -> Self {
+        match code {
+            crate::sys::R_DotTypeValue => DotType::Value,
+            crate::sys::R_DotTypeMissing => DotType::Missing,
+            crate::sys::R_DotTypeDelayed => DotType::Delayed,
+            crate::sys::R_DotTypeForced => DotType::Forced,
+            other => DotType::Unrecognized(other),
+        }
+    }
 }
 
 /// R's `...`, passed unforced: the generated wrapper's own frame, whose `...`
@@ -256,15 +341,12 @@ pub struct LazyDots<'a> {
     env: SEXP,
     /// The number of elements, read once.
     len: Cell<Option<usize>>,
-    /// `substitute(list(...))`, read once.
-    #[cfg(not(r_4_6))]
+    /// `substitute(list(...))`, read once (from R 4.6, only for a dot type
+    /// this build doesn't know).
     exprs: OnceCell<Exprs>,
-    /// The environments [`state`](Self::state) handed out, element `i`'s in
-    /// slot `i` of a list of `len()` (allocated on first use): forcing an
-    /// element clears its promise's environment, and this keeps each one
-    /// reachable until the value drops.
+    /// The environments [`state`](Self::state) handed out.
     #[cfg(r_4_6)]
-    envs: OnceCell<crate::Preserved>,
+    envs: OnceCell<Envs>,
     /// Borrows the `.Call()` argument that roots the frame.
     _arg: PhantomData<&'a SEXP>,
     /// R objects stay on R's main thread.
@@ -295,7 +377,6 @@ impl<'a> LazyDots<'a> {
         LazyDots {
             env,
             len: Cell::new(None),
-            #[cfg(not(r_4_6))]
             exprs: OnceCell::new(),
             #[cfg(r_4_6)]
             envs: OnceCell::new(),
@@ -375,20 +456,23 @@ impl<'a> LazyDots<'a> {
     ///
     /// From R 4.6 this is R's `R_GetDotType()` reporting the missing argument;
     /// before, the first call reads `substitute(list(...))` in the frame and
-    /// the value keeps it, so a loop over the elements reads it once.
+    /// the value keeps it, so a loop over the elements reads it once. A dot
+    /// type a later R added is answered the pre-4.6 way.
     ///
     /// # Panics
     ///
     /// When `i >= self.len()`.
     pub fn is_missing_arg(&self, i: usize) -> bool {
+        self.check_index(i);
         #[cfg(r_4_6)]
-        {
-            self.check_index(i);
-            self.query(DotsQuery::Type(dot_index(i))).1 == crate::sys::R_DotTypeMissing
+        match DotType::from_code(self.query(DotsQuery::Type(dot_index(i))).1) {
+            DotType::Missing => true,
+            DotType::Value | DotType::Delayed | DotType::Forced => false,
+            DotType::Unrecognized(_) => self.exprs().elts[i] == SEXP::missing_arg(),
         }
         #[cfg(not(r_4_6))]
         {
-            self.expr(i) == SEXP::missing_arg()
+            self.exprs().elts[i] == SEXP::missing_arg()
         }
     }
 
@@ -402,7 +486,7 @@ impl<'a> LazyDots<'a> {
     /// it reachable for the call: R keeps a promise's expression when it
     /// forces the promise. Before, the first call reads
     /// `substitute(list(...))` in the frame, which this value roots, and
-    /// later calls reuse it.
+    /// later calls reuse it; a dot type a later R added is read that way too.
     ///
     /// # Panics
     ///
@@ -414,14 +498,12 @@ impl<'a> LazyDots<'a> {
             let k = dot_index(i);
             // A value is returned as it is; `R_DotsElt()` evaluates only a
             // promise or the missing argument.
-            let query = match self.query(DotsQuery::Type(k)).1 {
-                crate::sys::R_DotTypeMissing => return SEXP::missing_arg(),
-                crate::sys::R_DotTypeValue => DotsQuery::Value(k),
-                crate::sys::R_DotTypeDelayed => DotsQuery::DelayedExpression(k),
-                crate::sys::R_DotTypeForced => DotsQuery::ForcedExpression(k),
-                other => {
-                    panic!("`R_GetDotType()` returned {other}, a dot type this build doesn't know")
-                }
+            let query = match DotType::from_code(self.query(DotsQuery::Type(k)).1) {
+                DotType::Missing => return SEXP::missing_arg(),
+                DotType::Value => DotsQuery::Value(k),
+                DotType::Delayed => DotsQuery::DelayedExpression(k),
+                DotType::Forced => DotsQuery::ForcedExpression(k),
+                DotType::Unrecognized(_) => return self.exprs().elts[i],
             };
             self.query(query).0
         }
@@ -452,7 +534,7 @@ impl<'a> LazyDots<'a> {
     ///         RCall::new("eval")
     ///             .quoted_arg(rest.expr(0))
     ///             .arg(data)
-    ///             .arg(env)
+    ///             .arg(*env)
     ///             .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
     ///     }
     /// }
@@ -460,33 +542,50 @@ impl<'a> LazyDots<'a> {
     ///
     /// A forwarded element reports the innermost promise of its chain (see
     /// [`DotState`]). The environment of a `Delayed` element is rooted by
-    /// this value until it drops: forcing the element makes R drop its own
-    /// reference to it.
+    /// this value until it drops (forcing the element makes R drop its own
+    /// reference to it), and the returned state borrows this value, so the
+    /// `&SEXP` can't outlive the root:
+    ///
+    /// ```compile_fail,E0515
+    /// fn escape<'a>(rest: miniextendr_api::LazyDots<'a>) -> miniextendr_api::DotState<'a> {
+    ///     rest.state(0)
+    /// }
+    /// ```
+    ///
+    /// Whether a constant is a `Value` or a `Delayed` promise depends on
+    /// whether R byte-compiled the calling function (R's JIT included), not
+    /// on what the caller wrote; see [`DotState::Value`]. Read
+    /// [`expr`](Self::expr) for what was written. A dot type a later R added
+    /// is [`DotState::Unrecognized`], never a panic.
     ///
     /// # Panics
     ///
     /// When `i >= self.len()`, before anything is read.
     #[cfg(r_4_6)]
-    pub fn state(&self, i: usize) -> DotState {
+    pub fn state(&self, i: usize) -> DotState<'_> {
         self.check_index(i);
         let k = dot_index(i);
-        match self.query(DotsQuery::Type(k)).1 {
-            crate::sys::R_DotTypeMissing => DotState::Missing,
-            crate::sys::R_DotTypeValue => DotState::Value,
-            crate::sys::R_DotTypeForced => DotState::Forced,
-            crate::sys::R_DotTypeDelayed => {
+        match DotType::from_code(self.query(DotsQuery::Type(k)).1) {
+            DotType::Missing => DotState::Missing,
+            DotType::Value => DotState::Value,
+            DotType::Forced => DotState::Forced,
+            DotType::Unrecognized(code) => DotState::Unrecognized(code),
+            DotType::Delayed => {
                 let env = self.query(DotsQuery::DelayedEnvironment(k)).0;
                 // The unforced promise keeps `env` reachable while the list
                 // is allocated; the list keeps it after the promise is forced.
-                let envs = self.envs.get_or_init(|| {
+                let envs = self.envs.get_or_init(|| Envs {
                     // SAFETY: as in `len`.
-                    crate::Preserved::new(unsafe { SEXP::alloc_list(r_index(self.len())) })
+                    root: crate::Preserved::new(unsafe { SEXP::alloc_list(r_index(self.len())) }),
+                    slots: (0..self.len()).map(|_| OnceCell::new()).collect(),
                 });
-                envs.set_vector_elt(r_index(i), env);
+                // `SET_VECTOR_ELT` allocates nothing, so `env` needs no root
+                // of its own between the two writes.
+                let env = envs.slots[i].get_or_init(|| {
+                    envs.root.set_vector_elt(r_index(i), env);
+                    env
+                });
                 DotState::Delayed { env }
-            }
-            other => {
-                panic!("`R_GetDotType()` returned {other}, a dot type this build doesn't know")
             }
         }
     }
@@ -601,7 +700,6 @@ impl<'a> LazyDots<'a> {
 
     /// `substitute(list(...))` in the frame, read on first use and rooted
     /// until the value drops.
-    #[cfg(not(r_4_6))]
     fn exprs(&self) -> &Exprs {
         self.exprs.get_or_init(|| {
             // SAFETY: as in `len`. The list is rooted until the value drops.
@@ -757,3 +855,6 @@ fn dot_index(i: usize) -> c_int {
         .and_then(|k| c_int::try_from(k).ok())
         .expect("a `...` index fits in an R int")
 }
+
+#[cfg(test)]
+mod tests;

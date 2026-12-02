@@ -5735,11 +5735,12 @@ miniextendr_api::if_r_4_6! {
         // SAFETY: `env` is a closure frame with `...` bound, rooted by `frame`.
         let rest = unsafe { LazyDots::from_wrapper_arg(&env) };
         let given = [0, 1, 3];
-        let state_name = |state: DotState| match state {
+        let state_name = |state: DotState<'_>| match state {
             DotState::Missing => "missing",
             DotState::Value => "value",
             DotState::Delayed { .. } => "delayed",
             DotState::Forced => "forced",
+            _ => "other",
         };
         let states = || {
             (0..rest.len())
@@ -5749,7 +5750,8 @@ miniextendr_api::if_r_4_6! {
         };
 
         let mut out = vec![states()];
-        let envs: Vec<SEXP> = given
+        // Borrowed from `rest`, which roots them.
+        let envs: Vec<&SEXP> = given
             .iter()
             .map(|&i| match rest.state(i) {
                 DotState::Delayed { env } => env,
@@ -5776,7 +5778,7 @@ miniextendr_api::if_r_4_6! {
                 .zip(&envs)
                 // SAFETY: as above; each expression is rooted by the frame and
                 // each environment by `rest`. The value is read at once.
-                .map(|(&i, &env)| {
+                .map(|(&i, &&env)| {
                     unsafe { eval_with_handlers(rest.expr(i), env) }
                         .real_elt(0)
                         .to_string()

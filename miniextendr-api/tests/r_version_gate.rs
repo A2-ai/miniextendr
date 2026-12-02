@@ -15,7 +15,7 @@ miniextendr_api::if_r_4_6! {
 
 miniextendr_api::if_r_4_6! {
     // Uses an R 4.6-only item, so it compiles only where the macro keeps it.
-    fn missing_state() -> miniextendr_api::DotState {
+    fn missing_state() -> miniextendr_api::DotState<'static> {
         miniextendr_api::DotState::Missing
     }
 }
