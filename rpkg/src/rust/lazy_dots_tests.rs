@@ -15,6 +15,8 @@
 //!   them, `update.mx_lazy` accepts `select = `, and `[.mx_lazy_grid` reports
 //!   the subscript forms of `x[1, , , ]` with `Missing` formals and `NArgs`.
 //! - One impl block per class system (env, R6, S3, S4, S7, vctrs).
+//! - The elements by name and in order (#2460): `lazy_dots_iter_*` go through
+//!   `LazyDots::iter`, `lazy_dots_get*` through `LazyDots::get`.
 //!
 //! Each forcing fixture holds a [`DropSentinel`], so the tests can tell that
 //! an R exit ran the Rust destructors: `lazy_dots_sentinel_drops()` counts
@@ -26,7 +28,7 @@ use miniextendr_api::condition::RCondition;
 use miniextendr_api::expression::RCall;
 use miniextendr_api::prelude::{List, OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{
-    IntoR, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp, miniextendr,
+    IntoR, LazyDot, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp, miniextendr,
 };
 
 // region: drop sentinel
@@ -315,17 +317,18 @@ miniextendr_api::if_r_4_6! {
 
     /// Each element's state before and after forcing it,
     /// `"<before>><after>"`; an empty element is not forced. Built against
-    /// R >= 4.6 only.
+    /// R >= 4.6 only. Reads through each `LazyDot` (`lazy_dots_states` reads
+    /// by index).
     /// @param ... Values to force.
     #[miniextendr(noexport)]
     pub fn lazy_dots_force_states(rest: LazyDots) -> Vec<String> {
-        (0..rest.len())
-            .map(|i| {
-                let before = state_name(rest.state(i));
-                if !rest.is_missing_arg(i) {
-                    let _ = rest.force(i);
+        rest.iter()
+            .map(|dot| {
+                let before = state_name(dot.state());
+                if !dot.is_missing_arg() {
+                    let _ = dot.force();
                 }
-                format!("{before}>{}", state_name(rest.state(i)))
+                format!("{before}>{}", state_name(dot.state()))
             })
             .collect()
     }
@@ -722,6 +725,79 @@ impl LazyDotsVctrs {
         let tag = describe(&rest).join(",");
         x.iter().map(|v| format!("{v}|{tag}")).collect()
     }
+}
+
+// endregion
+
+// region: elements by name and in order (#2460)
+
+/// `"<index>:<name>:empty"` or `"<index>:<name>:given"` for one element,
+/// forcing nothing (an unnamed element has an empty name).
+fn describe_dot(dot: LazyDot) -> String {
+    let state = if dot.is_missing_arg() {
+        "empty"
+    } else {
+        "given"
+    };
+    format!("{}:{}:{state}", dot.index(), dot.name().unwrap_or(""))
+}
+
+/// `"<index>:<name>:<empty|given>"` per element, through the iterator,
+/// forcing nothing.
+/// @param ... Anything; nothing is evaluated.
+#[miniextendr(noexport)]
+pub fn lazy_dots_iter_describe(rest: LazyDots) -> Vec<String> {
+    let mut out = Vec::with_capacity(rest.iter().len());
+    for dot in &rest {
+        out.push(describe_dot(dot));
+    }
+    out
+}
+
+/// The expression of each element as written, through the iterator.
+/// @param ... Anything; nothing is evaluated.
+#[miniextendr(noexport)]
+pub fn lazy_dots_iter_exprs(rest: LazyDots) -> List {
+    // The expressions are rooted by `rest` until the list holds them.
+    List::from_raw_values(rest.iter().map(|dot| dot.expr()).collect())
+}
+
+/// Every element that is not empty forced through the iterator; `NULL` for
+/// an empty one.
+/// @param ... Values to force; empty ones are skipped.
+#[miniextendr(noexport)]
+pub fn lazy_dots_iter_force(rest: LazyDots) -> List {
+    // Each value is rooted by the frame (its promise, or the `...` binding).
+    List::from_raw_values(
+        rest.iter()
+            .map(|dot| {
+                if dot.is_missing_arg() {
+                    SEXP::nil()
+                } else {
+                    dot.force()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// `"<index>:<name>:<empty|given>"` for the element `get(key)` finds, `NA`
+/// when none; forces nothing.
+/// @param ... Anything; nothing is evaluated.
+/// @param key The name to look up. After `...`, so R matches it by its
+///   exact name only.
+#[miniextendr(noexport)]
+pub fn lazy_dots_get(rest: LazyDots, key: &str) -> Option<String> {
+    rest.get(key).map(describe_dot)
+}
+
+/// The element `get(key)` finds, forced; `NULL` when none. An empty element
+/// raises R's missing-argument error.
+/// @param ... Values; only the element named `key` is forced.
+/// @param key The name to look up.
+#[miniextendr(noexport)]
+pub fn lazy_dots_get_force(rest: LazyDots, key: &str) -> SEXP {
+    rest.get(key).map_or_else(SEXP::nil, |dot| dot.force())
 }
 
 // endregion

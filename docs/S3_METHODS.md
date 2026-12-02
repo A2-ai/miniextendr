@@ -777,11 +777,11 @@ pub fn mx_lazy_grid_subset(
     drop: Missing<SEXP>,
     nargs: NArgs,
 ) -> String {
-    for k in 0..rest.len() {
-        if rest.is_missing_arg(k) {
+    for dot in &rest {
+        if dot.is_missing_arg() {
             /* an empty subscript: every index of that dimension */
         } else {
-            let index = rest.force(k);
+            let index = dot.force();
             /* ... */
         }
     }
