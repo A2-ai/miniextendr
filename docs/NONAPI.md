@@ -275,8 +275,12 @@ that exists only on newer R breaks the install for a user on an older R while
 its author, on a newer one, never sees it. Gate a public item there only when
 the older R has no route to what it returns at all (`get_connection`, the raw
 handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898),
-and never answer such a call with a run-time panic: a package that compiles on
-its author's R 4.6 would then fail only for its users on older R. When the
+and never answer such a call with a run-time panic. A panic shows up only
+when a test on older R runs that exact path; a compile error shows up in any
+build against older R, with the reason and the fix in the message. Neither
+shows up on the author's R 4.6, and a compile error stops the whole package
+from installing on older R, so a package catches it by building on its
+oldest supported R in CI (#1998 would catch it locally). When the
 only route on older R is the non-API entry point itself, keep the item and
 put a marker bound on it that only the builds able to call it implement, with
 `#[diagnostic::on_unimplemented]` saying why: `RCustomConnection::build` and
@@ -297,8 +301,10 @@ known one (whether `MINIEXTENDR_LINT` is on or not). So a package writes
 declares `Depends: R (>= 4.6)` and needs no gate. A `#[miniextendr]` function
 under the cfg should be `noexport`: its wrapper exists only on R >= 4.6, and
 an `export()` written into `NAMESPACE` on R 4.6 would break an install on
-older R. An ungated call still compiles on a developer's R 4.6 and fails only
-on an older R's build (#1998). A crate whose build script doesn't call
+older R. An ungated call still compiles on a developer's R 4.6; on older R the
+whole package then fails to install. Build on the package's oldest
+supported R in CI to catch it; #1998 would catch it on the developer's
+machine from `DESCRIPTION`'s R floor. A crate whose build script doesn't call
 `build_script()` (or that reaches `miniextendr-api` only through another
 crate, which gets no `DEP_*` variables) has none of these cfgs.
 
