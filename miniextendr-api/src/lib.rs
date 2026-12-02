@@ -845,7 +845,7 @@ pub use quoted::{Quosure, Quoted};
 pub mod lazy_dots;
 #[cfg(r_4_6)]
 pub use lazy_dots::DotState;
-pub use lazy_dots::LazyDots;
+pub use lazy_dots::{LazyDot, LazyDots, LazyDotsIter};
 /// Precondition markers (`Checked<T>` / `Unchecked<T>`) for `#[miniextendr]` parameters.
 pub mod precondition_marker;
 pub use precondition_marker::{Checked, Unchecked};
