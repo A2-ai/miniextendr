@@ -222,8 +222,8 @@ R 4.6 lists these as experimental API (`tools:::funAPI()` gives `eapi`). R
 `connections` feature reaches a connection's state and bytes through R
 functions instead (`CONNECTIONS.md`, "R versions before 4.6").
 `R_new_custom_connection` has no R-level alternative, so there it is declared
-only with the `nonapi` feature; without it, building a custom connection is an
-R error.
+only with the `nonapi` feature; without it, code that builds a custom
+connection does not compile (the `CustomConnections` bound, #2461).
 
 ### Deprecated/removed
 
@@ -274,7 +274,16 @@ packages compile on each user's machine against that user's R, so an item
 that exists only on newer R breaks the install for a user on an older R while
 its author, on a newer one, never sees it. Gate a public item there only when
 the older R has no route to what it returns at all (`get_connection`, the raw
-handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898).
+handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898),
+and never answer such a call with a run-time panic: a package that compiles on
+its author's R 4.6 would then fail only for its users on older R. When the
+only route on older R is the non-API entry point itself, keep the item and
+put a marker bound on it that only the builds able to call it implement, with
+`#[diagnostic::on_unimplemented]` saying why: `RCustomConnection::build` and
+the `RConnectionIo` `build_*` methods require `CustomConnections`, implemented
+for every type under `any(r_4_6, feature = "nonapi")`, whose method makes the
+`R_new_custom_connection` call, so the body has no stub for the other builds
+(#2461).
 
 A dependent crate (a package's own Rust code) gets the same cfgs.
 `miniextendr-api`'s `links` key lets its build script pass the cfgs it set,

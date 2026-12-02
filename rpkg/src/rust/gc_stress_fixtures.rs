@@ -5248,7 +5248,7 @@ pub fn gc_stress_deferred_guard_result() -> miniextendr_api::SEXP {
 // region: deferred connection open rooting (#1518)
 
 /// The builder must root its new connection while open() signals conditions.
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 #[miniextendr(noexport)]
 pub fn gc_stress_deferred_connection_open() {
     use miniextendr_api::expression::RCall;
