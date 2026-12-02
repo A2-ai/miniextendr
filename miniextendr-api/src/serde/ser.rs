@@ -39,12 +39,17 @@ use serde::ser::{self, Serialize};
 /// let sexp = RSerializer::to_sexp(&p).unwrap();
 /// // Result: list(x = 1.0, y = 2.0)
 /// ```
-pub struct RSerializer;
+///
+/// The field is private, so a value is serialized through
+/// [`to_sexp`](Self::to_sexp): each container serializer holds a
+/// [`ProtectScope`], and only serde's own nesting opens and ends them in the
+/// LIFO order those scopes need.
+pub struct RSerializer(());
 
 impl RSerializer {
     /// Serialize a Rust value to an R SEXP.
-    pub fn to_sexp<T: Serialize>(value: &T) -> Result<SEXP, RSerdeError> {
-        value.serialize(RSerializer)
+    pub fn to_sexp<T: ?Sized + Serialize>(value: &T) -> Result<SEXP, RSerdeError> {
+        value.serialize(RSerializer(()))
     }
 }
 
@@ -176,7 +181,7 @@ impl ser::Serializer for RSerializer {
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         // Newtype variant: list(VariantName = value)
-        let inner = value.serialize(RSerializer)?;
+        let inner = value.serialize(RSerializer(()))?;
         Ok(make_tagged_list(variant, inner))
     }
 
@@ -272,7 +277,7 @@ impl ser::SerializeSeq for SeqSerializer {
 
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
         super::robject::forget_written();
-        let elem = value.serialize(RSerializer)?;
+        let elem = value.serialize(RSerializer(()))?;
         self.has_object |= super::robject::is_written(elem);
 
         // Track homogeneity for smart dispatch
@@ -380,14 +385,14 @@ impl ser::SerializeMap for MapSerializer {
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
         // Keys must be strings for R named lists
-        let key_sexp = key.serialize(RSerializer)?;
+        let key_sexp = key.serialize(RSerializer(()))?;
         let key_str = sexp_to_string(key_sexp)?;
         self.keys.push(key_str);
         Ok(())
     }
 
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let val = value.serialize(RSerializer)?;
+        let val = value.serialize(RSerializer(()))?;
         let val = unsafe { self.scope.protect_raw(val) };
         self.values.push(val);
         Ok(())
@@ -425,7 +430,7 @@ impl ser::SerializeStruct for StructSerializer {
         key: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        let val = value.serialize(RSerializer)?;
+        let val = value.serialize(RSerializer(()))?;
         let val = unsafe { self.scope.protect_raw(val) };
         self.fields.push((key, val));
         Ok(())

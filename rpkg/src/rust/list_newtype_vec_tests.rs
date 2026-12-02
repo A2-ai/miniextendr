@@ -8,6 +8,7 @@
 //! list of lists the same way, with no check.
 
 use miniextendr_api::condition::RError;
+use miniextendr_api::list::IntoList;
 use miniextendr_api::prelude::{OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{IntoR, List, TryFromSexp, miniextendr};
 
@@ -97,7 +98,7 @@ pub fn gc_stress_list_newtype_vec() -> SEXP {
     for i in 0..n {
         let index = isize::try_from(i).expect("a small index");
         let value = i32::try_from(i).expect("a small value");
-        let model = List::from_values(vec![value]).set_class_str(&["mx_model"]);
+        let model = vec![value].into_list().set_class_str(&["mx_model"]);
         // No allocation between building the model and rooting it.
         models.get().set_vector_elt(index, model.as_sexp());
         if i % 3 != 0 {
@@ -111,7 +112,7 @@ pub fn gc_stress_list_newtype_vec() -> SEXP {
 
     // Churn the GC while holding both vectors.
     for i in 0..n {
-        let _throwaway = List::from_values(vec![i32::try_from(i).expect("a small value")]);
+        let _throwaway = vec![i32::try_from(i).expect("a small value")].into_list();
     }
 
     for (i, model) in read.iter().enumerate() {

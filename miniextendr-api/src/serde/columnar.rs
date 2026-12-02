@@ -138,8 +138,11 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
     // `RSerializer::serialize`) for the duration of this call. Without
     // this, the unprotected SEXPs in the generic-list buffer can be
     // GC'd before `assemble_dataframe` reads them — surfaced under
-    // `gctorture(TRUE)` and on glibc-strict R runtimes.
-    let scope = unsafe { crate::ProtectScope::new() };
+    // `gctorture(TRUE)` and on glibc-strict R runtimes. A pool, not the
+    // protect stack: a list column holds one SEXP per row, and a frame may
+    // have more rows than the stack has entries. Created with the first
+    // Generic cell, so a frame without list columns allocates none.
+    let mut roots: Option<crate::ProtectPool> = None;
 
     // Phase 3: Fill columns from all rows
     let mut filled = vec![false; ncol];
@@ -152,17 +155,20 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
             col_count: ncol,
             is_top_level: true,
             pending_key: None,
-            scope: &scope,
+            roots: &mut roots,
             strict: false,
         };
         row.serialize(filler)?;
     }
 
-    // Phase 4: Assemble data.frame. `assemble_with_scope` sequences
-    // `assemble_dataframe(...)` followed by `drop(scope)` so the
-    // protected SEXPs in `ColumnBuffer::Generic` cells are still rooted
-    // while `set_vector_elt` copies them into the parent VECSXP.
-    Ok(unsafe { assemble_with_scope(&schema, &columns, nrow, scope) })
+    // Phase 4: Assemble data.frame. `roots` keeps the `ColumnBuffer::Generic`
+    // cells rooted while `set_vector_elt` copies them into the parent VECSXP,
+    // and drops only after `adopt_sexp` has rooted the frame.
+    // SAFETY: R main thread; every column buffer has `nrow` elements.
+    let built =
+        unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &columns, nrow)) };
+    drop(roots);
+    Ok(built)
 }
 
 // region: Streaming serialize (iter_to_dataframe + SerdeRowBuilder)
@@ -297,13 +303,12 @@ where
     };
 
     // Assembly allocates SEXPs and must run on the R main thread. The merged
-    // buffers are pure Rust at this point; a fresh ProtectScope guards the
-    // assembly's own allocations (no Generic cells are held — rejected by
-    // `par_build_columns`).
+    // buffers are pure Rust at this point (no Generic cells are held —
+    // rejected by `par_build_columns`); `assemble_dataframe` guards its own
+    // allocations.
     // SAFETY: caller invokes this on the R main thread; column lengths all
     // equal `nrow` (each row contributed exactly one element per column).
-    let scope = unsafe { crate::ProtectScope::new() };
-    Ok(unsafe { assemble_with_scope(&schema, &merged, nrow, scope) })
+    Ok(unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
 }
 
 /// Parallel, growing-schema counterpart to [`par_iter_to_dataframe`]: the
@@ -397,8 +402,7 @@ where
 
     // SAFETY: caller invokes this on the R main thread; column lengths all
     // equal `nrow` (fill pads every union column on every row).
-    let scope = unsafe { crate::ProtectScope::new() };
-    Ok(unsafe { assemble_with_scope(&schema, &merged, nrow, scope) })
+    Ok(unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
 }
 
 /// Pure-Rust core of [`par_iter_to_dataframe`]: discover the schema, fan the
@@ -1008,8 +1012,10 @@ pub struct SerdeRowBuilder<T: Serialize> {
     nrow: usize,
     /// Initial capacity hint; if `Some`, columns are allocated with this capacity.
     nrow_hint: Option<usize>,
-    /// Holds protected SEXPs from `ColumnBuffer::Generic` cells until `finish` assembles them.
-    scope: crate::ProtectScope,
+    /// Roots the SEXPs of `ColumnBuffer::Generic` cells until `finish` assembles
+    /// them: one per row, off the protect stack. Created with the first such
+    /// cell.
+    roots: Option<crate::ProtectPool>,
     /// When true, each push runs a Union-mode discovery pass and adds any
     /// previously-unseen fields (back-filling NA on existing rows).
     grow: bool,
@@ -1027,9 +1033,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             filled: Vec::new(),
             nrow: 0,
             nrow_hint,
-            // SAFETY: builder must be constructed on the R main thread.
-            // ProtectScope carries NoSendSync; the builder cannot escape.
-            scope: unsafe { crate::ProtectScope::new() },
+            roots: None,
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1106,8 +1110,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             filled,
             nrow: 0,
             nrow_hint,
-            // SAFETY: builder must be constructed on the R main thread.
-            scope: unsafe { crate::ProtectScope::new() },
+            roots: None,
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1192,7 +1195,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             col_count: ncol,
             is_top_level: true,
             pending_key: None,
-            scope: &self.scope,
+            roots: &mut self.roots,
             strict: true,
         };
         // ColumnFiller::SerializeStruct::end calls pad_unfilled, which
@@ -1273,9 +1276,11 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             return unsafe { BuiltDataFrame::adopt_sexp(empty_dataframe()) };
         };
         // SAFETY: nrow columns × matching lengths invariant maintained by push.
-        // `assemble_with_scope` runs `assemble_dataframe` then drops the scope —
-        // see its docstring for the drop-order rationale.
-        unsafe { assemble_with_scope(&schema, &self.columns, self.nrow, self.scope) }
+        // `self.roots` drops with `self`, after `adopt_sexp` has rooted the
+        // frame that now holds every Generic cell.
+        unsafe {
+            BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &self.columns, self.nrow))
+        }
     }
 }
 
@@ -1892,7 +1897,7 @@ impl ColumnBuffer {
     fn push_value<T: ?Sized + Serialize>(
         &mut self,
         value: &T,
-        scope: &crate::ProtectScope,
+        roots: &mut Option<crate::ProtectPool>,
     ) -> Result<(), RSerdeError> {
         match self {
             ColumnBuffer::Logical(v) => {
@@ -1935,12 +1940,15 @@ impl ColumnBuffer {
             ColumnBuffer::Generic(v) => {
                 // Fall back to full serde serialization for this element.
                 // The returned SEXP is freshly allocated and unrooted; root it
-                // in the caller's ProtectScope so it survives the GC pressure
-                // from subsequent rows' fills and from `assemble_dataframe`'s
-                // own allocations.
-                let sexp = value.serialize(super::ser::RSerializer)?;
-                let rooted = unsafe { scope.protect_raw(sexp) };
-                v.push(Some(rooted));
+                // in the caller's pool so it survives the GC pressure from
+                // subsequent rows' fills and from `assemble_dataframe`'s own
+                // allocations. The pool exists before the value does:
+                // creating it allocates.
+                let roots = roots.get_or_insert_with(|| {
+                    crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY)
+                });
+                let sexp = super::ser::RSerializer::to_sexp(value)?;
+                v.push(Some(roots.root(sexp)));
             }
         }
         Ok(())
@@ -1964,11 +1972,9 @@ impl ColumnBuffer {
                  use the sequential iter_to_dataframe for this schema"
                     .into(),
             )),
-            // SAFETY of soundness, not memory: a dummy scope is never read by
-            // the non-Generic arms of `push_value`, so we route through the
-            // same extraction logic without allocating one. We cannot construct
-            // a `ProtectScope` off the main thread, so re-implement the atomic
-            // arms inline here instead.
+            // The non-Generic arms of `push_value` never use its pool, but a
+            // `ProtectPool` cannot be constructed off the main thread, so the
+            // atomic arms are re-implemented inline here instead.
             ColumnBuffer::Logical(v) => {
                 let mut probe = ValueExtractor::default();
                 value.serialize(&mut probe)?;
@@ -2230,7 +2236,7 @@ struct ColumnFiller<'a> {
     col_count: usize,
     is_top_level: bool,
     pending_key: Option<String>,
-    scope: &'a crate::ProtectScope,
+    roots: &'a mut Option<crate::ProtectPool>,
     /// When true, fields not in the schema produce an error instead of being
     /// silently ignored. `SerdeRowBuilder` sets this to enforce first-row
     /// schema; `vec_to_dataframe` leaves it false because its
@@ -2246,7 +2252,7 @@ impl ColumnFiller<'_> {
     ) -> Result<(), RSerdeError> {
         match self.field_map.map.get(key) {
             Some(FieldMapping::Scalar { col_idx }) => {
-                self.columns[*col_idx].push_value(value, self.scope)?;
+                self.columns[*col_idx].push_value(value, self.roots)?;
                 self.filled[*col_idx] = true;
             }
             Some(FieldMapping::Compound {
@@ -2263,7 +2269,7 @@ impl ColumnFiller<'_> {
                     col_count: *col_count,
                     is_top_level: false,
                     pending_key: None,
-                    scope: self.scope,
+                    roots: self.roots,
                     strict: self.strict,
                 };
                 value.serialize(sub)?;
@@ -2412,34 +2418,6 @@ fn empty_dataframe() -> SEXP {
 
         list
     }
-}
-
-/// Assemble column buffers into a data.frame, root it as a [`BuiltDataFrame`],
-/// then drop `scope` only after the assembled VECSXP has copied every protected
-/// element. Rooting happens *before* the scope drop, so the frame is never
-/// unrooted — not even momentarily.
-///
-/// Centralises the protect-scope drop discipline shared by
-/// [`vec_to_dataframe`] and [`SerdeRowBuilder::finish`].
-///
-/// # Safety
-///
-/// Must be called from the R main thread. All column buffers must have
-/// exactly `nrow` elements.
-unsafe fn assemble_with_scope(
-    schema: &Schema,
-    columns: &[ColumnBuffer],
-    nrow: usize,
-    scope: crate::ProtectScope,
-) -> BuiltDataFrame {
-    // SAFETY: `assemble_dataframe` builds a well-formed data.frame SEXP from the
-    // column buffers; the caller upholds the main-thread + length invariants.
-    // `adopt_sexp` roots the SEXP before `scope` releases its per-column
-    // protects, so the frame is continuously rooted.
-    let built =
-        unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, columns, nrow)) };
-    drop(scope);
-    built
 }
 
 /// Assemble column buffers into an R data.frame SEXP.
