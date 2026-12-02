@@ -388,7 +388,7 @@ check_connections_version();  // Expects R_CONNECTIONS_VERSION == 1
 
 **Recommended pattern:** Gate connection usage behind feature detection and always check the ABI version. `check_connections_version()` returns nothing: it panics on a mismatch. `RCustomConnection::build` calls it for you; call it in `R_init_<pkg>` as well to fail at load.
 
-**R versions before 4.6:** building a custom connection needs the `nonapi` feature there, because `R_new_custom_connection` is not part of R's API before R 4.6. Without it, `RCustomConnection::build` panics. See [CONNECTIONS.md](CONNECTIONS.md), "R versions before 4.6".
+**R versions before 4.6:** building a custom connection needs the `nonapi` feature there, because `R_new_custom_connection` is not part of R's API before R 4.6. Without it, a call to `RCustomConnection::build` (or an `RConnectionIo` `build_*` method) does not compile; gate it with `#[cfg(r_4_6)]` (#2461). See [CONNECTIONS.md](CONNECTIONS.md), "R versions before 4.6".
 
 See [FEATURES.md](FEATURES.md#connections) for the `connections` feature flag.
 

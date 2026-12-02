@@ -1,4 +1,4 @@
-use miniextendr_lint::{build_directives, lint_enabled, run};
+use miniextendr_lint::{build_directives, lint_enabled, r_version_cfg_directives, run};
 use std::fs;
 use std::sync::Mutex;
 
@@ -2985,6 +2985,41 @@ fn mxl204_description_is_watched_when_present() {
         .into_iter()
         .any(|d| d.ends_with("DESCRIPTION"));
     assert!(!watched);
+}
+
+// endregion
+
+// region: R-version cfgs passed on from miniextendr-api
+
+#[test]
+fn r_version_cfgs_declare_every_known_cfg_then_set_the_set_ones() {
+    assert_eq!(
+        r_version_cfg_directives(Some("r_4_5"), Some("r_4_5,r_4_6")),
+        [
+            "cargo::rustc-check-cfg=cfg(r_4_5)",
+            "cargo::rustc-check-cfg=cfg(r_4_6)",
+            "cargo::rustc-cfg=r_4_5",
+        ],
+    );
+}
+
+#[test]
+fn r_version_cfgs_on_an_r_older_than_every_cfg_only_declare_them() {
+    // miniextendr-api passes an empty list then (R 4.4).
+    assert_eq!(
+        r_version_cfg_directives(Some(""), Some("r_4_5,r_4_6")),
+        [
+            "cargo::rustc-check-cfg=cfg(r_4_5)",
+            "cargo::rustc-check-cfg=cfg(r_4_6)",
+        ],
+    );
+}
+
+#[test]
+fn r_version_cfgs_without_the_metadata_print_nothing() {
+    // A crate that doesn't depend on miniextendr-api directly gets no
+    // `DEP_MINIEXTENDR_API_*` variables.
+    assert!(r_version_cfg_directives(None, None).is_empty());
 }
 
 // endregion

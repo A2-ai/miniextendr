@@ -342,10 +342,14 @@ instead (#1905):
 - **Custom connections** (`RCustomConnection`, `RConnectionIo`) still need
   `R_new_custom_connection`, which has no R-level alternative. On R < 4.6 it
   is declared only with the `nonapi` feature. Without `nonapi`, the types
-  compile as on any R, but `RCustomConnection::build` and the `RConnectionIo`
-  `build_*` methods panic, which a `#[miniextendr]` function raises as an R
-  error; the package has no non-API call. With `nonapi`, they work and
-  `R CMD check` notes the call.
+  compile as on any R, but a call to `RCustomConnection::build` or an
+  `RConnectionIo` `build_*` method does not: they carry the
+  `CustomConnections` bound, which only a build against R >= 4.6 or with
+  `nonapi` implements, and the error says why (#2461). A package gates the
+  code that builds a custom connection with `#[cfg(r_4_6)]`, the cfg its
+  `build.rs` sets (`NONAPI.md`, "R-version cfgs"); a `#[miniextendr]`
+  function under it is `noexport`, so `NAMESPACE` is the same on every R. With
+  `nonapi`, they work on older R and `R CMD check` notes the call.
 
 miniextendr mitigates this with **two layers of defense**:
 

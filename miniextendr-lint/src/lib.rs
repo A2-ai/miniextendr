@@ -49,11 +49,20 @@ fn rerun_directive(path: &Path) -> String {
     format!("cargo::rerun-if-changed={}", path.display())
 }
 
-/// Entry point for build.rs. Runs the lint and prints cargo directives.
+/// Entry point for build.rs. Sets miniextendr-api's R-version cfgs for the
+/// crate (see [`r_version_cfg_directives`]), then runs the lint and prints
+/// its cargo directives.
 ///
-/// Controlled by `MINIEXTENDR_LINT` env var (enabled by default).
-/// Set to `0`, `false`, `no`, or `off` to disable.
+/// The lint is controlled by the `MINIEXTENDR_LINT` env var (enabled by
+/// default). Set it to `0`, `false`, `no`, or `off` to disable; the cfgs are
+/// set either way.
 pub fn build_script() {
+    let set = env::var("DEP_MINIEXTENDR_API_R_VERSION_CFGS").ok();
+    let known = env::var("DEP_MINIEXTENDR_API_R_VERSION_CFGS_KNOWN").ok();
+    for directive in r_version_cfg_directives(set.as_deref(), known.as_deref()) {
+        println!("{directive}");
+    }
+
     println!("cargo::rerun-if-env-changed=MINIEXTENDR_LINT");
 
     let enabled = match lint_enabled("MINIEXTENDR_LINT") {
@@ -86,6 +95,33 @@ pub fn build_script() {
     // Note: generate_link_registrations() was removed. Wrapper generation now
     // loads the freshly linked package library. The staticlib build uses
     // codegen-units = 1 so the linker pulls all linkme entries via stub.c anchor.
+}
+
+/// The cargo directives that give a crate the R-version cfgs miniextendr-api
+/// set (`r_4_5`, `r_4_6`, ...), from the two comma-separated lists its build
+/// script passes on: `set`, read from `DEP_MINIEXTENDR_API_R_VERSION_CFGS`,
+/// and `known`, from `DEP_MINIEXTENDR_API_R_VERSION_CFGS_KNOWN`.
+///
+/// A `rustc-check-cfg` line for every known cfg (so `#[cfg(r_4_6)]` is no
+/// `unexpected_cfgs` warning on older R), then a `rustc-cfg` line for every
+/// set one. The lists come from miniextendr-api's own probe of the R it
+/// builds against, so the crate's cfgs agree with miniextendr-api's, wasm32
+/// and an unreadable `Rversion.h` (every cfg set) included.
+///
+/// Cargo passes that metadata only to crates that depend on miniextendr-api
+/// directly; without it (`None`) nothing is printed, and `#[cfg(r_4_6)]` is
+/// then an `unexpected_cfgs` warning.
+pub fn r_version_cfg_directives(set: Option<&str>, known: Option<&str>) -> Vec<String> {
+    let known = known.unwrap_or_default().split(',');
+    let set = set.unwrap_or_default().split(',');
+    known
+        .filter(|cfg| !cfg.is_empty())
+        .map(|cfg| format!("cargo::rustc-check-cfg=cfg({cfg})"))
+        .chain(
+            set.filter(|cfg| !cfg.is_empty())
+                .map(|cfg| format!("cargo::rustc-cfg={cfg}")),
+        )
+        .collect()
 }
 
 /// The cargo directives [`build_script`] prints for the crate at `manifest_dir`

@@ -82,6 +82,7 @@ hand-maintained.
 - **Collect all errors in vectorized ops**: don't bail on first failure — give users one batched diagnostic.
 - **Flat plans, no phases**: list work in flat priority order, not "Phase 1/2/3".
 - **Prefer `From`/`TryFrom` over `as` casts**: propagate the error rather than silently truncating.
+- **No run-time panics over the R version**: a feature a user's R lacks must never surface as a panic when their package runs. Use an R-version cfg (`r_4_5`, `r_4_6`) so the build either uses an older API that gives downstream packages the same interface, or fails to compile with a message saying why (a marker-trait bound with `#[diagnostic::on_unimplemented]`, like `CustomConnections`, #2461). Packages get the cfgs through `miniextendr_lint::build_script()`. See `docs/NONAPI.md`, "R-version cfgs".
 
 ## Code style
 

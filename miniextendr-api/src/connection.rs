@@ -29,9 +29,11 @@
 //! matches the expected version before using these APIs (see [`check_connections_version`]).
 //!
 //! Creating a custom connection ([`RCustomConnection::build`] and the
-//! [`RConnectionIo`] builders) needs R >= 4.6, or the `nonapi` feature on older R,
-//! because `R_new_custom_connection` is not part of R's API before R 4.6; otherwise
-//! `build` panics. Reading and writing an existing connection works on every R.
+//! [`RConnectionIo`] builders) needs a build against R >= 4.6, or the `nonapi`
+//! feature on older R, because `R_new_custom_connection` is not part of R's API
+//! before R 4.6; in any other build a call to them does not compile (see
+//! [`CustomConnections`]). Reading and writing an existing connection works on
+//! every R.
 //!
 //! # Usage
 //!
@@ -780,10 +782,64 @@ simple_trampoline!(flush_trampoline, c_int => flush());
 
 // region: RCustomConnection builder
 
+/// Whether this build can create a custom connection: one against R >= 4.6,
+/// where `R_new_custom_connection` is part of R's API, or against older R
+/// with the `nonapi` feature, which opts into calling it there.
+///
+/// Every type implements it in such a build and none does in any other, so
+/// [`RCustomConnection::build`] and the [`RConnectionIo`] `build_*` methods,
+/// which carry it as a bound on the connection's state, fail to compile in a
+/// build against R 4.4 or 4.5 without `nonapi`, with a message that says
+/// why, instead of failing when the package's users call them. A package
+/// gates its own use with `#[cfg(r_4_6)]` (this crate's cfg, which its
+/// `build.rs` sets for it through `miniextendr_lint::build_script()`), or
+/// turns on `nonapi`.
+///
+/// # Safety
+///
+/// [`new_custom_connection`](Self::new_custom_connection) has the contract
+/// of R's `R_new_custom_connection`. Only this crate's blanket impl should
+/// exist.
+#[diagnostic::on_unimplemented(
+    message = "custom connections need R >= 4.6, or miniextendr-api's `nonapi` feature on older R",
+    label = "this build is against R < 4.6 without the `nonapi` feature",
+    note = "`R_new_custom_connection` is not part of R's API before R 4.6: gate this code with `#[cfg(r_4_6)]` (set by `miniextendr_lint::build_script()` in your build.rs), or enable miniextendr-api's `nonapi` feature"
+)]
+pub unsafe trait CustomConnections {
+    /// R's `R_new_custom_connection`.
+    ///
+    /// # Safety
+    ///
+    /// R's main thread; `description`, `mode` and `class_name` are valid C
+    /// strings and `ptr` is valid for a write.
+    #[doc(hidden)]
+    unsafe fn new_custom_connection(
+        description: *const c_char,
+        mode: *const c_char,
+        class_name: *const c_char,
+        ptr: *mut Rconnection,
+    ) -> SEXP;
+}
+
+// SAFETY: forwards to R's own entry point.
+#[cfg(any(r_4_6, feature = "nonapi"))]
+unsafe impl<T: ?Sized> CustomConnections for T {
+    unsafe fn new_custom_connection(
+        description: *const c_char,
+        mode: *const c_char,
+        class_name: *const c_char,
+        ptr: *mut Rconnection,
+    ) -> SEXP {
+        // SAFETY: the caller upholds R's contract for the call.
+        unsafe { crate::sys::R_new_custom_connection(description, mode, class_name, ptr) }
+    }
+}
+
 /// Builder for creating custom R connections.
 ///
-/// [`build`](Self::build) needs R >= 4.6, or the `nonapi` feature on older R
-/// (see its `# Panics`). The type itself compiles on every R.
+/// [`build`](Self::build) needs a build against R >= 4.6, or the `nonapi`
+/// feature on older R: elsewhere a call to it does not compile (see
+/// [`CustomConnections`]). The type itself compiles on every R.
 ///
 /// # Example
 ///
@@ -944,26 +1000,19 @@ impl RCustomConnection {
     ///
     /// Panics if `R_CONNECTIONS_VERSION` doesn't match the expected version.
     ///
-    /// Also panics (and drops `state`) when built against R < 4.6 without the
-    /// `nonapi` feature: `R_new_custom_connection` is not part of R's API
-    /// before R 4.6, so that build does not reference it. Called from a
-    /// `#[miniextendr]` function, the panic is an R error.
+    /// # Compile errors
+    ///
+    /// Built against R < 4.6 without the `nonapi` feature, a call does not
+    /// compile: `R_new_custom_connection` is not part of R's API before
+    /// R 4.6 (the [`CustomConnections`] bound).
     ///
     /// # Safety
     ///
     /// This function is safe to call, but the returned SEXP must be properly
     /// protected from R's garbage collector.
-    pub fn build<T: RConnectionImpl>(self, state: T) -> SEXP {
+    pub fn build<T: RConnectionImpl + CustomConnections>(self, state: T) -> SEXP {
         // Verify API version
         check_connections_version();
-
-        if cfg!(not(any(r_4_6, feature = "nonapi"))) {
-            panic!(
-                "custom connections need R >= 4.6, or the `nonapi` feature of \
-                 miniextendr-api on older R: `R_new_custom_connection` is not part \
-                 of R's API before R 4.6"
-            );
-        }
 
         // Infer text vs binary from the mode string when the caller did not
         // explicitly set `text`. R's `R_new_custom_connection` defaults
@@ -999,19 +1048,12 @@ impl RCustomConnection {
             // free the temporary before R reads it (silent UAF, not caught
             // by basic tests because R has already copied the bytes by then).
             let mut conn_ptr: Rconnection = std::ptr::null_mut();
-            #[cfg(any(r_4_6, feature = "nonapi"))]
-            let sexp = crate::sys::R_new_custom_connection(
+            let sexp = T::new_custom_connection(
                 self.description.as_ptr(),
                 self.mode.as_ptr(),
                 self.class_name.as_ptr(),
                 &mut conn_ptr,
             );
-            // Not reached: `build` panicked above. Uses what the call would.
-            #[cfg(not(any(r_4_6, feature = "nonapi")))]
-            let sexp = {
-                let _ = (&self.description, &self.class_name, &mut conn_ptr);
-                SEXP::nil()
-            };
             // open() can defer a condition; signalling may allocate or run GC
             // before this connection is returned to an R stack frame.
             let _connection_root = crate::OwnedProtect::new(sexp);
