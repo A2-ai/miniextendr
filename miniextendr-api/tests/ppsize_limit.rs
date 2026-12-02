@@ -455,6 +455,36 @@ fn dataframe_row_auto_expand_past_limit() {
     });
 }
 
+/// `DataFrame::builder()` stores each column in the frame's list as it is
+/// allocated, native and character alike, so a frame wider than the stack
+/// builds (#2465).
+#[test]
+fn dataframe_builder_past_limit() {
+    use miniextendr_api::dataframe::DataFrame;
+    with_r_thread(|| unsafe {
+        let frame = (0..PAST_LIMIT)
+            .fold(DataFrame::builder(2), |builder, j| {
+                if j % 2 == 0 {
+                    builder.column::<i32>(format!("c{j}"), move |chunk, _| {
+                        chunk.fill(i32::try_from(j).unwrap());
+                    })
+                } else {
+                    builder.column_str(format!("c{j}"), move |row| Some(format!("{j}:{row}")))
+                }
+            })
+            .build();
+        assert_eq!(frame.ncol(), PAST_LIMIT);
+        miniextendr_api::sys::R_gc();
+        let last = frame.as_sexp().vector_elt(PAST_LIMIT_ISIZE - 1);
+        assert_eq!(
+            last.string_elt_str(1),
+            Some(format!("{}:1", PAST_LIMIT - 1)).as_deref()
+        );
+        let first = frame.as_sexp().vector_elt(0);
+        assert_eq!(first.as_slice::<i32>(), [0, 0]);
+    });
+}
+
 #[cfg(feature = "serde")]
 mod serde_past_limit {
     use super::*;
