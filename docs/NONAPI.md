@@ -274,7 +274,19 @@ packages compile on each user's machine against that user's R, so an item
 that exists only on newer R breaks the install for a user on an older R while
 its author, on a newer one, never sees it. Gate a public item there only when
 the older R has no route to what it returns at all (`get_connection`, the raw
-handle, is R >= 4.6 only).
+handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898).
+
+A dependent crate (a package's own Rust code) gets none of these cfgs:
+`miniextendr-api` has no `links` key, so cargo passes no metadata to a
+dependent's build script. Code that uses an R 4.6-only item goes inside
+`miniextendr_api::if_r_4_6! { .. }` (or `if_r_4_6! { { .. } else { .. } }`
+for a fallback), which `miniextendr-api` defines by its own `r_4_6`, so the
+code is kept exactly in the builds that have the item; or the package
+declares `Depends: R (>= 4.6)`. A `#[miniextendr]` function inside the macro
+should be `noexport`: its wrapper exists only on R >= 4.6, and an `export()`
+written into `NAMESPACE` on R 4.6 would break an install on older R. An
+ungated call still compiles on a developer's R 4.6 and fails only on an older
+R's build (#1998).
 
 To add a version, append it to `R_VERSION_CFGS` in `miniextendr-api/build.rs`.
 Test both sides: CI runs `R CMD check` on R 4.4 and release on every PR, and

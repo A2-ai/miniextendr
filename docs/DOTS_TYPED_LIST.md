@@ -132,6 +132,7 @@ subset.mx_lazy <- function(x, subset, ...) {
 | `names() -> Vec<Option<&str>>` | `...names()`; `None` for an unnamed element | nothing |
 | `is_missing_arg(i) -> bool` | element `i` of `substitute(list(...))` is the empty argument | nothing |
 | `expr(i) -> SEXP` | element `i` of `substitute(list(...))` | nothing |
+| `state(i) -> DotState<'_>`, R >= 4.6 only | `R_GetDotType()`, with the environment of an unforced promise | nothing |
 | `force(i) -> SEXP` | `..k`, with `k = i + 1` | element `i` |
 | `try_force(i) -> Result<SEXP, REvalError>` | `..k`, an R error returned as `Err` | element `i` |
 | `forward(call) -> SEXP` | `f(<args>, ...)`, evaluated in the frame | what `f` forces |
@@ -143,7 +144,7 @@ subset.mx_lazy <- function(x, subset, ...) {
 - **Empty and missing elements.** `is_missing_arg(i)` is `true` only for a literally empty slot, the element R stores as the missing argument: `f(a = )`, `update(x, select = )`, the empty positions of `x[1, , , ]`. That is what R 4.6's `R_GetDotType()` reports as missing. An element forwarded from a missing argument is not empty: in `g <- function(a) f(1, a)` called as `g()`, element 1 is the promise of `a`, so `is_missing_arg(1)` is `false`, and forcing it raises R's own `argument "a" is missing, with no default`, as `list(...)` would.
 - **Forcing an empty element** raises `argument "..k" is missing, with no default` (classes `evalError`, `missingArgError` from R 4.6, `simpleError` before), with the generated function's own call as its call. A body that accepts empty arguments checks `is_missing_arg(i)` first.
 - **Conditions.** `force(i)` evaluates through `eval_with_handlers` (see [QUOTED_ARGUMENTS.md](QUOTED_ARGUMENTS.md)): the caller's `withCallingHandlers()` / `suppressWarnings()` see what forcing signals, and an error, or the exit of a `tryCatch()` handler, unwinds through the Rust frames (running their destructors) and carries on in R as the original condition. `try_force(i)` evaluates through `try_eval_with_handlers`: warnings and messages still reach the caller's handlers, any other exit unwinds as under `force(i)`, and an R error comes back as `Err(REvalError)` for the body to handle (an empty element included).
-- **Caching.** Forced values are not cached in Rust: R stores a promise's value in the promise, so forcing an element twice evaluates it once. The count and the expressions are read once per `LazyDots` value: the first `is_missing_arg` / `expr` call evaluates `substitute(list(...))` in the frame and the value keeps the list, so a loop over the elements copies the expressions once.
+- **Caching.** Forced values are not cached in Rust: R stores a promise's value in the promise, so forcing an element twice evaluates it once. The count is read once per `LazyDots` value. Built against R 4.4 or 4.5, so are the expressions: the first `is_missing_arg` / `expr` call evaluates `substitute(list(...))` in the frame and the value keeps the list, so a loop over the elements copies the expressions once. Built against R 4.6 or later, each call reads element `i` from the frame, copying nothing (except for an element of a dot type the build doesn't know; see R versions below).
 - **Passing the dots on.** `forward(call)` evaluates an `RCall` in the wrapper's frame with `...` added last, or where `RCall::dots()` put it (`RCall::new("f").dots().named_value("na.rm", true)` is `f(..., na.rm = TRUE)`). R hands the callee each element as the promise it matched: unevaluated, with the environment it was written in. A data-masking function such as `dplyr::group_by()` then evaluates the expressions against its own data, as when R code writes `f(x, ...)`. The function is looked up from the frame (the package namespace, its imports, base, the search path); name one from a suggested package with `RCall::namespaced("dplyr", "group_by")`. Arguments added with `arg_value` / `named_value` are values; a symbol or call added with `arg` is evaluated in the frame, where the wrapper's formals are bound, so pass a language object with `quoted_arg`. Conditions behave as under `force(i)` / `try_force(i)`.
 - **The next S3 method.** `next_method()` evaluates `NextMethod()` in the frame, which is the S3 method's own: R finds the dispatch it is in and calls the next method with the method's arguments as R matched them, the dots passed on unevaluated. Only an `s3(...)` function or an S3 / vctrs impl-block method has a dispatch to continue; anywhere else R raises its own `NextMethod` error.
 
@@ -163,7 +164,7 @@ pub fn my_results_group_by(data: SEXP, rest: LazyDots) -> Result<SEXP, String> {
 
 `group_by(results, ID, ANALYTE)` reaches `dplyr::group_by(plain, ID, ANALYTE)` with `ID` and `ANALYTE` unevaluated, so dplyr resolves them as columns of `plain`.
 
-- **R versions.** Every method runs a base R call in the frame (`...length()`, `...names()`, `substitute(list(...))`, `..k`) through `eval_with_handlers`, so the same code runs on R 4.4 and later. It uses neither R 4.6's dots C API nor the non-API promise accessors; #1898 tracks moving to that API, and a per-element `env(i)`, once a build can target R 4.6.
+- **R versions.** Built against R 4.6 or later (`miniextendr-api`'s `r_4_6` cfg, set from the R the package installs into; see [NONAPI.md](NONAPI.md#r-version-cfgs)), `len`, `names`, `is_missing_arg` and `expr` read the frame's `...` through R's dots C API (`R_DotsLength()`, `R_DotsNames()`, `R_GetDotType()`, `R_DotDelayedExpression()`, `R_DotForcedExpression()`, `R_DotsElt()`), each call run through `call_unwinding`, so an R error raised there unwinds through the Rust frames. Built against R 4.4 or 4.5, which lack that API, they evaluate `...length()`, `...names()` and `substitute(list(...))` in the frame through `eval_with_handlers` (#1892, #1898). The signatures and the answers are the same on both. `force` / `try_force` / `forward` / `next_method` evaluate `..k` and the calls through the handler-keeping evaluators on every R. Neither path uses the non-API promise accessors. R marks the dots API experimental (`tools:::funAPI()` lists its entry points as `eapi`), so a later R may report a dot type this build doesn't know: then `is_missing_arg(i)` and `expr(i)` answer for that element through `substitute(list(...))`, as on R 4.4, and `state(i)` is `DotState::Unrecognized(code)`. Nothing panics. `len` and `names` don't depend on the type.
 
 Where it is accepted:
 
@@ -174,7 +175,68 @@ Where it is accepted:
 - A `LazyDots` value is `!Send`: it stays on R's main thread.
 - A function without one keeps its wrapper byte for byte.
 
-`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures and one class per class system), and `rpkg/tests/testthat/test-lazy-dots.R` tests them.
+`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures and one class per class system), and `rpkg/tests/testthat/test-lazy-dots.R` tests them. The `state` fixtures (`lazy_dots_states`, `_force_states`, `_envs`, `_eval_masked`) and `gc_stress_lazy_dots_state` are built against R >= 4.6 only, inside `if_r_4_6!`; `rpkg/tests/testthat/test-lazy-dots-state.R` tests them and skips on older R.
+
+### The state of an element: `state(i)`, R >= 4.6
+
+Built against R 4.6 or later, `state(i)` reads whether element `i` is empty, a value, an unforced promise or a forced one, as a `DotState` (#1898):
+
+| `DotState` | the element | forcing it |
+|---|---|---|
+| `Missing` | an empty slot (`f(a = )`); `is_missing_arg(i)` is `true` | raises R's missing-argument error |
+| `Value` | a value, not a promise; a byte-compiled caller passes constants this way | returns it, evaluates nothing |
+| `Delayed { env }` | a promise not yet forced; `env: &SEXP` is where it will be forced | evaluates `expr(i)` in `env` |
+| `Forced` | a promise already forced | returns the stored value, evaluates nothing |
+| `Unrecognized(code)` | a dot type a later R added, with `R_GetDotType()`'s code | whatever that R does |
+
+`DotState` is `#[non_exhaustive]`, so a `match` on it needs a `_` arm: a later miniextendr may give a newer R's dot type a variant of its own.
+
+**`Value` against `Delayed` is how R passed the element, not what the caller wrote.** A byte-compiled caller passes a constant such as `f(1)` as a value, and an interpreted one passes it as a promise. Functions in an installed package are byte-compiled, and R's JIT compiles other closures as they run: at the default JIT level (3), an uncompiled `w <- function() f(1)` passes `1` as a promise on its first call and as a value from its second, and with the JIT off (`R_ENABLE_JIT=0`, `compiler::enableJIT(0)`) as a promise on every call. Don't branch on `Value` against `Delayed` to learn what the caller wrote; use `expr(i)`.
+
+A forwarded element is a chain of promises, and `state(i)` reports the innermost: `Forced` once the forwarding function forced it, and otherwise `Delayed` with the frame where the element was first written, the environment `expr(i)` (the innermost expression too) evaluates in. So `expr(i)` and `env` together evaluate an element against data without forcing it, as `eval(expr, data, env)` does:
+
+```rust
+use miniextendr_api::{DotState, LazyDots, SEXP, expression::RCall, miniextendr};
+
+#[miniextendr]
+pub fn eval_first(data: SEXP, rest: LazyDots) -> SEXP {
+    let DotState::Delayed { env } = rest.state(0) else {
+        panic!("`..1` is not an unforced promise");
+    };
+    unsafe {
+        RCall::new("eval")
+            .quoted_arg(rest.expr(0))
+            .arg(data)
+            .arg(*env)
+            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+    }
+}
+```
+
+R clears a promise's environment when it forces the promise, so after `force(i)` the frame no longer reaches the `env` that `state(i)` reported. The `LazyDots` value roots every environment `state` hands out until it drops, and `state(&self, i)` returns a `DotState<'_>` borrowing the value: `env` is a `&SEXP` that can't outlive the root. Copying the `SEXP` out (`*env`) to hand it to an R call is fine; keeping the copy past the `LazyDots` is not.
+
+R 4.4 and 4.5 have no way to ask for an element's state or environment, and a package that referenced R 4.6's entry points would fail to load there, so `state` and `DotState` exist only in builds against R 4.6 or later, as extendr's `Dots` does (extendr/extendr#1166). A package compiles against the R it installs into, so code that calls `state` has to be absent from a build against older R. There are two ways:
+
+- **Declare `Depends: R (>= 4.6)`** in `DESCRIPTION`. The package never builds against older R, and the code needs no gate.
+- **Gate the code with `miniextendr_api::if_r_4_6!`**, which keeps what it wraps only when `miniextendr-api` itself was built against R 4.6 or later, exactly the builds that have `state`. `if_r_4_6! { .. }` keeps items (or statements) or expands to nothing; `if_r_4_6! { { .. } else { .. } }` picks a block, for a fallback:
+
+  ```rust
+  miniextendr_api::if_r_4_6! {
+      {
+          fn runs_code(dots: &LazyDots, i: usize) -> Option<bool> {
+              Some(matches!(dots.state(i), DotState::Delayed { .. }))
+          }
+      } else {
+          fn runs_code(_: &LazyDots, _: usize) -> Option<bool> {
+              None
+          }
+      }
+  }
+  ```
+
+  A `#[miniextendr]` function inside the macro exists only on R >= 4.6, and so does its R wrapper. Make it `noexport`: an exported one puts an `export()` in the `NAMESPACE` written on R 4.6 that an install on older R can't satisfy. A package could probe `R_HOME` in its own build script instead, but `miniextendr-api` has no `links` key to pass its R version on, and a second probe can disagree with the one `miniextendr-api` made (a wasm32 target, CI's lint job).
+
+Nothing catches an ungated call on a developer's R 4.6 machine: it fails only when a build against R 4.4 or 4.5 compiles it, in CI or on a user's machine (#1998).
 
 ## Refusing unused arguments: the `dots` role
 
