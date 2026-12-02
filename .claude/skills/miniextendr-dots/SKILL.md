@@ -70,10 +70,13 @@ R matches a formal after `...` by its exact name only (`write_all(1L, over = TRU
 | `names()` | `...names()` (`None` unnamed) | nothing |
 | `is_missing_arg(i)` | element of `substitute(list(...))` is the empty argument | nothing |
 | `expr(i)` | element of `substitute(list(...))` | nothing |
+| `state(i)`, R >= 4.6 only | `R_GetDotType()`: `DotState<'_>::{Missing, Value, Delayed { env: &SEXP }, Forced, Unrecognized(code)}`, `#[non_exhaustive]` | nothing |
 | `force(i)` | `..k` via `eval_with_handlers` | element `i` |
 | `try_force(i)` | `..k` via `try_eval_with_handlers` (R error → `Err(REvalError)`) | element `i` |
 
 0-based indices (an index past the end panics before anything is forced). Only a literally empty slot is `is_missing_arg`; an element forwarded from a missing argument is a promise (present), and forcing it raises R's missing-argument error. Each element is forced in its own environment, also through forwarded dots. Accepted on standalone fns, `s3(...)` fns and impl methods of env/R6/S3/S4/S7/vctrs; refused on trait methods and `extern`; no per-parameter options, no `typed_list!`, no `&LazyDots` / `Option` / `Missing`, never next to `&Dots`. Main thread only. Docs: `docs/DOTS_TYPED_LIST.md#dots-left-unforced-lazydots`; fixtures `rpkg/src/rust/lazy_dots_tests.rs`.
+
+Built against R >= 4.6 (`miniextendr-api`'s `r_4_6` cfg), `len` / `names` / `is_missing_arg` / `expr` read the frame through R's dots C API (each call through `call_unwinding`); against R 4.4 / 4.5 they evaluate `...length()` / `...names()` / `substitute(list(...))`. Same signatures and answers on both. `state(i)` and `DotState` exist only in builds against R >= 4.6 (#1898): a forwarded element reports its innermost promise, and a `Delayed` element's `env` (where `expr(i)` evaluates) is a `&SEXP` borrowed from the `LazyDots`, which roots it until it drops, since forcing makes R clear it. An unrecognized dot type (the API is experimental) is `DotState::Unrecognized`, and `is_missing_arg` / `expr` fall back to `substitute(list(...))` for it, never a panic. `Value` vs `Delayed` follows byte-compilation and the JIT, not what the caller wrote: use `expr(i)` for that. Code calling `state` needs `Depends: R (>= 4.6)` or the `miniextendr_api::if_r_4_6! { .. }` / `if_r_4_6! { { .. } else { .. } }` gate (expands by `miniextendr-api`'s own cfg; a `#[miniextendr]` fn inside it must be `noexport`). Docs: `docs/DOTS_TYPED_LIST.md#the-state-of-an-element-statei-r--46`; tests `rpkg/tests/testthat/test-lazy-dots-state.R`.
 
 ### `typed_list!` macro
 
