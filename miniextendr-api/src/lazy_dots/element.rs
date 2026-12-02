@@ -11,8 +11,9 @@ use crate::expression::REvalError;
 
 /// One element of a [`LazyDots`]: the dots and an index. [`name`](Self::name)
 /// is the entry of [`LazyDots::names`] for the index, and `is_missing_arg`,
-/// `expr`, `force` and `try_force` are the `LazyDots` methods of those names
-/// for it, so reading the element forces nothing until
+/// `expr`, `force`, `try_force` and (built against R >= 4.6) `state` are the
+/// `LazyDots` methods of those names for it, so reading the element forces
+/// nothing until
 /// [`force`](Self::force) or [`try_force`](Self::try_force).
 ///
 /// [`LazyDots::iter`] (or `for dot in &rest`) gives one per element in order,
@@ -74,6 +75,16 @@ impl<'d, 'a> LazyDot<'d, 'a> {
     /// [`LazyDots::try_force`] for the index.
     pub fn try_force(&self) -> Result<SEXP, REvalError> {
         self.dots.try_force(self.index)
+    }
+
+    /// Whether the element is empty, a value, an unforced promise (with the
+    /// environment it will be forced in) or a forced one:
+    /// [`LazyDots::state`] for the index. Forces nothing. Built against
+    /// R >= 4.6 only, like [`DotState`](super::DotState); the state borrows
+    /// the `LazyDots`, which roots a `Delayed` element's environment.
+    #[cfg(r_4_6)]
+    pub fn state(&self) -> super::DotState<'d> {
+        self.dots.state(self.index)
     }
 }
 

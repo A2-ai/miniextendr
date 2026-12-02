@@ -475,7 +475,8 @@ impl<'a> LazyDots<'a> {
         self.cached_names().to_vec()
     }
 
-    /// `...names()` in the frame, read by [`Self::cached_names`].
+    /// `...names()` in the frame (from R 4.6, `R_DotsNames()`), read by
+    /// [`Self::cached_names`].
     fn read_names(&self) -> Vec<Option<&'static str>> {
         let n = self.len();
         // SAFETY: as in `len`. Each string is a symbol print name (or the

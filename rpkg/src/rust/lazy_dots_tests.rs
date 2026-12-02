@@ -317,17 +317,18 @@ miniextendr_api::if_r_4_6! {
 
     /// Each element's state before and after forcing it,
     /// `"<before>><after>"`; an empty element is not forced. Built against
-    /// R >= 4.6 only.
+    /// R >= 4.6 only. Reads through each `LazyDot` (`lazy_dots_states` reads
+    /// by index).
     /// @param ... Values to force.
     #[miniextendr(noexport)]
     pub fn lazy_dots_force_states(rest: LazyDots) -> Vec<String> {
-        (0..rest.len())
-            .map(|i| {
-                let before = state_name(rest.state(i));
-                if !rest.is_missing_arg(i) {
-                    let _ = rest.force(i);
+        rest.iter()
+            .map(|dot| {
+                let before = state_name(dot.state());
+                if !dot.is_missing_arg() {
+                    let _ = dot.force();
                 }
-                format!("{before}>{}", state_name(rest.state(i)))
+                format!("{before}>{}", state_name(dot.state()))
             })
             .collect()
     }
