@@ -8,6 +8,9 @@
 //!
 //! - Standalone readers (`lazy_dots_len`, `_names`, `_missing`, `_exprs`) and
 //!   forcers (`lazy_dots_force*`, `lazy_dots_try_force`).
+//! - Element states, built against R >= 4.6 only (#1898): `lazy_dots_states`,
+//!   `_force_states`, `_envs` and `_eval_masked`, tested by
+//!   `rpkg/tests/testthat/test-lazy-dots-state.R`.
 //! - S3 methods: `subset.mx_lazy` refuses extra arguments before evaluating
 //!   them, `update.mx_lazy` accepts `select = `, and `[.mx_lazy_grid` reports
 //!   the subscript forms of `x[1, , , ]` with `Missing` formals and `NArgs`.
@@ -275,6 +278,94 @@ pub fn format_mx_lazy_next(x: SEXP, rest: LazyDots) -> Vec<String> {
     let inner: Vec<String> =
         TryFromSexp::try_from_sexp(rest.next_method()).expect("format() gives a character vector");
     inner.into_iter().map(|s| format!("<{s}>")).collect()
+}
+
+// endregion
+
+// region: element states, R >= 4.6 (#1898)
+
+// `LazyDots::state` exists only in builds against R >= 4.6, so these fixtures
+// do too: `if_r_4_6!` keeps them by miniextendr-api's own `r_4_6` cfg. They
+// are `noexport`, so NAMESPACE and man/ are the same on every R. Tests:
+// `rpkg/tests/testthat/test-lazy-dots-state.R`, skipped on R < 4.6.
+miniextendr_api::if_r_4_6! {
+    use miniextendr_api::DotState;
+
+    /// The name of a [`DotState`].
+    fn state_name(state: DotState) -> &'static str {
+        match state {
+            DotState::Missing => "missing",
+            DotState::Value => "value",
+            DotState::Delayed { .. } => "delayed",
+            DotState::Forced => "forced",
+        }
+    }
+
+    /// The state of each element: `"missing"`, `"value"`, `"delayed"` or
+    /// `"forced"`. Built against R >= 4.6 only.
+    /// @param ... Anything; nothing is evaluated.
+    #[miniextendr(noexport)]
+    pub fn lazy_dots_states(rest: LazyDots) -> Vec<String> {
+        (0..rest.len())
+            .map(|i| state_name(rest.state(i)).to_owned())
+            .collect()
+    }
+
+    /// Each element's state before and after forcing it,
+    /// `"<before>><after>"`; an empty element is not forced. Built against
+    /// R >= 4.6 only.
+    /// @param ... Values to force.
+    #[miniextendr(noexport)]
+    pub fn lazy_dots_force_states(rest: LazyDots) -> Vec<String> {
+        (0..rest.len())
+            .map(|i| {
+                let before = state_name(rest.state(i));
+                if !rest.is_missing_arg(i) {
+                    let _ = rest.force(i);
+                }
+                format!("{before}>{}", state_name(rest.state(i)))
+            })
+            .collect()
+    }
+
+    /// The environment each unforced element will be forced in, `NULL` for
+    /// the others. Built against R >= 4.6 only.
+    /// @param ... Anything; nothing is evaluated.
+    #[miniextendr(noexport)]
+    pub fn lazy_dots_envs(rest: LazyDots) -> List {
+        // Each environment is rooted by `rest` until the list holds it.
+        List::from_raw_values(
+            (0..rest.len())
+                .map(|i| match rest.state(i) {
+                    DotState::Delayed { env } => env,
+                    _ => SEXP::nil(),
+                })
+                .collect(),
+        )
+    }
+
+    /// Evaluate the first element's expression with `data` as a data mask
+    /// over the environment the element will be forced in, as
+    /// `eval(expr, data, env)` does. The element stays unforced. Built
+    /// against R >= 4.6 only.
+    /// @param data A list or data frame.
+    /// @param ... One unforced element.
+    #[miniextendr(noexport)]
+    pub fn lazy_dots_eval_masked(data: SEXP, rest: LazyDots) -> SEXP {
+        let DotState::Delayed { env } = rest.state(0) else {
+            panic!("`..1` is not an unforced promise");
+        };
+        // SAFETY: R's main thread; `data` is a `.Call()` argument and `env`
+        // is rooted by `rest`; the expression is quoted, so `eval()` gets it
+        // unevaluated.
+        unsafe {
+            RCall::new("eval")
+                .quoted_arg(rest.expr(0))
+                .arg(data)
+                .arg(env)
+                .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+        }
+    }
 }
 
 // endregion

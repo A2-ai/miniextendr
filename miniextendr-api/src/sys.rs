@@ -2755,3 +2755,72 @@ unsafe extern "C-unwind" {
 }
 
 // endregion
+
+// region: Dots API (Rinternals.h, R >= 4.6)
+
+/// [`R_GetDotType`]: the element is a value, not a promise (a constant a
+/// byte-compiled caller passed).
+#[cfg(r_4_6)]
+#[expect(non_upper_case_globals, reason = "R's C name (Rinternals.h)")]
+pub const R_DotTypeValue: ::std::os::raw::c_int = 0;
+/// [`R_GetDotType`]: the element is the missing argument, an empty slot
+/// (`f(a = )`).
+#[cfg(r_4_6)]
+#[expect(non_upper_case_globals, reason = "R's C name (Rinternals.h)")]
+pub const R_DotTypeMissing: ::std::os::raw::c_int = 1;
+/// [`R_GetDotType`]: the element is a promise not yet forced.
+#[cfg(r_4_6)]
+#[expect(non_upper_case_globals, reason = "R's C name (Rinternals.h)")]
+pub const R_DotTypeDelayed: ::std::os::raw::c_int = 2;
+/// [`R_GetDotType`]: the element is a promise already forced.
+#[cfg(r_4_6)]
+#[expect(non_upper_case_globals, reason = "R's C name (Rinternals.h)")]
+pub const R_DotTypeForced: ::std::os::raw::c_int = 3;
+
+// R 4.6.0 added these entry points, so they are declared only when building
+// against R >= 4.6 (`r_4_6`, #1898); R 4.4 and 4.5 lack the symbols.
+// `LazyDots` reads the dots through them.
+//
+// Each looks in the given frame only (no enclosing environment), takes a
+// 1-based index `i` (element `..i`), and longjmps when the frame has no
+// `...`, its binding is not a dots list, or `i` is out of range. The promise
+// accessors follow a chain of promises (forwarded dots) to the innermost one.
+#[cfg(r_4_6)]
+#[r_ffi_checked]
+unsafe extern "C-unwind" {
+    /// The number of elements in `env`'s own `...` (0 for an empty one).
+    /// **Longjmps** when `env` has no `...` binding.
+    pub fn R_DotsLength(env: SEXP) -> ::std::os::raw::c_int;
+
+    /// The names of `env`'s own `...`: `NULL` when no element is named, else
+    /// a fresh character vector with `""` for an unnamed element.
+    /// **Longjmps** when `env` has no `...` binding.
+    pub fn R_DotsNames(env: SEXP) -> SEXP;
+
+    /// The state of element `i`, one of [`R_DotTypeValue`],
+    /// [`R_DotTypeMissing`], [`R_DotTypeDelayed`], [`R_DotTypeForced`]. A
+    /// promise chain reports its innermost promise. Bound as `c_int`, R's
+    /// `R_DotType_t` enum, so a state a later R adds is a value to match, not
+    /// undefined behaviour.
+    pub fn R_GetDotType(i: ::std::os::raw::c_int, env: SEXP) -> ::std::os::raw::c_int;
+
+    /// The value of element `i`: R evaluates a promise (a plain `eval`, which
+    /// forces it) or the missing argument (an error), and returns any other
+    /// element as it is, evaluating nothing.
+    pub fn R_DotsElt(i: ::std::os::raw::c_int, env: SEXP) -> SEXP;
+
+    /// The expression of element `i`, an unforced promise (the innermost
+    /// one's). **Longjmps** on an element in any other state.
+    pub fn R_DotDelayedExpression(i: ::std::os::raw::c_int, env: SEXP) -> SEXP;
+
+    /// The environment element `i`, an unforced promise, will be evaluated
+    /// in (the innermost promise's). R clears it when it forces the promise.
+    /// **Longjmps** on an element in any other state.
+    pub fn R_DotDelayedEnvironment(i: ::std::os::raw::c_int, env: SEXP) -> SEXP;
+
+    /// The expression of element `i`, a forced promise (the innermost
+    /// one's). **Longjmps** on an element in any other state.
+    pub fn R_DotForcedExpression(i: ::std::os::raw::c_int, env: SEXP) -> SEXP;
+}
+
+// endregion
