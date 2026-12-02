@@ -208,9 +208,12 @@
 //! they cache stay reachable until the call returns. Whenever the list
 //! `substitute(list(...))` gives is read (before R 4.6, or for a dot type a
 //! build against R 4.6 doesn't know), it is rooted by the `LazyDots` value
-//! (`R_PreserveObject`) and released when it drops. The names are kept as the
-//! print names of the argument tags, which R never collects; a [`LazyDot`]
-//! holds no R object of its own.
+//! (`R_PreserveObject`) and released when it drops. A name is the print name
+//! of an argument tag, which R never collects, or, for a tag that needs
+//! translation to UTF-8, R's translated copy on its memory stack
+//! (`Rf_translateCharUTF8`), which R frees when the `.Call()` returns. Either
+//! outlives `'a`, which the `.Call()` argument bounds, and a name is only
+//! ever handed out as `&'a str`. A [`LazyDot`] holds no R object of its own.
 //!
 //! A promise's environment is different: R clears it when it forces the
 //! promise, so after `force(i)` nothing in the frame reaches the environment
@@ -379,9 +382,12 @@ pub struct LazyDots<'a> {
     env: SEXP,
     /// The number of elements, read once.
     len: Cell<Option<usize>>,
-    /// `...names()`, read once. Kept at the `'static` that
-    /// `charsxp_to_str_or_panic` gives and handed out as `&'a str`, so the
-    /// cache leaves `LazyDots` covariant in `'a`.
+    /// `...names()`, read once. Stored as the `&'static str` that
+    /// `charsxp_to_str_or_panic` returns, but not valid for `'static`: a tag
+    /// that needs translation to UTF-8 is R's copy on its memory stack, freed
+    /// when the `.Call()` returns. Sound only because nothing hands a name out
+    /// beyond `&'a str`, and `'a` is bounded by the `.Call()` argument.
+    /// Holding no `'a` here keeps `LazyDots` covariant in `'a`.
     names: OnceCell<Vec<Option<&'static str>>>,
     /// `substitute(list(...))`, read once (from R 4.6, only for a dot type
     /// this build doesn't know).
@@ -460,9 +466,11 @@ impl<'a> LazyDots<'a> {
     /// unnamed one, every entry `None` when nothing is named. A repeated name
     /// is kept (`f(a = 1, a = 2)` gives `a`, `a`). Forces nothing.
     ///
-    /// The names are the print names of the argument tags, which R keeps for
-    /// the session. The first call (or [`Self::get`], or a
-    /// [`LazyDot::name`]) reads them; the value keeps them.
+    /// A name is the print name of an argument tag, which R never collects,
+    /// or, for a tag that needs translation to UTF-8, R's translated copy,
+    /// which lives until the `.Call()` returns: either outlives the `'a`
+    /// borrow. The first call (or [`Self::get`], or a [`LazyDot::name`])
+    /// reads them; the value keeps them.
     pub fn names(&self) -> Vec<Option<&'a str>> {
         self.cached_names().to_vec()
     }
@@ -470,8 +478,11 @@ impl<'a> LazyDots<'a> {
     /// `...names()` in the frame, read by [`Self::cached_names`].
     fn read_names(&self) -> Vec<Option<&'static str>> {
         let n = self.len();
-        // SAFETY: as in `len`. The strings are symbol print names (or the
-        // empty string), which R never collects.
+        // SAFETY: as in `len`. Each string is a symbol print name (or the
+        // empty string), which R never collects, or R's UTF-8 translation of
+        // one on its memory stack, freed when the `.Call()` returns. The
+        // `'static` is not real: callers hand the names out only as `&'a str`,
+        // which the `.Call()` argument bounds.
         unsafe {
             #[cfg(r_4_6)]
             let names = OwnedProtect::new(self.query(DotsQuery::Names).0);
@@ -747,7 +758,8 @@ impl<'a> LazyDots<'a> {
         );
     }
 
-    /// The names, read on first use and kept.
+    /// The names, read on first use and kept. Valid for `'a` only, despite
+    /// the `'static` (see the `names` field): hand them out as `&'a str`.
     fn cached_names(&self) -> &[Option<&'static str>] {
         self.names.get_or_init(|| self.read_names())
     }
