@@ -7,12 +7,15 @@ use miniextendr_api::thread::RThreadBuilder;
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
-static R_THREAD: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
+/// The R thread's job queue, and the extra startup arguments its R got.
+static R_THREAD: OnceLock<(mpsc::SyncSender<Job>, &'static [&'static str])> = OnceLock::new();
 
-fn initialize_r() {
+fn initialize_r(extra_args: &[&str]) {
+    let mut args = vec!["R", "--quiet", "--vanilla"];
+    args.extend_from_slice(extra_args);
     unsafe {
         let _engine = miniextendr_engine::REngine::build()
-            .with_args(&["R", "--quiet", "--vanilla"])
+            .with_args(&args)
             .init()
             .expect("Failed to initialize R");
         // Initialize in same order as package_init() (called by miniextendr_init!)
@@ -67,18 +70,35 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    let sender = R_THREAD.get_or_init(|| {
+    with_r_thread_args(&[], f)
+}
+
+/// [`with_r_thread`] in a test binary whose R starts with `extra_args` after
+/// `--quiet --vanilla`, such as `--max-ppsize=10000`.
+///
+/// Each test binary is its own process with its own R, started by the first
+/// call; every call in one binary must pass the same arguments.
+pub fn with_r_thread_args<T, F>(extra_args: &'static [&'static str], f: F) -> T
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (sender, started_with) = R_THREAD.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel(16);
         RThreadBuilder::new()
             .name("r-test-main".to_string())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
-                initialize_r();
+                initialize_r(extra_args);
                 rx.into_iter().for_each(|job: Job| job());
             })
             .expect("Failed to spawn R test thread");
-        tx
+        (tx, extra_args)
     });
+    assert_eq!(
+        *started_with, extra_args,
+        "this test binary's R was started with other arguments"
+    );
 
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let job: Job = Box::new(move || {
