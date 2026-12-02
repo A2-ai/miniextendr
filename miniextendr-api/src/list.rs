@@ -39,9 +39,9 @@ use std::hash::Hash;
 /// # Examples
 ///
 /// ```no_run
-/// use miniextendr_api::list::List;
+/// use miniextendr_api::list::{IntoList, List};
 ///
-/// let list = List::from_values(vec![1i32, 2, 3]);
+/// let list: List = vec![1i32, 2, 3].into_list();
 /// assert_eq!(list.len(), 3);
 /// let first: Option<i32> = list.get_index(0);
 /// ```
@@ -417,7 +417,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_values(vec![1, 2, 3]);
+    /// let list = vec![1, 2, 3].into_list();
     /// let named = list.set_names_str(&["a", "b", "c"]);
     /// ```
     #[inline]
@@ -1106,6 +1106,15 @@ impl List {
     /// iterator's own allocations need a root, however long the list. An
     /// empty input gives `names = character(0)`.
     ///
+    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
+    /// is built, not on the protect stack: the iterator may be the caller's
+    /// code, protecting through an outer scope, which an entry held on the
+    /// stack would break. When a raw R error (such as "cannot allocate
+    /// vector") jumps out of the build, that root, with the values stored so
+    /// far, stays until the session ends. For pairs you already hold,
+    /// [`AsNamedList`](crate::convert::AsNamedList) roots the list on the
+    /// protect stack instead.
+    ///
     /// The returned view is unrooted: root it before the next allocation.
     pub fn from_pairs<I, N, T>(pairs: I) -> Self
     where
@@ -1132,6 +1141,14 @@ impl List {
     /// let list = List::from_values(rows.iter().map(|row| row_to_list(row)));
     /// // R: list(<row 1>, <row 2>, ...)
     /// ```
+    ///
+    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
+    /// is built, not on the protect stack: the iterator may be the caller's
+    /// code, protecting through an outer scope, which an entry held on the
+    /// stack would break. When a raw R error (such as "cannot allocate
+    /// vector") jumps out of the build, that root, with the values stored so
+    /// far, stays until the session ends. For a `Vec` or set you already hold,
+    /// [`IntoList::into_list`] roots the list on the protect stack instead.
     ///
     /// The returned view is unrooted: root it before the next allocation.
     pub fn from_values<I>(values: I) -> Self

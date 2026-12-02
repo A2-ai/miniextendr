@@ -8,8 +8,10 @@
 //! `gctorture(TRUE)` a list cell that nothing roots is freed and reused by one
 //! of them, and the read sees the reused cell's values.
 
+use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::from_r::{SexpError, SexpTypeError};
 use miniextendr_api::gc_protect::ProtectScope;
+use miniextendr_api::into_r::IntoR;
 use miniextendr_api::list::NamedList;
 use miniextendr_api::prelude::{SEXP, SexpExt};
 use miniextendr_api::{List, TryFromSexp, miniextendr};
@@ -79,7 +81,7 @@ pub fn gc_stress_list_pairlist() {
     let scope = unsafe { ProtectScope::new() };
     let values = vec![("a", 1i32), ("b", 2), ("c", 3)];
     let n = isize::try_from(values.len()).expect("a small length");
-    let list = unsafe { scope.protect(List::from_pairs(values).as_sexp()) };
+    let list = unsafe { scope.protect(AsNamedList(values).into_sexp()) };
     let pairlist = unsafe { scope.protect(list.get().coerce(miniextendr_api::SEXPTYPE::LISTSXP)) };
 
     assert_pairlist_refused(

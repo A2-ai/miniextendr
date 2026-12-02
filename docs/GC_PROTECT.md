@@ -556,7 +556,12 @@ list can still become a zero-column data frame.
 `List::from_values`, `List::from_pairs` and the accumulator root the list
 with a `Preserved` handle (one precious-list cell), not a protect-stack entry,
 because the caller's code (an iterator's closure, a value's `IntoR`) runs
-while the list is being built and may protect values of its own.
+while the list is being built and may protect values of its own. The cost: a
+raw R error (such as "cannot allocate vector") that jumps out of the build
+leaves that root, with the values stored so far, in place until the session
+ends. For a collection you already hold, `vec.into_list()` (values) and
+`AsNamedList(pairs)` root the list on the protect stack instead, which R
+resets on an error.
 
 ### String Vectors (STRSXP)
 
@@ -616,7 +621,8 @@ let list = List::from_values(rows.iter().map(row_value));
 
 The framework's own builders keep the stack bounded whatever the length.
 `List::from_pairs` / `from_values` and `IntoList` for `Vec`, sets and maps
-store each value in the list as it is made; serde data-frame list columns root
+store each value in the list as it is made; `DataFrame::builder()` stores each
+column in the frame's list as it is allocated; serde data-frame list columns root
 their cells in a `ProtectPool`; `AsNamedList`, `RValue::List`, the serde
 serializers and `#[derive(DataFrameRow)]` protect through a scope, which holds
 at most 64 entries.
