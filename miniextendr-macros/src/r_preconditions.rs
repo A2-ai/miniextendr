@@ -8,9 +8,9 @@
 //!
 //! ```r
 //! add <- function(a, b) {
-//!   if (!isTRUE(is.integer(a))) .miniextendr_arg_error("a", "must be integer")
+//!   if (!is.integer(a)) .miniextendr_arg_error("a", "must be integer")
 //!   if (!isTRUE(length(a) == 1L)) .miniextendr_arg_error("a", "must have length 1")
-//!   if (!isTRUE(is.integer(b))) .miniextendr_arg_error("b", "must be integer")
+//!   if (!is.integer(b)) .miniextendr_arg_error("b", "must be integer")
 //!   if (!isTRUE(length(b) == 1L)) .miniextendr_arg_error("b", "must have length 1")
 //!   .Call(C_add, .call = sys.call(), a, b)
 //! }
@@ -20,11 +20,10 @@
 //! (`miniextendr-api/src/registry.rs`), which raises the same condition as a
 //! failed Rust conversion: the crate's `conversion_error_class`, `rust_error`,
 //! `kind = "conversion"` and `e$param`, with the message `'a' must be integer`
-//! (#1591). A passing check costs one `isTRUE()` test; the condition is only
-//! built on failure. `isTRUE()` keeps `stopifnot()`'s failure semantics (`NA`
-//! fails too), and the guards are cheaper than the `stopifnot()` call they
-//! replace. [`conversion_expectation`] gives the Rust conversion the same
-//! vocabulary for its messages.
+//! (#1591). Base storage predicates return a single nonmissing logical. Other
+//! checks keep `isTRUE()` so that, for example, a class's `length()` method
+//! returning `NA` still produces the argument error. [`conversion_expectation`]
+//! gives the Rust conversion the same vocabulary for its messages.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,7 +33,7 @@ use crate::naming::r_string_escape;
 /// enforcing it.
 ///
 /// Formatted as a guard (see [`RAssertion::to_guard`]):
-/// `if (!isTRUE(is.numeric(x))) .miniextendr_arg_error("x", "must be numeric")`.
+/// `if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer")`.
 struct RAssertion {
     /// R name of the checked parameter (`e$param` on failure).
     param: String,
@@ -43,6 +42,9 @@ struct RAssertion {
     requirement: String,
     /// R expression that must evaluate to `TRUE` for the check to pass.
     condition: String,
+    /// A single base type predicate (`is.integer`, `is.list`, etc.) already
+    /// returns exactly one nonmissing logical. All other checks use `isTRUE`.
+    type_predicate: bool,
     /// The author's own condition message (`message = "..."` on `inherits` /
     /// `not_inherits` / `no_na`; an `inherits` message also on the
     /// parameter's type checks),
@@ -61,7 +63,16 @@ impl RAssertion {
             param: param.into(),
             requirement: requirement.into(),
             condition: condition.into(),
+            type_predicate: false,
             message: None,
+        }
+    }
+
+    /// A built-in storage test, shared by scalar and vector arguments.
+    fn type_predicate(param: &str, requirement: impl Into<String>, r_type: &str) -> Self {
+        Self {
+            type_predicate: true,
+            ..Self::new(param, requirement, format!("is.{r_type}({param})"))
         }
     }
 
@@ -82,28 +93,31 @@ impl RAssertion {
     }
 
     /// Format as a guard that raises an argument error on failure:
-    /// `if (!isTRUE(condition)) .miniextendr_arg_error("param", "requirement")`,
-    /// or with the author's message
-    /// `if (!isTRUE(condition)) .miniextendr_arg_error("param", message = "...")`.
+    /// Test a base type predicate directly. Other conditions use `isTRUE`
+    /// so `NA` and nonscalar results still raise the argument error.
     ///
     /// `call` is the call the error is attributed to. `None` leaves the
     /// helper's default, the wrapper's own call (what `stopifnot()` reported);
     /// a `call = caller` wrapper passes `.mx_call` (#1548). Next to a named
     /// `message` the call is named too: positionally it would bind to `what`.
     fn to_guard(&self, call: Option<&str>) -> String {
+        let condition = if self.type_predicate {
+            self.condition.clone()
+        } else {
+            format!("isTRUE({})", self.condition)
+        };
         match &self.message {
             None => {
                 let call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
                 format!(
-                    "if (!isTRUE({})) .miniextendr_arg_error(\"{}\", \"{}\"{})",
-                    self.condition, self.param, self.requirement, call_arg
+                    "if (!{condition}) .miniextendr_arg_error(\"{}\", \"{}\"{})",
+                    self.param, self.requirement, call_arg
                 )
             }
             Some(message) => {
                 let call_arg = call.map(|c| format!(", call = {c}")).unwrap_or_default();
                 format!(
-                    "if (!isTRUE({})) .miniextendr_arg_error(\"{}\", message = \"{}\"{})",
-                    self.condition,
+                    "if (!{condition}) .miniextendr_arg_error(\"{}\", message = \"{}\"{})",
                     self.param,
                     r_string_escape(message),
                     call_arg
@@ -138,6 +152,7 @@ impl RAssertion {
         };
         Self {
             condition: format!("{absent} || {}", self.condition),
+            type_predicate: false,
             param: self.param,
             requirement,
             message: self.message,
@@ -874,11 +889,7 @@ impl RTypeCheck {
                 ),
             ],
             RTypeCheck::Scalar(r_type) => vec![
-                RAssertion::new(
-                    param,
-                    format!("must be {r_type}"),
-                    format!("is.{r_type}({param})"),
-                ),
+                RAssertion::type_predicate(param, format!("must be {r_type}"), r_type),
                 length_one(),
             ],
             RTypeCheck::VectorNumeric => vec![RAssertion::new(
@@ -886,10 +897,10 @@ impl RTypeCheck {
                 "must be numeric, logical, or raw",
                 numeric_type_check(param),
             )],
-            RTypeCheck::VectorIntegerStrict => vec![RAssertion::new(
+            RTypeCheck::VectorIntegerStrict => vec![RAssertion::type_predicate(
                 param,
                 "must be an integer vector",
-                format!("is.integer({param})"),
+                "integer",
             )],
             RTypeCheck::VectorIntegerWide => vec![RAssertion::new(
                 param,
@@ -911,10 +922,10 @@ impl RTypeCheck {
                     format!("is.raw({p}) || all({p} >= 0, na.rm = TRUE)", p = param),
                 ),
             ],
-            RTypeCheck::Vector(r_type) => vec![RAssertion::new(
+            RTypeCheck::Vector(r_type) => vec![RAssertion::type_predicate(
                 param,
                 format!("must be {r_type}"),
-                format!("is.{r_type}({param})"),
+                r_type,
             )],
             RTypeCheck::ScalarNumericOrText | RTypeCheck::ScalarIntegerOrText => vec![
                 RAssertion::new(
@@ -940,15 +951,11 @@ impl RTypeCheck {
                     .map(|a| a.nullable(plain_na))
                     .collect()
             }
-            RTypeCheck::List => vec![RAssertion::new(
-                param,
-                "must be a list",
-                format!("is.list({param})"),
-            )],
-            RTypeCheck::Function => vec![RAssertion::new(
+            RTypeCheck::List => vec![RAssertion::type_predicate(param, "must be a list", "list")],
+            RTypeCheck::Function => vec![RAssertion::type_predicate(
                 param,
                 "must be a function",
-                format!("is.function({param})"),
+                "function",
             )],
         }
     }
@@ -1441,7 +1448,7 @@ fn needs_fallback(ty: &syn::Type) -> bool {
 /// [`PreconditionOutput::guards`]) and the parameters with unknown custom
 /// types (`fallback_params`). The guards read:
 /// ```r
-/// if (!isTRUE(is.integer(a))) .miniextendr_arg_error("a", "must be integer")
+/// if (!is.integer(a)) .miniextendr_arg_error("a", "must be integer")
 /// if (!isTRUE(length(a) == 1L)) .miniextendr_arg_error("a", "must have length 1")
 /// ```
 ///

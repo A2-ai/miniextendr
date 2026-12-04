@@ -1876,7 +1876,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .as_ref()
         .and_then(|spec| spec.r_prelude(&r_wrapper_ident_str));
 
-    // Generate R-side precondition checks (one `isTRUE()` guard per check)
+    // Generate R-side precondition checks (one guard per check)
     // Skip both match_arg and choices params (already validated by match.arg)
     // and `Quoted` / `Quosure` params, which no check may force (#1835).
     let mut skip_params = parsed.precondition_skip_params();

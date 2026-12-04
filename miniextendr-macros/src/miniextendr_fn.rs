@@ -2930,7 +2930,7 @@ const FN_NESTED_OPTIONS_HELP: &str = "`s3(...)`, `lifecycle(...)`, `r_on_exit(..
 /// - `no_preconditions` / `preconditions` (bare or `= true/false`): drop or
 ///   keep the R-side type checks. Without them `TryFromSexp` still raises on
 ///   bad input, with the same argument-error condition (#1591); the message
-///   comes from the conversion. Saves one `isTRUE()` guard per check.
+///   comes from the conversion. Saves one guard per check.
 ///   Hot-path opt-in. The last one written wins. A parameter decides for
 ///   itself first (`Checked<T>` / `Unchecked<T>`, or the per-parameter
 ///   `#[miniextendr(preconditions)]` / `#[miniextendr(no_preconditions)]`);
@@ -2987,8 +2987,7 @@ pub(crate) struct MiniextendrFnAttrs {
     /// `TryFromSexp` already raises the same argument-error condition on
     /// mismatched input (#1591), so the information isn't lost: it is
     /// worded by the conversion rather than by the R check. Useful for hot
-    /// paths where the per-call precondition cost (one `isTRUE()` guard per
-    /// check) dominates over actual work.
+    /// paths where the per-call checks dominate the work.
     ///
     /// `Some(true)` from `#[miniextendr(preconditions)]` (or
     /// `preconditions = true`, `no_preconditions = false`), `Some(false)` from

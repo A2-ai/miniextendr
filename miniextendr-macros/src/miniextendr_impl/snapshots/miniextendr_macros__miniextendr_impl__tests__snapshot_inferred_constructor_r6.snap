@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 8923
 expression: "generate_r6_r_wrapper(&inferred_reading(ClassSystem::R6))"
 ---
 #' @title Reading R6 Class
@@ -16,7 +15,7 @@ Reading <- R6::R6Class("Reading",
     #' @param value The value.
     initialize = function(value, .ptr = NULL) {
       if (is.null(.ptr)) {
-        if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+        if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
         if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
       }
       if (!is.null(.ptr)) {
@@ -50,7 +49,7 @@ Reading$set("public", "value", function() {
 #' @name Reading$from_value
 #' @rdname Reading
 Reading$from_value <- function(value) {
-  if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+  if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
