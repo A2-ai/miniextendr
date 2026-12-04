@@ -2,16 +2,18 @@
 //!
 //! Resolves `R_HOME`, emits link search flags, and mirrors key parts of
 //! `R CMD LINK` behavior for runtime library lookup.
+#![warn(clippy::unwrap_used, clippy::expect_used)]
+
 use std::env;
 use std::process::Command;
 
 /// Build-script entrypoint.
-fn main() {
-    link_to_r();
+fn main() -> Result<(), String> {
+    link_to_r()
 }
 
 /// Resolves `R_HOME` and emits linker flags for libR.
-fn link_to_r() {
+fn link_to_r() -> Result<(), String> {
     // Skip libR resolution on wasm32 targets (webR / wasm32-unknown-emscripten
     // and friends). cargo check never links and the toolchain doesn't ship a
     // host R, so the rest of this function is pure overhead/breakage there.
@@ -19,36 +21,33 @@ fn link_to_r() {
     // to the build script binary's host arch, not the requested cross-compile
     // target. See issue #482.
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-        return;
+        return Ok(());
     }
 
     // Resolve R home directory.
     let r_home = if let Ok(val) = env::var("R_HOME") {
         val
     } else {
-        let output = Command::new("R")
-            .args(["RHOME"])
-            .output()
-            .expect("Failed to run `R RHOME` (set R_HOME or put `R` on PATH)");
+        let output = Command::new("R").args(["RHOME"]).output().map_err(|err| {
+            format!("Failed to run `R RHOME`: {err}. Set R_HOME or put R on PATH.")
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            panic!(
-                "`R RHOME` failed with exit code {:?}.\n\
-                 Ensure R is installed and on PATH, or set R_HOME.\n\
-                 stderr: {}",
-                output.status.code(),
-                stderr
-            );
+            return Err(format!(
+                "`R RHOME` failed ({}): {}. Set R_HOME or check the R installation.",
+                output.status,
+                stderr.trim_end()
+            ));
         }
 
         let r_home = String::from_utf8(output.stdout)
-            .expect("`R RHOME` output not UTF-8")
+            .map_err(|err| format!("`R RHOME` returned invalid UTF-8: {err}"))?
             .trim()
             .to_string();
 
         if r_home.is_empty() {
-            panic!("`R RHOME` returned empty output. Set R_HOME explicitly.");
+            return Err("`R RHOME` returned empty output. Set R_HOME explicitly.".into());
         }
 
         r_home
@@ -56,7 +55,7 @@ fn link_to_r() {
 
     // Verify R_HOME directory exists
     if !std::path::Path::new(&r_home).is_dir() {
-        panic!("R_HOME directory does not exist: {}", r_home);
+        return Err(format!("R_HOME directory does not exist: {r_home}"));
     }
 
     println!("cargo:rerun-if-env-changed=R_HOME");
@@ -82,6 +81,7 @@ fn link_to_r() {
     // libRlapack, live in that directory).
     println!("cargo::metadata=home={}", r_home);
     println!("cargo::metadata=libdir={}", r_libdir);
+    Ok(())
 }
 
 /// Determines the directory containing R's shared library.

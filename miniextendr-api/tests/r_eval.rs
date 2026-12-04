@@ -39,6 +39,7 @@ fn r_lowering_suite() {
         test_lowering_named_arg();
         test_lowering_nested_call();
         test_lowering_namespaced();
+        test_namespaced_invalid_names();
         test_lowering_identity_true();
         test_lowering_is_null_null();
         test_lowering_bare_na_is_logical();
@@ -430,6 +431,21 @@ fn test_lowering_namespaced() {
     let string = r_str!("base::sum(1L, 2L)").expect("string base::sum");
     assert_r_identical(lowered, string);
     assert_eq!(lowered.as_integer(), Some(3));
+}
+
+fn test_namespaced_invalid_names() {
+    for (pkg, fun, message) in [
+        ("ba\0se", "sum", "package name contains a NUL byte"),
+        ("base", "su\0m", "function name contains a NUL byte"),
+    ] {
+        // SAFETY: the suite runs on the embedded R thread.
+        let Err(err) = (unsafe { RCall::namespaced(pkg, fun) }) else {
+            panic!("accepted a name containing NUL");
+        };
+        assert_eq!(err.message(), message);
+        assert!(err.inherits("simpleError"));
+        assert!(err.call().is_none());
+    }
 }
 
 /// `r!(identity(TRUE))` — bool atom lowering.
