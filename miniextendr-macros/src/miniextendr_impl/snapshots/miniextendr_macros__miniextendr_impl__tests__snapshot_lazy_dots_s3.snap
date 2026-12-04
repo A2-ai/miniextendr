@@ -55,8 +55,7 @@ extra.Bag <- function(x, n, ...) {
   if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer", environment())
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1", environment())
   .val <- .Call(C_miniextendr_macros_Bag__extra, .call = environment(), x, n, environment())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 #' @rdname Bag

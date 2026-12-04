@@ -422,23 +422,21 @@ at this point -- all Rust stack frames have already unwound.
 
 ### The R Wrapper (R Side)
 
-The generated R wrapper checks the return value:
+A wrapper that directly returns its result calls a shared helper when the value
+has the transport class.
 
 ```r
 my_function <- function(x) {
   .val <- .Call(C_mypkg_my_function, .call = sys.call(), x)
-  if (inherits(.val, "rust_error_value") && isTRUE(attr(.val, "__rust_error__"))) {
-    stop(structure(
-      class = c("rust_error", "simpleError", "error", "condition"),
-      list(message = .val$error, call = sys.call(), kind = .val$kind)
-    ))
-  }
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 ```
 
-The R condition has class `c("rust_error", "simpleError", "error", "condition")`, so it
-can be caught at any level of the hierarchy.
+The helper checks the `__rust_condition__` marker. An ordinary value carrying
+the same class passes through. A marked error becomes an R condition with
+`rust_error`, `simpleError`, `error` and `condition` in its class vector.
+Wrappers that construct a class or return a receiver check both the class and
+marker before performing that work.
 
 ### Catching Errors in R
 

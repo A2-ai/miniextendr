@@ -35,8 +35,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
     return(NextMethod())
   }
   .val <- .rdata_get_Engine(x, name)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 #' @rdname Engine
@@ -62,8 +61,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
     return(NextMethod(exact = TRUE))
   }
   .val <- .rdata_get_Engine(x, i)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 #' @rdname Engine
@@ -183,8 +181,7 @@ if (!base::exists("size", mode = "function")) {
 #' @export
 size.Engine <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Engine__size, .call = environment(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 #' @rdname Engine

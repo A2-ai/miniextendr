@@ -34,8 +34,7 @@ Picker$pick <- function(mode = .__MX_MATCH_ARG_CHOICES_miniextendr_macros_Picker
   .mx_absent_color <- missing(color) || identical(color, c("red", "green"))
   if (!.mx_absent_color) color <- .miniextendr_match_arg(color, c("red", "green"), "color")
   .val <- .Call(C_miniextendr_macros_Picker__pick, .call = sys.call(), .mx_self, if (.mx_absent_mode) quote(expr=) else mode, if (.mx_absent_color) quote(expr=) else color)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 # Picker::pick_many (<unspecified>:1:1)
@@ -49,8 +48,7 @@ Picker$pick <- function(mode = .__MX_MATCH_ARG_CHOICES_miniextendr_macros_Picker
 Picker$pick_many <- function(modes = .__MX_MATCH_ARG_CHOICES_miniextendr_macros_Picker__pick_many_modes__) {
   if (!missing(modes)) modes <- .miniextendr_match_arg_several(modes, .__MX_MATCH_ARG_CHOICES_miniextendr_macros_Picker__pick_many_modes__, "modes", .__MX_MATCH_ARG_ALIASES_miniextendr_macros_Picker__pick_many_modes__)
   .val <- .Call(C_miniextendr_macros_Picker__pick_many, .call = sys.call(), .mx_self, if (missing(modes)) quote(expr=) else modes)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 #' @rdname Picker
