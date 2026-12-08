@@ -463,7 +463,7 @@ pub(crate) fn finish_guarded<R>(mark: usize, value: R) -> R {
 /// Main thread, inside `R_UnwindProtect` (handlers may longjmp).
 pub(crate) unsafe fn signal_now(queued: Vec<RCondition>, call: Option<SEXP>) {
     let helper = raise_condition_helper();
-    let call_sexp = call.unwrap_or(SEXP::nil());
+    let call_sexp = call.unwrap_or_default();
     for condition in queued {
         // SAFETY: main thread inside R_UnwindProtect (caller contract). The
         // tagged value and the call object are rooted across `Rf_eval`. A
