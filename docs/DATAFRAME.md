@@ -220,9 +220,11 @@ Every new-frame producer keeps the attributes of the frame itself, not only
 those of its columns. That is everything except `names` and `row.names`: the
 `class`, a `units` map that describes some columns, a package's metadata. This
 is the rule of `dplyr_reconstruct()`, `vctrs::vec_slice()` and tibble's `[`.
-`select_rows` gives the result fresh compact `row.names` (`1:length(idx)`),
-where base `[` and `vctrs::vec_slice()` subset character row names (#1703). The
-column producers (`drop`, `select`, `prepend_column`, `with_column`) keep the
+With character row names, `select_rows` keeps the selected labels in order and
+repairs duplicates with base R's `make.unique()`, matching `[.data.frame`.
+For example, selecting the first row twice from a frame with row names `"A"`
+and `"B"` gives `"A"` and `"A.1"`. Integer row names use a fresh compact
+sequence. The column producers (`drop`, `select`, `prepend_column`, `with_column`) keep the
 row names they were given.
 
 dplyr's grouping is the exception. A `grouped_df` or `rowwise_df` caches its
