@@ -4109,6 +4109,16 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
     } > "$RPKG_CFG"
     echo "configure: wrote $RPKG_CFG (from-source mode, no monorepo siblings)"
   fi
+
+      case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+    *-apple-darwin:dev)
+      {
+        echo ""
+        echo "[profile.dev]"
+        echo "opt-level = 1"
+      } >> "$RPKG_CFG"
+      ;;
+  esac
  ;;
     "lock-shape-check":C)
   if test "$IS_TARBALL_INSTALL" = "true"; then
