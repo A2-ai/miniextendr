@@ -8,6 +8,8 @@
 //! refused as before. `SavedPositive` refuses to decode a negative value;
 //! `SavedRecord` reads a save that lacks a field it added with
 //! `#[serde(default)]`, and refuses one that lacks a field without a default.
+//! `SavedLate` reads a save that lacks one of its `Sidecar<SEXP>` fields
+//! (`saved_drop_field`): the field holds R's `NULL`.
 //! `SavedEnv::bump_and_call` saves the object from a callback while a
 //! `&mut self` call holds it: a borrow conflict. `saved_rewrite_type` makes
 //! a live object's save read as made by a type at another path, as one
@@ -295,6 +297,68 @@ impl SavedRecord {
     pub fn summary(&self) -> String {
         format!("{}/{}/{}", self.n, self.note, self.weight)
     }
+}
+
+/// A serde R6 class with two `Sidecar<SEXP>` fields serde leaves to their
+/// `Default`. `saved_drop_field()` makes a save of it read as one by a
+/// version without `late`.
+#[derive(miniextendr_api::ExternalPtr, Serialize, Deserialize)]
+#[serde(crate = "crate::serde")]
+#[externalptr(r6)]
+pub struct SavedLate {
+    #[serde(skip)]
+    #[r_data]
+    _r: RSidecar,
+    n: i32,
+    /// An R object a save keeps in the pointer's protection list.
+    #[serde(skip)]
+    #[r_data]
+    pub early: Sidecar<SEXP>,
+    /// An R object an earlier version's save has no slot for.
+    #[serde(skip)]
+    #[r_data]
+    pub late: Sidecar<SEXP>,
+}
+
+/// @title A serde R6 class with a field added after a save
+/// @description `SavedLate` keeps a count in Rust and two R objects in
+///   sidecar fields, which start as `NULL`.
+/// @field early An R object (active binding).
+/// @field late An R object, `NULL` after reading a save that lacks it
+///   (active binding).
+#[miniextendr(r6(r_data_accessors))]
+impl SavedLate {
+    /// @param n The count.
+    pub fn new(n: i32) -> Self {
+        SavedLate {
+            _r: RSidecar,
+            n,
+            early: Sidecar::default(),
+            late: Sidecar::default(),
+        }
+    }
+
+    /// The count.
+    pub fn value(&self) -> i32 {
+        self.n
+    }
+}
+
+/// Renames the slot of the `Sidecar` field `from` in a restored pointer's
+/// saved protection list, so the save reads as one by a version of the type
+/// without that field.
+/// @param x A pointer restored by `unserialize()`, not accessed since.
+/// @param from The R name of the field.
+#[miniextendr(noexport)]
+pub fn saved_drop_field(x: SEXP, from: String) {
+    assert_eq!(
+        x.type_of(),
+        SEXPTYPE::EXTPTRSXP,
+        "`x` is an external pointer"
+    );
+    // SAFETY: on R's main thread (a `#[miniextendr]` fn); `x` is an EXTPTRSXP
+    // the call's argument roots.
+    unsafe { miniextendr_api::externalptr::rewrite_saved_slot_name_for_tests(x, &from, "gone") };
 }
 
 // endregion
