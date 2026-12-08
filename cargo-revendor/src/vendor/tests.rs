@@ -84,6 +84,70 @@ some-dep = { workspace  =  true }
 }
 
 #[test]
+fn direct_copy_preserves_workspace_lints_in_a_standalone_crate() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        r#"[workspace]
+members = ["member"]
+resolver = "2"
+[workspace.lints.rust]
+unsafe_code = "forbid"
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+"#,
+    )?;
+    let member = root.path().join("member");
+    std::fs::create_dir_all(member.join("src"))?;
+    std::fs::write(member.join("src/lib.rs"), "")?;
+    let vendor = tempfile::tempdir()?;
+
+    for membership in ["", "workspace = '..'"] {
+        let contents = format!(
+            "[package]
+name = 'sample'
+version = '0.1.0'
+edition = '2021'
+{membership}
+[lints]
+workspace   =   true
+"
+        );
+        std::fs::write(member.join("Cargo.toml"), &contents)?;
+        extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+        let copy = vendor.path().join("sample");
+        let output = Command::new("cargo")
+            .current_dir(&copy)
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let manifest: toml_edit::DocumentMut =
+            std::fs::read_to_string(copy.join("Cargo.toml"))?.parse()?;
+        assert_eq!(
+            manifest["lints"]["rust"]["unsafe_code"].as_str(),
+            Some("forbid")
+        );
+        assert_eq!(
+            manifest["lints"]["clippy"]["all"]["level"].as_str(),
+            Some("warn")
+        );
+        assert_eq!(
+            manifest["lints"]["clippy"]["all"]["priority"].as_integer(),
+            Some(-1)
+        );
+        assert_eq!(
+            std::fs::read_to_string(member.join("Cargo.toml"))?,
+            contents
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn vendor_manifest_without_inheritance_does_not_need_a_workspace() -> Result<()> {
     let vendor = tempfile::tempdir()?;
     let manifest = vendor.path().join("Cargo.toml");
