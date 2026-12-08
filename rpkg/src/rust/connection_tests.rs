@@ -3,25 +3,25 @@
 //! This module shows how to use the connections API to create R connections
 //! backed by Rust types. Requires the `connections` feature.
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 use miniextendr_api::connection::{RConnectionImpl, RConnectionIo, RCustomConnection};
 #[cfg(feature = "connections")]
 use miniextendr_api::miniextendr;
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 use miniextendr_api::prelude::SEXP;
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 use std::io::Cursor;
 
 // region: Example 1: In-memory buffer connection (Read + Write + Seek)
 
 /// In-memory buffer that can be used as an R connection.
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 struct MemoryBuffer {
     data: Vec<u8>,
     position: usize,
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl MemoryBuffer {
     fn new() -> Self {
         Self {
@@ -35,7 +35,7 @@ impl MemoryBuffer {
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl RConnectionImpl for MemoryBuffer {
     fn open(&mut self) -> bool {
         self.position = 0;
@@ -119,8 +119,8 @@ impl RConnectionImpl for MemoryBuffer {
 /// readLines(conn)  # "Hello, World!"
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn memory_connection() -> SEXP {
     RCustomConnection::new()
         .description("memory buffer")
@@ -143,8 +143,8 @@ pub fn memory_connection() -> SEXP {
 /// readLines(conn)  # c("line1", "line2", "line3")
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn string_input_connection(content: &str) -> SEXP {
     RCustomConnection::new()
         .description("string input")
@@ -161,7 +161,7 @@ pub fn string_input_connection(content: &str) -> SEXP {
 // region: Example 2: Counter connection (generates numeric data on-the-fly)
 
 /// A connection that generates sequential integers as text lines.
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 struct CounterConnection {
     current: i32,
     max: i32,
@@ -169,7 +169,7 @@ struct CounterConnection {
     buffer_pos: usize,
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl CounterConnection {
     fn new(start: i32, end: i32) -> Self {
         Self {
@@ -190,7 +190,7 @@ impl CounterConnection {
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl RConnectionImpl for CounterConnection {
     fn read(&mut self, buf: &mut [u8]) -> usize {
         self.fill_buffer();
@@ -218,8 +218,8 @@ impl RConnectionImpl for CounterConnection {
 /// readLines(conn)  # c("1", "2", "3", "4", "5")
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn counter_connection(start: i32, end: i32) -> SEXP {
     RCustomConnection::new()
         .description(format!("counter {}:{}", start, end).as_str())
@@ -251,8 +251,8 @@ pub fn counter_connection(start: i32, end: i32) -> SEXP {
 /// rawToChar(readBin(conn, "raw", 5))  # "Hi!!!"
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn cursor_connection(data: Vec<u8>) -> SEXP {
     let cursor = Cursor::new(data);
     RConnectionIo::new(cursor)
@@ -273,8 +273,8 @@ pub fn cursor_connection(data: Vec<u8>) -> SEXP {
 /// readBin(conn, "raw", 10)  # raw(10): 01 02 03 04 05 06 07 08 09 0a
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn empty_cursor_connection() -> SEXP {
     let cursor: Cursor<Vec<u8>> = Cursor::new(Vec::new());
     RConnectionIo::new(cursor)
@@ -288,7 +288,7 @@ pub fn empty_cursor_connection() -> SEXP {
 // region: Example 4: Transform connection (applies a transformation on read)
 
 /// A connection that transforms input data.
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 struct TransformConnection<F>
 where
     F: Fn(u8) -> u8 + 'static,
@@ -298,7 +298,7 @@ where
     transform: F,
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl<F: Fn(u8) -> u8 + 'static> TransformConnection<F> {
     fn new(data: Vec<u8>, transform: F) -> Self {
         Self {
@@ -309,7 +309,7 @@ impl<F: Fn(u8) -> u8 + 'static> TransformConnection<F> {
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl<F: Fn(u8) -> u8 + 'static> RConnectionImpl for TransformConnection<F> {
     fn read(&mut self, buf: &mut [u8]) -> usize {
         let available = self.data.len().saturating_sub(self.position);
@@ -333,8 +333,8 @@ impl<F: Fn(u8) -> u8 + 'static> RConnectionImpl for TransformConnection<F> {
 /// readLines(conn)  # "HELLO WORLD"
 /// close(conn)
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn uppercase_connection(text: &str) -> SEXP {
     let data = text.as_bytes().to_vec();
     let transform = |b: u8| {
@@ -368,8 +368,8 @@ pub fn uppercase_connection(text: &str) -> SEXP {
 /// conn2 <- rot13_connection("uryyb")
 /// readLines(conn2)  # "hello"
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn rot13_connection(text: &str) -> SEXP {
     let data = text.as_bytes().to_vec();
     let transform = |b: u8| {
@@ -396,10 +396,10 @@ pub fn rot13_connection(text: &str) -> SEXP {
 // region: Example 5: A stream whose I/O fails (#1923)
 
 /// A stream that refuses every read, write, flush and seek.
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 struct RefusingStream;
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 fn refused(operation: &str) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::PermissionDenied,
@@ -407,14 +407,14 @@ fn refused(operation: &str) -> std::io::Error {
     )
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl std::io::Read for RefusingStream {
     fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
         Err(refused("read"))
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl std::io::Write for RefusingStream {
     fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
         Err(refused("write"))
@@ -425,7 +425,7 @@ impl std::io::Write for RefusingStream {
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl std::io::Seek for RefusingStream {
     fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
         Err(refused("seek"))
@@ -449,8 +449,8 @@ impl std::io::Seek for RefusingStream {
 /// )  # "read"
 /// suppressWarnings(close(conn))  # -1L
 /// }
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn failing_io_connection() -> SEXP {
     RConnectionIo::new(RefusingStream)
         .description("failing stream")
@@ -732,7 +732,7 @@ pub fn rust_txt_progress_bar_close(pb: miniextendr_api::txt_progress_bar::RTxtPr
 
 /// Buffered writers flush explicitly during close, before their Drop runs.
 /// @noRd
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 #[miniextendr(noexport)]
 pub fn buffered_connection_close_bytes() -> Vec<u8> {
     use miniextendr_api::OwnedProtect;

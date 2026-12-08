@@ -520,61 +520,6 @@ macro_rules! report_growth {
     () => {};
 }
 
-/// Keep code only when `miniextendr-api` was built against R 4.6 or later,
-/// the builds that have its R 4.6-only items: `LazyDots::state` and
-/// `DotState`, and `connection::get_connection`.
-///
-/// A package compiles against the R it installs into, and this crate's build
-/// script sets its `r_4_6` cfg from that R (see `docs/NONAPI.md`, "R-version
-/// cfgs"). A dependent crate gets no cfg of its own, so code that uses those
-/// items goes inside this macro, which expands it by this crate's cfg: the
-/// code is kept exactly when the items exist. A package that declares
-/// `Depends: R (>= 4.6)` needs no gate.
-///
-/// `if_r_4_6! { .. }` keeps the items (or statements) inside on R >= 4.6
-/// and expands to nothing before. `if_r_4_6! { { .. } else { .. } }` keeps
-/// the first block's contents on R >= 4.6 and the second's before, for a
-/// fallback:
-///
-/// ```
-/// miniextendr_api::if_r_4_6! {
-///     {
-///         // Whether `...` element `i` runs code when forced.
-///         fn runs_code(dots: &miniextendr_api::LazyDots, i: usize) -> Option<bool> {
-///             Some(matches!(dots.state(i), miniextendr_api::DotState::Delayed { .. }))
-///         }
-///     } else {
-///         // R 4.4 and 4.5 can't tell.
-///         fn runs_code(_: &miniextendr_api::LazyDots, _: usize) -> Option<bool> {
-///             None
-///         }
-///     }
-/// }
-/// # let _ = runs_code;
-/// ```
-///
-/// A `#[miniextendr]` function inside it exists only on R >= 4.6, and so
-/// does its R wrapper: make it `noexport`, or the `NAMESPACE` written on
-/// R 4.6 exports a function an install on older R doesn't define.
-#[cfg(r_4_6)]
-#[macro_export]
-macro_rules! if_r_4_6 {
-    ({ $($yes:tt)* } else { $($no:tt)* }) => { $($yes)* };
-    ($($yes:tt)*) => { $($yes)* };
-}
-
-/// Keep code only when `miniextendr-api` was built against R 4.6 or later.
-///
-/// This build is against R 4.4 or 4.5: `if_r_4_6! { .. }` expands to
-/// nothing, and `if_r_4_6! { { .. } else { .. } }` to the second block's
-/// contents.
-#[cfg(not(r_4_6))]
-#[macro_export]
-macro_rules! if_r_4_6 {
-    ({ $($yes:tt)* } else { $($no:tt)* }) => { $($no)* };
-    ($($yes:tt)*) => {};
-}
-
 /// Parse and evaluate **runtime** R source from Rust.
 ///
 /// `r_str!` is sugar around [`expression::r_eval_str`]. It is the right tool
