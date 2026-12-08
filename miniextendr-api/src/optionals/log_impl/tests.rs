@@ -224,6 +224,25 @@ fn real_thread_buffering() {
         assert_eq!(take_rendered(), ["from spawned thread"]);
     });
 }
+
+/// A dependency that another test runs logs on its own thread while a log
+/// test waits on the channel; its record must not reach that test's drain.
+#[test]
+fn another_crates_record_is_not_queued() {
+    on_main_thread(|| {
+        init_trace();
+
+        thread::spawn(|| {
+            log::debug!(target: "globset", "built glob set");
+            log::info!("from spawned thread");
+        })
+        .join()
+        .unwrap();
+
+        drain_log_queue();
+        assert_eq!(take_rendered(), ["from spawned thread"]);
+    });
+}
 // endregion
 
 // region: per-thread order across threads
