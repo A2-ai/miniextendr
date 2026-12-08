@@ -805,7 +805,9 @@ visibility; the `#[r_data(...)]` option selects them:
 
 `T` is any `IntoR + TryFromSexp` type. Rust code sees no `SEXP`s or slot
 indices: a plain constructor fills the field with `Sidecar::new(v)` (or
-`Sidecar::default()`, which is `Sidecar::new(T::default())`), and a method
+`Sidecar::default()`, which is `Sidecar::new(T::default())`; a
+`Sidecar<SEXP>` then holds R's `NULL`, as does any value that converts to a
+C null pointer), and a method
 that needs the value takes a view as its receiver ("Receivers that reach the
 R object" above), reads it with `Self::keys(&self)` and writes it with
 `Self::set_keys(&mut self, v)`:
@@ -1150,7 +1152,8 @@ m2$total()                 # the value came back
   No user code runs at restore time besides the type's `Deserialize`.
 - **`Sidecar` values** come back from their saved slots, by the fields' R
   names (above). A `Sidecar` field is `#[serde(skip)]`; the decoded
-  struct's value for it fills only a field the save has no slot for.
+  struct's value for it fills only a field the save has no slot for: its
+  `Default`, which is R's `NULL` for a `Sidecar<SEXP>`.
 - **Cost.** Every `serialize()` of the object encodes the whole value:
   `saveRDS()`, `save()`, an object sent to a parallel worker, a
   `digest`-style hash of it. That cost was accepted; a type that must not

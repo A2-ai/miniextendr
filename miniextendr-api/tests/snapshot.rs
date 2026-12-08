@@ -12,9 +12,10 @@ use miniextendr_api::condition::{
 };
 use miniextendr_api::expression::RCall;
 use miniextendr_api::externalptr::{
-    ExternalPtr, Sidecar, TypeMismatchError, TypedExternal, rewrite_stored_type_for_tests,
+    ExternalPtr, Sidecar, TypeMismatchError, TypedExternal, rewrite_saved_slot_name_for_tests,
+    rewrite_stored_type_for_tests,
 };
-use miniextendr_api::{OwnedProtect, SEXP, SexpExt, TryFromSexp};
+use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp};
 
 /// A serde type, with a sidecar field the save keeps itself.
 #[derive(miniextendr_api::ExternalPtr, serde::Serialize, serde::Deserialize)]
@@ -24,6 +25,19 @@ struct Counter {
     #[serde(skip)]
     #[r_data]
     tags: Sidecar<Vec<String>>,
+}
+
+/// A serde type whose `Sidecar<SEXP>` fields serde leaves to their
+/// `Default`: a save by a version without `late` has no slot for it.
+#[derive(miniextendr_api::ExternalPtr, serde::Serialize, serde::Deserialize)]
+struct Revised {
+    n: i32,
+    #[serde(skip)]
+    #[r_data]
+    early: Sidecar<SEXP>,
+    #[serde(skip)]
+    #[r_data]
+    late: Sidecar<SEXP>,
 }
 
 /// Not serde: refused after a reload, as before.
@@ -100,6 +114,7 @@ fn register() {
     miniextendr_api::externalptr::__mx_register_snapshot::<Plain>();
     miniextendr_api::externalptr::__mx_register_snapshot::<Positive>();
     miniextendr_api::externalptr::__mx_register_snapshot::<Shapes>();
+    miniextendr_api::externalptr::__mx_register_snapshot::<Revised>();
 }
 
 /// `x` saved and read back.
@@ -161,6 +176,62 @@ fn a_serde_value_comes_back() {
         let again = reload(back.get());
         let again = ExternalPtr::<Counter>::try_from_sexp(again.get()).expect("attached");
         assert_eq!(again.borrow().n, 8);
+    });
+}
+
+#[test]
+fn a_c_null_pointer_in_a_sidecar_is_stored_as_r_null() {
+    r_test_utils::with_r_thread(|| {
+        register();
+        // `Sidecar::<SEXP>::default()` is `Sidecar::new(SEXP::default())`,
+        // and `SEXP::default()` is a C null pointer.
+        let mut ptr = ExternalPtr::new(Revised {
+            n: 1,
+            early: Sidecar::default(),
+            late: Sidecar::new(SEXP::null()),
+        });
+        for value in [Revised::early(&ptr), Revised::late(&ptr)] {
+            assert!(!value.is_null_ptr() && value.is_nil());
+        }
+        Revised::set_late(&mut ptr, SEXP::null());
+        let late = Revised::late(&ptr);
+        assert!(!late.is_null_ptr() && late.is_nil());
+        // No C null pointer reaches `serialize()`.
+        let back = reload(ptr.as_sexp());
+        let back = ExternalPtr::<Revised>::try_from_sexp(back.get()).expect("attached");
+        assert!(Revised::late(&back).is_nil());
+    });
+}
+
+#[test]
+fn a_sidecar_field_the_save_has_no_slot_for_comes_back_as_r_null() {
+    r_test_utils::with_r_thread(|| {
+        register();
+        let mut ptr = ExternalPtr::new(Revised {
+            n: 2,
+            early: Sidecar::new(SEXP::nil()),
+            late: Sidecar::new(SEXP::nil()),
+        });
+        Revised::set_early(&mut ptr, "kept".into_sexp());
+        let back = reload(ptr.as_sexp());
+        // As saved by a version of `Revised` without `late`.
+        // SAFETY: on R's main thread; `back` roots the pointer.
+        unsafe { rewrite_saved_slot_name_for_tests(back.get(), "late", "gone") };
+        let restored = ExternalPtr::<Revised>::try_from_sexp(back.get()).expect("attached");
+        assert_eq!(restored.borrow().n, 2);
+        // serde gave `late` its `Default`: R's `NULL`, not a C null pointer.
+        let late = Revised::late(&restored);
+        assert!(!late.is_null_ptr() && late.is_nil());
+        assert_eq!(
+            String::try_from_sexp(Revised::early(&restored)).expect("a string"),
+            "kept"
+        );
+        drop(restored);
+        // Saved again, it comes back again.
+        let again = reload(back.get());
+        let again = ExternalPtr::<Revised>::try_from_sexp(again.get()).expect("attached");
+        assert_eq!(again.borrow().n, 2);
+        assert!(Revised::late(&again).is_nil());
     });
 }
 

@@ -689,6 +689,65 @@ pub unsafe fn rewrite_stored_type_for_tests(sexp: SEXP, crate_name: &str, path: 
     });
 }
 
+/// Test support: make a restored pointer read as a save without a slot for
+/// the `Sidecar` field whose R name is `from`, as one made by a version of
+/// the type that did not have the field yet (#2187).
+///
+/// It renames that slot to `to` in the restored pointer's saved protection
+/// list; pass a `to` no field of the type has. The pointer must have no
+/// address, as one restored by `readRDS()` / `unserialize()` has, and must
+/// not have been accessed since (an access lays the list out anew). Call it
+/// from a test-only `#[miniextendr]` function:
+///
+/// ```ignore
+/// /// @param x A pointer restored by `unserialize()`.
+/// /// @param from The R name of the field to drop from the save.
+/// #[miniextendr(noexport)]
+/// pub fn drop_saved_field(x: SEXP, from: String) {
+///     // SAFETY: R's main thread; `x` is an external pointer.
+///     unsafe {
+///         miniextendr_api::externalptr::rewrite_saved_slot_name_for_tests(x, &from, "gone")
+///     };
+/// }
+/// ```
+///
+/// # Panics
+///
+/// When `sexp` has an address, or its saved list has no slot named `from`.
+///
+/// # Safety
+///
+/// Must be called from R's main thread with a valid `EXTPTRSXP`, rooted for
+/// the call.
+pub unsafe fn rewrite_saved_slot_name_for_tests(sexp: SEXP, from: &str, to: &str) {
+    assert!(
+        unsafe { R_ExternalPtrAddr(sexp) }.is_null(),
+        "the pointer still has its Rust value: save and restore it first"
+    );
+    let prot = unsafe { R_ExternalPtrProtected(sexp) };
+    assert!(
+        sidecar::has_slot_names(prot),
+        "the saved protection list has no slot names"
+    );
+    let names = prot.get_attr(SEXP::names_symbol());
+    let len = names.xlength();
+    let at = (PROT_VEC_LEN..len)
+        .find(|&at| crate::list::text_name(names.string_elt(at)) == Some(from))
+        .unwrap_or_else(|| panic!("the save has no `{from}` slot"));
+    // A new names vector: the list's own may be shared.
+    let scope = unsafe { ProtectScope::new() };
+    let renamed = unsafe { scope.protect(Rf_allocVector(SEXPTYPE::STRSXP, len)) };
+    for i in 0..len {
+        let name = if i == at {
+            SEXP::charsxp(to)
+        } else {
+            names.string_elt(i)
+        };
+        renamed.set_string_elt(i, name);
+    }
+    prot.set_names(*renamed);
+}
+
 // endregion
 
 // region: TypedExternalPtr Trait
