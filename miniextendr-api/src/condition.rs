@@ -809,7 +809,7 @@ macro_rules! __mx_condition_data {
 /// `call = none` or `call = <expr>`, then `class = ..`, then `data = ..`,
 /// then the `format!` arguments. `<expr>` is a
 /// [`RCallValue`](crate::RCallValue) or a
-/// [`ConditionCall`](crate::condition::ConditionCall). `class` takes anything
+/// [`ConditionCall`]. `class` takes anything
 /// implementing [`crate::condition::ConditionClass`] (one string or several).
 /// `call = wrapper` / `call = caller` (the `#[miniextendr(call = ...)]`
 /// settings), or a `call` after `class` / `data`, is a compile error: a

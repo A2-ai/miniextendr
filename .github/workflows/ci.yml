@@ -163,10 +163,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The enterprise's allowed-actions list has raven-actions/actionlint, not
+      # the docker://rhysd/actionlint image, which kept this workflow from
+      # starting at all.
       - name: Run actionlint
-        uses: docker://rhysd/actionlint:1.7.12
+        uses: raven-actions/actionlint@v2
         with:
-          args: -color
+          version: 1.7.12
 
   # ===========================================================================
   # Version consistency check
