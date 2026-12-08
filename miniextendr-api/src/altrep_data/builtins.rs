@@ -656,17 +656,15 @@ impl AltrepSerialize for Range<f64> {
 
 impl AltrepLen for Range<i32> {
     fn altrep_len(&self) -> usize {
-        if self.end > self.start {
-            (self.end - self.start) as usize
-        } else {
-            0
-        }
+        self.len()
     }
 }
 
 impl AltIntegerData for Range<i32> {
     fn elt(&self, i: usize) -> i32 {
-        self.start + i as i32
+        self.clone()
+            .nth(i)
+            .expect("ALTREP index is within the range")
     }
 
     fn is_sorted(&self) -> Option<Sortedness> {
