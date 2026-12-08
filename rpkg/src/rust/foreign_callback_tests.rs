@@ -75,3 +75,103 @@ pub fn foreign_frame_call(f: SEXP) -> SEXP {
     // Unprotected since `f()` returned; nothing has allocated since.
     step.value
 }
+
+// region: checked R operations during conversion and callbacks
+
+thread_local! {
+    static COUNTS: std::cell::Cell<[i32; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+fn record(index: usize) {
+    COUNTS.with(|counts| {
+        let mut values = counts.get();
+        values[index] += 1;
+        counts.set(values);
+    });
+}
+
+/// A converted argument or callback local with observable destruction.
+pub struct Counted;
+
+impl Counted {
+    fn new() -> Self {
+        record(0);
+        Self
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        record(1);
+    }
+}
+
+impl miniextendr_api::TryFromSexp for Counted {
+    type Error = miniextendr_api::SexpError;
+
+    fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
+        Ok(Self::new())
+    }
+}
+
+pub struct BindingInput;
+
+impl miniextendr_api::TryFromSexp for BindingInput {
+    type Error = miniextendr_api::SexpError;
+
+    fn try_from_sexp(env: SEXP) -> Result<Self, Self::Error> {
+        use miniextendr_api::SexpExt;
+        if !env.is_environment() {
+            return Err(miniextendr_api::SexpError::InvalidValue(
+                "expected an environment".into(),
+            ));
+        }
+        let _local = Counted::new();
+        let symbol = SEXP::symbol("input");
+        unsafe {
+            #[cfg(r_4_5)]
+            sys::R_getVarEx(
+                symbol,
+                env,
+                miniextendr_api::Rboolean::FALSE,
+                sys::R_UnboundValue,
+            );
+            #[cfg(not(r_4_5))]
+            miniextendr_api::expression::eval_with_handlers(symbol, env);
+        }
+        Ok(Self)
+    }
+}
+
+/// Read an active binding during conversion, after creating the first argument.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_binding_drops(_first: Counted, _second: BindingInput) {
+    record(2);
+}
+
+/// Evaluate the active binding while a callback owns a capture and a local.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_callback_drops(env: SEXP) {
+    let capture = Counted::new();
+    miniextendr_api::with_r_thread(move || {
+        let _local = Counted::new();
+        checked_eval(env);
+        drop(capture);
+        record(2);
+    });
+}
+
+fn checked_eval(env: SEXP) {
+    unsafe { miniextendr_api::expression::eval_with_handlers(SEXP::symbol("input"), env) };
+}
+
+/// Read and reset creation, destruction and dispatch counters.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_drop_counts() -> Vec<i32> {
+    COUNTS.with(|counts| counts.replace([0; 3]).to_vec())
+}
+
+// endregion
