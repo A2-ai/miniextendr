@@ -1977,9 +1977,11 @@ jobs:
   minirextendr:
     name: minirextendr
     runs-on: ubuntu-latest
-    # Tests alone take ~11 min, several of them building scaffolded packages
-    # (a cold miniextendr-api compile each).
-    timeout-minutes: 30
+    # Tests take 15-18 min, several of them building scaffolded packages (a
+    # cold miniextendr-api compile each), and the uncached R dependencies 2-8
+    # min, so the job runs 21-30 min: a 30-min limit cut main's run off in
+    # R CMD check on 8 Dec.
+    timeout-minutes: 45
     needs: changes
     if: needs.changes.outputs.r == 'true' || needs.changes.outputs.rust == 'true'
     env:
