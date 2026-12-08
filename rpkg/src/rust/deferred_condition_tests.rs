@@ -394,10 +394,10 @@ pub fn deferred_finalized_count() -> i32 {
     DEFERRED_FINALIZED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 struct DeferredConnection;
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl miniextendr_api::connection::RConnectionImpl for DeferredConnection {
     fn open(&mut self) -> bool {
         defer_condition!(class = "guard_connection_open", "connection open");
@@ -420,7 +420,7 @@ impl miniextendr_api::connection::RConnectionImpl for DeferredConnection {
     }
 }
 
-#[cfg(feature = "connections")]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 impl Drop for DeferredConnection {
     fn drop(&mut self) {
         defer_warning!("connection drop must not escape finalization");
@@ -428,8 +428,8 @@ impl Drop for DeferredConnection {
 }
 
 /// Connection writes signal locally; close, destroy and Drop suppress queues.
-#[cfg(feature = "connections")]
-#[miniextendr]
+#[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
+#[miniextendr(noexport)]
 pub fn deferred_guard_connection() -> miniextendr_api::SEXP {
     miniextendr_api::connection::RCustomConnection::new()
         .description("deferred conditions")

@@ -157,9 +157,9 @@
 //! the environment it will be forced in) or a forced one: R 4.4 and 4.5 have
 //! no way to ask, and referencing the API's symbols would stop the package
 //! from loading there. Code that calls `state` builds only against R >= 4.6:
-//! declare `Depends: R (>= 4.6)`, or wrap the code in
-//! [`if_r_4_6!`](crate::if_r_4_6), which keeps it only when this crate was
-//! built against R 4.6 or later.
+//! declare `Depends: R (>= 4.6)`, or gate the code on `#[cfg(r_4_6)]`, this
+//! crate's own cfg, which a package's `build.rs` sets for its crate too
+//! (`miniextendr_lint::build_script()`).
 //!
 //! A promise passed on through forwarded dots is a chain of promises; R's
 //! API reads the innermost, so `state(i)` reports whether the innermost was

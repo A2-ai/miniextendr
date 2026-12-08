@@ -9,6 +9,10 @@ keywords.workspace = true
 categories.workspace = true
 description = "Runtime library for miniextendr - safe Rust-R interop with ALTREP, external pointers, and type conversions"
 documentation = "https://docs.rs/miniextendr-api"
+# Not a native library: the key lets build.rs pass its R-version cfgs to the
+# build scripts of dependent crates (`DEP_MINIEXTENDR_API_R_VERSION_CFGS`),
+# which `miniextendr_lint::build_script()` re-emits for them.
+links = "miniextendr_api"
 
 [features]
 default = ["doc-lint"]

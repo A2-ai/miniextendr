@@ -13,7 +13,7 @@
 use crate::SEXP;
 use crate::coerce::TryCoerce;
 
-use super::{RConnectionImpl, RCustomConnection};
+use super::{CustomConnections, RConnectionImpl, RCustomConnection};
 
 /// Capability flags for I/O operations.
 ///
@@ -563,7 +563,10 @@ impl<T: std::io::Read + 'static> RConnectionIo<T> {
     ///     .mode("rb")
     ///     .build_read();
     /// ```
-    pub fn build_read(self) -> SEXP {
+    pub fn build_read(self) -> SEXP
+    where
+        IoRead<T>: CustomConnections,
+    {
         let adapter = IoRead::new(self.inner);
         build_io_connection!(
             adapter,
@@ -596,7 +599,10 @@ impl<T: std::io::Write + 'static> RConnectionIo<T> {
     ///     .mode("wb")
     ///     .build_write();
     /// ```
-    pub fn build_write(self) -> SEXP {
+    pub fn build_write(self) -> SEXP
+    where
+        IoWrite<T>: CustomConnections,
+    {
         let adapter = IoWrite::new(self.inner);
         build_io_connection!(
             adapter,
@@ -617,7 +623,10 @@ impl<T: std::io::Read + std::io::Write + 'static> RConnectionIo<T> {
     /// Build a read-write connection.
     ///
     /// Automatically detects `Read + Write` capabilities and configures the connection accordingly.
-    pub fn build_read_write(self) -> SEXP {
+    pub fn build_read_write(self) -> SEXP
+    where
+        IoReadWrite<T>: CustomConnections,
+    {
         let adapter = IoReadWrite::new(self.inner);
         build_io_connection!(
             adapter,
@@ -638,7 +647,10 @@ impl<T: std::io::Read + std::io::Seek + 'static> RConnectionIo<T> {
     /// Build a read+seek connection.
     ///
     /// Automatically detects `Read + Seek` capabilities and configures the connection accordingly.
-    pub fn build_read_seek(self) -> SEXP {
+    pub fn build_read_seek(self) -> SEXP
+    where
+        IoReadSeek<T>: CustomConnections,
+    {
         let adapter = IoReadSeek::new(self.inner);
         build_io_connection!(
             adapter,
@@ -659,7 +671,10 @@ impl<T: std::io::Write + std::io::Seek + 'static> RConnectionIo<T> {
     /// Build a write+seek connection.
     ///
     /// Automatically detects `Write + Seek` capabilities and configures the connection accordingly.
-    pub fn build_write_seek(self) -> SEXP {
+    pub fn build_write_seek(self) -> SEXP
+    where
+        IoWriteSeek<T>: CustomConnections,
+    {
         let adapter = IoWriteSeek::new(self.inner);
         build_io_connection!(
             adapter,
@@ -694,7 +709,10 @@ impl<T: std::io::Read + std::io::Write + std::io::Seek + 'static> RConnectionIo<
     ///     .class_name("memoryConn")
     ///     .build_read_write_seek();
     /// ```
-    pub fn build_read_write_seek(self) -> SEXP {
+    pub fn build_read_write_seek(self) -> SEXP
+    where
+        IoReadWriteSeek<T>: CustomConnections,
+    {
         let adapter = IoReadWriteSeek::new(self.inner);
         build_io_connection!(
             adapter,
@@ -731,7 +749,10 @@ impl<T: std::io::BufRead + 'static> RConnectionIo<T> {
     ///     .text(true)
     ///     .build_bufread();
     /// ```
-    pub fn build_bufread(self) -> SEXP {
+    pub fn build_bufread(self) -> SEXP
+    where
+        IoBufRead<T>: CustomConnections,
+    {
         let adapter = IoBufRead::new(self.inner);
         build_io_connection!(
             adapter,

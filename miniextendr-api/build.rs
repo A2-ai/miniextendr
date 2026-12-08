@@ -2,7 +2,7 @@
 //!
 //! Sets appropriate stack size linker flags for R-compatible binaries, links
 //! against libR, and emits the R-version cfgs (`r_4_5`, `r_4_6`) of the R it
-//! builds against. The link flags affect tests, examples, and cdylib crates
+//! builds against, passing them on to dependent crates' build scripts. The link flags affect tests, examples, and cdylib crates
 //! that depend on miniextendr-api.
 
 use std::env;
@@ -71,9 +71,19 @@ const R_VERSION_CFGS: &[(u32, u32)] = &[(4, 5), (4, 6)];
 /// Without a readable header (a wasm32 target, which resolves no R here, or
 /// CI's lint job, whose `R_HOME` is an empty directory) every cfg is set:
 /// those builds compile against the newest API.
+///
+/// The cfgs set and every known one also go to the build scripts of the
+/// crates that depend on this one (`links` metadata, read as
+/// `DEP_MINIEXTENDR_API_R_VERSION_CFGS` / `_KNOWN`), where
+/// `miniextendr_lint::build_script()` sets the same cfgs: a package's
+/// `#[cfg(r_4_6)]` then agrees with this crate's.
 fn emit_r_version_cfgs(r_home: Option<&str>) {
-    for (major, minor) in R_VERSION_CFGS {
-        println!("cargo::rustc-check-cfg=cfg(r_{major}_{minor})");
+    let known: Vec<String> = R_VERSION_CFGS
+        .iter()
+        .map(|(major, minor)| format!("r_{major}_{minor}"))
+        .collect();
+    for cfg in &known {
+        println!("cargo::rustc-check-cfg=cfg({cfg})");
     }
     let header = r_home.map(|home| std::path::Path::new(home).join("include/Rversion.h"));
     if let Some(header) = &header {
@@ -95,11 +105,17 @@ fn emit_r_version_cfgs(r_home: Option<&str>) {
             let minor: u32 = define("R_MINOR")?.split('.').next()?.parse().ok()?;
             Some((major, minor))
         });
-    for &(major, minor) in R_VERSION_CFGS {
-        if version.is_none_or(|v| v >= (major, minor)) {
-            println!("cargo::rustc-cfg=r_{major}_{minor}");
-        }
+    let set: Vec<&str> = R_VERSION_CFGS
+        .iter()
+        .zip(&known)
+        .filter(|&(&version_cfg, _)| version.is_none_or(|v| v >= version_cfg))
+        .map(|(_, cfg)| cfg.as_str())
+        .collect();
+    for cfg in &set {
+        println!("cargo::rustc-cfg={cfg}");
     }
+    println!("cargo::metadata=r_version_cfgs={}", set.join(","));
+    println!("cargo::metadata=r_version_cfgs_known={}", known.join(","));
 }
 
 /// Resolve `R_HOME` and link libR; returns `R_HOME`, or `None` on a wasm32

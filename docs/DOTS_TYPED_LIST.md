@@ -195,7 +195,7 @@ Where it is accepted:
 - A `LazyDots` value is `!Send`: it stays on R's main thread.
 - A function without one keeps its wrapper byte for byte.
 
-`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures, one class per class system, and the `lazy_dots_iter_*` / `lazy_dots_get*` fixtures for the iterator and `get`), and `rpkg/tests/testthat/test-lazy-dots.R` tests them. The `state` fixtures (`lazy_dots_states`, `_force_states`, `_envs`, `_eval_masked`) and `gc_stress_lazy_dots_state` are built against R >= 4.6 only, inside `if_r_4_6!`; `rpkg/tests/testthat/test-lazy-dots-state.R` tests them and skips on older R.
+`rpkg/src/rust/lazy_dots_tests.rs` has the fixtures (the readers and forcers, `subset.mx_lazy`, `update.mx_lazy`, `` `[.mx_lazy_grid` ``, the `forward` / `next_method` fixtures, one class per class system, and the `lazy_dots_iter_*` / `lazy_dots_get*` fixtures for the iterator and `get`), and `rpkg/tests/testthat/test-lazy-dots.R` tests them. The `state` fixtures (`lazy_dots_states`, `_force_states`, `_envs`, `_eval_masked`) and `gc_stress_lazy_dots_state` are built against R >= 4.6 only, under `#[cfg(r_4_6)]`; `rpkg/tests/testthat/test-lazy-dots-state.R` tests them and skips on older R.
 
 ### The state of an element: `state(i)`, R >= 4.6
 
@@ -238,23 +238,21 @@ R clears a promise's environment when it forces the promise, so after `force(i)`
 R 4.4 and 4.5 have no way to ask for an element's state or environment, and a package that referenced R 4.6's entry points would fail to load there, so `state` and `DotState` exist only in builds against R 4.6 or later, as extendr's `Dots` does (extendr/extendr#1166). A package compiles against the R it installs into, so code that calls `state` has to be absent from a build against older R. There are two ways:
 
 - **Declare `Depends: R (>= 4.6)`** in `DESCRIPTION`. The package never builds against older R, and the code needs no gate.
-- **Gate the code with `miniextendr_api::if_r_4_6!`**, which keeps what it wraps only when `miniextendr-api` itself was built against R 4.6 or later, exactly the builds that have `state`. `if_r_4_6! { .. }` keeps items (or statements) or expands to nothing; `if_r_4_6! { { .. } else { .. } }` picks a block, for a fallback:
+- **Gate the code with `#[cfg(r_4_6)]`**, `miniextendr-api`'s own cfg, which a package's `build.rs` sets for its crate too (`miniextendr_lint::build_script()`; see [NONAPI.md](NONAPI.md#r-version-cfgs)). A fallback is the same item under `#[cfg(not(r_4_6))]`:
 
   ```rust
-  miniextendr_api::if_r_4_6! {
-      {
-          fn runs_code(dots: &LazyDots, i: usize) -> Option<bool> {
-              Some(matches!(dots.state(i), DotState::Delayed { .. }))
-          }
-      } else {
-          fn runs_code(_: &LazyDots, _: usize) -> Option<bool> {
-              None
-          }
-      }
+  #[cfg(r_4_6)]
+  fn runs_code(dots: &LazyDots, i: usize) -> Option<bool> {
+      Some(matches!(dots.state(i), DotState::Delayed { .. }))
+  }
+
+  #[cfg(not(r_4_6))]
+  fn runs_code(_: &LazyDots, _: usize) -> Option<bool> {
+      None
   }
   ```
 
-  A `#[miniextendr]` function inside the macro exists only on R >= 4.6, and so does its R wrapper. Make it `noexport`: an exported one puts an `export()` in the `NAMESPACE` written on R 4.6 that an install on older R can't satisfy. A package could probe `R_HOME` in its own build script instead, but `miniextendr-api` has no `links` key to pass its R version on, and a second probe can disagree with the one `miniextendr-api` made (a wasm32 target, CI's lint job).
+  A `#[miniextendr]` function under `#[cfg(r_4_6)]` exists only on R >= 4.6, and so does its R wrapper. Make it `noexport`: an exported one puts an `export()` in the `NAMESPACE` written on R 4.6 that an install on older R can't satisfy.
 
 Nothing catches an ungated call on a developer's R 4.6 machine: it fails only when a build against R 4.4 or 4.5 compiles it, in CI or on a user's machine (#1998).
 
