@@ -251,6 +251,13 @@ struct RLogger;
 
 impl Log for RLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
+        // The logger is process-wide, and other tests' dependencies log on
+        // their own threads (globset's "built glob set"), which would land in
+        // the channel a log test drains: tests keep only this crate's records.
+        #[cfg(test)]
+        if metadata.target().split("::").next() != Some(env!("CARGO_CRATE_NAME")) {
+            return false;
+        }
         metadata.level() <= log::max_level()
     }
 
