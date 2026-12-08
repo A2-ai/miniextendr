@@ -32,7 +32,6 @@
 #     just cross-document     - Regenerate docs for both packages
 #     just cross-install      - Build + install both packages
 #     just cross-test         - Run tests for both packages
-#     just cross-check        - Run checks for both packages
 #     just cross-clean        - Clean both packages
 #
 #   Templates:
@@ -1168,10 +1167,6 @@ cross-install:
 [group("cross-package")]
 cross-test:
     cd tests/cross-package && just test-all
-
-[group("cross-package")]
-cross-check:
-    cd tests/cross-package && just check-all
 
 [group("cross-package")]
 cross-clean:

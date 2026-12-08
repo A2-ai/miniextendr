@@ -8,9 +8,9 @@ just cross-install   # build + install both packages
 just cross-test      # run testthat across the pair
 ```
 
-`just cross-check` (R CMD check both) is left out of this loop until #1716 is
-fixed: `devtools::check()` installs from a tarball, and from there the packages'
-relative path dependencies on the workspace crates don't resolve.
+These fixtures install from the repository so Cargo can resolve the workspace
+crates and shared traits by relative path. Use `just r-cmd-check` at the root
+for the release package's tarball check.
 
 The R recipes run in the repo root (`[working-directory("../..")]`), where the
 root `.Rprofile` activates rv, so devtools / roxygen2 / testthat come from rv's
