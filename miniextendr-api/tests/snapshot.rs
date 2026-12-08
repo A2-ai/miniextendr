@@ -184,7 +184,7 @@ fn a_c_null_pointer_in_a_sidecar_is_stored_as_r_null() {
     r_test_utils::with_r_thread(|| {
         register();
         // `Sidecar::<SEXP>::default()` is `Sidecar::new(SEXP::default())`,
-        // and `SEXP::default()` is a C null pointer.
+        // R's `NULL`; `SEXP::null()` is a C null pointer.
         let mut ptr = ExternalPtr::new(Revised {
             n: 1,
             early: Sidecar::default(),

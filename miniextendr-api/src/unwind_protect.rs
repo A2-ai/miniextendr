@@ -121,7 +121,7 @@ pub(crate) unsafe fn raise_rust_condition_via_stop(
     unsafe {
         let helper = crate::deferred_condition::raise_condition_helper();
         let tagged = Rf_protect(tagged_value());
-        let expr = Rf_protect(Rf_lang3(helper, tagged, call.unwrap_or(SEXP::nil())));
+        let expr = Rf_protect(Rf_lang3(helper, tagged, call.unwrap_or_default()));
         // Longjmps through `stop()`; R pops the protect stack on the way out.
         Rf_eval(expr, R_BaseEnv);
     }

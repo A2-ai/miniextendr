@@ -548,9 +548,14 @@ impl SEXP {
 }
 
 impl Default for SEXP {
+    /// R's `NULL` ([`SEXP::nil()`]), not a C null pointer, so a default value
+    /// can go into a list, an attribute or a `Sidecar` slot (#2469).
+    ///
+    /// It reads R's `R_NilValue` global, which R sets when it starts: before
+    /// R is initialized it is a C null pointer still.
     #[inline]
     fn default() -> Self {
-        Self::null()
+        Self::nil()
     }
 }
 
