@@ -2711,7 +2711,7 @@ pub fn gc_stress_dataframe_edit_chain() {
     let xs: Vec<f64> = dense.column("x").expect("select_rows: x column reclaimed");
     assert_eq!(xs[1], 2.0, "select_rows: values corrupted under GC");
 
-    // with_column (append) → rename (in-place) → drop, one chain: every
+    // with_column (append) → rename → drop, one chain: every
     // intermediate link is a rooted handle.
     // SAFETY: R main thread (this fn builds SEXPs throughout). `with_column`'s
     // caller contract: the column SEXP must stay reachable across the call.
@@ -2739,7 +2739,7 @@ pub fn gc_stress_dataframe_edit_chain() {
         .expect("chain: doubled column reclaimed");
     assert_eq!(doubled[3], 6, "chain: appended values corrupted under GC");
 
-    // prepend_column, then strip_prefix (in-place forward).
+    // prepend_column, then strip_prefix.
     // SAFETY: as above — root the column across the call.
     let idcol = unsafe {
         OwnedProtect::new(
@@ -2760,7 +2760,7 @@ pub fn gc_stress_dataframe_edit_chain() {
         "prepend_column/strip_prefix: names corrupted under GC"
     );
 
-    // with_column (in-place replace path): re-roots the same frame.
+    // with_column replaces one column in a new rooted frame.
     // SAFETY: as above — root the column across the call.
     let replcol = unsafe {
         OwnedProtect::new(
