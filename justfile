@@ -272,11 +272,17 @@ test-rpkg *cargo_flags:
     set -euo pipefail
     root="{{justfile_directory()}}"
     cd "$root/rpkg/src/rust"
+    set -- {{cargo_flags}}
+    # The unoptimized fixture binary exceeds Apple's 24-bit compact-unwind
+    # offset limit (#2464). Optimize just the fixture crate for this test link.
+    if [[ "$OSTYPE" == darwin* ]]; then
+        set -- --config profile.test.package.miniextendr.opt-level=1 "$@"
+    fi
     CARGO_TARGET_DIR="$root/rpkg/rust-target" cargo test --workspace --no-fail-fast \
         --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" \
         --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" \
         --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" \
-        {{cargo_flags}}
+        "$@"
 
 # Run miniextendr-lint on rpkg (checks #[miniextendr] consistency)
 # The lint runs as a build script; this command triggers it via cargo check.
