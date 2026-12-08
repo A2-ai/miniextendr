@@ -12,6 +12,8 @@
 # `SavedEnv` and `SavedS3` are serde, `PlainR6` is not. `SavedPositive`
 # refuses to decode a negative count. `SavedRecord` leaves an empty note and a
 # zero weight out of its save, as an older version would have saved it.
+# `SavedLate` has two `Sidecar<SEXP>` fields; `saved_drop_field()` makes a
+# save of it read as one by a version without `late`.
 # `saved_rewrite_type()` makes a save read as made by a type at another path:
 # one saved before the type moved to another module, or another type.
 # `SavedShapes` holds values the general serde-to-R mapping can't read back
@@ -100,6 +102,73 @@ test_that("a save read back and saved again before any access keeps its value", 
   # Attached, it saves its current value.
   back$bump()
   expect_identical(reload(back)$value(), 9L)
+})
+
+test_that("a sidecar field a save has no slot for reads NULL, and the object saves again", {
+  # A new object's `Sidecar<SEXP>` fields start as R's `NULL`.
+  obj <- SavedLate$new(1L)
+  expect_no_warning(expect_null(obj$late))
+  expect_identical(reload(obj)$value(), 1L)
+  obj$early <- list(1, "a")
+  obj$late <- "late"
+  back <- reload(obj)
+  # As saved by a version of `SavedLate` without `late`.
+  saved_drop_field(ptr_of(back), "late")
+  expect_identical(back$value(), 1L)
+  expect_no_warning(expect_null(back$late))
+  expect_identical(back$early, list(1, "a"))
+  again <- reload_rds(back)
+  expect_identical(again$value(), 1L)
+  expect_null(again$late)
+  expect_identical(again$early, list(1, "a"))
+})
+
+test_that("a save without a sidecar field's slot reads back and saves again in a fresh R process", {
+  skip_on_os("windows")
+  skip_if_not_installed("callr")
+  path <- tempfile(fileext = ".rds")
+  on.exit(unlink(path), add = TRUE)
+  obj <- SavedLate$new(2L)
+  obj$early <- "kept"
+  obj$late <- "dropped"
+  back <- reload(obj)
+  saved_drop_field(ptr_of(back), "late")
+  # Saved before any access: the file has no `late` slot.
+  saveRDS(back, path)
+  out <- callr::r(
+    function(path) {
+      x <- readRDS(path)
+      value <- x$value()
+      warnings <- character()
+      late <- withCallingHandlers(
+        x$late,
+        warning = function(w) {
+          warnings <<- c(warnings, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }
+      )
+      again_path <- tempfile(fileext = ".rds")
+      saveRDS(x, again_path)
+      again <- readRDS(again_path)
+      list(
+        value = value,
+        late = late,
+        warnings = warnings,
+        early = x$early,
+        again_value = again$value(),
+        again_late = again$late,
+        again_early = again$early
+      )
+    },
+    args = list(path = path)
+  )
+  expect_identical(out$value, 2L)
+  expect_null(out$late)
+  expect_identical(out$warnings, character())
+  expect_identical(out$early, "kept")
+  expect_identical(out$again_value, 2L)
+  expect_null(out$again_late)
+  expect_identical(out$again_early, "kept")
 })
 
 test_that("a save while a call holds the object mutably is a borrow conflict", {
