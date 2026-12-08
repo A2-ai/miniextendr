@@ -484,7 +484,7 @@ pub unsafe fn make_rust_condition_value_with_data(
         // are protected until the list roots them. A given call R can't build
         // would raise an R error while building it, so it falls back to the
         // captured call.
-        let captured = call.unwrap_or(SEXP::nil());
+        let captured = call.unwrap_or_default();
         let call_sexp = match call_choice {
             ConditionCall::Inherit => captured,
             ConditionCall::None => scope.protect_raw(SEXP::scalar_logical(false)),

@@ -120,9 +120,9 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 /// - **Pending.** [`Sidecar::new(v)`](Sidecar::new) and [`Default`]
 ///   (`Sidecar::new(T::default())`) convert `v` to its R object and hold it
 ///   as a pending value in the struct, rooted in a main-thread pool until a
-///   slot holds it or the last copy drops. A conversion that gives a C null
-///   pointer (`SEXP::default()`, so `Sidecar::<SEXP>::default()`) holds R's
-///   `NULL` instead. That is the only state a `Sidecar` has: before the
+///   slot holds it or the last copy drops. `Sidecar::<SEXP>::default()` holds
+///   R's `NULL`, and so does a conversion that gives a C null pointer
+///   (`SEXP::null()`). That is the only state a `Sidecar` has: before the
 ///   struct is wrapped, after `*ptr = Engine::new(..)`, after
 ///   `ExternalPtr::into_inner`. They run on R's main thread; any other
 ///   thread panics. A `Sidecar` is `!Send`, so a pending value, and the
@@ -249,7 +249,7 @@ impl<T: IntoR + 'static> Sidecar<T> {
     ///
     /// Converts `value` with `IntoR` and roots the R object until a slot
     /// holds it, so a fresh R value is safe from here on. A C null pointer
-    /// (`SEXP::null()`, which `SEXP::default()` is) is stored as R's `NULL`.
+    /// (`SEXP::null()`) is stored as R's `NULL`.
     ///
     /// # Panics
     ///
@@ -265,7 +265,6 @@ impl<T: IntoR + 'static> Sidecar<T> {
         let (sexp, key) = crate::with_r_thread(move || {
             let sexp = value.into_sexp();
             // A C null pointer in a slot crashes the getters and `serialize()`.
-            // `Sidecar::<SEXP>::default()`, which `#[serde(skip)]` uses, gives one.
             let sexp = if sexp.is_null_ptr() {
                 SEXP::nil()
             } else {
