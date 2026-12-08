@@ -142,7 +142,8 @@ links R's libraries. The package still builds, and its unresolved `dgemm_` /
 `dgesv_` bind at load time to whatever BLAS/LAPACK the R process already has
 (on CRAN macOS R 4.6, `dgesv_` then comes from Apple Accelerate's
 `libLAPACK.dylib`, not R's `libRlapack`), or fail to resolve where there is
-none. Use the forwarding feature.
+none. The package build issues MXL205 when Cargo enabled the API feature
+without enabling the R package feature. Use the forwarding feature above.
 
 `$(FLIBS)` names the Fortran runtime R was built with. On macOS that is
 `-L/opt/gfortran/... -lgfortran`: installing such a package from source needs

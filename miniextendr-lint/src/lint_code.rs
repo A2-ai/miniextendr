@@ -37,6 +37,8 @@ pub enum LintCode {
     /// Doc link `[...pkg::topic...]` into an R package that is neither the
     /// package itself, a `DESCRIPTION` dependency, nor shipped with R.
     MXL204,
+    /// API BLAS/LAPACK enabled without the R package feature that configures its link.
+    MXL205,
     // endregion
 
     // region: P2: Safety
@@ -82,6 +84,7 @@ impl LintCode {
             | Self::MXL121
             | Self::MXL203
             | Self::MXL204
+            | Self::MXL205
             | Self::MXL300
             | Self::MXL301
             | Self::MXL302
