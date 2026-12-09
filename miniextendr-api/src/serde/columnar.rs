@@ -2572,16 +2572,6 @@ struct VariantInfo {
     tag_field: Option<String>,
 }
 
-fn extract_variant_info<T: Serialize>(row: &T) -> Option<VariantInfo> {
-    let mut ext = VariantNameExtractor::default();
-    let _ = row.serialize(&mut ext);
-    ext.name.map(|name| VariantInfo {
-        name,
-        is_unit: ext.is_unit,
-        tag_field: ext.tag_field,
-    })
-}
-
 // region: VariantNameExtractor
 
 #[derive(Default)]
@@ -2640,7 +2630,7 @@ impl ser::SerializeStruct for TagStructCapture<'_> {
         if !self.first_done {
             self.first_done = true;
             let mut ve = ValueExtractor::default();
-            let _ = value.serialize(&mut ve);
+            value.serialize(&mut ve)?;
             if let ExtractedValue::Str(s) = ve.value {
                 self.parent.name = Some(s);
                 self.parent.tag_field = Some(key.to_string());
@@ -2670,11 +2660,7 @@ impl ser::SerializeMap for TagMapCapture<'_> {
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), RSerdeError> {
         if !self.first_done {
-            let mut ve = ValueExtractor::default();
-            let _ = key.serialize(&mut ve);
-            if let ExtractedValue::Str(s) = ve.value {
-                self.pending_key = Some(s);
-            }
+            self.pending_key = Some(column_key(key)?);
         }
         Ok(())
     }
@@ -2684,7 +2670,7 @@ impl ser::SerializeMap for TagMapCapture<'_> {
             self.first_done = true;
             let key = self.pending_key.take().unwrap_or_default();
             let mut ve = ValueExtractor::default();
-            let _ = value.serialize(&mut ve);
+            value.serialize(&mut ve)?;
             if let ExtractedValue::Str(s) = ve.value {
                 self.parent.name = Some(s);
                 self.parent.tag_field = Some(key);
@@ -2792,10 +2778,14 @@ impl<'a> ser::Serializer for &'a mut VariantNameExtractor {
         Ok(())
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, RSerdeError> {
-        Err(RSerdeError::Message("seq in variant extractor".into()))
+        Err(RSerdeError::Message(
+            "expected an enum, found a sequence".into(),
+        ))
     }
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, RSerdeError> {
-        Err(RSerdeError::Message("tuple in variant extractor".into()))
+        Err(RSerdeError::Message(
+            "expected an enum, found a tuple".into(),
+        ))
     }
     fn serialize_tuple_struct(
         self,
@@ -2803,7 +2793,7 @@ impl<'a> ser::Serializer for &'a mut VariantNameExtractor {
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, RSerdeError> {
         Err(RSerdeError::Message(
-            "tuple_struct in variant extractor".into(),
+            "expected an enum, found a tuple struct".into(),
         ))
     }
     fn serialize_tuple_variant(
@@ -3125,20 +3115,19 @@ pub fn vec_to_dataframe_split<T: Serialize>(
     }
 
     // Phase 1: extract variant info for each row.
-    let infos: Vec<VariantInfo> = {
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            match extract_variant_info(row) {
-                Some(info) => out.push(info),
-                None => {
-                    return Err(RSerdeError::Message(
-                        "vec_to_dataframe_split: row has no variant — use vec_to_dataframe for plain structs".into(),
-                    ));
-                }
-            }
-        }
-        out
-    };
+    let mut infos = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut ext = VariantNameExtractor::default();
+        row.serialize(&mut ext)?;
+        let name = ext.name.ok_or_else(|| RSerdeError::Message(
+            "vec_to_dataframe_split: row has no variant — use vec_to_dataframe for plain structs".into(),
+        ))?;
+        infos.push(VariantInfo {
+            name,
+            is_unit: ext.is_unit,
+            tag_field: ext.tag_field,
+        });
+    }
 
     // Detect internally-tagged enum style from the first row carrying one.
     let tag_field: Option<&str> = infos.iter().find_map(|i| i.tag_field.as_deref());
@@ -4050,7 +4039,7 @@ fn flatten_enum_field<M: ser::SerializeMap, V: ?Sized + Serialize>(
     // field — yields `name` *and* `tag_field`; `Option::None` yields neither but
     // sets `is_none`; a scalar / sequence yields nothing at all.
     let mut ext = VariantNameExtractor::default();
-    let _ = value.serialize(&mut ext);
+    value.serialize(&mut ext).map_err(ser::Error::custom)?;
 
     let name = match ext.name {
         Some(name) => name,
