@@ -292,7 +292,8 @@ test_that("conversions maps work", {
 
 test_that("in-place list modification works", {
   x <- list(1L, 2L)
-  conv_list_mut_set_first(x)
+  expect_identical(conv_list_mut_set_first(list()), 0L)
+  expect_identical(conv_list_mut_set_first(x), length(x))
   expect_equal(x[[1]], 99L)
 })
 
