@@ -90,6 +90,20 @@ pub fn build_script() {
         }
     };
 
+    // Cargo-built binaries link via miniextendr-api's rustc-link-lib. An R
+    // package links its static archive separately through configure/Makevars.
+    if env::var_os("DEP_MINIEXTENDR_API_BLAS_LAPACK").is_some()
+        && env::var_os("CARGO_FEATURE_BLAS_LAPACK").is_none()
+        && description::locate(&manifest_dir).is_some()
+    {
+        println!(
+            "cargo::warning={} miniextendr-api/blas-lapack is active without the R package's blas-lapack feature. \
+             In src/rust/Cargo.toml, move it from the dependency to [features] blas-lapack = [\"miniextendr-api/blas-lapack\"] \
+             and enable that package feature in configure so Makevars links R's LAPACK and BLAS.",
+            LintCode::MXL205
+        );
+    }
+
     for directive in build_directives(&manifest_dir) {
         println!("{directive}");
     }

@@ -20,6 +20,12 @@ fn main() -> Result<(), String> {
 
     emit_r_version_cfgs(r_home.as_deref());
 
+    // Cargo resolves this feature on the dependency even when the R package
+    // has no forwarding feature. Its build script checks the two together.
+    if env::var_os("CARGO_FEATURE_BLAS_LAPACK").is_some() {
+        println!("cargo::metadata=blas_lapack=1");
+    }
+
     // Ensure rebuild on feature changes
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_NONAPI");
     Ok(())
