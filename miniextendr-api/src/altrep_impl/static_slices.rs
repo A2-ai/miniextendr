@@ -95,12 +95,10 @@ impl crate::altrep_traits::AltInteger for &'static [i32] {
         let data =
             unsafe { <&'static [i32] as crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
         crate::altrep_data::AltIntegerData::sum(data, narm)
-            .map(|s| {
-                if s >= i32::MIN as i64 && s <= i32::MAX as i64 {
-                    crate::SEXP::scalar_integer(s as i32)
-                } else {
-                    crate::SEXP::scalar_real(s as f64)
-                }
+            .map(|s| match i32::try_from(s) {
+                // R reserves the smallest integer for NA.
+                Ok(i) if i != i32::MIN => crate::SEXP::scalar_integer(i),
+                _ => crate::SEXP::scalar_real(s as f64),
             })
             .unwrap_or(crate::SEXP::null())
     }

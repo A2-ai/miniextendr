@@ -8,6 +8,56 @@ use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{IntoR, IntoRAltrep, Rcomplex};
 
 #[test]
+fn integer_sums_at_the_na_sentinel_match_base_r() {
+    use miniextendr_api::{SexpExt, expression::RCall};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let class = miniextendr_api::altrep::generic_altrep_class::<&'static [i32]>(|| {
+            "StorageAuditStaticInts".into()
+        });
+        for pair in [
+            &[-i32::MAX, 0][..],
+            &[-i32::MAX, -1],
+            &[-i32::MAX, -2],
+            &[i32::MAX, 1],
+            &[i32::MIN, 2],
+        ] {
+            let plain = OwnedProtect::new(pair.into_sexp());
+            let owned = OwnedProtect::new(pair.to_vec().into_sexp_altrep());
+            let storage = miniextendr_api::ExternalPtr::new(pair);
+            let data = OwnedProtect::new(storage.as_sexp());
+            let borrowed =
+                OwnedProtect::new(class.new_altrep(data.get(), miniextendr_api::SEXP::nil()));
+            for na_rm in [false, true] {
+                let flag = OwnedProtect::new(na_rm.into_sexp());
+                let expected = OwnedProtect::new(
+                    RCall::new("sum")
+                        .arg(plain.get())
+                        .named_arg("na.rm", flag.get())
+                        .eval_base()
+                        .unwrap(),
+                );
+                for input in [owned.get(), borrowed.get()] {
+                    let actual = OwnedProtect::new(
+                        RCall::new("sum")
+                            .arg(input)
+                            .named_arg("na.rm", flag.get())
+                            .eval_base()
+                            .unwrap(),
+                    );
+                    assert!(
+                        actual.get().is_identical(expected.get()),
+                        "{pair:?} na.rm={na_rm}: got {:?}, expected {:?}",
+                        actual.get().type_of(),
+                        expected.get().type_of()
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn materialized_logical_writes_reach_elt() {
     r_test_utils::with_r_thread(|| {
         let x = unsafe { OwnedProtect::new(vec![true, false].into_sexp_altrep()) };
