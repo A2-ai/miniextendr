@@ -179,10 +179,8 @@ precious-list root and dereferences to the view. Every Rust-side constructor
 returns the handle.
 
 The new-frame producers (`drop`, `select`, `select_rows`, `prepend_column`,
-`with_column`) also return `BuiltDataFrame`, so constructor → edit chains are
-rooted at every link and safe across R allocations (#1247). `rename` /
-`strip_prefix` edit the `names` attribute in place; on a `BuiltDataFrame`
-receiver the handle carries through the chain.
+`with_column`, `rename`, `strip_prefix`) also return `BuiltDataFrame`, so constructor → edit chains are
+rooted at every link and safe across R allocations (#1247). Column edits leave their input frame intact.
 
 `select_rows(&[usize])` (0-based row indices, in output order; also what
 `group_by` sub-frames are cut with) takes a row of every column, as
@@ -207,7 +205,7 @@ let values: Vec<f64> = df.column("value").unwrap();   // typed column accessor
 let raw: SEXP = df.column_raw("sensor").unwrap();      // untyped column SEXP
 
 let df = df
-    .rename("value", "reading")  // rename a column (in place)
+    .rename("value", "reading")  // return the renamed frame
     .drop("time")                // remove a column
     .select(&["sensor", "reading"]); // keep/reorder a subset — still a rooted BuiltDataFrame
 ```
@@ -235,7 +233,7 @@ frame:
 | Producer | dplyr `grouped_df` / `rowwise_df` input |
 |---|---|
 | `select_rows` | always returned ungrouped: the selected rows no longer match the cached row indices |
-| `drop`, `select`, `prepend_column` | grouping kept while every grouping column stays unchanged; ungrouped when one is removed or replaced |
+| `drop`, `select`, `prepend_column`, `with_column` (replace), `rename`, `strip_prefix` | grouping kept while every grouping column stays unchanged; ungrouped when a key is renamed, removed or replaced |
 | `with_column`, appending | grouping kept (a new column is never a grouping column) |
 
 "Ungrouped" means the `groups` attribute and the `grouped_df` / `rowwise_df`
@@ -249,10 +247,7 @@ with `group_by_multi` in Rust, or with
 
 Any other attribute indexed by row is copied as it is. A package that keeps
 one has to rebuild it after a row subset, as `?dplyr_row_slice` asks of its
-methods. The in-place edits (`rename`, `strip_prefix`, the replace path of
-`with_column`) change the frame they are given and leave its attributes
-alone, `groups` included, even when they rename or overwrite a grouping
-column (#1702).
+methods.
 
 ## `#[derive(DataFrameRow)]` in depth
 

@@ -301,7 +301,10 @@ test_that("frame-attribute copy and ungrouping survive gctorture", {
       miniextendr:::dataframe_select_rows(df, c(2L, 2L, 3L)),
       miniextendr:::dataframe_drop_column(gdf, "g"),
       miniextendr:::dataframe_select_columns(gdf, c("v", "g")),
-      miniextendr:::dataframe_prepend_column(gdf, "id", 4:1)
+      miniextendr:::dataframe_prepend_column(gdf, "id", 4:1),
+      miniextendr:::dataframe_rename(gdf, "g", "key"),
+      miniextendr:::dataframe_strip_prefix(gdf, "v"),
+      miniextendr:::dataframe_with_column(gdf, "g", 4:1)
     )
   }
   ref <- run()
@@ -310,4 +313,40 @@ test_that("frame-attribute copy and ungrouping survive gctorture", {
   out <- run()
   gctorture(old)
   expect_identical(out, ref)
+})
+
+test_that("editing grouped columns preserves the input and drops stale keys", {
+  g <- hand_grouped()
+  for (out in list(
+    miniextendr:::dataframe_rename(g, "g", "key"),
+    miniextendr:::dataframe_strip_prefix(g, "g"),
+    miniextendr:::dataframe_with_column(g, "g", 4:1)
+  )) {
+    expect_identical(class(out), tibble_class)
+    expect_null(attr(out, "groups"))
+    expect_identical(attr(out, "meta"), "m")
+  }
+  for (out in list(
+    miniextendr:::dataframe_rename(g, "v", "value"),
+    miniextendr:::dataframe_strip_prefix(g, "v"),
+    miniextendr:::dataframe_with_column(g, "v", 4:1),
+    miniextendr:::dataframe_with_column(g, "g", g$g)
+  )) {
+    expect_identical(attr(out, "groups"), attr(g, "groups"))
+    expect_identical(class(out), class(g))
+  }
+  expect_identical(g, hand_grouped())
+})
+
+test_that("editing a rowwise id ungroups and editing another column keeps its rows", {
+  skip_if_not_installed("dplyr")
+  g <- dplyr::rowwise(data.frame(id = c("a", "b"), v = 1:2), id)
+  expect_s3_class(miniextendr:::dataframe_rename(g, "v", "value"), "rowwise_df")
+  for (out in list(miniextendr:::dataframe_rename(g, "id", "key"),
+                   miniextendr:::dataframe_with_column(g, "id", c("c", "d")))) {
+    expect_identical(class(out), tibble_class)
+    expect_null(attr(out, "groups"))
+  }
+  expect_identical(names(g), c("id", "v"))
+  expect_identical(dplyr::group_vars(g), "id")
 })

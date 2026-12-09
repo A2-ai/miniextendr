@@ -267,11 +267,12 @@ fn built_data_frame_no_op_and_empty_edits() {
             assert_eq!(same.as_sexp(), original);
             assert_eq!(same.names().unwrap(), ["id", "label"]);
 
-            // Replacing a column writes into the same frame.
+            // Keep the original root while reading both frames after collections.
             let replacement = Preserved::new(vec![10, 20]);
-            let replaced = same.with_column("id", replacement.as_sexp());
-            assert_eq!(replaced.as_sexp(), original);
+            let replaced = (*same).with_column("id", replacement.as_sexp());
+            assert_ne!(replaced.as_sexp(), original);
             allocation_burst();
+            assert_eq!(same.column::<Vec<i32>>("id"), Some(vec![1, 2]));
             assert_eq!(replaced.column::<Vec<i32>>("id"), Some(vec![10, 20]));
 
             // No rows: every column keeps its type.
