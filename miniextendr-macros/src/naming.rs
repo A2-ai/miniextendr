@@ -35,6 +35,10 @@ pub(crate) fn unraw(ident: &syn::Ident) -> syn::Ident {
 /// as a Rust identifier for a generated struct field or binding. Keywords come
 /// back raw so `type` emits `r#type` instead of an unparsable token stream.
 pub(crate) fn name_ident(name: &str) -> syn::Ident {
+    // syn accepts `gen` as a plain identifier, but generated tokens use Rust 2024.
+    if name == "gen" {
+        return syn::Ident::new_raw(name, proc_macro2::Span::call_site());
+    }
     syn::parse_str::<syn::Ident>(name)
         .unwrap_or_else(|_| syn::Ident::new_raw(name, proc_macro2::Span::call_site()))
 }
