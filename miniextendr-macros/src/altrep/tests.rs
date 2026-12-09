@@ -121,3 +121,13 @@ fn errors_point_at_the_way_out() {
         "{err}"
     );
 }
+
+#[test]
+fn explicit_class_name_rejects_an_interior_nul() {
+    let err = expand(quote! {
+        #[altrep(class = "Count\0Class")]
+        struct Counts(Vec<i32>);
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("NUL"), "{err}");
+}
