@@ -112,38 +112,6 @@ takes, so only a nested call or the first after an exit makes a token.
 **Invariant**: The token is created on first use on the main thread and remains
 valid for the entire R session.
 
-## Stack Checking (nonapi feature)
-
-R tracks stack bounds to detect overflow:
-- `R_CStackStart` - top of main thread's stack
-- `R_CStackLimit` - stack size limit
-- `R_CStackDir` - growth direction
-
-On non-main threads, these values are invalid. `StackCheckGuard` disables
-checking by setting `R_CStackLimit = usize::MAX`:
-
-```rust
-// thread.rs
-impl StackCheckGuard {
-    pub fn disable() -> Self {
-        let prev_count = STACK_GUARD_COUNT.fetch_add(1, Ordering::SeqCst);
-        if prev_count == 0 {
-            let original = get_r_cstack_limit();
-            ORIGINAL_STACK_LIMIT.store(original, Ordering::SeqCst);
-            unsafe { set_r_cstack_limit(usize::MAX); }
-        }
-        Self { _private: () }
-    }
-}
-```
-
-The atomic refcount only coordinates restoration of the process-global value;
-it does not make R's global state, garbage collector, or API thread-safe.
-Writing R Extensions requires package R API calls to remain on the main thread
-and says packages must not change these stack globals for secondary-thread R
-calls. Package code must keep every R API call on the main thread instead. Removal or
-relocation of these misleading helpers is tracked in #1352.
-
 ## Allocator Safety
 
 The R-backed allocator (`allocator.rs`) calls `Rf_allocVector`, which must run
@@ -191,7 +159,6 @@ will cause all subsequent thread checks to be incorrect.
 | `AltrepSexp` | !Send + !Sync; materialization on main thread only |
 | SEXP (via `TryFromSexp`) | ALTREP auto-materialized before function body runs |
 | `R_CONTINUATION_TOKEN` | Created once, preserved for session lifetime |
-| `StackCheckGuard` | Legacy process-global restoration only; not package thread safety (#1352) |
 | Allocator | Main thread only; panic otherwise |
 | Pointer APIs | Main thread only; panic otherwise |
 

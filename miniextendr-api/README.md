@@ -165,19 +165,8 @@ Most FFI wrappers are checked via `#[r_ffi_checked]`: they call
 any other thread. Use `*_unchecked` variants only when you have explicitly
 arranged safe context.
 
-### Advanced stack controls (`nonapi`)
-
-The `nonapi` feature exposes legacy utilities that alter R's process-global
-C-stack bounds:
-
-- `spawn_with_r` / `scope_with_r` / `RThreadBuilder`
-- `StackCheckGuard` or `with_stack_checking_disabled`
-
-These controls remove only R's stack-address check. They do **not** make R's
-global state, garbage collector, error signaling, or C API safe on a secondary
-thread. R package code must keep every R API call on the recorded main thread.
-Removal or relocation of this
-misleading public surface is tracked in #1352.
+Use `RThreadBuilder` to set the stack size for Rust computation on a spawned
+thread. Join the thread and convert the Rust result to R on the main thread.
 
 ## Rayon integration (`rayon` feature)
 
@@ -207,7 +196,7 @@ Default features:
 
 | Feature | Description |
 |---------|-------------|
-| `nonapi` | Enables non-API R symbols such as stack controls and mutable `DATAPTR`. May break with R updates or trigger CRAN warnings. |
+| `nonapi` | Enables non-API R symbols such as mutable `DATAPTR`. May break with R updates or trigger CRAN warnings. |
 | `rayon` | Parallel iterators and Rayon-aware helpers. |
 | `connections` | Experimental custom R connection framework. |
 | `indicatif` | Progress bars routed through R connections/the console. Requires `nonapi` and `connections`. |

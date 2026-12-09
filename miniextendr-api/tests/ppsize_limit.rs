@@ -52,27 +52,11 @@ fn initialize_r_with_small_ppsize() {
 
         miniextendr_api::backtrace::miniextendr_panic_hook();
         miniextendr_api::miniextendr_runtime_init();
-        disable_r_stack_checking();
 
         assert!(
             miniextendr_engine::r_initialized_sentinel(),
             "Rf_initialize_R did not set C stack sentinels"
         );
-    }
-}
-
-fn disable_r_stack_checking() {
-    #[cfg(feature = "nonapi")]
-    {
-        miniextendr_api::thread::disable_stack_checking_permanently();
-    }
-
-    #[cfg(not(feature = "nonapi"))]
-    unsafe {
-        unsafe extern "C" {
-            static mut R_CStackLimit: usize;
-        }
-        R_CStackLimit = usize::MAX;
     }
 }
 

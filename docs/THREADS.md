@@ -1,7 +1,7 @@
 # Thread Safety in miniextendr
 
-This document explains miniextendr's main-thread contract and the limits of
-its legacy non-API stack controls.
+Packages call R on the thread that loaded the package. They can spawn Rust
+threads for computation and convert the results to R after joining.
 
 ## Non-negotiable rule: R API calls stay on R's main thread
 
@@ -79,15 +79,6 @@ that execution is on R's main thread, such as an ALTREP callback, an
 `R_UnwindProtect` body, or a `with_r_thread` closure. They are never an escape
 hatch for calling R from another thread.
 
-### Legacy non-API stack controls
-
-The `nonapi` feature currently exposes `StackCheckGuard`, `spawn_with_r`,
-`scope_with_r`, and `with_stack_checking_disabled`; `RThreadBuilder` is always
-available for stack sizing. These APIs can alter R's process-global stack
-check, but they do not satisfy R's other threading invariants and must not be
-used by packages for off-main R calls. Their removal or relocation to a
-narrowly contracted embedded-R surface is tracked in #1352.
-
 ## Stack Size Requirements
 
 ### Automatic Configuration
@@ -120,10 +111,8 @@ R doesn't enforce a specific stack size - it uses whatever the OS provides:
 | macOS | ~8 MiB | `sysctl KERN_USRSTACK` |
 | Windows | **64 MiB** | Linker flag (since R 4.2) |
 
-Rust's default spawned-thread stack is commonly **2 MiB**, which may be
-insufficient for a stack-heavy pure-Rust workload. The comparison explains the
-legacy sizing constants; it does not make R evaluation on those threads
-supported.
+For a stack-heavy Rust computation, `RThreadBuilder::new()` reserves
+8 MiB by default. Use `.stack_size(bytes)` to choose a different size.
 
 ### Available Constants
 
@@ -160,9 +149,8 @@ fn normalized(x: Vec<f64>) -> Vec<f64> {
 
 ### ALTREP Callbacks
 
-ALTREP methods are called by R on the main thread, so they do not need
-`StackCheckGuard`. If an ALTREP method spawns threads, keep those closures
-Rust-only, join them, and perform any R API work back in the original callback.
+R calls ALTREP methods on the main thread. If a method spawns threads, keep
+those closures Rust-only, join them, and perform R API work in the original callback.
 
 ### ALTREP and Thread Safety
 
@@ -285,18 +273,6 @@ panic hook.
 Source: `miniextendr-api/src/thread.rs` (init and shutdown),
 `miniextendr-api/src/backtrace.rs` (panic hook install/uninstall).
 
-## Non-API Functions Used
-
-These are gated behind `feature = "nonapi"` and may break with R updates:
-
-| Symbol | Purpose |
-|--------|---------|
-| `R_CStackStart` | Stack top address |
-| `R_CStackLimit` | Stack limit (set to `usize::MAX` to disable) |
-| `R_CStackDir` | Stack growth direction |
-
-See [NONAPI.md](NONAPI.md) for the full tracking document.
-
 ## Known Limitations
 
 - **Async/await is not supported.** R's C API is single-threaded and synchronous; use blocking I/O or R-level parallelism (mirai, callr). See [GAPS.md](GAPS.md#43-asyncawait-support).
@@ -311,7 +287,6 @@ See [GAPS.md](GAPS.md) for the full catalog of known limitations.
 
 - [SAFETY.md](SAFETY.md) -- Safety invariants and the main-thread model
 - [ERROR_HANDLING.md](ERROR_HANDLING.md) -- Panic handling and R error propagation
-- [FEATURES.md](FEATURES.md#nonapi) -- The `nonapi` feature flag and legacy stack controls
 - [RAYON.md](RAYON.md) -- Parallel iteration with Rayon
 
 ## References

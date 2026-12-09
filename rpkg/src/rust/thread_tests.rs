@@ -1,7 +1,7 @@
 //! Tests for RThreadBuilder and thread safety.
 
 use miniextendr_api::miniextendr;
-use miniextendr_api::prelude::{SEXP, SexpExt};
+use miniextendr_api::prelude::SEXP;
 use miniextendr_api::thread::RThreadBuilder;
 
 /// Test RThreadBuilder spawn with explicit stack size and thread name.
@@ -10,11 +10,8 @@ use miniextendr_api::thread::RThreadBuilder;
 /// \dontrun{
 /// unsafe_C_test_r_thread_builder()
 /// unsafe_C_test_r_thread_builder_spawn_join()
-/// unsafe_C_test_spawn_with_r_lean_stack()
-/// unsafe_C_test_stack_check_guard_lean()
 /// }
 /// @aliases unsafe_C_test_r_thread_builder unsafe_C_test_r_thread_builder_spawn_join
-///   unsafe_C_test_spawn_with_r_lean_stack unsafe_C_test_stack_check_guard_lean
 #[miniextendr(noexport)]
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
@@ -23,9 +20,8 @@ pub unsafe extern "C-unwind" fn C_test_r_thread_builder() -> SEXP {
         .stack_size(16 * 1024 * 1024) // 16 MiB
         .name("test-r-worker".to_string())
         .spawn(|| {
-            // mxl::allow(MXL301)
-            let sexp = unsafe { crate::raw_ffi::Rf_ScalarInteger(123) };
-            sexp.as_integer().unwrap()
+            assert_eq!(std::thread::current().name(), Some("test-r-worker"));
+            123
         })
         .expect("failed to spawn thread");
 
@@ -39,11 +35,7 @@ pub unsafe extern "C-unwind" fn C_test_r_thread_builder() -> SEXP {
 #[allow(non_snake_case)]
 pub unsafe extern "C-unwind" fn C_test_r_thread_builder_spawn_join() -> SEXP {
     let result = RThreadBuilder::new()
-        .spawn_join(|| {
-            // mxl::allow(MXL301)
-            let sexp = unsafe { crate::raw_ffi::Rf_ScalarInteger(456) };
-            sexp.as_integer().unwrap()
-        })
+        .spawn_join(|| 456)
         .expect("thread failed");
 
     miniextendr_api::SEXP::scalar_integer(result)

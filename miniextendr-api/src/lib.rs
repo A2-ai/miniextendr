@@ -118,17 +118,13 @@
 //! [`with_r_thread`]). Use unchecked variants only when you have arranged a
 //! safe context.
 //!
-//! The `nonapi` feature exposes legacy controls for R's process-global stack
-//! bounds. Disabling that check does **not** make R's API safe off the main
-//! thread; package code must keep R API work on the recorded main thread.
-//!
 //! ## Feature Flags
 //!
 //! ### Core Features
 //!
 //! | Feature | Description |
 //! |---------|-------------|
-//! | `nonapi` | Non-API R symbols (stack controls, mutable `DATAPTR`). May break with R updates. |
+//! | `nonapi` | Non-API R symbols (for example, mutable `DATAPTR`). May break with R updates. |
 //! | `rayon` | Parallel iterators via Rayon. Adds `RParallelIterator`, `RParallelExtend`. |
 //! | `connections` | Experimental R connection framework. **Unstable R API.** |
 //! | `indicatif` | Progress bars routed through R connections. Requires `nonapi` + `connections`. |
@@ -653,10 +649,6 @@ pub use indicatif;
 #[cfg(windows)]
 pub use thread::WINDOWS_R_STACK_SIZE;
 pub use thread::{DEFAULT_R_STACK_SIZE, RThreadBuilder};
-
-// Legacy process-global stack controls (requires nonapi; removal tracked in #1352)
-#[cfg(feature = "nonapi")]
-pub use thread::{StackCheckGuard, scope_with_r, spawn_with_r, with_stack_checking_disabled};
 
 // Panic telemetry hook for structured panic→R-error diagnostics
 pub mod panic_telemetry;

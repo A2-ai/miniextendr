@@ -46,40 +46,6 @@ test_that("unsafe_C_r_print_in_thread signals error in subprocess", {
 })
 
 # ===========================================================================
-# From test-thread-broken.R: RThreadBuilder crashes R
-# ===========================================================================
-# RThreadBuilder attempts to register a new thread with R's internal
-# threading system. This currently corrupts R's stack-checking state and
-# crashes the process. We verify the subprocess terminates with an error
-# rather than hanging.
-
-test_that("RThreadBuilder basic flow crashes cleanly in subprocess", {
-  result <- tryCatch(
-    run_isolated(miniextendr:::unsafe_C_test_r_thread_builder()),
-    error = function(e) e
-  )
-  # Either it crashes (error) or, if future R versions fix registration,
-  # it might succeed and return 123L. Both outcomes are acceptable.
-  if (inherits(result, "error")) {
-    expect_true(inherits(result, "error"))
-  } else {
-    expect_equal(result, 123L)
-  }
-})
-
-test_that("RThreadBuilder spawn_join crashes cleanly in subprocess", {
-  result <- tryCatch(
-    run_isolated(miniextendr:::unsafe_C_test_r_thread_builder_spawn_join()),
-    error = function(e) e
-  )
-  if (inherits(result, "error")) {
-    expect_true(inherits(result, "error"))
-  } else {
-    expect_equal(result, 456L)
-  }
-})
-
-# ===========================================================================
 # From test-unwind.R: R error paths in unwind-protect
 # ===========================================================================
 # These functions trigger R errors inside with_r_unwind_protect, which

@@ -411,7 +411,7 @@ fn fifty_thousand_pushes_do_not_consume_the_protect_stack() {
     r_test_utils::with_r_thread(|| {
         // R's non-API stack counter is only used in this embedded-R test,
         // never in the library or installed package (like R_CStackLimit in
-        // r_test_utils). Assert the invariant directly, as well as exceeding
+        // miniextendr-engine). Assert the invariant directly, as well as exceeding
         // the default ~50k stack limit that per-value protection would hit.
         unsafe extern "C" {
             static R_PPStackTop: std::os::raw::c_int;
