@@ -419,11 +419,16 @@ test_that("an S7 class's abstract parent can be written in R (#2387)", {
   # subclass.
   expect_equal(mx_hand_shape_kind(square), "hand-written shape")
   expect_equal(square@family, "shape")
+  expect_identical(square@tags, character())
+  expect_identical(square@label, "shape")
+  expect_type(square@state, "environment")
 
   # A returned `Self` goes through the constructor's `.ptr` branch.
   bigger <- hand_square_scaled(square, 2)
   expect_true(S7::S7_inherits(bigger, MxS7HandShape))
   expect_equal(hand_square_area(bigger), 36)
+  expect_identical(bigger@label, "shape")
+  expect_false(identical(square@state, bigger@state))
 
   # S7 still refuses to construct the abstract parent itself.
   expect_error(MxS7HandShape(), "abstract")

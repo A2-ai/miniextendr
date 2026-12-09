@@ -3,11 +3,13 @@
 # #2387). R collates a package without a `Collate` field by file name, so this
 # file is sourced before miniextendr-wrappers.R, which defines the subclass.
 #
-# The subclass's object starts from `S7::S7_object()`, so S7 sets none of the
-# parent's stored properties; a dynamic one (a getter) works.
+# The parent supplies implicit, explicit and computed defaults and a dynamic getter.
 MxS7HandShape <- S7::new_class("MxS7HandShape",
   abstract = TRUE,
   properties = list(
+    tags = S7::class_character,
+    label = S7::new_property(S7::class_character, default = "shape"),
+    state = S7::new_property(S7::class_environment, default = quote(new.env(parent = emptyenv()))),
     family = S7::new_property(S7::class_character, getter = function(self) "shape")
   )
 )
