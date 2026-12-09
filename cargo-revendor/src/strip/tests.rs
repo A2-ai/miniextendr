@@ -527,6 +527,92 @@ fn strip_all_preserves_dirs_referenced_by_include_str() {
 }
 
 #[test]
+fn strip_follows_references_only_from_surviving_sources() {
+    // All three candidates form a cycle. It survives only if a remaining
+    // source or Cargo target actually reaches it.
+    for (mode, expected) in [
+        ("unreachable", false),
+        ("library include", true),
+        ("retained tests", true),
+        ("custom library", true),
+        ("custom build script", true),
+        ("retained binary", true),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        for folder in ["src", "tests", "examples", "benches"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        let mut config = StripConfig::all();
+        config.tests = mode != "retained tests";
+        config.bins = mode != "retained binary";
+        let target = match mode {
+            "custom library" => "[lib]\npath = 'tests/start.rs'\n",
+            "custom build script" => "build = 'tests/start.rs'\n",
+            "retained binary" => "[[bin]]\nname = 'app'\npath = 'tests/start.rs'\n",
+            _ => "",
+        };
+        std::fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = 'example'\nversion = '0.1.0'\n{target}"),
+        )
+        .unwrap();
+        let lib = if mode == "library include" {
+            r#"#[path = "../benches/next.rs"] mod next;"#
+        } else {
+            ""
+        };
+        std::fs::write(root.join("src/lib.rs"), lib).unwrap();
+        std::fs::write(
+            root.join("tests/start.rs"),
+            r#"include!("../examples/part.rs");"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("examples/part.rs"),
+            r#"include_bytes!("../benches/next.rs");"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("benches/next.rs"),
+            r#"include_str!("../tests/start.rs");"#,
+        )
+        .unwrap();
+        strip_crate_dir(root, &config, Verbosity(0)).unwrap();
+        for folder in ["tests", "examples", "benches"] {
+            assert_eq!(root.join(folder).exists(), expected, "{mode}: {folder}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_cargo_target_keeps_its_symlink_chain() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for folder in ["src", "tests", "examples", "benches"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("src/real.rs"), "pub fn retained() {}").unwrap();
+    symlink("../src/real.rs", root.join("examples/next.rs")).unwrap();
+    symlink("../examples/next.rs", root.join("tests/start.rs")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'linked'\nversion = '0.1.0'\n[lib]\npath = 'tests/start.rs'\n",
+    )
+    .unwrap();
+
+    strip_crate_dir(root, &StripConfig::all(), Verbosity(0)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("tests/start.rs")).unwrap(),
+        "pub fn retained() {}"
+    );
+    assert!(!root.join("benches").exists());
+}
+
+#[test]
 fn strip_all_preserves_dirs_referenced_via_concat() {
     // Mirrors zerocopy's footgun:
     //   include_str!(concat!("../benches/formats/", x, ".rs"))
