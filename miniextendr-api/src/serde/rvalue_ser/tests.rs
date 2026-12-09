@@ -142,7 +142,13 @@ fn wide_integers_follow_the_i64_policy() {
         to_rvalue(&i64::from(i32::MIN)).unwrap(),
         RValue::Double(_)
     ));
-    assert!(matches!(to_rvalue(&u64::MAX).unwrap(), RValue::Double(_)));
+    assert!(matches!(
+        to_rvalue(&u64::MAX),
+        Err(RSerdeError::Overflow {
+            from: "u64",
+            to: "f64"
+        })
+    ));
     assert!(matches!(to_rvalue(&u32::MAX).unwrap(), RValue::Double(_)));
 }
 

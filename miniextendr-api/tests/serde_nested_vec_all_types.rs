@@ -97,11 +97,6 @@ nested_vec_roundtrip_tests!(
     vec![vec![42i32]]
 );
 
-// NB: R's native integer width is i32. Values outside [i32::MIN+1, i32::MAX]
-// don't round-trip losslessly through INTSXP — they go via REALSXP (f64) and
-// lose precision above 2^53. We stay inside i32 range here; lossy-coercion
-// behaviour for larger values is a separate concern from #649's coalescing
-// fix and warrants its own coverage (see GitHub issue if filed).
 nested_vec_roundtrip_tests!(
     i64,
     i64_,
@@ -134,7 +129,6 @@ nested_vec_roundtrip_tests!(
     vec![vec![42u32]]
 );
 
-// u64/i64 round-trip is capped at i32::MAX — see comment above i64 tests.
 nested_vec_roundtrip_tests!(
     u64,
     u64_,

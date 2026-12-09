@@ -94,7 +94,7 @@ use `serialize`.
 |-----------|--------|-------|
 | `bool` | `logical(1)` | Scalar |
 | `i8/i16/i32`, `u8/u16` | `integer(1)` | Widened to i32 |
-| `u32/i64/u64` | `integer(1)` or `numeric(1)` | `integer(1)` when an R integer holds the value, else converted to f64 |
+| `u32/i64/u64` | `integer(1)` or `numeric(1)` | `integer(1)` when an R integer holds the value, otherwise an exact double or an overflow error |
 | `f32/f64` | `numeric(1)` | `f32` converted to f64 |
 | `i128/u128` | none | An error naming the type, on reading too. The [snapshot encoding](EXTERNALPTR.md#the-snapshot-encoding) keeps them |
 | `String/&str` | `character(1)` | UTF-8 preserved |
@@ -469,7 +469,7 @@ The mapping above is made for reading in R, and `from_r` does not always
 give back what `to_r` wrote. A one-element `Vec<String>` is `character(1)`,
 the same R value as a `String`, so inside an untagged or internally tagged
 enum (which serde decodes through `deserialize_any`) it reads back as a
-string. An integer above 2^53 becomes a double (#1417), `i32::MIN` is
+string. A wide integer whose conversion to double would lose precision returns an error (#1417). The value `i32::MIN` is
 `NA_integer_` (#1419), an `NA` reads as `None`, and a map's keys must be
 strings.
 
