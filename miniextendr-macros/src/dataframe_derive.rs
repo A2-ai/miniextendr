@@ -304,6 +304,18 @@ pub(super) enum FieldTypeKind<'a> {
     },
 }
 
+/// Inspect the underlying type while keeping the original tokens for codegen
+/// and diagnostics. A `macro_rules!` type fragment carries an invisible group.
+fn field_type(mut ty: &syn::Type) -> &syn::Type {
+    loop {
+        ty = match ty {
+            syn::Type::Group(group) => &group.elem,
+            syn::Type::Paren(paren) => &paren.elem,
+            _ => return ty,
+        };
+    }
+}
+
 /// Classify a field type for DataFrame column expansion.
 ///
 /// Inspects the type AST to detect:
@@ -324,6 +336,7 @@ pub(super) enum FieldTypeKind<'a> {
 /// `RefCell<T>`, `Cell<T>`, `Mutex<T>`, `RwLock<T>`.  Use
 /// `#[dataframe(as_list)]` to opt into list-column treatment explicitly.
 pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'_>> {
+    let ty = field_type(ty);
     // Check for [T; N]
     if let syn::Type::Array(arr) = ty
         && let syn::Expr::Lit(syn::ExprLit {
@@ -338,11 +351,11 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
     // Check for &[T] and &[T; N]
     if let syn::Type::Reference(ref_ty) = ty {
         // &[T] → BorrowedSlice
-        if let syn::Type::Slice(slice) = &*ref_ty.elem {
+        if let syn::Type::Slice(slice) = field_type(&ref_ty.elem) {
             return Ok(FieldTypeKind::BorrowedSlice(&slice.elem));
         }
         // &[T; N] → FixedArray (same as owned)
-        if let syn::Type::Array(arr) = &*ref_ty.elem
+        if let syn::Type::Array(arr) = field_type(&ref_ty.elem)
             && let syn::Expr::Lit(syn::ExprLit {
                 lit: syn::Lit::Int(lit_int),
                 ..
@@ -435,7 +448,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
 
             // Check for Box<[T]>
             if seg.ident == "Box"
-                && let syn::Type::Slice(slice) = inner
+                && let syn::Type::Slice(slice) = field_type(inner)
             {
                 return Ok(FieldTypeKind::BoxedSlice(&slice.elem));
             }
@@ -576,7 +589,7 @@ fn datetime_path(tp: &syn::TypePath) -> Option<&'static [&'static str]> {
 
 /// True if `ty` is a datetime type spelled by its crate path ([`DATETIME_PATHS`]).
 pub(super) fn is_datetime_ty(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Path(tp) if datetime_path(tp).is_some())
+    matches!(field_type(ty), syn::Type::Path(tp) if datetime_path(tp).is_some())
 }
 
 /// The datetime type of a `T` or `Option<T>` field ([`DATETIME_PATHS`]).
@@ -612,7 +625,7 @@ pub(super) fn datetime_feature_assertions<'a>(
 /// relative paths have the same conversion support; associated types and
 /// generic payloads still need their own classification.
 fn is_known_scalar_ty(ty: &syn::Type, names: &[&str]) -> bool {
-    if let syn::Type::Path(tp) = ty
+    if let syn::Type::Path(tp) = field_type(ty)
         && tp.qself.is_none()
         && let Some(seg) = tp.path.segments.last()
         && matches!(seg.arguments, syn::PathArguments::None)
@@ -631,7 +644,7 @@ pub(super) fn is_raw_scalar_ty(ty: &syn::Type) -> bool {
 
 /// The payload of `Option<T>` (possibly qualified), if `ty` is one.
 pub(super) fn option_payload(ty: &syn::Type) -> Option<&syn::Type> {
-    if let syn::Type::Path(tp) = ty
+    if let syn::Type::Path(tp) = field_type(ty)
         && tp.qself.is_none()
         && let Some(seg) = tp.path.segments.last()
         && seg.ident == "Option"
@@ -683,25 +696,13 @@ pub(super) fn is_bare_reader_scalar_ty(ty: &syn::Type) -> bool {
 ///
 /// `pub(super)` so `enum_expansion.rs` can reuse it.
 pub(super) fn is_reader_scalar_ty(ty: &syn::Type) -> bool {
-    if is_bare_reader_scalar_ty(ty) {
-        return true;
-    }
-    // Option<scalar>
-    if let syn::Type::Path(tp) = ty
-        && let Some(seg) = tp.path.segments.last()
-        && seg.ident == "Option"
-        && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
-        && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
-    {
-        return is_bare_reader_scalar_ty(inner);
-    }
-    false
+    is_bare_reader_scalar_ty(option_payload(ty).unwrap_or(ty))
 }
 
 /// True if `ty`'s last path segment is the bare ident `String` (path-identity
 /// check, same convention as `classify_field_type`).
 fn is_string_ty(ty: &syn::Type) -> bool {
-    if let syn::Type::Path(tp) = ty
+    if let syn::Type::Path(tp) = field_type(ty)
         && let Some(seg) = tp.path.segments.last()
         && matches!(seg.arguments, syn::PathArguments::None)
     {
@@ -715,7 +716,7 @@ fn is_string_ty(ty: &syn::Type) -> bool {
 /// reader path — the `Vec<HashMap<String, V>>: TryFromSexp` impl only covers
 /// the default hasher.
 fn generic_type_arg_count(ty: &syn::Type) -> usize {
-    if let syn::Type::Path(tp) = ty
+    if let syn::Type::Path(tp) = field_type(ty)
         && let Some(seg) = tp.path.segments.last()
         && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
     {
@@ -778,7 +779,7 @@ fn field_reader_capable(rf: &ResolvedField) -> bool {
 /// True if `ty` is a borrowed reference (`&[T]`, `&[T; N]`, `&str`, …). Such
 /// expansion fields can't be reconstructed by value in the R→Rust reader.
 pub(super) fn field_is_borrowed_ref(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Reference(_))
+    matches!(field_type(ty), syn::Type::Reference(_))
 }
 // endregion
 
@@ -951,7 +952,7 @@ struct AutoExpandVecData {
 /// (#2133); the struct path passes `T`, so an `Option` here is an enum
 /// variant field's, refused at the field.
 fn validate_factor_field_type(ty: &syn::Type) -> syn::Result<()> {
-    if crate::type_inspect::option_inner_type(ty).is_some() {
+    if option_payload(ty).is_some() {
         return Err(syn::Error::new_spanned(
             ty,
             "`as_factor` on an enum variant field takes the unit enum itself, not \
@@ -1019,7 +1020,7 @@ fn resolve_struct_field(
     if field_attrs.as_factor {
         // `Option<T>` is an NA-able factor column (#2133), as `Option<scalar>`
         // is an NA-able column (#1437).
-        validate_factor_field_type(crate::type_inspect::option_inner_type(ty).unwrap_or(ty))?;
+        validate_factor_field_type(option_payload(ty).unwrap_or(ty))?;
         return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
             rust_name,
             col_name,
@@ -1211,17 +1212,7 @@ fn resolve_struct_field(
                 }
                 // Float key check: f32/f64 classify as bare_reader_scalar but are
                 // neither Eq+Hash nor Ord, so they can't be a map key at all.
-                let is_float_ty = |t: &syn::Type| -> bool {
-                    if let syn::Type::Path(tp) = t
-                        && let Some(seg) = tp.path.segments.last()
-                        && matches!(seg.arguments, syn::PathArguments::None)
-                    {
-                        let n = seg.ident.to_string();
-                        return n == "f32" || n == "f64";
-                    }
-                    false
-                };
-                if is_float_ty(key_ty) {
+                if is_known_scalar_ty(key_ty, &["f32", "f64"]) {
                     return Err(syn::Error::new_spanned(
                         ty,
                         "HashMap/BTreeMap with float keys is not supported \
@@ -1671,7 +1662,7 @@ fn column_sexp(
     } else if is_factor {
         let span = syn::spanned::Spanned::span(ty);
         // An `Option<T>` field writes `None` as `NA` (#2133).
-        match crate::type_inspect::option_inner_type(ty) {
+        match option_payload(ty) {
             Some(level) => quote_spanned! {span=>
                 ::miniextendr_api::IntoR::into_sexp(
                     ::miniextendr_api::factor::FactorOptionVec::<#level>::from(#access)
@@ -3198,7 +3189,7 @@ fn derive_struct_dataframe(
             let convert = if is_factor {
                 let span = syn::spanned::Spanned::span(elem_ty);
                 // An `Option<T>` field reads `NA` as `None` (#2133).
-                match crate::type_inspect::option_inner_type(elem_ty) {
+                match option_payload(elem_ty) {
                     Some(level) => quote_spanned! {span=>
                         ::miniextendr_api::factor::unit_factor_option_vec_from_sexp::<#level>(__col_sexp)
                     },
