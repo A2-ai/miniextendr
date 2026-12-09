@@ -343,3 +343,26 @@ fn option_smatrix_none() {
     });
 }
 // endregion
+
+#[cfg(feature = "nalgebra")]
+#[test]
+fn oversized_matrix_axis_returns_a_conversion_error() {
+    r_test_utils::with_r_thread(|| {
+        let len = i32::MAX as usize + 1;
+        let matrix = nalgebra::DMatrix::<f64>::from_vec(len, 0, vec![]);
+        assert!(matches!(matrix.try_into_sexp(),
+            Err(miniextendr_api::into_r_error::IntoRError::DimensionOverflow { len: n }) if n == len));
+        let storage = unsafe {
+            miniextendr_api::optionals::RVecStorage::<f64, nalgebra::Dyn, nalgebra::Dyn>::new_matrix(
+                len,
+                0,
+                |_| {},
+            )
+        };
+        assert!(
+            nalgebra::Matrix::from_data(storage)
+                .try_into_sexp()
+                .is_err()
+        );
+    });
+}

@@ -14,6 +14,7 @@ use crate::from_r::BatchedErrors;
 ///
 /// - `StringTooLong`: a Rust string exceeds R's `i32` length limit (~2 GB)
 /// - `LengthOverflow`: a collection length exceeds R's `R_xlen_t` capacity
+/// - `DimensionOverflow`: an array axis exceeds the integer limit of R’s `dim` attribute
 /// - `Elements`: elements of a container failed to convert (a tuple's
 ///   fields, the rows of a `Vec` of tuples), each with its own condition
 ///
@@ -33,8 +34,19 @@ pub enum IntoRError {
         /// Actual element count.
         len: usize,
     },
+    /// An axis is too large for R’s integer dimensions.
+    DimensionOverflow {
+        /// Number of elements along the axis.
+        len: usize,
+    },
     /// Elements of a container failed to convert.
     Elements(FailedElements),
+}
+
+/// Convert one Rust axis length to the integer stored in an R `dim` attribute.
+#[cfg(any(feature = "ndarray", feature = "nalgebra"))]
+pub(crate) fn r_dimension(len: usize) -> Result<i32, IntoRError> {
+    i32::try_from(len).map_err(|_| IntoRError::DimensionOverflow { len })
 }
 
 impl std::fmt::Display for IntoRError {
@@ -45,6 +57,13 @@ impl std::fmt::Display for IntoRError {
                     f,
                     "string byte length {} exceeds R's i32 limit ({})",
                     len,
+                    i32::MAX
+                )
+            }
+            IntoRError::DimensionOverflow { len } => {
+                write!(
+                    f,
+                    "array dimension {len} exceeds R's i32 limit ({})",
                     i32::MAX
                 )
             }
@@ -69,7 +88,9 @@ impl RConditionData for IntoRError {
     fn class(&self) -> Vec<String> {
         match self {
             IntoRError::Elements(failed) => failed.class.clone(),
-            IntoRError::StringTooLong { .. } | IntoRError::LengthOverflow { .. } => Vec::new(),
+            IntoRError::StringTooLong { .. }
+            | IntoRError::LengthOverflow { .. }
+            | IntoRError::DimensionOverflow { .. } => Vec::new(),
         }
     }
 
@@ -79,7 +100,9 @@ impl RConditionData for IntoRError {
                 crate::condition::ERRORS_FIELD.to_owned(),
                 failed.errors_rvalue(),
             )]),
-            IntoRError::StringTooLong { .. } | IntoRError::LengthOverflow { .. } => None,
+            IntoRError::StringTooLong { .. }
+            | IntoRError::LengthOverflow { .. }
+            | IntoRError::DimensionOverflow { .. } => None,
         }
     }
 
