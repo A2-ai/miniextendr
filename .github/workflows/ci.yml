@@ -1579,70 +1579,22 @@ jobs:
   # ===========================================================================
   # R Package: GC-stress tests (gctorture) — sharded
   # ===========================================================================
-  # The single place the gctorture-heavy test blocks run per PR. They are
-  # opt-in: they run only when MINIEXTENDR_STRESS is true, which this job and
-  # the nightly sweep set and every other suite-running job leaves unset (they
-  # used to all run the same ~31 min of torture, five times per push). The
-  # dominant cost is the dynamic no-arg fixture sweep in
-  # test-gc-stress-fixtures.R; it splits across the shards by fixture index
-  # (MINIEXTENDR_STRESS_SHARD=k/n, see helper-gc-stress.R), and the other
-  # stress files are distributed via the testthat filter so the shards stay
-  # balanced. Per-PR coverage is unchanged:
-  # same fixtures, same iteration counts, run once instead of five times. The
-  # nightly gctorture-nightly.yml step=100 full-suite sweep remains the deep net.
-  # Opt-in on PRs. The three shards cost ~45 runner-minutes per run and the
-  # class of bug they catch (SEXPs held across allocations without a root) is
-  # rare outside PRs that touch SEXP storage, so routine PRs skip them. Apply
-  # the `gc-stress` label to a PR that adds or changes SEXP-storage paths
-  # (`Vec<SEXP>` / sidecars / list buffers / new gc_stress_* fixtures, see
-  # CLAUDE.md "Stress-test GC discipline") and the job runs on that PR like
-  # heap-check does. Push-to-main, the weekly cron and workflow_dispatch still
-  # run it unconditionally, and gctorture-nightly.yml does the deep sweep.
-  # Stays in ci-success.needs: a skipped job passes the gate, a labeled-and-
-  # failing one blocks it.
-  #
-  # DISABLED (#2070): the shards outgrew timeout-minutes (35-44 min of tests
-  # each, because the explicit gctorture blocks in test-gc-stress-fixtures.R
-  # run in every shard), so the job ended "cancelled" and failed CI Success
-  # with no failing test. gctorture runs locally (`just devtools-test-stress`)
-  # until #2070 shards those blocks. The job runs only while the repository
-  # variable MX_GC_STRESS_CI is "true" (unset = off); once #2070 lands, drop
-  # that clause.
+  # Run opt-in stress tests for R changes on main and on labelled PRs.
+  # Each shard takes a slice of the dynamic no-arg sweep. The explicit
+  # fixture groups and the other stress-gated files each run in one shard.
   r-stress-tests:
     name: R GC-stress tests / shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: changes
     if: >-
-      vars.MX_GC_STRESS_CI == 'true' &&
       needs.changes.outputs.r == 'true' &&
       (github.event_name != 'pull_request' ||
        contains(github.event.pull_request.labels.*.name, 'gc-stress'))
     strategy:
       fail-fast: false
-      # Three shards, balanced from measured timings (run 29073963629: the
-      # 2-shard layout ran 20.0 / 20.9 min of tests; the sweep is ~24 min of
-      # that total, the explicit fixture-file blocks ~3 min, the three whole
-      # files ~4 / ~3 / ~2.5 min). Each shard = one sweep third (~8 min) +
-      # the explicit blocks (~3 min, run per-shard — the sweep file is in
-      # every filter) + one whole stress file, so ~14-15 min of tests each.
-      # Five more files carry a few small stress blocks (~1.5 min together,
-      # measured locally); they ride along, split across the shards, so every
-      # stress-gated block in the suite runs in some shard.
       matrix:
-        include:
-          # Shard 1: sweep third 1 + the ExternalPtr self-root file
-          # + alias-guard / expression / cold factor caches.
-          - shard: "1/3"
-            filter: "gc-stress-fixtures|externalptr-self-root|alias-guard|expression|factor-construction-gc"
-          # Shard 2: sweep third 2 + the iter-to-dataframe file
-          # + deferred-conditions.
-          - shard: "2/3"
-            filter: "gc-stress-fixtures|iter-to-dataframe|deferred-conditions"
-          # Shard 3: sweep third 3 + the dataframe-deserialize file
-          # + dataframe-groups / ndarray.
-          - shard: "3/3"
-            filter: "gc-stress-fixtures|dataframe-deserialize|dataframe-groups|ndarray"
+        shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -1695,9 +1647,7 @@ jobs:
         run: R CMD INSTALL rpkg
 
       - name: Run GC-stress tests
-        working-directory: rpkg
-        shell: bash
-        run: Rscript -e 'testthat::test_local(filter = "${{ matrix.filter }}")'
+        run: Rscript scripts/gc-stress-shard.R
 
       - name: Print the sccache server log
         if: always()

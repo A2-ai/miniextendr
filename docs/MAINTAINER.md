@@ -140,10 +140,9 @@ green `CI Success` therefore means only that nothing which ran failed:
   adds oldrel and devel. The devel and next legs may fail without failing the run.
 - **Label-gated jobs.** On a pull request, the three `MALLOC_CHECK_` rounds
   in R tests / Linux need `heap-check`; other events run them. The GC-stress
-  shards need `MX_GC_STRESS_CI=true` on every event, plus `gc-stress` on a
-  PR and matching R paths. The variable is currently unset, so the shards
-  skip even on main, tags and dispatch (#2070). A label alone cannot enable
-  them. See [GCTORTURE_TESTING.md](GCTORTURE_TESTING.md#how-ci-runs-the-gctorture-tests-opt-in-per-pr).
+  shards run on matching R changes with the `gc-stress` label on a PR.
+  A dispatched release run exercises all six shards. See
+  [GCTORTURE_TESTING.md](GCTORTURE_TESTING.md#how-ci-runs-the-gctorture-tests-opt-in-per-pr).
   A job that runs and fails blocks `CI Success`.
 - **Cancellation.** A new push to a pull request cancels the superseded run. A
   run for a push to `main` is never cancelled once it starts, but while it
@@ -154,7 +153,7 @@ green `CI Success` therefore means only that nothing which ran failed:
 
 | Check | Merge | Release |
 |---|---|---|
-| `CI Success` | Blocking on every pull request. | Blocking on the commit to be tagged, from the dispatched release run. That run checks R 4.4, release, oldrel and devel and the heap-check rounds. Feature combos and Windows skip; the GC-stress shards also skip unless `MX_GC_STRESS_CI=true`. |
+| `CI Success` | Blocking on every pull request. | Blocking on the commit to be tagged, from the dispatched release run. That run checks R 4.4, release, oldrel and devel and the heap-check rounds. It also runs the six GC-stress shards. Feature combos and Windows skip. |
 | CRAN-like check (inside `CI Success`) | Blocking when R inputs change. It is also the current-release-R check. Like every R CMD check job except Windows, it fails on a NOTE as well as a WARNING. | Blocking for every `rpkg` release. It builds the vendored source tarball and checks the tarball with `--as-cran`. |
 | Docs Link Check (inside `CI Success`) | Blocking when docs inputs change. | Blocking when the release changes docs. `just site-check` runs it locally. |
 | Docs Examples Check (inside `CI Success`) | Blocking when docs/rustdoc inputs change. Compiles the marked examples in docs and end-user skills. | Blocking on the dispatched release run. |
@@ -163,7 +162,7 @@ green `CI Success` therefore means only that nothing which ran failed:
 | Feature runtime legs (`ci.yml`, not in `CI Success`) | Schedule and dispatch only. | Conditional: blocking when feature selection or code generation changed. They run in the dispatched release run. |
 | Feature combos (`ci.yml`, not in `CI Success`) | Schedule only; dispatch does not run it. | Conditional, on the same changes: run `just check-features` locally. |
 | Standalone round-trip e2e (`ci.yml`, not in `CI Success`) | Schedule, dispatch, or the `run-e2e` label on a pull request. | Conditional: blocking when scaffolding or build plumbing changed. It runs in the dispatched release run. |
-| gctorture nightly (`gctorture-nightly.yml`) | Manual dispatch only: the nightly schedule is disabled pending #2070. | Conditional: blocking for FFI, allocation, GC-rooting, conversion or runtime changes. Dispatch it on the release branch; a skipped CI stress job is not stress-test evidence. |
+| gctorture nightly (`gctorture-nightly.yml`) | Manual dispatch only: the nightly schedule is disabled pending #1751. | Conditional: blocking for FFI, allocation, GC-rooting, conversion or runtime changes. Dispatch it on the release branch; a skipped CI stress job is not stress-test evidence. |
 | Miri nightly (`miri-nightly.yml`) | Informational: the test step is `continue-on-error`. | Informational: review the latest report. |
 | Windows R CMD check (`ci.yml`, not in `CI Success`) | Runs only on pull requests with the `windows` label, and never blocks. | No gate: Windows support is deferred (#1654, which collects #94, #104 and #594). Say so in the release notes. |
 | Pages deployment, webR image mirror | Operational, not gates. | Not gates: a failure affects publishing infrastructure, not the release artifacts. |
@@ -189,9 +188,7 @@ older green `main`.
 2. **Dispatch the release runs on that branch.** A dispatched `ci.yml` run
    skips the path filter and includes the oldrel and devel legs, heap-check
    rounds, both macOS architectures, feature runtime legs and standalone
-   round-trip. Feature combos and Windows skip. The GC-stress shards also
-   skip while `MX_GC_STRESS_CI` is unset; run `just devtools-test-stress` at
-   the release SHA to cover them during the #2070 CI suspension.
+   round-trip, plus all six GC-stress shards. Feature combos and Windows skip.
 
    ```bash
    gh workflow run ci.yml --ref release/vX.Y.Z
@@ -202,7 +199,7 @@ older green `main`.
 3. **Check that every run tested `$sha` and passed.** `CI Success` must be
    green, and so must the jobs it leaves out: both macOS rows, the feature
    runtime legs and the round-trip. The gctorture sweep has six shards with
-   a 300-minute timeout; some have hit that limit (#2070). A timeout is
+   a 300-minute timeout; some have hit that limit (#1751). A timeout is
    missing validation, not a passing release gate.
 
    ```bash
