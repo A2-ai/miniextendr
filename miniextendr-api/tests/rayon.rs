@@ -3,8 +3,7 @@
 //! Tests `with_r_vec`, `with_r_matrix`, `with_r_array` chunk-based APIs
 //! with an embedded R runtime.
 //!
-//! All tests run in a single test function to avoid R state isolation issues
-//! between test threads (similar to allocator.rs).
+//! Tests allocate and inspect R arrays on the shared R test thread.
 
 #![cfg(feature = "rayon")]
 
@@ -19,6 +18,31 @@ use miniextendr_api::rayon_bridge::{
 /// Helper to read f64 values from an R REALSXP vector.
 unsafe fn read_real_vec(sexp: SEXP) -> Vec<f64> {
     unsafe { sexp.as_slice::<f64>().to_vec() }
+}
+
+#[test]
+fn empty_arrays_keep_every_dimension() {
+    r_test_utils::with_r_thread(|| {
+        let m = i32::MAX;
+        for shape in [[m, m, m, 0], [0, m, m, m], [m, 0, m, m]] {
+            let dims = shape.map(|d| usize::try_from(d).unwrap());
+            let array = with_r_array::<i32, 4, _>(dims, |_, _| panic!("empty slab was filled"));
+            assert_eq!(array.xlength(), 0);
+            let actual = array.get_dim();
+            assert_eq!(unsafe { actual.as_slice::<i32>() }, shape);
+        }
+    });
+}
+
+#[test]
+fn one_dimensional_array_fills_by_last_axis() {
+    r_test_utils::with_r_thread(|| {
+        let array = with_r_array::<i32, 1, _>([3], |slab, idx| {
+            assert_eq!(slab.len(), 1);
+            slab[0] = i32::try_from(idx).unwrap();
+        });
+        assert_eq!(unsafe { array.as_slice::<i32>() }, &[0, 1, 2]);
+    });
 }
 
 #[test]

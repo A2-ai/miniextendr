@@ -590,7 +590,8 @@ where
 /// - `slab_idx`: slab index along the last dimension (0-based)
 ///
 /// For dims `[d0, d1, ..., dN]`, each slab has `d0 * d1 * ... * d(N-1)` elements
-/// and there are `dN` slabs total.
+/// and there are `dN` slabs total. A one-dimensional array has one element
+/// per slab. An empty array keeps its dimensions and skips the fill callback.
 ///
 /// # Example
 ///
@@ -623,11 +624,18 @@ where
         );
     }
 
-    // Checked multiply for total length
-    let total_len: usize = dims
-        .iter()
-        .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-        .expect("with_r_array: dimension product overflow");
+    let &slab_count = dims
+        .last()
+        .expect("with_r_array requires at least one dimension");
+    // A zero extent makes the whole array empty even when earlier extents
+    // alone would overflow.
+    let total_len = if dims.contains(&0) {
+        0
+    } else {
+        dims.iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .expect("with_r_array: dimension product overflow")
+    };
 
     let r_len = crate::R_xlen_t::try_from(total_len)
         .expect("with_r_array: total length exceeds R_xlen_t maximum");
@@ -651,6 +659,10 @@ where
         crate::sys::Rf_unprotect_unchecked(1); // unprotect dim_sexp, sexp stays protected
         sexp
     });
+    if total_len == 0 {
+        return sexp.get();
+    }
+
     // The payload is uninitialized: write-only slots until each worker has
     // given its slab a value.
     let slots = unsafe {
@@ -660,30 +672,21 @@ where
         )
     };
 
-    // Calculate slab size (product of all dims except the last)
-    let slab_size: usize = if NDIM <= 1 {
-        total_len
-    } else {
-        dims[..NDIM - 1].iter().product()
-    };
-
-    if total_len > 0 && slab_size > 0 {
-        slots
-            .par_chunks_mut(slab_size)
-            .enumerate()
-            .for_each(|(slab_idx, slab)| {
-                // `f` may read its slab, so it starts as `NA`.
-                for slot in slab.iter_mut() {
-                    slot.write(T::R_NA);
-                }
-                // SAFETY: every element of the slab was just written.
-                let slab = unsafe {
-                    std::slice::from_raw_parts_mut(slab.as_mut_ptr().cast::<T>(), slab.len())
-                };
-                f(slab, slab_idx);
-            });
-    }
-
+    let slab_size = total_len / slab_count;
+    slots
+        .par_chunks_mut(slab_size)
+        .enumerate()
+        .for_each(|(slab_idx, slab)| {
+            // `f` may read its slab, so it starts as `NA`.
+            for slot in slab.iter_mut() {
+                slot.write(T::R_NA);
+            }
+            // SAFETY: every element of the slab was just written.
+            let slab = unsafe {
+                std::slice::from_raw_parts_mut(slab.as_mut_ptr().cast::<T>(), slab.len())
+            };
+            f(slab, slab_idx);
+        });
     sexp.get()
 }
 
