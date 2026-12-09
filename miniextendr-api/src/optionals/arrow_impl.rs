@@ -282,9 +282,7 @@ use r_backed_buffers::{
 /// Uses `R_PreserveObject`/`R_ReleaseObject` rather than a Rust-side protect
 /// pool, so the root outlives any `.Call` frame. Arrow buffers are
 /// `Send + Sync` and may be dropped on a thread other than R's main thread.
-/// `R_ReleaseObject` takes no lock (`R_PreciousList` edits in R's
-/// `memory.c`), so such a drop races R's GC. Routing the release back to the
-/// main thread is a separate change.
+/// An off-thread drop hands the root back to R's main thread for release.
 ///
 /// `key` is the buffer's `r_backed_buffers` entry (data address, byte
 /// length), which the guard gives up again when it drops. It is `None` for an
@@ -294,11 +292,6 @@ struct RPreservedSexp {
     key: Option<BufferKey>,
 }
 
-// SAFETY: the SEXP data is immutable once preserved (we only read via
-// DATAPTR_RO). The registry update in Drop is behind a lock; the release
-// itself is not thread-safe (see the type docs).
-unsafe impl Send for RPreservedSexp {}
-unsafe impl Sync for RPreservedSexp {}
 impl std::panic::RefUnwindSafe for RPreservedSexp {}
 
 // Allocation is automatically implemented via blanket impl:
@@ -309,9 +302,8 @@ impl Drop for RPreservedSexp {
         if let Some(key) = self.key {
             forget_r_backed_buffer(key);
         }
-        // _unchecked because this Drop may fire off the R main thread. R takes
-        // no lock here, so an off-thread drop races the GC (see the type docs).
-        unsafe { sys::R_ReleaseObject_unchecked(self.sexp) }
+        // SAFETY: the buffer guard owns one preserve entry until its last drop.
+        unsafe { crate::unwind_protect::release_preserved(self.sexp) };
     }
 }
 

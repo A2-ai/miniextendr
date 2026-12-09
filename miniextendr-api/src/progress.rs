@@ -39,9 +39,8 @@
 //! # GC / lifetime
 //!
 //! `RTerm` pins the underlying connection SEXP on R's precious list via
-//! `R_PreserveObject` for its lifetime. The corresponding `R_ReleaseObject`
-//! runs inside [`crate::externalptr::drop_catching_panic`] so a panic during
-//! release aborts rather than unwinding through `Drop` (UB).
+//! `R_PreserveObject` for its lifetime. A worker dropping the last owner
+//! transfers the release to the next main-thread call boundary.
 //!
 //! # `nonapi`
 //!
@@ -57,7 +56,7 @@ use std::io;
 
 use crate::connection::{RStderr, RStdout};
 use crate::into_r::IntoR;
-use crate::sys::{R_PreserveObject, R_ReleaseObject};
+use crate::sys::R_PreserveObject;
 use crate::{SEXP, SexpExt};
 
 // region: TermKind — precomputed dispatch kind
@@ -117,23 +116,8 @@ pub struct RTerm {
     kind: TermKind,
 }
 
-// `indicatif::TermLike: Send + Sync`, so `RTerm` must be too. We rely on the
-// runtime `is_r_main_thread()` guard inside every method to enforce thread
-// safety; off-main-thread calls are silent no-ops.
-//
-// Safety: the SEXP is only dereferenced inside methods that first check
-// `is_r_main_thread()`. `Drop` runs inside `drop_catching_panic`, which is
-// invoked whenever the box-holding context drops — in practice that is
-// always on the R main thread because `RTerm` is constructed from
-// `#[miniextendr]` fns. The `R_ReleaseObject` call inside `Drop` happens
-// without an explicit thread check (matching `RTxtProgressBar::drop`); if
-// callers ever construct an `RTerm` on the main thread and then move it to
-// a non-main thread that drops it, that is unsound — but that pattern
-// requires explicit `unsafe impl Send` use which this module does not
-// expose externally.
-unsafe impl Send for RTerm {}
-unsafe impl Sync for RTerm {}
-
+// Workers may own the terminal. Writes and reads of R connection data run
+// only on R's main thread, which also handles the final root release.
 impl RTerm {
     /// Build an `RTerm` from any R connection SEXP.
     ///
@@ -253,12 +237,8 @@ impl fmt::Debug for RTerm {
 
 impl Drop for RTerm {
     fn drop(&mut self) {
-        let sexp = self.sexp;
-        // Use `drop_catching_panic` so a panic during release aborts rather
-        // than unwinding through the destructor stack (UB).
-        crate::externalptr::drop_catching_panic(|| unsafe {
-            R_ReleaseObject(sexp);
-        });
+        // SAFETY: this terminal owns the entry preserved in `new`.
+        unsafe { crate::unwind_protect::release_preserved(self.sexp) };
     }
 }
 

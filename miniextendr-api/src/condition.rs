@@ -373,16 +373,9 @@ struct KeptConditionObject {
 unsafe impl Sync for KeptConditionObject {}
 
 impl Drop for KeptConditionObject {
-    /// Release the object on R's main thread. On another thread it goes to
-    /// the main thread over the channel abandoned R exits use, and the next
-    /// evaluation releases it; when that channel is full or not open the
-    /// object stays preserved: a leak, not a crash.
     fn drop(&mut self) {
-        if crate::is_r_main_thread() {
-            unsafe { crate::sys::R_ReleaseObject(self.object) }
-        } else if let Some(tx) = crate::unwind_protect::ABANDONED_SENDER.get() {
-            let _ = tx.try_send(self.object);
-        }
+        // SAFETY: the last owner releases the entry added in `new`.
+        unsafe { crate::unwind_protect::release_preserved(self.object) };
     }
 }
 
