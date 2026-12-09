@@ -306,7 +306,7 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 /// - Scalar `REALSXP` -> `Number` (NA/NaN/Inf -> error)
 /// - Scalar `STRSXP` -> `String` (NA -> `Null`)
 /// - Vector of length > 1 -> `Array`
-/// - Named `VECSXP` -> `Object`
+/// - Named `VECSXP` -> `Object` (an NA name becomes `V` plus its 1-based position)
 /// - Unnamed `VECSXP` -> `Array`
 /// - Factor -> `String` (via levels)
 ///
@@ -314,6 +314,7 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 ///
 /// Returns an error for:
 /// - `NaN` or `Inf` values (JSON has no representation)
+/// - List names resolving to the same JSON key, including generated names
 /// - Unsupported R types (e.g., CLOSXP, ENVSXP)
 pub fn json_from_sexp(sexp: SEXP) -> Result<JsonValue, SexpError> {
     json_from_sexp_with(sexp, &JsonOptions::default())
@@ -367,12 +368,47 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
         return Ok(JsonValue::Null);
     }
 
-    // Handle factors first (convert to string)
     if sexp.is_factor() {
-        return factor_to_json(sexp, opts);
+        let codes: &[i32] = unsafe { sexp.as_slice() };
+        let labels = match opts.factor {
+            FactorHandling::Index => None,
+            FactorHandling::Label => {
+                let levels = sexp.get_levels();
+                if levels.type_of() != SEXPTYPE::STRSXP {
+                    return Err(SexpError::InvalidValue(
+                        "malformed factor: levels are not a character vector".into(),
+                    ));
+                }
+                Some((levels, 1..=levels.xlength()))
+            }
+        };
+        let to_json = |&code: &i32| {
+            if code.is_na() {
+                return handle_na(opts);
+            }
+            let Some((levels, valid)) = &labels else {
+                return Ok(JsonValue::from(code));
+            };
+            let index = isize::try_from(code)
+                .ok()
+                .filter(|i| valid.contains(i))
+                .ok_or_else(|| {
+                    SexpError::InvalidValue(format!("code {code} is not a level of the factor"))
+                })?;
+            let label = levels.string_elt(index - 1);
+            if label == SEXP::na_string() {
+                handle_na(opts)
+            } else {
+                unsafe { try_charsxp_to_str(label) }.map(|s| JsonValue::String(s.to_owned()))
+            }
+        };
+        return match codes {
+            [code] => to_json(code),
+            _ => json_array(codes.iter().map(to_json)),
+        };
     }
 
-    let len = sexp.len();
+    let len = sexp.xlength();
 
     match sexp_type {
         SEXPTYPE::LGLSXP => {
@@ -384,7 +420,7 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
                 Ok(JsonValue::Bool(val != 0))
             } else {
                 let arr = (0..len).map(|i| {
-                    let val = sexp.logical_elt(isize::try_from(i).expect("index overflow"));
+                    let val = sexp.logical_elt(i);
                     if val.is_na() {
                         handle_na(opts)
                     } else {
@@ -433,7 +469,7 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
                 Ok(JsonValue::String(s.to_string()))
             } else {
                 let arr = (0..len).map(|i| {
-                    let charsxp = sexp.string_elt(isize::try_from(i).expect("index overflow"));
+                    let charsxp = sexp.string_elt(i);
                     if charsxp == SEXP::na_string() {
                         handle_na(opts)
                     } else {
@@ -452,18 +488,23 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
             if has_names {
                 // Convert to object
                 let mut map = serde_json::Map::new();
-                for i in 0..len {
-                    let charsxp = names.string_elt(isize::try_from(i).expect("index overflow"));
+                for (position, i) in (0..len).enumerate() {
+                    let charsxp = names.string_elt(i);
                     let key = if charsxp == SEXP::na_string() {
                         format!("V{}", i + 1) // Auto-name for NA keys
                     } else {
                         unsafe { try_charsxp_to_str(charsxp) }
-                            .map_err(|e| crate::from_r::name_refusal(i, &e))?
+                            .map_err(|e| crate::from_r::name_refusal(position, &e))?
                             .to_string()
                     };
-                    let elem = sexp.vector_elt(isize::try_from(i).expect("index overflow"));
-                    let val = sexp_to_json_value(elem, opts)?;
-                    map.insert(key, val);
+                    match map.entry(key) {
+                        serde_json::map::Entry::Vacant(slot) => {
+                            slot.insert(sexp_to_json_value(sexp.vector_elt(i), opts)?);
+                        }
+                        serde_json::map::Entry::Occupied(slot) => {
+                            return Err(SexpError::DuplicateName(slot.key().clone()));
+                        }
+                    }
                 }
                 Ok(JsonValue::Object(map))
             } else {
@@ -472,7 +513,7 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
                 // first one is reported as is.
                 let arr: Result<Vec<JsonValue>, SexpError> = (0..len)
                     .map(|i| {
-                        let elem = sexp.vector_elt(isize::try_from(i).expect("index overflow"));
+                        let elem = sexp.vector_elt(i);
                         sexp_to_json_value(elem, opts)
                     })
                     .collect();
@@ -525,40 +566,6 @@ fn real_to_json(val: f64, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
         .ok_or_else(|| SexpError::InvalidValue("cannot convert f64 to JSON number".into()))
 }
 
-fn factor_to_json(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
-    let len: usize = sexp.len();
-    let levels = sexp.get_levels();
-    let slice: &[i32] = unsafe { SexpExt::as_slice(&sexp) };
-
-    // Helper to convert factor index to JSON based on FactorHandling
-    let index_to_json = |idx: i32| -> Result<JsonValue, SexpError> {
-        match opts.factor {
-            FactorHandling::Label => {
-                // Factor indices are 1-based
-                let charsxp = levels.string_elt(isize::try_from(idx - 1).expect("index overflow"));
-                unsafe { try_charsxp_to_str(charsxp) }.map(|s| JsonValue::String(s.to_string()))
-            }
-            FactorHandling::Index => Ok(JsonValue::Number(serde_json::Number::from(idx))),
-        }
-    };
-
-    if len == 1 {
-        let idx = slice[0];
-        if idx.is_na() {
-            return handle_na(opts);
-        }
-        index_to_json(idx)
-    } else {
-        let arr = slice.iter().map(|&idx| {
-            if idx.is_na() {
-                handle_na(opts)
-            } else {
-                index_to_json(idx)
-            }
-        });
-        json_array(arr)
-    }
-}
 // endregion
 
 // region: TryFromSexp for JsonValue
