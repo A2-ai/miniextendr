@@ -35,7 +35,6 @@ Common helpers from `tests/cross-package/justfile`:
 - `just document-all` - regenerate wrapper files and roxygen output
 - `just build-all` - install both packages in dependency order
 - `just test-all` - run both test suites
-- `just check-all` - run `devtools::check()` for both packages
 - `just clean` - remove build artifacts and the package library
 - `just bench-interop` - run `bench-interop.R` against the installed packages
 

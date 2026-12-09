@@ -119,21 +119,6 @@ rebuild: build-producer build-consumer
 # Alias for rebuild
 rebuild-all: rebuild
 
-# Run R CMD check on producer.pkg
-[group("r")]
-[working-directory("../..")]
-check-producer: _r-lib configure-producer
-    Rscript -e '{{use_r_lib}}; devtools::check("tests/cross-package/producer.pkg")'
-
-# Run R CMD check on consumer.pkg
-[group("r")]
-[working-directory("../..")]
-check-consumer: _r-lib configure-consumer
-    Rscript -e '{{use_r_lib}}; devtools::check("tests/cross-package/consumer.pkg")'
-
-# Run R CMD check on both packages
-check-all: check-producer check-consumer
-
 # Run the cross-package interop benchmarks against the installed packages
 [group("r")]
 [working-directory("../..")]
