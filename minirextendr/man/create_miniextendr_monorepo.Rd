@@ -38,4 +38,6 @@ Path to the created monorepo (invisibly)
 Creates a new Rust workspace with an embedded R package. This is the
 "monorepo" template where Rust is the primary project and the R package
 lives inside it (similar to how miniextendr itself is organized).
+For a directory that already contains a Cargo.toml, use
+\code{use_miniextendr(path, template_type = "monorepo")} to add R bindings.
 }
