@@ -450,3 +450,15 @@ test_that("Env consuming builders chain and keep identity", {
   expect_equal(b$finish(), 10L)
   expect_error(b$total(), "consumed")
 })
+
+test_that("explicit Self handles return the enclosing R class", {
+  board <- R6CrossBoard$new(2L, 3L, 7L)
+  copy <- board$copy_handle()
+  expect_s3_class(copy, "R6CrossBoard")
+  expect_identical(copy$signature(), "2x3@7")
+  copies <- board$replicate_handles(2L)
+  expect_length(copies, 2L)
+  expect_s3_class(copies[[2L]], "R6CrossBoard")
+  expect_identical(copies[[2L]]$signature(), "2x3@8")
+  expect_identical(board$replicate_handles(0L), list())
+})

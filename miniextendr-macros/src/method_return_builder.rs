@@ -156,10 +156,8 @@ impl ReturnStrategy {
     /// - `Vec<Class>` (and its `Option`/`Result` wrappers; an `Option` return's
     ///   `NULL` passes through) use `ReturnOtherClassList`; write-time registry lookup wraps
     ///   registered element classes via `lapply` and leaves false positives
-    ///   unchanged (#1284). This also covers `Vec<ExternalPtr<Class>>` and
-    ///   `Vec<Self>` (#1375) — the latter via `returns_self_list()`, since the
-    ///   scalar detector can't name `Self`;
-    ///   `with_return_class_from_method` substitutes the actual name.
+    ///   unchanged (#1284). Both scalar and list results can spell the class
+    ///   with an explicit handle and can name the enclosing type as `Self`.
     /// - All other methods use `Direct`.
     pub fn for_method(method: &ParsedMethod) -> Self {
         // In-place builders (`&mut self -> &mut Self` / `&self -> Self`), their
@@ -179,10 +177,8 @@ impl ReturnStrategy {
             ReturnStrategy::ChainableMutation
         } else if returns_self_shaped {
             ReturnStrategy::ReturnSelf
-        } else if method.returns_other_class().is_some() {
-            ReturnStrategy::ReturnOtherClass
-        } else if method.returns_other_class_list().is_some() || method.returns_self_list() {
-            ReturnStrategy::ReturnOtherClassList
+        } else if let Some((strategy, _)) = method.return_class() {
+            strategy
         } else {
             ReturnStrategy::Direct
         }
@@ -331,17 +327,8 @@ impl MethodReturnBuilder {
     /// [`ReturnStrategy::ReturnOtherClass`] or
     /// [`ReturnStrategy::ReturnOtherClassList`].
     ///
-    /// `self_rust_type` is the enclosing impl block's own Rust type name
-    /// (`type_ident.to_string()`) — every class-system generator already has
-    /// `parsed_impl.type_ident` in scope alongside `class_name`, so this
-    /// threads it through rather than widening `ParsedMethod` to carry it
-    /// (#1375). It's consulted only for the `Vec<Self>` case
-    /// ([`ParsedMethod::returns_self_list`]), where it stands in for the
-    /// missing element name: the write-time resolver keys off the Rust type
-    /// name (`ClassNameEntry::rust_type`), which is *not* necessarily the same
-    /// string as this builder's `class_name` field —
-    /// `#[miniextendr(class = "Override")]` makes the R-facing class name and
-    /// the Rust struct name diverge, and `class_name` here is the former.
+    /// Resolve `Self` using the enclosing Rust type. The registry keys on
+    /// that type even when the author overrides the R-facing class name.
     pub fn with_return_class_from_method(
         mut self,
         method: &ParsedMethod,
@@ -351,27 +338,18 @@ impl MethodReturnBuilder {
             return self.with_explicit_wrap(wrap.clone());
         }
         self.nullable = method.returns_option();
-        match self.strategy {
-            ReturnStrategy::ReturnOtherClass => {
-                let return_class = method
-                    .returns_other_class()
-                    .expect("return_class required for ReturnOtherClass strategy");
-                self = self.with_return_class(return_class.to_string());
-            }
-            ReturnStrategy::ReturnOtherClassList => {
-                let return_class = match method.returns_other_class_list() {
-                    Some(ident) => ident.to_string(),
-                    None => {
-                        assert!(
-                            method.returns_self_list(),
-                            "return_class required for ReturnOtherClassList strategy"
-                        );
-                        self_rust_type.to_string()
-                    }
-                };
-                self = self.with_return_class(return_class);
-            }
-            _ => {}
+        if matches!(
+            self.strategy,
+            ReturnStrategy::ReturnOtherClass | ReturnStrategy::ReturnOtherClassList
+        ) {
+            let (_, name) = method
+                .return_class()
+                .expect("a class-wrapping strategy has a return class");
+            self = self.with_return_class(if name == "Self" {
+                self_rust_type.to_owned()
+            } else {
+                name.to_string()
+            });
         }
         self
     }
