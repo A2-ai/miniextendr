@@ -153,7 +153,7 @@ pub(crate) fn param_doc_entry_tokens(
     placeholder: &str,
     several_ok: bool,
     suffix: &str,
-    choices_ty: &syn::Type,
+    choices_entry_ident: &syn::Ident,
 ) -> proc_macro2::TokenStream {
     quote::quote! {
         #(#cfg_attrs)*
@@ -165,13 +165,7 @@ pub(crate) fn param_doc_entry_tokens(
                 placeholder: #placeholder,
                 several_ok: #several_ok,
                 suffix: #suffix,
-                choices_str: || {
-                    <#choices_ty as ::miniextendr_api::match_arg::MatchArg>::CHOICES
-                        .iter()
-                        .map(|c| ::std::format!("\"{}\"", c))
-                        .collect::<::std::vec::Vec<_>>()
-                        .join(", ")
-                },
+                choices_entry: &#choices_entry_ident,
             };
     }
 }

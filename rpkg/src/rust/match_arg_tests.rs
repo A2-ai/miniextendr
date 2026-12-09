@@ -81,7 +81,6 @@ pub fn match_arg_mixed(x: i32, #[miniextendr(match_arg)] mode: Mode) -> String {
 
 /// Function with explicit default override for match_arg param.
 ///
-/// @param mode A Mode enum value.
 /// @export
 #[miniextendr_api::miniextendr]
 pub fn match_arg_with_default(

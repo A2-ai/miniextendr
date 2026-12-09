@@ -7,7 +7,7 @@
 match_arg_with_default(mode = c("Safe", "Fast", "Debug"))
 }
 \arguments{
-\item{mode}{A Mode enum value.}
+\item{mode}{One of "Safe", "Fast", "Debug".}
 }
 \description{
 Function with explicit default override for match_arg param.
