@@ -129,6 +129,19 @@ fn emits_extern_decls_for_every_referenced_symbol() {
 }
 
 #[test]
+fn builtin_registrations_reference_their_runtime_module() {
+    let builtin = "::miniextendr_api::altrep_impl::builtins::__mx_altrep_reg_builtin_Vec_i32";
+    let (_, mut registrations, _) = sample_inputs();
+    registrations.push(AltrepRegRow {
+        symbol: builtin.into(),
+    });
+    let out = format_wasm_registry(&[], &registrations, &[], &[]);
+    assert!(out.contains(&format!("register: {builtin},")));
+    assert!(!out.contains(&format!("fn {builtin}()")));
+    assert!(out.contains("pub safe fn __mx_altrep_reg_MyType();"));
+}
+
+#[test]
 fn emits_named_slice_constants() {
     let (a, b, c) = sample_inputs();
     let out = format_wasm_registry(&a, &b, &c, CLASSES);

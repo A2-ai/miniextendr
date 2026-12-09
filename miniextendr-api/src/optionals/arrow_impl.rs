@@ -2019,7 +2019,8 @@ impl RegisterAltrep for StringArray {
 // used by user-defined ALTREP types (see `miniextendr-macros/src/altrep.rs`).
 
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+#[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
 pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Float64Array() {
     Float64Array::get_or_init_class();
 }
@@ -2034,11 +2035,17 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Float64Array() {
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_Float64Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
         register: __mx_altrep_reg_builtin_arrow_Float64Array,
-        symbol: "__mx_altrep_reg_builtin_arrow_Float64Array",
+        symbol: concat!(
+            "::",
+            module_path!(),
+            "::",
+            "__mx_altrep_reg_builtin_arrow_Float64Array"
+        ),
     };
 
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+#[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
 pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Int32Array() {
     Int32Array::get_or_init_class();
 }
@@ -2053,11 +2060,17 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Int32Array() {
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_Int32Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
         register: __mx_altrep_reg_builtin_arrow_Int32Array,
-        symbol: "__mx_altrep_reg_builtin_arrow_Int32Array",
+        symbol: concat!(
+            "::",
+            module_path!(),
+            "::",
+            "__mx_altrep_reg_builtin_arrow_Int32Array"
+        ),
     };
 
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+#[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
 pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_UInt8Array() {
     UInt8Array::get_or_init_class();
 }
@@ -2072,11 +2085,17 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_UInt8Array() {
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_UInt8Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
         register: __mx_altrep_reg_builtin_arrow_UInt8Array,
-        symbol: "__mx_altrep_reg_builtin_arrow_UInt8Array",
+        symbol: concat!(
+            "::",
+            module_path!(),
+            "::",
+            "__mx_altrep_reg_builtin_arrow_UInt8Array"
+        ),
     };
 
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+#[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
 pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_BooleanArray() {
     BooleanArray::get_or_init_class();
 }
@@ -2091,11 +2110,17 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_BooleanArray() {
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_BooleanArray: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
         register: __mx_altrep_reg_builtin_arrow_BooleanArray,
-        symbol: "__mx_altrep_reg_builtin_arrow_BooleanArray",
+        symbol: concat!(
+            "::",
+            module_path!(),
+            "::",
+            "__mx_altrep_reg_builtin_arrow_BooleanArray"
+        ),
     };
 
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+#[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
 pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_StringArray() {
     StringArray::get_or_init_class();
 }
@@ -2110,7 +2135,12 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_StringArray() {
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_StringArray: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
         register: __mx_altrep_reg_builtin_arrow_StringArray,
-        symbol: "__mx_altrep_reg_builtin_arrow_StringArray",
+        symbol: concat!(
+            "::",
+            module_path!(),
+            "::",
+            "__mx_altrep_reg_builtin_arrow_StringArray"
+        ),
     };
 
 // endregion

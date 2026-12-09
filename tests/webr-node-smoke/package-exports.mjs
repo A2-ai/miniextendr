@@ -27,6 +27,10 @@ export async function checkPackageExports(library, packages, reportPath) {
     await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n");
   }
   console.log(`[tier3] ${shared.length} shared exports across packages ${JSON.stringify(counts)}`);
+  const registrations = [...owners.keys()].filter((name) => /^_?__mx_altrep_reg_builtin_/.test(name));
+  if (registrations.length) {
+    throw new Error("Exported built-in ALTREP registrations:\n" + registrations.sort().join("\n"));
+  }
   const collisions = shared.filter(([name]) => /^_?C_/.test(name));
   if (collisions.length) {
     const details = collisions.map(([name, definitions]) =>

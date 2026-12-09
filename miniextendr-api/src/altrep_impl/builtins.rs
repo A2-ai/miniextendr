@@ -80,7 +80,8 @@ macro_rules! impl_builtin_altrep_family {
     ($ty:ty, integer, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altinteger_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -94,13 +95,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, real, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altreal_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -114,13 +116,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, logical, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altlogical_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -134,13 +137,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, raw, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altraw_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -154,13 +158,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, string, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altstring_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -174,13 +179,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, complex, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altcomplex_from_data!($ty, dataptr, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -194,7 +200,7 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     // materializing arm — no direct native pointer; materializes on DATAPTR access.
@@ -208,7 +214,8 @@ macro_rules! impl_builtin_altrep_family {
     ($ty:ty, integer, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altinteger_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -222,13 +229,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, real, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altreal_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -242,13 +250,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, logical, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altlogical_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -262,13 +271,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, raw, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altraw_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -282,13 +292,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, string, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altstring_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -302,13 +313,14 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
     ($ty:ty, complex, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altcomplex_from_data!($ty, serialize);
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
@@ -322,7 +334,7 @@ macro_rules! impl_builtin_altrep_family {
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
                 register: $reg_fn,
-                symbol: stringify!($reg_fn),
+                symbol: concat!("::", module_path!(), "::", stringify!($reg_fn)),
             };
     };
 }
