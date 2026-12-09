@@ -133,6 +133,29 @@ fn a_conversion_panic_unwinds_out_of_sidecar_new() {
 }
 
 #[test]
+fn initialized_slots_preserve_values_and_respect_active_borrows() {
+    r_test_utils::with_r_thread(|| {
+        let slot = ExternalPtr::<String>::new_uninit();
+        let other = slot.same_object();
+        let held = slot.borrow();
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                other.write(String::from("first"));
+            }))
+            .is_err()
+        );
+        drop(held);
+
+        let initialized = slot.write(String::from("second"));
+        assert_eq!(ExternalPtr::into_inner(initialized), "second");
+        let slot = ExternalPtr::new(std::mem::MaybeUninit::new(String::from("third")));
+        // SAFETY: the slot was initialized above and has never been modified.
+        let initialized = unsafe { slot.assume_init() };
+        assert_eq!(ExternalPtr::into_inner(initialized), "third");
+    });
+}
+
+#[test]
 fn every_constructor_unprotects_and_hands_its_box_to_the_finalizer() {
     r_test_utils::with_r_thread(|| {
         let constructors: [fn(InitialSidecar); 4] = [
