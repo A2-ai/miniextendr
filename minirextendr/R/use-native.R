@@ -184,9 +184,7 @@ check_native_package <- function(pkg) {
 #' @param pkg_info Result of [discover_native_package()]
 #' @param headers Character vector of header paths relative to include/
 #' @param allowlist_pattern Optional regex for --allowlist-file; `NULL`
-#'   defaults to files under the package's own include directory. It is
-#'   recorded in the result, but [invoke_bindgen()] does not pass it to
-#'   bindgen yet (#1772).
+#'   defaults to files under the package's own include directory.
 #' @return List with all resolved arguments for bindgen: `pkg`,
 #'   `include_paths`, `r_include`, `mode` (`"c"` or `"cpp"`), `cxx_std`,
 #'   `isysroot`, `blocklist_files`, `allowlist_pattern`, `headers` and
@@ -214,7 +212,7 @@ resolve_bindgen_args <- function(pkg, pkg_info, headers,
   if (is.null(allowlist_pattern)) {
     # Default: match files under the package's own include dir
     pkg_escaped <- gsub("\\.", "\\\\.", pkg)
-    allowlist_pattern <- paste0(".*", pkg_escaped, "/.*")
+    allowlist_pattern <- paste(c(".*", pkg_escaped, "include", ".*"), collapse = r"([/\\])")
   }
 
   list(
@@ -830,7 +828,7 @@ run_bindgen <- function(pkg, wrapper_path, args) {
 #'
 #' One bindgen run, with no fallbacks: builds the bindgen and clang command
 #' lines from `args` and writes bindgen's output to `ffi_out`.
-#' `args$allowlist_pattern` is not passed on as `--allowlist-file` (#1772).
+#' The file allowlist selects declarations from matching headers.
 #'
 #' @param wrapper_path Path of the wrapper header to parse.
 #' @param ffi_out Path where the generated Rust bindings are written.
@@ -855,6 +853,7 @@ invoke_bindgen <- function(wrapper_path, ffi_out, static_out, args) {
     "--no-doc-comments",
     "--wrap-static-fns",
     "--wrap-static-fns-path", static_out,
+    "--allowlist-file", args$allowlist_pattern,
     "--blocklist-type", "SEXPREC",
     "--blocklist-type", "SEXP"
   )
@@ -884,7 +883,7 @@ invoke_bindgen <- function(wrapper_path, ffi_out, static_out, args) {
 
   # Run
   output <- tryCatch({
-    system2(bindgen_path, args = cli_args, stdout = TRUE, stderr = TRUE)
+    system2(bindgen_path, args = shQuote(cli_args), stdout = TRUE, stderr = TRUE)
   }, error = function(e) {
     return(list(success = FALSE, error = conditionMessage(e)))
   })
