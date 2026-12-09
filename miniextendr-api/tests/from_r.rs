@@ -6,7 +6,7 @@ use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use miniextendr_api::coerce::Coerced;
 use miniextendr_api::condition::ConditionParent;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
-use miniextendr_api::prelude::{SEXP, SexpExt};
+use miniextendr_api::prelude::{IntoR, SEXP, SexpExt};
 use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
 use miniextendr_api::{R_xlen_t, SEXPTYPE};
 use std::collections::{BTreeSet, HashSet};
@@ -30,7 +30,6 @@ impl miniextendr_api::altrep_data::AltIntegerData for EmbeddedFailingScalar {
 
 #[test]
 fn embedded_scalar_returns_a_provider_error_without_an_mx_boundary() {
-    use miniextendr_api::IntoR;
     r_test_utils::with_r_thread(|| unsafe {
         let root =
             miniextendr_api::gc_protect::OwnedProtect::new(EmbeddedFailingScalar.into_sexp());
@@ -508,19 +507,11 @@ impl Drop for ProtectCount {
 }
 
 unsafe fn make_int_vec(values: &[i32], guard: &mut ProtectCount) -> SEXP {
-    let len = values.len() as R_xlen_t;
-    let sexp = unsafe { guard.protect(Rf_allocVector(SEXPTYPE::INTSXP, len)) };
-    let slice: &mut [i32] = unsafe { sexp.as_mut_slice() };
-    slice.copy_from_slice(values);
-    sexp
+    unsafe { guard.protect(values.into_sexp()) }
 }
 
 unsafe fn make_real_vec(values: &[f64], guard: &mut ProtectCount) -> SEXP {
-    let len = values.len() as R_xlen_t;
-    let sexp = unsafe { guard.protect(Rf_allocVector(SEXPTYPE::REALSXP, len)) };
-    let slice: &mut [f64] = unsafe { sexp.as_mut_slice() };
-    slice.copy_from_slice(values);
-    sexp
+    unsafe { guard.protect(values.into_sexp()) }
 }
 
 unsafe fn make_logical_vec(values: &[i32], guard: &mut ProtectCount) -> SEXP {
@@ -533,11 +524,7 @@ unsafe fn make_logical_vec(values: &[i32], guard: &mut ProtectCount) -> SEXP {
 }
 
 unsafe fn make_raw_vec(values: &[u8], guard: &mut ProtectCount) -> SEXP {
-    let len = values.len() as R_xlen_t;
-    let sexp = unsafe { guard.protect(Rf_allocVector(SEXPTYPE::RAWSXP, len)) };
-    let slice: &mut [u8] = unsafe { sexp.as_mut_slice() };
-    slice.copy_from_slice(values);
-    sexp
+    unsafe { guard.protect(values.into_sexp()) }
 }
 
 unsafe fn make_str_vec(values: &[Option<&str>], guard: &mut ProtectCount) -> SEXP {

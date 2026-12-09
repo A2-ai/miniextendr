@@ -786,11 +786,7 @@ mod factor_tests {
             Rf_unprotect(1);
 
             // compact row.names: c(NA_integer_, -nrow)
-            let row_names = Rf_allocVector(SEXPTYPE::INTSXP, 2);
-            Rf_protect(row_names);
-            let rn = row_names.as_mut_slice::<i32>();
-            rn[0] = i32::MIN; // NA_integer_
-            rn[1] = -(nrow as i32);
+            let row_names = Rf_protect([i32::MIN, -i32::try_from(nrow).unwrap()].into_sexp());
             list.set_row_names(row_names);
             Rf_unprotect(1);
 

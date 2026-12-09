@@ -46,17 +46,11 @@ fn fixed_array_f64_roundtrip() {
 #[test]
 fn fixed_array_length_mismatch_error() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
             // Create R vector with 5 elements
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 5));
-            let slice: &mut [i32] = sexp.as_mut_slice();
-            for (i, slot) in slice.iter_mut().enumerate() {
-                *slot = i as i32;
-            }
+            let sexp = Rf_protect([0, 1, 2, 3, 4].into_sexp());
 
             // Try to convert to [i32; 3] (wrong size)
             let result: Result<[i32; 3], _> = TryFromSexp::try_from_sexp(sexp);

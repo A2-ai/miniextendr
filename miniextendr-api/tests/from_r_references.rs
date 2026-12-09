@@ -20,7 +20,7 @@ mod r_test_utils;
 
 use miniextendr_api::RLogical;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
-use miniextendr_api::prelude::{SEXP, SexpExt};
+use miniextendr_api::prelude::{IntoR, SEXP, SexpExt};
 use miniextendr_api::sys::Rf_allocVector;
 use miniextendr_api::{R_xlen_t, SEXPTYPE};
 
@@ -44,11 +44,7 @@ impl Drop for ProtectCount {
 }
 
 unsafe fn make_int_vec(values: &[i32], guard: &mut ProtectCount) -> SEXP {
-    let len = values.len() as R_xlen_t;
-    let sexp = unsafe { guard.protect(Rf_allocVector(SEXPTYPE::INTSXP, len)) };
-    let slice: &mut [i32] = unsafe { sexp.as_mut_slice() };
-    slice.copy_from_slice(values);
-    sexp
+    unsafe { guard.protect(values.into_sexp()) }
 }
 
 unsafe fn make_str_vec(values: &[&str], guard: &mut ProtectCount) -> SEXP {

@@ -56,13 +56,7 @@ unsafe fn scalar_real(v: f64, g: &mut Guard) -> SEXP {
 }
 
 unsafe fn scalar_raw(v: u8, g: &mut Guard) -> SEXP {
-    unsafe {
-        let s = Rf_allocVector(SEXPTYPE::RAWSXP, 1);
-        let s = g.protect(s);
-        let ptr = s.as_mut_slice::<u8>();
-        ptr[0] = v;
-        s
-    }
+    unsafe { g.protect(SEXP::scalar_raw(v)) }
 }
 
 unsafe fn scalar_logical_raw(v: i32, g: &mut Guard) -> SEXP {
@@ -70,19 +64,11 @@ unsafe fn scalar_logical_raw(v: i32, g: &mut Guard) -> SEXP {
 }
 
 unsafe fn vec_int(values: &[i32], g: &mut Guard) -> SEXP {
-    unsafe {
-        let s = g.protect(Rf_allocVector(SEXPTYPE::INTSXP, values.len() as isize));
-        s.as_mut_slice::<i32>().copy_from_slice(values);
-        s
-    }
+    unsafe { g.protect(values.into_sexp()) }
 }
 
 unsafe fn vec_real(values: &[f64], g: &mut Guard) -> SEXP {
-    unsafe {
-        let s = g.protect(Rf_allocVector(SEXPTYPE::REALSXP, values.len() as isize));
-        s.as_mut_slice::<f64>().copy_from_slice(values);
-        s
-    }
+    unsafe { g.protect(values.into_sexp()) }
 }
 
 unsafe fn vec_logical(values: &[i32], g: &mut Guard) -> SEXP {
@@ -96,11 +82,7 @@ unsafe fn vec_logical(values: &[i32], g: &mut Guard) -> SEXP {
 }
 
 unsafe fn vec_raw(values: &[u8], g: &mut Guard) -> SEXP {
-    unsafe {
-        let s = g.protect(Rf_allocVector(SEXPTYPE::RAWSXP, values.len() as isize));
-        s.as_mut_slice::<u8>().copy_from_slice(values);
-        s
-    }
+    unsafe { g.protect(values.into_sexp()) }
 }
 
 // endregion
@@ -1383,15 +1365,7 @@ fn logical_option_rboolean_from_true_gives_some() {
 fn na_vector_option_i32_na_becomes_none() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = Rf_allocVector(SEXPTYPE::INTSXP, 3);
-            let s = g.protect(s);
-            let sl: &mut [i32] = s.as_mut_slice();
-            sl[0] = 1;
-            sl[1] = NA_INTEGER;
-            sl[2] = 3;
-            s
-        };
+        let s = unsafe { g.protect([1, NA_INTEGER, 3].into_sexp()) };
         let v: Vec<Option<i32>> = TryFromSexp::try_from_sexp(s).unwrap();
         assert_eq!(v, vec![Some(1), None, Some(3)]);
     });
@@ -1402,14 +1376,7 @@ fn na_vector_option_i32_na_becomes_none() {
 fn na_vector_option_i32_all_na() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = Rf_allocVector(SEXPTYPE::INTSXP, 2);
-            let s = g.protect(s);
-            let sl: &mut [i32] = s.as_mut_slice();
-            sl[0] = NA_INTEGER;
-            sl[1] = NA_INTEGER;
-            s
-        };
+        let s = unsafe { g.protect([NA_INTEGER, NA_INTEGER].into_sexp()) };
         let v: Vec<Option<i32>> = TryFromSexp::try_from_sexp(s).unwrap();
         assert_eq!(v, vec![None, None]);
     });
@@ -1420,15 +1387,7 @@ fn na_vector_option_i32_all_na() {
 fn na_vector_option_f64_na_becomes_none() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = Rf_allocVector(SEXPTYPE::REALSXP, 3);
-            let s = g.protect(s);
-            let sl: &mut [f64] = s.as_mut_slice();
-            sl[0] = 1.0;
-            sl[1] = NA_REAL;
-            sl[2] = 3.0;
-            s
-        };
+        let s = unsafe { g.protect([1.0, NA_REAL, 3.0].into_sexp()) };
         let v: Vec<Option<f64>> = TryFromSexp::try_from_sexp(s).unwrap();
         assert_eq!(v[0], Some(1.0));
         assert!(v[1].is_none());
@@ -1441,13 +1400,7 @@ fn na_vector_option_f64_na_becomes_none() {
 fn na_vector_option_f64_regular_nan_is_some() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = Rf_allocVector(SEXPTYPE::REALSXP, 1);
-            let s = g.protect(s);
-            let sl: &mut [f64] = s.as_mut_slice();
-            sl[0] = f64::NAN; // Not NA_real_, just an IEEE NaN
-            s
-        };
+        let s = unsafe { g.protect([f64::NAN].into_sexp()) };
         let v: Vec<Option<f64>> = TryFromSexp::try_from_sexp(s).unwrap();
         // f64::NAN is NOT NA_real_ — should round-trip as Some(NaN).
         assert!(v[0].is_some());
@@ -1507,14 +1460,7 @@ fn na_vector_option_i32_empty_zero_sentinel() {
 fn coerced_option_vec_i64_realsxp_na_becomes_none() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = g.protect(Rf_allocVector(SEXPTYPE::REALSXP, 3));
-            let sl: &mut [f64] = s.as_mut_slice();
-            sl[0] = 1.0;
-            sl[1] = NA_REAL;
-            sl[2] = 3.0;
-            s
-        };
+        let s = unsafe { g.protect([1.0, NA_REAL, 3.0].into_sexp()) };
         let v: Vec<Option<i64>> = TryFromSexp::try_from_sexp(s).unwrap();
         assert_eq!(v, vec![Some(1i64), None, Some(3i64)]);
     });
@@ -1525,12 +1471,7 @@ fn coerced_option_vec_i64_realsxp_na_becomes_none() {
 fn coerced_option_vec_i64_realsxp_regular_nan_errors_not_na() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = g.protect(Rf_allocVector(SEXPTYPE::REALSXP, 1));
-            let sl: &mut [f64] = s.as_mut_slice();
-            sl[0] = f64::NAN; // plain IEEE NaN, NOT NA_real_
-            s
-        };
+        let s = unsafe { g.protect([f64::NAN].into_sexp()) };
         // f64::NAN is not NA_real_, so the element is not None; coercing a NaN to
         // an integer fails, so the whole conversion errors rather than dropping it.
         let result: Result<Vec<Option<i64>>, SexpError> = TryFromSexp::try_from_sexp(s);
@@ -1563,14 +1504,7 @@ fn coerced_option_vec_i64_lglsxp_na_becomes_none() {
 fn coerced_option_vec_i64_rawsxp_all_some() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = g.protect(Rf_allocVector(SEXPTYPE::RAWSXP, 3));
-            let sl: &mut [u8] = s.as_mut_slice();
-            sl[0] = 1;
-            sl[1] = 2;
-            sl[2] = 255;
-            s
-        };
+        let s = unsafe { g.protect([1_u8, 2, 255].into_sexp()) };
         let v: Vec<Option<i64>> = TryFromSexp::try_from_sexp(s).unwrap();
         assert_eq!(v, vec![Some(1i64), Some(2i64), Some(255i64)]);
     });
@@ -1583,14 +1517,7 @@ fn coerced_option_vec_i64_rawsxp_all_some() {
 fn coerced_plain_vec_i64_intsxp_na_is_indexed_error() {
     r_test_utils::with_r_thread(|| {
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = g.protect(Rf_allocVector(SEXPTYPE::INTSXP, 3));
-            let sl: &mut [i32] = s.as_mut_slice();
-            sl[0] = 1;
-            sl[1] = NA_INTEGER;
-            sl[2] = 3;
-            s
-        };
+        let s = unsafe { g.protect([1, NA_INTEGER, 3].into_sexp()) };
         let result: Result<Vec<i64>, SexpError> = TryFromSexp::try_from_sexp(s);
         match result {
             Err(SexpError::InvalidValue(msg)) => {
@@ -1908,15 +1835,7 @@ fn na_real_bit_exact_identity_via_vec_roundtrip() {
 
         // Build a REALSXP with [NA_REAL, f64::NAN, 1.0].
         let mut g = Guard(0);
-        let s = unsafe {
-            let s = Rf_allocVector(SEXPTYPE::REALSXP, 3);
-            let s = g.protect(s);
-            let sl: &mut [f64] = s.as_mut_slice();
-            sl[0] = NA_REAL; // R's NA sentinel
-            sl[1] = f64::NAN; // arithmetic NaN — NOT the NA bit pattern
-            sl[2] = 1.0;
-            s
-        };
+        let s = unsafe { g.protect([NA_REAL, f64::NAN, 1.0].into_sexp()) };
 
         let v: Vec<Option<f64>> = TryFromSexp::try_from_sexp(s).unwrap();
         // Only the first element (NA_REAL) should be None.

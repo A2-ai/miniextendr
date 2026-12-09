@@ -87,16 +87,10 @@ fn cow_slice_owned() {
 #[test]
 fn cow_slice_from_r() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 3));
-            let slice: &mut [i32] = sexp.as_mut_slice();
-            slice[0] = 100;
-            slice[1] = 200;
-            slice[2] = 300;
+            let sexp = Rf_protect([100, 200, 300].into_sexp());
 
             let cow: Cow<'static, [i32]> = TryFromSexp::try_from_sexp(sexp).unwrap();
 
