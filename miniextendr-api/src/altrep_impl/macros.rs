@@ -703,13 +703,11 @@ macro_rules! __impl_altinteger_methods {
                 let data =
                     unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
                 match <$ty as $crate::altrep_data::AltIntegerData>::sum(data, narm) {
-                    ::core::option::Option::Some(s) => {
-                        if s >= i32::MIN as i64 && s <= i32::MAX as i64 {
-                            $crate::SEXP::scalar_integer(s as i32)
-                        } else {
-                            $crate::SEXP::scalar_real(s as f64)
-                        }
-                    }
+                    ::core::option::Option::Some(s) => match <i32 as ::core::convert::TryFrom<i64>>::try_from(s) {
+                        // R reserves the smallest integer for NA.
+                        ::core::result::Result::Ok(i) if i != i32::MIN => $crate::SEXP::scalar_integer(i),
+                        _ => $crate::SEXP::scalar_real(s as f64),
+                    },
                     ::core::option::Option::None => $crate::SEXP::null(),
                 }
             }
