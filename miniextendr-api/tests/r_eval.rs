@@ -162,6 +162,65 @@ fn r_eval_error_suite() {
 }
 
 #[test]
+fn rejected_symbol_names_leave_the_embedded_session_usable() {
+    use miniextendr_api::expression::RSymbol;
+    use std::ffi::CString;
+    use std::panic::catch_unwind;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let longest = "x".repeat(10_000);
+        let too_long = format!("{longest}x");
+        assert_eq!(RSymbol::new(&longest).as_sexp(), SEXP::symbol(&longest));
+        for (name, reason) in [
+            ("", "zero-length variable name"),
+            (&*too_long, "10000 bytes"),
+        ] {
+            let native = CString::new(name).unwrap();
+            let errors = [
+                catch_unwind(|| {
+                    RSymbol::from_cstr(&native);
+                }),
+                catch_unwind(|| {
+                    RCall::new(name);
+                }),
+                catch_unwind(|| {
+                    RCall::from_cstr(&native);
+                }),
+                catch_unwind(|| {
+                    RCall::namespaced(name, "sum").unwrap();
+                }),
+                catch_unwind(|| {
+                    RCall::namespaced("base", name).unwrap();
+                }),
+                catch_unwind(|| {
+                    RCall::new("list").named_value(name, 1).build();
+                }),
+                catch_unwind(|| {
+                    SEXP::symbol(name);
+                }),
+                catch_unwind(|| {
+                    SEXP::install_char(SEXP::charsxp(name));
+                }),
+            ];
+            for err in errors {
+                let payload = err.unwrap_err();
+                let message = miniextendr_api::unwind_protect::panic_payload_to_string(&*payload);
+                assert!(message.contains(reason), "{message}");
+            }
+        }
+        let utf8 = SEXP::symbol("café");
+        assert_eq!(utf8, SEXP::install_char(SEXP::charsxp("café")));
+        assert_eq!(
+            RCall::new("sum")
+                .arg_value(3)
+                .eval_base_as::<i32>()
+                .unwrap(),
+            3
+        );
+    });
+}
+
+#[test]
 fn r_call_value_suite() {
     r_test_utils::with_r_thread(|| {
         test_arg_value_and_named_value();

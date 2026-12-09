@@ -40,6 +40,9 @@ use std::os::raw::c_void;
 
 // region: RSymbol
 
+/// Maximum length accepted by R's native symbol installer (`MAXIDSIZE`).
+pub(crate) const MAX_NAME_BYTES: usize = 10_000;
+
 /// A safe wrapper around R symbols (SYMSXP).
 ///
 /// R symbols are interned strings used as variable and function names.
@@ -64,13 +67,11 @@ impl RSymbol {
     ///
     /// # Panics
     ///
-    /// Panics if `name` contains a null byte.
+    /// If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn new(name: &str) -> Self {
         let c_name = CString::new(name).expect("symbol name must not contain null bytes");
-        RSymbol {
-            sexp: unsafe { Rf_install(c_name.as_ptr()) },
-        }
+        unsafe { Self::from_cstr(&c_name) }
     }
 
     /// Create a symbol from a C string literal.
@@ -81,9 +82,22 @@ impl RSymbol {
     /// # Safety
     ///
     /// Must be called from the R main thread.
+    ///
+    /// # Panics
+    ///
+    /// If the name is empty or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn from_cstr(name: &CStr) -> Self {
-        RSymbol {
+        let bytes = name.to_bytes();
+        assert!(
+            !bytes.is_empty(),
+            "attempt to use zero-length variable name"
+        );
+        assert!(
+            bytes.len() <= MAX_NAME_BYTES,
+            "variable names are limited to {MAX_NAME_BYTES} bytes"
+        );
+        Self {
             sexp: unsafe { Rf_install(name.as_ptr()) },
         }
     }
@@ -600,11 +614,11 @@ impl RCall {
     ///
     /// # Panics
     ///
-    /// Panics if `fun_name` contains a null byte.
+    /// If `fun_name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn new(fun_name: &str) -> Self {
         let c_name = CString::new(fun_name).expect("function name must not contain null bytes");
-        unsafe { Self::from_callable(Rf_install(c_name.as_ptr())) }
+        unsafe { Self::from_cstr(&c_name) }
     }
 
     /// Start building a call to a function given as a C string literal.
@@ -614,9 +628,13 @@ impl RCall {
     /// # Safety
     ///
     /// Must be called from the R main thread.
+    ///
+    /// # Panics
+    ///
+    /// If the name is empty or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn from_cstr(fun_name: &CStr) -> Self {
-        unsafe { Self::from_callable(Rf_install(fun_name.as_ptr())) }
+        unsafe { Self::from_callable(RSymbol::from_cstr(fun_name).as_sexp()) }
     }
 
     /// Start building a call with a function SEXP (closure, builtin, etc.).
@@ -739,6 +757,10 @@ impl RCall {
 
     /// Build the LANGSXP without evaluating it.
     ///
+    /// # Panics
+    ///
+    /// If an argument name is empty or longer than 10,000 bytes.
+    ///
     /// The returned SEXP is **unprotected**. The caller must protect it if
     /// further allocations will occur before use.
     ///
@@ -757,7 +779,7 @@ impl RCall {
             for (name, value) in self.args.iter().rev() {
                 tail.set(value.cons(tail.get()));
                 if let Some(c_name) = name {
-                    tail.get().set_tag(Rf_install(c_name.as_ptr()));
+                    tail.get().set_tag(RSymbol::from_cstr(c_name).as_sexp());
                 }
             }
 
@@ -950,6 +972,10 @@ impl RCall {
     ///
     /// Must be called from the R main thread.
     ///
+    /// # Panics
+    ///
+    /// If either name is empty or exceeds 10,000 bytes.
+    ///
     /// # Errors
     ///
     /// A `simpleError` if either name contains a NUL byte, or R's condition if
@@ -962,8 +988,8 @@ impl RCall {
                 .map_err(|_| REvalError::simple_error("package name contains a NUL byte"))?;
             let fun = CString::new(fun_name)
                 .map_err(|_| REvalError::simple_error("function name contains a NUL byte"))?;
-            let pkg_sym = Rf_install(pkg.as_ptr());
-            let fun_sym = Rf_install(fun.as_ptr());
+            let pkg_sym = RSymbol::from_cstr(&pkg).as_sexp();
+            let fun_sym = RSymbol::from_cstr(&fun).as_sexp();
 
             // Build `(:: pkg fun_name)` pairlist from back to front.
             let scope = crate::gc_protect::ProtectScope::new();
