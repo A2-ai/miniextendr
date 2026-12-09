@@ -781,6 +781,8 @@ pub struct MethodAttrs {
     /// ```
     /// This generates `print.MyType` that calls the `show` method.
     pub generic: Option<String>,
+    /// The package defines this explicit S4 generic in its own namespace.
+    pub owns_s4_generic: bool,
     /// First formal of an existing S3/S4 generic (for example `object` for show).
     pub receiver: Option<String>,
     /// Omit the automatic dispatch dots for an existing S3/S4 generic.
@@ -1754,6 +1756,11 @@ impl ParsedMethod {
                         } else if inner.path.is_ident("serde_error") {
                             method_attrs.serde_error =
                                 Some(crate::miniextendr_fn::parse_serde_error_nested(&inner)?);
+                        } else if inner.path.is_ident("own") {
+                            if !meta.path.is_ident("s4") || method_attrs.owns_s4_generic {
+                                return Err(inner.error("use `own` once inside `s4(generic = \"...\", own)`"));
+                            }
+                            method_attrs.owns_s4_generic = true;
                         } else if inner.path.is_ident("generic") {
                             let _: syn::Token![=] = inner.input.parse()?;
                             let value: syn::LitStr = inner.input.parse()?;
@@ -5081,6 +5088,14 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
     for m in parsed.included_methods() {
         let is_ctor = parsed.is_method_constructor(m);
         let instance = m.env.is_instance() && !is_ctor && !m.is_finalizer();
+        if m.method_attrs.owns_s4_generic {
+            s4_class::check_owned_generic(
+                parsed.class_system,
+                instance,
+                m.method_attrs.generic.as_deref(),
+                &m.ident,
+            )?;
+        }
         if (m.method_attrs.receiver.is_some() || m.method_attrs.no_dispatch_dots) && !instance {
             return Err(syn::Error::new_spanned(
                 &m.ident,

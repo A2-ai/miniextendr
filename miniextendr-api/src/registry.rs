@@ -2661,7 +2661,12 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
             let entry = by_generic
                 .entry(generic)
                 .or_insert_with(|| (kind, Vec::new(), export, dispatch, no_dots));
-            entry.1.push(class);
+            // Methods on internal and exported classes can share an owned
+            // generic. Any exported method makes the generic public.
+            entry.2 |= export;
+            if !entry.1.contains(&class) {
+                entry.1.push(class);
+            }
         }
     }
 

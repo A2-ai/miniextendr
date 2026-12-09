@@ -384,6 +384,14 @@ fn check_trait_method_formals(
         ClassSystem::Vctrs => "vctrs",
     };
     for method in methods {
+        if method.owns_s4_generic {
+            crate::miniextendr_impl::s4_class::check_owned_generic(
+                class_system,
+                method.has_self,
+                method.generic.as_deref(),
+                &method.ident,
+            )?;
+        }
         if (method.generic.is_some() || method.receiver.is_some() || method.no_dispatch_dots)
             && (!method.has_self || !matches!(class_system, ClassSystem::S3 | ClassSystem::S4))
         {
@@ -931,6 +939,12 @@ fn generate_trait_s4_r_wrapper(
             !method.no_dispatch_dots,
         );
 
+        if method.owns_s4_generic && !opts.class_has_no_rd && (opts.internal || !opts.noexport) {
+            let export = !opts.internal && !opts.noexport;
+            lines.push(format!(
+                r#".__MX_GENERIC_DOC__(kind="S4", generic="{generic_name}", class="{r_class}", export={export}, dispatch="{receiver}")"#
+            ));
+        }
         if method.generic.is_none() {
             // S4 generic roxygen (include @param tags from method doc comments)
             // S4 generic names are already type-qualified (s4_trait_TypeName_method)
@@ -959,7 +973,7 @@ fn generate_trait_s4_r_wrapper(
         // another package's. Also ends the `@importFrom` block above.
         lines.push(crate::miniextendr_impl::s4_class::s4_generic_guard(
             &generic_name,
-            method.generic.is_some(),
+            method.generic.is_some() && !method.owns_s4_generic,
             receiver,
         ));
         lines.push(String::new());

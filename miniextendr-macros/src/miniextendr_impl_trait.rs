@@ -187,6 +187,7 @@ struct TraitMethod {
     no_shortcut: bool,
     /// Existing S3/S4 generic and its receiver/formals contract.
     generic: Option<String>,
+    owns_s4_generic: bool,
     receiver: Option<String>,
     no_dispatch_dots: bool,
     /// Per-parameter `#[miniextendr(match_arg(...))]` / `choices(...)` /
@@ -1008,6 +1009,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 generic: None,
                 receiver: None,
                 no_dispatch_dots: false,
+                owns_s4_generic: false,
                 // The declaration's `convert(...)` list (#2134), the one
                 // option the metadata carries per parameter.
                 per_param: {
