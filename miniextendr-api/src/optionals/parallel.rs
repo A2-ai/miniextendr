@@ -35,9 +35,10 @@
 //! design and a decision guide comparing this to R-level parallelism
 //! (future/mirai).
 
-use std::sync::Once;
+use std::error::Error as _;
+use std::sync::OnceLock;
 
-static POOL_READY: Once = Once::new();
+static POOL_INIT: OnceLock<Result<(), rayon::ThreadPoolBuildError>> = OnceLock::new();
 
 /// Resolve the thread count `ensure_pool` will use, per the precedence
 /// table above.
@@ -114,21 +115,33 @@ fn is_truthy(v: Option<&str>) -> bool {
 ///
 /// Idempotent and cheap — safe to call at the top of every rayon-backed
 /// function.
+///
+/// # Panics
+///
+/// Panics with the underlying I/O error if miniextendr cannot start the workers.
 pub fn ensure_pool() {
-    POOL_READY.call_once(|| {
-        // Ignore the error case: it means a global pool already exists
-        // (ours from a prior call is impossible under `Once`, so this is
-        // always someone else's pool winning by construction).
-        let _ = rayon::ThreadPoolBuilder::new()
+    let result = POOL_INIT.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
             .num_threads(effective_threads())
-            .build_global();
+            .build_global()
     });
+    // With the default spawn handler a sourced error is the worker startup
+    // error. An external global initialization also prevents a second build.
+    if let Err(error) = result
+        && error.source().is_some()
+    {
+        panic!("miniextendr: could not initialize the global rayon pool: {error}");
+    }
 }
 
-/// Whether the pool size has been locked in — by [`ensure_pool`] or a successful
-/// [`set_threads`]. The global pool is fixed at that point — rayon cannot resize it.
+/// Whether miniextendr has locked in the global pool configuration.
+/// Rayon also locks it after an external initialization attempt. It does
+/// not expose whether that external attempt started its workers.
 pub fn pool_is_built() -> bool {
-    POOL_READY.is_completed()
+    POOL_INIT.get().is_some_and(|result| match result {
+        Ok(()) => true,
+        Err(error) => error.source().is_none(),
+    })
 }
 
 /// Build the global rayon pool with exactly `n` threads, immediately.
@@ -143,30 +156,22 @@ pub fn set_threads(n: usize) -> Result<(), String> {
     if n == 0 {
         return Err("miniextendr: thread count must be positive".to_string());
     }
-    let mut outcome = None;
-    POOL_READY.call_once(|| {
-        outcome = Some(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(n)
-                .build_global(),
-        );
+    let mut started_here = false;
+    let result = POOL_INIT.get_or_init(|| {
+        started_here = true;
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build_global()
     });
-    match outcome {
-        // Once had already completed: ensure_pool or a prior set_threads won.
-        None => Err(format!(
-            "miniextendr: the rayon thread pool is already built with {} threads and \
-             cannot be resized. Set MINIEXTENDR_NUM_THREADS (or call this) before the \
-             first parallel operation, or restart R.",
-            rayon::current_num_threads()
-        )),
-        Some(Ok(())) => Ok(()),
-        // Our build ran but rayon reports a global pool already existed —
-        // one built outside miniextendr entirely.
-        Some(Err(_)) => Err(format!(
-            "miniextendr: a global rayon pool is already built with {} threads \
-             (created outside miniextendr) and cannot be resized. Restart R and set \
-             the thread count before the first parallel operation.",
-            rayon::current_num_threads()
+    match result {
+        Ok(()) if started_here => Ok(()),
+        Ok(()) => Err(
+            "miniextendr: the rayon thread pool is already built and cannot be resized. \
+            Restart R and set the thread count before the first parallel operation."
+                .into(),
+        ),
+        Err(error) => Err(format!(
+            "miniextendr: could not configure the global rayon pool: {error}"
         )),
     }
 }
