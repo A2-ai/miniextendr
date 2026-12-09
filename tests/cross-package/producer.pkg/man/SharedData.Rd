@@ -42,13 +42,13 @@ SharedData
 \description{
 A point with label using Env-style class system.
 
-Create a new SharedData
+\code{SharedData$new()}: Create a new SharedData
 
-Get the x coordinate
+\code{SharedData$get_x()}: Get the x coordinate
 
-Get the y coordinate
+\code{SharedData$get_y()}: Get the y coordinate
 
-Get the label
+\code{SharedData$get_label()}: Get the label
 
-\code{SharedData$create()} is another name for the constructor \code{SharedData$new()}.
+\code{SharedData$create()}: \code{SharedData$create()} is another name for the constructor \code{SharedData$new()}.
 }
