@@ -60,7 +60,7 @@ test_that("frozen manifest detection reports dependency and patch paths together
     '[package]', 'name = "fixture"',
     '[dependencies]', 'core = { path = "../../vendor/core", version = "*" }',
     'live = { path = "../../../live" }',
-    '[build-dependencies.helper]', 'path = "../../vendor/helper"',
+    '[build-dependencies.helper]', 'path = "../.././vendor/unused/../helper"',
     '[patch.crates-io]', 'core = { path = "../../vendor/core" }',
     'separate = { path = "../../vendor-other/separate" }'
   ), file.path(rust, "Cargo.toml"))
