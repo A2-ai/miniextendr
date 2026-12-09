@@ -1303,6 +1303,8 @@ fn static_borrowed_parameters_are_refused_at_their_lifetime() {
         "x: Vec<Option<Cow<'static, str>>>",
         "x: &'static [i32]",
         "x: Option<&'static str>",
+        "x: Nullable<&'static str>",
+        "x: Nullable<Vec<&'static str>>",
     ] {
         let code = conversion_text(&builder, src);
         assert!(code.contains("compile_error"), "{code}");
@@ -1334,6 +1336,9 @@ fn main_thread_shared_references_bind_the_argument_root() {
         "Vec<Option<&'a [i32]>>",
         "Vec<Vec<&'a i32>>",
         "Option<Vec<Option<Vec<&'a i32>>>>",
+        "Nullable<&'a str>",
+        "Nullable<&[f64]>",
+        "miniextendr_api::Nullable<Vec<&'a str>>",
     ] {
         let source = conversion_text(&builder, &format!("value: {ty}"));
         assert!(source.contains("TryFromRoot"), "{ty}: {source}");

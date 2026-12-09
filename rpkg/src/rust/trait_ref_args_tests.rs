@@ -115,6 +115,17 @@ pub mod declared {
             self.base() + other.value
         }
 
+        #[miniextendr(convert(values))]
+        fn default_nullable(
+            &self,
+            other: miniextendr_api::Nullable<&RefArgOther>,
+            values: miniextendr_api::Nullable<&Values>,
+        ) -> i32 {
+            self.base()
+                + other.0.map_or(0, |other| other.value)
+                + values.0.unwrap_or_default().iter().sum::<i32>()
+        }
+
         fn default_count(&self, dots: &Dots) -> i32 {
             i32::try_from(dots.as_list().len()).unwrap()
         }
@@ -196,6 +207,7 @@ pub mod implemented {
                 view.default_peek(other),
                 view.default_count(&miniextendr_api::dots::Dots { inner: list }),
                 view.default_total(&[1, 2, 3]),
+                view.default_nullable(other, miniextendr_api::Nullable(Some(&[1, 2, 3]))),
             ]
         }
     }

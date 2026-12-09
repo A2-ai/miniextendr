@@ -1198,7 +1198,9 @@ is converted, so it and every string or slice read from it cannot outlive the
 call. Functions with a view or `Cow` parameter run on R's main thread. Shared
 references (`&[T]`, `&str`, `&i32`, `&f64`, `&u8`, `&RLogical`, `&Rcomplex`),
 their `Option` forms and `Vec`s of them, nested `Vec`s included, are bound the
-same way when the function runs on the main thread. The trait-ABI shims bind
+same way when the function runs on the main thread. A borrowed argument
+wrapped in `Nullable` uses the same root or external-object borrow guard as
+its `Option` counterpart. The trait-ABI shims bind
 all of them through a local scope, after the arity check. When the argument is
 an ALTREP list or character vector, the scope also keeps each element the
 conversion borrows ([Borrowing transient ALTREP

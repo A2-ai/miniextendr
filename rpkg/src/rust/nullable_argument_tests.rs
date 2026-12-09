@@ -173,3 +173,50 @@ pub fn nullable_arg_missing_mode(
 }
 
 // endregion
+
+// region: borrowed arguments
+
+/// Borrow a string and a vector of strings from the call.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn nullable_arg_borrowed_text(x: Nullable<&str>, words: Nullable<Vec<&str>>) -> String {
+    format!(
+        "{}:{}",
+        x.0.unwrap_or("none"),
+        words.0.unwrap_or_default().join(",")
+    )
+}
+
+/// Sum an optional slice read through an explicit type alias.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn nullable_arg_slice(
+    #[miniextendr(convert)] x: Nullable<&crate::converted_reference_tests::Integers>,
+) -> i32 {
+    x.0.map_or(-1, |values| values.iter().sum())
+}
+
+/// Decode an optional borrowed choice.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn nullable_arg_choice(#[miniextendr(choices("fast", "safe"))] x: Nullable<&str>) -> String {
+    x.0.unwrap_or("none").to_owned()
+}
+
+/// Borrow an optional source and destination counter for the whole call.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn nullable_arg_counters(
+    src: Nullable<&crate::externalptr_tests::Counter>,
+    dst: Nullable<&mut crate::externalptr_tests::Counter>,
+) -> i32 {
+    let n = src.0.map_or(0, |src| src.value);
+    if let Some(dst) = dst.0 {
+        dst.value += n;
+        dst.value
+    } else {
+        n
+    }
+}
+
+// endregion

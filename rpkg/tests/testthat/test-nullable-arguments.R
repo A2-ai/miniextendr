@@ -168,3 +168,24 @@ test_that("match_arg looks through Nullable<Mode>", {
   expect_identical(omittable(NULL), "none")
   expect_identical(omittable("Sa"), "Safe")
 })
+
+test_that("Nullable borrows strings, slices and external objects for the call", {
+  text <- miniextendr:::nullable_arg_borrowed_text
+  expect_identical(text("x", c("a", "b")), "x:a,b")
+  expect_identical(text(NA_character_, character()), "none:")
+  expect_identical(text(NULL, NULL), "none:")
+  expect_identical(miniextendr:::nullable_arg_slice(NULL), -1L)
+  expect_identical(miniextendr:::nullable_arg_slice(1:3), 6L)
+  choice <- miniextendr:::nullable_arg_choice
+  expect_identical(choice(), "none")
+  expect_identical(choice("s"), "safe")
+  expect_error(choice("other"))
+
+  add <- miniextendr:::nullable_arg_counters
+  a <- extptr_counter_new(3L)
+  b <- extptr_counter_new(4L)
+  expect_identical(add(NULL, NULL), 0L)
+  expect_identical(add(a, b), 7L)
+  expect_error(add(a, a), class = "miniextendr_borrow_conflict")
+  expect_identical(add(a, NULL), 3L)
+})
