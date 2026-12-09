@@ -13,14 +13,13 @@ fn send(level: Level, msg: &str) {
     send_to_main(level, msg.to_string());
 }
 
-// region: default_level_is_off
+// region: level filter
 
-/// After `install_r_logger`, the max level is Off so info!/error! produce
-/// nothing, on the main thread or off it.
+/// An Off filter suppresses records on the main thread and off it.
 #[test]
-fn default_level_is_off() {
+fn off_level_suppresses_records() {
     on_main_thread(|| {
-        install_r_logger(); // resets to Off
+        set_log_level("off");
 
         // These should be filtered out before reaching the channel or render.
         log::info!("should be suppressed");
@@ -30,6 +29,14 @@ fn default_level_is_off() {
         drain_log_queue();
 
         assert!(take_rendered().is_empty(), "nothing should be rendered");
+    });
+}
+#[test]
+fn reinstall_keeps_the_configured_level() {
+    on_main_thread(|| {
+        set_log_level("debug");
+        install_r_logger();
+        assert_eq!(log::max_level(), LevelFilter::Debug);
     });
 }
 // endregion
