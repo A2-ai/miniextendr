@@ -3750,13 +3750,14 @@ impl ParsedImpl {
         })
     }
 
-    /// Get private instance methods (have env, private visibility, not active).
+    /// Get ordinary private instance methods, excluding active bindings and lifecycle hooks.
     pub fn private_instance_methods(&self) -> impl Iterator<Item = &ParsedMethod> {
         self.methods.iter().filter(|m| {
             m.should_include()
                 && m.env.is_instance()
                 && !m.is_constructor()
                 && !m.is_finalizer()
+                && !m.method_attrs.r6.deep_clone
                 && m.is_private()
                 && !m.is_active()
         })
@@ -4935,10 +4936,9 @@ fn check_env_member_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
     Ok(())
 }
 
-/// R6 always has an `initialize` member, including classes without a Rust
-/// constructor. R6 requires public, private and active names to be distinct;
-/// reject collisions before the generated class fails during package loading.
-fn check_r6_initialize_collision(parsed: &ParsedImpl) -> syn::Result<()> {
+/// R6 supplies `initialize` and looks up lifecycle hooks by member name.
+/// Check the names emitted for ordinary members before R6 interprets them.
+fn check_r6_member_names(parsed: &ParsedImpl) -> syn::Result<()> {
     if parsed.class_system != ClassSystem::R6 {
         return Ok(());
     }
@@ -4963,6 +4963,25 @@ fn check_r6_initialize_collision(parsed: &ParsedImpl) -> syn::Result<()> {
                 "R6 member `initialize` conflicts with the generated constructor. \
                  Rename the method or use `#[miniextendr(r_name = \"...\")]`; \
                  for an active binding, choose a different `r6(prop = \"...\")`.",
+            ));
+        }
+        let clone_hook = name == "deep_clone"
+            && parsed.r6_cloneable == Some(true)
+            && method.is_private()
+            && !method.is_active();
+        if name == "finalize" || clone_hook {
+            let rename = if method.is_active() {
+                "r6(prop = \"...\")"
+            } else {
+                "r_name = \"...\""
+            };
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "R6 automatically uses `{name}` as a lifecycle hook. \
+                     Give this member a different R name with `{rename}`, or declare \
+                     the hook with `#[miniextendr(r6({name}))]` on a method with its signature."
+                ),
             ));
         }
     }
@@ -5614,7 +5633,7 @@ fn check_class_members(parsed: &ParsedImpl) -> syn::Result<()> {
     // system's wrapper binds itself (receiver, R6 `self` / `private`) alone.
     check_method_formals(parsed)?;
     check_env_member_collisions(parsed)?;
-    check_r6_initialize_collision(parsed)?;
+    check_r6_member_names(parsed)?;
     check_r6_static_collisions(parsed)?;
     check_s4_generic_collisions(parsed)?;
     // A replacement method (`s3(generic = "[[<-")`) takes `value` last.

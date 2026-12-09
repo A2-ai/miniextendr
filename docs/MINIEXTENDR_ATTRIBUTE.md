@@ -1521,6 +1521,12 @@ impl MyClass {
 }
 ```
 
+R6 uses the name `finalize` during garbage collection. Give ordinary public,
+private and active members a different R name. To declare a finalizer, use
+`r6(finalize)` as above. On a cloneable class, mark the private deep-copy
+hook with `r6(deep_clone)`. A public method named `deep_clone` remains an
+ordinary method.
+
 #### S7-Specific Method Attributes
 
 ```rust

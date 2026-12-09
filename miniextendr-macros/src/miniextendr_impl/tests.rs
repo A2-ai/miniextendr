@@ -8196,7 +8196,7 @@ fn r6_initialize_collision_uses_the_emitted_member_name() {
                     impl Counter { #constructor #method }
                 },
             );
-            let message = check_r6_initialize_collision(&parsed)
+            let message = check_r6_member_names(&parsed)
                 .expect_err("initialize is occupied even without a Rust constructor")
                 .to_string();
             assert!(
@@ -8244,7 +8244,7 @@ fn r6_initialize_collision_does_not_reserve_unrelated_rust_names() {
                 impl Counter { #method }
             },
         );
-        check_r6_initialize_collision(&parsed).expect("does not define the initialize member");
+        check_r6_member_names(&parsed).expect("does not define the initialize member");
     }
     for system in [
         ClassSystem::Env,
@@ -8258,8 +8258,147 @@ fn r6_initialize_collision_does_not_reserve_unrelated_rust_names() {
                 impl Counter { pub fn initialize(&self) {} }
             },
         );
-        check_r6_initialize_collision(&parsed).expect("only R6 injects initialize");
+        check_r6_member_names(&parsed).expect("only R6 injects initialize");
     }
+}
+
+/// R6 calls public and private finalizers and reads an active `finalize`.
+/// Only a cloneable class's private `deep_clone` serves as its clone hook.
+#[test]
+fn r6_unmarked_lifecycle_hooks_are_rejected_by_their_emitted_names() {
+    for (method, cloneable, hook) in [
+        (
+            quote::quote!(
+                pub fn finalize(&self) {}
+            ),
+            false,
+            "finalize",
+        ),
+        (
+            quote::quote!(
+                fn finalize(&self) {}
+            ),
+            false,
+            "finalize",
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r_name = "finalize")]
+                pub fn end(&self) {}
+            ),
+            false,
+            "finalize",
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r6(active, prop = "finalize"))]
+                pub fn field(&self) -> i32 {
+                    0
+                }
+            ),
+            false,
+            "finalize",
+        ),
+        (
+            quote::quote!(
+                fn deep_clone(&self) {}
+            ),
+            true,
+            "deep_clone",
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r6(private), r_name = "deep_clone")]
+                pub fn copy(&self) {}
+            ),
+            true,
+            "deep_clone",
+        ),
+    ] {
+        let mut parsed = parse_impl(ClassSystem::R6, syn::parse_quote!(impl Counter { #method }));
+        parsed.r6_cloneable = Some(cloneable);
+        let message = check_class_members(&parsed)
+            .expect_err("R6 would invoke this name automatically")
+            .to_string();
+        assert!(message.contains(&format!("r6({hook})")), "{message}");
+    }
+}
+
+#[test]
+fn r6_lifecycle_names_remain_available_outside_hook_positions() {
+    for (method, cloneable) in [
+        (
+            quote::quote!(
+                pub fn deep_clone(&self) {}
+            ),
+            true,
+        ),
+        (
+            quote::quote!(
+                fn deep_clone(&self) {}
+            ),
+            false,
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r6(active, prop = "deep_clone"))]
+                pub fn field(&self) -> i32 {
+                    0
+                }
+            ),
+            true,
+        ),
+        (
+            quote::quote!(
+                pub fn finalize() -> i32 {
+                    0
+                }
+            ),
+            false,
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r_name = "cleanup")]
+                pub fn finalize(&self) {}
+            ),
+            true,
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r6(ignore))]
+                fn finalize(&self) {}
+            ),
+            true,
+        ),
+        (
+            quote::quote!(
+                #[miniextendr(r6(finalize))]
+                fn finalize(&mut self) {}
+            ),
+            true,
+        ),
+    ] {
+        let mut parsed = parse_impl(ClassSystem::R6, syn::parse_quote!(impl Counter { #method }));
+        parsed.r6_cloneable = Some(cloneable);
+        check_class_members(&parsed).expect("no accidental hook");
+    }
+    let parsed = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote!(impl Counter { pub fn finalize(&self) {} }),
+    );
+    check_class_members(&parsed).expect("no R6 hook on an Env object");
+
+    let mut parsed = parse_impl(
+        ClassSystem::R6,
+        syn::parse_quote!(impl Counter {
+            #[miniextendr(r6(deep_clone))]
+            fn deep_clone(&self, name: &str, value: SEXP) -> SEXP { value }
+        }),
+    );
+    parsed.r6_cloneable = Some(true);
+    check_class_members(&parsed).expect("explicit private hook");
+    let class = generate_r6_class(&parsed);
+    assert_eq!(class.member_names, ["the R6 member `deep_clone`"]);
 }
 
 #[test]
