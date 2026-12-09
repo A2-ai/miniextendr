@@ -43,6 +43,9 @@ Development recipes that can rewrite `rpkg/src/rust/Cargo.lock` use
 starting file on exit. Never auto-call `cargo-lock-restore`: it is an explicit
 reset to the Git index and discards unstaged edits. Put lock-mutating dependency
 steps inside the guarded recipe body so its snapshot precedes them (#1992).
+Release build and check recipes use
+`scripts/with-rpkg-release.sh` to preserve the manifest, lockfile,
+pre-freeze snapshot, vendor directory and archive, and run Cargo in release mode.
 
 **Interactive iteration**: prefer `cargo-limit` aliases (`cargo lcheck/lclippy/ltest/lbuild`) — they truncate output to the first few errors. Install with `just dev-tools-install`. CI and `just` recipes keep plain `cargo` (CI needs full output + `-D warnings`).
 
