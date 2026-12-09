@@ -3216,38 +3216,18 @@ fn resolve_list_return_wrappers(
 
 // endregion
 
-/// R source of the `.miniextendr_caller_call` helper, with its comment
-/// block, as written into the wrappers preamble by
-/// [`write_r_wrappers_to_file`]: the call a `call = caller` wrapper reports
-/// (#1450, #1548, #1552), including the frame or call a hand-written helper
-/// passed as the wrapper's `.call` formal (#1613), and the frame or call a
-/// `call_arg` wrapper was passed (`own = TRUE`, #1834).
+/// Resolve the call reported by a `call = caller` wrapper (#1450, #1548,
+/// #1552). An S3 method calls this without an argument. A wrapper with a
+/// `.call` formal passes it here, using `own = TRUE` for `call_arg` (#1613,
+/// #1834). The wrapper is the helper's immediate parent.
+///
+/// A call object passes through. For an environment, the oldest matching
+/// closure frame owns the call, even if a later `eval()` reused that frame.
+/// For NULL or an unowned frame, use the wrapper's caller when it is a
+/// closure and `own` is false. Otherwise use the wrapper's call with its
+/// plumbing argument removed. Any other input is an argument error.
 #[cfg(not(target_arch = "wasm32"))]
-const CALLER_CALL_HELPER: &str = r#"# Internal helper: the call a wrapper with a `.call` formal attributes its
-# conditions to, as written. A `#[miniextendr(noexport, call = caller)]`
-# wrapper calls it as its first statement, `.mx_call <- .miniextendr_caller_call(.call)`,
-# with its trailing `.call = NULL` formal (an S3 method has none and calls it
-# without an argument). A `#[miniextendr(call_arg)]` wrapper binds
-# `.mx_call <- if (is.null(.call)) sys.call() else .miniextendr_caller_call(.call, own = TRUE)`,
-# so it calls the helper only for a `.call` that isn't NULL. The calling chain
-# is [caller's caller] <- [caller] <- [wrapper] <- [this helper]:
-# `sys.parent(1L)` is the wrapper's frame, `sys.parent(2L)` its caller's.
-# `call` is what the wrapper's caller passed as `.call`:
-# - an environment: a hand-written helper between the public function and the
-#   wrapper passes its caller's frame (`call = parent.frame()` in the helper's
-#   formals), or a function composing the wrapper its own (`environment()`).
-#   The result is the call of the closure owning that frame.
-#   `match(TRUE, ...)` takes the oldest frame with that environment, the
-#   closure's own, ahead of a later `eval()` over it. An environment that is no
-#   closure's live frame (`globalenv()`) counts as NULL.
-# - a call object: used as is.
-# - NULL, the default: under `own = TRUE`, the wrapper's own call, without
-#   `.call`. Otherwise, when the wrapper's caller is a closure, that caller's
-#   call; else (top level, or an `eval()` frame such as a testthat block,
-#   `source()` or `local()`, whose frame function is not a closure and whose
-#   call names `eval`) the wrapper's own call, without `.call`.
-# - anything else: an argument error on `.call` against the wrapper's own call,
-#   which also catches a positional argument too many.
+const CALLER_CALL_HELPER: &str = r#"# Internal helper for resolving the call supplied to a wrapper.
 .miniextendr_caller_call <- function(call = NULL, own = FALSE) {
   wrapper <- sys.parent(1L)
   if (is.environment(call)) {
@@ -3334,34 +3314,16 @@ macro_rules! frame_call_helper_fn {
     };
 }
 
-/// The preamble's `.miniextendr_frame_call` binding of
-/// [`frame_call_helper_fn!`], with its comment block, as written by
-/// [`write_r_wrappers_to_file`].
+/// Bind [`frame_call_helper_fn!`] in the package namespace.
 #[cfg(not(target_arch = "wasm32"))]
 const FRAME_CALL_HELPER: &str = concat!(
-    r#"# Internal helper: the call a generated S3 method's conditions report, from
-# the method's frame (`environment()`, which the method passes as `.call`).
-# Under R's dispatch the method's own call names the method,
-# `summary.cls(x, a = 1)`, and `.Generic` is bound in its frame; the result
-# names the generic the user called instead: `summary(x, a = 1)`, `x[i]`,
-# `x + 1` for an `Ops` method. For a replacement generic (`$<-`, `[[<-`, `[<-`,
-# `names<-`, ...), which R calls as `` `$<-.cls`(`*tmp*`, name, value = <v>) ``,
-# the result is the assignment as written, `x$name <- value`, with the
-# method's first formal as the receiver and the symbol `value` in place of the
-# value, so a large value is never deparsed into the call. `rbind()` and
-# `cbind()` dispatch from C and call the method as `rbind(deparse.level, ...)`;
-# the result is the user's call to base's `rbind` / `cbind` instead. A method
-# called directly by name has no `.Generic` and keeps its own call. The frame is
-# looked up among the live frames, so the helper serves the method's own
-# checks, the raise helper and the conditions deferred while the method's
-# `.Call()` runs; a frame that is no longer live gives NULL.
+    r#"# Internal helper for recovering the generic call from an S3 method frame.
 .miniextendr_frame_call <- "#,
     frame_call_helper_fn!(),
     "\n"
 );
 
-/// R source of the `.miniextendr_field_at` helper, with its comment block,
-/// as written into the wrappers preamble by [`write_r_wrappers_to_file`]: the
+/// R source of the `.miniextendr_field_at` helper, which resolves the
 /// field a position picks in the generated `[[.Class` of an S3 class with
 /// `s3(r_data_accessors)`, on the bare classed pointer (#1891). The method
 /// checks for `NA` first (a list's `[[NA]]` is `NULL`, a character vector's
@@ -3374,24 +3336,14 @@ const FRAME_CALL_HELPER: &str = concat!(
 /// that is neither one name nor one position (#1920), and under
 /// `lookup = "strict"` of a non-whole number, a logical or `NA` (#1921).
 #[cfg(not(target_arch = "wasm32"))]
-const FIELD_AT_HELPER: &str = r#"# Internal helper: the field a position picks on a bare classed pointer, as
-# `[[` picks a list element: `2.9` is the second field, `TRUE` the first. A
-# position that picks no field (past the last one, `0`, a negative one)
-# raises `subscriptOutOfBoundsError`, with the type's own classes (`class`)
-# in front, reporting the generic's call, `x[[9]]`, resolved from the
-# method's frame (`env`).
+const FIELD_AT_HELPER: &str = r#"# Internal helper for selecting a field by position.
 .miniextendr_field_at <- function(fields, i, env, class = NULL) {
   k <- trunc(i)
   if (k < 1 || k > length(fields)) stop(errorCondition("subscript out of bounds", class = c(class, "subscriptOutOfBoundsError"), call = .miniextendr_frame_call(env)))
   fields[[k]]
 }
 
-# Internal helper: refuses a `[[` index on a bare classed pointer that is
-# neither one field name nor one position (`x[[1:2]]`, `x[[list(1)]]`, and
-# under strict lookup `x[[TRUE]]`, `x[[NA]]` or `x[[1.5]]` too), where R's
-# `[[.default` would report itself. The type's own classes (`class`) go in
-# front of R's `notSubsettableError`; the call is the generic's, `x[[1:2]]`,
-# resolved from the method's frame (`env`). `cls` is the R class.
+# Internal helper for reporting an invalid field index.
 .miniextendr_field_index_error <- function(cls, env, class = NULL, strict = FALSE) {
   stop(errorCondition(sprintf("`[[` on a `%s` object takes one field name or one %sposition", cls, if (strict) "whole-number " else ""), class = c(class, "notSubsettableError"), call = .miniextendr_frame_call(env)))
 }
@@ -3399,7 +3351,7 @@ const FIELD_AT_HELPER: &str = r#"# Internal helper: the field a position picks o
 
 /// R source blocks for the argument-check helpers of the wrappers preamble,
 /// `.miniextendr_arg_error`, `.miniextendr_match_arg_several` and
-/// `.miniextendr_match_arg`, with their comment blocks, as written by
+/// `.miniextendr_match_arg`, as written by
 /// [`write_r_wrappers_to_file`] (they read `.miniextendr_conversion_error_class`,
 /// bound after them, and `.miniextendr_frame_call`, bound before).
 /// Each block is emitted only when needed; this ordered array lets the
@@ -3424,21 +3376,11 @@ const FIELD_AT_HELPER: &str = r#"# Internal helper: the field a position picks o
 pub const ARG_CHECK_HELPERS: [&str; 3] =
     [ARG_ERROR_HELPER, MATCH_ARG_SEVERAL_HELPER, MATCH_ARG_HELPER];
 
+/// R-side checks raise the conversion condition a Rust conversion would raise,
+/// with the same package classes, `kind` and `param`. Callers may supply the
+/// author's message and a caller call, an S3 frame, or NULL for `call = none`.
 #[cfg(not(target_arch = "wasm32"))]
-const ARG_ERROR_HELPER: &str = r#"# Internal helper: raise an argument error from an R-side check: a
-# type / length precondition, `no_na`, `inherits`, or a `match_arg` /
-# `choices` value. The condition is the one a failed Rust conversion raises:
-# the crate's `conversion_error_class` (`.miniextendr_conversion_error_class`,
-# at the end of this preamble), then `rust_error`, with
-# `kind = "conversion"` and `e$param`, so one handler catches an argument
-# error whichever side finds it. The message is `'<param>' <what>`, or the
-# author's own `message` (`inherits(..., message = )` / `no_na(message = )`),
-# used as given. `call` defaults to the wrapper's own call, as `stopifnot()`
-# reported it; a `call = caller` wrapper passes `.mx_call`, by name
-# next to a named `message`; an S3 method passes its frame, resolved here to
-# the generic's call (`.miniextendr_frame_call`); a `call = none` wrapper
-# passes NULL. Only a failing check calls this: the passing path is one
-# `isTRUE()` test per check.
+const ARG_ERROR_HELPER: &str = r#"# Internal helper for raising a type or value error on a named argument.
 .miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what)) {
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
   stop(structure(
@@ -3458,28 +3400,16 @@ const ARG_ERROR_HELPER: &str = r#"# Internal helper: raise an argument error fro
 /// `empty` check on a bare pointer (#2174). It builds its own condition, an
 /// argument error with two more fields, and depends only on the helpers every
 /// preamble has.
+///
+/// Only names and counts cross this boundary, so promises stay unforced.
+/// Forwarded dots accept unnamed arguments by position. Empty dots accept
+/// as many unnamed arguments as remaining allowed names. Report every excess
+/// argument together, including its position and a suggested formal or
+/// allowed name. Suggestions try a unique prefix first, then the closest
+/// edit within one third of the name length (at least one edit and always
+/// fewer edits than characters). An adjacent transposition counts as one.
 #[cfg(not(target_arch = "wasm32"))]
-const DOTS_CHECK_HELPER: &str = r#"# Internal helper: refuse the arguments in a wrapper's `...` that its
-# `dots = empty | empty(allow = ...) | forward(allow = ...)` attribute does not
-# take, or that a generated field method or env class `[[` (`empty`) gets.
-# The wrapper calls it only when `...length()` is nonzero, with
-# `...names()` and `...length()`, so no argument is forced. Every name outside
-# `allow` is refused. An unnamed argument stands for an allowed name given by
-# position: under `forward` (`forward = TRUE`) it passes, since the function
-# the dots go on to matches it by position itself; under `empty` nothing reads
-# it, so only the count matters, and the unnamed arguments past the number of
-# allowed names not given by name are refused. All of them go in one
-# condition: `argument` holds each one (`..<i>` for an unnamed one, its
-# position in `...`) and `suggestion` the formal or allowed name each one most
-# likely meant, or NA. That is the one name it is a prefix of, else the first
-# one closest by edit distance (a swap of two neighbours counts as one edit),
-# at most a third of its length in edits but at least one, and fewer than its
-# length. The condition is an argument error (`kind = "conversion"`,
-# `param = "..."`) classed `miniextendr_error_unused_argument` after the
-# attribute's own `class`, then the crate's conversion classes; a class in
-# both keeps only its first place. `call` is the wrapper's call by default; a
-# `call = caller` wrapper passes `.mx_call`, an S3 method its frame (resolved
-# to the generic's call), a `call = none` wrapper NULL.
+const DOTS_CHECK_HELPER: &str = r#"# Internal helper for reporting unused arguments in `...` without forcing them.
 .miniextendr_check_dots <- function(names, n, formals, allow = character(), forward = FALSE, class = character(), call = sys.call(-1L)) {
   if (is.null(names)) names <- character(n)
   names[is.na(names)] <- ""
@@ -3526,24 +3456,14 @@ const DOTS_CHECK_HELPER: &str = r#"# Internal helper: refuse the arguments in a 
 }
 "#;
 
+/// Match every element, in order, exactly or by a unique prefix. Base R's
+/// `match.arg(several.ok = TRUE)` can silently discard misspelled entries
+/// when any entry matches. Report the first bad element's position instead.
+/// NULL selects all choices. Factor labels, exact aliases, the `listed`
+/// suffix and NA diagnostics follow the scalar matcher.
 #[cfg(not(target_arch = "wasm32"))]
 const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
-    r#"# Internal helper: strict `match.arg(several.ok = TRUE)` for `several_ok` params.
-# Base R keeps only the elements that match as long as one of them does, so a
-# misspelled entry silently shortens the selection and the per-element check on
-# the Rust side never sees it. Here every element has to match a choice
-# (exactly or as a unique prefix), the first that does not is reported with its
-# position, and `NULL` selects every choice, like an omitted argument does. A
-# factor is read as its labels. `aliases`, a named character vector
-# (`c(grey = "gray")`), maps each element typed exactly as an alias to its
-# choice first; a prefix of an alias is not one. `listed` is the text the
-# message names the listed aliases with after the choices
-# (` (or "grey" for "gray")`, empty when none is listed). The error is an
-# argument error (`.miniextendr_arg_error`) attributed to `call`: by default
-# the wrapper's own call, not this helper; a `call = caller` wrapper passes
-# its caller's matched call. An `NA` that matches no choice, or a
-# non-character value holding `NA`, is refused as `must not be NA`, the
-# wording of a `no_na` parameter.
+    r#"# Internal helper for matching every choice and reporting the first invalid element.
 .miniextendr_match_arg_several <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
   if (is.null(arg)) return(choices)
   if (is.factor(arg)) arg <- as.character(arg)
@@ -3572,26 +3492,14 @@ const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
 "#
 );
 
+/// Scalar matcher shared with the Rust wording in [`crate::match_arg`].
+/// NULL and the full default vector select the first choice. Read factors
+/// as their labels, translate exact aliases before matching choices, and
+/// append the listed aliases to a refusal. An unmatched NA gets the same
+/// diagnostic as `no_na`, even in a vector of the wrong length.
 #[cfg(not(target_arch = "wasm32"))]
 const MATCH_ARG_HELPER: &str = concat!(
-    r#"# Internal helper: scalar `match.arg()` for `match_arg` / `choices` params.
-# `base::match.arg()` says `'arg'` in its messages and reports its own frame;
-# this names the argument and raises an argument error
-# (`.miniextendr_arg_error`) attributed to `call`: by default the wrapper's own
-# call, for a `call = caller` wrapper its caller's matched call.
-# Semantics follow `match.arg(arg, choices)`: `NULL` and the full choice vector
-# (the formal default) select the first choice; otherwise exactly one string
-# that matches a choice exactly or as a unique prefix. A factor is read as its
-# labels. `aliases`, a named character vector (`c(grey = "gray")`), maps a
-# string typed exactly as an alias to its choice; a prefix of an alias is not
-# one. `listed` is the text the message names the listed aliases with after
-# the choices (` (or "grey" for "gray")`, empty when none is listed). `NA`
-# is matched as the string "NA", as `pmatch()` does; when that matches no
-# choice, it is refused as `must not be NA`, the wording of a `no_na`
-# parameter, whatever the value's length or type (a value of several elements
-# holding such an `NA` is refused for the `NA`, not its length). The Rust side's
-# `match_arg_param()` gives a body the same results and messages for a choice
-# argument it matches itself.
+    r#"# Internal helper for matching one choice and attributing errors to the wrapper.
 .miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
   if (is.null(arg)) return(choices[[1L]])
   if (is.factor(arg)) arg <- as.character(arg)
@@ -3623,65 +3531,40 @@ const MATCH_ARG_HELPER: &str = concat!(
 
 /// One condition-transport body for the package and standalone Rust helpers.
 /// The resolver is a package binding or a self-contained function expression.
+///
+/// A condition object returned by `Err(REvalError)` retains its classes, call
+/// and fields. For a tagged Rust value, a NULL call takes the wrapper fallback,
+/// FALSE suppresses the call, and a method frame resolves to its S3 generic.
+/// The package expands the conversion-class marker from `arg_error!` to its
+/// configured classes, keeping the first occurrence of each class. In the
+/// base namespace the binding is absent and the marker drops out.
+///
+/// Named data fields are merged with `keep.null = TRUE` so an explicit NULL
+/// survives in `names(e)`. Build a cause in `.mx_parent` and failed elements
+/// in `.mx_errors` recursively as `e$parent` and `e$errors`. Only the outer
+/// condition is signalled. Its own kind determines the base R classes.
 macro_rules! raise_condition_helper_fn {
     ($resolver:expr) => {
         concat!(
             r#"function(.val, .call_default) {
-  # The condition object for one tagged value `.v`.
   .cond <- function(.v) {
-    # A condition object in the message slot is the error R raised, which an
-    # `Err(REvalError)` returns: raised as it is, with R's classes, fields and
-    # call.
     if (inherits(.v$error, "condition")) return(.v$error)
     .msg <- .v$error
-    # `.v$call` is the call the Rust side captured, NULL to use the wrapper's
-    # call, or FALSE for a condition raised without one (`call = none`, R's
-    # `call. = FALSE`), which is signalled with `call = NULL`.
     .call <- if (isFALSE(.v$call)) NULL else if (is.null(.v$call)) .call_default else .v$call
-    # A generated S3 method passes its frame instead of a call, so that the
-    # generic's call (`summary(x)` for `summary.cls(x)`, the assignment for a
-    # replacement method) is built only now, when a condition is raised. The
-    # resolver recovers the generic's call from that method frame.
     if (is.environment(.call)) .call <- "#,
             $resolver,
             r#"(.call)
     .class <- .v$class
-    # `arg_error!` writes the class ".miniextendr_conversion_error_class"
-    # where the crate's `conversion_error_class` belongs: only the generated R
-    # knows those classes, bound under that name at the end of the wrappers
-    # preamble, so they replace it here. The copy of this helper that signals
-    # deferred conditions lives in the base namespace, where the name is
-    # unbound and the marker is dropped. A class the condition already has
-    # (a package's `field_error` class shared with its conversion classes)
-    # keeps only its first place.
     .at <- match(".miniextendr_conversion_error_class", .class)
     if (!is.na(.at)) {
       .class <- unique(append(.class[-.at], get0(".miniextendr_conversion_error_class", ifnotfound = NULL), after = .at - 1L))
     }
-    # `.v$data` is an optional named list of structured fields (from the
-    # macros' `data = ...` form). When present, splice its named elements into
-    # the condition object alongside message/call/kind so handlers can read
-    # `e$<name>`. `utils::modifyList` keeps the base fields and appends the
-    # data fields; a malformed (non-list / unnamed) payload is ignored.
-    # `keep.null = TRUE`: a field the Rust side set to `RValue::Null` is a
-    # present field whose value is NULL, and must stay in `names(e)`; the
-    # default would silently drop it (found downstream via a
-    # `RConditionData::data()` returning an explicit NULL entry).
     .data <- .v$data
-    # A cause the Rust side attached (`RCondition::with_parent`) travels as
-    # the tagged value `.mx_parent` and becomes the condition object
-    # `e$parent`, as `rlang::abort(parent = )` chains conditions: built like
-    # this one, or R's own condition object as it is. It is not signalled,
-    # and its classes stay out of this condition's.
     if (is.list(.data) && !is.null(.data[[".mx_parent", exact = TRUE]])) {
       .parent <- .cond(.data[[".mx_parent", exact = TRUE]])
       .data[[".mx_parent"]] <- NULL
       .data[["parent"]] <- .parent
     }
-    # The failed elements of a container's conversion (a tuple's fields, the
-    # rows of a `Vec` of tuples) travel as `.mx_errors`, entries
-    # `list(index, condition)` whose condition is a tagged value; they become
-    # `e$errors`, each condition built like `e$parent` and not signalled.
     if (is.list(.data) && !is.null(.data[[".mx_errors", exact = TRUE]])) {
       .errors <- lapply(.data[[".mx_errors", exact = TRUE]], function(.e) {
         list(index = .e$index, condition = .cond(.e$condition))
@@ -3705,9 +3588,6 @@ macro_rules! raise_condition_helper_fn {
         class = c(.class, "rust_condition", "simpleCondition", "condition")),
       panic = structure(list(message = .msg, call = .call, kind = "panic"),
         class = c("rust_error", "simpleError", "error", "condition")),
-      # error / result_err / none_err / conversion / other: an error whose class
-      # vector and data (if any) come from the Rust side, e.g. a
-      # `Result<T, E: RConditionData>`.
       structure(.cond_fields(list(message = .msg, call = .call, kind = .v$kind)),
         class = c(.class, "rust_error", "simpleError", "error", "condition")))
   }
@@ -3758,8 +3638,7 @@ const WRAPPER_RAISE_CONDITION_HELPER_FN: &str =
 /// its condition call stay in the S3 method. Flat trait lookup must find a
 /// unique method; inherent methods and explicit trait namespaces take priority.
 #[cfg(not(target_arch = "wasm32"))]
-const ENV_METHOD_HELPER: &str = r#"# Internal helper: bind an environment class's methods to one receiver.
-# The class's `$` / `[[` methods handle fields before calling this lookup.
+const ENV_METHOD_HELPER: &str = r#"# Internal helper for binding a method to its receiver.
 .miniextendr_env_method <- function(self, name, methods) {
   obj <- methods[[name]]
   if (is.environment(obj)) {
@@ -3838,8 +3717,7 @@ fn format_conversion_error_class_binding(classes: &[&str]) -> String {
         format!("c({})", quoted.join(", "))
     };
     format!(
-        "# Internal: the crate's `conversion_error_class` ([package.metadata.miniextendr]),\n\
-         # the classes of every argument error ahead of `rust_error`; NULL when unset.\n\
+        "# Package classes prepended to argument errors.\n\
          .miniextendr_conversion_error_class <- {value}"
     )
 }
@@ -3848,25 +3726,11 @@ fn format_conversion_error_class_binding(classes: &[&str]) -> String {
 /// `.miniextendr_raise_condition` binding, as written by
 /// [`write_r_wrappers_to_file`].
 #[cfg(not(target_arch = "wasm32"))]
-const WRAPPERS_PREAMBLE_HEADER: &str =
-    "# This file is generated by the miniextendr proc-macro during package build.
-# Any manual changes will be overwritten.
-#
-# To regenerate: rebuild the package (R CMD INSTALL or devtools::install).
+const WRAPPERS_PREAMBLE_HEADER: &str = "# Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
 
-# Internal helper: re-raise a tagged Rust error/condition value as an R condition.
-# Generated wrappers call this whenever `.Call()` returns a `rust_condition_value`.
-# `.call_default` is the wrapper's `sys.call()` (or its `.mx_call`, the
-# caller's call as written, for `#[miniextendr(noexport, call = caller)]` entry
-# points, which honours a `.call` a helper passed on; an S3 method's frame,
-# `environment()`, resolved to the generic's call here; NULL for a
-# `call = none` wrapper), used as the fallback when the Rust panic payload
-# didn't carry a captured call (e.g. lambda contexts that pass `.call = NULL`
-# to `.Call`). For error/panic kinds `stop()` longjmps; for
-# warning/message/condition the helper signals and returns invisible(NULL),
-# which the wrapper's surrounding `return(...)` propagates as its result.
+# Internal helper for signalling a tagged Rust condition in R.
 ";
 
 /// Emit an optional preamble helper only when a collected fragment names it.
