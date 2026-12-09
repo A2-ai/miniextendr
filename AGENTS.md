@@ -95,7 +95,7 @@ just r-deps-check        # fails when a tracked R file uses a package rv.lock la
 just vendor              # regen Cargo.lock in tarball-shape, vendor deps, compress to inst/vendor.tar.xz
 
 # Cross-package
-just cross-install / cross-test   # not cross-check: it fails at install until #1716
+just cross-install / cross-test   # install and exercise the in-place trait-ABI fixtures
 
 # minirextendr
 just minirextendr-install / minirextendr-test / minirextendr-check
