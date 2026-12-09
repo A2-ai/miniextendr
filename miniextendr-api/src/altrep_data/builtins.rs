@@ -654,9 +654,22 @@ impl AltrepSerialize for Range<f64> {
 
 // region: Built-in implementations for Range types
 
+// Rinternals.h defines R_XLEN_T_MAX as 2^52 with long-vector support
+// and INT_MAX on 32-bit R. A lazy range can exceed it without allocating.
+const R_XLEN_T_MAX: u64 = if usize::BITS > 32 {
+    1 << 52
+} else {
+    i32::MAX as u64
+};
+
 impl AltrepLen for Range<i32> {
     fn altrep_len(&self) -> usize {
-        self.len()
+        let len = self.len();
+        assert!(
+            len as u64 <= R_XLEN_T_MAX,
+            "range exceeds R's maximum vector length"
+        );
+        len
     }
 }
 
@@ -668,15 +681,15 @@ impl AltIntegerData for Range<i32> {
     }
 
     fn is_sorted(&self) -> Option<Sortedness> {
-        Some(Sortedness::Increasing)
+        if self.start.is_na() && !self.is_empty() {
+            Some(Sortedness::IncreasingNaFirst)
+        } else {
+            Some(Sortedness::Increasing)
+        }
     }
 
     fn no_na(&self) -> Option<bool> {
-        // i32::MIN is NA_INTEGER in R. Check if the range contains it.
-        // Range is [start, end), so i32::MIN is included iff start <= i32::MIN < end
-        // Since start is the smallest value, we just check if start == i32::MIN
-        let contains_na = self.start.is_na() && self.end > i32::MIN;
-        Some(!contains_na)
+        Some(self.is_empty() || !self.start.is_na())
     }
 
     fn sum(&self, na_rm: bool) -> Option<i64> {
@@ -736,26 +749,25 @@ impl AltIntegerData for Range<i32> {
             return None;
         }
 
-        // For increasing range, max is end-1 (last element)
-        // Check if range contains NA (first element)
-        let contains_na = self.start.is_na() && self.end > i32::MIN;
-        if contains_na && !na_rm {
-            return None; // NA propagates
+        let last = self.end - 1;
+        if last.is_na() || (!na_rm && self.start.is_na()) {
+            return None;
         }
-
-        // Max is always end-1 (last element), which is not NA
-        // (NA would only be first element if start == i32::MIN)
-        Some(self.end - 1)
+        Some(last)
     }
 }
 
 impl AltrepLen for Range<i64> {
     fn altrep_len(&self) -> usize {
-        if self.end > self.start {
-            (self.end - self.start) as usize
-        } else {
-            0
+        if self.is_empty() {
+            return 0;
         }
+        let len = self.end.abs_diff(self.start);
+        assert!(
+            len <= R_XLEN_T_MAX,
+            "range exceeds R's maximum vector length"
+        );
+        len as usize
     }
 }
 
@@ -772,54 +784,29 @@ impl AltIntegerData for Range<i64> {
     }
 
     fn is_sorted(&self) -> Option<Sortedness> {
-        Some(Sortedness::Increasing)
+        if self.is_empty() || self.start > i64::from(i32::MIN) {
+            return Some(Sortedness::Increasing);
+        }
+        // Out-of-range values are NA. R has no sortedness code for
+        // NAs at both ends of a run of ordinary values.
+        (self.end <= i64::from(i32::MAX) + 1).then_some(Sortedness::IncreasingNaFirst)
     }
 
     fn no_na(&self) -> Option<bool> {
-        // An element is NA if:
-        // 1. It's outside valid i32 range (< i32::MIN or > i32::MAX)
-        // 2. It equals i32::MIN (NA sentinel)
-        //
-        // For increasing range [start, end), elements range from start to end-1.
-        // Range contains NA if:
-        // - start <= i32::MIN as i64 (NA sentinel could be in range)
-        // - OR end > i32::MAX as i64 + 1 (values exceed i32::MAX)
-        // - OR start < i32::MIN as i64 (values below i32 range)
-        let na_sentinel = i32::MIN as i64;
-        let i32_max = i32::MAX as i64;
-
-        // Check if NA sentinel is in [start, end)
-        let contains_na_sentinel = self.start <= na_sentinel && self.end > na_sentinel;
-
-        // Check if any values are outside valid i32 range
-        // Valid range for ALTREP integers: (i32::MIN, i32::MAX] (excluding NA sentinel)
-        let has_underflow = self.start < na_sentinel;
-        let has_overflow = (self.end - 1) > i32_max;
-
-        Some(!contains_na_sentinel && !has_underflow && !has_overflow)
+        Some(
+            self.is_empty()
+                || (self.start > i64::from(i32::MIN) && self.end <= i64::from(i32::MAX) + 1),
+        )
     }
 
-    fn sum(&self, na_rm: bool) -> Option<i64> {
+    fn sum(&self, _na_rm: bool) -> Option<i64> {
         let n = AltrepLen::altrep_len(self) as i64;
         if n == 0 {
             return Some(0);
         }
 
-        // Check if range contains any NA values
-        let na_sentinel = i32::MIN as i64;
-        let i32_max = i32::MAX as i64;
-        let contains_na_sentinel = self.start <= na_sentinel && self.end > na_sentinel;
-        let has_underflow = self.start < na_sentinel;
-        let has_overflow = (self.end - 1) > i32_max;
-        let has_na = contains_na_sentinel || has_underflow || has_overflow;
-
-        if has_na && !na_rm {
-            return None; // NA propagates
-        }
-
-        if has_na {
-            // When na_rm=true, we need to exclude NA values
-            // This is complex for ranges with out-of-bounds values, so let R compute
+        // R handles missing elements according to na.rm.
+        if self.no_na() == Some(false) {
             return None;
         }
 
@@ -833,27 +820,13 @@ impl AltIntegerData for Range<i64> {
         Some(product / 2)
     }
 
-    fn min(&self, na_rm: bool) -> Option<i32> {
+    fn min(&self, _na_rm: bool) -> Option<i32> {
         if AltrepLen::altrep_len(self) == 0 {
             return None;
         }
 
-        let na_sentinel = i32::MIN as i64;
-        let i32_max = i32::MAX as i64;
-
-        // Check for NA conditions
-        let contains_na_sentinel = self.start <= na_sentinel && self.end > na_sentinel;
-        let has_underflow = self.start < na_sentinel;
-        let has_overflow = (self.end - 1) > i32_max;
-        let has_na = contains_na_sentinel || has_underflow || has_overflow;
-
-        if has_na && !na_rm {
-            return None; // NA propagates
-        }
-
-        if has_na {
-            // Complex case: need to find first non-NA value
-            // Let R compute this
+        // R handles missing elements according to na.rm.
+        if self.no_na() == Some(false) {
             return None;
         }
 
@@ -861,27 +834,13 @@ impl AltIntegerData for Range<i64> {
         Some(self.start as i32)
     }
 
-    fn max(&self, na_rm: bool) -> Option<i32> {
+    fn max(&self, _na_rm: bool) -> Option<i32> {
         if AltrepLen::altrep_len(self) == 0 {
             return None;
         }
 
-        let na_sentinel = i32::MIN as i64;
-        let i32_max = i32::MAX as i64;
-
-        // Check for NA conditions
-        let contains_na_sentinel = self.start <= na_sentinel && self.end > na_sentinel;
-        let has_underflow = self.start < na_sentinel;
-        let has_overflow = (self.end - 1) > i32_max;
-        let has_na = contains_na_sentinel || has_underflow || has_overflow;
-
-        if has_na && !na_rm {
-            return None; // NA propagates
-        }
-
-        if has_na {
-            // Complex case: need to find last non-NA value
-            // Let R compute this
+        // R handles missing elements according to na.rm.
+        if self.no_na() == Some(false) {
             return None;
         }
 
@@ -894,7 +853,12 @@ impl AltrepLen for Range<f64> {
     fn altrep_len(&self) -> usize {
         // For f64 ranges, assume step of 1.0
         if self.end > self.start {
-            (self.end - self.start).ceil() as usize
+            let len = (self.end - self.start).ceil();
+            assert!(
+                len <= R_XLEN_T_MAX as f64,
+                "range exceeds R's maximum vector length"
+            );
+            len as usize
         } else {
             0
         }
