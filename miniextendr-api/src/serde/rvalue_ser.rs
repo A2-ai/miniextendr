@@ -13,7 +13,7 @@
 //! |---|---|
 //! | `bool` | `Logical([Some(b)])` |
 //! | `i8` / `i16` / `i32` / `u8` / `u16` | `Integer([Some(v)])` |
-//! | `i64` / `u32` / `u64` | `Integer` when the value fits `i32` and is not `NA_integer_`, else `Double` |
+//! | `i64` / `u32` / `u64` | `Integer` when the value fits `i32` and is not `NA_integer_`, else an exact `Double` or an overflow error |
 //! | `f32` / `f64` | `Double([v])` |
 //! | `char` / `str` / `String` | `Character([Some(s)])` |
 //! | `serialize_bytes` | `Raw` |
@@ -77,18 +77,6 @@ impl RValue {
 // endregion
 
 // region: Scalar and container helpers
-
-/// `i64` policy shared with `IntoR for i64`: `Integer` when the value fits an
-/// `i32` other than `NA_integer_`, otherwise `Double` (lossy past 2^53, as R
-/// itself is).
-fn int_or_double(v: i64) -> RValue {
-    match i32::try_from(v) {
-        Ok(i) if !i.is_na() => RValue::Integer(vec![Some(i)]),
-        // Deliberate widening: R has no 64-bit integer; this mirrors the
-        // REALSXP fallback of `i64::into_sexp`.
-        _ => RValue::Double(vec![v as f64]),
-    }
-}
 
 fn unnamed_list(elements: Vec<RValue>) -> RValue {
     RValue::List(elements.into_iter().map(|e| (None, e)).collect())
@@ -421,11 +409,25 @@ impl ser::Serializer for RValueSerializer {
     }
 
     fn serialize_i32(self, v: i32) -> Result<RValue, RSerdeError> {
-        Ok(int_or_double(i64::from(v)))
+        if v.is_na() {
+            self.serialize_f64(f64::from(v))
+        } else {
+            Ok(RValue::Integer(vec![Some(v)]))
+        }
     }
 
     fn serialize_i64(self, v: i64) -> Result<RValue, RSerdeError> {
-        Ok(int_or_double(v))
+        if let Ok(integer) = i32::try_from(v) {
+            return self.serialize_i32(integer);
+        }
+        let double = v as f64;
+        if double as i128 != i128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "i64",
+                to: "f64",
+            });
+        }
+        self.serialize_f64(double)
     }
 
     fn serialize_u8(self, v: u8) -> Result<RValue, RSerdeError> {
@@ -437,15 +439,24 @@ impl ser::Serializer for RValueSerializer {
     }
 
     fn serialize_u32(self, v: u32) -> Result<RValue, RSerdeError> {
-        Ok(int_or_double(i64::from(v)))
+        match i32::try_from(v) {
+            Ok(integer) => self.serialize_i32(integer),
+            Err(_) => self.serialize_f64(f64::from(v)),
+        }
     }
 
     fn serialize_u64(self, v: u64) -> Result<RValue, RSerdeError> {
-        Ok(match i64::try_from(v) {
-            Ok(i) => int_or_double(i),
-            // Same deliberate widening as `int_or_double`.
-            Err(_) => RValue::Double(vec![v as f64]),
-        })
+        if let Ok(integer) = i32::try_from(v) {
+            return self.serialize_i32(integer);
+        }
+        let double = v as f64;
+        if double as u128 != u128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "u64",
+                to: "f64",
+            });
+        }
+        self.serialize_f64(double)
     }
 
     fn serialize_f32(self, v: f32) -> Result<RValue, RSerdeError> {
