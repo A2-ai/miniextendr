@@ -51,6 +51,22 @@ test_that("group_by_frames matches split() on an integer key (numeric sort)", {
   expect_identical(reset_rownames(ours), ref)
 })
 
+test_that("classed integer keys keep numeric groups and R-formatted labels", {
+  d <- structure(c(19724L, NA_integer_, 19723L, 19724L), class = "Date")
+  df <- data.frame(d = d, v = seq_along(d))
+  labels <- c("2024-01-01", "2024-01-02", "NA")
+  expect_identical(group_by_keys(df, "d"), labels)
+  expect_identical(group_by_sizes(df, "d"), c(1L, 2L, 1L))
+  expect_identical(group_by_frames(df, "d")[[labels[2]]]$v, c(1L, 4L))
+  df$k <- 1L
+  expect_identical(group_by_multi_keys(df, c("d", "k")), paste0(labels, ".1"))
+  expect_identical(group_by_keys(df[FALSE, ], "d"), character())
+  expect_identical(group_by_keys(df[2L, , drop = FALSE], "d"), "NA")
+
+  df$h <- as.hexmode(c(16L, 10L, 16L, 10L))
+  expect_identical(group_by_keys(df, "h"), as.character(as.hexmode(c(10L, 16L))))
+})
+
 test_that("group_by_frames orders logical keys FALSE, TRUE like split()", {
   df <- data.frame(g = c(TRUE, FALSE, TRUE), v = 1:3)
   ours <- group_by_frames(df, "g")
