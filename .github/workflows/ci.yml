@@ -2385,7 +2385,9 @@ jobs:
         uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: minirextendr
-          extra-packages: any::testthat, any::devtools, any::withr, any::roxygen2, any::Countr
+          # A binary Countr install omits build-only LinkingTo dependencies.
+          # bindgen needs RcppArmadillo.h to parse Countr's installed headers.
+          extra-packages: any::testthat, any::devtools, any::withr, any::roxygen2, any::Countr, any::RcppArmadillo
           needs: check
           cache: false
 
