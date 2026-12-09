@@ -27,6 +27,12 @@ impl MxS7Bag {
         Self { values }
     }
 
+    /// Format the bag through the existing base generic.
+    #[miniextendr(s7(generic = "format"))]
+    pub fn format_bag(&self) -> String {
+        format!("bag of {} values", self.values.len())
+    }
+
     /// Values at 1-based positions, as `bag[i]`.
     ///
     /// Registered on the existing `[` generic; the Rust name keeps the

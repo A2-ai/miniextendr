@@ -23,7 +23,7 @@ Handle <- S7::new_class("Handle",
 #' @name Handle-id
 #' @rdname Handle
 #' @aliases Handle$id
-#' @rawNamespace export(id)
+#' @evalNamespace if (base::exists("id", inherits = FALSE)) "export(id)" else base::character()
 if (!base::exists("id", mode = "function")) {
   # No existing binding; define a plain package-local S7 generic.
   id <- S7::new_generic("id", "x", function(x, ...) S7::S7_dispatch())
@@ -41,10 +41,10 @@ if (!base::exists("id", mode = "function")) {
   })
 }
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
-S7::method(id, Handle) <- function(x, ...) {
+S7::`method<-`(id, Handle, value = function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Handle__id, .call = sys.call(), x@.ptr)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
-}
+})
 
 #' Fast-path shortcut for the `id` S7 method on `Handle`.
 #'

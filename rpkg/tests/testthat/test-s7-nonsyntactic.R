@@ -20,12 +20,23 @@ test_that("r_name = \"[[\" dispatches `bag[[i]]` and emits no `MxS7Bag_[[` short
   expect_false(exists("MxS7Bag_[[", envir = ns, inherits = FALSE))
 })
 
+test_that("reusing base format keeps the package's S3 and S7 methods visible to callers", {
+  res <- run_isolated({
+    list(
+      exported = "format" %in% getNamespaceExports("miniextendr"),
+      local = exists("format", asNamespace("miniextendr"), inherits = FALSE),
+      s3 = base::format(structure(list(estimate = 2), class = "mx_dots_fit"), digits = 1L),
+      s7 = base::format(MxS7Bag(c(1, 2, 3)))
+    )
+  })
+  expect_false(res$exported)
+  expect_false(res$local)
+  expect_identical(res$s3, "estimate 2.0")
+  expect_identical(res$s7, "bag of 3 values")
+})
+
 test_that("a method on a base operator leaves no binding of the operator in the namespace", {
-  # `S7::method(`[[`, MxS7Bag) <- f` assigns base's `[[` to `[[` in the
-  # namespace. R would then treat `[[` as a generic of the package's own and
-  # register every S3 `[[` method of the package (`[[.mx_thing`,
-  # `[[.MxBagHandle`, ...) in the namespace's own table, out of reach of a
-  # user's `x[[i]]` (#1853). The generated wrappers remove the binding.
+  # A local binding would send our S3 methods to the wrong methods table (#1853).
   ns <- asNamespace("miniextendr")
   for (op in c("[", "[[", "+", "*", "==", "<", "%*%")) {
     expect_false(exists(op, envir = ns, inherits = FALSE), label = op)
@@ -85,5 +96,6 @@ test_that("s7(generic = \"generics::tidy\") registers when generics loads", {
   expect_equal(out$value, 5)
   expect_equal(MxS7Bag_tidy(MxS7Bag(7))$value, 7)
   # The generic belongs to generics: it is neither exported nor documented here.
+  expect_false(exists("tidy", asNamespace("miniextendr"), inherits = FALSE))
   expect_false("tidy" %in% getNamespaceExports("miniextendr"))
 })

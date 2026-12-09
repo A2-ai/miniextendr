@@ -590,7 +590,7 @@ fn test_trait_operator_r_names_are_quoted() {
             format!(
                 "  `{generic_name}` <- S7::new_generic(\"{generic_name}\", \"x\", function(x, ...) S7::S7_dispatch())"
             ),
-            format!("S7::method(`{generic_name}`, .s7_class_Foo) <- function(x, ...) {{"),
+            format!("S7::`method<-`(`{generic_name}`, .s7_class_Foo, value = function(x, ...) {{"),
         ] {
             assert!(
                 wrapper.contains(&expected),
@@ -2292,7 +2292,7 @@ fn trait_wrappers_name_the_class_through_the_registry() {
                 &format!("#' @method dup {QUIET}"),
                 &format!("dup.{QUIET} <- function(x, ...) {{"),
                 &format!("structure(.val, class = \"{QUIET}\")"),
-                &format!("S7::new_S3_class(\"{QUIET}\")) <- dup.{QUIET}"),
+                &format!("S7::new_S3_class(\"{QUIET}\"), value = dup.{QUIET})"),
                 &format!("{QUIET}$Bar <- new.env(parent = emptyenv())"),
                 &format!("{QUIET}$Bar$make <- function() {{"),
                 "C_",
@@ -2412,7 +2412,9 @@ fn trait_wrappers_build_names_from_the_class_name() {
         &s7,
         &[
             format!(".s7_class_{QUIET} <- .__MX_CLASS_REF_Foo__"),
-            format!("S7::method(s7_trait_Bar_dup, .s7_class_{QUIET}) <- function(x, ...) {{"),
+            format!(
+                "S7::`method<-`(s7_trait_Bar_dup, .s7_class_{QUIET}, value = function(x, ...) {{"
+            ),
             format!("#' Fast-path shortcut for the `dup` S7 method on `{QUIET}`."),
             format!("#' @param .mx_self A `{QUIET}` object."),
             format!("#' @name {QUIET}_dup"),
@@ -2694,7 +2696,7 @@ fn s3_operator_names_are_quoted_in_trait_wrappers() {
         );
         assert!(
             wrapper.contains(&format!(
-                "S7::method(`{generic}`, S7::new_S3_class(\"Foo\")) <- `{generic}.Foo`"
+                "S7::`method<-`(`{generic}`, S7::new_S3_class(\"Foo\"), value = `{generic}.Foo`)"
             )),
             "{wrapper}"
         );
