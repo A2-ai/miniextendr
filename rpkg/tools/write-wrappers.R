@@ -47,8 +47,8 @@ if (release_tarball && file.exists(wrappers)) {
 }
 
 lib <- dyn.load(shlib)
-invisible(.Call(getNativeSymbolInfo("miniextendr_write_wrappers", lib),
-                c(destination, file.path(root, "R"))))
+changed <- .Call(getNativeSymbolInfo("miniextendr_write_wrappers", lib),
+                 c(destination, file.path(root, "R")))
 if (!identical(destination, wrappers) &&
     !identical(readLines(wrappers), readLines(destination))) {
   recorded <- ""
@@ -71,6 +71,16 @@ if (!identical(destination, wrappers) &&
        call. = FALSE)
 }
 if (!release_tarball) {
+  if (isTRUE(changed)) {
+    built <- read.dcf(file.path(root, "DESCRIPTION"), fields = c("Packaged", "Built"))
+    if (any(!is.na(built))) {
+      message("NOTE: ", basename(wrappers), " changed. NAMESPACE in the source package ",
+              "may be stale. Run devtools::document() there.")
+    } else {
+      message("NOTE: ", basename(wrappers), " changed. Run devtools::document() ",
+              "to update NAMESPACE.")
+    }
+  }
   # Binary mode, so the file has LF line endings on Windows too: configure
   # reads it with the shell.
   content <- charToRaw(paste0(

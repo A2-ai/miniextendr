@@ -103,7 +103,7 @@ checkout, or a tarball built without one) count as changed. The result:
   wrappers are not regenerated.
 - A Rust edit that leaves the generated R code alone relinks the library and
   regenerates, but the writer keeps the existing file.
-- A Rust edit that changes the generated R code rewrites the file and prints
+- In a source checkout, a Rust edit that changes existing wrappers prints
   `NOTE: <pkg>-wrappers.R changed`. Run roxygen2 afterwards: the install
   regenerates the wrappers but not `NAMESPACE` or `man/`.
 
@@ -111,6 +111,8 @@ A tarball built without vendoring takes the same path: pkgbuild's temporary
 tarball for `devtools::install()`, or a plain `R CMD build`. A shipped wrappers
 file is compared with the freshly generated one like any other, so a tarball
 whose Rust sources moved on from its wrappers installs the current wrappers.
+The install note directs the maintainer to run `devtools::document()` in the
+original source package.
 
 Every install that is not from a release tarball also records the Cargo
 features the wrappers were generated with, in `tools/cargo-features`: two comment lines, then the
