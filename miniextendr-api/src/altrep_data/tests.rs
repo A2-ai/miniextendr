@@ -29,6 +29,27 @@ fn sortedness_roundtrip() {
 }
 
 #[test]
+fn range_i32_long_vector_length_elements_and_sum() {
+    let range = i32::MIN..i32::MAX;
+    let len = usize::try_from(u32::MAX).unwrap();
+    assert_eq!(AltrepLen::altrep_len(&range), len);
+    assert_eq!(AltIntegerData::elt(&range, 0), i32::MIN);
+    assert_eq!(AltIntegerData::elt(&range, 1_usize << 31), 0);
+    assert_eq!(AltIntegerData::elt(&range, len - 1), i32::MAX - 1);
+    let mut region = [0; 2];
+    assert_eq!(
+        AltIntegerData::get_region(&range, len - 2, 2, &mut region),
+        2
+    );
+    assert_eq!(region, [i32::MAX - 2, i32::MAX - 1]);
+    assert_eq!(
+        AltIntegerData::sum(&range, true),
+        Some(-i64::from(i32::MAX))
+    );
+    assert_eq!(AltIntegerData::sum(&range, false), None);
+}
+
+#[test]
 fn range_i32_no_na_normal() {
     // Normal ranges should not contain NA
     let r: Range<i32> = 1..10;
