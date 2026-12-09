@@ -144,6 +144,15 @@ pub enum DataFrameError {
         /// row listed twice in one group).
         second_group: usize,
     },
+    /// A cached group contains a row whose current key differs from that group's key.
+    GroupRowKeyMismatch {
+        /// The 0-based row in the source frame.
+        row: usize,
+        /// The 0-based group that claims the row.
+        group: usize,
+        /// The grouping column whose key differs.
+        column: String,
+    },
     /// A serde-driven schema/serialize/deserialize failure (the bridged
     /// `RSerdeError` text) or another conversion failure carried as a message.
     Conversion(String),
@@ -269,6 +278,14 @@ impl std::fmt::Display for DataFrameError {
                 second_group + 1,
                 STALE_GROUPS_HINT
             ),
+            DataFrameError::GroupRowKeyMismatch { row, group, column } => write!(
+                f,
+                "grouped_df row {} does not match group {} in column '{}'. {}",
+                row + 1,
+                group + 1,
+                column,
+                STALE_GROUPS_HINT
+            ),
             DataFrameError::Conversion(msg) => write!(f, "{}", msg),
         }
     }
@@ -288,7 +305,8 @@ impl crate::condition::RConditionData for DataFrameError {
 /// The cause and the fix that the stale-`.rows` errors
 /// ([`DataFrameError::GroupIndexOutOfRange`],
 /// [`DataFrameError::GroupRowUncovered`],
-/// [`DataFrameError::GroupRowDuplicated`]) append to their message.
+/// [`DataFrameError::GroupRowDuplicated`], [`DataFrameError::GroupRowKeyMismatch`])
+/// append to their message.
 const STALE_GROUPS_HINT: &str = "The `groups` metadata is stale: the grouped frame was \
      likely subset or reordered without dplyr loaded, which keeps the old `groups` attribute. \
      Regroup it with dplyr::group_by() (with dplyr loaded, `[` regroups by itself), or read just \
