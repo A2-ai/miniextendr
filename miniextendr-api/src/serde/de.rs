@@ -4,9 +4,24 @@
 //! to deserialize any serde-compatible Rust type from R data structures.
 
 use super::error::RSerdeError;
+use crate::coerce::TryCoerce;
 use crate::from_r::try_charsxp_to_str;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+
+/// Decode an integral R double with the same bounds as the runtime coercions.
+pub(super) fn integer_from_real<T>(value: f64) -> Result<T, RSerdeError>
+where
+    f64: TryCoerce<T>,
+{
+    if value.is_na() {
+        return Err(RSerdeError::UnexpectedNa);
+    }
+    value.try_coerce().map_err(|_| RSerdeError::Overflow {
+        from: "f64",
+        to: std::any::type_name::<T>(),
+    })
+}
 
 /// Deserializer that converts R SEXP to Rust values.
 ///
@@ -215,31 +230,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
                 }
                 visitor.visit_i64(val as i64)
             }
-            SEXPTYPE::REALSXP => {
-                let val = self.sexp.real_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !val.is_finite() {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "i64",
-                    });
-                }
-                if val != val.trunc() {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "i64",
-                    });
-                }
-                if val < i64::MIN as f64 || val > i64::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "i64",
-                    });
-                }
-                visitor.visit_i64(val as i64)
-            }
+            SEXPTYPE::REALSXP => visitor.visit_i64(integer_from_real(self.sexp.real_elt(0))?),
             _ => Err(RSerdeError::TypeMismatch {
                 expected: "integer or numeric",
                 actual: self.type_name(),
@@ -299,25 +290,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
                 }
                 visitor.visit_u32(val as u32)
             }
-            SEXPTYPE::REALSXP => {
-                let val = self.sexp.real_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !val.is_finite() || val != val.trunc() {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u32",
-                    });
-                }
-                if val < 0.0 || val > u32::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u32",
-                    });
-                }
-                visitor.visit_u32(val as u32)
-            }
+            SEXPTYPE::REALSXP => visitor.visit_u32(integer_from_real(self.sexp.real_elt(0))?),
             _ => Err(RSerdeError::TypeMismatch {
                 expected: "integer or numeric",
                 actual: self.type_name(),
@@ -348,25 +321,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
                 }
                 visitor.visit_u64(val as u64)
             }
-            SEXPTYPE::REALSXP => {
-                let val = self.sexp.real_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !val.is_finite() || val != val.trunc() {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u64",
-                    });
-                }
-                if val < 0.0 || val > u64::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u64",
-                    });
-                }
-                visitor.visit_u64(val as u64)
-            }
+            SEXPTYPE::REALSXP => visitor.visit_u64(integer_from_real(self.sexp.real_elt(0))?),
             _ => Err(RSerdeError::TypeMismatch {
                 expected: "integer or numeric",
                 actual: self.type_name(),

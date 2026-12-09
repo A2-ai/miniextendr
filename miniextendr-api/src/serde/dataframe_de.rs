@@ -62,6 +62,7 @@
 //! [issue #688]: https://github.com/A2-ai/miniextendr/issues/688
 //! [issue #689]: https://github.com/A2-ai/miniextendr/issues/689
 
+use super::de::integer_from_real;
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
 use crate::from_r::{charsxp_to_cow_lossy, try_charsxp_to_str};
@@ -1195,17 +1196,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 visitor.visit_i64(v as i64)
             }
             SEXPTYPE::REALSXP => {
-                let v = self.col.real_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !v.is_finite() || v != v.trunc() || v < i64::MIN as f64 || v > i64::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "i64",
-                    });
-                }
-                visitor.visit_i64(v as i64)
+                visitor.visit_i64(integer_from_real(self.col.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
@@ -1249,17 +1240,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 visitor.visit_u32(v as u32)
             }
             SEXPTYPE::REALSXP => {
-                let v = self.col.real_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !v.is_finite() || v != v.trunc() || v < 0.0 || v > u32::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u32",
-                    });
-                }
-                visitor.visit_u32(v as u32)
+                visitor.visit_u32(integer_from_real(self.col.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
@@ -1281,17 +1262,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 visitor.visit_u64(v as u64)
             }
             SEXPTYPE::REALSXP => {
-                let v = self.col.real_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if !v.is_finite() || v != v.trunc() || v < 0.0 || v > u64::MAX as f64 {
-                    return Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u64",
-                    });
-                }
-                visitor.visit_u64(v as u64)
+                visitor.visit_u64(integer_from_real(self.col.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
