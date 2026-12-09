@@ -46,6 +46,12 @@ NdMatrix
 \description{
 NdMatrix methods: 2D numeric matrix operations, row/col access, and conversion.
 
+Create a two-dimensional numeric array.
+
+\describe{
+\item{\code{data}}{Numeric R matrix.}
+}
+
 Get the element at (row, col) (1-based).
 
 \describe{
