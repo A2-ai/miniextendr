@@ -28,17 +28,17 @@ InferEnv
 \description{
 Env class with an inferred constructor.
 
-Create an object holding \code{value}.
+\code{InferEnv$new()}: Create an object holding \code{value}.
 
 \describe{
 \item{\code{value}}{Starting value.}
 }
 
-The current value.
+\code{InferEnv$value()}: The current value.
 
-\code{InferEnv$from_value()} is another name for the constructor \code{InferEnv$new()}.
+\code{InferEnv$from_value()}: \code{InferEnv$from_value()} is another name for the constructor \code{InferEnv$new()}.
 
-Parse an object from text.
+\code{InferEnv$parse()}: Parse an object from text.
 
 \describe{
 \item{\code{text}}{An integer, as text.}

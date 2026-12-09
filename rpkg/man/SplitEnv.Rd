@@ -30,25 +30,25 @@ SplitEnv
 \description{
 Its second impl block documents the class and adds the arithmetic.
 
-Create an object holding \code{value}.
+\code{SplitEnv$new()}: Create an object holding \code{value}.
 
 \describe{
 \item{\code{value}}{Starting value.}
 }
 
-The current value.
+\code{SplitEnv$value()}: The current value.
 
-Add \code{by} to the value.
+\code{SplitEnv$add()}: Add \code{by} to the value.
 
 \describe{
 \item{\code{by}}{Amount to add.}
 }
 
-Twice the value.
+\code{SplitEnv$doubled()}: Twice the value.
 
-The value a new object starts from by default.
+\code{SplitEnv$origin()}: The value a new object starts from by default.
 
-An object holding twice \code{half}. The first block's \code{new} is the
+\code{SplitEnv$from_half()}: An object holding twice \code{half}. The first block's \code{new} is the
 constructor, so this stays a static method.
 
 \describe{

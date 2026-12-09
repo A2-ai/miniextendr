@@ -28,15 +28,15 @@ CaseGauge
 \description{
 CaseGauge inherent methods (constructor).
 
-Create a gauge holding \code{value}.
+\code{CaseGauge$new()}: Create a gauge holding \code{value}.
 
 \describe{
 \item{\code{value}}{The reading.}
 }
 
-\code{CaseGauge$new_case_gauge()} is another name for the constructor \code{CaseGauge$new()}.
+\code{CaseGauge$new_case_gauge()}: \code{CaseGauge$new_case_gauge()} is another name for the constructor \code{CaseGauge$new()}.
 
-The reading.
+\code{CaseGauge$Gauge$reading()}: The reading.
 
-The negated reading.
+\code{CaseGauge$gauge$reading()}: The negated reading.
 }

@@ -26,11 +26,11 @@ FdefaultProbe
 \description{
 Class-system probe generated under the build's default class system.
 
-Creates a new probe holding \code{value}.
+\code{FdefaultProbe$new()}: Creates a new probe holding \code{value}.
 
 \describe{
 \item{\code{value}}{Integer stored in the probe.}
 }
 
-Returns the stored value.
+\code{FdefaultProbe$probe_value()}: Returns the stored value.
 }

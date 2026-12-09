@@ -28,7 +28,7 @@ MyFloat
 \description{
 MyFloat inherent methods: constructor and accessor.
 
-Compare with another value, returning None if incomparable.
+\code{MyFloat$RPartialOrd$partial_cmp()}: Compare with another value, returning None if incomparable.
 
 Returns:
 \itemize{

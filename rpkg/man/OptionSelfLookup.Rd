@@ -27,18 +27,18 @@ OptionSelfLookup
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new entry directly.
+\code{OptionSelfLookup$new()}: Create a new entry directly.
 
 \describe{
 \item{\code{id}}{Integer id.}
 \item{\code{label}}{Entry label.}
 }
 
-The entry's id.
+\code{OptionSelfLookup$id()}: The entry's id.
 
-The entry's label.
+\code{OptionSelfLookup$label()}: The entry's label.
 
-Look up a known entry by id — the \verb{Option<Self>} lookup-shaped
+\code{OptionSelfLookup$try_find()}: Look up a known entry by id — the \verb{Option<Self>} lookup-shaped
 fallible constructor (#1164). Returns the entry for ids 1..=3;
 \code{None} (\code{NULL} in R) otherwise.
 

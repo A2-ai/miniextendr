@@ -69,7 +69,7 @@ per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
 
-Pick the default grade, or none.
+\code{attr(OmitPickS7, "GradeDefaults")$default_grade()}: Pick the default grade, or none.
 
 \describe{
 \item{\code{grade}}{One of "low", "mid", "high", or NULL; omitting the argument or passing the whole list means no choice.}

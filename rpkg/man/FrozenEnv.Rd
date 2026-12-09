@@ -42,11 +42,11 @@ FrozenEnv
 The env class FrozenEnv: \code{$} reads the field, then a method, and \verb{$<-} /
 \verb{[[<-} refuse the field.
 
-Create a FrozenEnv.
+\code{FrozenEnv$new()}: Create a FrozenEnv.
 
 \describe{
 \item{\code{count}}{The count.}
 }
 
-Increments \code{count}.
+\code{FrozenEnv$bump()}: Increments \code{count}.
 }

@@ -35,25 +35,25 @@ MarkerReader
 \description{
 Env class whose \code{MarkerArgs} trait methods take the reading markers.
 
-Create a reader.
+\code{MarkerReader$new()}: Create a reader.
 
-The number read, returned as the marker: \code{NA} when it reads as missing.
+\code{MarkerReader$MarkerArgs$marker_number()}: The number read, returned as the marker: \code{NA} when it reads as missing.
 
-How many values read as missing.
+\code{MarkerReader$MarkerArgs$marker_missing()}: How many values read as missing.
 
-The label read, \code{"<NA>"} for \code{NA}.
+\code{MarkerReader$MarkerArgs$marker_label()}: The label read, \code{"<NA>"} for \code{NA}.
 
-\code{"null"} for \code{NULL}, else the labels joined by commas (\code{"<NA>"} for \code{NA}).
+\code{MarkerReader$MarkerArgs$marker_labels()}: \code{"null"} for \code{NULL}, else the labels joined by commas (\code{"<NA>"} for \code{NA}).
 
-\code{"absent"} when omitted, else the number read.
+\code{MarkerReader$MarkerArgs$marker_maybe()}: \code{"absent"} when omitted, else the number read.
 
-The address parsed, formatted back.
+\code{MarkerReader$MarkerArgs$marker_ip()}: The address parsed, formatted back.
 
-How many addresses were parsed.
+\code{MarkerReader$MarkerArgs$marker_ips()}: How many addresses were parsed.
 
-The numbers read, returned as the marker.
+\code{MarkerReader$MarkerArgs$marker_echo()}: The numbers read, returned as the marker.
 
-The integers read, returned as the marker.
+\code{MarkerReader$MarkerArgs$marker_counts()}: The integers read, returned as the marker.
 
-The number read; the implementation refuses \code{NA} with \code{no_na}.
+\code{MarkerReader$MarkerArgs$marker_dose()}: The number read; the implementation refuses \code{NA} with \code{no_na}.
 }

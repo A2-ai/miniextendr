@@ -43,12 +43,12 @@ Getter and setter functions for \verb{#[r_data]} fields on \code{RawIdentEnv}.
 
 Env class registration for \code{RawIdentEnv}; its methods are keywords too.
 
-Creates the object.
+\code{RawIdentEnv$new()}: Creates the object.
 
 \describe{
 \item{\code{type}}{Integer initial sidecar value.}
 \item{\code{base}}{Integer base value for \code{loop()}.}
 }
 
-\code{base} plus \code{where}: \code{RawIdentEnv$loop(obj, where = 1L)}.
+\code{RawIdentEnv$loop()}: \code{base} plus \code{where}: \code{RawIdentEnv$loop(obj, where = 1L)}.
 }

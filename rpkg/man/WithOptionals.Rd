@@ -28,5 +28,5 @@ WithOptionals
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-\code{WithOptionals$all_present()} is another name for the constructor \code{WithOptionals$new()}.
+\code{WithOptionals$all_present()}: \code{WithOptionals$all_present()} is another name for the constructor \code{WithOptionals$new()}.
 }

@@ -36,13 +36,13 @@ Arguments of \code{SavedEnv$new()}:
 \item{\code{label}}{The label.}
 }
 
-The count.
+\code{SavedEnv$value()}: The count.
 
-The label.
+\code{SavedEnv$label()}: The label.
 
-Adds one to the count.
+\code{SavedEnv$bump()}: Adds one to the count.
 
-Adds one to the count, then calls \code{f()} while this call still holds
+\code{SavedEnv$bump_and_call()}: Adds one to the count, then calls \code{f()} while this call still holds
 the object mutably: a callback that saves the object reads it
 through a borrow, which conflicts.
 
