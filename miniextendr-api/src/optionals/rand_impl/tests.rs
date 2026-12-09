@@ -185,7 +185,7 @@ impl RDistributionOps<f64> for MockUniformDist {
     }
 
     fn mean(&self) -> Option<f64> {
-        Some((self.low + self.high) / 2.0)
+        Some(self.low.midpoint(self.high))
     }
 
     fn variance(&self) -> Option<f64> {
