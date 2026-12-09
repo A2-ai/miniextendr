@@ -87,6 +87,7 @@ use std::hash::Hash;
 use crate::SexpExt;
 use crate::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use crate::gc_protect::ProtectScope;
+use crate::into_r_error::{ElementFailures, IntoRError};
 use crate::list::ListBuilder;
 use crate::strvec::StrVecBuilder;
 
@@ -1216,60 +1217,6 @@ where
     }
 }
 
-/// Convert `Option<HashMap<String, V>>` to R: Some(map) -> named list, None -> NULL.
-impl<V: IntoR> IntoR for Option<HashMap<String, V>> {
-    type Error = crate::into_r_error::IntoRError;
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        match self {
-            Some(v) => v.into_sexp(),
-            None => crate::SEXP::nil(),
-        }
-    }
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        match self {
-            Some(v) => unsafe { v.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        }
-    }
-}
-
-/// Convert `Option<BTreeMap<String, V>>` to R: Some(map) -> named list, None -> NULL.
-impl<V: IntoR> IntoR for Option<BTreeMap<String, V>> {
-    type Error = crate::into_r_error::IntoRError;
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        match self {
-            Some(v) => v.into_sexp(),
-            None => crate::SEXP::nil(),
-        }
-    }
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        match self {
-            Some(v) => unsafe { v.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        }
-    }
-}
-
 /// Convert `Option<HashSet<T>>` to R: Some(set) -> vector, None -> NULL.
 impl<T: crate::RNativeType + Eq + Hash> IntoR for Option<HashSet<T>> {
     type Error = std::convert::Infallible;
@@ -1600,29 +1547,6 @@ where
     }
 }
 
-/// `_unchecked` twin of [`vecsxp_from_iter`] — uses [`ListBuilder::set_unchecked`].
-/// For ALTREP / `with_r_thread` / unwind contexts. The caller's adaptor must
-/// produce children via `into_sexp_unchecked()`.
-///
-/// # Safety
-///
-/// Must be called from the R main thread, in a context where the checked-FFI
-/// assertion is intentionally bypassed.
-#[inline]
-unsafe fn vecsxp_from_iter_unchecked<I>(iter: I) -> crate::SEXP
-where
-    I: ExactSizeIterator<Item = crate::SEXP>,
-{
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = ListBuilder::new_unchecked(&scope, iter.len());
-        for (i, child) in iter.enumerate() {
-            builder.set_unchecked(i as isize, child);
-        }
-        builder.into_sexp()
-    }
-}
-
 // endregion
 
 // region: Nested vector conversions (list of vectors)
@@ -1632,51 +1556,48 @@ where
 // rows). Every row therefore lands exactly as the matching flat vector would:
 // `Vec<Vec<usize>>` gives each row the smart INTSXP-or-REALSXP choice of
 // `Vec<usize>`, `Vec<Vec<String>>` gives character vectors, and so on. The
-// fallible paths propagate the row conversion's error type.
+// fallible paths report every failed row with its position.
 
-/// Fallible twin of [`vecsxp_from_iter`]: stops at the first row whose
-/// conversion fails. The list stays protected by the local scope until it
-/// returns, so the partially filled list is released on the error path.
+/// Convert rows lazily within the protected output list. On error, leave its
+/// slot empty and keep visiting the remaining rows. Only a complete list escapes.
 ///
 /// # Safety
 ///
-/// Must be called from the R main thread.
-#[inline]
-unsafe fn try_vecsxp_from_iter<I, E>(iter: I) -> Result<crate::SEXP, E>
-where
-    I: ExactSizeIterator<Item = Result<crate::SEXP, E>>,
-{
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = ListBuilder::new(&scope, iter.len());
-        for (i, child) in iter.enumerate() {
-            builder.set(i as isize, child?);
+/// Must be called on R's main thread.
+unsafe fn batched_list_from_iter<E>(
+    iter: impl ExactSizeIterator<Item = Result<crate::SEXP, E>>,
+    record: impl Fn(&mut ElementFailures, usize, E),
+) -> Result<crate::SEXP, IntoRError> {
+    let scope = unsafe { ProtectScope::new() };
+    let builder = unsafe { ListBuilder::new_unchecked(&scope, iter.len()) };
+    let mut failures = ElementFailures::default();
+    for (index, row) in iter.enumerate() {
+        match row {
+            Ok(child) => {
+                let position = isize::try_from(index).expect("index fits the allocated R list");
+                unsafe { builder.set_unchecked(position, child) };
+            }
+            Err(error) => record(&mut failures, index, error),
         }
+    }
+    if failures.is_empty() {
         Ok(builder.into_sexp())
+    } else {
+        Err(failures.into_error())
     }
 }
 
-/// `_unchecked` twin of [`try_vecsxp_from_iter`] — uses
-/// [`ListBuilder::set_unchecked`]. The caller's adaptor must produce children
-/// via `try_into_sexp_unchecked()`.
-///
-/// # Safety
-///
-/// Must be called from the R main thread, in a context where the checked-FFI
-/// assertion is intentionally bypassed.
-#[inline]
-unsafe fn try_vecsxp_from_iter_unchecked<I, E>(iter: I) -> Result<crate::SEXP, E>
-where
-    I: ExactSizeIterator<Item = Result<crate::SEXP, E>>,
-{
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = ListBuilder::new_unchecked(&scope, iter.len());
-        for (i, child) in iter.enumerate() {
-            builder.set_unchecked(i as isize, child?);
-        }
-        Ok(builder.into_sexp())
-    }
+/// Keep each failed row's condition, including its own nested failures.
+unsafe fn try_vecsxp_from_iter_unchecked<E: crate::condition::RConditionData>(
+    iter: impl ExactSizeIterator<Item = Result<crate::SEXP, E>>,
+) -> Result<crate::SEXP, IntoRError> {
+    unsafe { batched_list_from_iter(iter, |errors, i, error| errors.push(i, &error)) }
+}
+
+fn try_vecsxp_from_iter<E: crate::condition::RConditionData>(
+    iter: impl ExactSizeIterator<Item = Result<crate::SEXP, E>>,
+) -> Result<crate::SEXP, IntoRError> {
+    crate::with_r_thread(|| unsafe { try_vecsxp_from_iter_unchecked(iter) })
 }
 
 /// Convert `Vec<Vec<T>>` to an R list of vectors (VECSXP), for every `T` with
@@ -1687,20 +1608,18 @@ impl<T> IntoR for Vec<Vec<T>>
 where
     Vec<T>: IntoR,
 {
-    type Error = <Vec<T> as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe { try_vecsxp_from_iter(self.into_iter().map(IntoR::try_into_sexp)) }
+        try_vecsxp_from_iter(self.into_iter().map(IntoR::try_into_sexp))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
             try_vecsxp_from_iter_unchecked(self.into_iter().map(|c| c.try_into_sexp_unchecked()))
         }
     }
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter(self.into_iter().map(IntoR::into_sexp)) }
-    }
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter_unchecked(self.into_iter().map(|c| c.into_sexp_unchecked())) }
+        unsafe { self.try_into_sexp_unchecked() }
+            .unwrap_or_else(|error| panic!("IntoR conversion failed: {error}"))
     }
 }
 
@@ -1713,20 +1632,18 @@ impl<'a, T> IntoR for Vec<&'a [T]>
 where
     &'a [T]: IntoR,
 {
-    type Error = <&'a [T] as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe { try_vecsxp_from_iter(self.into_iter().map(IntoR::try_into_sexp)) }
+        try_vecsxp_from_iter(self.into_iter().map(IntoR::try_into_sexp))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
             try_vecsxp_from_iter_unchecked(self.into_iter().map(|c| c.try_into_sexp_unchecked()))
         }
     }
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter(self.into_iter().map(IntoR::into_sexp)) }
-    }
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter_unchecked(self.into_iter().map(|c| c.into_sexp_unchecked())) }
+        unsafe { self.try_into_sexp_unchecked() }
+            .unwrap_or_else(|error| panic!("IntoR conversion failed: {error}"))
     }
 }
 // endregion
@@ -2023,61 +1940,28 @@ impl IntoR for Vec<Option<String>> {
 
 // region: Tuple to list conversions
 
-// Reuse the protected streaming list builder for both tuple-row shapes.
-// Failed rows leave NULL slots while later rows are checked; the partial list
-// never escapes on failure. Each successful row is rooted before the next runs.
-macro_rules! impl_tuple_vec_into_r {
+// A row that already batches its fields can prepend the row position to
+// each field's index, retaining its original condition and any map key.
+macro_rules! impl_batched_rows_into_r {
     (($($T:ident),+), $row:ty) => {
         impl<$($T: IntoR),+> IntoR for Vec<$row> {
-            type Error = crate::into_r_error::IntoRError;
+            type Error = IntoRError;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                let mut errors = crate::into_r_error::ElementFailures::default();
-                let result = unsafe {
-                    vecsxp_from_iter(self.into_iter().enumerate().map(|(index, row)| {
-                        match row.try_into_sexp() {
-                            Ok(child) => child,
-                            Err(error) => {
-                                errors.push_row(index, error);
-                                crate::SEXP::nil()
-                            }
-                        }
-                    }))
-                };
-                if errors.is_empty() {
-                    Ok(result)
-                } else {
-                    Err(errors.into_error())
-                }
+                crate::with_r_thread(|| unsafe {
+                    batched_list_from_iter(self.into_iter().map(IntoR::try_into_sexp), ElementFailures::push_row)
+                })
             }
 
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                let mut errors = crate::into_r_error::ElementFailures::default();
-                let result = unsafe {
-                    vecsxp_from_iter_unchecked(self.into_iter().enumerate().map(|(index, row)| {
-                        match row.try_into_sexp_unchecked() {
-                            Ok(child) => child,
-                            Err(error) => {
-                                errors.push_row(index, error);
-                                crate::SEXP::nil()
-                            }
-                        }
-                    }))
-                };
-                if errors.is_empty() {
-                    Ok(result)
-                } else {
-                    Err(errors.into_error())
+                unsafe {
+                    batched_list_from_iter(self.into_iter().map(|row| row.try_into_sexp_unchecked()), ElementFailures::push_row)
                 }
             }
         }
     };
 }
 
-/// Convert Rust tuples to unnamed R lists, collecting every failing field.
-/// Field error types may differ; their messages share the existing batched
-/// conversion format with 1-based positions, and each field's condition is
-/// kept with its position, in `IntoRError::Elements`.
 macro_rules! impl_tuple_into_r {
     ($n:literal, $name:literal; $($T:ident $R:ident $idx:tt),+) => {
         impl<$($T: IntoR),+> IntoR for ($($T,)+) {
@@ -2134,8 +2018,8 @@ macro_rules! impl_tuple_into_r {
             }
         }
 
-        impl_tuple_vec_into_r!(($($T),+), ($($T,)+));
-        impl_tuple_vec_into_r!(($($T),+), Option<($($T,)+)>);
+        impl_batched_rows_into_r!(($($T),+), ($($T,)+));
+        impl_batched_rows_into_r!(($($T),+), Option<($($T,)+)>);
     };
 }
 
@@ -2247,9 +2131,9 @@ impl<T> IntoR for Vec<Box<[T]>>
 where
     Vec<T>: IntoR,
 {
-    type Error = <Vec<T> as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe { try_vecsxp_from_iter(self.into_iter().map(|b| b.into_vec().try_into_sexp())) }
+        try_vecsxp_from_iter(self.into_iter().map(|b| b.into_vec().try_into_sexp()))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
@@ -2259,13 +2143,9 @@ where
             )
         }
     }
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter(self.into_iter().map(|b| b.into_vec().into_sexp())) }
-    }
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe {
-            vecsxp_from_iter_unchecked(self.into_iter().map(|b| b.into_vec().into_sexp_unchecked()))
-        }
+        unsafe { self.try_into_sexp_unchecked() }
+            .unwrap_or_else(|error| panic!("IntoR conversion failed: {error}"))
     }
 }
 
@@ -2276,9 +2156,9 @@ impl<T, const N: usize> IntoR for Vec<[T; N]>
 where
     Vec<T>: IntoR,
 {
-    type Error = <Vec<T> as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe { try_vecsxp_from_iter(self.into_iter().map(|a| Vec::from(a).try_into_sexp())) }
+        try_vecsxp_from_iter(self.into_iter().map(|a| Vec::from(a).try_into_sexp()))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
@@ -2288,13 +2168,9 @@ where
             )
         }
     }
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe { vecsxp_from_iter(self.into_iter().map(|a| Vec::from(a).into_sexp())) }
-    }
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe {
-            vecsxp_from_iter_unchecked(self.into_iter().map(|a| Vec::from(a).into_sexp_unchecked()))
-        }
+        unsafe { self.try_into_sexp_unchecked() }
+            .unwrap_or_else(|error| panic!("IntoR conversion failed: {error}"))
     }
 }
 
@@ -2323,14 +2199,12 @@ impl<T> IntoR for Vec<Option<Vec<T>>>
 where
     Vec<T>: IntoR,
 {
-    type Error = <Vec<T> as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe {
-            try_vecsxp_from_iter(self.into_iter().map(|item| match item {
-                Some(v) => v.try_into_sexp(),
-                None => Ok(crate::SEXP::nil()),
-            }))
-        }
+        try_vecsxp_from_iter(self.into_iter().map(|item| match item {
+            Some(v) => v.try_into_sexp(),
+            None => Ok(crate::SEXP::nil()),
+        }))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
@@ -2339,9 +2213,6 @@ where
                 None => Ok(crate::SEXP::nil()),
             }))
         }
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        vec_option_of_into_r_to_list(self)
     }
 }
 
@@ -2352,14 +2223,12 @@ impl<T> IntoR for Vec<Option<Box<[T]>>>
 where
     Vec<T>: IntoR,
 {
-    type Error = <Vec<T> as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe {
-            try_vecsxp_from_iter(self.into_iter().map(|item| match item {
-                Some(b) => b.into_vec().try_into_sexp(),
-                None => Ok(crate::SEXP::nil()),
-            }))
-        }
+        try_vecsxp_from_iter(self.into_iter().map(|item| match item {
+            Some(b) => b.into_vec().try_into_sexp(),
+            None => Ok(crate::SEXP::nil()),
+        }))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
@@ -2368,11 +2237,6 @@ where
                 None => Ok(crate::SEXP::nil()),
             }))
         }
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        vec_option_of_into_r_to_list::<Vec<T>>(
-            self.into_iter().map(|b| b.map(<[T]>::into_vec)).collect(),
-        )
     }
 }
 
@@ -2420,34 +2284,6 @@ into_r_infallible!(Vec<Option<BTreeSet<String>>>, |this| {
     vec_option_of_into_r_to_list(this)
 });
 
-/// Convert `Vec<Option<HashMap<String, V>>>` to R list where `None` → NULL, `Some(m)` → named list.
-impl<V: IntoR> IntoR for Vec<Option<HashMap<String, V>>> {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        vec_option_of_into_r_to_list(self)
-    }
-}
-
-/// Convert `Vec<Option<BTreeMap<String, V>>>` to R list where `None` → NULL, `Some(m)` → named list.
-impl<V: IntoR> IntoR for Vec<Option<BTreeMap<String, V>>> {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        vec_option_of_into_r_to_list(self)
-    }
-}
-
 /// Convert `Vec<Option<&[T]>>` to an R list where `None` → NULL and
 /// `Some(s)` → the R vector `&[T]` produces, for every `T` with a
 /// `&[T]: IntoR` conversion.
@@ -2457,14 +2293,12 @@ impl<'a, T> IntoR for Vec<Option<&'a [T]>>
 where
     &'a [T]: IntoR,
 {
-    type Error = <&'a [T] as IntoR>::Error;
+    type Error = IntoRError;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        unsafe {
-            try_vecsxp_from_iter(self.into_iter().map(|item| match item {
-                Some(v) => v.try_into_sexp(),
-                None => Ok(crate::SEXP::nil()),
-            }))
-        }
+        try_vecsxp_from_iter(self.into_iter().map(|item| match item {
+            Some(v) => v.try_into_sexp(),
+            None => Ok(crate::SEXP::nil()),
+        }))
     }
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
         unsafe {
@@ -2473,9 +2307,6 @@ where
                 None => Ok(crate::SEXP::nil()),
             }))
         }
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        vec_option_of_into_r_to_list(self)
     }
 }
 
@@ -2531,37 +2362,10 @@ into_r_infallible!(Vec<std::collections::BTreeSet<String>>, |this| {
     vec_of_into_r_to_list(converted)
 });
 
-macro_rules! impl_vec_map_into_r {
-    ($(#[$meta:meta])* $map_ty:ident) => {
-        $(#[$meta])*
-        impl<V: IntoR> IntoR for Vec<$map_ty<String, V>> {
-            type Error = std::convert::Infallible;
-            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
-            }
-            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                self.try_into_sexp()
-            }
-            fn into_sexp(self) -> crate::SEXP {
-                vec_of_maps_to_list(self)
-            }
-        }
-    };
-}
-
-impl_vec_map_into_r!(
-    /// Convert `Vec<HashMap<String, V>>` to R list of named lists.
-    HashMap
-);
-impl_vec_map_into_r!(
-    /// Convert `Vec<BTreeMap<String, V>>` to R list of named lists.
-    BTreeMap
-);
-
-/// Helper to convert a Vec of map-like types to an R list of named lists.
-fn vec_of_maps_to_list<T: IntoR>(vec: Vec<T>) -> crate::SEXP {
-    unsafe { vecsxp_from_iter(vec.into_iter().map(|c| c.into_sexp())) }
-}
+impl_batched_rows_into_r!((V), HashMap<String, V>);
+impl_batched_rows_into_r!((V), BTreeMap<String, V>);
+impl_batched_rows_into_r!((V), Option<HashMap<String, V>>);
+impl_batched_rows_into_r!((V), Option<BTreeMap<String, V>>);
 // endregion
 
 // region: R connections — IntoR impls (issue #175, #176)

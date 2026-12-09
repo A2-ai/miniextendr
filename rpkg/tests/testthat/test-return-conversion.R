@@ -135,6 +135,37 @@ test_that("inside a tuple the field's serde error keeps its class, in e$errors",
   )
 })
 
+test_that("map rows report every failing key with its row, position and class", {
+  rows <- miniextendr:::return_conversion_map_rows
+  expect_identical(rows(4L), list(NULL, list(alpha = 4L, ok = 1L, z = 4L), list(b = 4L)))
+  e <- caught(rows(11L))
+  expect_s3_class(e, "over_cap_error")
+  expect_identical(e$kind, "result_err")
+  expect_identical(lapply(e$errors, `[[`, "index"), list(c(2L, 1L), c(2L, 3L), c(3L, 1L)))
+  expect_identical(vapply(e$errors, `[[`, "", "key"), c("alpha", "z", "b"))
+  for (entry in e$errors) {
+    expect_s3_class(entry$condition, "over_cap_error")
+    expect_identical(entry$condition$value, 11L)
+    expect_identical(entry$condition$cap, 10L)
+    expect_equal(conditionCall(entry$condition), quote(rows(11L)))
+  }
+})
+
+test_that("a list of vectors retains every failed row's own condition", {
+  rows <- miniextendr:::return_conversion_nested_rows
+  expect_identical(rows(4L), list(list(list(4L, 1L)), NULL, list(list(4L, 3L))))
+  e <- caught(rows(12L))
+  expect_s3_class(e, "over_cap_error")
+  expect_identical(lapply(e$errors, `[[`, "index"), list(1L, 3L))
+  for (row in e$errors) {
+    expect_s3_class(row$condition, "over_cap_error")
+    field <- row$condition$errors[[1L]]
+    expect_identical(field$index, c(1L, 1L))
+    expect_s3_class(field$condition, "over_cap_error")
+    expect_identical(field$condition$value, 12L)
+  }
+})
+
 test_that("rows of tuples name each failing row and field", {
   e <- caught(miniextendr:::return_conversion_serde_in_tuple_rows())
   expect_s3_class(e, "miniextendr_serde_error")

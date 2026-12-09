@@ -205,9 +205,9 @@ tryCatch(int_keyed_map(), miniextendr_serde_error = conditionMessage)
 
 #### Failed elements of a tuple
 
-A tuple converts every field, and a `Vec` of tuples every row, before it
-reports a failure; so does `AsJsonVec<T>` with its elements. All the failing
-elements raise one error (#2282):
+Tuples, maps with string keys, lists of vectors and `AsJsonVec<T>` convert
+every element before reporting failures. Rows of tuples or maps also check
+every row. The conversion raises one error (#2282, #2301):
 
 - the message names every failing position, in the grammar of every batched
   conversion (`... (element 2)`);
@@ -219,7 +219,10 @@ elements raise one error (#2282):
   `index` is its position as R counts it (`2L` for a tuple's second field,
   `c(3L, 2L)` for the second field of the third row of a `Vec` of tuples), and
   `condition` is the condition the element raises when returned alone, with
-  its own classes, message and fields. It is not signalled.
+  its own classes, message and fields. Map value errors also carry `key`, the
+  entry's name. In a list of maps the index is `c(row, entry)`. Use the key
+  to identify an entry across runs when returning a `HashMap`. For a list of
+  vectors, each failed row retains its own condition and any nested errors.
 
 ```rust
 #[miniextendr]

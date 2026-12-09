@@ -3600,7 +3600,8 @@ macro_rules! raise_condition_helper_fn {
     }
     if (is.list(.data) && !is.null(.data[[".mx_errors", exact = TRUE]])) {
       .errors <- lapply(.data[[".mx_errors", exact = TRUE]], function(.e) {
-        list(index = .e$index, condition = .cond(.e$condition))
+        .e$condition <- .cond(.e$condition)
+        .e
       })
       .data[[".mx_errors"]] <- NULL
       .data[["errors"]] <- .errors

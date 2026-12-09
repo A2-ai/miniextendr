@@ -18,24 +18,48 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::SexpExt;
-use crate::into_r::{IntoR, str_to_charsxp, str_to_charsxp_unchecked};
+use crate::into_r::{IntoR, str_to_charsxp_unchecked};
+use crate::into_r_error::{ElementFailures, IntoRError};
 
 macro_rules! impl_map_into_r {
     ($(#[$meta:meta])* $map_ty:ident) => {
         $(#[$meta])*
         impl<V: IntoR> IntoR for $map_ty<String, V> {
-            type Error = crate::into_r_error::IntoRError;
+            type Error = IntoRError;
+
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
+                crate::with_r_thread(|| unsafe {
+                    map_to_named_list(self.into_iter(), IntoR::try_into_sexp)
+                })
             }
+
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                unsafe {
+                    map_to_named_list(self.into_iter(), |value| value.try_into_sexp_unchecked())
+                }
             }
-            fn into_sexp(self) -> crate::SEXP {
-                map_to_named_list(self.into_iter())
-            }
+
             unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-                unsafe { map_to_named_list_unchecked(self.into_iter()) }
+                unsafe { self.try_into_sexp_unchecked() }
+                    .unwrap_or_else(|error| panic!("IntoR conversion failed: {error}"))
+            }
+        }
+
+        impl<V: IntoR> IntoR for Option<$map_ty<String, V>> {
+            type Error = IntoRError;
+
+            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+                self.map_or_else(|| Ok(crate::SEXP::nil()), IntoR::try_into_sexp)
+            }
+
+            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
+                self.map_or_else(|| Ok(crate::SEXP::nil()), |map| unsafe {
+                    map.try_into_sexp_unchecked()
+                })
+            }
+
+            unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
+                self.map_or_else(crate::SEXP::nil, |map| unsafe { map.into_sexp_unchecked() })
             }
         }
     };
@@ -50,67 +74,49 @@ impl_map_into_r!(
     BTreeMap
 );
 
-/// Helper to convert an iterator of (String, V) pairs to a named R list.
-fn map_to_named_list<V: IntoR>(iter: impl ExactSizeIterator<Item = (String, V)>) -> crate::SEXP {
-    unsafe {
-        let n: crate::R_xlen_t = iter
-            .len()
-            .try_into()
-            .expect("map length exceeds isize::MAX");
-        let scope = crate::ProtectScope::new();
-        let list = scope.protect_raw(crate::sys::Rf_allocVector(crate::SEXPTYPE::VECSXP, n));
-
-        // Allocate names vector
-        let names = scope.protect_raw(crate::sys::Rf_allocVector(crate::SEXPTYPE::STRSXP, n));
-
-        for (i, (key, value)) in iter.enumerate() {
-            let idx: crate::R_xlen_t = i.try_into().expect("index exceeds isize::MAX");
-            // Set list element
-            list.set_vector_elt(idx, value.into_sexp());
-
-            // Set name
-            let charsxp = str_to_charsxp(&key);
-            names.set_string_elt(idx, charsxp);
-        }
-
-        // Attach names attribute
-        list.set_names(names);
-
-        list
-    }
-}
-
-/// Unchecked version of [`map_to_named_list`].
-unsafe fn map_to_named_list_unchecked<V: IntoR>(
+/// Collect every failed value, preserving the key and its position in the R list.
+/// The caller selects the checked or unchecked conversion for each value.
+///
+/// # Safety
+///
+/// Must be called on R's main thread.
+unsafe fn map_to_named_list<V: IntoR>(
     iter: impl ExactSizeIterator<Item = (String, V)>,
-) -> crate::SEXP {
+    convert: impl Fn(V) -> Result<crate::SEXP, V::Error>,
+) -> Result<crate::SEXP, IntoRError> {
+    let len = iter.len();
+    let n = crate::R_xlen_t::try_from(len).map_err(|_| IntoRError::LengthOverflow { len })?;
     unsafe {
-        let n: crate::R_xlen_t = iter
-            .len()
-            .try_into()
-            .expect("map length exceeds isize::MAX");
         let scope = crate::ProtectScope::new();
         let list = scope.protect_raw(crate::sys::Rf_allocVector_unchecked(
             crate::SEXPTYPE::VECSXP,
             n,
         ));
-
         let names = scope.protect_raw(crate::sys::Rf_allocVector_unchecked(
             crate::SEXPTYPE::STRSXP,
             n,
         ));
-
+        let mut errors = ElementFailures::default();
         for (i, (key, value)) in iter.enumerate() {
-            let idx: crate::R_xlen_t = i.try_into().expect("index exceeds isize::MAX");
-            list.set_vector_elt_unchecked(idx, value.into_sexp_unchecked());
-
-            let charsxp = str_to_charsxp_unchecked(&key);
-            names.set_string_elt_unchecked(idx, charsxp);
+            if i32::try_from(key.len()).is_err() {
+                errors.push(i, &IntoRError::StringTooLong { len: key.len() });
+                continue;
+            }
+            match convert(value) {
+                Ok(child) => {
+                    let idx = crate::R_xlen_t::try_from(i)
+                        .expect("index is within the checked map length");
+                    list.set_vector_elt_unchecked(idx, child);
+                    names.set_string_elt_unchecked(idx, str_to_charsxp_unchecked(&key));
+                }
+                Err(error) => errors.push_entry(i, Some(key), &error),
+            }
         }
-
+        if !errors.is_empty() {
+            return Err(errors.into_error());
+        }
         list.set_attr_unchecked(crate::SEXP::names_symbol(), names);
-
-        list
+        Ok(list)
     }
 }
 
