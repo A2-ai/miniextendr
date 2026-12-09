@@ -92,14 +92,25 @@ test_that("select_rows keeps frame and column attributes together", {
   expect_identical(out, vctrs::vec_slice(df, c(3L, 1L)))
 })
 
-test_that("select_rows gives a frame with character row names fresh compact ones", {
-  # Base `[` and vctrs::vec_slice() subset character row names instead (#1703).
+test_that("select_rows subsets character row names and repairs duplicates like base R", {
   df <- frame_with_attrs()
-  rownames(df) <- c("r1", "r2", "r3", "r4")
-  out <- miniextendr:::dataframe_select_rows(df, c(3L, 1L, 2L))
-  expect_identical(.row_names_info(out, 0L), c(NA_integer_, -3L))
-  expect_identical(nrow(out), 3L)
-  expect_identical(attr(out, "meta"), attr(df, "meta"))
+  rownames(df) <- c("r1", "r1.1", "r3", "r4")
+  for (idx in list(c(3L, 1L), c(1L, 1L, 2L), integer())) {
+    out <- miniextendr:::dataframe_select_rows(df, idx)
+    expect_identical(out, df[idx, , drop = FALSE])
+  }
+
+  # A packed frame has its own row names, independent of the outer frame.
+  outer <- data.frame(id = seq_len(nrow(df)))
+  outer$inner <- df
+  idx <- c(2L, 1L, 1L)
+  expect_identical(miniextendr:::dataframe_select_rows(outer, idx)$inner,
+                   df[idx, , drop = FALSE])
+
+  empty <- df[, FALSE, drop = FALSE]
+  expect_identical(rownames(miniextendr:::dataframe_select_rows(empty, idx)),
+                   rownames(empty[idx, , drop = FALSE]))
+  expect_error(miniextendr:::dataframe_select_rows(empty, 5L), "row index out of bounds")
 })
 
 test_that("select_rows keeps a packed data.frame column's own attributes", {
@@ -283,6 +294,7 @@ test_that("frame-attribute copy and ungrouping survive gctorture", {
   skip_gc_stress_if_disabled()
   gdf <- hand_grouped()
   df <- frame_with_attrs()
+  rownames(df) <- as.character(seq_len(nrow(df)))
   run <- function() {
     list(
       miniextendr:::dataframe_select_rows(gdf, c(4L, 1L)),

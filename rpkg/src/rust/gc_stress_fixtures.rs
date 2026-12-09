@@ -2647,6 +2647,7 @@ pub fn gc_stress_built_dataframe() {
 /// No arguments — suitable for the fast gctorture no-arg fixture sweep.
 #[miniextendr(noexport)]
 pub fn gc_stress_dataframe_edit_chain() {
+    use miniextendr_api::TryFromSexp;
     use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame};
 
     const N: usize = 24;
@@ -2699,9 +2700,14 @@ pub fn gc_stress_dataframe_edit_chain() {
         "select: names corrupted under GC"
     );
 
-    // select_rows (&self forward): keep the even rows.
-    let idx: Vec<usize> = (0..N).step_by(2).collect();
-    let dense = build().select_rows(&idx);
+    // Repeat the first even row to exercise character row-name gathering and repair.
+    let mut idx: Vec<usize> = (0..N).step_by(2).collect();
+    idx.push(0);
+    let source = build();
+    source
+        .as_sexp()
+        .set_row_names(source.column_raw("label").expect("label column"));
+    let dense = source.select_rows(&idx);
     churn();
     assert_eq!(
         dense.nrow(),
@@ -2710,6 +2716,9 @@ pub fn gc_stress_dataframe_edit_chain() {
     );
     let xs: Vec<f64> = dense.column("x").expect("select_rows: x column reclaimed");
     assert_eq!(xs[1], 2.0, "select_rows: values corrupted under GC");
+    let names = Vec::<String>::try_from_sexp(dense.as_sexp().get_row_names())
+        .expect("select_rows: character row names");
+    assert_eq!(names.last().map(String::as_str), Some("row0.1"));
 
     // with_column (append) → rename (in-place) → drop, one chain: every
     // intermediate link is a rooted handle.
