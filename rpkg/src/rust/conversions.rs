@@ -961,12 +961,14 @@ pub fn conv_btreemap_rlog_ret() -> BTreeMap<String, RLogical> {
 /// Note: `mut` tests macro handling of mutable parameters; becomes unused after expansion.
 #[allow(unused_mut)]
 #[miniextendr]
-pub fn conv_list_mut_set_first(mut x: ListMut) -> i32 {
-    let len = x.len() as i32;
+pub fn conv_list_mut_set_first(
+    mut x: ListMut,
+) -> Result<isize, miniextendr_api::from_r::SexpError> {
+    let len = x.len();
     if len > 0 {
-        let _ = x.set(0, 99i32.into_sexp());
+        x.set(0, 99i32.into_sexp())?;
     }
-    len
+    Ok(len)
 }
 
 /// Test `Result<i32, ()>` argument: returns 1 if Ok, 0 if Err (NULL).
