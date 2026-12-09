@@ -829,8 +829,10 @@ impl TryCoerce<isize> for f64 {
         if self.is_infinite() {
             return Err(CoerceError::Overflow);
         }
-        // Upper check uses >= because isize::MAX as f64 rounds up on 64-bit
-        if self < isize::MIN as f64 || self >= isize::MAX as f64 {
+        // A power of two is exact in f64 on every supported pointer width.
+        // ceil also classifies fractions above the integer maximum as overflow.
+        const LIMIT: f64 = (1_u128 << (isize::BITS - 1)) as f64;
+        if self < -LIMIT || self.ceil() >= LIMIT {
             return Err(CoerceError::Overflow);
         }
         if self.fract() != 0.0 {
@@ -851,8 +853,8 @@ impl TryCoerce<usize> for f64 {
         if self.is_infinite() {
             return Err(CoerceError::Overflow);
         }
-        // Upper check uses >= because usize::MAX as f64 rounds up on 64-bit
-        if self < 0.0 || self >= usize::MAX as f64 {
+        const LIMIT: f64 = (1_u128 << usize::BITS) as f64;
+        if self < 0.0 || self.ceil() >= LIMIT {
             return Err(CoerceError::Overflow);
         }
         if self.fract() != 0.0 {

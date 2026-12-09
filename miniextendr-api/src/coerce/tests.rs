@@ -109,6 +109,39 @@ fn test_wide_integers_to_i32_exclude_the_na_sentinel() {
 }
 
 #[test]
+fn float_to_pointer_sized_integer_takes_the_last_representable_integer() {
+    let signed_limit = 2.0_f64.powi(isize::BITS as i32 - 1);
+    let unsigned_limit = 2.0_f64.powi(usize::BITS as i32);
+    let signed_last = signed_limit.next_down().floor();
+    let unsigned_last = unsigned_limit.next_down().floor();
+
+    assert_eq!(
+        TryCoerce::<isize>::try_coerce(signed_last),
+        Ok(signed_last as isize)
+    );
+    assert_eq!(
+        TryCoerce::<usize>::try_coerce(unsigned_last),
+        Ok(unsigned_last as usize)
+    );
+    assert_eq!(
+        TryCoerce::<isize>::try_coerce(-signed_limit),
+        Ok(isize::MIN)
+    );
+    for n in [signed_limit - 0.5, signed_limit] {
+        assert_eq!(
+            TryCoerce::<isize>::try_coerce(n),
+            Err(CoerceError::Overflow)
+        );
+    }
+    for n in [unsigned_limit - 0.5, unsigned_limit] {
+        assert_eq!(
+            TryCoerce::<usize>::try_coerce(n),
+            Err(CoerceError::Overflow)
+        );
+    }
+}
+
+#[test]
 fn test_i64_to_f64() {
     assert_eq!(TryCoerce::<f64>::try_coerce(1000i64), Ok(1000.0));
     assert_eq!(
