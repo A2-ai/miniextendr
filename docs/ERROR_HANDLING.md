@@ -1025,7 +1025,7 @@ To put every argument error of a package in its condition family without an
 conversion_error_class = ["pkg_error_argument", "pkg_error"]   # or one string: "pkg_error"
 ```
 
-Every argument error of the crate then carries those classes before the
+Every argument error raised by the package then carries those classes before the
 `rust_error` layering: the Rust conversions (free functions, methods, trait
 methods and sidecar setters) and the R-side checks alike, so a package can
 document one argument-error class for its users. An error type with its own
@@ -1046,13 +1046,11 @@ class(tryCatch(g(-1L), error = identity))
 Without the key nothing is added. The value is a string or a single-line
 array of strings, set once; the entries must be non-empty and distinct and
 must not name `rust_error`, `simpleError`, `error` or `condition`, which every
-argument error already carries. The macro emits the classes into each Rust
-conversion arm, and `miniextendr_init!` registers them for the generated
-wrappers file, which binds them as `.miniextendr_conversion_error_class` for
-the R-side checks (`NULL` without the key). A conversion arm reads the
-manifest of the crate that defines its item, the wrappers-file binding that of
-the crate calling `miniextendr_init!`; they agree whenever the package's
-`#[miniextendr]` items live in that crate, the usual layout.
+argument error already carries. `miniextendr_init!` registers the package's
+classes. Rust conversions, including wrappers and sidecar setters from linked
+library crates, read those classes on failure. The generated wrappers bind
+them as `.miniextendr_conversion_error_class` for the R-side checks (`NULL`
+without the key).
 `tests/cross-package/producer.pkg` sets the key and tests it in
 `test-conversion-error-class.R`.
 

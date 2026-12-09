@@ -136,10 +136,7 @@ pub(crate) fn source_tags_enabled() -> bool {
 /// The crate-level classes of argument-conversion conditions
 /// (`conversion_error_class`), empty when unset.
 ///
-/// Read by the argument-conversion codegen, which runs for free functions,
-/// impl methods, trait methods and sidecar setters alike; a malformed table
-/// reads as the default here and is reported as a compile error by the first
-/// `#[miniextendr]` function, which goes through [`crate_config`].
+/// Read by `miniextendr_init!` to register the package's classes.
 pub(crate) fn conversion_error_class() -> Vec<String> {
     crate_config()
         .map(|c| c.conversion_error_class)
