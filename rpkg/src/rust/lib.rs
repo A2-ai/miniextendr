@@ -609,7 +609,7 @@ impl AltRealData for ArithSeqData {
 /// @export
 #[miniextendr]
 pub fn arith_seq(from: f64, step: f64, length_out: i32) -> SEXP {
-    let len = length_out as usize;
+    let len = usize::try_from(length_out).expect("length_out must be non-negative");
     let data = ArithSeqData {
         start: from,
         step,
@@ -645,131 +645,65 @@ impl AltrepLen for LazyIntSeqData {
 
 impl AltIntegerData for LazyIntSeqData {
     fn elt(&self, i: usize) -> i32 {
-        // Compute element on-the-fly (no materialization needed)
-        self.start
-            .saturating_add((i as i32).saturating_mul(self.step))
+        if let Some(values) = &self.materialized {
+            return values[i];
+        }
+        // Both constructors bound i by u32::MAX. Widen before multiplying
+        // so an intermediate product cannot saturate an in-range result.
+        let value = i64::from(self.start) + i as i64 * i64::from(self.step);
+        value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
 
     fn no_na(&self) -> Option<bool> {
-        // i32::MIN is NA_INTEGER in R. Check if any element equals it.
-        // Elements are: start + i * step for i in 0..len (using saturating arithmetic)
-        //
-        // NA can occur if:
-        // 1. start == i32::MIN (first element is NA)
-        // 2. Saturating underflow produces i32::MIN
-        //
-        // Check first element
-        if self.start.is_na() {
-            return Some(false);
+        if self.materialized.is_some() {
+            return None;
         }
-
-        if self.len == 0 {
-            return Some(true); // Empty sequence has no NA
-        }
-
-        // Check last element (computed via elt to catch saturation)
-        let last = self.elt(self.len - 1);
-        if last.is_na() {
-            return Some(false);
-        }
-
-        // For sequences that don't saturate, check if i32::MIN is in range:
-        // Compute actual bounds without saturation to detect if sequence contains i32::MIN
-        let first = self.start as i64;
-        let step = self.step as i64;
-        let last_idx = (self.len - 1) as i64;
-        let last_exact = first + last_idx * step;
-
-        // Check if NA sentinel is in the range [min_val, max_val]
-        let na_sentinel = i32::MIN as i64;
-        let (min_val, max_val) = if step >= 0 {
-            (first, last_exact)
-        } else {
-            (last_exact, first)
-        };
-
-        if na_sentinel >= min_val && na_sentinel <= max_val {
-            return Some(false); // NA is in range
-        }
-
-        Some(true)
+        Some(self.len == 0 || (!self.start.is_na() && !self.elt(self.len - 1).is_na()))
     }
 
     fn is_sorted(&self) -> Option<miniextendr_api::altrep_data::Sortedness> {
         use miniextendr_api::altrep_data::Sortedness;
+        if self.materialized.is_some() {
+            return None;
+        }
         if self.step < 0 {
             Some(Sortedness::Decreasing)
+        } else if self.start.is_na() && self.len != 0 {
+            Some(Sortedness::IncreasingNaFirst)
         } else {
-            // step == 0 (all same) or step > 0 are both non-decreasing
             Some(Sortedness::Increasing)
         }
     }
 
-    fn sum(&self, na_rm: bool) -> Option<i64> {
+    fn sum(&self, _na_rm: bool) -> Option<i64> {
         if self.len == 0 {
             return Some(0);
         }
-
-        // Check for NA values before computing sum
-        if self.no_na() == Some(false) {
-            if !na_rm {
-                return None; // NA propagates
-            }
-            // When na_rm=true and there are NAs, let R compute
+        if self.no_na() != Some(true) {
             return None;
         }
-
-        // Arithmetic sequence sum: n * (first + last) / 2
         let n = self.len as i64;
-        let first = self.start as i64;
-        let last = first + (self.len.saturating_sub(1) as i64) * (self.step as i64);
-
-        // Use checked arithmetic to detect overflow
-        let sum_endpoints = first.checked_add(last)?;
-        let product = n.checked_mul(sum_endpoints)?;
-        Some(product / 2)
+        let first = i64::from(self.start);
+        let last = first + (n - 1) * i64::from(self.step);
+        if last > i64::from(i32::MAX) {
+            // Saturation breaks the arithmetic progression. Let R sum the elements.
+            return None;
+        }
+        Some(n.checked_mul(first + last)? / 2)
     }
 
-    fn min(&self, na_rm: bool) -> Option<i32> {
-        if self.len == 0 {
+    fn min(&self, _na_rm: bool) -> Option<i32> {
+        if self.len == 0 || self.no_na() != Some(true) {
             return None;
         }
-
-        // Check for NA values
-        if self.no_na() == Some(false) {
-            if !na_rm {
-                return None; // NA propagates
-            }
-            // When na_rm=true and there are NAs, let R compute
-            return None;
-        }
-
-        if self.step >= 0 {
-            Some(self.start)
-        } else {
-            Some(self.elt(self.len - 1))
-        }
+        Some(self.start.min(self.elt(self.len - 1)))
     }
 
-    fn max(&self, na_rm: bool) -> Option<i32> {
-        if self.len == 0 {
+    fn max(&self, _na_rm: bool) -> Option<i32> {
+        if self.len == 0 || self.no_na() != Some(true) {
             return None;
         }
-
-        // Check for NA values
-        if self.no_na() == Some(false) {
-            if !na_rm {
-                return None; // NA propagates
-            }
-            // When na_rm=true and there are NAs, let R compute
-            return None;
-        }
-
-        if self.step >= 0 {
-            Some(self.elt(self.len - 1))
-        } else {
-            Some(self.start)
-        }
+        Some(self.start.max(self.elt(self.len - 1)))
     }
 }
 
@@ -779,12 +713,7 @@ impl miniextendr_api::altrep_data::AltrepDataptr<i32> for LazyIntSeqData {
         // Materialize on first access
         if self.materialized.is_none() {
             eprintln!("[Rust] LazyIntSeq: Materializing {} elements...", self.len);
-            let data: Vec<i32> = (0..self.len)
-                .map(|i| {
-                    self.start
-                        .saturating_add((i as i32).saturating_mul(self.step))
-                })
-                .collect();
+            let data: Vec<i32> = (0..self.len).map(|i| self.elt(i)).collect();
             self.materialized = Some(data);
             eprintln!("[Rust] LazyIntSeq: Materialization complete!");
         }
@@ -801,21 +730,33 @@ impl miniextendr_api::altrep_data::AltrepDataptr<i32> for LazyIntSeqData {
 // Implement serialization support
 impl miniextendr_api::altrep_data::AltrepSerialize for LazyIntSeqData {
     fn serialized_state(&self) -> SEXP {
-        // Store start, step, len in an integer vector.
-        // We don't serialize the materialized buffer — it will be recomputed on demand.
-        vec![self.start, self.step, self.len as i32].into_sexp()
+        if self.materialized.is_some() {
+            // R may have written into the buffer. C NULL serializes its current values.
+            return SEXP::null();
+        }
+        if let Ok(len) = i32::try_from(self.len) {
+            return vec![self.start, self.step, len].into_sexp();
+        }
+        (self.start, self.step, self.len).into_sexp()
     }
 
     fn unserialize(state: SEXP) -> Option<Self> {
-        use miniextendr_api::TryFromSexp;
-        let v: Vec<i32> = TryFromSexp::try_from_sexp(state).ok()?;
-        if v.len() != 3 {
+        use miniextendr_api::{SexpExt, TryFromSexp};
+        let (start, step, len) = if state.type_of() == miniextendr_api::SEXPTYPE::INTSXP {
+            let [start, step, len] = <[i32; 3]>::try_from_sexp(state).ok()?;
+            (start, step, usize::try_from(len).ok()?)
+        } else {
+            <(i32, i32, usize)>::try_from_sexp(state).ok()?
+        };
+        // At most the inclusive span of two i32 endpoints. A short-vector
+        // R build additionally requires the length to fit its signed index.
+        if len as u64 > u64::from(u32::MAX) + 1 || isize::try_from(len).is_err() {
             return None;
         }
         Some(LazyIntSeqData {
-            start: v[0],
-            step: v[1],
-            len: v[2] as usize,
+            start,
+            step,
+            len,
             materialized: None,
         })
     }
@@ -834,8 +775,13 @@ impl miniextendr_api::altrep_data::AltrepSerialize for LazyIntSeqData {
 pub fn lazy_int_seq(from: i32, to: i32, by: i32) -> SEXP {
     let len = if by == 0 {
         1
+    } else if (by > 0 && from > to) || (by < 0 && from < to) {
+        0
     } else {
-        ((to - from) / by + 1).max(0) as usize
+        let steps = from.abs_diff(to) / by.unsigned_abs();
+        let count = i64::from(steps) + 1;
+        let len = isize::try_from(count).expect("sequence exceeds R's maximum vector length");
+        len as usize
     };
     let data = LazyIntSeqData {
         start: from,

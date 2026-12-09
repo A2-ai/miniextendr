@@ -234,3 +234,43 @@ test_that("Range<f64> ALTREP materializes on subassignment (no Dataptr)", {
   x[2] <- -1.0
   expect_equal(x, c(0.5, -1.0, 2.5))
 })
+
+test_that("lazy integer sequence arithmetic widens before computing differences and products", {
+  for (step in c(1500000000L, -1500000000L)) {
+    x <- lazy_int_seq(-step, step, step)
+    expect_identical(length(x), 3L)
+    expect_identical(x[c(1L, 2L, 3L)], c(-step, 0L, step))
+    expect_equal(sum(x), 0)
+    expect_identical(unserialize(serialize(x, NULL)), x)
+  }
+  expect_length(lazy_int_seq(1L, 0L, 2L), 0L)
+  expect_length(lazy_int_seq(0L, 1L, -2L), 0L)
+  expect_identical(lazy_int_seq(3L, 0L, 0L)[[1L]], 3L)
+
+  hi <- .Machine$integer.max
+  saturated <- altrep_compact_int(hi - 1L, 2L, 3L)
+  expect_equal(sum(saturated), sum(c(hi - 1L, hi, hi)))
+  expect_error(arith_seq(0, 1, -1L), "non-negative")
+})
+
+test_that("lazy integer sequence reads and serialization see R's writes", {
+  x <- lazy_int_seq(1L, 3L, 1L)
+  x[2L] <- 61L
+  expect_identical(x[[2L]], 61L)
+  expect_identical(sum(x), 65L)
+  expect_identical(range(x), c(1L, 61L))
+  expect_identical(unserialize(serialize(x, NULL)), c(1L, 61L, 3L))
+})
+
+test_that("long lazy integer sequences preserve length and endpoints through serialization", {
+  skip_if(.Machine$sizeof.pointer < 8L)
+  hi <- .Machine$integer.max
+  x <- lazy_int_seq(-hi, hi, 1L)
+  n <- 2 * as.double(hi) + 1
+  expect_identical(length(x), n)
+  # Compare scalar elements only: materializing this sequence would take 16 GiB.
+  restored <- unserialize(serialize(x, NULL))
+  expect_identical(length(restored), n)
+  expect_identical(restored[[1]], -hi)
+  expect_identical(restored[[n]], hi)
+})
