@@ -574,7 +574,7 @@ pub trait RBigIntBitOps {
     /// Count trailing zeros in the absolute value.
     fn trailing_zeros(&self) -> Option<i64>;
 
-    /// Get bit at position n (0-indexed from LSB).
+    /// Get bit at position n (0-indexed from LSB), using two's complement for negative values.
     fn bit(&self, n: u64) -> bool;
 
     /// Set bit at position n (0-indexed from LSB).
@@ -613,37 +613,16 @@ impl RBigIntBitOps for BigInt {
     }
 
     fn count_ones(&self) -> i64 {
-        // Count ones in absolute value
-        let (_, digits) = self.to_u32_digits();
-        digits.iter().map(|d| i64::from(d.count_ones())).sum()
+        i64::try_from(BigUint::count_ones(self.magnitude())).expect("bit count exceeds i64")
     }
 
     fn trailing_zeros(&self) -> Option<i64> {
-        if BigInt::sign(self) == Sign::NoSign {
-            return None; // Zero has no trailing zeros (or infinite)
-        }
-        let (_, digits) = self.to_u32_digits();
-        let mut count: i64 = 0;
-        for digit in &digits {
-            if *digit == 0 {
-                count += 32;
-            } else {
-                count += i64::from(digit.trailing_zeros());
-                break;
-            }
-        }
-        Some(count)
+        BigInt::trailing_zeros(self)
+            .map(|zeros| i64::try_from(zeros).expect("bit count exceeds i64"))
     }
 
     fn bit(&self, n: u64) -> bool {
-        let (_, digits) = self.to_u32_digits();
-        let word_index = (n / 32) as usize;
-        let bit_index = (n % 32) as u32;
-        if word_index >= digits.len() {
-            false
-        } else {
-            (digits[word_index] >> bit_index) & 1 == 1
-        }
+        BigInt::bit(self, n)
     }
 
     fn set_bit(&self, n: u64) -> BigInt {
@@ -715,39 +694,16 @@ impl RBigUintBitOps for BigUint {
     }
 
     fn count_ones(&self) -> i64 {
-        self.to_u32_digits()
-            .iter()
-            .map(|d| i64::from(d.count_ones()))
-            .sum()
+        i64::try_from(BigUint::count_ones(self)).expect("bit count exceeds i64")
     }
 
     fn trailing_zeros(&self) -> Option<i64> {
-        use num_bigint::ToBigUint;
-        if *self == 0u32.to_biguint().expect("0 is always a valid BigUint") {
-            return None;
-        }
-        let digits = self.to_u32_digits();
-        let mut count: i64 = 0;
-        for digit in &digits {
-            if *digit == 0 {
-                count += 32;
-            } else {
-                count += i64::from(digit.trailing_zeros());
-                break;
-            }
-        }
-        Some(count)
+        BigUint::trailing_zeros(self)
+            .map(|zeros| i64::try_from(zeros).expect("bit count exceeds i64"))
     }
 
     fn bit(&self, n: u64) -> bool {
-        let digits = self.to_u32_digits();
-        let word_index = (n / 32) as usize;
-        let bit_index = (n % 32) as u32;
-        if word_index >= digits.len() {
-            false
-        } else {
-            (digits[word_index] >> bit_index) & 1 == 1
-        }
+        BigUint::bit(self, n)
     }
 
     fn set_bit(&self, n: u64) -> BigUint {
