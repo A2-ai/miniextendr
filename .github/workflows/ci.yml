@@ -678,14 +678,25 @@ jobs:
 
       # Intra-doc links in the workspace crates: an ambiguous name (an enum and
       # a derive both called `RCondition`) or a link that only resolves in one
-      # scope otherwise reaches main unnoticed. Default features, so the
-      # dependencies' metadata from `clippy_default` is reused.
-      - name: Rustdoc (workspace)
+      # scope otherwise reaches main unnoticed. Check both the default API and
+      # the optional modules built by clippy_all.
+      - name: Rustdoc (workspace, default features)
         id: doc_workspace
         continue-on-error: true
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --document-private-items --locked 2>&1 | tee "$RUNNER_TEMP/doc_workspace.log"
+        shell: bash
+
+      - name: Rustdoc (workspace, integration features)
+        id: doc_integrations
+        continue-on-error: true
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: >-
+          cargo doc --workspace --no-deps --document-private-items --locked
+          --features "full-codegen,$INTEGRATION_FEATURES"
+          2>&1 | tee "$RUNNER_TEMP/doc_integrations.log"
         shell: bash
 
       - name: Fail if any Rust check failed
@@ -705,6 +716,7 @@ jobs:
           clippy_revendor="${{ steps.clippy_revendor.outcome }}"
           doc_revendor="${{ steps.doc_revendor.outcome }}"
           doc_workspace="${{ steps.doc_workspace.outcome }}"
+          doc_integrations="${{ steps.doc_integrations.outcome }}"
 
           echo "lock_shape:       $lock_shape"
           echo "rustfmt:          $rustfmt"
@@ -716,6 +728,7 @@ jobs:
           echo "clippy_revendor:  $clippy_revendor"
           echo "doc_revendor:     $doc_revendor"
           echo "doc_workspace:    $doc_workspace"
+          echo "doc_integrations: $doc_integrations"
           echo
 
           dump_failed() {
@@ -742,6 +755,7 @@ jobs:
           dump_failed clippy_revendor  "$clippy_revendor"
           dump_failed doc_revendor     "$doc_revendor"
           dump_failed doc_workspace    "$doc_workspace"
+          dump_failed doc_integrations "$doc_integrations"
 
           if [[ "$failed" -ne 0 ]]; then
             echo "::error::One or more Rust checks failed (output dumped above)"
