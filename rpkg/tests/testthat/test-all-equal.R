@@ -153,6 +153,18 @@ test_that("a nested class is compared by its own method, with both labels", {
   )
 })
 
+test_that("an unclassed pointer in a compared field cannot silently compare equal", {
+  for (as_list in c(FALSE, TRUE)) {
+    a <- new_alleqopaque(1, as_list)
+    b <- new_alleqopaque(2, as_list)
+    numeric_field <- new_alleqopaque(1, NULL)
+    expect_error(all.equal(a, b), "weight.*unclassed external pointer")
+    expect_error(all.equal(numeric_field, a), "weight.*unclassed external pointer")
+    expect_error(all.equal(a, numeric_field), "weight.*unclassed external pointer")
+    expect_true(all.equal(numeric_field, new_alleqopaque(1, NULL)))
+  }
+})
+
 test_that("a class held by value, as an optional pointer and in a Vec uses its own method", {
   new_holder <- function(first = 1, spare = 2, rest = c(3, 4)) {
     new_alleqholder(first, spare, rest)

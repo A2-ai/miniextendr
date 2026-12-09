@@ -2380,10 +2380,13 @@ method compares it:
 
 Give `T` the derive too: without an `all.equal()` method of its own, `T`
 is compared by `all.equal.default()`, which finds any two pointers equal.
-The derive reads the class from the field's type, so a pointer that a
-`with` getter or a `Computed` field returns, or a class of another package,
-reaches `all.equal()` as a bare pointer and compares equal to any other
-(#2191).
+For a getter returning `ExternalPtr<Model>`, add `#[all_equal(class = "Model")]`
+on the field. This works with `with` and `Computed` getters. The compiler checks
+the getter's return type, and the package's registered R class supplies the
+comparison method. If either value contains an unclassed pointer, including
+inside a plain list, the comparison raises an error naming the field. A getter
+for a foreign pointer can instead return the data to compare, such as a vector
+of weights (#2191).
 
 ### Settings
 
