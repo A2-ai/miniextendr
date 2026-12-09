@@ -205,19 +205,15 @@ The manually dispatched `gctorture nightly` workflow invokes the full-suite
 recipe at `step = 100` on the Linux R-release runner. It is
 **wired up** at `.github/workflows/gctorture-nightly.yml` (#1024):
 
-- The 04:00 UTC daily schedule is disabled pending #2070;
-  `workflow_dispatch` remains available for on-demand runs. It is
-  deliberately **not** on the `pull_request` / `push` matrix — the full sweep needs
-  ~11 hours of runner time, far too expensive for a PR gate, so it fans out over a
-  six-shard matrix (`MINIEXTENDR_GCTORTURE_SHARD=k/n` partitions the test files).
-- `timeout-minutes: 300` per shard; the historical two-hour estimate no longer
-  holds for every shard, and timeouts are tracked in #2070. The harness also
-  calls `setTimeLimit(Inf)` /
-  `options(timeout = Inf)` so R's own wall-clock limits never abort the
-  (deliberately slow) run.
+- Run the workflow manually to exercise all six shards. The daily schedule
+  is disabled. The R harness uses timings recorded at step 100 (#1751) to
+  place the slowest files on the least-loaded shard first. It assigns new
+  files a one-minute estimate. Every test file belongs to one shard.
+- Each job has a 300-minute limit including setup. R's own wall-clock
+  limit is disabled in the sweep.
 - The torture logic lives in `just gctorture-full` (→ `scripts/gctorture-full-sweep.R`),
   so it is testable locally: `just gctorture-full` runs the same sweep, and
-  `just gctorture-full 10` is the faster bisect mode (`STEP` is positional). On failure
+  a larger positional `STEP` collects less often for a shorter local run. On failure
   the workflow surfaces the offending test file(s) in the GitHub job summary.
 - The recipe sets `MINIEXTENDR_STRESS=true` (the workflow sets it too), so the sweep
   includes the opt-in gctorture blocks, and `NOT_CRAN=true`, which `test_dir()` does not

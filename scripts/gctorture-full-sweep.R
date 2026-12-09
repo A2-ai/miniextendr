@@ -18,10 +18,8 @@
 #   4. testthat::test_dir(...) over rpkg/tests/testthat, in the package
 #      namespace.
 #
-# Intended to run on a scheduled CI job (.github/workflows/gctorture-nightly.yml)
-# and locally for bisects. The FULL suite at step=100 needs ~11 hours (measured
-# in CI, 2026-08); CI shards it via MINIEXTENDR_GCTORTURE_SHARD, and local
-# bisects should either set a shard, pass a bigger step, or budget accordingly.
+# The manual CI workflow runs one shard per job. For local bisects,
+# select a shard or pass a larger step to collect less often.
 #
 # Usage:
 #   Rscript scripts/gctorture-full-sweep.R [tests_dir] [step]
@@ -48,23 +46,40 @@ if (nzchar(sweep_lib)) {
   .libPaths(c(sweep_lib, .libPaths()))
 }
 
-# Optional file-level sharding: MINIEXTENDR_GCTORTURE_SHARD="k/n" runs only
-# every n-th test file (round-robin by sorted index, offset k). The full
-# step=100 sweep over the current suite needs ~11 hours of runner time
-# (measured: 24 of 137 files in the 120-minute run 32053834466), which no
-# single hosted job can hold — the nightly workflow fans the sweep out over
-# a shard matrix instead. Unset (the local default) runs everything.
+# Balance files by the step=100 timings recorded in #1751. Files without
+# measurements get a one-minute estimate until a run supplies a better one.
 sweep_filter <- NULL
 shard_spec <- Sys.getenv("MINIEXTENDR_GCTORTURE_SHARD", "")
 if (nzchar(shard_spec)) {
-  parts <- strsplit(shard_spec, "/", fixed = TRUE)[[1L]]
-  k <- suppressWarnings(as.integer(parts[[1L]]))
-  n <- suppressWarnings(as.integer(parts[[2L]]))
-  if (length(parts) != 2L || is.na(k) || is.na(n) || n < 1L || k < 1L || k > n) {
+  parts <- suppressWarnings(as.integer(strsplit(shard_spec, "/", fixed = TRUE)[[1L]]))
+  if (!grepl("^[1-9][0-9]*/[1-9][0-9]*$", shard_spec) ||
+      anyNA(parts) || parts[[1L]] > parts[[2L]]) {
     stop(sprintf("malformed MINIEXTENDR_GCTORTURE_SHARD: %s (want k/n)", shard_spec))
   }
-  files <- sort(list.files(tests_dir, pattern = "^test-.*\\.R$"))
-  mine <- files[seq_along(files) %% n == (k %% n)]
+  k <- parts[[1L]]
+  n <- parts[[2L]]
+
+  files <- sort(list.files(tests_dir, pattern = "^test-.*\\.R$"), method = "radix")
+  measured <- c(
+    "doc-shared-pages" = 9000L, # Lower bound: still running at the cutoff.
+    "coerce-inputs" = 4588L,
+    "dataframe-struct-flatten" = 3508L,
+    "conditions-comprehensive" = 3450L,
+    "dots-more" = 1830L,
+    "dataframe-groups" = 1407L,
+    "fast-fixtures" = 1321L,
+    "dataframe-list-columns" = 738L
+  )
+  weights <- measured[sub("^test-(.*)\\.R$", "\\1", files)]
+  weights[is.na(weights)] <- 60L
+  loads <- numeric(min(n, length(files)))
+  shard <- integer(length(files))
+  for (i in order(weights, decreasing = TRUE, method = "radix")) {
+    bin <- which.min(loads)
+    shard[[i]] <- bin
+    loads[[bin]] <- loads[[bin]] + weights[[i]]
+  }
+  mine <- files[shard == k]
   if (length(mine) == 0L) {
     cat(sprintf("gctorture-full-sweep: shard %s selects no files — nothing to do.\n", shard_spec))
     quit(status = 0L, save = "no")
@@ -140,8 +155,8 @@ n_error <- sum(df$error)
 
 cat("\n========================================\n")
 cat(sprintf(
-  "gctorture-full-sweep summary: %d files, %d failed assertions, %d errored files\n",
-  nrow(df), n_failed, sum(df$error)
+  "gctorture-full-sweep summary: files=%d, failed assertions=%d, errored tests=%d\n",
+  length(unique(df$file)), n_failed, n_error
 ))
 cat("========================================\n")
 
