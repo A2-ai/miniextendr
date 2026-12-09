@@ -10,6 +10,30 @@ write_existing_library <- function(path, name = "core") {
              file.path(path, "src", "lib.rs"))
 }
 
+test_that("the monorepo creator refuses existing Cargo roots before scaffolding", {
+  local_mocked_bindings(check_rust = function() stop("unexpected toolchain check"),
+                        .package = "minirextendr")
+  for (virtual in c(FALSE, TRUE)) {
+    root <- withr::local_tempdir()
+    if (virtual) {
+      write_existing_library(file.path(root, "core"))
+      writeLines(c("[workspace]", 'members = ["core"]'), file.path(root, "Cargo.toml"))
+    } else {
+      write_existing_library(root)
+    }
+    manifest <- file.path(root, "Cargo.toml")
+    before <- readBin(manifest, "raw", n = file.size(manifest))
+    contents <- list.files(root, all.files = TRUE, recursive = TRUE)
+    withr::with_dir(root, {
+      for (path in c(".", "./", root)) {
+        expect_error(create_miniextendr_monorepo(path), "Cargo.toml already exists", fixed = TRUE)
+      }
+    })
+    expect_identical(readBin(manifest, "raw", n = file.size(manifest)), before)
+    expect_identical(list.files(root, all.files = TRUE, recursive = TRUE), contents)
+  }
+})
+
 test_that("existing root and virtual workspaces produce distinct binding packages", {
   skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
   skip_if_not_installed("jsonlite")

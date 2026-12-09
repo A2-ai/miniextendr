@@ -66,6 +66,8 @@ create_miniextendr_package <- function(path, open = interactive(),
 #' Creates a new Rust workspace with an embedded R package. This is the
 #' "monorepo" template where Rust is the primary project and the R package
 #' lives inside it (similar to how miniextendr itself is organized).
+#' For a directory that already contains a Cargo.toml, use
+#' `use_miniextendr(path, template_type = "monorepo")` to add R bindings.
 #'
 #' @param path Path where to create the monorepo
 #' @param package R package name (default: derived from path)
@@ -85,6 +87,14 @@ create_miniextendr_monorepo <- function(path, package = basename(path),
                                          miniextendr_version = "main",
                                          open = interactive()) {
   cli::cli_h1("Creating miniextendr monorepo")
+
+  manifest <- fs::path(path, "Cargo.toml")
+  if (fs::file_exists(manifest)) {
+    cli::cli_abort(c(
+      "Cargo.toml already exists at {.path {manifest}}.",
+      "i" = 'Use {.code use_miniextendr(path, template_type = "monorepo")} to add R bindings to an existing Cargo project.'
+    ))
+  }
 
   # Validate rpkg_name != crate_name (they're both directories under the project root)
   if (identical(rpkg_name, crate_name)) {
