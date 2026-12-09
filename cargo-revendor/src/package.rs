@@ -176,7 +176,7 @@ fn ensure_version(dep: &mut toml_edit::Item) -> bool {
         toml_edit::Item::Value(toml_edit::Value::InlineTable(table))
             if table.contains_key("path") && !table.contains_key("version") =>
         {
-            table.insert("version", toml_edit::value("*").into_value().unwrap());
+            table.insert("version", toml_edit::Value::from("*"));
             true
         }
         // path-only table section: [dependencies.foo] path = "../foo"

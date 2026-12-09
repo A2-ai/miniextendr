@@ -108,7 +108,10 @@ pub fn strip_vendor_dir(
 
 /// Strip a single vendored crate directory
 fn strip_crate_dir(crate_dir: &Path, config: &StripConfig, v: Verbosity) -> Result<Vec<String>> {
-    let crate_name = crate_dir.file_name().unwrap().to_string_lossy().to_string();
+    let crate_name = crate_dir
+        .file_name()
+        .with_context(|| format!("missing crate directory name in {}", crate_dir.display()))?
+        .to_string_lossy();
     let mut stripped = Vec::new();
 
     // Some crates reference files in `tests/`/`benches/`/`examples/` from

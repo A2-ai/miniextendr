@@ -1,6 +1,106 @@
 use super::*;
 use crate::Verbosity;
 
+#[test]
+fn direct_copy_reports_malformed_manifest_and_preserves_its_bytes() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let vendor = tempfile::tempdir()?;
+    let broken = "[package]\nname = [\n";
+    std::fs::write(source.path().join("Cargo.toml"), broken)?;
+
+    let err = extract_crate_archive(source.path(), vendor.path(), "sample", None, Verbosity(0))
+        .expect_err("invalid vendored manifest must fail");
+    let manifest = vendor.path().join("sample/Cargo.toml");
+    assert!(err.to_string().contains(&manifest.display().to_string()));
+    assert_eq!(std::fs::read_to_string(manifest)?, broken);
+    Ok(())
+}
+
+#[test]
+fn direct_copy_reports_malformed_workspace_and_preserves_the_member() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let workspace_manifest = root.path().join("Cargo.toml");
+    std::fs::write(&workspace_manifest, "[workspace]\nmembers = [\n")?;
+    let member = root.path().join("member");
+    std::fs::create_dir_all(member.join("src"))?;
+    std::fs::write(member.join("src/lib.rs"), "")?;
+    let contents = "[package]\nname = 'sample'\nversion.workspace = true\n";
+    std::fs::write(member.join("Cargo.toml"), contents)?;
+
+    let vendor = tempfile::tempdir()?;
+    let err = extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))
+        .expect_err("invalid workspace must fail");
+    let message = format!("{err:#}");
+    assert!(message.contains("cargo locate-project failed"), "{message}");
+    assert!(
+        message.contains(&workspace_manifest.display().to_string()),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vendor.path().join("sample/Cargo.toml"))?,
+        contents
+    );
+    Ok(())
+}
+
+#[test]
+fn direct_copy_resolves_dotted_and_inline_workspace_inheritance() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["member"]
+resolver = "2"
+[workspace.package]
+version = "1.2.3"
+[workspace.dependencies]
+some-dep = "4.5"
+"#,
+    )?;
+    let member = root.path().join("member");
+    std::fs::create_dir_all(member.join("src"))?;
+    std::fs::write(member.join("src/lib.rs"), "")?;
+    let contents = r#"
+[package]
+name = "sample"
+version.workspace   =   true
+[dependencies]
+some-dep = { workspace  =  true }
+"#;
+    std::fs::write(member.join("Cargo.toml"), contents)?;
+
+    let vendor = tempfile::tempdir()?;
+    extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+    let manifest: toml_edit::DocumentMut =
+        std::fs::read_to_string(vendor.path().join("sample/Cargo.toml"))?.parse()?;
+    assert_eq!(manifest["package"]["version"].as_str(), Some("1.2.3"));
+    assert_eq!(manifest["dependencies"]["some-dep"].as_str(), Some("4.5"));
+    assert_eq!(
+        std::fs::read_to_string(member.join("Cargo.toml"))?,
+        contents
+    );
+    Ok(())
+}
+
+#[test]
+fn vendor_manifest_without_inheritance_does_not_need_a_workspace() -> Result<()> {
+    let vendor = tempfile::tempdir()?;
+    let manifest = vendor.path().join("Cargo.toml");
+    let contents = r#"
+[package]
+name = "sample"
+version = "1.0.0" # version.workspace = true
+description = "workspace = true"
+[package.metadata]
+workspace = true
+"#;
+    std::fs::write(&manifest, contents)?;
+    resolve_workspace_inheritance(vendor.path(), &vendor.path().join("missing"), Verbosity(0))?;
+    assert_eq!(std::fs::read_to_string(manifest)?, contents);
+    Ok(())
+}
+
 // region: collect_git_urls (#256)
 //
 // These cover the problematic shapes called out in the review: the old

@@ -47,6 +47,8 @@
 //! - No shutdown: `Rf_endEmbeddedR` is intentionally not called because the
 //!   cleanup path is not reentrant-safe. The OS reclaims resources on exit.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 use std::process::Command;
@@ -184,25 +186,19 @@ impl REngineBuilder {
     ///
     /// # Errors
     ///
-    /// Returns an error if R initialization fails.
+    /// Returns an error if R cannot initialize or the arguments cannot be passed as C strings and a C argument count.
     pub unsafe fn init(self) -> Result<REngine, REngineError> {
         // Guard against re-initialization
         if r_initialized_sentinel() {
             return Err(REngineError::AlreadyInitialized);
         }
 
+        let argc = c_int::try_from(self.args.len())
+            .map_err(|_| REngineError::TooManyArguments(self.args.len()))?;
+        let c_args = c_arguments(self.args)?;
         ensure_r_home_env()?;
 
-        // Convert args to C strings
-        let c_args: Vec<CString> = self
-            .args
-            .iter()
-            .map(|s| CString::new(s.as_str()).unwrap())
-            .collect();
-
         let mut c_ptrs: Vec<*mut c_char> = c_args.iter().map(|s| s.as_ptr().cast_mut()).collect();
-
-        let argc = c_ptrs.len() as c_int;
         let argv = c_ptrs.as_mut_ptr();
 
         // Initialize R.
@@ -246,6 +242,18 @@ impl REngineBuilder {
 
         Ok(REngine { _private: () })
     }
+}
+
+fn c_arguments(args: Vec<String>) -> Result<Vec<CString>, REngineError> {
+    args.into_iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            CString::new(arg).map_err(|err| REngineError::ArgumentContainsNul {
+                index,
+                position: err.nul_position(),
+            })
+        })
+        .collect()
 }
 
 /// Handle to an initialized R runtime.
@@ -323,6 +331,15 @@ pub enum REngineError {
         /// Optional stderr from `R RHOME` command for diagnostics.
         stderr: Option<String>,
     },
+    /// A startup argument contains an interior NUL and cannot be passed to R.
+    ArgumentContainsNul {
+        /// Zero-based index in the argument vector.
+        index: usize,
+        /// Byte offset of the NUL within the argument.
+        position: usize,
+    },
+    /// The argument count exceeds the range of R's C `int` parameter.
+    TooManyArguments(usize),
     /// R initialization failed.
     InitializationFailed,
     /// R is already initialized. Re-initialization is not supported.
@@ -340,6 +357,15 @@ impl std::fmt::Display for REngineError {
                     write!(f, "\nstderr: {}", stderr)?;
                 }
                 Ok(())
+            }
+            REngineError::ArgumentContainsNul { index, position } => {
+                write!(
+                    f,
+                    "R startup argument {index} contains a NUL at byte {position}"
+                )
+            }
+            REngineError::TooManyArguments(count) => {
+                write!(f, "too many R startup arguments: {count}")
             }
             REngineError::InitializationFailed => write!(f, "R initialization failed"),
             REngineError::AlreadyInitialized => {

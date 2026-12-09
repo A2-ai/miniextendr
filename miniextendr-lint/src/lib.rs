@@ -20,6 +20,8 @@
 //!
 //! Each diagnostic carries a stable `MXL###` code. See [`LintCode`] for the full catalog.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 pub mod crate_index;
 pub mod crate_root;
 pub mod description;

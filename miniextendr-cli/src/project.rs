@@ -152,17 +152,14 @@ impl ProjectContext {
 /// they extend.
 pub fn parse_description_field(content: &str, field: &str) -> Option<String> {
     let prefix = format!("{field}:");
-    let mut lines = content.lines().peekable();
+    let mut lines = content.lines();
     while let Some(line) = lines.next() {
         let Some(value) = line.strip_prefix(&prefix) else {
             continue;
         };
         let mut value = value.trim().to_string();
-        while let Some(next_line) = lines.peek() {
-            if !next_line.starts_with(|c: char| c.is_whitespace()) {
-                break;
-            }
-            let cont = lines.next().unwrap().trim();
+        for continuation in lines.take_while(|line| line.starts_with(char::is_whitespace)) {
+            let cont = continuation.trim();
             if !cont.is_empty() {
                 if !value.is_empty() {
                     value.push(' ');

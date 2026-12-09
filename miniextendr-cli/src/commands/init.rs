@@ -213,7 +213,12 @@ fn init_use_monorepo(
     let core = select_workspace_library(root, crate_name)?;
     let pkg_name = core.name.replace(['-', '_'], ".");
     let rpkg_name = rpkg_name.unwrap_or("rpkg");
-    let core_dir = core.manifest_path.parent().unwrap();
+    let core_dir = core.manifest_path.parent().with_context(|| {
+        format!(
+            "workspace manifest has no parent: {}",
+            core.manifest_path.display()
+        )
+    })?;
     let rust_dir = root.canonicalize()?.join(rpkg_name).join("src/rust");
     let crate_path = relative_path(core_dir, &rust_dir)?;
 

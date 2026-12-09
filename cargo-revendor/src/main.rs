@@ -30,6 +30,8 @@
 //! See `README.md` in this crate for the full pipeline walkthrough and
 //! flag reference.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod cache;
 mod checksum;
 mod manifest_guard;
@@ -425,9 +427,10 @@ fn main() -> Result<()> {
         .iter()
         .map(|p| {
             p.canonicalize()
-                .unwrap_or_else(|_| std::env::current_dir().unwrap().join(p))
+                .or_else(|_| std::path::absolute(p))
+                .with_context(|| format!("cannot resolve sync manifest {}", p.display()))
         })
-        .collect();
+        .collect::<Result<_>>()?;
 
     // Stamp-lock only: don't vendor; just reconstruct the git+url#sha source
     // attribution for framework crates in an already-resolved lock.
@@ -1306,17 +1309,12 @@ fn resolve_manifest_path(user_path: Option<&std::path::Path>) -> Result<PathBuf>
             }
         }
     }
-    match hits.len() {
-        0 => anyhow::bail!(
+    match hits.as_slice() {
+        [] => anyhow::bail!(
             "no Cargo.toml found at `src/rust/Cargo.toml`, `./Cargo.toml`, or `*/src/rust/Cargo.toml`.\n\
              Pass `--manifest-path <path>` or run from your R package's directory."
         ),
-        1 => hits
-            .into_iter()
-            .next()
-            .unwrap()
-            .canonicalize()
-            .context("manifest not found"),
+        [manifest] => manifest.canonicalize().context("manifest not found"),
         _ => {
             let list = hits
                 .iter()
@@ -1447,7 +1445,10 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
         })
     {
         let entry = entry?;
-        let relative = entry.path().strip_prefix(src).unwrap();
+        let relative = entry
+            .path()
+            .strip_prefix(src)
+            .map_err(std::io::Error::other)?;
         let target = dst.join(relative);
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&target)?;

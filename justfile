@@ -235,6 +235,13 @@ build *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/producer.pkg/rust-target" cargo build --benches --tests --examples --workspace --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && (cd "$root/rpkg/src/rust" && CARGO_TARGET_DIR="$root/rpkg/rust-target" cargo build --benches --tests --examples --workspace --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
 
+# Audit panicking Option/Result access in library, binary and build-script code.
+# Extra Cargo arguments select features for the root workspace.
+[doc("Audit unwrap_used and expect_used in the framework and cargo-revendor")]
+clippy-unwraps *cargo_flags:
+    cargo clippy --workspace --lib --bins --locked {{cargo_flags}} -- -W clippy::unwrap_used -W clippy::expect_used
+    cargo clippy --manifest-path cargo-revendor/Cargo.toml --bins --locked -- -W clippy::unwrap_used -W clippy::expect_used
+
 # Run clippy on all crates
 alias cargo-clippy := clippy
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
