@@ -954,11 +954,17 @@ where
                 let cond = *payload
                     .downcast::<crate::condition::RCondition>()
                     .expect("checked is::<RCondition> above");
-                let error_kind = matches!(
-                    cond.kind,
-                    crate::condition::ConditionKind::Error
-                        | crate::condition::ConditionKind::Conversion
-                );
+                use crate::condition::ConditionKind;
+                let error_kind = match cond.kind {
+                    ConditionKind::Error
+                    | ConditionKind::Conversion
+                    | ConditionKind::Panic
+                    | ConditionKind::ResultErr
+                    | ConditionKind::NoneErr => true,
+                    ConditionKind::Warning | ConditionKind::Message | ConditionKind::Condition => {
+                        false
+                    }
+                };
                 // The kind is the one the tagged path writes for this payload.
                 let (kind, mut parts) = cond.into_parts();
                 if error_kind {

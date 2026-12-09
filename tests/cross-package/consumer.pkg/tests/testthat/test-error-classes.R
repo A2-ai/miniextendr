@@ -21,6 +21,7 @@ test_that("panic from cross-package trait method matches rust_error", {
   # Should have matched rust_error, not fallen through to generic error
   expect_true(inherits(err, "rust_error"),
     info = paste("class was:", paste(class(err), collapse = ", ")))
+  expect_identical(err$kind, "panic")
   expect_match(conditionMessage(err), "panic_plain")
 })
 
