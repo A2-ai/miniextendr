@@ -13,8 +13,8 @@ use miniextendr_api::{BuiltList, NamedListBuilder, miniextendr};
 /// @param x Numeric vector.
 #[miniextendr(noexport)]
 pub fn built_list_summary(x: Vec<f64>) -> Result<BuiltList, REvalError> {
-    let n = i32::try_from(x.len()).expect("a numeric vector has at most i32::MAX values here");
-    let mean = (n > 0).then(|| x.iter().sum::<f64>() / f64::from(n));
+    let n = x.len();
+    let mean = (n > 0).then(|| x.iter().sum::<f64>() / n as f64);
     let mut parts = NamedListBuilder::with_capacity(3);
     parts.push("n", n);
     parts.push("mean", mean);
