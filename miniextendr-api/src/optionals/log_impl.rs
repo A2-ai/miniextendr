@@ -34,7 +34,7 @@
 //!
 //! # Default level
 //!
-//! `install_r_logger()` sets the max level to `Off`. Downstream packages must
+//! The first successful `install_r_logger()` sets the max level to `Off`. Downstream packages must
 //! explicitly opt in by calling `set_log_level("info")` (or any other level).
 //! This prevents packages from unexpectedly producing console output when users
 //! do not expect it.
@@ -87,18 +87,6 @@ thread_local! {
 
 /// Number of records dropped because the channel was full, since the last drain.
 static DROPPED: AtomicUsize = AtomicUsize::new(0);
-
-/// Open the cross-thread log channel and keep its receiving end on the
-/// current thread. Only the first call opens it.
-fn open_channel() {
-    SENDER.get_or_init(|| {
-        let (tx, rx) = sync_channel(QUEUE_CAPACITY);
-        RECEIVER.with(|cell| {
-            cell.get_or_init(|| rx);
-        });
-        tx
-    });
-}
 
 /// Send a record logged off R's main thread to the main thread.
 ///
@@ -310,10 +298,16 @@ impl Log for RLogger {
 pub fn install_r_logger() {
     static LOGGER: RLogger = RLogger;
     // Open the channel first, so the logger never runs without a sender.
-    open_channel();
-    // ok() — ignore AlreadySet error if another logger is installed
-    log::set_logger(&LOGGER).ok();
-    log::set_max_level(LevelFilter::Off);
+    SENDER.get_or_init(|| {
+        let (tx, rx) = sync_channel(QUEUE_CAPACITY);
+        RECEIVER.with(|cell| {
+            cell.get_or_init(|| rx);
+        });
+        tx
+    });
+    if log::set_logger(&LOGGER).is_ok() {
+        log::set_max_level(LevelFilter::Off);
+    }
 }
 
 /// Set the log level filter from a string.
