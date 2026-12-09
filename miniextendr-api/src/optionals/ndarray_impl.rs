@@ -112,8 +112,9 @@ pub use ndarray::{
 
 use crate::coerce::TryCoerce;
 use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
-use crate::gc_protect::{OwnedProtect, ProtectScope};
+use crate::gc_protect::ProtectScope;
 use crate::into_r::IntoR;
+use crate::into_r_error::{IntoRError, r_dimension};
 use crate::{IsNA, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 // region: Blanket implementations for ndarray types where T: RNativeType
@@ -346,13 +347,11 @@ impl<T: RNativeType> IntoR for Array1<T> {
     type Error = std::convert::Infallible;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let vec: Vec<T> = self.into_raw_vec_and_offset().0;
-        Ok(vec.into_sexp())
+        self.view().try_into_sexp()
     }
 
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        let vec: Vec<T> = self.into_raw_vec_and_offset().0;
-        Ok(unsafe { vec.into_sexp_unchecked() })
+        unsafe { self.view().try_into_sexp_unchecked() }
     }
 }
 // endregion
@@ -874,43 +873,10 @@ impl_string_arrays_try_from_sexp!(Option<String>);
 /// Creates a column-major R matrix from the ndarray.
 /// Data is always written in column-major order regardless of the array's internal layout.
 impl<T: RNativeType + Clone> IntoR for Array2<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (nrow, ncol) = self.dim();
-
-        // Always produce column-major data by iterating column-by-column.
-        // This works correctly regardless of whether the array is row-major (standard)
-        // or column-major (Fortran order).
-        //
-        // Note: ndarray's `iter()` always visits in logical order (row-major iteration),
-        // NOT memory order. So we explicitly iterate by columns to get R's expected layout.
-        let mut data: Vec<T> = Vec::with_capacity(nrow * ncol);
-        for j in 0..ncol {
-            data.extend(self.column(j).iter().cloned());
-        }
-
-        // Create R matrix with RAII protection
-        Ok(unsafe {
-            let mat = crate::sys::Rf_allocMatrix(
-                T::SEXP_TYPE,
-                i32::try_from(nrow).expect("nrow exceeds i32"),
-                i32::try_from(ncol).expect("ncol exceeds i32"),
-            );
-            let guard = OwnedProtect::new(mat);
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(guard.get()).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            // Return the SEXP - guard drops and unprotects
-            // (R manages protection of .Call return values)
-            guard.get()
-        })
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -921,50 +887,10 @@ impl<T: RNativeType + Clone> IntoR for Array2<T> {
 ///
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for Array3<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (d0, d1, d2) = self.dim();
-
-        // Iterate in Fortran (column-major) order
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(d0 * d1 * d2);
-            for k in 0..d2 {
-                for j in 0..d1 {
-                    for i in 0..d0 {
-                        v.push(self[[i, j, k]]);
-                    }
-                }
-            }
-            v
-        };
-
-        // Create R array with dim attribute using RAII protection
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, data.len() as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            // Set dim attribute
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(3);
-            scope.protect_raw(dim);
-            dim_s[0].write(i32::try_from(d0).expect("dimension exceeds i32"));
-            dim_s[1].write(i32::try_from(d1).expect("dimension exceeds i32"));
-            dim_s[2].write(i32::try_from(d2).expect("dimension exceeds i32"));
-            arr.set_dim(dim);
-
-            arr
-        }) // scope drops here, calling UNPROTECT(2+1)
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -973,48 +899,10 @@ impl<T: RNativeType + Clone> IntoR for Array3<T> {
 
 /// Convert `Array4<T>` to R 4D array.
 impl<T: RNativeType + Clone> IntoR for Array4<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (d0, d1, d2, d3) = self.dim();
-        let shape = vec![d0, d1, d2, d3];
-        let total_len: usize = shape
-            .iter()
-            .try_fold(1usize, |a, &b| a.checked_mul(b))
-            .expect("array dimensions overflow");
-
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(total_len);
-            fortran_order_iter(&shape, |idx| {
-                v.push(self[[idx[0], idx[1], idx[2], idx[3]]]);
-            });
-            v
-        };
-
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, total_len as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(4);
-            scope.protect_raw(dim);
-            dim_s[0].write(i32::try_from(d0).expect("dimension exceeds i32"));
-            dim_s[1].write(i32::try_from(d1).expect("dimension exceeds i32"));
-            dim_s[2].write(i32::try_from(d2).expect("dimension exceeds i32"));
-            dim_s[3].write(i32::try_from(d3).expect("dimension exceeds i32"));
-            arr.set_dim(dim);
-
-            arr
-        })
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -1023,47 +911,10 @@ impl<T: RNativeType + Clone> IntoR for Array4<T> {
 
 /// Convert `Array5<T>` to R 5D array.
 impl<T: RNativeType + Clone> IntoR for Array5<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (d0, d1, d2, d3, d4) = self.dim();
-        let shape = vec![d0, d1, d2, d3, d4];
-        let total_len: usize = shape
-            .iter()
-            .try_fold(1usize, |a, &b| a.checked_mul(b))
-            .expect("array dimensions overflow");
-
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(total_len);
-            fortran_order_iter(&shape, |idx| {
-                v.push(self[[idx[0], idx[1], idx[2], idx[3], idx[4]]]);
-            });
-            v
-        };
-
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, total_len as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(5);
-            scope.protect_raw(dim);
-            for (slot, &d) in dim_s.iter_mut().zip([d0, d1, d2, d3, d4].iter()) {
-                slot.write(i32::try_from(d).expect("dimension exceeds i32"));
-            }
-            arr.set_dim(dim);
-
-            arr
-        })
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -1072,44 +923,10 @@ impl<T: RNativeType + Clone> IntoR for Array5<T> {
 
 /// Convert `Array6<T>` to R 6D array.
 impl<T: RNativeType + Clone> IntoR for Array6<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (d0, d1, d2, d3, d4, d5) = self.dim();
-        let shape = vec![d0, d1, d2, d3, d4, d5];
-        let total_len = shape.iter().product();
-
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(total_len);
-            fortran_order_iter(&shape, |idx| {
-                v.push(self[[idx[0], idx[1], idx[2], idx[3], idx[4], idx[5]]]);
-            });
-            v
-        };
-
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, total_len as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(6);
-            scope.protect_raw(dim);
-            for (slot, &d) in dim_s.iter_mut().zip([d0, d1, d2, d3, d4, d5].iter()) {
-                slot.write(i32::try_from(d).expect("dimension exceeds i32"));
-            }
-            arr.set_dim(dim);
-
-            arr
-        })
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -1120,52 +937,10 @@ impl<T: RNativeType + Clone> IntoR for Array6<T> {
 ///
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for ArrayD<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let shape: Vec<usize> = self.shape().to_vec();
-        let ndim = shape.len();
-        let total_len: usize = shape.iter().product();
-
-        // Iterate in Fortran (column-major) order
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(total_len);
-            // Use ndarray's built-in Fortran-order iteration
-            // by creating indices in column-major order
-            fortran_order_iter(&shape, |idx| {
-                v.push(self[IxDyn(&idx)]);
-            });
-            v
-        };
-
-        // Create R array with RAII protection
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, total_len as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            // Set dim attribute if ndim > 1
-            if ndim > 1 {
-                let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(ndim);
-                scope.protect_raw(dim);
-                for (slot, &d) in dim_s.iter_mut().zip(shape.iter()) {
-                    slot.write(i32::try_from(d).expect("dimension exceeds i32"));
-                }
-                arr.set_dim(dim);
-            }
-
-            arr
-        }) // scope drops here, calling UNPROTECT(n) automatically
+        self.view().into_dyn().try_into_sexp()
     }
 }
 
@@ -1174,6 +949,9 @@ impl<T: RNativeType + Clone> IntoR for ArrayD<T> {
 /// For 0-D arrays (empty shape), calls `f` once with an empty index vector,
 /// since a 0-D array contains exactly one scalar element.
 fn fortran_order_iter<F: FnMut(Vec<usize>)>(shape: &[usize], mut f: F) {
+    if shape.contains(&0) {
+        return;
+    }
     if shape.is_empty() {
         // 0-D array: one scalar element, index is empty vec
         f(Vec::new());
@@ -1205,6 +983,14 @@ fn fortran_order_iter<F: FnMut(Vec<usize>)>(shape: &[usize], mut f: F) {
 
 // region: String array conversions to R (Array<String> / Array<Option<String>> -> STRSXP)
 
+/// Scalars and vectors are returned without a dimension attribute.
+fn r_array_dims(shape: &[usize]) -> Result<Vec<i32>, IntoRError> {
+    match shape {
+        [] | [_] => Ok(Vec::new()),
+        dims => dims.iter().copied().map(r_dimension).collect(),
+    }
+}
+
 /// Build an R character array from a Fortran-order (column-major) string
 /// iterator, attaching a `dim` attribute when `shape` has two or more axes.
 ///
@@ -1220,25 +1006,19 @@ fn fortran_order_iter<F: FnMut(Vec<usize>)>(shape: &[usize], mut f: F) {
 fn str_array_to_sexp<'a>(
     iter: impl ExactSizeIterator<Item = Option<&'a str>>,
     shape: &[usize],
-) -> SEXP {
+) -> Result<SEXP, IntoRError> {
+    let dims = r_array_dims(shape)?;
     unsafe {
         let scope = ProtectScope::new();
         let arr = crate::into_r::opt_str_iter_to_strsxp(iter);
         scope.protect_raw(arr);
 
-        // Set dim attribute if ndim > 1 (a 0-D or 1-D array is a plain
-        // character vector, matching the numeric conversions).
-        if shape.len() > 1 {
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(shape.len());
-            scope.protect_raw(dim);
-            for (slot, &d) in dim_s.iter_mut().zip(shape.iter()) {
-                slot.write(i32::try_from(d).expect("dimension exceeds i32"));
-            }
+        if !dims.is_empty() {
+            let dim = scope.protect_raw(dims.into_sexp());
             arr.set_dim(dim);
         }
-
-        arr
-    } // scope drops here, calling UNPROTECT automatically
+        Ok(arr)
+    }
 }
 
 /// Implement `IntoR` for every owned array dimensionality of `String` and
@@ -1260,14 +1040,10 @@ macro_rules! impl_string_arrays_into_r {
         /// direction never produces `NA_character_` (use
         /// `Option<String>` elements for NA).
         impl IntoR for $array<String> {
-            type Error = std::convert::Infallible;
+            type Error = IntoRError;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-                let shape = self.shape().to_vec();
-                Ok(str_array_to_sexp(
-                    self.t().iter().map(|s| Some(s.as_str())),
-                    &shape,
-                ))
+                str_array_to_sexp(self.t().iter().map(|s| Some(s.as_str())), self.shape())
             }
         }
 
@@ -1278,14 +1054,10 @@ macro_rules! impl_string_arrays_into_r {
         /// column-major (R) order regardless of the array's internal layout,
         /// and the shape becomes R's `dim` attribute for two or more axes.
         impl IntoR for $array<Option<String>> {
-            type Error = std::convert::Infallible;
+            type Error = IntoRError;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-                let shape = self.shape().to_vec();
-                Ok(str_array_to_sexp(
-                    self.t().iter().map(|opt| opt.as_deref()),
-                    &shape,
-                ))
+                str_array_to_sexp(self.t().iter().map(|opt| opt.as_deref()), self.shape())
             }
         }
     };
@@ -1322,16 +1094,10 @@ impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
 
 /// Convert `ArcArray2<T>` to R matrix.
 impl<T: RNativeType + Clone> IntoR for ArcArray2<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let arr: Array2<T> = self.into_owned();
-        Ok(arr.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        let arr: Array2<T> = self.into_owned();
-        Ok(unsafe { arr.into_sexp_unchecked() })
+        self.view().into_dyn().try_into_sexp()
     }
 }
 // endregion
@@ -1346,13 +1112,17 @@ impl<'a, T: RNativeType + Clone> IntoR for ArrayView1<'a, T> {
     type Error = std::convert::Infallible;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let vec: Vec<T> = self.iter().cloned().collect();
-        Ok(vec.into_sexp())
+        match self.as_slice() {
+            Some(slice) => slice.try_into_sexp(),
+            None => self.to_vec().try_into_sexp(),
+        }
     }
 
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        let vec: Vec<T> = self.iter().cloned().collect();
-        Ok(unsafe { vec.into_sexp_unchecked() })
+        match self.as_slice() {
+            Some(slice) => unsafe { slice.try_into_sexp_unchecked() },
+            None => unsafe { self.to_vec().try_into_sexp_unchecked() },
+        }
     }
 }
 
@@ -1361,133 +1131,43 @@ impl<'a, T: RNativeType + Clone> IntoR for ArrayView1<'a, T> {
 /// Creates a column-major R matrix from the view.
 /// Data is always written in column-major order regardless of the view's layout.
 impl<'a, T: RNativeType + Clone> IntoR for ArrayView2<'a, T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (nrow, ncol) = self.dim();
-
-        // Iterate column-by-column for R's column-major storage
-        let mut data: Vec<T> = Vec::with_capacity(nrow * ncol);
-        for j in 0..ncol {
-            data.extend(self.column(j).iter().cloned());
-        }
-
-        Ok(unsafe {
-            let mat = crate::sys::Rf_allocMatrix(
-                T::SEXP_TYPE,
-                i32::try_from(nrow).expect("nrow exceeds i32"),
-                i32::try_from(ncol).expect("ncol exceeds i32"),
-            );
-            let guard = OwnedProtect::new(mat);
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(guard.get()).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            // Return the SEXP - guard drops and unprotects
-            // (R manages protection of .Call return values)
-            guard.get()
-        })
+        self.into_dyn().try_into_sexp()
     }
 }
 
 /// Convert `ArrayView3<T>` to R 3D array by copying.
 impl<'a, T: RNativeType + Clone> IntoR for ArrayView3<'a, T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let (d0, d1, d2) = self.dim();
-
-        // Iterate in Fortran (column-major) order
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(d0 * d1 * d2);
-            for k in 0..d2 {
-                for j in 0..d1 {
-                    for i in 0..d0 {
-                        v.push(self[[i, j, k]]);
-                    }
-                }
-            }
-            v
-        };
-
-        Ok(unsafe {
-            let scope = ProtectScope::new();
-
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, data.len() as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
-                slot.write(value);
-            }
-
-            // Set dim attribute
-            let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(3);
-            scope.protect_raw(dim);
-            dim_s[0].write(i32::try_from(d0).expect("dimension exceeds i32"));
-            dim_s[1].write(i32::try_from(d1).expect("dimension exceeds i32"));
-            dim_s[2].write(i32::try_from(d2).expect("dimension exceeds i32"));
-            arr.set_dim(dim);
-
-            arr
-        })
+        self.into_dyn().try_into_sexp()
     }
 }
 
 /// Convert `ArrayViewD<T>` to R N-dimensional array by copying.
 impl<'a, T: RNativeType + Clone> IntoR for ArrayViewD<'a, T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let shape: Vec<usize> = self.shape().to_vec();
-        let ndim = shape.len();
-        let total_len: usize = shape.iter().product();
-
-        // Iterate in Fortran (column-major) order
-        let data: Vec<T> = {
-            let mut v = Vec::with_capacity(total_len);
-            fortran_order_iter(&shape, |idx| {
-                v.push(self[IxDyn(&idx)]);
-            });
-            v
-        };
-
-        Ok(unsafe {
+        let dims = r_array_dims(self.shape())?;
+        // R walks the first axis fastest. Reversing the axes gives that order
+        // even for a sliced or transposed view.
+        unsafe {
             let scope = ProtectScope::new();
-
-            let arr = scope
-                .alloc_vector(T::SEXP_TYPE, total_len as crate::R_xlen_t)
-                .into_raw();
-
-            let dst = std::slice::from_raw_parts_mut(
-                T::dataptr_mut(arr).cast::<std::mem::MaybeUninit<T>>(),
-                data.len(),
-            );
-            for (slot, &value) in dst.iter_mut().zip(&data) {
+            let (arr, slots) = crate::into_r::alloc_r_vector::<T>(self.len());
+            scope.protect_raw(arr);
+            for (slot, &value) in slots.iter_mut().zip(self.t().iter()) {
                 slot.write(value);
             }
-
-            // Set dim attribute if ndim > 1
-            if ndim > 1 {
-                let (dim, dim_s) = crate::into_r::alloc_r_vector::<i32>(ndim);
-                scope.protect_raw(dim);
-                for (slot, &d) in dim_s.iter_mut().zip(shape.iter()) {
-                    slot.write(i32::try_from(d).expect("dimension exceeds i32"));
-                }
+            if !dims.is_empty() {
+                let dim = scope.protect_raw(dims.into_sexp());
                 arr.set_dim(dim);
             }
-
-            arr
-        })
+            Ok(arr)
+        }
     }
 }
 // endregion
