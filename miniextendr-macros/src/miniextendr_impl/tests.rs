@@ -7778,6 +7778,41 @@ fn as_coercion_describe_in_drops_name_and_rdname() {
     );
 }
 
+#[test]
+fn r6_method_no_rd_cannot_suppress_a_documented_class() {
+    for method in [
+        syn::parse_quote! { pub fn value(&self) -> i32 { 1 } },
+        syn::parse_quote! { pub fn new() -> Self { unimplemented!() } },
+    ] {
+        let item: syn::ImplItemFn = method;
+        let mut class: syn::ItemImpl = syn::parse_quote! {
+            impl Counter {
+                /// @noRd
+                #item
+            }
+        };
+        let r6 = || default_impl_attrs(ClassSystem::R6);
+        let err = ParsedImpl::parse(r6(), class.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("@noRd") && err.contains(&item.sig.ident.to_string()),
+            "{err}"
+        );
+        assert!(err.contains("impl block"), "{err}");
+        assert!(ParsedImpl::parse(default_impl_attrs(ClassSystem::S3), class.clone()).is_ok());
+        class.attrs.push(syn::parse_quote!(#[doc = " @noRd"]));
+        assert!(ParsedImpl::parse(r6(), class).is_ok());
+    }
+    let static_method = syn::parse_quote! {
+        impl Counter {
+            /// @noRd
+            pub fn version() -> i32 { 1 }
+        }
+    };
+    assert!(ParsedImpl::parse(default_impl_attrs(ClassSystem::R6), static_method).is_ok());
+}
+
 /// Where the method's R wrapper has no object roxygen2 can list under the
 /// destination, `@describeIn` is a compile error pointing at `@rdname`.
 #[test]
