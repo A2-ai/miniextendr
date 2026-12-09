@@ -18,6 +18,23 @@ test_that("ALTREP constructors cover all classes", {
   expect_equal(length(altrep_from_list(list(1L, 2L))), 2L)
 })
 
+test_that("real ALTREP sequences agree with seq on missingness and bounds", {
+  for (make in list(arith_seq, sparse_iter_real)) {
+    for (step in c(0.5, Inf, -Inf, NaN, NA_real_)) {
+      for (n in c(0L, 1L, 3L)) {
+        expected <- seq(1, by = step, length.out = n)
+        x <- make(1, step, n)
+        expect_identical(anyNA(x), anyNA(expected))
+        expect_equal(x, expected)
+      }
+    }
+    expect_error(make(1, 1, -1L), "length_out")
+    for (from in c(Inf, -Inf, NaN)) {
+      expect_error(make(from, 1, 0L), "from")
+    }
+  }
+})
+
 test_that("Box ALTREP builtins cover all base types", {
   reals <- boxed_reals(4L)
   expect_equal(reals, c(1.5, 3.0, 4.5, 6.0))
