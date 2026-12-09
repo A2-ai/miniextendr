@@ -1349,7 +1349,7 @@ pub fn risky() -> Result<(), String> {
 - **Spawned-thread panics** can be returned through a generated wrapper with `miniextendr_api::thread::join_result(worker.join())`. See [Thread safety](THREADS.md#main-thread-invariant).
 - **Thread safety debug assertions** for direct SEXP access only run in debug
   builds. Checked FFI wrappers route through `with_r_thread` in all build modes.
-  See [GAPS.md](GAPS.md#55-thread-safety-debug-assertions).
+  See [GAPS.md, section 5.5](GAPS.md#5-behavioral-contracts).
 
 See [GAPS.md](GAPS.md) for the full catalog of known limitations.
 

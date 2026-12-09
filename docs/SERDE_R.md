@@ -399,7 +399,7 @@ pub fn convert_from_r(sexp: SEXP) -> Vec<i32> {
 }
 ```
 
-### Owned values: `RValue::from_serde`
+### Owned serde values
 
 `to_r` allocates a `SEXP`, so it needs the R main thread. When a value has to
 be built somewhere else first (a Rayon thread, a panic payload, a condition's

@@ -463,5 +463,5 @@ stopifnot(!is.na(max(x)))
 
 **See also**:
 - [ALTREP.md](ALTREP.md) - Complete API reference
-- [Background reference implementations](../background/) - simplemmap, mutable, vectorwindow
+- [Manual ALTREP implementation](../rpkg/src/rust/altrep_manual_fixture.rs) in the example package
 - [Test suite](../rpkg/tests/testthat/) - Examples in `test-altrep*.R`
