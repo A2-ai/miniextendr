@@ -630,33 +630,6 @@ pub(super) fn prot_index(index: usize) -> R_xlen_t {
     PROT_VEC_LEN + index
 }
 
-/// The external pointer an R accessor's receiver `x` carries: `x` itself, or
-/// the pointer an R6 / S4 / S7 handle, an environment or a list holds in
-/// `.ptr`, the shapes an instance method's receiver takes
-/// ([`unwrap_class_handle`]). So `Type_get_f(x)` and the `$` / `[[` field
-/// methods of `r_data_accessors` read a list that carries the handle (#1848).
-/// A bare pointer costs one `TYPEOF` compare; an S4 receiver reads its `ptr`
-/// slot through `methods::slot()`, which allocates. The pointer is reachable
-/// from `x`, which the caller's `.Call()` frame roots.
-///
-/// # Panics
-///
-/// When `x` carries no external pointer, with the classed
-/// [`NO_HANDLE_CLASS`] error ([`refuse_no_handle`]).
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`.
-unsafe fn sidecar_receiver<T: TypedExternal>(x: SEXP) -> SEXP {
-    if x.type_of() == SEXPTYPE::EXTPTRSXP {
-        return x;
-    }
-    match unsafe { unwrap_class_handle(x) } {
-        Some(ptr) => ptr,
-        None => refuse_no_handle::<T>(x),
-    }
-}
-
 /// What an R accessor's receiver holds instead of a live `T` (#1920).
 #[derive(Clone, Copy)]
 enum Refused {
@@ -792,289 +765,193 @@ pub fn sidecar_require_live(flag: SEXP) -> bool {
     flag.as_logical() == Some(true)
 }
 
-/// The `prot` list of the external pointer `x` carries
-/// ([`sidecar_receiver`]), after checking that it points to a `T`, and the
-/// live `T`'s `RefCell` when it still has an address. Allocates nothing for a
-/// pointer, a list or an environment receiver.
-///
-/// A live pointer is checked by `Any::downcast`. A pointer whose address is
-/// NULL (restored from a saved session by `readRDS()` / `unserialize()`)
-/// still holds its sidecar values, so without `require_live` it is accepted
-/// when its stored type ID is `T`'s; one another version of the crate saved
-/// is refused with the classed
-/// [`RESTORED_OTHER_VERSION_CLASS`](super::RESTORED_OTHER_VERSION_CLASS)
-/// error. With `require_live` (the field methods of `r_data_accessors`)
-/// every restored pointer is refused through [`refuse_restored`], so a save
-/// by this version gets [`RESTORED_NO_VALUE_CLASS`](super::RESTORED_NO_VALUE_CLASS).
-/// A serde type's save gets its value first (#2186), and is live.
-///
-/// # Panics
-///
-/// When `x` carries no external pointer to a `T`, or, with `require_live`,
-/// no live one.
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`.
-unsafe fn checked_prot<'a, T: TypedExternal>(
+/// A field accessor's resolved pointer. A class binding can return a fresh
+/// pointer on each read. Keep that specific result alive for this operation.
+#[doc(hidden)]
+pub struct SidecarReceiver<T> {
     receiver: SEXP,
-    require_live: bool,
-) -> (SEXP, Option<&'a RefCell<T>>) {
-    let x = unsafe { sidecar_receiver::<T>(receiver) };
-    let mut any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
-    // A serde type's saved value comes back at any reader (#2186). A save
-    // that could not be decoded reads as a restored pointer, and a refusal
-    // below names the decoding error.
-    if any_raw.is_null()
-        && matches!(
-            unsafe { super::snapshot::attach::<T>(x) },
-            super::snapshot::Attach::Attached
-        )
-    {
-        any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
+    pointer: SEXP,
+    _root: Option<super::PoolRoot>,
+    _type: PhantomData<T>,
+}
+
+impl<T: TypedExternal> SidecarReceiver<T> {
+    /// Resolve once, returning `None` if this receiver has no pointer.
+    ///
+    /// # Safety
+    ///
+    /// On R's main thread with `receiver` rooted for the accessor's lifetime.
+    pub unsafe fn try_resolve(receiver: SEXP) -> Option<Self> {
+        let pointer = if receiver.type_of() == SEXPTYPE::EXTPTRSXP {
+            receiver
+        } else {
+            unsafe { unwrap_class_handle(receiver) }?
+        };
+        let root = (pointer != receiver).then(|| unsafe { super::PoolRoot::new(pointer) });
+        Some(Self {
+            receiver,
+            pointer,
+            _root: root,
+            _type: PhantomData,
+        })
     }
-    // Read after attaching, which gives the pointer a new list.
-    let prot = unsafe { R_ExternalPtrProtected(x) };
-    let live = if any_raw.is_null() {
-        // A save by this version of `T`'s crate, in any module (#2186); the
-        // check compares names and allocates nothing.
-        if require_live
-            || unsafe { super::classify_null_address::<T>(x) } != super::NullAddress::Restored
+
+    /// Resolve once, raising the type's field error if the pointer is missing.
+    ///
+    /// # Safety
+    ///
+    /// As [`Self::try_resolve`].
+    pub unsafe fn resolve(receiver: SEXP) -> Self {
+        unsafe { Self::try_resolve(receiver) }.unwrap_or_else(|| refuse_no_handle::<T>(receiver))
+    }
+
+    /// Attach a saved value if possible. Completion only needs a live address.
+    pub fn is_live(&self) -> bool {
+        !unsafe { R_ExternalPtrAddr(self.pointer) }.is_null()
+            || matches!(
+                unsafe { super::snapshot::attach::<T>(self.pointer) },
+                super::snapshot::Attach::Attached
+            )
+    }
+
+    /// Validate the stored type and protection-list shape. A saved pointer can
+    /// retain named slots even if it has no live Rust value.
+    fn checked_prot(&self, require_live: bool) -> (SEXP, Option<&RefCell<T>>) {
+        let receiver = self.receiver;
+        let x = self.pointer;
+        let mut any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
+        // A serde type's saved value comes back at any reader (#2186). A save
+        // that could not be decoded reads as a restored pointer, and a refusal
+        // below names the decoding error.
+        if any_raw.is_null()
+            && matches!(
+                unsafe { super::snapshot::attach::<T>(x) },
+                super::snapshot::Attach::Attached
+            )
         {
-            // A save by this version (`require_live`) or by another version
-            // raises its own error here.
-            unsafe { refuse_restored::<T>(x, receiver) };
-            refuse_other_type::<T>(receiver, Refused::NullPointer);
+            any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
         }
-        None
-    } else {
-        if unsafe { super::stored_type_id_symbol(x) }.is_none() {
-            refuse_other_type::<T>(receiver, Refused::OtherType);
+        // Read after attaching, which gives the pointer a new list.
+        let prot = unsafe { R_ExternalPtrProtected(x) };
+        let live = if any_raw.is_null() {
+            // A save by this version of `T`'s crate, in any module (#2186); the
+            // check compares names and allocates nothing.
+            if require_live
+                || unsafe { super::classify_null_address::<T>(x) } != super::NullAddress::Restored
+            {
+                // A save by this version (`require_live`) or by another version
+                // raises its own error here.
+                unsafe { refuse_restored::<T>(x, receiver) };
+                refuse_other_type::<T>(receiver, Refused::NullPointer);
+            }
+            None
+        } else {
+            if unsafe { super::stored_type_id_symbol(x) }.is_none() {
+                refuse_other_type::<T>(receiver, Refused::OtherType);
+            }
+            match unsafe { &*any_raw }.downcast_ref::<RefCell<T>>() {
+                Some(cell) => Some(cell),
+                None => refuse_other_type::<T>(receiver, Refused::OtherType),
+            }
+        };
+        // A save read by name may hold fewer slots than the type has fields:
+        // its reads look the field up ([`saved_slot`]).
+        if (live.is_some() || !has_slot_names(prot))
+            && !usize::try_from(prot_index(T::R_SLOT_COUNT)).is_ok_and(|len| len <= prot.len())
+        {
+            panic!(
+                "ExternalPtr<{}> has no sidecar slots: its protection list was not built by `ExternalPtr`",
+                T::TYPE_NAME
+            );
         }
-        match unsafe { &*any_raw }.downcast_ref::<RefCell<T>>() {
-            Some(cell) => Some(cell),
-            None => refuse_other_type::<T>(receiver, Refused::OtherType),
-        }
-    };
-    // A save read by name may hold fewer slots than the type has fields:
-    // its reads look the field up ([`saved_slot`]).
-    if (live.is_some() || !has_slot_names(prot))
-        && !usize::try_from(prot_index(T::R_SLOT_COUNT)).is_ok_and(|len| len <= prot.len())
-    {
-        panic!(
-            "ExternalPtr<{}> has no sidecar slots: its protection list was not built by `ExternalPtr`",
-            T::TYPE_NAME
-        );
+        (prot, live)
     }
-    (prot, live)
-}
 
-/// The live `T` of the external pointer `x` carries ([`sidecar_receiver`]),
-/// borrowed shared, for the R getters of a struct field (a field that is not
-/// a `Sidecar`). A pointer without an address is refused: with the classed
-/// restored-object errors when `T` built it ([`refuse_restored`]), else as a
-/// null pointer ([`refusal_message`]).
-///
-/// # Panics
-///
-/// When `x` carries no live external pointer to a `T`, or with the
-/// `miniextendr_borrow_conflict` R error while a running call holds the value
-/// mutably.
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`; the borrow must end
-/// while `x` keeps its value.
-#[doc(hidden)]
-pub unsafe fn sidecar_r_struct<'a, T: TypedExternal>(x: SEXP) -> Ref<'a, T> {
-    super::borrow_value(unsafe { sidecar_r_cell::<T>(x) })
-}
-
-/// The live `T` of the external pointer `x` carries, borrowed mutably, for
-/// the R setters of a struct field; see [`sidecar_r_struct`].
-///
-/// # Panics
-///
-/// When `x` carries no live external pointer to a `T`, or with the
-/// `miniextendr_borrow_conflict` R error while a running call holds the value.
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`; the borrow must end
-/// while `x` keeps its value.
-#[doc(hidden)]
-pub unsafe fn sidecar_r_struct_mut<'a, T: TypedExternal>(x: SEXP) -> RefMut<'a, T> {
-    super::borrow_value_mut(unsafe { sidecar_r_cell::<T>(x) })
-}
-
-/// The body of [`sidecar_r_struct`] and [`sidecar_r_struct_mut`]: the
-/// `RefCell` of the struct behind the pointer `x` carries
-/// ([`sidecar_receiver`]).
-unsafe fn sidecar_r_cell<'a, T: TypedExternal>(receiver: SEXP) -> &'a RefCell<T> {
-    let x = unsafe { sidecar_receiver::<T>(receiver) };
-    let mut any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
-    // A serde type's saved value comes back here (#2186).
-    if any_raw.is_null()
-        && matches!(
-            unsafe { super::snapshot::attach::<T>(x) },
-            super::snapshot::Attach::Attached
+    /// Borrow the live value for a computed or converted field getter.
+    pub fn borrow(&self) -> Ref<'_, T> {
+        super::borrow_value(
+            self.checked_prot(true)
+                .1
+                .expect("a live receiver was required"),
         )
-    {
-        any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
     }
-    if any_raw.is_null() {
-        // A save by this or another version raises its own error here.
-        unsafe { refuse_restored::<T>(x, receiver) };
-        refuse_other_type::<T>(receiver, Refused::NullPointer);
+
+    /// Borrow the live value for a converted field setter.
+    pub fn borrow_mut(&self) -> RefMut<'_, T> {
+        super::borrow_value_mut(
+            self.checked_prot(true)
+                .1
+                .expect("a live receiver was required"),
+        )
     }
-    if unsafe { super::stored_type_id_symbol(x) }.is_none() {
-        refuse_other_type::<T>(receiver, Refused::OtherType);
+
+    /// Report receiver and borrow errors before converting a setter's value.
+    pub fn check_write(&self, require_live: bool) {
+        if let (_, Some(cell)) = self.checked_prot(require_live) {
+            drop(super::borrow_value_mut(cell));
+        }
     }
-    match unsafe { &*any_raw }.downcast_ref::<RefCell<T>>() {
-        Some(cell) => cell,
-        None => refuse_other_type::<T>(receiver, Refused::OtherType),
+
+    /// Read the live or saved slot, flushing any pending value first.
+    pub fn get(&self, index: usize, require_live: bool) -> SEXP {
+        assert!(index < T::R_SLOT_COUNT, "sidecar index out of bounds");
+        let (prot, live) = self.checked_prot(require_live);
+        let Some(cell) = live else {
+            // A restored pointer: the slot of the field's name (#2187).
+            let name = T::SIDECAR_NAMES[index];
+            return match saved_slot(prot, index, name) {
+                Some(at) => prot.vector_elt(at),
+                None => missing_slot::<T>(name),
+            };
+        };
+        super::borrow_value(cell).__mx_visit_sidecars(&mut |i, _, field| {
+            if i == index {
+                field.__mx_flush(prot, i);
+            }
+        });
+        prot.vector_elt(prot_index(index))
+    }
+
+    /// Write to the same resolved receiver that was checked before conversion.
+    /// Recheck its current storage in case the conversion reentered R.
+    ///
+    /// # Safety
+    ///
+    /// `value` must be a rooted SEXP of the field's declared input type.
+    pub unsafe fn set(&self, index: usize, value: SEXP, require_live: bool) {
+        assert!(index < T::R_SLOT_COUNT, "sidecar index out of bounds");
+        let (prot, live) = self.checked_prot(require_live);
+        let Some(cell) = live else {
+            // A restored pointer: the slot of the field's name (#2187).
+            let name = T::SIDECAR_NAMES[index];
+            match saved_slot(prot, index, name) {
+                Some(at) => prot.set_vector_elt(at, value),
+                None => missing_slot::<T>(name),
+            }
+            return;
+        };
+        super::borrow_value_mut(cell).__mx_visit_sidecars(&mut |i, _, field| {
+            if i == index {
+                field.__mx_discard_pending();
+            }
+        });
+        prot.set_vector_elt(prot_index(index), value);
     }
 }
 
-/// Checks that `x` carries an external pointer to a `T` ([`sidecar_receiver`]),
-/// live or (without `require_live`) read back by `readRDS()`, before a setter
-/// validates its value.
-///
-/// # Panics
-///
-/// When `x` carries no external pointer to a `T` ([`checked_prot`]), or with
-/// the `miniextendr_borrow_conflict` R error while a running call holds the
-/// value.
+/// Whether an R receiver has a live Rust value, for field methods and completion.
 ///
 /// # Safety
 ///
-/// Must be called from R's main thread with a valid `x`.
-#[doc(hidden)]
-pub unsafe fn sidecar_r_check<T: TypedExternal>(x: SEXP, require_live: bool) {
-    let (_, live) = unsafe { checked_prot::<T>(x, require_live) };
-    if let Some(cell) = live {
-        drop(super::borrow_value_mut(cell));
-    }
-}
-
-/// Whether the receiver `x` (a pointer, or an object carrying one) still has
-/// its Rust value, for the field methods of a type with
-/// `#[externalptr(restored(refuse = "every_read"))]` (#1901), which ask
-/// before a read that never reaches an accessor (`names()`, a name that is
-/// not a field).
-///
-/// With `raise`, a receiver without one is refused as the accessors refuse
-/// it ([`checked_prot`] with `require_live`: the type's restored error, the
-/// no-pointer error, or the other-type error) and a live pointer of another
-/// type is refused too, so the result is always `true`. Without it
-/// (`.DollarNames()`, which serves completion and never raises) the answer
-/// is whether `x` carries a pointer with an address, after attaching a
-/// serde type's saved value (#2186): a list or an environment without one,
-/// or an atomic vector, has none. Completion of a receiver without a value
-/// then lists the type's field names, which need none (#2218).
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`.
+/// On R's main thread with `x` rooted throughout the call.
 #[doc(hidden)]
 pub unsafe fn sidecar_r_live<T: TypedExternal>(x: SEXP, raise: bool) -> bool {
     if raise {
-        let _ = unsafe { checked_prot::<T>(x, true) };
-        return true;
-    }
-    let ptr = if x.type_of() == SEXPTYPE::EXTPTRSXP {
-        Some(x)
+        unsafe { SidecarReceiver::<T>::resolve(x) }.checked_prot(true);
+        true
     } else {
-        unsafe { unwrap_class_handle(x) }
-    };
-    ptr.is_some_and(|ptr| {
-        // A serde type's saved value comes back here too (#2186); attaching
-        // raises nothing.
-        if unsafe { R_ExternalPtrAddr(ptr) }.is_null() {
-            let _ = unsafe { super::snapshot::attach::<T>(ptr) };
-        }
-        !unsafe { R_ExternalPtrAddr(ptr) }.is_null()
-    })
-}
-
-/// Reads `T`'s `Sidecar` field `index` from the external pointer `x` carries
-/// ([`sidecar_receiver`]).
-///
-/// Called by the R getters `#[derive(ExternalPtr)]` generates. A live
-/// struct's pending value for the field is flushed into the slot first; a
-/// pointer without an address (after `readRDS()`) reads its protection list
-/// as is, unless `require_live` refuses it ([`checked_prot`]).
-///
-/// # Panics
-///
-/// When `x` carries no external pointer to a `T`, or with the
-/// `miniextendr_borrow_conflict` R error while a running call holds the value
-/// mutably.
-///
-/// # Safety
-///
-/// Must be called from R's main thread with a valid `x`.
-#[doc(hidden)]
-pub unsafe fn sidecar_r_get<T: TypedExternal>(x: SEXP, index: usize, require_live: bool) -> SEXP {
-    let (prot, live) = unsafe { checked_prot::<T>(x, require_live) };
-    let Some(cell) = live else {
-        // A restored pointer: the slot of the field's name (#2187).
-        let name = T::SIDECAR_NAMES[index];
-        return match saved_slot(prot, index, name) {
-            Some(at) => prot.vector_elt(at),
-            None => missing_slot::<T>(name),
-        };
-    };
-    super::borrow_value(cell).__mx_visit_sidecars(&mut |i, _, field| {
-        if i == index {
-            field.__mx_flush(prot, i);
-        }
-    });
-    prot.vector_elt(prot_index(index))
-}
-
-/// Stores `value`, which the caller validated with `TryFromSexp::<T>`, in
-/// `T`'s `Sidecar` field `index` of the external pointer `x` carries
-/// ([`sidecar_receiver`]).
-///
-/// Called by the R setters `#[derive(ExternalPtr)]` generates, after
-/// [`sidecar_r_check`] with the same `require_live`. A live struct's pending
-/// value for the field is dropped, since this write supersedes it. The store
-/// allocates nothing; reading an S4 receiver's slot does, and `value`, an
-/// argument of the setter's `.Call()`, is rooted by that call.
-///
-/// # Panics
-///
-/// When `x` carries no external pointer to a `T`, or with the
-/// `miniextendr_borrow_conflict` R error while a running call holds the
-/// value.
-///
-/// # Safety
-///
-/// Must be called from R's main thread with valid `x` and `value`.
-#[doc(hidden)]
-pub unsafe fn sidecar_r_set<T: TypedExternal>(
-    x: SEXP,
-    index: usize,
-    value: SEXP,
-    require_live: bool,
-) {
-    let (prot, live) = unsafe { checked_prot::<T>(x, require_live) };
-    let Some(cell) = live else {
-        // A restored pointer: the slot of the field's name (#2187).
-        let name = T::SIDECAR_NAMES[index];
-        match saved_slot(prot, index, name) {
-            Some(at) => prot.set_vector_elt(at, value),
-            None => missing_slot::<T>(name),
-        }
-        return;
-    };
-    super::borrow_value_mut(cell).__mx_visit_sidecars(&mut |i, _, field| {
-        if i == index {
-            field.__mx_discard_pending();
-        }
-    });
-    prot.set_vector_elt(prot_index(index), value);
+        unsafe { SidecarReceiver::<T>::try_resolve(x) }.is_some_and(|owner| owner.is_live())
+    }
 }
 
 // endregion
