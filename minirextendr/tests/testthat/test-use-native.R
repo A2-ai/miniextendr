@@ -62,6 +62,34 @@ test_that("check_native_package succeeds for cli", {
   expect_gt(result$n_lines, 0)
 })
 
+test_that("the default native file filter selects only the package include directory", {
+  info <- minirextendr:::discover_native_package("cli")
+  args <- minirextendr:::resolve_bindgen_args("pkg.name", info, "top.h")
+  paths <- c("/lib/pkg.name/include/top.h", "/lib/pkg.name/include/nested/file.h",
+             "C:\\lib\\pkg.name\\include\\top.h", "/lib/unrelatedpkg.name/include/top.h",
+             "/lib/pkgXname/include/top.h", "/lib/pkg.name/src/top.h")
+  expect_identical(grepl(args$allowlist_pattern, paths, perl = TRUE),
+                   c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE))
+})
+
+test_that("bindgen emits only declarations from the requested header", {
+  skip_if(!nzchar(Sys.which("bindgen")), "bindgen not installed")
+  dir <- withr::local_tempdir(pattern = "native headers ")
+  writeLines("int selected_api(void);", file.path(dir, "keep one.h"))
+  writeLines("int unrelated_api(void);", file.path(dir, "other.h"))
+  wrapper <- file.path(dir, "wrapper.h")
+  writeLines(c('#include "keep one.h"', '#include "other.h"'), wrapper)
+  info <- minirextendr:::discover_native_package("cli")
+  args <- minirextendr:::resolve_bindgen_args("cli", info, "keep one.h",
+                                               r"(.*/keep (one|two)\.h)")
+  out <- file.path(dir, "ffi.rs")
+  result <- minirextendr:::invoke_bindgen(wrapper, out, file.path(dir, "shim.c"), args)
+  expect_true(result$success, info = result$error)
+  bindings <- readLines(out)
+  expect_true(any(grepl("fn selected_api", bindings, fixed = TRUE)))
+  expect_false(any(grepl("fn unrelated_api", bindings, fixed = TRUE)))
+})
+
 test_that("C→C++ fallback works for packages with C++ includes in .h files", {
   skip_if_not_installed("Countr")
   skip_if(nchar(Sys.which("bindgen")) == 0, "bindgen not installed")

@@ -24,6 +24,6 @@ bindgen could not be run).
 \description{
 One bindgen run, with no fallbacks: builds the bindgen and clang command
 lines from \code{args} and writes bindgen's output to \code{ffi_out}.
-\code{args$allowlist_pattern} is not passed on as \code{--allowlist-file} (#1772).
+The file allowlist selects declarations from matching headers.
 }
 \keyword{internal}
