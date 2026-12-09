@@ -925,10 +925,10 @@ jobs:
       # gated test once (#2394): the integration list, the non-API and
       # connection features (part of `full-codegen`, whose codegen selectors
       # stay out: they change the macros' output, which the step above
-      # covers), and the heavy arrow / log integrations, which gate a few
+      # covers), indicatif's terminal, and the heavy arrow / log integrations, which gate a few
       # tests of their own. Only blas-lapack has its own step, below.
       - name: Tests (miniextendr-api, every gating feature)
-        run: cargo test -p miniextendr-api --locked --no-fail-fast --features "$INTEGRATION_FEATURES,nonapi,connections,arrow,log"
+        run: cargo test -p miniextendr-api --locked --no-fail-fast --features "$INTEGRATION_FEATURES,nonapi,connections,indicatif,arrow,log"
 
       # The blas-lapack suite is feature-gated too, and links R's BLAS and
       # LAPACK, so it runs on its own. The second
