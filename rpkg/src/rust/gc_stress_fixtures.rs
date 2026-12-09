@@ -4474,9 +4474,8 @@ pub fn gc_stress_str_borrow() {
 
 /// Drive every `ser.rs` serializer state machine under GC pressure.
 ///
-/// The serializers hold intermediate element SEXPs in `Vec<SEXP>` fields
-/// across the allocations performed by subsequent `serialize_*` calls — the
-/// canonical "SEXP storage across allocations" shape. This fixture exercises
+/// Each open container keeps its intermediate values in an owned R list
+/// while subsequent fields allocate. This fixture exercises
 /// `SeqSerializer` (homogeneous + heterogeneous), `MapSerializer`,
 /// `StructSerializer`, `TupleVariantSerializer`, `StructVariantSerializer`,
 /// and the `make_tagged_list` newtype-variant path in one nested value.
@@ -4558,6 +4557,49 @@ pub fn gc_stress_serde_ser() {
             "gc_stress_serde_ser: inner list must have 4 rows"
         );
     }
+}
+
+/// Check that a container owns its roots when a field serializes another value.
+#[cfg(feature = "serde")]
+#[miniextendr(noexport)]
+pub fn gc_stress_serde_container_roots() {
+    use crate::serde::{Serialize, Serializer};
+    use miniextendr_api::protect_headroom::protect_stack_depth;
+    use miniextendr_api::serde::to_r;
+
+    #[derive(Clone, Copy)]
+    struct CheckDepth(usize);
+
+    impl Serialize for CheckDepth {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            assert_eq!(protect_stack_depth(), self.0);
+            let nested = to_r(&[1_i32, 2]).map_err(crate::serde::ser::Error::custom)?;
+            assert_eq!(nested.xlength(), 2);
+            assert_eq!(protect_stack_depth(), self.0);
+            serializer.serialize_i32(7)
+        }
+    }
+
+    #[derive(Serialize)]
+    #[serde(crate = "crate::serde")]
+    struct Fields {
+        first: i32,
+        next: CheckDepth,
+    }
+
+    let check = CheckDepth(protect_stack_depth());
+    let record = Fields {
+        first: 1,
+        next: check,
+    };
+    let map = BTreeMap::from([("a", check), ("b", check)]);
+    let value = (vec![check; 70], map, record);
+    let list = to_r(&value).expect("nested serialization should succeed");
+    assert_eq!(list.xlength(), 3);
+    assert_eq!(list.vector_elt(0).xlength(), 70);
+    assert_eq!(list.vector_elt(1).xlength(), 2);
+    assert_eq!(list.vector_elt(2).xlength(), 2);
+    assert_eq!(protect_stack_depth(), check.0);
 }
 
 // endregion
