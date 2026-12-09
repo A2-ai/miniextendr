@@ -82,8 +82,19 @@ impl ser::Serializer for RSerializer {
     }
 
     fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
-        // Use i64's IntoR which routes to INTSXP when in range, else REALSXP
-        Ok(v.into_sexp())
+        if let Ok(integer) = i32::try_from(v)
+            && integer != i32::MIN
+        {
+            return self.serialize_i32(integer);
+        }
+        let double = v as f64;
+        if double as i128 != i128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "i64",
+                to: "f64",
+            });
+        }
+        self.serialize_f64(double)
     }
 
     fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
@@ -95,13 +106,24 @@ impl ser::Serializer for RSerializer {
     }
 
     fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
-        // u32 can overflow i32 — use i64's smart routing (INTSXP when fits, else REALSXP)
-        Ok(i64::from(v).into_sexp())
+        match i32::try_from(v) {
+            Ok(integer) => self.serialize_i32(integer),
+            Err(_) => self.serialize_f64(f64::from(v)),
+        }
     }
 
     fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
-        // Uses u64's IntoR: INTSXP when fits i32, else REALSXP (may lose precision > 2^53)
-        Ok(v.into_sexp())
+        if let Ok(integer) = i32::try_from(v) {
+            return self.serialize_i32(integer);
+        }
+        let double = v as f64;
+        if double as u128 != u128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "u64",
+                to: "f64",
+            });
+        }
+        self.serialize_f64(double)
     }
 
     fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {

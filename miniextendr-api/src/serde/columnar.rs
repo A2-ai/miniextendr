@@ -2079,7 +2079,14 @@ impl ser::Serializer for &mut ValueExtractor {
         Ok(())
     }
     fn serialize_i64(self, v: i64) -> Result<(), RSerdeError> {
-        self.value = ExtractedValue::Real(v as f64);
+        let double = v as f64;
+        if double as i128 != i128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "i64",
+                to: "f64",
+            });
+        }
+        self.value = ExtractedValue::Real(double);
         Ok(())
     }
     fn serialize_u8(self, v: u8) -> Result<(), RSerdeError> {
@@ -2099,7 +2106,14 @@ impl ser::Serializer for &mut ValueExtractor {
         Ok(())
     }
     fn serialize_u64(self, v: u64) -> Result<(), RSerdeError> {
-        self.value = ExtractedValue::Real(v as f64);
+        let double = v as f64;
+        if double as u128 != u128::from(v) {
+            return Err(RSerdeError::Overflow {
+                from: "u64",
+                to: "f64",
+            });
+        }
+        self.value = ExtractedValue::Real(double);
         Ok(())
     }
     fn serialize_f32(self, v: f32) -> Result<(), RSerdeError> {
