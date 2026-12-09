@@ -458,7 +458,11 @@ fn reexport_blocks_pass_the_wrapper_scans() {
              fit <- function(x) .Call(C_fit, x)\n\n{}",
         reexport_fragment(&entries).unwrap().content
     );
-    let names: Vec<&str> = wrapper_names(&content).iter().map(|n| n.name).collect();
+    let names: Vec<&str> = wrapper_definitions(&content)
+        .names
+        .iter()
+        .map(|n| n.name)
+        .collect();
     assert_eq!(names, ["fit"]);
     assert!(detect_duplicate_wrapper_defs(&content, &std::collections::HashMap::new()).is_ok());
     assert_eq!(reexport_conflicts(&content, &[], &entries), Ok(()));
@@ -2216,6 +2220,41 @@ fn read_only_sidecar_property_takes_no_setter_name() {
 }
 
 #[test]
+fn duplicate_field_methods_name_both_producers() {
+    let names = std::collections::HashMap::new();
+    for generic in ["$", "$<-"] {
+        let field = format!(
+            "# Generated from Rust impl Saved (fields.rs:10)\nmethods::setMethod(\"{generic}\", \"Record\", function(x, name) {{\n}}"
+        );
+        let other = format!(
+            "# Generated from Rust impl Access for Saved (access.rs:20)\nmethods::setMethod(\"{generic}\", c(x = \"Record\"), function(x, name) {{\n}}"
+        );
+        for content in [format!("{field}\n{other}"), format!("{other}\n{field}")] {
+            let error = detect_duplicate_wrapper_defs(&content, &names).unwrap_err();
+            for label in [generic, "Record", "fields.rs:10", "access.rs:20"] {
+                assert!(error.contains(label), "{error}");
+            }
+        }
+        // A method for another class or for a different dispatch argument
+        // does not overwrite the field method on x.
+        for other in [
+            other.replace("Record", "Other"),
+            other.replace("c(x =", "c(value ="),
+        ] {
+            assert!(detect_duplicate_wrapper_defs(&format!("{field}\n{other}"), &names).is_ok());
+        }
+    }
+    let getters_only = "methods::setMethod(\"$\", \"Record\", function(x, name) {\n}\n\
+                        methods::setMethod(\"$<-\", \"Record\", function(x, name, value) {\n}";
+    assert!(detect_duplicate_wrapper_defs(getters_only, &names).is_ok());
+    // An S3 replacement is a top-level function, detected by the existing scan.
+    for generic in ["$<-", "[[<-"] {
+        let setter = format!("`{generic}.Record` <- function(x, ...) {{\n}}");
+        assert!(detect_duplicate_wrapper_defs(&format!("{setter}\n{setter}"), &names).is_err());
+    }
+}
+
+#[test]
 fn detect_duplicate_shortcut_vs_sidecar_accessor_fails() {
     // S7 method `get_area` emits `Shape_get_area`, colliding with the sidecar
     // accessor for field `area`. This is the core #991 case.
@@ -3560,7 +3599,8 @@ fn wrapper_names_attribute_definitions_to_their_member() {
                    # Bar::make\n\
                    Foo_Bar_make <- function() {\n\
                    }\n";
-    let names: Vec<(&str, String)> = wrapper_names(content)
+    let names: Vec<(&str, String)> = wrapper_definitions(content)
+        .names
         .into_iter()
         .map(|n| (n.name, n.producer.to_string()))
         .collect();

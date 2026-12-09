@@ -1915,7 +1915,8 @@ conversion raises the setter's argument error with the call as written
   pointer, so `y <- x; y$score <- 2` also changes `x$score`. That is the
   semantics of an R6 or env object, not of a list. A class that needs a
   copy-on-modify `$<-` takes `r_data_accessors = "get"` and writes its own
-  `$<-` method that returns a new object.
+  `$<-` method that returns a new object. Wrapper generation reports both
+  Rust declarations if separate expansions supply the same field method.
 - **No read matches a prefix of a name.** `x$ta` never reads `x$tags`, on
   any class system and on any receiver: a pointer is not a list, and a
   prefix match hides a typo (#1922).
