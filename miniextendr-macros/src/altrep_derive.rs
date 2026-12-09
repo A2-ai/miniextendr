@@ -310,7 +310,7 @@ struct AltrepAttrs {
     /// - `RUnwind` -- `with_r_unwind_protect` (default)
     guard: Option<syn::Ident>,
     /// Override the ALTREP class name. Default: struct name.
-    class_name: Option<String>,
+    class_name: Option<syn::LitStr>,
     /// Manual mode: skip `AltrepLen` and `Alt*Data` generation. User provides their own.
     /// Set by `#[altrep(manual)]`. Lowlevel traits + registration still generated.
     manual: bool,
@@ -376,8 +376,7 @@ impl AltrepAttrs {
                 } else if meta.path.is_ident("manual") {
                     manual = true;
                 } else if meta.path.is_ident("class") {
-                    let name: syn::LitStr = meta.value()?.parse()?;
-                    class_name = Some(name.value());
+                    class_name = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("dataptr") {
                     lowlevel_options.push(syn::Ident::new("dataptr", meta.path.span()));
                 } else if meta.path.is_ident("serialize") {
@@ -858,12 +857,11 @@ fn derive_altrep_generic(
 
     // Generate full registration (TypedExternal, AltrepClass, RegisterAltrep, IntoR,
     // linkme entry, Ref/Mut).
-    let class_name = attrs
-        .class_name
-        .clone()
-        .unwrap_or_else(|| crate::naming::ident_name(name));
-    let registration_impl =
-        crate::altrep::generate_direct_altrep_registration(&input, &class_name, false)?;
+    let registration_impl = crate::altrep::generate_direct_altrep_registration(
+        &input,
+        attrs.class_name.as_ref(),
+        false,
+    )?;
 
     Ok(quote! {
         #data_traits
@@ -1233,12 +1231,11 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
 
     // Generate full registration (TypedExternal, AltrepClass, RegisterAltrep, IntoR,
     // linkme entry, Ref/Mut) — same as derive_altrep_generic.
-    let class_name = attrs
-        .class_name
-        .clone()
-        .unwrap_or_else(|| crate::naming::ident_name(name));
-    let registration_impl =
-        crate::altrep::generate_direct_altrep_registration(&input, &class_name, false)?;
+    let registration_impl = crate::altrep::generate_direct_altrep_registration(
+        &input,
+        attrs.class_name.as_ref(),
+        false,
+    )?;
 
     Ok(quote! {
         #data_traits

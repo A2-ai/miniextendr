@@ -52,17 +52,21 @@ use quote::quote;
 /// `class`).
 pub(crate) fn generate_direct_altrep_registration(
     input: &syn::DeriveInput,
-    class_name: &str,
+    class_name: Option<&syn::LitStr>,
     slice: bool,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let visibility = &input.vis;
     let generics = &input.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
-    let storage = crate::externalptr_derive::generate_altrep_storage(input, class_name)?;
-
-    // Class name as CStr literal
-    let class_cstr = syn::LitCStr::new(&std::ffi::CString::new(class_name).unwrap(), ident.span());
+    let (class_name, span) = class_name.map_or_else(
+        || (crate::naming::ident_name(ident), ident.span()),
+        |name| (name.value(), name.span()),
+    );
+    let cstr = std::ffi::CString::new(class_name.as_str())
+        .map_err(|_| syn::Error::new(span, "ALTREP class names cannot contain a NUL byte"))?;
+    let class_cstr = syn::LitCStr::new(&cstr, span);
+    let storage = crate::externalptr_derive::generate_altrep_storage(input, &class_name)?;
 
     let ref_ident = quote::format_ident!("{}Ref", ident);
     let mut_ident = quote::format_ident!("{}Mut", ident);
@@ -373,7 +377,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
         }
     }
 
-    let mut class_name = None::<String>;
+    let mut class_name = None;
     let mut field = None::<Selector>;
     let mut manual = false;
     for attr in &input.attrs {
@@ -382,8 +386,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
         }
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("class") {
-                let value: syn::LitStr = meta.value()?.parse()?;
-                class_name = Some(value.value());
+                class_name = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("field") {
                 let value: syn::LitStr = meta.value()?.parse()?;
                 field = Some(Selector::parse(&value)?);
@@ -400,7 +403,6 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
     }
 
     input.generics = shape::altrep_generics(&input.generics)?;
-    let class_name = class_name.unwrap_or_else(|| crate::naming::ident_name(&input.ident));
 
     if manual {
         if let Some(field) = field {
@@ -410,7 +412,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
                  traits yourself: use one",
             ));
         }
-        return generate_direct_altrep_registration(&input, &class_name, false);
+        return generate_direct_altrep_registration(&input, class_name.as_ref(), false);
     }
 
     let Some(slice) = shape::slice_field(&input, field.as_ref(), "Altrep")? else {
@@ -453,7 +455,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
             }
         }
     };
-    let registration = generate_direct_altrep_registration(&input, &class_name, true)?;
+    let registration = generate_direct_altrep_registration(&input, class_name.as_ref(), true)?;
     Ok(quote! {
         #slice_impl
         #registration

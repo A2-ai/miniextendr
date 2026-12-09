@@ -83,27 +83,28 @@ pub(crate) fn source_position(span: proc_macro2::Span) -> String {
 ///
 /// The delimiter has one more `#` than the longest run of `#` after a `"` in
 /// the wrapper, so a doc comment quoting `"# a footer"` or a default of `"#"`
-/// can't end the literal early (#2111).
+/// can't end the literal early (#2111). Wrappers beyond the raw delimiter
+/// limit or containing carriage returns use an escaped literal.
 pub(crate) fn r_wrapper_raw_literal(
     s: &str,
     formals: &std::collections::BTreeSet<String>,
 ) -> proc_macro2::TokenStream {
     use std::str::FromStr;
     let s = crate::r_shadowing::qualify_shadowed_calls(s, formals);
-    let hashes = "#".repeat(raw_string_hashes(&s));
-    let raw = format!("r{hashes}\"\n{s}\n\"{hashes}");
-    proc_macro2::TokenStream::from_str(&raw).expect("valid raw string literal")
-}
-
-/// How many `#` a raw string literal holding `s` needs: one more than the
-/// longest run of `#` that follows a `"` in `s`.
-fn raw_string_hashes(s: &str) -> usize {
     let longest = s
-        .match_indices('"')
-        .map(|(i, _)| s[i + 1..].bytes().take_while(|&b| b == b'#').count())
+        .split('"')
+        .skip(1)
+        .map(|after_quote| after_quote.bytes().take_while(|&b| b == b'#').count())
         .max()
         .unwrap_or(0);
-    longest + 1
+    // Rust limits raw delimiters to 255 hashes and normalizes line endings.
+    if longest >= 255 || s.contains('\r') {
+        let framed = format!("\n{s}\n");
+        return quote::quote!(#framed);
+    }
+    let hashes = "#".repeat(longest + 1);
+    let raw = format!("r{hashes}\"\n{s}\n\"{hashes}");
+    proc_macro2::TokenStream::from_str(&raw).expect("valid raw string literal")
 }
 
 #[cfg(test)]
