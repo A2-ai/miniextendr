@@ -29,7 +29,8 @@ pub fn greet(name: String) -> String {
 Generates:
 - C wrapper (`C_mypkg_greet` — prefixed with your crate's name for webR cross-package uniqueness, see `docs/WEBR.md`) handling SEXP conversion
 - R wrapper (`greet <- function(name) { .Call(C_mypkg_greet, name) }`)
-- `pub` functions get `@export`; non-pub get `@noRd`
+- `pub` functions get an automatic export by default. A documented private
+  function keeps its help page. See [Function exports and help](VISIBILITY.md#function-exports-and-help).
 - Each function documents its own page, `man/greet.Rd`, as in roxygen2; a
   block without a `@title` is titled with the function name. Grouping is
   opt-in: `@rdname topic` puts the function on `topic`'s page (give the
