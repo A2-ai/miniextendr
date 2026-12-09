@@ -14,9 +14,18 @@ inputs <- list(
   sample.int(1000), c(sample.int(1000), NA), 1:1000, as.double(1:1000), numeric(0), integer(0)
 )
 for (x in inputs) stopifnot(identical(na(x), anyNA(x)))
-w_in <- list(as.double(1:1000), c(as.double(1:200), 2.5), c(1, NA, NaN, 3), c(runif(70)), numeric(0), c(1, Inf))
-for (x in w_in) stopifnot(identical(wh(x), all(is.na(x) | x == trunc(x))))
-cat("chunked scans agree with anyNA() / all(is.na(x) | x == trunc(x))\n")
+w_in <- list(as.double(1:1000), c(as.double(1:200), 2.5), c(1, NA, NaN, 3),
+             runif(70), numeric(0), c(1, Inf), c(-Inf, rep(0, 64L)),
+             ns$arith_seq(Inf, 0, 513L))
+for (x in w_in) {
+  # Exercise the ALTREP region paths before the slice scan asks for a data pointer.
+  chunked <- wh(x)
+  capi <- ns$unsafe_C_pcb_whole_capi(x)
+  slice <- ns$unsafe_C_pcb_whole_slice(x)
+  expected <- all(is.na(x) | x == trunc(x))
+  stopifnot(identical(chunked, expected), identical(capi, expected), identical(slice, expected))
+}
+cat("NA and whole-number scans agree with their R predicates\n")
 x <- 1:1e5; invisible(na(x)); cat("na_chunked(1:1e5):", state(x), "\n")
 y <- as.double(1:1e5); invisible(na(y)); cat("na_chunked(as.double(1:1e5)):", state(y), "\n")
 z <- as.double(1:1e5); invisible(wh(z)); cat("whole_chunked(as.double(1:1e5)):", state(z), "\n")
