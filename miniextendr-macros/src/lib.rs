@@ -1555,7 +1555,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // (#1473), and a `no_default` one gets none (#1828).
     for (param_name, choices) in parsed.choices_params() {
         let r_name = formals.of(param_name);
-        let quoted: Vec<String> = choices.iter().map(|c| format!("\"{}\"", c)).collect();
+        let quoted: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\"{}\"", crate::naming::r_string_escape(c)))
+            .collect();
         let choices_expr = format!("c({})", quoted.join(", "));
         let formal = match parsed.param_attrs(param_name) {
             Some(attrs) => attrs.choice_formal(&choices_expr),
@@ -1852,8 +1855,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     && let Some(choices) = attrs.choices.as_ref()
                 {
                     let r_name = formals.of(&rust_name);
-                    let quoted: Vec<String> =
-                        choices.iter().map(|c| format!("\"{}\"", c)).collect();
+                    let quoted: Vec<String> = choices
+                        .iter()
+                        .map(|c| format!("\"{}\"", crate::naming::r_string_escape(c)))
+                        .collect();
                     let choices_expr = format!("c({})", quoted.join(", "));
                     lines.extend(call_attribution.match_arg_lines(
                         &r_name,

@@ -11571,3 +11571,17 @@ fn explicit_reference_conversion_is_shared_by_all_class_systems() {
         assert!(!code.contains("__mx_external_arg"), "{system:?}: {code}");
     }
 }
+
+#[test]
+fn literal_choice_labels_in_method_wrappers() {
+    let item: syn::ItemImpl = syn::parse_quote! {
+        impl Picker {
+            #[miniextendr(choices(label = r#"12", C:\temp, "small""#))]
+            pub fn pick(&self, label: String) -> String { label }
+        }
+    };
+    let wrapper = generate_env_r_wrapper(&parse_impl(ClassSystem::Env, item));
+    let choices = r#"c("12\"", "C:\\temp", "small")"#;
+    assert!(wrapper.matches(choices).count() >= 2, "{wrapper}");
+    assert!(wrapper.contains(r#"\verb{"C:\\\\temp"}"#), "{wrapper}");
+}

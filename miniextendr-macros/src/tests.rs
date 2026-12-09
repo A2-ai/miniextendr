@@ -4559,3 +4559,12 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
         assert!(err.to_string().contains(expected), "{err}");
     }
 }
+
+#[test]
+fn literal_choice_labels_reject_nul() {
+    let errors = fn_compile_errors(
+        quote::quote!(),
+        quote::quote! { pub fn pick(#[miniextendr(choices("a\0b"))] label: String) -> String { label } },
+    );
+    assert_eq!(errors, ["choices for parameter `label` cannot contain NUL"]);
+}
