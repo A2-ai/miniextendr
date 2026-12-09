@@ -58,6 +58,7 @@ pub use bytemuck::{Pod, Zeroable};
 use std::fmt;
 use std::mem;
 
+use crate::condition::RError;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -145,13 +146,12 @@ impl RawHeader {
     }
 
     /// Create a new header for a slice.
-    pub fn new_slice<T: Pod>(count: usize) -> Self {
+    pub fn new_slice<T: Pod>(count: u32) -> Self {
         Self {
             magic: Self::MAGIC,
             version: Self::VERSION,
             elem_size: elem_size_u32::<T>(),
-            elem_count: u32::try_from(count)
-                .expect("RawSliceTagged element count exceeds u32::MAX"),
+            elem_count: count,
         }
     }
 
@@ -219,7 +219,7 @@ impl<T: Pod> Raw<T> {
 
 /// Wrapper for a slice of POD values (headerless, native layout).
 ///
-/// Use this for fast serialization when portability is not needed.
+/// Use [`RawSliceTagged`] to retain the count of a nonempty slice of zero-sized elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawSlice<T: Pod>(pub Vec<T>);
 
@@ -373,11 +373,16 @@ fn align_bytes<T: Pod>(bytes: &[u8]) -> Result<T, RawError> {
 }
 
 /// Align bytes to slice of type T, copying if necessary.
-fn align_slice<T: Pod>(bytes: &[u8]) -> Result<Vec<T>, RawError> {
+fn align_slice<T: Pod>(bytes: &[u8], zero_sized_count: usize) -> Result<Vec<T>, RawError> {
     let elem_size = mem::size_of::<T>();
     if elem_size == 0 {
-        // Zero-sized types
-        return Ok(Vec::new());
+        if !bytes.is_empty() {
+            return Err(RawError::LengthMismatch {
+                expected: 0,
+                actual: bytes.len(),
+            });
+        }
+        return Ok(vec![T::zeroed(); zero_sized_count]);
     }
     if !bytes.len().is_multiple_of(elem_size) {
         return Err(RawError::LengthMismatch {
@@ -427,8 +432,13 @@ impl<T: Pod> IntoR for Raw<T> {
 }
 
 impl<T: Pod> IntoR for RawSlice<T> {
-    type Error = std::convert::Infallible;
+    type Error = RError;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        if mem::size_of::<T>() == 0 && !self.0.is_empty() {
+            return Err(RError::new(
+                "use RawSliceTagged to encode nonempty slices of zero-sized elements",
+            ));
+        }
         let bytes = bytemuck::cast_slice::<T, u8>(&self.0);
         unsafe {
             let sexp = Rf_allocVector(SEXPTYPE::RAWSXP, raw_len(bytes.len()));
@@ -487,10 +497,12 @@ impl<T: Pod> IntoR for RawTagged<T> {
 }
 
 impl<T: Pod> IntoR for RawSliceTagged<T> {
-    type Error = std::convert::Infallible;
+    type Error = RError;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let count = u32::try_from(self.0.len())
+            .map_err(|_| RError::new("RawSliceTagged element count exceeds u32::MAX"))?;
         Ok(tagged_raw_sexp::<T>(
-            RawHeader::new_slice::<T>(self.0.len()),
+            RawHeader::new_slice::<T>(count),
             bytemuck::cast_slice::<T, u8>(&self.0),
         ))
     }
@@ -515,7 +527,7 @@ impl<T: Pod> TryFromSexp for RawSlice<T> {
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let bytes = get_raw_bytes(sexp)?;
-        let values = align_slice::<T>(bytes)
+        let values = align_slice::<T>(bytes, 0)
             .map_err(|e| SexpError::InvalidValue(format!("RawSlice<T>: {}", e)))?;
         Ok(RawSlice(values))
     }
@@ -579,14 +591,14 @@ impl<T: Pod> TryFromSexp for RawSliceTagged<T> {
         let header = align_bytes::<RawHeader>(&bytes[..RawHeader::SIZE])
             .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T> header: {}", e)))?;
 
-        // Validate header (don't enforce count, derive from remaining bytes)
+        // Validate the type before decoding the payload.
         header
             .validate::<T>(None)
             .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T>: {}", e)))?;
 
         // Parse values
         let value_bytes = &bytes[RawHeader::SIZE..];
-        let values = align_slice::<T>(value_bytes)
+        let values = align_slice::<T>(value_bytes, header.elem_count as usize)
             .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T> values: {}", e)))?;
 
         // Verify count matches header
@@ -615,14 +627,14 @@ pub fn raw_from_bytes<T: Pod>(bytes: &[u8]) -> Result<T, RawError> {
     align_bytes(bytes)
 }
 
-/// Encode a slice of POD values to raw bytes.
+/// Encode the native bytes of a POD slice. A zero-sized element contributes no bytes.
 pub fn raw_slice_to_bytes<T: Pod>(values: &[T]) -> Vec<u8> {
     bytemuck::cast_slice::<T, u8>(values).to_vec()
 }
 
-/// Decode a slice of POD values from raw bytes.
+/// Decode a slice of POD values from raw bytes. For zero-sized elements only empty input is valid, yielding an empty slice.
 pub fn raw_slice_from_bytes<T: Pod>(bytes: &[u8]) -> Result<Vec<T>, RawError> {
-    align_slice(bytes)
+    align_slice(bytes, 0)
 }
 // endregion
 
