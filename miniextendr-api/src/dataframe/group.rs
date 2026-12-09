@@ -89,8 +89,8 @@ pub enum GroupKey {
     Str(String),
     /// An integer key.
     Int(i32),
-    /// A double key: a plain number, a `Date`, a `POSIXct`, or another classed
-    /// double. See [`RealKey`] for its equality and label.
+    /// A double or classed non-factor integer key, including `Date` and
+    /// `POSIXct`. See [`RealKey`] for its equality and label.
     Real(RealKey),
     /// A logical key.
     Bool(bool),
@@ -153,8 +153,8 @@ impl std::fmt::Display for GroupKey {
     }
 }
 
-/// The key of one double-valued group ([`GroupKey::Real`]): the value plus
-/// the text R prints for it.
+/// A numeric group key with an R-formatted label ([`GroupKey::Real`]).
+/// Classed integer keys are represented exactly as `f64` after formatting.
 ///
 /// # Equality
 ///
@@ -416,7 +416,9 @@ impl DataFrame {
     /// key columns: factor (fast path — levels are the keys, level order kept,
     /// empty levels included), character, integer, logical, and double
     /// (`Date` and `POSIXct` included; keyed as [`GroupKey::Real`], labelled by
-    /// R's `as.character()`). List columns and bit64 `integer64` columns are an
+    /// R's `as.character()`). Classed non-factor integers use the same labelled
+    /// key and retain their integer storage during formatting. List columns and
+    /// bit64 `integer64` columns are an
     /// error.
     ///
     /// NA keys form one group, ordered last (unlike R `split()`, which drops
@@ -863,7 +865,7 @@ fn column_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>,
     };
     match column.type_of() {
         SEXPTYPE::STRSXP => character_groups(column, col),
-        SEXPTYPE::INTSXP => Ok(integer_groups(column)),
+        SEXPTYPE::INTSXP => integer_groups(column, col),
         SEXPTYPE::LGLSXP => Ok(logical_groups(column)),
         // bit64 stores int64 bits in a double vector: read as doubles, its
         // values would order wrongly, and its NA (the bits of -0.0) would
@@ -997,7 +999,7 @@ fn character_groups(
 }
 
 /// Integer keys: numeric sort (BTreeMap), NA (`i32::MIN`) last.
-fn integer_groups(column: SEXP) -> Vec<(GroupKey, Vec<usize>)> {
+fn integer_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, DataFrameError> {
     // SAFETY: INTSXP column; as_slice handles empty vectors.
     let values: &[i32] = unsafe { column.as_slice() };
     let mut map: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
@@ -1009,14 +1011,22 @@ fn integer_groups(column: SEXP) -> Vec<(GroupKey, Vec<usize>)> {
             map.entry(v).or_default().push(row);
         }
     }
-    let mut groups: Vec<(GroupKey, Vec<usize>)> = map
-        .into_iter()
-        .map(|(k, idx)| (GroupKey::Int(k), idx))
-        .collect();
+    let mut groups: Vec<_> = if column.is_object() && !map.is_empty() {
+        let keys: Vec<i32> = map.keys().copied().collect();
+        let labels = numeric_labels(column, &keys, col)?;
+        map.into_iter()
+            .zip(labels)
+            .map(|((key, rows), label)| (GroupKey::Real(RealKey::new(f64::from(key), label)), rows))
+            .collect()
+    } else {
+        map.into_iter()
+            .map(|(key, rows)| (GroupKey::Int(key), rows))
+            .collect()
+    };
     if !na_bucket.is_empty() {
         groups.push((GroupKey::Na, na_bucket));
     }
-    groups
+    Ok(groups)
 }
 
 /// Logical keys: `FALSE` then `TRUE` (R's sort order), NA last.
@@ -1049,7 +1059,7 @@ fn logical_groups(column: SEXP) -> Vec<(GroupKey, Vec<usize>)> {
 /// Double keys (plain, `Date`, `POSIXct`, other classed doubles): numeric
 /// sort with `NaN` after every number, `NA_real_` last. Equality follows
 /// [`RealKey`] (`-0 == 0`, one `NaN` key); labels come from one
-/// `as.character()` call over the distinct keys ([`real_labels`]).
+/// `as.character()` call over the distinct keys ([`numeric_labels`]).
 fn real_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, DataFrameError> {
     // SAFETY: REALSXP column; as_slice handles empty vectors.
     let values: &[f64] = unsafe { column.as_slice() };
@@ -1074,7 +1084,7 @@ fn real_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, D
     distinct.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let key_values: Vec<f64> = distinct.iter().map(|(value, _)| *value).collect();
-    let labels = real_labels(column, &key_values, col)?;
+    let labels = numeric_labels(column, &key_values, col)?;
     let mut groups: Vec<(GroupKey, Vec<usize>)> = distinct
         .into_iter()
         .zip(labels)
@@ -1093,12 +1103,16 @@ fn real_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, D
 /// The temporary key vector is protected while `as.character()` allocates; a
 /// failing method surfaces as [`DataFrameError::Conversion`] (it is evaluated
 /// with `RCall::eval`, so it never unwinds through Rust frames).
-fn real_labels(column: SEXP, values: &[f64], col: &str) -> Result<Vec<String>, DataFrameError> {
+fn numeric_labels<T: crate::RNativeType>(
+    column: SEXP,
+    values: &[T],
+    col: &str,
+) -> Result<Vec<String>, DataFrameError> {
     let label_error = |detail: String| {
         DataFrameError::Conversion(format!("cannot label the keys of column {col:?}: {detail}"))
     };
     // SAFETY: the grouping verbs run on R's main thread. `keys` is a fresh
-    // REALSXP rooted by `OwnedProtect` until the labels are copied out.
+    // numeric vector rooted by `OwnedProtect` until the labels are copied out.
     let labels = unsafe {
         let keys = crate::OwnedProtect::new(values.into_sexp());
         keys.copy_most_attrib(column);

@@ -881,7 +881,10 @@ is R's `as.character()` of the key, called with the column's attributes. That is
 the text `factor()` / `split()` use for level names: `"0.1"`, `"1e+05"` and
 `"NaN"` for plain doubles, `"2024-01-02"` for a `Date`, and for a `POSIXct` the
 time in the column's time zone (`"2024-01-02 10:30:00"`, or just the date at
-midnight). Equality ignores the label.
+midnight). Classed non-factor integers also use `GroupKey::Real`. R formats the
+keys with their original integer storage and class, so integer-backed dates
+have the same labels as double-backed dates. Every integer key is represented
+exactly by `value()`. Equality ignores the label.
 
 **NA keys form one group, ordered last.** This deliberately deviates from R's
 `split()`, which silently drops NA-keyed rows.
