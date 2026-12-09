@@ -1,23 +1,16 @@
 //! Configurable panic hook for miniextendr-based R packages.
 //!
-//! The hook is process-global (`std::panic::set_hook` writes to a process
-//! slot), but its closure lives in the DLL's code. If the package is
-//! unloaded (e.g. `library.dynam.unload` / `dyn.unload`) without removing
-//! the hook, the next panic anywhere in the process jumps to unmapped
-//! memory and tears down the SEH state on Windows — surfacing as "failed
-//! to initiate panic, error 5" in the next DLL that tries to unwind (#277).
+//! The hook installed by `std::panic::set_hook` belongs to the Rust runtime
+//! linked into this package. The closure lives in the package DLL. Remove it
+//! before the loader can unmap the image. Other DLLs can link their own runtime.
 //!
-//! `miniextendr_panic_hook()` installs; `miniextendr_panic_hook_uninstall()`
-//! takes it back off. Both are idempotent and paired by the init / unload
-//! code (`package_init` and `thread::miniextendr_runtime_shutdown`).
+//! Package initialization installs the hook and `R_unload_<pkg>` removes it
+//! through `thread::miniextendr_runtime_shutdown`. Both calls are idempotent.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// True iff this DLL instance has installed the panic hook.
-///
-/// Per-DLL: each dyn.load of the compiled artifact gets a fresh static, so
-/// the install/uninstall lifecycle is scoped to one load.
+/// Tracks installation in this DLL image, including a reload that reuses it.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
@@ -56,14 +49,13 @@ pub(crate) fn take_last_panic_location() -> Option<(String, u32)> {
 /// Register the miniextendr panic hook.
 ///
 /// If `MINIEXTENDR_BACKTRACE` is truthy (`yes`/`true`/`1`/`on`, per
-/// `crate::env_flag::parse_bool`), the default Rust panic hook runs (full
-/// traceback printed to stderr); otherwise the hook swallows the panic output
+/// `crate::env_flag::parse_bool`), the hook saved at installation runs
+/// (normally the standard stderr report); otherwise the hook swallows the panic output
 /// silently so the R error the framework raises is what users see.
 /// Unrecognized values default to off.
 ///
-/// Idempotent within a DLL instance: the first call installs, subsequent
-/// calls are no-ops. If the DLL is unloaded and loaded again, the new
-/// instance has its own `INSTALLED` flag and installs afresh.
+/// Repeated calls leave an installed hook in place. Shutdown clears the flag
+/// so a later initialization can install the hook again in the same image.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn miniextendr_panic_hook() {
     if INSTALLED
@@ -91,20 +83,13 @@ pub extern "C-unwind" fn miniextendr_panic_hook() {
 
 /// Remove the miniextendr panic hook and revert to Rust's default.
 ///
-/// Called from `miniextendr_runtime_shutdown` (which runs in
-/// `R_unload_<pkg>`). Must run before the DLL's code pages are unmapped —
-/// otherwise the next panic, anywhere in the process, executes freed
-/// memory. See #277.
-///
-/// Idempotent: safe to call even if the hook wasn't installed.
+/// Called from `miniextendr_runtime_shutdown` in `R_unload_<pkg>`, while the
+/// hook's closure and its destructor are still mapped. Idempotent.
 pub(crate) fn miniextendr_panic_hook_uninstall() {
     if !INSTALLED.swap(false, Ordering::AcqRel) {
         return;
     }
-    // Take and drop our hook. `take_hook` returns the current hook and
-    // resets the process slot to Rust's default hook. Dropping our
-    // `Box<dyn Fn>` also drops the captured `default_hook`, which is fine:
-    // we're intentionally reverting to the process default, not to
-    // whatever hook existed before install.
+    // Reset this runtime's hook slot to the Rust default and drop the
+    // current closure, including the previous hook it captured.
     let _our_hook = std::panic::take_hook();
 }
