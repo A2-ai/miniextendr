@@ -125,9 +125,10 @@ write_agents_md_stub <- function() {
       "",
       "Ground rules:",
       "",
-      "- Rebuild after Rust changes with `minirextendr::miniextendr_build()` \u2014",
-      "  not bare `R CMD INSTALL .` / `devtools::install()` (they skip wrapper",
-      "  generation on a fresh tree; the guide skill explains why).",
+      "- Rebuild after Rust changes with `minirextendr::miniextendr_build()`.",
+      "  A native install generates the R wrappers when it links the library.",
+      "  The build helper also runs roxygen2 before installation so changes to",
+      "  exports and help pages reach `NAMESPACE` and `man/`.",
       "- Never hand-edit generated files (`R/*-wrappers.R`, `src/Makevars`,",
       "  `configure`, `src/rust/wasm_registry.rs`).",
       "- `minirextendr::miniextendr_doctor()` diagnoses most broken states."
