@@ -259,6 +259,33 @@ fn get_named_returns_first_of_repeated_name() {
 }
 
 #[test]
+fn map_keys_include_positional_names_when_checking_duplicates() {
+    use std::collections::{BTreeMap, HashMap};
+
+    r_test_utils::with_r_thread(|| {
+        for (names, repeated) in [("c(NA, '0')", "0"), ("c('1', NA)", "1")] {
+            let (_root, list) = r_list(&format!("setNames(list(1L, 2L), {names})"));
+            let hash = HashMap::<String, i32>::try_from_list(list);
+            let tree = BTreeMap::<String, i32>::try_from_list(list);
+            for result in [hash.map(|m| m.len()), tree.map(|m| m.len())] {
+                assert!(
+                    matches!(&result, Err(SexpError::DuplicateName(k)) if k == repeated),
+                    "{names}: {result:?}"
+                );
+            }
+        }
+
+        let (_root, list) = r_list("setNames(list(1L, 2L, 3L), c('', '', NA))");
+        let hash = HashMap::<String, i32>::try_from_list(list).unwrap();
+        let tree = BTreeMap::<String, i32>::try_from_list(list).unwrap();
+        for (key, value) in [("", 2), ("2", 3)] {
+            assert_eq!(hash.get(key), Some(&value));
+            assert_eq!(tree.get(key), Some(&value));
+        }
+    });
+}
+
+#[test]
 fn first_duplicate_name_cases() {
     r_test_utils::with_r_thread(|| {
         let dup = |code: &str| {

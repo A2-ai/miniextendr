@@ -926,9 +926,9 @@ where
 /// Keys are the element names; an element without a usable name (no `names`
 /// attribute, `NA`, or a name that is not text, see [`text_name`]) is keyed
 /// by its 0-based position, and
-/// empty names share the key `""` (the last one wins). A non-empty name that
-/// appears more than once is an error ([`SexpError::DuplicateName`]), as for
-/// the `TryFromSexp` map conversion.
+/// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
+/// including a positional key matching an explicit name, is an error
+/// ([`SexpError::DuplicateName`]).
 impl<V> TryFromList for HashMap<String, V>
 where
     V: TryFromSexp<Error = SexpError>,
@@ -940,15 +940,12 @@ where
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
         }
-        let n: usize = list
-            .len()
-            .try_into()
-            .expect("list length must be non-negative");
+        let indices = 0..list.len();
+        let n = indices.len();
         let names_sexp = list.names();
         let mut map = HashMap::with_capacity(n);
 
-        for i in 0..n {
-            let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+        for (i, idx) in indices.enumerate() {
             let sexp = list.get(idx).ok_or_else(|| {
                 SexpError::from(SexpLengthError {
                     expected: n,
@@ -963,7 +960,17 @@ where
                 format!("{i}")
             };
 
-            map.insert(key, value);
+            match map.entry(key) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(value);
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) if slot.key().is_empty() => {
+                    slot.insert(value);
+                }
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    return Err(SexpError::DuplicateName(slot.key().clone()));
+                }
+            }
         }
         Ok(map)
     }
@@ -1004,9 +1011,9 @@ where
 /// Keys are the element names; an element without a usable name (no `names`
 /// attribute, `NA`, or a name that is not text, see [`text_name`]) is keyed
 /// by its 0-based position, and
-/// empty names share the key `""` (the last one wins). A non-empty name that
-/// appears more than once is an error ([`SexpError::DuplicateName`]), as for
-/// the `TryFromSexp` map conversion.
+/// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
+/// including a positional key matching an explicit name, is an error
+/// ([`SexpError::DuplicateName`]).
 impl<V> TryFromList for BTreeMap<String, V>
 where
     V: TryFromSexp<Error = SexpError>,
@@ -1018,15 +1025,12 @@ where
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
         }
-        let n: usize = list
-            .len()
-            .try_into()
-            .expect("list length must be non-negative");
+        let indices = 0..list.len();
+        let n = indices.len();
         let names_sexp = list.names();
         let mut map = BTreeMap::new();
 
-        for i in 0..n {
-            let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+        for (i, idx) in indices.enumerate() {
             let sexp = list.get(idx).ok_or_else(|| {
                 SexpError::from(SexpLengthError {
                     expected: n,
@@ -1041,7 +1045,17 @@ where
                 format!("{i}")
             };
 
-            map.insert(key, value);
+            match map.entry(key) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(value);
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) if slot.key().is_empty() => {
+                    slot.insert(value);
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => {
+                    return Err(SexpError::DuplicateName(slot.key().clone()));
+                }
+            }
         }
         Ok(map)
     }
