@@ -479,6 +479,43 @@ fn split_pervariantlist_with_tag_prepends_column() {
 }
 
 #[test]
+fn per_variant_frames_lose_interleaving_even_with_a_tag_column() {
+    #[derive(Serialize)]
+    enum Event {
+        Click { x: i32 },
+        Reset,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        for tagged in [false, true] {
+            let shape = || {
+                if tagged {
+                    SplitShape::PerVariantListWithTag {
+                        column: "variant".into(),
+                    }
+                } else {
+                    SplitShape::PerVariantList
+                }
+            };
+            let first = vec_to_dataframe_split(
+                &[Event::Click { x: 1 }, Event::Reset, Event::Click { x: 2 }],
+                shape(),
+            )
+            .unwrap();
+            let second = vec_to_dataframe_split(
+                &[Event::Click { x: 1 }, Event::Click { x: 2 }, Event::Reset],
+                shape(),
+            )
+            .unwrap();
+            let scope = unsafe { ProtectScope::new() };
+            let first = unsafe { scope.protect(first.into_sexp()) };
+            let second = unsafe { scope.protect(second.into_sexp()) };
+            assert!(first.is_identical(*second));
+        }
+    });
+}
+
+#[test]
 fn split_collated_emits_single_df_with_tag() {
     #[derive(Serialize)]
     enum E {
@@ -811,16 +848,16 @@ fn flatten_enum_field_nested_struct_unaffected() {
 
 /// An internally-tagged enum field (`#[serde(tag = ...)]`) is flattened in
 /// place: the embedded tag rides along as a normal `<field>_<tag>` column and
-/// NO duplicate synthetic `<field>_variant` is emitted.
+/// the reader recovers both variants through the nested map.
 #[test]
-fn flatten_enum_field_internally_tagged_no_synthetic_variant() {
-    #[derive(Serialize)]
+fn flatten_enum_field_internally_tagged_roundtrip() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
     #[serde(tag = "kind")]
     enum Action {
         Add { file: f64 },
         Reset,
     }
-    #[derive(Serialize)]
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Row {
         id: i32,
         action: Action,
@@ -838,7 +875,9 @@ fn flatten_enum_field_internally_tagged_no_synthetic_variant() {
             },
         ];
         let df = vec_to_dataframe_flatten_enums(&rows, &["action"]).unwrap();
-        let sexp = df.into_sexp();
+        let round: Vec<Row> = dataframe_to_vec(df.as_sexp()).unwrap();
+        assert_eq!(round, rows);
+        let sexp = df.as_sexp();
         let names = col_names(sexp);
         // The embedded tag becomes action_kind; no synthetic action_variant.
         assert!(names.contains(&"action_kind".to_string()), "{names:?}");
@@ -858,6 +897,40 @@ fn flatten_enum_field_internally_tagged_no_synthetic_variant() {
 // endregion
 
 // region: split/flattened enum reader round-trip (#1060 + #1061)
+
+/// A missing internally tagged enum uses its embedded tag as the presence signal.
+#[test]
+fn flatten_enum_field_optional_internal_tag_roundtrip() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Action {
+        Update { value: Option<i32> },
+        Reset,
+    }
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Row {
+        action: Option<Action>,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let rows = [
+            Row {
+                action: Some(Action::Update { value: Some(5) }),
+            },
+            Row { action: None },
+            Row {
+                action: Some(Action::Update { value: None }),
+            },
+            Row {
+                action: Some(Action::Reset),
+            },
+        ];
+        let df = vec_to_dataframe_flatten_enums(&rows, &["action"]).unwrap();
+        let round: Vec<Row> =
+            dataframe_to_vec_with_enum_tags(df.as_sexp(), &[("action", "action_kind")]).unwrap();
+        assert_eq!(round, rows);
+    });
+}
 
 /// Nested enum field round-trip: unit + struct variants across rows, asserting
 /// full `Vec<T>` equality after write → read.
