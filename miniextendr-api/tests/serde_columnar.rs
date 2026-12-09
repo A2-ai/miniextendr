@@ -1601,3 +1601,61 @@ fn split_nested_field_omitted_by_first_row_gets_column() {
 }
 
 // endregion
+
+#[test]
+fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
+    #[derive(Serialize, Deserialize)]
+    struct Row<T> {
+        value: T,
+    }
+
+    fn read<T: serde::de::DeserializeOwned>(value: f64) -> [Result<T, RSerdeError>; 2] {
+        let frame = vec_to_dataframe(&[Row { value }]).unwrap();
+        let scalar = frame.column_raw("value").unwrap();
+        [
+            miniextendr_api::serde::from_r(scalar),
+            dataframe_to_vec::<Row<T>>(frame.as_sexp()).map(|mut rows| rows.pop().unwrap().value),
+        ]
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let signed_limit = 2.0_f64.powi(63);
+        let unsigned_limit = 2.0_f64.powi(64);
+        for result in read::<i64>(signed_limit) {
+            assert!(
+                matches!(
+                    result,
+                    Err(RSerdeError::Overflow {
+                        from: "f64",
+                        to: "i64"
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        for result in read::<u64>(unsigned_limit) {
+            assert!(
+                matches!(
+                    result,
+                    Err(RSerdeError::Overflow {
+                        from: "f64",
+                        to: "u64"
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        for result in read::<i64>(signed_limit.next_down()) {
+            assert_eq!(result.unwrap(), i64::MAX - 1023);
+        }
+        for result in read::<u64>(unsigned_limit.next_down()) {
+            assert_eq!(result.unwrap(), u64::MAX - 2047);
+        }
+        for result in read::<u32>(f64::from(u32::MAX)) {
+            assert_eq!(result.unwrap(), u32::MAX);
+        }
+        for result in read::<i64>(-signed_limit) {
+            assert_eq!(result.unwrap(), i64::MIN);
+        }
+    });
+}
