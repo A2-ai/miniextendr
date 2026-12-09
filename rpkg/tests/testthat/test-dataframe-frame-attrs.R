@@ -197,6 +197,41 @@ test_that("group sub-frames of a grouped_df come back as valid ungrouped frames"
 
 # --- column producers ----------------------------------------------------------
 
+test_that("column edits reject invalid columns before appending or replacing", {
+  df <- data.frame(a = 1:3)
+  edits <- list(miniextendr:::dataframe_with_column, miniextendr:::dataframe_prepend_column)
+  wrong_size <- list(1L, 1:2, 1:4, matrix(1:3, nrow = 1), data.frame(x = 1L, y = 2L, z = 3L))
+  for (edit in edits) {
+    for (name in c("a", "new")) {
+      for (column in wrong_size) {
+        expected <- sprintf('column "%s" has %d rows, expected 3', name, NROW(column))
+        expect_error(edit(df, name, column), expected, fixed = TRUE)
+      }
+      for (column in list(NULL, new.env(), identity)) {
+        expected <- sprintf('column "%s" must be a vector', name)
+        expect_error(edit(df, name, column), expected, fixed = TRUE)
+      }
+    }
+    expect_identical(df, data.frame(a = 1:3))
+  }
+})
+
+test_that("column edits count rows of shaped and classed vectors", {
+  df <- data.frame(a = 1:3)
+  columns <- list(
+    list(1, NULL, 3), matrix(1:6, nrow = 3), array(1:12, c(3, 2, 2)),
+    data.frame(x = 1:3), data.frame(row.names = 1:3),
+    as.POSIXlt(as.Date("2024-01-01") + 0:2, tz = "UTC")
+  )
+  for (edit in list(miniextendr:::dataframe_with_column, miniextendr:::dataframe_prepend_column)) {
+    for (column in columns) {
+      expect_identical(edit(df, "b", column)$b, column)
+    }
+    expect_identical(edit(df[FALSE, , drop = FALSE], "b", integer())$b, integer())
+    expect_identical(edit(df[1L, , drop = FALSE], "b", 42L)$b, 42L)
+  }
+})
+
 test_that("column producers keep the frame's own attributes and row names", {
   df <- frame_with_attrs()
   rownames(df) <- c("r1", "r2", "r3", "r4")
@@ -304,7 +339,8 @@ test_that("frame-attribute copy and ungrouping survive gctorture", {
       miniextendr:::dataframe_prepend_column(gdf, "id", 4:1),
       miniextendr:::dataframe_rename(gdf, "g", "key"),
       miniextendr:::dataframe_strip_prefix(gdf, "v"),
-      miniextendr:::dataframe_with_column(gdf, "g", 4:1)
+      miniextendr:::dataframe_with_column(gdf, "g", 4:1),
+      miniextendr:::dataframe_with_column(gdf, "packed", df)
     )
   }
   ref <- run()

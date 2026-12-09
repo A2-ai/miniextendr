@@ -741,6 +741,27 @@ impl DataFrame {
         }
     }
 
+    fn check_column_rows(self, name: &str, column: SEXP) {
+        assert!(column.is_vector(), "column {name:?} must be a vector");
+        let rows = if !column.is_object() && column.get_dim().is_nil() {
+            column.len()
+        } else {
+            // NROW uses the first dimension of an array and honors class methods
+            // such as dim.data.frame and length.POSIXlt.
+            unsafe {
+                crate::expression::RCall::from_cstr(c"NROW")
+                    .quoted_arg(column)
+                    .eval_base_as::<usize>()
+            }
+            .unwrap_or_else(|e| panic!("cannot determine the row count of column {name:?}: {e}"))
+        };
+        let expected = self.nrow();
+        assert!(
+            rows == expected,
+            "column {name:?} has {rows} rows, expected {expected}"
+        );
+    }
+
     /// Insert a column at index 0 (leftmost), removing any same-named column first.
     ///
     /// Keeps the frame's attributes and its dplyr grouping, unless `name`
@@ -754,8 +775,14 @@ impl DataFrame {
     /// reachable by the caller (e.g. under an
     /// [`OwnedProtect`](crate::OwnedProtect)) across this call — the new frame
     /// is allocated before `column` is stored into it.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `column` is a vector with exactly `self.nrow()` rows
+    /// (as measured by R's `NROW`). A scalar supplies one row.
     #[must_use]
     pub fn prepend_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
+        self.check_column_rows(name, column);
         // `drop` returns a rooted handle, so the intermediate frame survives the
         // allocations below (pre-#1247 this was an unrooted view — a latent UAF
         // window inside this very method).
@@ -795,8 +822,14 @@ impl DataFrame {
     /// grouping column with different storage drops stale group keys and row
     /// indices (see [`drop`](Self::drop)). The caller must keep `column`
     /// reachable across this call.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `column` is a vector with exactly `self.nrow()` rows
+    /// (as measured by R's `NROW`). A scalar supplies one row.
     #[must_use]
     pub fn with_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
+        self.check_column_rows(name, column);
         unsafe {
             let names_sexp = self.sexp.get_names();
             if names_sexp == SEXP::nil() {

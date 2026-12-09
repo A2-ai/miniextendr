@@ -182,6 +182,12 @@ The new-frame producers (`drop`, `select`, `select_rows`, `prepend_column`,
 `with_column`, `rename`, `strip_prefix`) also return `BuiltDataFrame`, so constructor → edit chains are
 rooted at every link and safe across R allocations (#1247). Column edits leave their input frame intact.
 
+Both `with_column` and `prepend_column` require a vector with exactly one row
+per frame row. They use R's `NROW` semantics, so a three-row matrix or packed
+data frame fits a three-row frame regardless of its number of columns. A
+length-one vector fits a one-row frame. A mismatch raises an error naming the
+column and reporting both row counts.
+
 `select_rows(&[usize])` (0-based row indices, in output order; also what
 `group_by` sub-frames are cut with) takes a row of every column, as
 `df[idx, , drop = FALSE]` does. A matrix column (`I(matrix(...))`) is subset
