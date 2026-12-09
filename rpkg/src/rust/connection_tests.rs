@@ -637,13 +637,13 @@ pub fn rust_null_conn_panic_while_open(message: String) {
 /// @param n Integer upper bound (the bar goes from 0 to n inclusive).
 #[cfg(feature = "connections")]
 #[miniextendr]
-pub fn rust_run_progress(n: i32) {
+pub fn rust_run_progress(n: i32) -> Result<(), String> {
     use miniextendr_api::txt_progress_bar::RTxtProgressBar;
-    let pb = RTxtProgressBar::builder(0.0, n as f64).style(3).build();
+    let pb = RTxtProgressBar::builder(0.0, f64::from(n)).style(3).build();
     for i in 0..=n {
-        pb.set(i as f64).ok();
+        pb.set(f64::from(i))?;
     }
-    // auto-close on drop
+    Ok(())
 }
 
 /// Run a style-3 progress bar from 0 to n, routing output to R's stderr.
@@ -653,18 +653,18 @@ pub fn rust_run_progress(n: i32) {
 /// @param n Integer upper bound.
 #[cfg(feature = "connections")]
 #[miniextendr]
-pub fn rust_run_progress_to_stderr(n: i32) {
+pub fn rust_run_progress_to_stderr(n: i32) -> Result<(), String> {
     use miniextendr_api::connection::RStderr;
     use miniextendr_api::into_r::IntoR;
     use miniextendr_api::txt_progress_bar::RTxtProgressBar;
-    let pb = RTxtProgressBar::builder(0.0, n as f64)
+    let pb = RTxtProgressBar::builder(0.0, f64::from(n))
         .style(3)
         .file(RStderr.into_sexp())
         .build();
     for i in 0..=n {
-        pb.set(i as f64).ok();
+        pb.set(f64::from(i))?;
     }
-    // auto-close on drop
+    Ok(())
 }
 
 /// No-arg GC-stress fixture for RTxtProgressBar (see #430).
@@ -673,11 +673,10 @@ pub fn rust_run_progress_to_stderr(n: i32) {
 /// Called from the gctorture sweep to exercise precious-list GC discipline.
 #[cfg(feature = "connections")]
 #[miniextendr(noexport)]
-pub fn gc_stress_txt_progress_bar() {
+pub fn gc_stress_txt_progress_bar() -> Result<(), String> {
     use miniextendr_api::txt_progress_bar::RTxtProgressBar;
     let pb = RTxtProgressBar::builder(0.0, 1.0).style(1).build();
-    pb.set(1.0).ok();
-    // drop fires here
+    pb.set(1.0)
 }
 
 /// Exercise the explicit `close()` path — Drop is a no-op after this.
@@ -688,13 +687,13 @@ pub fn gc_stress_txt_progress_bar() {
 /// @return Logical `TRUE` if explicit close succeeded without error.
 #[cfg(feature = "connections")]
 #[miniextendr]
-pub fn rust_run_progress_explicit_close(n: i32) -> bool {
+pub fn rust_run_progress_explicit_close(n: i32) -> Result<bool, String> {
     use miniextendr_api::txt_progress_bar::RTxtProgressBar;
-    let pb = RTxtProgressBar::builder(0.0, n as f64).style(3).build();
+    let pb = RTxtProgressBar::builder(0.0, f64::from(n)).style(3).build();
     for i in 0..=n {
-        pb.set(i as f64).ok();
+        pb.set(f64::from(i))?;
     }
-    pb.close().is_ok() // explicit close path — Drop is no-op after this
+    Ok(pb.close().is_ok())
 }
 
 /// Set a progress bar the R caller passes in, and read the value back.

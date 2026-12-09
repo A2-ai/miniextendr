@@ -473,6 +473,17 @@ test_that("rust_run_progress_to_stderr captures via sink(message)", {
   expect_true(any(grepl("%", buf)))
 })
 
+test_that("progress fixtures report failed R updates", {
+  local_mocked_bindings(
+    setTxtProgressBar = function(...) stop("progress update failed"),
+    .package = "utils"
+  )
+  expect_error(rust_run_progress(1L), "progress update failed")
+  expect_error(rust_run_progress_to_stderr(1L), "progress update failed")
+  expect_error(rust_run_progress_explicit_close(1L), "progress update failed")
+  expect_error(miniextendr:::gc_stress_txt_progress_bar(), "progress update failed")
+})
+
 test_that("RTxtProgressBar Drop runs cleanly", {
   # Exercises the auto-close Drop path end-to-end without error.
   expect_no_error(rust_run_progress(3L))
