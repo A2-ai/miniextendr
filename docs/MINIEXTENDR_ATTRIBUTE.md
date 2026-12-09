@@ -1887,7 +1887,7 @@ pub enum Color { Red, Green, Blue }
 | Gate on | A gated-off member has no |
 |---|---|
 | the function, impl block or trait itself (before or after `#[miniextendr]`) | C wrapper, registration, R function or class |
-| a function parameter | R formal |
+| a function, inherent method or trait method parameter | R formal or native argument |
 | an impl method or associated item | C wrapper, registration, R method or docs |
 | a trait method | vtable slot or R method |
 | a trait impl method | wrapper (an alternative under another gate takes its place) |
@@ -1920,7 +1920,9 @@ use only the enabled members: constructor inference, S7 property pairing, name
 collisions, factor levels and R formals. A `cfg_attr` can add `miniextendr`
 options (`r_name`, `skip`, `check_interrupt`, ...) as well as other gates. Keep a
 conditional S7 property's getter and setter under compatible gates so the
-enabled methods still form a property. A trait's ABI tag covers its enabled
+enabled methods still form a property. When a method option names a conditional
+parameter, put the option under the same predicate using `cfg_attr`.
+A trait's ABI tag covers its enabled
 methods, so a trait method gated differently in two packages gives them
 different tags: objects of one package then don't implement the other's trait.
 Build a producer and its consumers with the same features (#2129).
