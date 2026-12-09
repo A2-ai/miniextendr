@@ -26,7 +26,12 @@ concurrency:
   # with cancel-on-main, every merge cancelled the previous merge's run, so
   # on busy days the main-tip guard (heap-check, devel/oldrel legs) never
   # actually completed (observed 2026-07-10: all recent main runs cancelled).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A triage label can queue a check, but must not interrupt one in progress.
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' &&
+        (github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
+         contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) ||
+         startsWith(github.event.label.name, 'oldrel/')) }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -219,11 +224,21 @@ jobs:
     name: Detect changes
     runs-on: ubuntu-slim
     outputs:
+      labels: ${{ steps.labels.outputs.names || '[]' }}
       rust: ${{ steps.filter.outputs.rust || 'true' }}
       r: ${{ steps.filter.outputs.r || 'true' }}
       docs: ${{ steps.filter.outputs.docs || 'true' }}
       r_check_matrix: ${{ steps.r-check-matrix.outputs.matrix }}
     steps:
+      - name: Read current PR labels
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name] | @json')
+          echo "names=$labels" >> "$GITHUB_OUTPUT"
       # The R versions r-check-linux checks. Every run checks the minimum
       # supported R (4.4); the current release is checked by cran-check, which
       # ran the same --as-cran check of the same vendored tarball as a release
@@ -237,7 +252,7 @@ jobs:
         id: r-check-matrix
         env:
           EVENT: ${{ github.event_name }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          LABELS: ${{ join(fromJSON(steps.labels.outputs.names || '[]'), ',') }}
         run: |
           versions=()
           if [ "$EVENT" != pull_request ]; then
@@ -761,13 +776,14 @@ jobs:
   # artifacts with the other jobs, and a job this rare would only write
   # cache entries nobody reads back.
   msrv:
+    needs: changes
     name: MSRV
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: >-
       startsWith(github.ref, 'refs/tags/v') ||
       github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'msrv')
+      contains(fromJSON(needs.changes.outputs.labels), 'msrv')
 
     steps:
       - uses: actions/checkout@v7
@@ -1261,10 +1277,11 @@ jobs:
   # so not in ci-success.needs: a labeled failure shows red on the PR without
   # blocking it. It hung past its timeout in April 2026 (#94).
   r-check-windows:
+    needs: changes
     name: R CMD check / Windows
     runs-on: windows-latest
     timeout-minutes: 90
-    if: contains(github.event.pull_request.labels.*.name, 'windows')
+    if: contains(fromJSON(needs.changes.outputs.labels), 'windows')
     # Use Rtools45 MSYS2 bash as the default shell for all run: steps.
     # This matches R's own build system (SHELL = sh from Rtools).
     # See docs/windows-build-environment.md for details.
@@ -1555,7 +1572,7 @@ jobs:
         if: >-
           !cancelled() && steps.suite.outcome == 'success' &&
           (github.event_name != 'pull_request' ||
-          contains(github.event.pull_request.labels.*.name, 'heap-check'))
+          contains(fromJSON(needs.changes.outputs.labels), 'heap-check'))
         working-directory: rpkg
         shell: bash
         env:
@@ -1617,7 +1634,7 @@ jobs:
       vars.MX_GC_STRESS_CI == 'true' &&
       needs.changes.outputs.r == 'true' &&
       (github.event_name != 'pull_request' ||
-       contains(github.event.pull_request.labels.*.name, 'gc-stress'))
+       contains(fromJSON(needs.changes.outputs.labels), 'gc-stress'))
     strategy:
       fail-fast: false
       # Three shards, balanced from measured timings (run 29073963629: the
@@ -2322,13 +2339,14 @@ jobs:
   # PR label, or `gh workflow run ci.yml --ref <branch>`. Heavy: cold-compiles
   # Rust + autoconf + network-fetches miniextendr `main`.
   r-roundtrip-e2e:
+    needs: changes
     name: Standalone round-trip e2e
     runs-on: ubuntu-latest
     timeout-minutes: 45
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
-      contains(github.event.pull_request.labels.*.name, 'run-e2e')
+      contains(fromJSON(needs.changes.outputs.labels), 'run-e2e')
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes

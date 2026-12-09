@@ -12,7 +12,7 @@ name: webR / wasm32
 # pin-lockstep grep stays unconditional on PRs.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'miniextendr-api/**'
       - 'miniextendr-macros/**'
@@ -52,6 +52,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
   # Needed for the tier-2 job to pull ghcr.io/a2-ai/webr-mirror, which is
   # currently a private GHCR package. The `credentials:` block on the job
   # container reads $GITHUB_TOKEN with this scope. Once the mirror package
@@ -67,7 +68,10 @@ concurrency:
   # with no webR validation at all. Queued (not yet started) main runs are
   # still deduped by GitHub's pending-run handling, so a burst validates its
   # first and latest commits without piling up runners.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' &&
+        (github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
+         github.event.label.name == 'webr') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -85,7 +89,18 @@ jobs:
     name: webR image pin lockstep
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    outputs:
+      labels: ${{ steps.labels.outputs.names || '[]' }}
     steps:
+      - name: Read current PR labels
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name] | @json')
+          echo "names=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
 
       - name: Compare the three pinned digests
@@ -105,12 +120,13 @@ jobs:
           echo "All three pins agree."
 
   cargo-check:
+    needs: pin-lockstep
     name: wasm32 check
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: >-
       github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'webr')
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     steps:
       - uses: actions/checkout@v7
 
@@ -173,12 +189,13 @@ jobs:
   # roxygenise → native → CC=emcc → tier-3 load) is gated to main-push /
   # workflow_dispatch inside the webr-install job below instead (#1271 sketch).
   monorepo-wasm-check:
+    needs: pin-lockstep
     name: monorepo-template wasm32 check
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: >-
       github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'webr')
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     steps:
       - uses: actions/checkout@v7
 
@@ -299,11 +316,12 @@ jobs:
   # Dockerfile.webr layers (Dockerfile.webr is the local dev image and bakes
   # them in; CI installs inline so we don't need to publish miniextendr-webr-dev).
   webr-install:
+    needs: pin-lockstep
     name: wasm32 R CMD INSTALL (tier 2)
     runs-on: ubuntu-latest
     if: >-
       github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'webr')
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     # Main-push/dispatch runs get extra headroom for the informational
     # testthat pass in tier 3 (#1255, dispatch only, up to 40 min at the step cap) plus the
     # monorepo scaffold leg (#1271, two extra compiles of a minimal crate —
@@ -457,7 +475,7 @@ jobs:
           file "$libdir/libs/"miniextendr.so
           # Sanity: side-module must be wasm, not ELF (would mean Phase 2
           # silently fell back to native compilation).
-          file "$libdir/libs/"miniextendr.so | grep -qi "WebAssembly\|wasm"
+          file "$libdir/libs/"miniextendr.so | grep -i "WebAssembly\|wasm"
 
       # ── Scaffold leg (#1259): end-user scaffolded-package wasm path ─────────
       # Everything above validates rpkg/ — the monorepo exemplar. End users get
@@ -609,7 +627,7 @@ jobs:
           file "$libdir/libs/mxsmoke.so"
           # Sanity: side-module must be wasm, not ELF (would mean the wasm
           # pass silently fell back to native compilation).
-          file "$libdir/libs/mxsmoke.so" | grep -qi "WebAssembly\|wasm"
+          file "$libdir/libs/mxsmoke.so" | grep -i "WebAssembly\|wasm"
 
       # ── Monorepo scaffold leg (#1271): full native → wasm variant ────────────
       # The cheap per-PR `monorepo-wasm-check` job (see cargo-check further up)
@@ -707,7 +725,7 @@ jobs:
           test -d "$libdir"
           ls -la "$libdir/libs/"
           file "$libdir/libs/mxmono.so"
-          file "$libdir/libs/mxmono.so" | grep -qi "WebAssembly\|wasm"
+          file "$libdir/libs/mxmono.so" | grep -i "WebAssembly\|wasm"
 
       # ── Tier 3 (#492): Node + webR runtime smoke ─────────────────────────────
       # Drives library(miniextendr) inside a webR Node session against the
