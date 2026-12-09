@@ -166,6 +166,25 @@ fn rbigintbitops_bit_access() {
 }
 
 #[test]
+fn signed_bit_reads_agree_with_setting_and_clearing() {
+    let n = BigInt::from(-2);
+    for position in [0, 1, 31, 32, 63, 64, 128] {
+        assert_eq!(
+            RBigIntBitOps::bit(&n, position),
+            position != 0,
+            "bit {position}"
+        );
+        let set = RBigIntBitOps::set_bit(&n, position);
+        let cleared = RBigIntBitOps::clear_bit(&n, position);
+        assert!(RBigIntBitOps::bit(&set, position));
+        assert!(!RBigIntBitOps::bit(&cleared, position));
+    }
+    let one = BigUint::from(1u8);
+    assert!(!RBigUintBitOps::bit(&one, 1u64 << 37));
+    assert!(!RBigUintBitOps::bit(&one, u64::MAX));
+}
+
+#[test]
 fn rbiguintbitops_basic() {
     let a = BigUint::from_str("255").unwrap();
 
