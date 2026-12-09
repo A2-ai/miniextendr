@@ -3170,6 +3170,19 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// // plus conversion impls
 /// ```
 ///
+/// Column names follow the caller's edition. In Rust 2021 a field named
+/// `gen` produces a column named `gen`:
+///
+/// ```edition2021
+/// use miniextendr_api::DataFrameRow;
+///
+/// #[derive(DataFrameRow)]
+/// pub struct Row { gen: i32 }
+///
+/// let columns: RowDataFrame = vec![Row { gen: 7 }].into();
+/// assert_eq!(columns.gen, [7]);
+/// ```
+///
 /// # Struct-level attributes
 ///
 /// - `#[dataframe(name = "CustomDf")]` — custom name for the generated DataFrame type

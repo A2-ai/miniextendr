@@ -2,8 +2,61 @@
 extern crate alloc;
 mod r_test_utils;
 
-use miniextendr_api::dataframe::{FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{
+    DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
+};
 use miniextendr_api::{DataFrameRow, TryFromSexp};
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+#[dataframe(align, tag = "kind")]
+pub enum KeywordColumns {
+    Direct {
+        r#gen: i32,
+        r#type: String,
+    },
+    Renamed {
+        #[dataframe(rename = "gen")]
+        generation: i32,
+        #[dataframe(rename = "type")]
+        category: String,
+    },
+}
+
+#[test]
+fn raw_and_renamed_enum_fields_share_unescaped_r_columns() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![
+            KeywordColumns::Direct {
+                r#gen: 2,
+                r#type: "a".into(),
+            },
+            KeywordColumns::Renamed {
+                generation: 3,
+                category: "b".into(),
+            },
+        ];
+        let frame = rows.as_slice().into_dataframe().unwrap();
+        assert_eq!(frame.names().unwrap(), ["kind", "gen", "type"]);
+        assert_eq!(frame.column::<Vec<i32>>("gen").unwrap(), [2, 3]);
+        assert_eq!(Vec::<KeywordColumns>::from_dataframe(*frame).unwrap(), rows);
+        #[cfg(feature = "rayon")]
+        {
+            let frame = rows.clone().into_dataframe_par().unwrap();
+            assert_eq!(frame.names().unwrap(), ["kind", "gen", "type"]);
+            assert_eq!(
+                Vec::<KeywordColumns>::from_dataframe_par(*frame).unwrap(),
+                rows
+            );
+        }
+        let DataFrameShape::PerVariantList(parts) = rows.into_dataframe_split() else {
+            panic!("expected a frame for each variant");
+        };
+        assert_eq!(parts.len(), 2);
+        for (_, part) in parts {
+            assert_eq!(part.names().unwrap(), ["gen", "type"]);
+        }
+    });
+}
 
 #[derive(Clone, Debug, PartialEq, DataFrameRow)]
 #[dataframe(align, tag = "kind")]
