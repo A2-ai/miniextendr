@@ -20,6 +20,10 @@
 # 1. Primitive Types
 # =============================================================================
 
+test_that("open serde containers own their roots during nested serialization", {
+  expect_no_error(miniextendr:::gc_stress_serde_container_roots())
+})
+
 test_that("serde_r serializes primitive i32 correctly", {
   result <- serde_r_serialize_i32(42L)
   expect_type(result, "integer")

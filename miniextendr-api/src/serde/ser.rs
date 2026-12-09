@@ -7,7 +7,7 @@ use super::error::RSerdeError;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
 use crate::sys::Rf_allocVector;
-use crate::{SEXP, SEXPTYPE, SexpExt};
+use crate::{ListAccumulator, SEXP, SEXPTYPE, SexpExt};
 use serde::ser::{self, Serialize};
 
 /// Serializer that converts Rust values directly to R SEXP.
@@ -40,10 +40,8 @@ use serde::ser::{self, Serialize};
 /// // Result: list(x = 1.0, y = 2.0)
 /// ```
 ///
-/// The field is private, so a value is serialized through
-/// [`to_sexp`](Self::to_sexp): each container serializer holds a
-/// [`ProtectScope`], and only serde's own nesting opens and ends them in the
-/// LIFO order those scopes need.
+/// Each open container roots its own list. A custom `Serialize` implementation
+/// may call [`to_sexp`](Self::to_sexp) while another container is open.
 pub struct RSerializer(());
 
 impl RSerializer {
@@ -237,7 +235,10 @@ impl ser::Serializer for RSerializer {
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        Ok(MapSerializer::new(len))
+        Ok(MapSerializer {
+            pending_key: None,
+            list: ListAccumulator::named(len.unwrap_or(0)),
+        })
     }
 
     fn serialize_struct(
@@ -267,28 +268,21 @@ impl ser::Serializer for RSerializer {
 /// Uses smart dispatch: if all elements are homogeneous scalars of the same
 /// primitive type, coalesces into an R atomic vector. Otherwise creates a list.
 pub struct SeqSerializer {
+    /// The slice used by the shared scalar coalescer. Its elements are rooted
+    /// by the list, which also supplies the result when a list is required.
     elements: Vec<SEXP>,
-    /// Track element type for potential coalescing.
-    element_type: Option<SEXPTYPE>,
-    /// Track whether all elements are scalar.
-    all_scalar: bool,
-    /// An element is an `RObject`, which stays an element of a list.
+    list: ListAccumulator,
+    /// An `RObject` must stay an element of a list.
     has_object: bool,
-    /// Keeps element SEXPs protected until `.end()` assembles the container;
-    /// drop balances the protect stack even on early-`Err` paths.
-    scope: ProtectScope,
 }
 
 impl SeqSerializer {
     fn new(len: Option<usize>) -> Self {
-        SeqSerializer {
-            elements: Vec::with_capacity(len.unwrap_or(0)),
-            element_type: None,
-            all_scalar: true,
+        let capacity = len.unwrap_or(0);
+        Self {
+            elements: Vec::with_capacity(capacity),
+            list: ListAccumulator::new(capacity),
             has_object: false,
-            // SAFETY: serializers run on the R main thread — every method
-            // allocates through the R API.
-            scope: unsafe { ProtectScope::new() },
         }
     }
 }
@@ -302,30 +296,14 @@ impl ser::SerializeSeq for SeqSerializer {
         let elem = value.serialize(RSerializer(()))?;
         self.has_object |= super::robject::is_written(elem);
 
-        // Track homogeneity for smart dispatch
-        let elem_len = elem.xlength();
-        let elem_type = elem.type_of();
-
-        if elem_len != 1 {
-            self.all_scalar = false;
-        }
-
-        match self.element_type {
-            None => self.element_type = Some(elem_type),
-            Some(t) if t != elem_type => self.all_scalar = false,
-            _ => {}
-        }
-
-        // Protect intermediate SEXP from GC during subsequent serializations;
-        // the scope unprotects when `self` drops after `.end()`.
-        let elem = unsafe { self.scope.protect_raw(elem) };
+        self.list.push(elem);
         self.elements.push(elem);
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         if self.has_object {
-            return Ok(crate::list::List::from_raw_values(self.elements).as_sexp());
+            return Ok(self.list.into_sexp());
         }
         Ok(crate::list::List::from_scalars_or_list(&self.elements).as_sexp())
     }
@@ -341,7 +319,7 @@ impl ser::SerializeTuple for SeqSerializer {
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         // Tuples always become lists (heterogeneous by nature)
-        Ok(create_r_list(&self.elements))
+        Ok(self.list.into_sexp())
     }
 }
 
@@ -354,7 +332,7 @@ impl ser::SerializeTupleStruct for SeqSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(create_r_list(&self.elements))
+        Ok(self.list.into_sexp())
     }
 }
 
@@ -373,32 +351,15 @@ impl ser::SerializeTupleVariant for TupleVariantSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        // `inner_list` arrives unprotected; `make_tagged_list` roots it before
-        // allocating the wrapper list. `self.inner.scope` drops with `self`.
-        let inner_list = create_r_list(&self.inner.elements);
+        let inner_list = self.inner.list.into_sexp();
         Ok(make_tagged_list(self.variant, inner_list))
     }
 }
 
 /// Serializer for maps (HashMap, BTreeMap).
 pub struct MapSerializer {
-    keys: Vec<String>,
-    values: Vec<SEXP>,
-    /// Keeps value SEXPs protected until `.end()` assembles the named list.
-    scope: ProtectScope,
-}
-
-impl MapSerializer {
-    fn new(len: Option<usize>) -> Self {
-        let cap = len.unwrap_or(0);
-        MapSerializer {
-            keys: Vec::with_capacity(cap),
-            values: Vec::with_capacity(cap),
-            // SAFETY: serializers run on the R main thread — every method
-            // allocates through the R API.
-            scope: unsafe { ProtectScope::new() },
-        }
-    }
+    pending_key: Option<String>,
+    list: ListAccumulator,
 }
 
 impl ser::SerializeMap for MapSerializer {
@@ -409,36 +370,34 @@ impl ser::SerializeMap for MapSerializer {
         // Keys must be strings for R named lists
         let key_sexp = key.serialize(RSerializer(()))?;
         let key_str = sexp_to_string(key_sexp)?;
-        self.keys.push(key_str);
+        self.pending_key = Some(key_str);
         Ok(())
     }
 
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        let key = self.pending_key.as_ref().ok_or_else(|| {
+            <RSerdeError as ser::Error>::custom("serialize_value called before serialize_key")
+        })?;
         let val = value.serialize(RSerializer(()))?;
-        let val = unsafe { self.scope.protect_raw(val) };
-        self.values.push(val);
+        self.list.push_named(key, val);
+        self.pending_key = None;
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(create_named_list(&self.keys, &self.values))
+        Ok(self.list.into_sexp())
     }
 }
 
 /// Serializer for structs.
 pub struct StructSerializer {
-    fields: Vec<(&'static str, SEXP)>,
-    /// Keeps field SEXPs protected until `.end()` assembles the named list.
-    scope: ProtectScope,
+    list: ListAccumulator,
 }
 
 impl StructSerializer {
     fn new(len: usize) -> Self {
-        StructSerializer {
-            fields: Vec::with_capacity(len),
-            // SAFETY: serializers run on the R main thread — every method
-            // allocates through the R API.
-            scope: unsafe { ProtectScope::new() },
+        Self {
+            list: ListAccumulator::named(len),
         }
     }
 }
@@ -453,15 +412,12 @@ impl ser::SerializeStruct for StructSerializer {
         value: &T,
     ) -> Result<(), Self::Error> {
         let val = value.serialize(RSerializer(()))?;
-        let val = unsafe { self.scope.protect_raw(val) };
-        self.fields.push((key, val));
+        self.list.push_named(key, val);
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        let names: Vec<&str> = self.fields.iter().map(|(k, _)| *k).collect();
-        let values: Vec<SEXP> = self.fields.iter().map(|(_, v)| *v).collect();
-        Ok(create_named_list_static(&names, &values))
+        Ok(self.list.into_sexp())
     }
 }
 
@@ -484,73 +440,12 @@ impl ser::SerializeStructVariant for StructVariantSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        // `inner` arrives unprotected (the struct's scope dropped inside
-        // `SerializeStruct::end`); `make_tagged_list` protects it before
-        // allocating the wrapper list.
         let inner = ser::SerializeStruct::end(self.inner)?;
         Ok(make_tagged_list(self.variant, inner))
     }
 }
 
 // region: Helper functions
-
-/// Create an unnamed R list from SEXPs.
-fn create_r_list(elements: &[SEXP]) -> SEXP {
-    let n: isize = elements
-        .len()
-        .try_into()
-        .expect("list length exceeds isize::MAX");
-    let sexp = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::VECSXP, n)) };
-
-    for (i, &elem) in elements.iter().enumerate() {
-        let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-        sexp.get().set_vector_elt(idx, elem);
-    }
-
-    sexp.get()
-}
-
-/// Create a named R list from string keys and SEXP values.
-fn create_named_list(keys: &[String], values: &[SEXP]) -> SEXP {
-    debug_assert_eq!(keys.len(), values.len());
-    let n: isize = keys
-        .len()
-        .try_into()
-        .expect("list length exceeds isize::MAX");
-
-    let list = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::VECSXP, n)) };
-    let names = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, n)) };
-
-    for (i, (key, &value)) in keys.iter().zip(values.iter()).enumerate() {
-        let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-        list.get().set_vector_elt(idx, value);
-        names.get().set_string_elt(idx, SEXP::charsxp(key));
-    }
-
-    list.get().set_names(names.get());
-    list.get()
-}
-
-/// Create a named R list from static string keys and SEXP values.
-fn create_named_list_static(keys: &[&str], values: &[SEXP]) -> SEXP {
-    debug_assert_eq!(keys.len(), values.len());
-    let n: isize = keys
-        .len()
-        .try_into()
-        .expect("list length exceeds isize::MAX");
-
-    let list = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::VECSXP, n)) };
-    let names = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, n)) };
-
-    for (i, (&key, &value)) in keys.iter().zip(values.iter()).enumerate() {
-        let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-        list.get().set_vector_elt(idx, value);
-        names.get().set_string_elt(idx, SEXP::charsxp(key));
-    }
-
-    list.get().set_names(names.get());
-    list.get()
-}
 
 /// Create a tagged list: `list(tag = value)`
 ///
