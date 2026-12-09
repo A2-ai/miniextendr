@@ -42,7 +42,7 @@ use core::ffi::c_void;
 /// Since `T::GUARD` is a const, the compiler eliminates the unreachable branches
 /// at monomorphization time — zero runtime overhead for the chosen mode.
 ///
-/// - `Unsafe`: No protection — the closure runs directly.
+/// - `Unsafe`: omits the condition queue and R guard on successful reads.
 /// - `RustUnwind`: Wraps in [`catch_unwind`](std::panic::catch_unwind), converting
 ///   panics to `Rf_error` so they don't unwind through C frames.
 /// - `RUnwind`: Wraps in [`R_UnwindProtect`](crate::sys::R_UnwindProtect), catching
@@ -53,7 +53,15 @@ where
     F: FnOnce() -> R,
 {
     match T::GUARD {
-        AltrepGuard::Unsafe => crate::unwind_protect::Boundary::without_inherited(f),
+        AltrepGuard::Unsafe => {
+            // Even a trivial provider can encounter a framework borrow conflict.
+            let outcome = crate::unwind_protect::Boundary::without_inherited(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+            });
+            outcome.unwrap_or_else(|payload| {
+                guarded_altrep_r_call(|| std::panic::resume_unwind(payload))
+            })
+        }
         AltrepGuard::RustUnwind => crate::ffi_guard::guarded_ffi_call(
             f,
             crate::ffi_guard::GuardMode::CatchUnwind,

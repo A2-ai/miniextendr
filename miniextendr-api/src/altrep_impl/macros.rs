@@ -132,9 +132,12 @@ macro_rules! __impl_altrep_base {
                 if let ::core::option::Option::Some(data2) = unsafe { $crate::altrep_data::materialized_altrep_data2(x) } {
                     return $crate::SexpExt::len(&data2) as $crate::R_xlen_t;
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepLen>::altrep_len(data) as $crate::R_xlen_t
+                (unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        <$ty as $crate::altrep_data::AltrepLen>::altrep_len,
+                    )
+                }) as $crate::R_xlen_t
             }
         }
     };
@@ -149,9 +152,12 @@ macro_rules! __impl_altrep_base {
                 if let ::core::option::Option::Some(data2) = unsafe { $crate::altrep_data::materialized_altrep_data2(x) } {
                     return $crate::SexpExt::len(&data2) as $crate::R_xlen_t;
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepLen>::altrep_len(data) as $crate::R_xlen_t
+                (unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        <$ty as $crate::altrep_data::AltrepLen>::altrep_len,
+                    )
+                }) as $crate::R_xlen_t
             }
 
             const HAS_SERIALIZED_STATE: bool = true;
@@ -162,9 +168,12 @@ macro_rules! __impl_altrep_base {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepSerialize>::serialized_state(data)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        <$ty as $crate::altrep_data::AltrepSerialize>::serialized_state,
+                    )
+                }
             }
 
             const HAS_UNSERIALIZE: bool = true;
@@ -214,9 +223,9 @@ macro_rules! __impl_altrep_base {
 /// Internal macro: impl AltVec with dataptr support
 ///
 /// When `writable = true`, obtains a mutable reference to the data via
-/// `altrep_data1_mut` so that writes through the returned pointer modify
+/// `with_altrep_data_mut` so that writes through the returned pointer modify
 /// the Rust-owned data directly. When `writable = false`, uses the
-/// immutable `altrep_data1_as` + `dataptr_or_null` path, avoiding
+/// shared `with_altrep_data` + `dataptr_or_null` path, avoiding
 /// unnecessary mutable borrows (and, for `Cow`, avoiding a copy-on-write).
 #[macro_export]
 #[doc(hidden)]
@@ -240,30 +249,31 @@ macro_rules! __impl_altvec_dataptr {
 
                 // Try the fast path: direct pointer from the underlying data.
                 let direct = if writable {
-                    let d = unsafe {
-                        <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_mut(x)
-                    };
-                    <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr(d, true)
+                    unsafe {
+                        <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data_mut(
+                            x,
+                            |d| <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr(d, true),
+                        )
+                    }
                         .map(|p| p.cast::<::core::ffi::c_void>())
                 } else {
                     // Read-only: try immutable access first to avoid &mut borrows
                     // and unnecessary copy-on-write for Cow types.
-                    // Scoped block: the &T borrow must end before altrep_extract_mut
-                    // to avoid aliasing &T / &mut T (Stacked Borrows UB).
-                    let ro = {
-                        let d = unsafe {
-                            <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x)
-                        };
-                        <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr_or_null(d)
+                    let ro = unsafe {
+                        <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                            x, <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr_or_null,
+                        )
                     };
                     if let ::core::option::Option::Some(p) = ro {
                         return p.cast_mut().cast::<::core::ffi::c_void>();
                     }
                     // dataptr_or_null returned None — try mutable path.
-                    let d = unsafe {
-                        <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_mut(x)
-                    };
-                    <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr(d, false)
+                    unsafe {
+                        <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data_mut(
+                            x,
+                            |d| <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr(d, false),
+                        )
+                    }
                         .map(|p| p.cast::<::core::ffi::c_void>())
                 };
 
@@ -286,9 +296,12 @@ macro_rules! __impl_altvec_dataptr {
                         return $crate::sys::DATAPTR_RO(data2);
                     }
                 }
-                let d =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr_or_null(d)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::dataptr_or_null,
+                    )
+                }
                     .map(|p| p.cast::<::core::ffi::c_void>())
                     .unwrap_or(::core::ptr::null())
             }
@@ -387,9 +400,12 @@ macro_rules! __impl_altvec_extract_subset {
                 // Convert indx SEXP to slice using SexpExt (avoids raw-ptr-deref lint)
                 let indices = unsafe { $crate::SexpExt::as_slice::<i32>(&indx) };
 
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepExtractSubset>::extract_subset(data, indices)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltrepExtractSubset>::extract_subset(data, indices),
+                    )
+                }
                     .unwrap_or($crate::SEXP::null())
             }
         }
@@ -419,9 +435,11 @@ macro_rules! __impl_alt_elt {
             {
                 return <$elem as $crate::RNativeType>::elt(data2, i.max(0));
             }
-            let data =
-                unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-            <$ty as $trait>::elt(data, i.max(0) as usize)
+            unsafe {
+                <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
+                    <$ty as $trait>::elt(data, i.max(0) as usize)
+                })
+            }
         }
     };
 }
@@ -457,10 +475,12 @@ macro_rules! __impl_alt_get_region {
                     )
                 } as $crate::R_xlen_t;
             }
-            let data =
-                unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
             let len = len as usize;
-            <$ty as $trait>::get_region(data, start as usize, len, buf) as $crate::R_xlen_t
+            (unsafe {
+                <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
+                    <$ty as $trait>::get_region(data, start as usize, len, buf)
+                })
+            }) as $crate::R_xlen_t
         }
     };
 }
@@ -479,11 +499,13 @@ macro_rules! __impl_alt_is_sorted {
             if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                 return $crate::altrep_traits::UNKNOWN_SORTEDNESS;
             }
-            let data =
-                unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-            <$ty as $trait>::is_sorted(data)
-                .map(|s| s.to_r_int())
-                .unwrap_or(i32::MIN)
+            unsafe {
+                <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
+                    <$ty as $trait>::is_sorted(data)
+                })
+            }
+            .map(|s| s.to_r_int())
+            .unwrap_or(i32::MIN)
         }
     };
 }
@@ -502,11 +524,13 @@ macro_rules! __impl_alt_no_na {
             if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                 return 0;
             }
-            let data =
-                unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-            <$ty as $trait>::no_na(data)
-                .map(|b| if b { 1 } else { 0 })
-                .unwrap_or(0)
+            unsafe {
+                <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
+                    <$ty as $trait>::no_na(data)
+                })
+            }
+            .map(|b| if b { 1 } else { 0 })
+            .unwrap_or(0)
         }
     };
 }
@@ -700,9 +724,12 @@ macro_rules! __impl_altinteger_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                match <$ty as $crate::altrep_data::AltIntegerData>::sum(data, narm) {
+                match unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltIntegerData>::sum(data, narm),
+                    )
+                } {
                     ::core::option::Option::Some(s) => match <i32 as ::core::convert::TryFrom<i64>>::try_from(s) {
                         // R reserves the smallest integer for NA.
                         ::core::result::Result::Ok(i) if i != i32::MIN => $crate::SEXP::scalar_integer(i),
@@ -718,9 +745,12 @@ macro_rules! __impl_altinteger_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltIntegerData>::min(data, narm)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltIntegerData>::min(data, narm),
+                    )
+                }
                     .map(|m| $crate::SEXP::scalar_integer(m))
                     .unwrap_or($crate::SEXP::null())
             }
@@ -731,9 +761,12 @@ macro_rules! __impl_altinteger_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltIntegerData>::max(data, narm)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltIntegerData>::max(data, narm),
+                    )
+                }
                     .map(|m| $crate::SEXP::scalar_integer(m))
                     .unwrap_or($crate::SEXP::null())
             }
@@ -807,9 +840,12 @@ macro_rules! __impl_altreal_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltRealData>::sum(data, narm)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltRealData>::sum(data, narm),
+                    )
+                }
                     .map(|s| $crate::SEXP::scalar_real(s))
                     .unwrap_or($crate::SEXP::null())
             }
@@ -820,9 +856,12 @@ macro_rules! __impl_altreal_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltRealData>::min(data, narm)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltRealData>::min(data, narm),
+                    )
+                }
                     .map(|m| $crate::SEXP::scalar_real(m))
                     .unwrap_or($crate::SEXP::null())
             }
@@ -833,9 +872,12 @@ macro_rules! __impl_altreal_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltRealData>::max(data, narm)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltRealData>::max(data, narm),
+                    )
+                }
                     .map(|m| $crate::SEXP::scalar_real(m))
                     .unwrap_or($crate::SEXP::null())
             }
@@ -906,13 +948,14 @@ macro_rules! __impl_altlogical_methods {
                 if let ::core::option::Option::Some(data2) = unsafe { $crate::altrep_data::materialized_altrep_data2(x) } {
                     return <$crate::RLogical as $crate::RNativeType>::elt(data2, i.max(0)).to_i32();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
                 let i = i.max(0) as usize;
-                if let ::core::option::Option::Some(values) = <$ty as $crate::altrep_data::AltLogicalData>::as_r_slice(data) {
-                    return values[i];
-                }
-                <$ty as $crate::altrep_data::AltLogicalData>::elt(data, i).to_r_int()
+                unsafe { <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
+                    if let ::core::option::Option::Some(values) = <$ty as $crate::altrep_data::AltLogicalData>::as_r_slice(data) {
+                        values[i]
+                    } else {
+                        <$ty as $crate::altrep_data::AltLogicalData>::elt(data, i).to_r_int()
+                    }
+                }) }
             }
 
             $crate::__impl_alt_get_region!($ty, $crate::altrep_data::AltLogicalData, i32);
@@ -926,9 +969,12 @@ macro_rules! __impl_altlogical_methods {
                 if unsafe { $crate::altrep_data::altrep_values_written(x) } {
                     return $crate::SEXP::null();
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                match <$ty as $crate::altrep_data::AltLogicalData>::sum(data, narm) {
+                match unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltLogicalData>::sum(data, narm),
+                    )
+                } {
                     ::core::option::Option::Some(s) => {
                         if s >= i32::MIN as i64 && s <= i32::MAX as i64 {
                             $crate::SEXP::scalar_integer(s as i32)
@@ -1103,9 +1149,12 @@ macro_rules! impl_altlist_from_data_generic {
                 $crate::altrep_traits::AltrepGuard::$guard;
 
             fn length(x: $crate::SEXP) -> $crate::R_xlen_t {
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltrepLen>::altrep_len(data) as $crate::R_xlen_t
+                (unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        <$ty as $crate::altrep_data::AltrepLen>::altrep_len,
+                    )
+                }) as $crate::R_xlen_t
             }
         }
 
@@ -1116,9 +1165,12 @@ macro_rules! impl_altlist_from_data_generic {
                 if let ::core::option::Option::Some(data2) = unsafe { $crate::altrep_data::materialized_altrep_data2(x) } {
                     return $crate::SexpExt::vector_elt(&data2, i);
                 }
-                let data =
-                    unsafe { <$ty as $crate::altrep_data::AltrepExtract>::altrep_extract_ref(x) };
-                <$ty as $crate::altrep_data::AltListData>::elt(data, i.max(0) as usize)
+                unsafe {
+                    <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
+                        x,
+                        |data| <$ty as $crate::altrep_data::AltListData>::elt(data, i.max(0) as usize),
+                    )
+                }
             }
 
             const HAS_SET_ELT: bool = true;

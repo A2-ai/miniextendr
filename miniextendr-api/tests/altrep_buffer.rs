@@ -11,9 +11,11 @@ fn native_buffer_preserves_old_pointers_and_current_serialized_values() {
         let x = OwnedProtect::new(Altrep(Buffer::new(vec![1, 2])).into_sexp());
         let old = <Buffer as AltVec>::dataptr(x.get(), true).cast::<i32>();
         *old = 4;
-        <Buffer as AltrepExtract>::altrep_extract_mut(x.get()).edit(|v| {
-            v.resize(4096, 9);
-            v[0] = 7;
+        <Buffer as AltrepExtract>::with_altrep_data_mut(x.get(), |buffer| {
+            buffer.edit(|v| {
+                v.resize(4096, 9);
+                v[0] = 7;
+            })
         });
         assert_eq!(*old, 4);
         assert_eq!(x.get().len(), 4096);

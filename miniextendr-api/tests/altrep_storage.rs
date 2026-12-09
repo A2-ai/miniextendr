@@ -212,9 +212,10 @@ fn vec_callbacks_follow_replaced_allocation() {
         // forcing a different address. No old pointer is dereferenced afterwards.
         let replacement = vec![30i32, 40, 50, 60];
         unsafe {
-            *<Vec<i32> as miniextendr_api::altrep_data::AltrepExtract>::altrep_extract_mut(
+            <Vec<i32> as miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data_mut(
                 x.get(),
-            ) = replacement;
+                |data| *data = replacement,
+            );
         }
         let current_ptr = <Vec<i32> as AltVec>::dataptr_or_null(x.get());
         assert_ne!(old_ptr, current_ptr);
@@ -231,8 +232,10 @@ fn materialized_length_tracks_the_r_buffer() {
         let x = unsafe { OwnedProtect::new(vec![true, false].into_sexp_altrep()) };
         <Vec<bool> as AltVec>::dataptr(x.get(), false);
         unsafe {
-            <Vec<bool> as miniextendr_api::altrep_data::AltrepExtract>::altrep_extract_mut(x.get())
-                .push(true);
+            <Vec<bool> as miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data_mut(
+                x.get(),
+                |data| data.push(true),
+            );
         }
         assert_eq!(<Vec<bool> as Altrep>::length(x.get()), 2);
     });

@@ -53,7 +53,6 @@ fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
             None,
             Some("last".to_owned()),
         ]);
-        let data = unsafe { <LazyStrings as AltrepExtract>::altrep_extract_ref(x.get()) };
 
         // NA is cached like any other value.
         for _ in 0..2 {
@@ -62,26 +61,38 @@ fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
                 SEXP::na_string()
             );
         }
-        assert_eq!(data.calls.get(), 1);
+        assert_eq!(
+            unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
+            1
+        );
         assert!(<LazyStrings as AltVec>::dataptr_or_null(x.get()).is_null());
 
-        data.fail_at.set(Some(2));
+        unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.fail_at.set(Some(2))) };
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             <LazyStrings as AltVec>::dataptr(x.get(), false);
         }));
         assert!(failed.is_err());
-        assert_eq!(data.calls.get(), 3);
-        data.fail_at.set(None);
+        assert_eq!(
+            unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
+            3
+        );
+        unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.fail_at.set(None)) };
 
         // Only the slot the failure left unfilled is converted again.
         let pointer = <LazyStrings as AltVec>::dataptr(x.get(), false);
-        assert_eq!(data.calls.get(), 4);
+        assert_eq!(
+            unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
+            4
+        );
         assert_eq!(<LazyStrings as AltVec>::dataptr(x.get(), false), pointer);
         assert_eq!(
             <LazyStrings as AltString>::elt(x.get(), 1),
             SEXP::na_string()
         );
-        assert_eq!(data.calls.get(), 4);
+        assert_eq!(
+            unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
+            4
+        );
         assert_eq!(
             Vec::<Option<String>>::try_from_sexp(x.get()).unwrap(),
             [Some("first".to_owned()), None, Some("last".to_owned())]
@@ -248,13 +259,15 @@ fn subset(x: SEXP, indices: Vec<i32>) -> Vec<String> {
 fn a_read_only_vector_keeps_its_own_subset() {
     r_test_utils::with_r_thread(|| {
         let x = subset_strings(&["a", "b"]);
-        let data = unsafe { <SubsetStrings as AltrepExtract>::altrep_extract_ref(x.get()) };
         // A read fills the cache; the Rust data is still current.
         let _ = <SubsetStrings as AltString>::elt(x.get(), 0);
         assert!(unsafe { materialized_altrep_data2(x.get()) }.is_some());
 
         assert_eq!(subset(x.get(), vec![2, 1]), ["b", "a"]);
-        assert_eq!(data.subsets.get(), 1);
+        assert_eq!(
+            unsafe { SubsetStrings::with_altrep_data(x.get(), |data| data.subsets.get()) },
+            1
+        );
     });
 }
 
@@ -262,12 +275,14 @@ fn a_read_only_vector_keeps_its_own_subset() {
 fn a_subset_after_a_write_reads_the_written_value() {
     r_test_utils::with_r_thread(|| {
         let x = subset_strings(&["a", "b"]);
-        let data = unsafe { <SubsetStrings as AltrepExtract>::altrep_extract_ref(x.get()) };
         let replacement = unsafe { OwnedProtect::new(SEXP::charsxp("z")) };
         <SubsetStrings as AltString>::set_elt(x.get(), 0, replacement.get());
 
         // The class's own subset would read the stale Rust value; R subsets.
         assert_eq!(subset(x.get(), vec![1, 2]), ["z", "b"]);
-        assert_eq!(data.subsets.get(), 0);
+        assert_eq!(
+            unsafe { SubsetStrings::with_altrep_data(x.get(), |data| data.subsets.get()) },
+            0
+        );
     });
 }

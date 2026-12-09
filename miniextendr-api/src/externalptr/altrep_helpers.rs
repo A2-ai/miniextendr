@@ -4,8 +4,8 @@
 //! in `ExternalPtr` slots. Also provides the `Sidecar` marker type for
 //! `#[r_data]` fields.
 
-use super::{ErasedExternalPtr, ExternalPtr, TypedExternal};
-use crate::SEXP;
+use super::{ExternalPtr, TypedExternal};
+use crate::{SEXP, SexpExt};
 
 /// Extract the ALTREP data1 slot as a typed `ExternalPtr<T>`.
 ///
@@ -24,7 +24,7 @@ use crate::SEXP;
 ///     const HAS_LENGTH: bool = true;
 ///     fn length(x: SEXP) -> R_xlen_t {
 ///         match unsafe { altrep_data1_as::<MyData>(x) } {
-///             Some(ext) => ext.data.len() as R_xlen_t,
+///             Some(ext) => ext.borrow().data.len() as R_xlen_t,
 ///             None => 0,
 ///         }
 ///     }
@@ -32,7 +32,11 @@ use crate::SEXP;
 /// ```
 #[inline]
 pub unsafe fn altrep_data1_as<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T>> {
-    unsafe { ExternalPtr::wrap_sexp(SEXP::altrep_data1_raw(x)) }
+    let slot = unsafe { x.altrep_data1_raw() };
+    if !slot.is_external_ptr() {
+        return None;
+    }
+    unsafe { ExternalPtr::wrap_sexp(slot).map(|handle| handle.rooted()) }
 }
 
 /// Extract the ALTREP data1 slot (unchecked version).
@@ -45,7 +49,11 @@ pub unsafe fn altrep_data1_as<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T
 /// - Must be called from the R main thread (guaranteed in ALTREP callbacks)
 #[inline]
 pub unsafe fn altrep_data1_as_unchecked<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T>> {
-    unsafe { ExternalPtr::wrap_sexp_unchecked(SEXP::altrep_data1_raw_unchecked(x)) }
+    let slot = unsafe { x.altrep_data1_raw_unchecked() };
+    if !slot.is_external_ptr() {
+        return None;
+    }
+    unsafe { ExternalPtr::wrap_sexp_unchecked(slot).map(|handle| handle.rooted()) }
 }
 
 /// Extract the ALTREP data2 slot as a typed `ExternalPtr<T>`.
@@ -58,7 +66,11 @@ pub unsafe fn altrep_data1_as_unchecked<T: TypedExternal>(x: SEXP) -> Option<Ext
 /// - Must be called from the R main thread
 #[inline]
 pub unsafe fn altrep_data2_as<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T>> {
-    unsafe { ExternalPtr::wrap_sexp(x.altrep_data2_raw()) }
+    let slot = unsafe { x.altrep_data2_raw() };
+    if !slot.is_external_ptr() {
+        return None;
+    }
+    unsafe { ExternalPtr::wrap_sexp(slot).map(|handle| handle.rooted()) }
 }
 
 /// Extract the ALTREP data2 slot (unchecked version).
@@ -71,68 +83,11 @@ pub unsafe fn altrep_data2_as<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T
 /// - Must be called from the R main thread (guaranteed in ALTREP callbacks)
 #[inline]
 pub unsafe fn altrep_data2_as_unchecked<T: TypedExternal>(x: SEXP) -> Option<ExternalPtr<T>> {
-    unsafe { ExternalPtr::wrap_sexp_unchecked(x.altrep_data2_raw_unchecked()) }
-}
-
-/// Get a mutable reference to data in ALTREP data1 slot via `ErasedExternalPtr`.
-///
-/// This is useful for ALTREP methods that need to mutate the underlying data.
-///
-/// # Safety
-///
-/// - `x` must be a valid ALTREP SEXP
-/// - Must be called from the R main thread
-/// - The caller must ensure no other references to the data exist
-///
-/// # Example
-///
-/// ```ignore
-/// fn dataptr(x: SEXP, _writable: bool) -> *mut c_void {
-///     match unsafe { altrep_data1_mut::<MyData>(x) } {
-///         Some(data) => data.buffer.as_mut_ptr().cast(),
-///         None => core::ptr::null_mut(),
-///     }
-/// }
-/// ```
-///
-/// Takes no `RefCell` borrow: the ALTREP callbacks read their data unchecked
-/// until #2103 measures the checked read.
-#[inline]
-pub unsafe fn altrep_data1_mut<T: TypedExternal>(x: SEXP) -> Option<&'static mut T> {
-    unsafe { data1_value_mut(ErasedExternalPtr::from_sexp(SEXP::altrep_data1_raw(x))) }
-}
-
-/// Get a mutable reference to data in ALTREP data1 slot (unchecked version).
-///
-/// Skips thread safety checks for performance-critical ALTREP callbacks.
-///
-/// # Safety
-///
-/// - `x` must be a valid ALTREP SEXP
-/// - Must be called from the R main thread (guaranteed in ALTREP callbacks)
-/// - The caller must ensure no other references to the data exist
-#[inline]
-pub unsafe fn altrep_data1_mut_unchecked<T: TypedExternal>(x: SEXP) -> Option<&'static mut T> {
-    unsafe {
-        data1_value_mut(ErasedExternalPtr::from_sexp(
-            SEXP::altrep_data1_raw_unchecked(x),
-        ))
+    let slot = unsafe { x.altrep_data2_raw_unchecked() };
+    if !slot.is_external_ptr() {
+        return None;
     }
-}
-
-/// The `T` that `erased` holds, with no `RefCell` borrow.
-///
-/// # Safety
-///
-/// As for [`altrep_data1_mut`]. The `'static` lifetime is sound for the
-/// callback: R's GC protects the ALTREP object, and so its data1, while the
-/// callback runs.
-#[inline]
-unsafe fn data1_value_mut<T: TypedExternal>(erased: ErasedExternalPtr) -> Option<&'static mut T> {
-    erased
-        .downcast_cell_ptr::<T>()
-        // SAFETY: caller contract; `RefCell::as_ptr` may be written through.
-        .map(|cell| unsafe { &mut *(*cell).as_ptr() })
+    unsafe { ExternalPtr::wrap_sexp_unchecked(slot).map(|handle| handle.rooted()) }
 }
 
 // Tests for ExternalPtr require R runtime, so they are in rpkg/src/rust/lib.rs

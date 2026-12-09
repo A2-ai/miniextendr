@@ -29,20 +29,22 @@ macro_rules! impl_shared_slice {
                         .try_into()
                         .expect("ALTREP length exceeds R_xlen_t");
                 }
-                unsafe { Self::altrep_extract_ref(x) }
-                    .len()
+                unsafe { Self::with_altrep_data(x, |data| data.len()) }
                     .try_into()
                     .expect("ALTREP length exceeds R_xlen_t")
             }
 
             const HAS_DUPLICATE: bool = true;
             fn duplicate(x: SEXP, _deep: bool) -> SEXP {
-                let data = unsafe { Self::altrep_extract_ref(x) };
-                let owner = if $owner::strong_count(data) == 1 && $owner::weak_count(data) == 0 {
-                    // This allocation may have an outstanding R pointer.
-                    $owner::<[$elem]>::from(data.as_ref())
-                } else {
-                    $owner::clone(data)
+                let owner = unsafe {
+                    Self::with_altrep_data(x, |data| {
+                        if $owner::strong_count(data) == 1 && $owner::weak_count(data) == 0 {
+                            // This allocation may have an outstanding R pointer.
+                            $owner::<[$elem]>::from(data.as_ref())
+                        } else {
+                            $owner::clone(data)
+                        }
+                    })
                 };
                 let out = unsafe { OwnedProtect::new(crate::Altrep(owner).into_sexp()) };
                 if let Some(data2) = unsafe { materialized_altrep_data2(x) } {
@@ -61,7 +63,7 @@ macro_rules! impl_shared_slice {
                 if unsafe { altrep_values_written(x) } {
                     return SEXP::null();
                 }
-                unsafe { Self::altrep_extract_ref(x) }.to_vec().into_sexp()
+                unsafe { Self::with_altrep_data(x, |data| data.to_vec()) }.into_sexp()
             }
 
             const HAS_UNSERIALIZE: bool = true;

@@ -5,6 +5,25 @@ is_altrep <- function(x) miniextendr:::unsafe_C_altrep_sexp_is_altrep(x)
 
 # region: duplicate = "clone" -------------------------------------------------
 
+test_that("a generated ALTREP handle roots data1 under gctorture", {
+  skip_gc_stress_if_disabled()
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE), add = TRUE)
+  expect_identical(miniextendr:::gc_stress_altrep_checked_borrow(), 37L)
+})
+
+test_that("ALTREP callbacks release checked data1 borrows on every exit", {
+  x <- miniextendr:::altrep_cloned_ints(c(10L, 20L))
+  visit <- miniextendr:::altrep_visit_cloned_ints
+  expect_identical(visit(x, function() length(x), FALSE), 2L)
+  expect_error(visit(x, function() length(x), TRUE), class = "miniextendr_borrow_conflict")
+  expect_error(visit(x, function() stop("provider exit"), FALSE), "provider exit")
+  expect_identical(visit(x, function() 17L, TRUE), 17L)
+  got <- withRestarts(visit(x, function() invokeRestart("leave", 8L), TRUE), leave = identity)
+  expect_identical(got, 8L)
+  expect_identical(x[[2L]], 20L)
+})
+
 test_that("a clone-policy copy takes the write and stays ALTREP", {
   x <- miniextendr:::altrep_cloned_ints(c(10L, 20L, 30L))
   y <- x
