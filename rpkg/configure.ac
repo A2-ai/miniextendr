@@ -1036,17 +1036,13 @@ AC_CONFIG_COMMANDS([cargo-lockfile-compat],
 ],
 [CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG" SED="$SED"])
 
-dnl ---- 5) Ensure Cargo.lock exists; touch Cargo.toml to force rebuild ----
+dnl ---- 5) Ensure Cargo.lock exists ----
 AC_CONFIG_COMMANDS([post-config],
 [
   if test ! -f "src/rust/Cargo.lock"; then
     $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
   fi
-
-  dnl Touch Cargo.toml so make rebuilds the staticlib when CARGO_TARGET_DIR
-  dnl points at a shared location that already has artifacts (e.g. R CMD check).
-  touch "$ABS_RPKG_SRC/rust/Cargo.toml"
 ],
-[ABS_RPKG_SRC="$abs_rpkg_src" CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"])
+[CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"])
 
 AC_OUTPUT
