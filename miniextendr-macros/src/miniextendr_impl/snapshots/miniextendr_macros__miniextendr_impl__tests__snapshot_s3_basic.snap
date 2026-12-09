@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 5198
 expression: generate_s3_r_wrapper(&parsed)
 ---
 # Counter::new (<unspecified>:1:1)
@@ -18,6 +17,7 @@ new_counter <- function(value) {
 }
 
 # Counter::get (<unspecified>:1:1)
+.__MX_GENERIC_DOC__(kind="S3", generic="get", class="Counter", export=true)
 #' @title S3 generic for `get`
 #' @description S3 generic for `get`
 #' @name get.Counter
@@ -58,6 +58,7 @@ get.Counter <- function(x, ...) {
 }
 
 # Counter::increment (<unspecified>:1:1)
+.__MX_GENERIC_DOC__(kind="S3", generic="increment", class="Counter", export=true)
 #' @title S3 generic for `increment`
 #' @description S3 generic for `increment`
 #' @name increment.Counter

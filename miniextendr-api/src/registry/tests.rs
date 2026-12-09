@@ -1262,7 +1262,7 @@ fn test_resolve_generic_doc_markers_single_class() {
         "  get_value <- S7::new_generic(\"get_value\", \"x\", function(x, ...) S7::S7_dispatch())\n",
         "}\n",
     );
-    let output = resolve_generic_doc_markers(input.to_string());
+    let output = resolve_generic_doc_markers(input.to_string(), &[]);
 
     // Marker must be gone
     assert!(!output.contains(".__MX_GENERIC_DOC__"));
@@ -1287,7 +1287,7 @@ fn test_resolve_generic_doc_markers_two_classes_one_generic() {
         "\n",
         "line_b\n",
     );
-    let output = resolve_generic_doc_markers(input.to_string());
+    let output = resolve_generic_doc_markers(input.to_string(), &[]);
 
     // No markers remain
     assert!(!output.contains(".__MX_GENERIC_DOC__"));
@@ -1310,7 +1310,7 @@ fn test_resolve_generic_doc_markers_external_generic_excluded() {
     // External generics (has_generic_override) do NOT emit markers.
     // Verify that content without any markers passes through unchanged.
     let input = "if (!exists(\"size\", mode = \"function\")) {\n  size <- S7::new_external_generic(\"vctrs\", \"size\")\n}\n";
-    let output = resolve_generic_doc_markers(input.to_string());
+    let output = resolve_generic_doc_markers(input.to_string(), &[]);
     // Content should be identical (the line-by-line reconstruction adds \n)
     let output_trimmed: Vec<&str> = output.lines().collect();
     let input_trimmed: Vec<&str> = input.lines().collect();
@@ -1323,7 +1323,7 @@ fn test_resolve_generic_doc_markers_no_dots() {
         r#".__MX_GENERIC_DOC__(kind="S7", generic="strict_fn", class="A", export=true, dispatch="x", no_dots=true)"#,
         "\n",
     );
-    let output = resolve_generic_doc_markers(input.to_string());
+    let output = resolve_generic_doc_markers(input.to_string(), &[]);
     // no_dots=true → @param ... must NOT appear in the standalone block
     assert!(!output.contains("@param ..."));
     // @param x must appear
@@ -1337,7 +1337,7 @@ fn test_resolve_generic_doc_markers_s4() {
         "\n",
         "if (!methods::isGeneric(\"s4_compute\")) methods::setGeneric(\"s4_compute\", function(x, ...) standardGeneric(\"s4_compute\"))\n",
     );
-    let output = resolve_generic_doc_markers(input.to_string());
+    let output = resolve_generic_doc_markers(input.to_string(), &[]);
     assert!(!output.contains(".__MX_GENERIC_DOC__"));
     assert!(output.contains("#' @name s4_compute"));
     assert!(output.contains("an S4 generic"));
@@ -1354,7 +1354,7 @@ fn test_resolve_generic_doc_markers_quotes_operator_exports() {
         let input = format!(
             ".__MX_GENERIC_DOC__(kind=\"S7\", generic=\"{generic}\", class=\"Foo\", export=true, dispatch=\"x\", no_dots=false)\n"
         );
-        let output = resolve_generic_doc_markers(input);
+        let output = resolve_generic_doc_markers(input, &[]);
         // Must match the method block's directive (`naming::r_namespace_name`
         // in miniextendr-macros); `export([[)` would not parse.
         assert!(
@@ -1372,13 +1372,71 @@ fn test_resolve_generic_doc_markers_quotes_operator_exports() {
     }
     let output = resolve_generic_doc_markers(
         r#".__MX_GENERIC_DOC__(kind="S7", generic="get", class="Foo", export=true, dispatch="x", no_dots=false)"#
-            .to_string(),
+            .to_string(), &[],
     );
     assert!(
         output.contains("#' @rawNamespace export(get)\n"),
         "{output}"
     );
     assert!(output.contains("#' The `get()` generic\n"), "{output}");
+}
+
+#[test]
+fn s3_generic_help_links_shared_methods_once_and_preserves_authored_aliases() {
+    let owned = |name: &str, class: &str| {
+        format!(r#".__MX_GENERIC_DOC__(kind="S3", generic="{name}", class="{class}", export=true)"#)
+    };
+    let mut markers = vec![
+        owned("shared", "B"),
+        owned("shared", "A"),
+        owned("shared", "B"),
+    ];
+    markers.extend(
+        [
+            "authored",
+            "other",
+            "continued",
+            "implicit",
+            "hidden",
+            "mixed",
+            "generated",
+        ]
+        .map(|name| owned(name, "A")),
+    );
+    markers.push("#' A Rust-authored topic\n#' @aliases generated\nNULL".to_string());
+    markers.push(
+        r#".__MX_GENERIC_DOC__(kind="S7", generic="mixed", class="Seven", export=true)"#
+            .to_string(),
+    );
+    let topics = hand_written(
+        "R/topics.R",
+        "\
+#' Our chosen title
+#' @name authored
+#' @aliases other
+#'   continued
+NULL
+#' Our function
+implicit <- function(x) x
+#' No generated help here
+#' @name hidden
+#' @noRd
+NULL",
+    );
+    let result = resolve_generic_doc_markers(markers.join("\n"), &[topics]);
+    assert!(!result.contains(".__MX_GENERIC_DOC__"));
+    assert_eq!(result.matches("#' @name shared\n").count(), 1);
+    assert_eq!(result.matches(r"\link[=shared.A]{A}").count(), 1);
+    assert_eq!(result.matches(r"\link[=shared.B]{B}").count(), 1);
+    assert!(result.contains("is an S3 generic"));
+    assert!(!result.contains("@rawNamespace export(shared)"));
+    for name in ["authored", "other", "continued", "implicit", "generated"] {
+        assert!(!result.contains(&format!("#' @name {name}\n")), "{result}");
+    }
+    assert!(result.contains("#' @name hidden\n"));
+    assert_eq!(result.matches("#' @name mixed\n").count(), 1);
+    assert!(result.contains("mixed()` is an S7 generic"));
+    assert!(result.contains("@rawNamespace export(mixed)"));
 }
 
 #[test]

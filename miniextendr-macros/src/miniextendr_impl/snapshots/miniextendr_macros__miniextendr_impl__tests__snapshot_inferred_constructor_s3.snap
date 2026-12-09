@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 8928
 expression: "generate_s3_r_wrapper(&inferred_reading(ClassSystem::S3))"
 ---
 # Reading::from_value (<unspecified>:1:1)
@@ -19,6 +18,7 @@ new_reading <- function(value) {
 }
 
 # Reading::value (<unspecified>:1:1)
+.__MX_GENERIC_DOC__(kind="S3", generic="value", class="Reading", export=true)
 #' @title S3 generic for `value`
 #' @description S3 generic for `value`
 #' @name value.Reading

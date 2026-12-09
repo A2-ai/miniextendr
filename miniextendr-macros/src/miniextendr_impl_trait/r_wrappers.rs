@@ -74,7 +74,7 @@ pub(super) fn generate_trait_r_wrapper(
         class_has_no_rd,
         internal,
         noexport,
-        impl_preconditions,
+        ..
     } = opts;
     reject_unsupported_describe_in(methods, class_system)?;
     check_trait_method_formals(methods, class_system)?;
@@ -86,7 +86,7 @@ pub(super) fn generate_trait_r_wrapper(
         ClassSystem::S7 => generate_trait_s7_r_wrapper,
         ClassSystem::R6 => generate_trait_r6_r_wrapper,
     };
-    let result = generate(type_ident, trait_name, methods, consts, impl_preconditions);
+    let result = generate(type_ident, trait_name, methods, consts, &opts);
 
     // When the impl block has @noRd, suppress documentation generation. A plain
     // `noexport` (without `internal`) is folded into the same gate — it must
@@ -502,7 +502,7 @@ fn generate_trait_env_r_wrapper(
     trait_name: &syn::Ident,
     methods: &[TraitMethod],
     consts: &[TraitConst],
-    impl_preconditions: Option<bool>,
+    opts: &TraitWrapperOpts,
 ) -> String {
     use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
 
@@ -530,7 +530,7 @@ fn generate_trait_env_r_wrapper(
     for method in methods {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
 
         // Trait-namespace assignment target (`Type$Trait$method`), owned by
         // `trait_namespace_target` — see #1141. `symbol` is its R-code form.
@@ -621,7 +621,7 @@ fn generate_trait_s3_r_wrapper(
     trait_name: &syn::Ident,
     methods: &[TraitMethod],
     consts: &[TraitConst],
-    impl_preconditions: Option<bool>,
+    opts: &TraitWrapperOpts,
 ) -> String {
     use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
 
@@ -658,10 +658,15 @@ fn generate_trait_s3_r_wrapper(
         let receiver = method.receiver.as_deref().unwrap_or("x");
         let s3_method_name = format!("{generic_name}.{class_str}");
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions)
+            .with_impl_preconditions(opts.impl_preconditions)
             .with_call_attribution(crate::r_wrapper_builder::CallAttribution::Generic);
 
         if method.generic.is_none() {
+            if !opts.internal && !opts.noexport && !opts.class_has_no_rd {
+                lines.push(format!(
+                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_str}", export=true)"#
+                ));
+            }
             // S3 generic roxygen (only create if doesn't exist). The type-qualified
             // @name avoids duplicate aliases across types, but it is also the S3
             // method's own name, so the generic block must follow a method-level
@@ -806,7 +811,7 @@ fn generate_trait_s3_r_wrapper(
     for method in &static_methods {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::S3);
 
         // Static method roxygen: the intro line (the block's title), the
@@ -871,7 +876,7 @@ fn generate_trait_s4_r_wrapper(
     trait_name: &syn::Ident,
     methods: &[TraitMethod],
     consts: &[TraitConst],
-    impl_preconditions: Option<bool>,
+    opts: &TraitWrapperOpts,
 ) -> String {
     use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
 
@@ -917,7 +922,7 @@ fn generate_trait_s4_r_wrapper(
             .unwrap_or_else(|| format!("s4_trait_{}_{}", trait_name, method.r_method_name()));
         let receiver = method.receiver.as_deref().unwrap_or("x");
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
 
         // Build full parameter list (x first, then others, then ...)
         let full_params = crate::r_class_formatter::instance_formals(
@@ -1003,7 +1008,7 @@ fn generate_trait_s4_r_wrapper(
     for method in &static_methods {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
         let fn_name = ctx.namespace_target(ClassSystem::S4);
         // The wrapper writer names the member when its name collides.
         lines.push(member_line(trait_name, &method.ident));
@@ -1085,7 +1090,7 @@ fn generate_trait_s7_r_wrapper(
     trait_name: &syn::Ident,
     methods: &[TraitMethod],
     consts: &[TraitConst],
-    impl_preconditions: Option<bool>,
+    opts: &TraitWrapperOpts,
 ) -> String {
     use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
 
@@ -1125,7 +1130,7 @@ fn generate_trait_s7_r_wrapper(
     for method in &instance_methods {
         let generic_name = format!("s7_trait_{}_{}", trait_name, method.r_method_name());
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
         // The wrapper writer names the member when its shortcut collides.
         lines.push(member_line(trait_name, &method.ident));
 
@@ -1302,7 +1307,7 @@ fn generate_trait_s7_r_wrapper(
     for method in &static_methods {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
 
         lines.push(format!(
             "#' Static trait method {}::{}()",
@@ -1388,7 +1393,7 @@ fn generate_trait_r6_r_wrapper(
     trait_name: &syn::Ident,
     methods: &[TraitMethod],
     consts: &[TraitConst],
-    impl_preconditions: Option<bool>,
+    opts: &TraitWrapperOpts,
 ) -> String {
     use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
 
@@ -1424,7 +1429,7 @@ fn generate_trait_r6_r_wrapper(
     // Generate instance methods in the Type$Trait$ namespace
     for method in &instance_methods {
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::R6);
 
         // The injected receiver cannot collide with a Rust parameter.
@@ -1471,7 +1476,7 @@ fn generate_trait_r6_r_wrapper(
     for method in &static_methods {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(impl_preconditions);
+            .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::R6);
 
         lines.push(format!(
