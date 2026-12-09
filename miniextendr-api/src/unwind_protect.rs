@@ -65,8 +65,8 @@ use std::{
     cell::{Cell, OnceCell},
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::OnceLock,
     sync::mpsc::{Receiver, SyncSender, sync_channel},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 // region: raise_rust_condition_via_stop — Approach 3 for ALTREP RUnwind path
@@ -248,6 +248,7 @@ impl Boundary {
     /// Become the innermost boundary on this thread.
     #[inline]
     pub(crate) fn enter() -> Self {
+        release_pending_roots();
         let id = LAST_BOUNDARY.with(|last| {
             let id = last.get() + 1;
             last.set(id);
@@ -366,66 +367,71 @@ impl Drop for RUnwind {
     /// exit is abandoned: R carries on from where the evaluation stopped, as
     /// after `R_tryEval`. Release the token, on R's main thread: dropped on
     /// another thread (code that moved the caught payload there), it goes to
-    /// the main thread over [`ABANDONED_SENDER`] and the next evaluation
-    /// releases it.
-    ///
-    /// Off the main thread the token is sent with `try_send`, never `send`: the
-    /// main thread may be joining the dropping thread, and a blocking send
-    /// would wait for it forever. When the channel is full (more than
-    /// [`ABANDONED_CAPACITY`] exits dropped off the main thread between two
-    /// evaluations) or not open yet, the token stays preserved, and R keeps
-    /// the value the exit carried: a leak, not a crash.
+    /// the main thread with the other preserved objects.
     fn drop(&mut self) {
-        if crate::is_r_main_thread() {
-            unsafe { sys::R_ReleaseObject(self.token) }
-        } else if let Some(tx) = ABANDONED_SENDER.get() {
-            let _ = tx.try_send(self.token);
-        }
+        // SAFETY: this exit owns one preserved continuation token.
+        unsafe { release_preserved(self.token) };
     }
 }
 
-/// Capacity of the channel carrying abandoned exits' tokens and kept
-/// condition objects to R's main thread.
-const ABANDONED_CAPACITY: usize = 64;
-
-/// Sending end of the channel for R objects dropped off R's main thread,
-/// where `R_ReleaseObject` would race R: the tokens of abandoned R exits, and
-/// the condition objects kept as causes
-/// ([`RConditionObject`](crate::condition::RConditionObject)). Any thread
-/// sends on it.
-pub(crate) static ABANDONED_SENDER: OnceLock<SyncSender<SEXP>> = OnceLock::new();
-
+/// A worker cannot wait for the main thread to receive: it may be joining
+/// that worker. The usual drop fits in this channel without allocation.
+static RELEASE_SENDER: OnceLock<SyncSender<SEXP>> = OnceLock::new();
 thread_local! {
-    /// Receiving end of the abandoned-token channel: set on the thread that
-    /// opened it (R's main thread), empty on every other thread.
-    static ABANDONED_RECEIVER: OnceCell<Receiver<SEXP>> = const { OnceCell::new() };
+    static RELEASE_RECEIVER: OnceCell<Receiver<SEXP>> = const { OnceCell::new() };
 }
 
-/// Open the abandoned-token channel and keep its receiving end on the current
-/// thread. [`crate::miniextendr_runtime_init`] calls it on R's main thread;
-/// only the first call opens it.
-pub(crate) fn open_abandoned_channel() {
-    ABANDONED_SENDER.get_or_init(|| {
-        let (tx, rx) = sync_channel(ABANDONED_CAPACITY);
-        ABANDONED_RECEIVER.with(|cell| {
+/// A batch of Arrow buffers can exceed the channel capacity in one drop.
+/// Each spill entry owns one already-preserved root. The mutex only protects
+/// the vector; a thread never holds it while calling R or joining a worker.
+static RELEASE_OVERFLOW: OnceLock<Mutex<Vec<SEXP>>> = OnceLock::new();
+
+pub(crate) fn open_release_channel() {
+    RELEASE_SENDER.get_or_init(|| {
+        let (tx, rx) = sync_channel(64);
+        RELEASE_RECEIVER.with(|cell| {
             cell.get_or_init(|| rx);
         });
         tx
     });
 }
 
-/// Release the objects dropped off the main thread (abandoned exits' tokens,
-/// kept condition objects). An empty channel
-/// is the fast path: `try_iter` stops at once.
+/// Release one precious-list entry on R's main thread. A drop elsewhere
+/// transfers ownership to the next main-thread call boundary.
 ///
 /// # Safety
 ///
-/// R's main thread.
-unsafe fn release_abandoned_off_main() {
-    ABANDONED_RECEIVER.with(|cell| {
+/// The caller transfers exactly one live `R_PreserveObject(object)` entry.
+pub(crate) unsafe fn release_preserved(object: SEXP) {
+    if crate::is_r_main_thread() {
+        unsafe { sys::R_ReleaseObject(object) };
+    } else if !RELEASE_SENDER
+        .get()
+        .is_some_and(|tx| tx.try_send(object).is_ok())
+    {
+        RELEASE_OVERFLOW
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(object);
+    }
+}
+
+/// Only the thread that initialized R has a receiver. Detach the overflow
+/// batch before releasing anything, so workers can keep transferring roots.
+pub(crate) fn release_pending_roots() {
+    RELEASE_RECEIVER.with(|cell| {
         if let Some(rx) = cell.get() {
-            for token in rx.try_iter() {
-                unsafe { sys::R_ReleaseObject(token) };
+            for object in rx.try_iter() {
+                // SAFETY: receiving takes ownership of that preserved entry.
+                unsafe { sys::R_ReleaseObject(object) };
+            }
+            if let Some(overflow) = RELEASE_OVERFLOW.get() {
+                let batch =
+                    std::mem::take(&mut *overflow.lock().unwrap_or_else(PoisonError::into_inner));
+                for object in batch {
+                    unsafe { sys::R_ReleaseObject(object) };
+                }
             }
         }
     });
@@ -625,7 +631,7 @@ pub unsafe fn call_unwinding(
 
     let boundary = BOUNDARY.with(Cell::get);
     Boundary::without_inherited(|| unsafe {
-        release_abandoned_off_main();
+        release_pending_roots();
         let token = SPARE_TOKEN.with(Cell::take).unwrap_or_else(|| {
             let token = sys::R_MakeUnwindCont();
             sys::R_PreserveObject(token);

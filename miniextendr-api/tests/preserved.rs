@@ -104,3 +104,61 @@ fn handles_hold_values_across_allocations() {
 fn ints(value: &Preserved) -> &[i32] {
     unsafe { value.as_slice::<i32>() }
 }
+
+// R weak references accept an environment as their key. Attach one to the
+// source so it lives exactly as long as the vector or connection being watched.
+#[cfg(any(feature = "arrow", feature = "indicatif"))]
+fn watch_source(source: miniextendr_api::SEXP) -> Preserved {
+    use miniextendr_api::{ProtectScope, Rboolean, SEXP, sys};
+    unsafe {
+        let scope = ProtectScope::new();
+        let key = scope.new_env(sys::R_EmptyEnv, false, 0).get();
+        sys::Rf_setAttrib(source, sys::Rf_install(c"mx_watch".as_ptr()), key);
+        Preserved::new(sys::R_MakeWeakRef(
+            key,
+            SEXP::nil(),
+            SEXP::nil(),
+            Rboolean::FALSE,
+        ))
+    }
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn a_batch_of_worker_releases_keeps_each_arrow_source_until_the_next_call() {
+    use miniextendr_api::{
+        SEXP, arrow_impl::alloc_r_backed_buffer, sys, unwind_protect::with_r_unwind_protect,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let (buffers, watches): (Vec<_>, Vec<_>) = (0..100)
+            .map(|_| {
+                let (buffer, source) = alloc_r_backed_buffer::<i32>(4);
+                (buffer, watch_source(source))
+            })
+            .unzip();
+        std::thread::spawn(move || drop(buffers)).join().unwrap();
+        sys::R_gc();
+        assert!(watches.iter().all(|w| !sys::R_WeakRefKey(**w).is_nil()));
+        with_r_unwind_protect(SEXP::nil, None);
+        sys::R_gc();
+        assert!(watches.iter().all(|w| sys::R_WeakRefKey(**w).is_nil()));
+    });
+}
+
+#[cfg(feature = "indicatif")]
+#[test]
+fn a_terminal_dropped_on_a_worker_releases_its_connection_on_the_next_call() {
+    use miniextendr_api::{
+        SEXP, connection::RStderr, progress::RTerm, sys, unwind_protect::with_r_unwind_protect,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let term = RTerm::new(RStderr, 80);
+        let watch = watch_source(term.sexp());
+        std::thread::spawn(move || drop(term)).join().unwrap();
+        sys::R_gc();
+        assert!(!sys::R_WeakRefKey(*watch).is_nil());
+        with_r_unwind_protect(SEXP::nil, None);
+        sys::R_gc();
+        assert!(sys::R_WeakRefKey(*watch).is_nil());
+    });
+}

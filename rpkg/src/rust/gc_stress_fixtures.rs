@@ -3978,6 +3978,23 @@ pub fn gc_stress_reader_enum_map() {
 
 // region: Arrow RecordBatch materialization (#867)
 
+/// Keep R-backed Arrow buffers reachable while their worker releases await the next call.
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn gc_stress_arrow_worker_release() {
+    // webR runs without native worker threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use miniextendr_api::arrow_impl::alloc_r_backed_buffer;
+        let buffers: Vec<_> = (0..70)
+            .map(|_| unsafe { alloc_r_backed_buffer::<i32>(4).0 })
+            .collect();
+        std::thread::spawn(move || drop(buffers)).join().unwrap();
+        unsafe { miniextendr_api::sys::R_gc() };
+        miniextendr_api::unwind_protect::with_r_unwind_protect(SEXP::nil, None);
+    }
+}
+
 /// Materialize a `RecordBatch` whose columns are *sliced views* of R-backed
 /// Arrow buffers, exercising `RecordBatch::into_sexp` → `arrow_array_to_sexp`
 /// → the per-array zero-copy SEXP-recovery path under GC pressure.
