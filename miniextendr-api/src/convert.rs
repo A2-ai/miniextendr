@@ -376,11 +376,14 @@ pub unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
             SEXPTYPE::CPLXSXP => gather_native::<Rcomplex>(src, idx),
             SEXPTYPE::STRSXP => {
                 // Write-barriered CHARSXP-pointer array — copy element-by-element.
-                let out = crate::sys::Rf_allocVector(SEXPTYPE::STRSXP, idx.len() as isize);
+                // Reading an ALTREP string element can allocate while the gather is in progress.
+                let out = crate::OwnedProtect::new(crate::SEXP::alloc_strsxp(
+                    isize::try_from(idx.len()).expect("row count exceeds R's vector length limit"),
+                ));
                 for (j, &row_i) in idx.iter().enumerate() {
                     out.set_string_elt(j as isize, src.string_elt(row_i as isize));
                 }
-                out
+                *out
             }
             SEXPTYPE::VECSXP => {
                 // Write-barriered SEXP-pointer array (list-column) — element-by-element.

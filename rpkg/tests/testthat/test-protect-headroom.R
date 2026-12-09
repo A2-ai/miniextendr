@@ -145,6 +145,13 @@ test_that("RCall and RCallValue with n arguments", {
   expect_identical(fits_headroom(function() given_call_roundtrip(call)), call)
 })
 
+test_that("select_rows gathers and repairs character row names within fixed headroom", {
+  df <- data.frame(value = seq_len(n), row.names = as.character(seq_len(n)))
+  idx <- c(seq_len(n), 1L)
+  out <- fits_headroom(function() miniextendr:::dataframe_select_rows(df, idx))
+  expect_identical(rownames(out), make.unique(rownames(df)[idx]))
+})
+
 test_that("#[derive(DataFrameRow)] over n rows", {
   df <- data.frame(
     x = as.double(seq_len(n)),

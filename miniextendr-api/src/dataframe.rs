@@ -649,8 +649,8 @@ impl DataFrame {
 
     /// Keep only the rows at the given 0-based indices, in order.
     ///
-    /// Subsets every column to the specified rows and rebuilds compact integer
-    /// `row.names`. Used by the enum reader to densify a flattened sub-frame
+    /// Subsets every column and any character row names to the specified rows.
+    /// Used by the enum reader to densify a flattened sub-frame
     /// before recursing into the inner type's reader, and by group iteration.
     ///
     /// A row is a row of every column, as in `df[idx, , drop = FALSE]`:
@@ -672,8 +672,10 @@ impl DataFrame {
     /// # Frame attributes
     ///
     /// The new frame keeps every attribute of the input frame except `names`
-    /// (the columns' names, as before) and `row.names` (fresh, `1:length(idx)`):
-    /// its `class`, and anything else on the frame, such as a `units` map
+    /// (the columns' names, as before) and `row.names`. Character row names follow
+    /// the selection, with duplicates repaired by base R's `make.unique()`.
+    /// Integer row names are rebuilt as a compact sequence. The frame keeps
+    /// its `class` and anything else on the frame, such as a `units` map
     /// describing some columns or a package's metadata. This is what
     /// `dplyr::slice()` (`dplyr_row_slice()` / `dplyr_reconstruct()`),
     /// `vctrs::vec_slice()`, tibble's `[` and base `[.data.frame` keep on a row
@@ -704,8 +706,14 @@ impl DataFrame {
     ///
     /// Returns an owned, GC-rooted [`BuiltDataFrame`] — see
     /// [`drop`](Self::drop)'s rooting note (#1247).
+    ///
+    /// # Panics
+    ///
+    /// Panics if a row index is outside the frame.
     #[must_use]
     pub fn select_rows(self, idx: &[usize]) -> BuiltDataFrame {
+        let nrow = self.nrow();
+        assert!(idx.iter().all(|&row| row < nrow), "row index out of bounds");
         unsafe {
             let out = select_frame_rows(self.sexp, idx);
             // Root before the guard drops (see `drop` for the ordering argument).
@@ -866,7 +874,6 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
     unsafe {
         let names_sexp = frame.get_names();
         let ncol = frame.xlength();
-        let new_nrow = i32::try_from(idx.len()).expect("row count exceeds i32::MAX");
 
         let new_list = crate::OwnedProtect::new(SEXP::alloc_list(ncol));
         {
@@ -894,13 +901,21 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
         // too, so it runs before the fresh ones are set below.
         copy_frame_attrs(frame, *new_list, false);
 
-        // Set compact integer row.names (c(NA_integer_, -new_nrow)).
-        let (row_names, rn) = crate::into_r::alloc_r_vector::<i32>(2);
-        {
-            let _rn_guard = crate::OwnedProtect::new(row_names);
-            rn[0].write(i32::MIN);
-            rn[1].write(-new_nrow);
-            new_list.set_row_names(row_names);
+        let row_names = frame.get_row_names();
+        if row_names.type_of() == SEXPTYPE::STRSXP {
+            let selected = crate::OwnedProtect::new(crate::convert::gather_column(row_names, idx));
+            if crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0 {
+                new_list.set_row_names(*selected);
+            } else {
+                let call = crate::RCall::from_cstr(c"make.unique").arg(*selected);
+                let repaired = crate::OwnedProtect::new(
+                    call.eval_base()
+                        .unwrap_or_else(|e| panic!("make.unique failed for row names: {e}")),
+                );
+                new_list.set_row_names(*repaired);
+            }
+        } else {
+            List::from_raw(*new_list).set_row_names_int(idx.len());
         }
 
         new_list
