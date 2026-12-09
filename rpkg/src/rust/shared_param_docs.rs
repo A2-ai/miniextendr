@@ -71,7 +71,7 @@ pub fn range_clamp(
 #[miniextendr]
 pub fn range_midpoint(values: Vec<f64>) -> f64 {
     let (lo, hi) = min_max(&values);
-    (lo + hi) / 2.0
+    lo.midpoint(hi)
 }
 
 /// @title Share of values inside a range
@@ -152,7 +152,7 @@ impl RangeMeasure for RangeBox {
     /// @describeIn range_summaries Midpoint of a range box, halfway between
     /// its bounds.
     fn box_midpoint(&self) -> f64 {
-        (self.lower + self.upper) / 2.0
+        self.lower.midpoint(self.upper)
     }
 
     /// @rdname range_summaries

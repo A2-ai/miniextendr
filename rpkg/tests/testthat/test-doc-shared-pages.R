@@ -207,6 +207,20 @@ test_that("the range-summary functions behave as documented", {
   expect_equal(box_share(new_rangebox(3, 8), x), 1 / 3)
 })
 
+test_that("midpoints of finite range bounds stay finite", {
+  limit <- .Machine$double.xmax
+  for (v in c(limit, -limit)) {
+    expect_identical(range_midpoint(v), v)
+    expect_identical(box_midpoint(new_rangebox(v, v)), v)
+    expect_identical(S7Range(v, v)@midpoint, v)
+  }
+  expect_identical(range_midpoint(c(-limit, limit)), 0)
+  r <- S7Range(-limit, limit)
+  r@midpoint <- 0
+  expect_identical(s7_start(r), -limit)
+  expect_identical(s7_end(r), limit)
+})
+
 test_that("the file-stem page functions behave as documented", {
   x <- c(1, 5)
   expect_identical(stem_scale(x, 2), c(2, 10))
