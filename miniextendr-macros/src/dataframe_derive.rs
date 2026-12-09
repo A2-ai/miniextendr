@@ -3937,21 +3937,16 @@ fn same_column_type(left: &syn::Type, right: &syn::Type) -> bool {
     left == right
 }
 
-/// The fix `conflicts = "string"`'s auto-expand refusal offers first: under
-/// that option the derive compares spellings ([`same_column_type`]), so one
-/// type needs one spelling.
-pub(super) const SPELL_TYPES_ALIKE: &str = "If both name the same type, spell it the same way \
-     in every variant (under `conflicts = \"string\"`, type aliases and renamed imports are \
-     compared as written)";
-
 /// What an enum column holds. Fields that share a column must agree on it:
 /// rustc checks their types (#2141), but a value, an `as_factor` value and a
 /// nested struct are different columns whatever the types.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColumnKind {
-    /// One value per row (a scalar field, an expanded element, a map's keys
-    /// or values).
+    /// One value per row (a scalar field or an expanded element).
     Value,
+    /// One vector of keys or values per row. A plain value field of the
+    /// same vector type can share this column.
+    MapList,
     /// An `#[dataframe(as_factor)]` field.
     Factor,
     /// A nested struct, flattened into `<field>_<inner>` columns.
@@ -4030,10 +4025,15 @@ impl<'a> ColumnRegistry<'a> {
         span: proc_macro2::Span,
     ) -> syn::Result<()> {
         if let Some(&idx) = self.col_index.get(col_name) {
-            let existing = &self.columns[idx];
-            if existing.kind != kind {
+            let existing = &mut self.columns[idx];
+            let map_and_value = matches!(
+                (existing.kind, kind),
+                (ColumnKind::MapList, ColumnKind::Value) | (ColumnKind::Value, ColumnKind::MapList)
+            );
+            if existing.kind != kind && !map_and_value {
                 let what = |kind| match kind {
                     ColumnKind::Value => "a value column",
+                    ColumnKind::MapList => "a map list-column",
                     ColumnKind::Factor => "an `as_factor` column",
                     ColumnKind::Struct => {
                         "a nested struct (a bare type name other than a \
@@ -4052,14 +4052,30 @@ impl<'a> ColumnRegistry<'a> {
                     ),
                 ));
             }
-            if self.coerce_to_string
-                && !existing.string_coerced
-                && !same_column_type(&existing.ty, col_ty)
-            {
-                self.columns[idx].ty = self.string_ty.clone();
-                self.columns[idx].string_coerced = true;
+            if kind == ColumnKind::MapList {
+                existing.kind = kind;
             }
-            self.columns[idx].present_in.push(variant_idx);
+            if self.coerce_to_string && !same_column_type(&existing.ty, col_ty) {
+                let shape = match existing.kind {
+                    ColumnKind::Struct => Some("nested struct"),
+                    ColumnKind::MapList => Some("list"),
+                    _ => None,
+                };
+                if let Some(shape) = shape {
+                    return Err(syn::Error::new(
+                        span,
+                        format!(
+                            "cannot coerce {shape} column '{col_name}' to a single string: \
+                         variants '{}' and '{variant}' supply different types; \
+                         use the same type or rename one field with #[dataframe(rename = \"...\")]",
+                            existing.first_variant,
+                        ),
+                    ));
+                }
+                existing.ty = self.string_ty.clone();
+                existing.string_coerced = true;
+            }
+            existing.present_in.push(variant_idx);
         } else {
             let idx = self.columns.len();
             self.columns.push(ResolvedColumn {

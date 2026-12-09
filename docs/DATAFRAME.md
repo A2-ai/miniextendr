@@ -667,10 +667,11 @@ standard-library path to a prelude type matches its bare name (`i32` and
 `Vec`, `Box` and `Option`, inside type arguments, slices, arrays and
 references too; a datetime crate path matches itself behind `::` or
 `miniextendr_api::`), and anything else whose spelling differs, an alias included,
-becomes a `String` column. An auto-expanded field whose element spellings
-differ can't be stored as text and is refused. Only single-column fields are
-coerced so far; a conflict in an expanded, map or nested-struct field still
-fails to compile (#2140):
+becomes a `String` column. Arrays and pinned-width fields convert each
+conflicting slot independently. Auto-expanded fields convert their elements
+to text and keep their usual missing-value padding. For a map's key or
+value list-column, or a flattened nested struct, use the same type across
+variants or rename the field to keep its columns separate.
 
 ```rust
 #[derive(Clone, DataFrameRow)]

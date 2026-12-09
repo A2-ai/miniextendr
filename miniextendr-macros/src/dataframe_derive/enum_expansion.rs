@@ -13,13 +13,13 @@ use crate::naming::ident_name;
 use super::{
     ColumnKind, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData, EnumExpandedFixedData,
     EnumExpandedVecData, EnumMapFieldData, EnumResolvedField, EnumSingleFieldData,
-    EnumStructFieldData, FieldTypeKind, ResolvedColumn, SPELL_TYPES_ALIKE, VariantInfo,
-    VariantShape, borrowed_string_column, classify_field_type, column_local, column_str,
-    companion_debug_clone, companion_lifetime_marker, conditional_where, datetime_column_ty,
-    datetime_feature_assertions, expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems,
-    from_rows_par_override, is_bare_reader_scalar_ty, is_datetime_ty, is_raw_scalar_ty,
-    is_reader_scalar_ty, list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl,
-    parse_field_attrs, raw_na_column_error, same_column_type, width_elems,
+    EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo, VariantShape,
+    borrowed_string_column, classify_field_type, column_local, column_str, companion_debug_clone,
+    companion_lifetime_marker, conditional_where, datetime_column_ty, datetime_feature_assertions,
+    expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems, from_rows_par_override,
+    is_bare_reader_scalar_ty, is_datetime_ty, is_raw_scalar_ty, is_reader_scalar_ty,
+    list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
+    raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
 use crate::type_inspect::type_display;
@@ -572,7 +572,7 @@ pub(super) fn derive_enum_dataframe(
                     // / Vec<Option<Vec<V>>> in companion struct via ColumnRegistry wrapping).
                     let key_vec_ty: syn::Type = syn::parse_quote!(::std::vec::Vec<#key_ty>);
                     let val_vec_ty: syn::Type = syn::parse_quote!(::std::vec::Vec<#val_ty>);
-                    let kind = ColumnKind::Value;
+                    let kind = ColumnKind::MapList;
                     registry.register(&keys_name, &key_vec_ty, kind, variant_idx, variant, span)?;
                     registry.register(&vals_name, &val_vec_ty, kind, variant_idx, variant, span)?;
                 }
@@ -601,18 +601,18 @@ pub(super) fn derive_enum_dataframe(
         base_name: String,
         elem_ty: syn::Type,
         container_ty: syn::Type,
-        present_in: Vec<usize>,
+        string_coerced: bool,
         first_variant: syn::Ident,
     }
 
     let mut auto_expand_cols: Vec<EnumAutoExpandCol> = Vec::new();
     let mut auto_expand_index: HashMap<String, usize> = HashMap::new();
 
-    for (variant_idx, vi) in variant_infos.iter().enumerate() {
+    for vi in &variant_infos {
         for erf in &vi.fields {
             if let EnumResolvedField::AutoExpandVec(auto_data) = erf {
                 if let Some(&idx) = auto_expand_index.get(&auto_data.base_name) {
-                    let first = &auto_expand_cols[idx];
+                    let first = &mut auto_expand_cols[idx];
                     // The container is what the column stores, so it must be
                     // one kind in every variant; its element joins the column
                     // as a scalar field does (#2141): rustc checks it.
@@ -644,23 +644,8 @@ pub(super) fn derive_enum_dataframe(
                             ),
                         ));
                     }
-                    if coerce_to_string && !same_column_type(&first.elem_ty, &auto_data.elem_ty) {
-                        return Err(syn::Error::new(
-                            auto_data.rust_name.span(),
-                            format!(
-                                "`conflicts = \"string\"` can't store auto-expand field `{}` \
-                                 as text: variant `{}` has element type `{}`, variant `{}` has \
-                                 `{}`. {}",
-                                auto_data.base_name,
-                                vi.name,
-                                type_display(&auto_data.elem_ty),
-                                first.first_variant,
-                                type_display(&first.elem_ty),
-                                SPELL_TYPES_ALIKE,
-                            ),
-                        ));
-                    }
-                    auto_expand_cols[idx].present_in.push(variant_idx);
+                    first.string_coerced |=
+                        coerce_to_string && !same_column_type(&first.elem_ty, &auto_data.elem_ty);
                 } else {
                     let idx = auto_expand_cols.len();
                     auto_expand_cols.push(EnumAutoExpandCol {
@@ -668,12 +653,19 @@ pub(super) fn derive_enum_dataframe(
                         base_name: auto_data.base_name.clone(),
                         elem_ty: auto_data.elem_ty.clone(),
                         container_ty: auto_data.container_ty.clone(),
-                        present_in: vec![variant_idx],
+                        string_coerced: false,
                         first_variant: vi.name.clone(),
                     });
                     auto_expand_index.insert(auto_data.base_name.clone(), idx);
                 }
             }
+        }
+    }
+    // Check every variant against the original container before choosing storage.
+    for column in &mut auto_expand_cols {
+        if column.string_coerced {
+            column.elem_ty = syn::parse_quote!(::std::string::String);
+            column.container_ty = syn::parse_quote!(::std::vec::Vec<::std::string::String>);
         }
     }
     let has_enum_auto_expand = !auto_expand_cols.is_empty();
@@ -964,7 +956,7 @@ pub(super) fn derive_enum_dataframe(
                     let elem_ty = &ac.elem_ty;
                     let elems_iter = owned_elems_iter(
                         &quote! { __row_vec },
-                        field_is_borrowed_ref(&ac.container_ty) || borrowed_rows,
+                        field_is_borrowed_ref(&ac.container_ty) || (borrowed_rows && !ac.string_coerced),
                         elem_ty,
                     );
                     quote! {
@@ -1262,6 +1254,38 @@ pub(super) fn derive_enum_dataframe(
         .map(|col| ident_name(&col.col_name))
         .collect();
 
+    // Both fill paths write one optional container per row. Only a text
+    // conflict needs new owned cells when the input row is borrowed.
+    let auto_cell = |column: &EnumAutoExpandCol, variant: &VariantInfo, borrowed: bool| {
+        let field = variant.fields.iter().find_map(|field| match field {
+            EnumResolvedField::AutoExpandVec(data) if data.base_name == column.base_name => {
+                Some(data)
+            }
+            _ => None,
+        });
+        let Some(field) = field else {
+            return quote! { ::core::option::Option::None };
+        };
+        let (binding, field_ty, col_ty) =
+            (&field.binding, &field.container_ty, &column.container_ty);
+        let value = if column.string_coerced {
+            quote_spanned! {field_ty.span()=>
+                ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                    ::core::iter::Iterator::map(#binding.iter(), ::std::string::ToString::to_string),
+                )
+            }
+        } else if borrowed {
+            quote_spanned! {field_ty.span()=>
+                &(<#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(#binding))[..]
+            }
+        } else {
+            quote_spanned! {field_ty.span()=>
+                <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#binding)
+            }
+        };
+        quote! { ::core::option::Option::Some(#value) }
+    };
+
     // The match arms that push one row's values into the columns. `col` names
     // the column vector to push into. The owned fill (`From<Vec<Enum>>`) moves
     // each value out of its row; the borrowed fill (`borrowed`, matching on
@@ -1336,7 +1360,7 @@ pub(super) fn derive_enum_dataframe(
                                             if expanded_name == col_name_str {
                                                 let (field_ty, col_ty) = (&data.elem_ty, &c.ty);
                                                 let value = if c.string_coerced {
-                                                    quote! { #elem }
+                                                    quote_spanned! {field_ty.span()=> ::std::string::ToString::to_string(&#elem) }
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#elem)
@@ -1353,7 +1377,9 @@ pub(super) fn derive_enum_dataframe(
                                             if expanded_name == col_name_str {
                                                 let (field_ty, col_ty) = (&data.elem_ty, &c.ty);
                                                 let value = if c.string_coerced {
-                                                    quote! { #elem }
+                                                    quote_spanned! {field_ty.span()=>
+                                                        ::core::option::Option::map(#elem, |value| ::std::string::ToString::to_string(&value))
+                                                    }
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         ::core::option::Option::map(#elem, <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column)
@@ -1386,23 +1412,14 @@ pub(super) fn derive_enum_dataframe(
                                                 quote! { #binding.into_iter() }
                                             };
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
-                                            let vals_c = columns.iter().find(|v| v.col_name == vals_name);
-                                            let keys = if c.string_coerced {
-                                                quote! { __mx_keys }
-                                            } else {
-                                                let col_ty = &c.ty;
-                                                quote_spanned! {key_ty.span()=>
-                                                    <::std::vec::Vec<#key_ty> as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(__mx_keys)
-                                                }
+                                            let keys_col_ty = &c.ty;
+                                            let vals_col_ty = &columns.iter().find(|c| c.col_name == vals_name)
+                                                .expect("map registration includes its values column").ty;
+                                            let keys = quote_spanned! {key_ty.span()=>
+                                                <::std::vec::Vec<#key_ty> as ::miniextendr_api::dataframe::SameColumn<#keys_col_ty>>::into_column(__mx_keys)
                                             };
-                                            let vals = match vals_c {
-                                                Some(v) if !v.string_coerced => {
-                                                    let col_ty = &v.ty;
-                                                    quote_spanned! {val_ty.span()=>
-                                                        <::std::vec::Vec<#val_ty> as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(__mx_vals)
-                                                    }
-                                                }
-                                                _ => quote! { __mx_vals },
+                                            let vals = quote_spanned! {val_ty.span()=>
+                                                <::std::vec::Vec<#val_ty> as ::miniextendr_api::dataframe::SameColumn<#vals_col_ty>>::into_column(__mx_vals)
                                             };
                                             return quote! {
                                                 let (__mx_keys, __mx_vals) = #pairs.unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
@@ -1450,31 +1467,8 @@ pub(super) fn derive_enum_dataframe(
                     .iter()
                     .map(|ac| {
                         let target = col(&ac.df_field);
-                        if ac.present_in.contains(&variant_idx) {
-                            // Find the binding for this auto-expand field
-                            for erf in &vi.fields {
-                                if let EnumResolvedField::AutoExpandVec(data) = erf
-                                    && data.base_name == ac.base_name
-                                {
-                                    let binding = &data.binding;
-                                    let (field_ty, col_ty) = (&data.container_ty, &ac.container_ty);
-                                    let value = if borrowed {
-                                        quote_spanned! {field_ty.span()=>
-                                            &(<#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(#binding))[..]
-                                        }
-                                    } else {
-                                        quote_spanned! {field_ty.span()=>
-                                            <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#binding)
-                                        }
-                                    };
-                                    return quote! { #target.push(::core::option::Option::Some(#value)); };
-                                }
-                            }
-                            // shouldn't reach here
-                            quote! { #target.push(::core::option::Option::None); }
-                        } else {
-                            quote! { #target.push(::core::option::Option::None); }
-                        }
+                        let cell = auto_cell(ac, vi, borrowed);
+                        quote! { #target.push(#cell); }
                     })
                     .collect();
 
@@ -1600,8 +1594,13 @@ pub(super) fn derive_enum_dataframe(
     for ac in &auto_expand_cols {
         let local = column_local(&ac.df_field);
         let elem_ty = &ac.elem_ty;
+        let row_ty = if ac.string_coerced {
+            quote! { ::std::vec::Vec<#elem_ty> }
+        } else {
+            quote! { &[#elem_ty] }
+        };
         borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<::core::option::Option<&[#elem_ty]>> = ::std::vec::Vec::with_capacity(__mx_len);
+            let mut #local: ::std::vec::Vec<::core::option::Option<#row_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
         });
     }
     let clone_bound = quote! { ::core::clone::Clone };
@@ -1792,7 +1791,7 @@ pub(super) fn derive_enum_dataframe(
                                             if expanded_name == col_name_str {
                                                 let (field_ty, col_ty) = (&data.elem_ty, &col.ty);
                                                 let value = if col.string_coerced {
-                                                    quote! { #elem }
+                                                    quote_spanned! {field_ty.span()=> ::std::string::ToString::to_string(&#elem) }
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#elem)
@@ -1809,7 +1808,9 @@ pub(super) fn derive_enum_dataframe(
                                             if expanded_name == col_name_str {
                                                 let (field_ty, col_ty) = (&data.elem_ty, &col.ty);
                                                 let value = if col.string_coerced {
-                                                    quote! { #elem }
+                                                    quote_spanned! {field_ty.span()=>
+                                                        ::core::option::Option::map(#elem, |value| ::std::string::ToString::to_string(&value))
+                                                    }
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         ::core::option::Option::map(#elem, <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column)
@@ -1829,23 +1830,14 @@ pub(super) fn derive_enum_dataframe(
                                             let vals_col = format_ident!("{}", vals_name);
                                             let w_vals = format_ident!("__w_{}", vals_col);
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
-                                            let vals_c = columns.iter().find(|v| v.col_name == vals_name);
-                                            let keys = if col.string_coerced {
-                                                quote! { __mx_keys }
-                                            } else {
-                                                let col_ty = &col.ty;
-                                                quote_spanned! {key_ty.span()=>
-                                                    <::std::vec::Vec<#key_ty> as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(__mx_keys)
-                                                }
+                                            let keys_col_ty = &col.ty;
+                                            let vals_col_ty = &columns.iter().find(|c| c.col_name == vals_name)
+                                                .expect("map registration includes its values column").ty;
+                                            let keys = quote_spanned! {key_ty.span()=>
+                                                <::std::vec::Vec<#key_ty> as ::miniextendr_api::dataframe::SameColumn<#keys_col_ty>>::into_column(__mx_keys)
                                             };
-                                            let vals = match vals_c {
-                                                Some(v) if !v.string_coerced => {
-                                                    let col_ty = &v.ty;
-                                                    quote_spanned! {val_ty.span()=>
-                                                        <::std::vec::Vec<#val_ty> as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(__mx_vals)
-                                                    }
-                                                }
-                                                _ => quote! { __mx_vals },
+                                            let vals = quote_spanned! {val_ty.span()=>
+                                                <::std::vec::Vec<#val_ty> as ::miniextendr_api::dataframe::SameColumn<#vals_col_ty>>::into_column(__mx_vals)
                                             };
                                             return quote! {
                                                 let (__mx_keys, __mx_vals) = #binding.into_iter().unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
@@ -1888,23 +1880,8 @@ pub(super) fn derive_enum_dataframe(
                     .iter()
                     .map(|ac| {
                         let w_name = format_ident!("__w_{}", crate::naming::unraw(&ac.df_field));
-                        if ac.present_in.contains(&variant_idx) {
-                            for erf in &vi.fields {
-                                if let EnumResolvedField::AutoExpandVec(data) = erf
-                                    && data.base_name == ac.base_name
-                                {
-                                    let (binding, field_ty, col_ty) =
-                                        (&data.binding, &data.container_ty, &ac.container_ty);
-                                    let value = quote_spanned! {field_ty.span()=>
-                                        <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#binding)
-                                    };
-                                    return quote! { #w_name.write(__i, ::core::option::Option::Some(#value)); };
-                                }
-                            }
-                            quote! { #w_name.write(__i, ::core::option::Option::None); }
-                        } else {
-                            quote! { #w_name.write(__i, ::core::option::Option::None); }
-                        }
+                        let cell = auto_cell(ac, vi, false);
+                        quote! { #w_name.write(__i, #cell); }
                     })
                     .collect();
 
