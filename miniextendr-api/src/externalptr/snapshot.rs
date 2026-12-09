@@ -48,7 +48,7 @@ use super::{
 };
 use crate::altrep::RBase;
 use crate::altrep_traits::{AltVec, Altrep};
-use crate::condition::{ConditionCall, ConditionKind, RCondition};
+use crate::condition::{ConditionCall, ConditionKind, ConditionParent, RCondition};
 use crate::gc_protect::ProtectScope;
 use crate::sys::altrep::R_altrep_class_t;
 use crate::sys::{
@@ -341,7 +341,7 @@ pub(super) unsafe fn init_carrier<T: TypedExternal>(owner: SEXP) {
 /// What `Unserialize` decoded: the value until the first access takes it, or
 /// the condition decoding raised. The holder pointer in the carrier's `data1`
 /// owns it, freed by the ordinary finalizer.
-type Decoded<T> = RefCell<Option<Result<T, RCondition>>>;
+type Decoded<T> = RefCell<Option<Result<T, ConditionParent>>>;
 
 /// The decoded value a holder pointer owns, when `holder` is one for `T`.
 ///
@@ -390,8 +390,8 @@ unsafe fn serialized_state<T: TypedExternal>(x: SEXP) -> SEXP {
 }
 
 /// `Unserialize`: decodes `state` into a holder and returns a carrier
-/// holding it. Never raises (only an R error from the type's own
-/// `Deserialize` code carries on).
+/// holding it. A decode error stays with the holder until first access;
+/// interrupts and restarts keep their normal R behavior.
 ///
 /// # Safety
 ///
@@ -414,10 +414,31 @@ unsafe fn unserialize<T: TypedExternal>(state: SEXP) -> SEXP {
     unsafe { class.new_altrep(holder, state) }
 }
 
-/// Decodes `state`, catching a panic: an `RCondition` as itself, any other
-/// as a [`DECODE_ERROR_CLASS`] condition with its message. An R error keeps
-/// unwinding: its jump belongs to R (#2244).
-fn decode<T>(decode: fn(SEXP) -> Result<T, String>, state: SEXP) -> Result<T, RCondition> {
+/// Catch R errors outside the decoder's unwind boundary so its Rust values
+/// have dropped by the time the R error handler receives the condition.
+fn decode<T>(decode: fn(SEXP) -> Result<T, String>, state: SEXP) -> Result<T, ConditionParent> {
+    struct Decode<T> {
+        decode: fn(SEXP) -> Result<T, String>,
+        state: SEXP,
+        result: Option<std::thread::Result<Result<T, String>>>,
+    }
+
+    unsafe extern "C-unwind" fn run<T>(data: *mut std::ffi::c_void) -> SEXP {
+        let data = unsafe { &mut *data.cast::<Decode<T>>() };
+        data.result = Some(crate::unwind_protect::run_r_unwind_protect(|| {
+            (data.decode)(data.state)
+        }));
+        SEXP::nil()
+    }
+
+    let mut data = Decode {
+        decode,
+        state,
+        result: None,
+    };
+    // SAFETY: R roots the serialized state throughout its ALTREP callback.
+    // The inner boundary resumes R exits inside the enclosing R error handler.
+    unsafe { crate::expression::try_call_with_handlers(run::<T>, (&raw mut data).cast()) }?;
     let decoding_failed = |message: String| RCondition {
         kind: ConditionKind::Error,
         message,
@@ -425,17 +446,15 @@ fn decode<T>(decode: fn(SEXP) -> Result<T, String>, state: SEXP) -> Result<T, RC
         call: ConditionCall::None,
         ..Default::default()
     };
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(state))) {
+    match data.result.expect("decoder returned without an outcome") {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(message)) => Err(decoding_failed(message)),
-        Err(payload) if payload.is::<crate::unwind_protect::RUnwind>() => {
-            std::panic::resume_unwind(payload)
-        }
+        Ok(Err(message)) => Err(decoding_failed(message).into()),
         Err(payload) => match payload.downcast::<RCondition>() {
-            Ok(condition) => Err(*condition),
+            Ok(condition) => Err(ConditionParent::Rust(condition)),
             Err(payload) => Err(decoding_failed(
                 crate::unwind_protect::panic_payload_to_string(&*payload).into_owned(),
-            )),
+            )
+            .into()),
         },
     }
 }
@@ -488,7 +507,7 @@ unsafe fn saved_carrier<'a, T: TypedExternal>(sexp: SEXP) -> Option<(SEXP, &'a D
 /// # Safety
 ///
 /// As [`saved_carrier`].
-pub(crate) unsafe fn decode_failure<T: TypedExternal>(sexp: SEXP) -> Option<RCondition> {
+pub(crate) unsafe fn decode_failure<T: TypedExternal>(sexp: SEXP) -> Option<ConditionParent> {
     let (_, decoded) = unsafe { saved_carrier::<T>(sexp) }?;
     match &*decoded.borrow() {
         Some(Err(cause)) => Some(cause.clone()),

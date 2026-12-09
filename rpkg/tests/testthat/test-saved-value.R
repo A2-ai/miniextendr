@@ -392,6 +392,38 @@ test_that("load() restores the good objects next to one that can't be decoded", 
   expect_identical(conditionMessage(e$parent), "the count -1 is negative")
 })
 
+test_that("load keeps both neighbors of a decoder that raises an R condition", {
+  path <- tempfile(fileext = ".RData")
+  on.exit(unlink(path), add = TRUE)
+  hook <- function() stop(errorCondition("decoder failed", row = 17L, class = "row_error"))
+  environment(hook) <- baseenv()
+  first <- SavedEnv$new(1L, "first")
+  bad <- saved_decode_hook(hook)
+  last <- SavedR6$new(2L)
+  save(first, bad, last, file = path)
+  before <- miniextendr:::quoted_sentinel_drops()
+  env <- new.env()
+  expect_identical(load(path, envir = env), c("first", "bad", "last"))
+  expect_identical(miniextendr:::quoted_sentinel_drops(), before + 1L)
+  expect_identical(env$first$value(), 1L)
+  expect_identical(env$last$value(), 2L)
+  gc()
+  err <- tryCatch(saved_read_hook(env$bad), error = identity)
+  expect_s3_class(err, "miniextendr_restored_no_value")
+  expect_s3_class(err$parent, "row_error")
+  expect_identical(conditionMessage(err$parent), "decoder failed")
+  expect_identical(err$parent$row, 17L)
+  again <- tryCatch(saved_read_hook(env$bad), error = identity)
+  expect_identical(again$parent, err$parent)
+})
+
+test_that("a decoder can still invoke its caller's restart", {
+  hook <- function() invokeRestart("skip_restore", 42L)
+  environment(hook) <- baseenv()
+  bytes <- serialize(saved_decode_hook(hook), NULL)
+  expect_identical(withRestarts(unserialize(bytes), skip_restore = identity), 42L)
+})
+
 test_that("the saved-value round trip survives gctorture", {
   skip_gc_stress_if_disabled()
   gctorture(TRUE)

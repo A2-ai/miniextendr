@@ -729,7 +729,7 @@ fn drain_log_queue_if_available() {
 /// Drains the cross-thread log queue (when the `log` feature is enabled) at
 /// each exit point so off-main-thread records reach R's console before the FFI
 /// boundary is crossed.
-fn run_r_unwind_protect<F, R>(f: F) -> Result<R, Box<dyn Any + Send>>
+pub(crate) fn run_r_unwind_protect<F, R>(f: F) -> Result<R, Box<dyn Any + Send>>
 where
     F: FnOnce() -> R,
 {

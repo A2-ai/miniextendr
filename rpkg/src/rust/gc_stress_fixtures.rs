@@ -6462,6 +6462,22 @@ pub fn gc_stress_saved_value() {
             .any(|c| c == "miniextendr_restored_no_value"),
         "{refusal:?}"
     );
+
+    // A native R error raised by the decoder stays reachable until first use.
+    let hook = crate::saved_value_tests::saved_decode_hook(SEXP::symbol("stop"));
+    let back = reload_value(hook.as_sexp());
+    drop(hook);
+    churn_pending_shapes();
+    let refusal = catch_condition(|| {
+        ExternalPtr::<crate::saved_value_tests::SavedDecodeHook>::try_from_sexp(back.get()).is_ok()
+    })
+    .expect_err("an R error while decoding is kept for first use");
+    assert!(
+        refusal
+            .class()
+            .iter()
+            .any(|c| c == "miniextendr_restored_no_value")
+    );
 }
 
 /// Saves a `SavedShapes` and a `SavedFloats` and reads them back: the exact
