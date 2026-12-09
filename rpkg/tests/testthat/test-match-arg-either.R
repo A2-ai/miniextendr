@@ -531,6 +531,7 @@ test_that("several_ok Either choice lists name the other kind in their @param li
   for (topic in c("EitherRoutesS3", "EitherRoutesS7", "EitherRoutesVctrs")) {
     expect_match(rd_text(topic), tiers_or_number, fixed = TRUE)
   }
+  expect_no_match(rd_text("EitherRoutesR6"), "(no documentation available)", fixed = TRUE)
   expect_match(
     rd_text("EitherRoutesR6"),
     "One or more of \"oral\", \"bolus\", \"infusion\", or a data frame.",

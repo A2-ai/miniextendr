@@ -153,6 +153,11 @@ test_that("the class page has the doc comments of both impl blocks", {
     rd <- db[[paste0(class, ".Rd")]]
     expect_false(is.null(rd), info = class)
     expect_identical(split_rd_section(rd, "\\title"), page$title, info = class)
+    if (class == "SplitR6") {
+      methods <- split_rd_section(rd, "\\section")
+      expect_match(methods, "valueStarting value.", fixed = TRUE)
+      expect_match(methods, "byAmount to add.", fixed = TRUE)
+    }
     description <- split_rd_section(rd, "\\description")
     second <- regexpr(page$second, description, fixed = TRUE)
     expect_gt(second, 0L, label = paste(class, "second block's paragraph"))

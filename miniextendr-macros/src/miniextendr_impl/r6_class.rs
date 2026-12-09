@@ -171,10 +171,8 @@ fn active_binding_field_lines(method: &ParsedMethod, class_doc_tags: &[String]) 
     lines
 }
 
-/// Marker prefix emitted by the proc-macro when a subclass method param might be
-/// inherited from a parent class documented in-package. Resolved at write-time in
-/// `registry.rs` to either nothing (parent is documented → roxygen2 inherits) or
-/// `(no documentation available)` (parent not found or not in-package).
+/// A fallback whose parameter might be documented on another impl block or
+/// in-package parent. The wrapper writer has the assembled class docs.
 pub(crate) const MX_INHERITED_PARAM_PREFIX: &str = ".__MX_INHERITED_PARAM__(";
 
 /// Generates the R wrapper of an R6-style class, in the parts the wrapper
@@ -273,6 +271,16 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // that roxygen2 8.0.0 inherits into all method docs automatically. Constructor and
     // method loops skip emitting `(no documentation available)` for covered names.
     let class_param_names = &parsed_impl.class_param_names;
+    let parent = parsed_impl
+        .r6_inherit
+        .as_deref()
+        .map(class_ref_or_verbatim)
+        .unwrap_or_default();
+    let param_marker = |method: &str, param: &str| {
+        format!(
+            "#' {MX_INHERITED_PARAM_PREFIX}class=\"{class_name}\", parent=\"{parent}\", method=\"{method}\", param=\"{param}\")"
+        )
+    };
 
     // Constructor (initialize) - accepts either normal params or a pre-made .ptr.
     // Without a constructor, `initialize` takes only the `.ptr` the factories
@@ -306,8 +314,8 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // Class-level @param tags (in class_doc_tags) are inherited by all methods
         // via roxygen2 8.0.0 — skip emitting a placeholder for params covered there.
         let ctor_mx_doc = ctx.choice_param_docs();
-        for param in ctx.params.split(", ").filter(|p| !p.is_empty()) {
-            let param_name = param.split('=').next().unwrap_or(param).trim();
+        for formal in crate::roxygen::split_r_formals(&ctx.params) {
+            let param_name = crate::roxygen::formal_name(formal);
             if param_name == ".ptr" {
                 continue;
             }
@@ -321,11 +329,11 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 // Choice params get their choice text: the literal
                 // `choices(...)` line, or the write-time placeholder the
                 // wrapper writer renders to `One of "A", "B".` (#210).
-                let body = ctor_mx_doc
-                    .get(param_name)
-                    .map(String::as_str)
-                    .unwrap_or("(no documentation available)");
-                lines.push(format!("    #' @param {} {}", param_name, body));
+                if let Some(body) = ctor_mx_doc.get(param_name) {
+                    lines.push(format!("    #' @param {param_name} {body}"));
+                } else {
+                    lines.push(format!("    {}", param_marker("initialize", param_name)));
+                }
             }
         }
 
@@ -539,8 +547,8 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // and suppress the placeholder (letting roxygen2 pull from the parent method).
         let method_mx_doc = ctx.choice_param_docs();
         let r_method_name = ctx.method.r_method_name();
-        for param in ctx.params.split(", ").filter(|p| !p.is_empty()) {
-            let param_name = param.split('=').next().unwrap_or(param).trim();
+        for formal in crate::roxygen::split_r_formals(&ctx.params) {
+            let param_name = crate::roxygen::formal_name(formal);
             let already_documented =
                 crate::roxygen::param_documented(&ctx.method.doc_tags, param_name);
             if !already_documented {
@@ -548,22 +556,10 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 if class_param_names.contains(param_name) {
                     continue;
                 }
-                let body = method_mx_doc
-                    .get(param_name)
-                    .map(String::as_str)
-                    .unwrap_or("(no documentation available)");
-                // For subclass methods: if there is an in-package parent, emit a
-                // write-time marker. The registry pass will resolve it to nothing
-                // (parent documented → roxygen2 inherits) or to the fallback text.
-                if let Some(ref parent) = parsed_impl.r6_inherit
-                    && body == "(no documentation available)"
-                {
-                    lines.push(format!(
-                        "#' {}class=\"{}\", parent=\"{}\", method=\"{}\", param=\"{}\")",
-                        MX_INHERITED_PARAM_PREFIX, class_name, parent, r_method_name, param_name,
-                    ));
+                if let Some(body) = method_mx_doc.get(param_name) {
+                    lines.push(format!("#' @param {param_name} {body}"));
                 } else {
-                    lines.push(format!("#' @param {} {}", param_name, body));
+                    lines.push(param_marker(&r_method_name, param_name));
                 }
             }
         }
