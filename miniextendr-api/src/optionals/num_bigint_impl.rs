@@ -12,6 +12,7 @@
 //! ```
 
 pub use num_bigint::{BigInt, BigUint};
+use num_bigint::{ToBigInt, ToBigUint};
 
 use crate::coerce::{Coerce, CoerceError, TryCoerce};
 use crate::into_r::into_r_infallible;
@@ -66,18 +67,7 @@ impl TryCoerce<BigInt> for f64 {
         if self.fract() != 0.0 {
             return Err(CoerceError::PrecisionLoss);
         }
-        // Convert via i64 if in range, otherwise use string for larger values.
-        if self >= i64::MIN as f64 && self <= i64::MAX as f64 {
-            // SAFETY (lint): the range guard above means `self` is in i64
-            // range, so the cast cannot truncate.
-            #[allow(clippy::cast_possible_truncation)]
-            let n = self as i64;
-            Ok(BigInt::from(n))
-        } else {
-            // For very large values, convert via string representation
-            let s = format!("{:.0}", self);
-            BigInt::from_str(&s).map_err(|_| CoerceError::Overflow)
-        }
+        self.to_bigint().ok_or(CoerceError::Overflow)
     }
 }
 
@@ -99,17 +89,7 @@ impl TryCoerce<BigUint> for f64 {
         if self.fract() != 0.0 {
             return Err(CoerceError::PrecisionLoss);
         }
-        // Convert via u64 if in range, otherwise use string for larger values
-        if self <= u64::MAX as f64 {
-            // SAFETY (lint): non-negative (checked above) and `<= u64::MAX`,
-            // so the cast cannot lose the sign or truncate.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let n = self as u64;
-            Ok(BigUint::from(n))
-        } else {
-            let s = format!("{:.0}", self);
-            BigUint::from_str(&s).map_err(|_| CoerceError::Overflow)
-        }
+        self.to_biguint().ok_or(CoerceError::Overflow)
     }
 }
 

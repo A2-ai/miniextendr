@@ -206,3 +206,45 @@ fn bigint_to_i32_excludes_the_na_sentinel() {
         Ok(i32::MAX)
     );
 }
+
+#[test]
+fn integral_doubles_keep_all_bits_when_converted_to_big_integers() {
+    let signed_limit = 2.0_f64.powi(63);
+    let unsigned_limit = 2.0_f64.powi(64);
+    assert_eq!(
+        TryCoerce::<BigInt>::try_coerce(signed_limit),
+        Ok(BigInt::from(1u8) << 63)
+    );
+    assert_eq!(
+        TryCoerce::<BigUint>::try_coerce(unsigned_limit),
+        Ok(BigUint::from(1u8) << 64)
+    );
+    assert_eq!(
+        TryCoerce::<BigInt>::try_coerce(-2.0_f64.powi(100)),
+        Ok(BigInt::from(-1) << 100)
+    );
+    assert_eq!(
+        TryCoerce::<BigUint>::try_coerce(f64::MAX),
+        Ok(BigUint::from((1u64 << 53) - 1) << 971)
+    );
+}
+
+#[test]
+fn float_to_big_integer_preserves_coercion_errors() {
+    for (value, error) in [
+        (f64::NAN, CoerceError::NaN),
+        (f64::INFINITY, CoerceError::Overflow),
+        (0.5, CoerceError::PrecisionLoss),
+    ] {
+        assert_eq!(TryCoerce::<BigInt>::try_coerce(value), Err(error));
+        assert_eq!(TryCoerce::<BigUint>::try_coerce(value), Err(error));
+    }
+    assert_eq!(
+        TryCoerce::<BigUint>::try_coerce(-1.0),
+        Err(CoerceError::Overflow)
+    );
+    assert_eq!(
+        TryCoerce::<BigUint>::try_coerce(-0.0),
+        Ok(BigUint::from(0u8))
+    );
+}
