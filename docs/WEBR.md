@@ -626,6 +626,11 @@ coverage of the **template** copies of the wasm branches in `configure.ac` /
 `Makevars.in` / `build.rs` (`minirextendr/inst/templates/rpkg/`). Before it,
 a template-only regression could only surface for end users.
 
+Before loading the packages, the smoke compares the exports in their linked
+side modules. A repeated `C_` routine fails the check. The hosted job saves
+the export count for each package and every shared export with its owners
+and WebAssembly kinds in the `webr-export-inventory` JSON artifact (#1310).
+
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage
 (#1271). Per-PR, the cheap `monorepo-wasm-check` job scaffolds a fresh
