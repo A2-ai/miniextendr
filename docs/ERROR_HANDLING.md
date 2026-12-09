@@ -1348,7 +1348,7 @@ pub fn risky() -> Result<(), String> {
 
 ## Known Limitations
 
-- **Spawned-thread panics** cannot be cleanly propagated through `extern "C-unwind"` boundaries. Convert thread errors to `Result` instead of using `resume_unwind`. See [GAPS.md](GAPS.md#56-thread-panic-propagation-limitation).
+- **Spawned-thread panics** can be returned through a generated wrapper with `miniextendr_api::thread::join_result(worker.join())`. See [Thread safety](THREADS.md#main-thread-invariant).
 - **Thread safety debug assertions** for direct SEXP access only run in debug
   builds. Checked FFI wrappers route through `with_r_thread` in all build modes.
   See [GAPS.md](GAPS.md#55-thread-safety-debug-assertions).

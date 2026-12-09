@@ -18,10 +18,6 @@ Panic and error handling tests (unsafe)
 \examples{
 try(add_panic(1L, 2L))
 try(add_r_error(1L, 2L))
-\dontrun{
-# These use checked FFI wrappers that detect wrong-thread usage,
-# but thread panic propagation causes runtime errors.
-miniextendr:::unsafe_C_r_error_in_thread()
-miniextendr:::unsafe_C_r_print_in_thread()
-}
+try(miniextendr:::unsafe_C_r_error_in_thread())
+try(miniextendr:::unsafe_C_r_print_in_thread())
 }

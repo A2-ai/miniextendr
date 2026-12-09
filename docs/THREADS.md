@@ -158,6 +158,18 @@ fn normalized(x: Vec<f64>) -> Vec<f64> {
 }
 ```
 
+To return a joined worker's panic to R, pass its join result through
+`miniextendr_api::thread::join_result`. A generated `#[miniextendr]`
+wrapper converts the resulting `Err(String)` on R's main thread.
+
+```rust
+#[miniextendr_api::miniextendr]
+pub fn sum_on_worker(values: Vec<f64>) -> Result<f64, String> {
+    let worker = std::thread::spawn(move || values.into_iter().sum());
+    miniextendr_api::thread::join_result(worker.join())
+}
+```
+
 ### ALTREP Callbacks
 
 ALTREP methods are called by R on the main thread, so they do not need
@@ -301,7 +313,7 @@ See [NONAPI.md](NONAPI.md) for the full tracking document.
 ## Known Limitations
 
 - **Async/await is not supported.** R's C API is single-threaded and synchronous; use blocking I/O or R-level parallelism (mirai, callr). See [GAPS.md](GAPS.md#43-asyncawait-support).
-- **Spawned-thread panics cannot be propagated** through `extern "C-unwind"` functions. Handle thread errors explicitly via `Result` rather than `resume_unwind`. See [GAPS.md](GAPS.md#56-thread-panic-propagation-limitation).
+- Hand-written `extern "C-unwind"` entry points own their panic boundary. A Rust-ABI export can return a joined panic through [`join_result`](#main-thread-invariant).
 - **Debug-only SEXP thread assertions** mean release builds may not detect SEXP access from wrong threads. Checked FFI wrappers provide runtime checks in all build modes.
 
 See [GAPS.md](GAPS.md) for the full catalog of known limitations.
