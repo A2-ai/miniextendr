@@ -490,9 +490,13 @@ impl_realsxp_datetime!(
     SignedDuration,
     "difftime",
     |secs: f64| {
-        // `whole` saturates on overflow (no UB); `frac_nanos` is bounded to
-        // `(-1e9, 1e9)` because `secs - secs.trunc() ∈ (-1, 1)`, so neither
-        // cast can lose meaningful data.
+        // i64::MAX rounds up to 2^63 as an f64. Only the lower bound is inclusive.
+        const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+        if !(-LIMIT..LIMIT).contains(&secs) {
+            return Err(SexpError::InvalidValue(format!(
+                "difftime is outside the range of jiff::SignedDuration: {secs} seconds"
+            )));
+        }
         #[allow(clippy::cast_possible_truncation)]
         let whole = secs.trunc() as i64;
         #[allow(clippy::cast_possible_truncation)]
