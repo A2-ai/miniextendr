@@ -35,7 +35,7 @@ pub(super) struct TraitWrapperOpts {
 /// bind the `Class$Trait` namespace in the class's own object
 /// ([`trait_namespace_env`]): Env always, R6 for any member, S3 and vctrs for
 /// a static method or a const; S4 and S7 keep theirs elsewhere. The trait
-/// impl then registers a `TraitNamespaceEntry`, so the wrapper writer keeps
+/// impl records this flag in its `TraitImplEntry`, so the wrapper writer keeps
 /// the S3 or vctrs class environment it writes into (#2264, #2289).
 pub(super) fn binds_trait_namespace(
     class_system: ClassSystem,

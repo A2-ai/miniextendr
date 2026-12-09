@@ -1,6 +1,6 @@
 # Tests for class system matrix: different trait impl styles
 # All types use the SAME class system for inherent and trait impls
-# (MXL008 requires matching class systems)
+# (the wrapper writer checks the two impls use compatible class systems)
 
 # =============================================================================
 # Env trait impl (CounterTraitEnv)

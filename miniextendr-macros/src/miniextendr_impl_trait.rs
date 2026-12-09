@@ -1090,8 +1090,16 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let source_col_lit =
         syn::LitInt::new(&(source_start.column + 1).to_string(), type_ident.span());
 
+    let trait_impl = trait_impl_registration(
+        &concrete_type,
+        trait_name,
+        class_system,
+        r_wrappers::binds_trait_namespace(class_system, &methods, &[]),
+        &source_line_lit,
+    );
     let expanded = quote::quote! {
         #vtable
+        #trait_impl
         // C wrappers and call method defs for trait methods
         #(#c_wrappers)*
 
@@ -1136,6 +1144,33 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     };
 
     expanded.into()
+}
+
+/// Emit the host writer's entry for either form of a trait impl.
+fn trait_impl_registration(
+    concrete_type: &syn::Type,
+    trait_name: &syn::Ident,
+    system: ClassSystem,
+    binds_namespace: bool,
+    source_line: &syn::LitInt,
+) -> TokenStream {
+    let system = system.to_ident().to_string();
+    quote::quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: () = {
+            #[::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_TRAIT_IMPLS)]
+            #[linkme(crate = ::miniextendr_api::linkme)]
+            static TRAIT_IMPL: ::miniextendr_api::registry::TraitImplEntry =
+                ::miniextendr_api::registry::TraitImplEntry {
+                    type_path: || ::core::any::type_name::<#concrete_type>(),
+                    trait_name: ::core::stringify!(#trait_name),
+                    class_system: #system,
+                    binds_namespace: #binds_namespace,
+                    source_file: ::core::file!(),
+                    source_line: #source_line,
+                };
+        };
+    }
 }
 
 /// Request declaration metadata for an empty trait impl.
