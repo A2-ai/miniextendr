@@ -50,6 +50,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPackageExports } from "./package-exports.mjs";
 
 import { WebR } from "file:///opt/webr/src/dist/webr.mjs";
 
@@ -136,6 +137,12 @@ function unwrapScalar(rJsResult) {
 let webR;
 
 async function main() {
+  await checkPackageExports(
+    HOST_WASM_LIB,
+    ["miniextendr", ...SCAFFOLD_PKGS],
+    process.env.WEBR_EXPORT_REPORT,
+  );
+
   console.log("[tier3] Initialising webR...");
   webR = new WebR({ interactive: false });
   await webR.init();

@@ -773,8 +773,10 @@ jobs:
           ls -la /opt/webr/src/dist/
 
       - name: Tier 3 — run Node + webR smoke (library(miniextendr) + scaffold pkg)
+        id: smoke
         working-directory: tests/webr-node-smoke
         env:
+          WEBR_EXPORT_REPORT: webr-exports.json
           # Scaffold leg (#1259): also load the freshly scaffolded end-user
           # package(s) installed into /tmp/wasm-lib above and drive their
           # stock template functions. Comma-separated list (#1271) — smoke.mjs
@@ -802,3 +804,11 @@ jobs:
           # burning the job timeout.
           if [ "${SMOKE_TESTTHAT:-}" = "1" ]; then cap=2400; else cap=900; fi
           timeout "$cap" node smoke.mjs
+
+      - name: Save linked webR export inventory
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: webr-export-inventory
+          path: tests/webr-node-smoke/webr-exports.json
+          if-no-files-found: ignore
