@@ -2357,6 +2357,12 @@ fn generate_sidecar_accessors(
         quote::quote! {}
     };
 
+    let integration_system = if r_wrappers.is_empty() {
+        quote::quote!(::core::option::Option::None)
+    } else {
+        let system = info.class_system.to_ident().to_string();
+        quote::quote!(::core::option::Option::Some(#system))
+    };
     let class_integration_wrappers = (!r_wrappers.is_empty()).then(|| quote::quote! {
         /// Sidecar accessor R wrapper code via distributed slice.
         #[doc = #source_location_doc]
@@ -2386,6 +2392,8 @@ fn generate_sidecar_accessors(
         #[allow(non_upper_case_globals)]
         static #const_name_accessors: ::miniextendr_api::registry::SidecarAccessorsEntry =
             ::miniextendr_api::registry::SidecarAccessorsEntry {
+                type_path: || ::core::any::type_name::<#name>(),
+                integration_system: #integration_system,
                 rust_type: #name_str,
                 exported: #exported,
                 internal: #internal,
