@@ -62,10 +62,10 @@ When a `#[miniextendr]` function takes `SEXP`, the generated wrapper calls
 
 ```rust
 #[miniextendr]
-pub fn inspect_vector(x: SEXP) -> i32 {
-    // By the time we get here, `x` is guaranteed materialized.
-    // DATAPTR_RO is safe, data pointer is stable.
-    unsafe { sys::Rf_xlength(x) as i32 }
+pub fn inspect_vector(x: SEXP) -> isize {
+    use miniextendr_api::SexpExt as _;
+    // The wrapper and this length query run on the R main thread.
+    x.xlength()
 }
 ```
 
@@ -74,9 +74,10 @@ inspect_vector(1:10)  # Works - auto-materialized before Rust sees it
 inspect_vector(c(1L, 2L))  # Works - no materialization needed
 ```
 
-`ensure_materialized` works by calling `DATAPTR_RO` (for contiguous types like
-INTSXP, REALSXP) or iterating `STRING_ELT` (for STRSXP) to force R to
-materialize the underlying data. The SEXP itself is unchanged (the ALTREP flag remains set), but its data pointer is now stable.
+`ensure_materialized` requests contiguous storage for integer, real, logical,
+raw and complex ALTREP vectors. For character vectors it reads each element
+with `STRING_ELT`, and the ALTREP class determines what gets cached. Other
+types pass through. The returned handle still refers to the same R object.
 
 ### AltrepSexp: Explicit ALTREP Handling
 
@@ -165,32 +166,16 @@ inspect ALTREP state without triggering materialization.
 
 ## Thread Safety Model
 
-```text
-┌─────────────────────────────────────────────────────────┐
-│  R Main Thread                                           │
-│                                                          │
-│  user calls: my_func(1:1000000)                         │
-│       │                                                  │
-│       ▼                                                  │
-│  TryFromSexp for SEXP                                    │
-│       │                                                  │
-│       ├─ calls ensure_materialized(sexp)                │
-│       │   └─ DATAPTR_RO triggers materialization        │
-│       │       └─ R allocates, fills data, runs GC       │
-│       │                                                  │
-│       ▼                                                  │
-│  SEXP now has stable data pointer                        │
-│  (still ALTREP-flagged, but data is materialized)       │
-│       │                                                  │
-│       ├─ Safe to send to rayon threads                  │
-│       ├─ Safe to call DATAPTR_RO again (no-op)         │
-│       └─ Safe to create &[T] slices                     │
-└─────────────────────────────────────────────────────────┘
-```
+Call R on the R main thread throughout the object's lifetime. A materialized
+ALTREP vector retains its class, and an element read or another request for a
+data pointer can still invoke its callbacks.
 
-Key invariant: **all materialization happens on the R main thread**, before any
-SEXP crosses a thread boundary. After materialization, the data pointer is stable
-and can be safely accessed from any thread.
+For work on Rayon or another Rust thread, extract owned data while on the
+R main thread. For example, `AltrepSexp::materialize_strings` returns a
+`Vec<Option<String>>` that a worker can process directly. Return the result
+to the main thread for conversion to R. The `Send` and `Sync` implementations
+on the raw `SEXP` handle describe the handle's Rust type. R's main-thread
+requirement still applies to every R API call.
 
 ### AltrepSexp Prevents Thread Crossing
 
@@ -205,15 +190,6 @@ pub fn bad_parallel(x: AltrepSexp) {
     });
 }
 ```
-
-This is the key safety property: un-materialized ALTREP vectors cannot
-accidentally reach threads where `DATAPTR_RO` would invoke R internals.
-
-### SEXP Is Send + Sync
-
-Plain `SEXP` is `Send + Sync` because after auto-materialization, the data
-pointer is stable. This is safe for the same reason `&[i32]` is safe to share:
-the underlying memory won't move or be freed while the SEXP is protected.
 
 ## Decision Guide
 

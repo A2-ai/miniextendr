@@ -1511,9 +1511,8 @@ impl TryFromSexp for SEXP {
     /// Converts a SEXP, auto-materializing ALTREP vectors.
     ///
     /// If the input is ALTREP, [`ensure_materialized`](crate::altrep_sexp::ensure_materialized)
-    /// is called to force materialization on the R main thread. After
-    /// materialization the data pointer is stable and the SEXP can be safely
-    /// sent to other threads.
+    /// prepares its elements on R's main thread. Subsequent R API calls on the
+    /// returned handle also belong on that thread.
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Ok(unsafe { crate::altrep_sexp::ensure_materialized(sexp) })
