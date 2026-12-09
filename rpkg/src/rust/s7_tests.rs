@@ -78,7 +78,7 @@ impl S7Range {
     /// that can be both read and written.
     #[miniextendr(s7(getter, prop = "midpoint"))]
     pub fn get_midpoint(&self) -> f64 {
-        (self.start + self.end) / 2.0
+        self.start.midpoint(self.end)
     }
 
     /// Dynamic property setter: set the midpoint (adjusts start and end).
@@ -87,7 +87,7 @@ impl S7Range {
     /// to maintain the current length while centering on the new midpoint.
     #[miniextendr(s7(setter, prop = "midpoint"))]
     pub fn set_midpoint(&mut self, value: f64) {
-        let half_length = (self.end - self.start) / 2.0;
+        let half_length = self.end.midpoint(-self.start);
         self.start = value - half_length;
         self.end = value + half_length;
     }
