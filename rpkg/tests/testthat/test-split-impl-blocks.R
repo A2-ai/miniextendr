@@ -104,6 +104,11 @@ test_that("every export of the split types has a help page", {
   )
   expect_gt(length(exports), 0L)
   expect_identical(setdiff(exports, aliases), character())
+  expect_equal(sum(aliases == "split3_value"), 1L)
+  expect_match(split_rd_section(db[["split3_value.Rd"]], "\\description"),
+               "is an S3 generic", fixed = TRUE)
+  expect_match(split_rd_section(db[["split3_value.Rd"]], "\\description"),
+               "SplitS3", fixed = TRUE)
 })
 
 # The class page has the doc comments of both impl blocks, the first block's
