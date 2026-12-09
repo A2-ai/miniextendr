@@ -3415,7 +3415,9 @@ const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
     r#"" else ""#,
     crate::match_arg::match_arg_wording!(not_character),
     r#"", call)
-  if (length(arg) == 0L) .miniextendr_arg_error(arg_name, "must be of length >= 1", call)
+  if (length(arg) == 0L) .miniextendr_arg_error(arg_name, ""#,
+    crate::match_arg::match_arg_wording!(empty_several),
+    r#"", call)
   if (!is.null(aliases)) {
     a <- match(arg, names(aliases))
     arg[!is.na(a)] <- aliases[a[!is.na(a)]]

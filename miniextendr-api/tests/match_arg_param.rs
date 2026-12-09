@@ -593,9 +593,8 @@ unsafe fn r_several_outcome<T: MatchArg>(env: SEXP, input: &str) -> Outcome {
 }
 
 /// `several_ok` maps aliases element by element, in the R helper and in
-/// `match_arg_vec_from_sexp` alike (#1843). The two word a refusal
-/// differently (#1806), so a refusal is compared as a refusal, and by the
-/// clause naming the listed aliases that both end on (#2148).
+/// `match_arg_vec_from_sexp` alike, including the position of a refused
+/// element and the clause naming the listed aliases (#1806, #2148).
 #[test]
 fn several_ok_aliases_agree_with_the_wrapper_helper() {
     r_test_utils::with_r_thread(|| unsafe {
@@ -622,7 +621,7 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
         );
         assert_eq!(
             rust_message(r#"c("grey", "zzz")"#),
-            format!(r#"'mode' should be one of "red", "gray", "blue"{clause}"#)
+            r_several_outcome::<MixedShade>(env, r#"c("grey", "zzz")"#)[1]
         );
         assert_eq!(
             r_several_outcome::<QuietShade>(env, r#"c("grey", "zzz")"#),
@@ -640,6 +639,12 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
             (r#"c("grey", "zzz")"#, &[]),
             (r#"c("gre", "red")"#, &[]),
             (r#"c("grey", NA)"#, &[]),
+            (r#"c("bad", NA)"#, &[]),
+            (r#"c("bad", "worse")"#, &[]),
+            (r#"c('say "hi"', "red")"#, &[]),
+            (r#"factor(c("grey", "zzz"))"#, &[]),
+            (r#"factor(c("grey", "red"))"#, &["gray", "red"]),
+            ("character(0)", &[]),
             ("NA", &[]),
         ];
         for (input, expected) in rows {
@@ -652,6 +657,8 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
                     rust.is_err(),
                     "match_arg_vec_from_sexp on `{input}`: {rust:?}"
                 );
+                let error = rust.as_ref().unwrap_err().arg_error("mode");
+                assert_eq!(error.message(), r[1], "on `{input}`");
                 if *input == r#"c("grey", NA)"# || *input == "NA" {
                     assert_eq!(r[1], "'mode' must not be NA");
                     assert!(matches!(rust, Err(MatchArgError::IsNa { .. })), "{rust:?}");
@@ -737,7 +744,7 @@ fn match_arg_from_sexp_takes_the_formal_default() {
         let several = eval(r#"c("x", "")"#);
         assert!(matches!(
             miniextendr_api::match_arg_vec_from_sexp::<WithEmpty>(several.get()),
-            Err(MatchArgError::NoMatch { .. })
+            Err(MatchArgError::InvalidElement { position: 2, .. })
         ));
         assert_eq!(
             miniextendr_api::match_arg_vec_from_sexp::<WithEmpty>(miniextendr_api::SEXP::nil())
