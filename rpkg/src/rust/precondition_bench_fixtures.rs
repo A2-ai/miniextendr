@@ -441,7 +441,7 @@ pub extern "C-unwind" fn C_pcb_whole_slice(x: SEXP) -> SEXP {
     let r = match x.type_of() {
         SEXPTYPE::REALSXP => unsafe { x.as_slice::<f64>() }
             .iter()
-            .all(|v| v.is_nan() || v.fract() == 0.0),
+            .all(|v| v.is_nan() || *v == v.trunc()),
         _ => true,
     };
     r.into_sexp()
@@ -457,7 +457,7 @@ pub extern "C-unwind" fn C_pcb_whole_capi(x: SEXP) -> SEXP {
         return true.into_sexp();
     }
     let n = x.xlength();
-    let whole = |v: &f64| v.is_nan() || v.fract() == 0.0;
+    let whole = |v: &f64| v.is_nan() || *v == v.trunc();
     let r = unsafe {
         let p = REAL_OR_NULL(x);
         if !p.is_null() {
