@@ -553,8 +553,7 @@ impl DataFrame {
     /// the frame never matter. A function that groups the frame's **current**
     /// rows itself (e.g. with [`group_by_multi`](Self::group_by_multi) over
     /// [`GroupDeclaration::vars`]) reads this instead of
-    /// [`group_by_metadata`](Self::group_by_metadata), which trusts the cached
-    /// rows.
+    /// [`group_by_metadata`](Self::group_by_metadata), which validates and uses the cached rows.
     ///
     /// # Grouped frames
     ///
@@ -636,11 +635,9 @@ impl DataFrame {
     /// produce — so a `#[miniextendr]` function handed a dplyr-grouped frame can
     /// respect the caller's grouping, including multi-column groupings.
     ///
-    /// Unlike [`group_by`](Self::group_by), this does **no** recomputation: a
-    /// frame that is not grouped (see [`group_declaration`](Self::group_declaration)
-    /// for the test) is an error ([`NotGroupedDataFrame`]). Callers who want the
-    /// framework to compute grouping should use [`group_by`](Self::group_by) /
-    /// [`group_by_multi`](Self::group_by_multi).
+    /// The returned groups retain the cached positions and order. An ungrouped
+    /// frame gives [`NotGroupedDataFrame`]. Use [`group_by`](Self::group_by)
+    /// or [`group_by_multi`](Self::group_by_multi) to group it.
     ///
     /// # Keys
     ///
@@ -659,19 +656,15 @@ impl DataFrame {
     /// index vectors, mirroring the empty-factor-level convention of
     /// [`group_by`](Self::group_by).
     ///
-    /// # Trusts the cached rows
+    /// # Validating cached rows
     ///
-    /// The `.rows` are dplyr's cache of the grouping, and this method uses them
-    /// as they are. It checks that they still fit the frame — every index in
-    /// `1..=nrow`, every row in exactly one group — and reports stale metadata
-    /// otherwise ([`GroupIndexOutOfRange`], [`GroupRowUncovered`],
-    /// [`GroupRowDuplicated`]). The usual cause is subsetting a grouped frame
-    /// without dplyr loaded: `[` then keeps the old `groups` attribute. It does
-    /// **not** compare the rows' key values with their group's key, so a pure
-    /// reorder done the same way (`df[c(3, 4, 1, 2), ]`) still fits and yields
-    /// the old row positions (#1687). To group the current rows instead, read
-    /// the declaration with [`group_declaration`](Self::group_declaration) and
-    /// group by its variables.
+    /// The cached indices must partition the current frame ([`GroupIndexOutOfRange`],
+    /// [`GroupRowUncovered`], [`GroupRowDuplicated`]). Each row must also match its
+    /// group's key in every grouping column ([`GroupRowKeyMismatch`]). This catches
+    /// stale metadata after a base R subset or reorder. Validation reads each source
+    /// key column in turn, using the same key equality as [`group_by`](Self::group_by).
+    /// To read just the grouping variables and the `.drop` policy, use
+    /// [`group_declaration`](Self::group_declaration).
     ///
     /// # Errors
     ///
@@ -680,7 +673,8 @@ impl DataFrame {
     /// reports ([`GroupsNotDataFrame`], [`MissingGroupRows`],
     /// [`BadGroupRows`]: `.rows` must be a list of integer vectors, so a
     /// list of doubles is rejected, as in dplyr); [`UnequalLengths`] (a key
-    /// column's length differs from that of `.rows`);
+    /// column's length differs from its frame's row count); [`NoSuchColumn`]
+    /// (the source frame lacks a grouping column);
     /// [`UnsupportedGroupColumn`] (a key column of an unsupported type); or
     /// one of the stale-metadata errors above. Every `.rows` index is
     /// converted from R's 1-based to 0-based.
@@ -691,6 +685,8 @@ impl DataFrame {
     /// [`BadGroupRows`]: DataFrameError::BadGroupRows
     /// [`UnequalLengths`]: DataFrameError::UnequalLengths
     /// [`UnsupportedGroupColumn`]: DataFrameError::UnsupportedGroupColumn
+    /// [`NoSuchColumn`]: DataFrameError::NoSuchColumn
+    /// [`GroupRowKeyMismatch`]: DataFrameError::GroupRowKeyMismatch
     /// [`GroupIndexOutOfRange`]: DataFrameError::GroupIndexOutOfRange
     /// [`GroupRowUncovered`]: DataFrameError::GroupRowUncovered
     /// [`GroupRowDuplicated`]: DataFrameError::GroupRowDuplicated
@@ -742,6 +738,28 @@ impl DataFrame {
         }
         // Every index is in range; now the rows must partition the frame.
         check_rows_partition(&groups, nrow)?;
+
+        for ((name, _), group_keys) in key_columns.iter().zip(&per_col_keys) {
+            let column = self
+                .column_raw(name)
+                .ok_or_else(|| DataFrameError::NoSuchColumn(name.clone()))?;
+            if column.len() != nrow {
+                return Err(DataFrameError::UnequalLengths {
+                    expected: nrow,
+                    columns: vec![(name.clone(), column.len())],
+                });
+            }
+            let keys = column_keys(column, name)?;
+            for (group, (_, rows)) in groups.iter().enumerate() {
+                if let Some(&row) = rows.iter().find(|&&row| keys[row] != group_keys[group]) {
+                    return Err(DataFrameError::GroupRowKeyMismatch {
+                        row,
+                        group,
+                        column: name.clone(),
+                    });
+                }
+            }
+        }
 
         Ok(GroupedDataFrame::new(self, groups))
     }
