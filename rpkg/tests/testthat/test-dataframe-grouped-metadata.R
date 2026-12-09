@@ -153,6 +153,13 @@ test_that("group_by_metadata reads double, Date and POSIXct key columns", {
     list(c(2L, 4L), c(1L, 3L))
   )
   expect_identical(group_metadata_keys(gdf), c("2024-01-01", "2024-01-02"))
+  integer_dates <- structure(as.integer(d), class = "Date")
+  gdf <- make_grouped(
+    data.frame(k = integer_dates, v = 1:4),
+    data.frame(k = sort(unique(integer_dates))),
+    list(c(2L, 4L), c(1L, 3L))
+  )
+  expect_identical(group_metadata_keys(gdf), c("2024-01-01", "2024-01-02"))
 
   p <- as.POSIXct("2024-01-01 10:00:00", tz = "UTC") + c(3600, 0)
   gdf <- make_grouped(
