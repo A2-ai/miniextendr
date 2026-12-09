@@ -1085,11 +1085,14 @@ pub fn gc_stress_dataframe_split_held() -> SEXP {
     );
     expect_data_frame(other.get(), "other frame", 4, &["name", "age"]);
 
-    miniextendr_api::list::List::from_raw_pairs(vec![
-        ("split", s),
-        ("single", single.get()),
-        ("other", other.get()),
-    ])
+    // SAFETY: split, single and other are all held by OwnedProtect guards.
+    unsafe {
+        miniextendr_api::list::List::from_raw_pairs(vec![
+            ("split", s),
+            ("single", single.get()),
+            ("other", other.get()),
+        ])
+    }
     .into_sexp()
 }
 // endregion
@@ -1259,11 +1262,14 @@ pub fn gc_stress_vctrs_constructors() -> SEXP {
     }
 
     let (_, percent, (rational, ..), (int_lists, _)) = built.last().expect("at least one round");
-    miniextendr_api::list::List::from_raw_pairs(vec![
-        ("percent", *percent),
-        ("rational", *rational),
-        ("int_lists", *int_lists),
-    ])
+    // SAFETY: scope holds each record in built.
+    unsafe {
+        miniextendr_api::list::List::from_raw_pairs(vec![
+            ("percent", *percent),
+            ("rational", *rational),
+            ("int_lists", *int_lists),
+        ])
+    }
     .as_sexp()
 }
 
@@ -1397,12 +1403,15 @@ pub fn gc_stress_jiff_rcrd() -> SEXP {
     }
 
     let &(_, span, zoned_rcrd, datetime, time) = built.last().expect("at least one round");
-    miniextendr_api::list::List::from_raw_pairs(vec![
-        ("span", span),
-        ("zoned", zoned_rcrd),
-        ("datetime", datetime),
-        ("time", time),
-    ])
+    // SAFETY: scope holds each record in built.
+    unsafe {
+        miniextendr_api::list::List::from_raw_pairs(vec![
+            ("span", span),
+            ("zoned", zoned_rcrd),
+            ("datetime", datetime),
+            ("time", time),
+        ])
+    }
     .as_sexp()
 }
 
@@ -1503,11 +1512,14 @@ pub fn gc_stress_json_scalar_strings() -> SEXP {
     }
 
     let &(_, object, array, scalar) = built.last().expect("at least one round");
-    miniextendr_api::list::List::from_raw_pairs(vec![
-        ("object", object),
-        ("array", array),
-        ("scalar", scalar),
-    ])
+    // SAFETY: scope holds each value in built.
+    unsafe {
+        miniextendr_api::list::List::from_raw_pairs(vec![
+            ("object", object),
+            ("array", array),
+            ("scalar", scalar),
+        ])
+    }
     .as_sexp()
 }
 
@@ -3548,13 +3560,16 @@ pub fn gc_stress_typed_dataframe() {
     let time_sexp = unsafe { scope.protect_raw(time.into_sexp()) };
     let conc_sexp = unsafe { scope.protect_raw(conc.into_sexp()) };
 
-    let list = List::from_raw_pairs(vec![
-        ("subject", subject_sexp),
-        ("weight", weight_sexp),
-        ("dose", dose_sexp),
-        ("time", time_sexp),
-        ("conc", conc_sexp),
-    ]);
+    // SAFETY: scope holds every column before the list allocates.
+    let list = unsafe {
+        List::from_raw_pairs(vec![
+            ("subject", subject_sexp),
+            ("weight", weight_sexp),
+            ("dose", dose_sexp),
+            ("time", time_sexp),
+            ("conc", conc_sexp),
+        ])
+    };
     // Root the container: from_raw_pairs' internal guards drop on return, so
     // the fresh VECSXP is unprotected while as_data_frame() allocates its
     // class / row.names attributes and TryFromSexp validates. Without this,
@@ -3608,14 +3623,17 @@ pub fn gc_stress_typed_dataframe() {
     let conc2_sexp = unsafe { scope2.protect_raw(conc2.into_sexp()) };
     let flag2_sexp = unsafe { scope2.protect_raw(flag2.into_sexp()) };
 
-    let list2 = List::from_raw_pairs(vec![
-        ("subject", subject2_sexp),
-        ("weight", weight2_sexp),
-        ("dose", dose2_sexp),
-        ("time", time2_sexp),
-        ("conc", conc2_sexp),
-        ("flag", flag2_sexp),
-    ]);
+    // SAFETY: scope2 holds every column before the list allocates.
+    let list2 = unsafe {
+        List::from_raw_pairs(vec![
+            ("subject", subject2_sexp),
+            ("weight", weight2_sexp),
+            ("dose", dose2_sexp),
+            ("time", time2_sexp),
+            ("conc", conc2_sexp),
+            ("flag", flag2_sexp),
+        ])
+    };
     // Same rooting as above: the container outlives from_raw_pairs' guards.
     unsafe { scope2.protect_raw(list2.as_sexp()) };
     let df2 = list2

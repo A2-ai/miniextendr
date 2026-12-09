@@ -32,11 +32,11 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
                     ),
                 )
                 .with_help(
-                    "Protect each element as it is built: open a `ProtectScope` and wrap each \
-                     call, e.g. `__scope.protect_raw(x.into_sexp())`, then hand the `Vec` to \
-                     `List::from_raw_pairs` / `from_raw_values`. The `IntoList` and \
-                     `DataFrameRow` derives already do this — prefer them over a hand-rolled \
-                     literal. Suppress an intentional, provably-safe site with \
+                    "Build heterogeneous lists with `list!`, or pass typed values or a lazy \
+                     iterator to `List::from_pairs` / `from_values`. For raw values, protect \
+                     each one as it is built and keep the roots alive throughout the unsafe \
+                     list constructor call. The `IntoList` and `DataFrameRow` derives \
+                     protect fields as they convert them. Suppress an intentional, provably-safe site with \
                      `// mxl::allow(MXL302)`.",
                 ),
             );

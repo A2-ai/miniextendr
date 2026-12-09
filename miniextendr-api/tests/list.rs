@@ -15,7 +15,7 @@ struct Foo {
 
 impl miniextendr_api::list::IntoList for Foo {
     fn into_list(self) -> List {
-        List::from_raw_pairs(vec![("a", self.a.into_sexp()), ("b", self.b.into_sexp())])
+        miniextendr_api::list!(a = self.a, b = self.b)
     }
 }
 
@@ -158,8 +158,7 @@ fn prefer_list_changes_intor() {
 #[test]
 fn get_named_fetches_nested_list() {
     r_test_utils::with_r_thread(|| {
-        let inner = List::from_pairs(vec![("b", 1i32)]);
-        let outer = List::from_raw_pairs(vec![("inner", inner.as_sexp()), ("n", 2i32.into_sexp())]);
+        let outer = miniextendr_api::list!(inner = List::from_pairs([("b", 1i32)]), n = 2i32);
 
         let fetched: List = outer
             .get_named("inner")

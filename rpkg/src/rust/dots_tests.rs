@@ -156,11 +156,14 @@ pub fn typed_list_get_vectors() -> Result<String, String> {
     let weights_sexp = unsafe { scope.protect_raw(weights.into_sexp()) };
     let survive_sexp = unsafe { scope.protect_raw(survive.into_sexp()) };
     let labels_sexp = unsafe { scope.protect_raw(labels.into_sexp()) };
-    let list = List::from_raw_pairs(vec![
-        ("weights", weights_sexp),
-        ("survive", survive_sexp),
-        ("labels", labels_sexp),
-    ]);
+    // SAFETY: scope holds the three columns.
+    let list = unsafe {
+        List::from_raw_pairs(vec![
+            ("weights", weights_sexp),
+            ("survive", survive_sexp),
+            ("labels", labels_sexp),
+        ])
+    };
     unsafe { scope.protect_raw(list.as_sexp()) };
 
     let spec = typed_list!(

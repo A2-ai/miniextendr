@@ -1180,7 +1180,11 @@ impl List {
 
     /// Build an unnamed list from SEXPs that already exist.
     ///
-    /// The caller keeps every input rooted until this returns: each one
+    /// Use [`crate::list!`] or [`Self::from_values`] to convert values as the list is built.
+    ///
+    /// # Safety
+    ///
+    /// Run on the R main thread. Keep every input rooted until this returns: each one
     /// protected, or held by a rooted container. The list itself is protected
     /// while it is built. Root the inputs through a [`ProtectScope`] (past
     /// [`ProtectScope::STACK_ROOTS`] values it holds them in one list, with no
@@ -1189,10 +1193,19 @@ impl List {
     /// per input takes one stack entry each, and R's stack holds 50 000 by
     /// default (`--max-ppsize`).
     ///
-    /// When the values are made for the list,
-    /// [`from_values`](Self::from_values) with a lazy iterator needs none of
-    /// that: it stores each value in the list as it is made.
-    pub fn from_raw_values(values: Vec<SEXP>) -> Self {
+    /// ```no_run
+    /// #![deny(unsafe_code)]
+    /// use miniextendr_api::list;
+    /// let _ = list!();
+    /// let _ = list!(1_i32, "two");
+    /// let _ = list!(first = 1_i32, "two");
+    /// ```
+    ///
+    /// ```compile_fail,E0133
+    /// use miniextendr_api::list::List;
+    /// let _ = List::from_raw_values(Vec::new());
+    /// ```
+    pub unsafe fn from_raw_values(values: Vec<SEXP>) -> Self {
         let n: isize = values
             .len()
             .try_into()
@@ -1215,19 +1228,17 @@ impl List {
     /// (INTSXP, REALSXP, LGLSXP, STRSXP), returns that atomic vector.
     /// Otherwise returns a VECSXP (generic list).
     ///
-    /// This is the canonical entry point for both `DataFrame::into_data_frame`
-    /// (column building) and `SeqSerializer::end` (sequence coalescing).
+    /// # Safety
     ///
-    /// # Safety Note
-    ///
-    /// The input SEXPs should already be protected or be children of protected
-    /// containers.
-    pub fn from_scalars_or_list(elements: &[SEXP]) -> Self {
+    /// Run on the R main thread. Every element must stay rooted through this call,
+    /// for example by a protect scope, a rooted parent, or the current R call frame.
+    pub unsafe fn from_scalars_or_list(elements: &[SEXP]) -> Self {
         use crate::SEXPTYPE;
         use crate::into_r::alloc_r_vector;
 
         if elements.is_empty() {
-            return Self::from_raw_values(Vec::new());
+            // SAFETY: there are no inputs to root.
+            return unsafe { Self::from_raw_values(Vec::new()) };
         }
 
         let first_type = elements[0].type_of();
@@ -1236,29 +1247,32 @@ impl List {
             .all(|&e| e.xlength() == 1 && e.type_of() == first_type);
 
         if !all_scalar_same_type {
-            return Self::from_raw_values(elements.to_vec());
+            // SAFETY: the caller keeps the elements rooted.
+            return unsafe { Self::from_raw_values(elements.to_vec()) };
         }
 
         let n = elements.len();
         let sexp = match first_type {
-            // For native types: allocate R vector, get mutable slice, read source
-            // scalars via as_slice()[0] — no per-element FFI calls.
+            // Reading an ALTREP scalar may allocate while the output is being filled.
             SEXPTYPE::INTSXP => unsafe {
                 let (v, dst) = alloc_r_vector::<i32>(n);
+                let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
                     slot.write(*elem.as_slice::<i32>().first().expect("scalar has length 1"));
                 }
-                v
+                root.get()
             },
             SEXPTYPE::REALSXP => unsafe {
                 let (v, dst) = alloc_r_vector::<f64>(n);
+                let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
                     slot.write(*elem.as_slice::<f64>().first().expect("scalar has length 1"));
                 }
-                v
+                root.get()
             },
             SEXPTYPE::LGLSXP => unsafe {
                 let (v, dst) = alloc_r_vector::<crate::RLogical>(n);
+                let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
                     slot.write(
                         *elem
@@ -1267,7 +1281,7 @@ impl List {
                             .expect("scalar has length 1"),
                     );
                 }
-                v
+                root.get()
             },
             // STRSXP elements are CHARSXPs — must use SET_STRING_ELT (no slice access).
             SEXPTYPE::STRSXP => unsafe {
@@ -1279,24 +1293,21 @@ impl List {
                 }
                 v.get()
             },
-            _ => return Self::from_raw_values(elements.to_vec()),
+            // SAFETY: the caller keeps the elements rooted.
+            _ => return unsafe { Self::from_raw_values(elements.to_vec()) },
         };
         List(sexp)
     }
 
     /// Build a list from `(name, SEXP)` pairs (heterogeneous-friendly).
     ///
-    /// # Safety Note
+    /// Use [`crate::list!`] or [`Self::from_pairs`] to convert values as the list is built.
     ///
-    /// The input SEXPs should already be protected or be children of protected
-    /// containers. This function protects the list and names vector during
-    /// construction.
+    /// # Safety
     ///
-    /// As with [`from_raw_values`](Self::from_raw_values), the caller keeps
-    /// every value rooted until this returns.
-    /// [`from_pairs`](Self::from_pairs) with a lazy iterator stores each
-    /// value in the list as it is made instead.
-    pub fn from_raw_pairs<N>(pairs: Vec<(N, SEXP)>) -> Self
+    /// Run on the R main thread. Every value must stay rooted through this call,
+    /// for example by a protect scope, a rooted parent, or the current R call frame.
+    pub unsafe fn from_raw_pairs<N>(pairs: Vec<(N, SEXP)>) -> Self
     where
         N: AsRef<str>,
     {
@@ -1334,7 +1345,8 @@ impl List {
     /// place.
     #[must_use]
     pub fn from_raw_pairs_empty() -> Self {
-        Self::from_raw_pairs(Vec::<(&str, SEXP)>::new())
+        // SAFETY: there are no input values to root.
+        unsafe { Self::from_raw_pairs(Vec::<(&str, SEXP)>::new()) }
     }
 }
 

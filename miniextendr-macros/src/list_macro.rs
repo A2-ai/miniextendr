@@ -118,7 +118,8 @@ pub fn expand_list(input: ListInput) -> TokenStream {
     if input.entries.is_empty() {
         // Empty list
         return quote! {
-            ::miniextendr_api::list::List::from_raw_values(::std::vec![])
+            // SAFETY: the empty list has no inputs to root.
+            unsafe { ::miniextendr_api::list::List::from_raw_values(::std::vec![]) }
         };
     }
 
