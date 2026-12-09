@@ -2385,15 +2385,14 @@ jobs:
         uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: minirextendr
-          extra-packages: any::testthat, any::devtools, any::withr, any::roxygen2
+          extra-packages: any::testthat, any::devtools, any::withr, any::roxygen2, any::Countr
           needs: check
           cache: false
 
-      - name: Install autoconf
-        # ubuntu-latest images ship autoconf; the apt path is only a fallback
-        # for image changes (saves ~30-60 s of apt-get update per job).
+      - name: Install autoconf and native header tools
         run: |
-          command -v autoconf >/dev/null || { sudo apt-get update && sudo apt-get install -y autoconf; }
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends autoconf bindgen libclang-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
