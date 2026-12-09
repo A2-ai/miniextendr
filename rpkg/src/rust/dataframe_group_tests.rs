@@ -295,7 +295,6 @@ pub fn dataframe_prepend_column(df: DataFrame, name: &str, column: SEXP) -> Buil
 }
 
 /// `DataFrame::with_column`: replace the column `name`, or append it.
-/// Replacing stores `column` into `df` itself, so the tests only append.
 /// @param df A data.frame.
 /// @param name Name of the column to replace or append.
 /// @param column The column vector, one element per row.
@@ -304,3 +303,17 @@ pub fn dataframe_with_column(df: DataFrame, name: &str, column: SEXP) -> BuiltDa
     df.with_column(name, column)
 }
 // endregion
+
+/// Rename columns on a supplied frame for grouping and input-alias tests.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn dataframe_rename(df: DataFrame, from: &str, to: &str) -> BuiltDataFrame {
+    df.rename(from, to)
+}
+
+/// Strip matching column prefixes on a supplied frame.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn dataframe_strip_prefix(df: DataFrame, prefix: &str) -> BuiltDataFrame {
+    df.strip_prefix(prefix)
+}

@@ -486,58 +486,60 @@ impl DataFrame {
 
     // region: Post-assembly editing (absorbed from the old serde columnar assembler)
 
-    /// Rename a column. No-op if `from` doesn't match any column name.
-    ///
-    /// In-place edit of the `names` attribute — returns the **same** frame (and
-    /// therefore inherits whatever root the input already had), unlike the
-    /// new-frame producers ([`drop`](Self::drop) and friends), which return a
-    /// rooted [`BuiltDataFrame`]. On a `BuiltDataFrame` receiver the inherent
-    /// forward ([`BuiltDataFrame::rename`]) keeps the handle instead.
-    ///
-    /// Other attributes are untouched, so renaming a grouping column of a
-    /// dplyr `grouped_df` leaves its `groups` naming the old column (#1702).
-    pub fn rename(self, from: &str, to: &str) -> Self {
-        unsafe {
-            // Root `self.sexp` so its `names` attribute survives the
-            // `SEXP::charsxp` (Rf_mkCharLenCE) allocation below, which can GC.
-            let _guard = crate::OwnedProtect::new(self.sexp);
-            let names_sexp = self.sexp.get_names();
-            if names_sexp == SEXP::nil() {
-                return self;
+    /// Rename the first column named `from`. Returns a rooted frame and leaves
+    /// the input untouched. See [`drop`](Self::drop) for the grouping rule.
+    #[must_use]
+    pub fn rename(self, from: &str, to: &str) -> BuiltDataFrame {
+        let mut found = false;
+        self.edit_names(|name| {
+            if !found && name == from {
+                found = true;
+                Some(to.to_owned())
+            } else {
+                None
             }
-            let ncol = names_sexp.xlength();
-            for i in 0..ncol {
-                if col_name(names_sexp, i) == Some(from) {
-                    names_sexp.set_string_elt(i, SEXP::charsxp(to));
-                    break;
-                }
-            }
-        }
-        self
+        })
     }
 
-    /// Strip a prefix from all column names that start with it.
-    ///
-    /// In-place edit of the `names` attribute — returns the **same** frame; see
-    /// [`rename`](Self::rename)'s rooting note.
-    pub fn strip_prefix(self, prefix: &str) -> Self {
+    /// Strip a prefix from matching column names, with the same rooting and
+    /// grouping behavior as [`rename`](Self::rename).
+    #[must_use]
+    pub fn strip_prefix(self, prefix: &str) -> BuiltDataFrame {
+        self.edit_names(|name| name.strip_prefix(prefix).map(str::to_owned))
+    }
+
+    fn edit_names(self, mut edit: impl FnMut(&str) -> Option<String>) -> BuiltDataFrame {
         unsafe {
-            // Root `self.sexp` so its `names` attribute survives the
-            // `SEXP::charsxp` (Rf_mkCharLenCE) allocation below, which can GC.
-            let _guard = crate::OwnedProtect::new(self.sexp);
-            let names_sexp = self.sexp.get_names();
-            if names_sexp == SEXP::nil() {
-                return self;
+            let names = self.sexp.get_names();
+            if names == SEXP::nil() {
+                return BuiltDataFrame::adopt(self);
             }
-            let ncol = names_sexp.xlength();
-            for i in 0..ncol {
-                let stripped = col_name(names_sexp, i).and_then(|name| name.strip_prefix(prefix));
-                if let Some(stripped) = stripped {
-                    names_sexp.set_string_elt(i, SEXP::charsxp(stripped));
+            let n = names.xlength();
+            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
+            let mut changed = false;
+            for i in 0..n {
+                // An ALTREP names vector can hand back a transient CHARSXP.
+                let old = crate::OwnedProtect::new(names.string_elt(i));
+                let name = crate::list::text_name(*old);
+                let replacement = name.and_then(&mut edit);
+                if let Some(new) = replacement.filter(|new| Some(new.as_str()) != name) {
+                    new_names.set_string_elt(i, SEXP::charsxp(&new));
+                    changed = true;
+                } else {
+                    new_names.set_string_elt(i, *old);
                 }
             }
+            if !changed {
+                return BuiltDataFrame::adopt(self);
+            }
+            let frame = crate::OwnedProtect::new(SEXP::alloc_list(n));
+            for i in 0..n {
+                frame.set_vector_elt(i, self.sexp.vector_elt(i));
+            }
+            frame.set_names(*new_names);
+            copy_frame_attrs(self.sexp, *frame, true);
+            BuiltDataFrame::adopt_sexp(*frame)
         }
-        self
     }
 
     /// Remove a column by name. No-op if the column doesn't exist.
@@ -771,19 +773,10 @@ impl DataFrame {
 
     /// Upsert a column: replace the column named `name` if it exists, else append.
     ///
-    /// The append path builds a new frame that keeps the input's attributes
-    /// and dplyr grouping (see [`drop`](Self::drop)'s frame-attribute note).
-    /// The replace path stores `column` into the input frame itself and
-    /// returns that frame, attributes untouched, so replacing a grouping
-    /// column leaves dplyr's `groups` stale (#1702).
-    ///
-    /// # Rooting
-    ///
-    /// Both paths return an owned, GC-rooted [`BuiltDataFrame`] (#1247) — the
-    /// in-place replace path re-roots the same frame it received (sound:
-    /// `R_PreserveObject` entries stack; this handle releases exactly one).
-    /// `column` must be kept reachable by the caller across this call — the
-    /// append path allocates the new frame before `column` is stored into it.
+    /// Both paths build a rooted frame and preserve the input. Replacing a
+    /// grouping column with different storage drops stale group keys and row
+    /// indices (see [`drop`](Self::drop)). The caller must keep `column`
+    /// reachable across this call.
     #[must_use]
     pub fn with_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
         unsafe {
@@ -792,26 +785,19 @@ impl DataFrame {
                 return BuiltDataFrame::adopt(self);
             }
             let ncol = names_sexp.xlength();
-            for i in 0..ncol {
-                if col_name(names_sexp, i) == Some(name) {
-                    // set_vector_elt does not allocate; `column` is reachable
-                    // from the (caller-rooted) frame before `adopt` allocates
-                    // its cons cell.
-                    self.sexp.set_vector_elt(i, column);
-                    return BuiltDataFrame::adopt(self);
-                }
-            }
-
-            let new_ncol = ncol + 1;
+            let existing = (0..ncol).find(|&i| col_name(names_sexp, i) == Some(name));
+            let index = existing.unwrap_or(ncol);
+            let new_ncol = ncol + isize::from(existing.is_none());
             let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
             let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
             for i in 0..ncol {
                 new_list.set_vector_elt(i, self.sexp.vector_elt(i));
                 new_names.set_string_elt(i, names_sexp.string_elt(i));
             }
-            new_list.set_vector_elt(ncol, column);
-            new_names.set_string_elt(ncol, SEXP::charsxp(name));
+            new_list.set_vector_elt(index, column);
+            if existing.is_none() {
+                new_names.set_string_elt(index, SEXP::charsxp(name));
+            }
 
             new_list.set_names(*new_names);
             copy_frame_attrs(self.sexp, *new_list, true);
@@ -1348,23 +1334,15 @@ impl BuiltDataFrame {
     }
 
     /// Rename a column — see [`DataFrame::rename`].
-    ///
-    /// In-place edit of the same frame: this handle (and its root) carries
-    /// straight through.
     #[must_use]
     pub fn rename(self, from: &str, to: &str) -> BuiltDataFrame {
-        let _ = (*self).rename(from, to);
-        self
+        (*self).rename(from, to)
     }
 
     /// Strip a prefix from column names — see [`DataFrame::strip_prefix`].
-    ///
-    /// In-place edit of the same frame: this handle (and its root) carries
-    /// straight through.
     #[must_use]
     pub fn strip_prefix(self, prefix: &str) -> BuiltDataFrame {
-        let _ = (*self).strip_prefix(prefix);
-        self
+        (*self).strip_prefix(prefix)
     }
     // endregion
 }
