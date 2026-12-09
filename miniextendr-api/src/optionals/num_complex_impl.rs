@@ -246,30 +246,16 @@ into_r_infallible!(Vec<Option<Complex<f64>>>, |this| {
 
 /// Adapter trait for [`Complex<f64>`] operations.
 ///
-/// Provides complex number inspection methods from R.
+/// Provides complex number inspection methods.
 /// Automatically implemented for `Complex<f64>`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use num_complex::Complex;
-/// use miniextendr_api::num_complex_impl::RComplexOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyComplex(Complex<f64>);
-///
-/// #[miniextendr]
-/// impl RComplexOps for MyComplex {}
 /// ```
+/// use miniextendr_api::num_complex_impl::{Complex, RComplexOps};
 ///
-/// In R:
-/// ```r
-/// z <- MyComplex$new(3, 4)
-/// z$re()         # 3
-/// z$im()         # 4
-/// z$norm()       # 5 (magnitude)
-/// z$arg()        # 0.927... (phase in radians)
-/// z$conj()       # MyComplex(3, -4)
+/// let z = Complex::new(3.0, 4.0);
+/// assert_eq!(RComplexOps::norm(&z), 5.0);
 /// ```
 pub trait RComplexOps {
     /// Get the real part.

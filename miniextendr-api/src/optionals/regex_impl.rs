@@ -98,29 +98,16 @@ pub fn try_compile(pattern: &str) -> Result<Regex, regex::Error> {
 
 /// Adapter trait for [`Regex`] operations.
 ///
-/// Provides string replacement and matching operations from R.
+/// Provides string replacement and matching operations.
 /// Automatically implemented for `regex::Regex`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use regex::Regex;
-/// use miniextendr_api::regex_impl::RRegexOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyPattern(Regex);
-///
-/// #[miniextendr]
-/// impl RRegexOps for MyPattern {}
 /// ```
+/// use miniextendr_api::regex_impl::{Regex, RRegexOps};
 ///
-/// In R:
-/// ```r
-/// pat <- compile_regex("\\d+")
-/// pat$replace_first("abc123def456", "X")  # "abcXdef456"
-/// pat$replace_all("abc123def456", "X")    # "abcXdefX"
-/// pat$is_match("test123")                 # TRUE
-/// pat$find("test123")                     # "123"
+/// let digits = Regex::new(r"\d+").unwrap();
+/// assert_eq!(RRegexOps::find_all(&digits, "a12b34"), ["12", "34"]);
 /// ```
 pub trait RRegexOps {
     /// Replace the first match in the text.
@@ -212,7 +199,7 @@ impl CaptureGroups {
 
 /// Adapter trait for capture group access.
 ///
-/// Provides methods to access regex capture groups from R.
+/// Provides methods to access regex capture groups.
 ///
 /// # Example
 ///

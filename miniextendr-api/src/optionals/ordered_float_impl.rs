@@ -264,7 +264,7 @@ use ordered_float::FloatCore;
 /// Automatically implemented for `OrderedFloat<T>` where `T: FloatCore + Into<f64>`.
 /// Methods use `r_` names so importing the trait preserves calls to the inner
 /// float's methods, including the `f32` result of `OrderedFloat<f32>::round()`.
-/// These are Rust helpers; exposing them through the trait ABI is tracked in #1120.
+/// Call the trait methods from Rust functions or inherent methods exported to R.
 ///
 /// # Why OrderedFloat?
 ///
