@@ -659,6 +659,38 @@ pub unsafe fn call_unwinding(
     })
 }
 
+/// Check for a pending R interrupt from a long-running loop on R's main thread.
+///
+/// In a `#[miniextendr]` function or method an interrupt unwinds the Rust
+/// frames, releasing their borrows, then continues to the caller's R interrupt
+/// handler. Event processing can also raise an R error, which follows the same
+/// path. A check with nothing pending returns normally.
+///
+/// # Panics
+///
+/// Called outside R's main thread or before runtime initialization. In an
+/// embedding without a miniextendr unwind boundary, an R exit from the check
+/// becomes a Rust panic.
+///
+/// ```no_run
+/// # fn work(chunks: &[Vec<i32>]) -> i32 {
+/// let mut total = 0;
+/// for chunk in chunks {
+///     miniextendr_api::check_user_interrupt();
+///     total += chunk.iter().sum::<i32>();
+/// }
+/// # total
+/// # }
+/// ```
+pub fn check_user_interrupt() {
+    crate::with_r_thread(|| {
+        // SAFETY: the thread is checked, the callback holds no Rust values,
+        // and there are no R objects to root.
+        unsafe { call_r_callback(|| sys::R_CheckUserInterrupt_unchecked()) }
+    })
+    .unwrap_or_else(|err| panic!("R interrupt check failed: {err}"));
+}
+
 /// Run a potentially dispatching R accessor while Rust callers hold live values.
 /// Within an mx boundary, an R exit unwinds Rust before resuming the original R
 /// condition or restart. In a standalone embedding or unguarded reentry, return

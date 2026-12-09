@@ -1891,8 +1891,9 @@ pub fn long_loop(n: i32) -> i32 {
     );
     let help = diags[0].help.as_deref().unwrap_or_default();
     assert!(
-        help.contains("#[miniextendr(check_interrupt)]") && help.contains("#2101"),
-        "help should name check_interrupt and the helper issue, got: {help}"
+        help.contains("#[miniextendr(check_interrupt)]")
+            && help.contains("miniextendr_api::check_user_interrupt()"),
+        "help should name the entry check and the in-loop checkpoint, got: {help}"
     );
 }
 

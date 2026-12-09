@@ -281,3 +281,25 @@ test_that("error_in_r handles multiple sequential errors", {
   # Normal calls should still work after errors
   expect_equal(error_in_r_normal(), "all good")
 })
+
+test_that("a loop interrupt releases its receiver and reaches R's interrupt handler", {
+  skip_if_not_installed("callr")
+  skip_on_os("windows") # This test sends a POSIX SIGINT.
+  ready <- tempfile()
+  on.exit(unlink(ready), add = TRUE)
+  child <- callr::r_bg(function(ready) {
+    counter <- miniextendr::ErrorInRCounter$new()
+    caught <- tryCatch(counter$wait_for_interrupt(ready),
+                       interrupt = function(cnd) inherits(cnd, "interrupt"))
+    counter$inc()
+    list(caught = caught, value = counter$get())
+  }, args = list(ready), libpath = .libPaths())
+  on.exit(child$kill(), add = TRUE)
+  deadline <- Sys.time() + 30
+  while (!file.exists(ready) && child$is_alive() && Sys.time() < deadline) Sys.sleep(0.02)
+  expect_true(file.exists(ready))
+  child$signal(2L)
+  child$wait(10000)
+  expect_false(child$is_alive())
+  expect_identical(child$get_result(), list(caught = TRUE, value = 2L))
+})

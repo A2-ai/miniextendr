@@ -55,7 +55,7 @@ written.
 | **MXL301** | `_unchecked` FFI call outside guard context | Use the checked wrapper, or ensure you're inside `with_r_unwind_protect` |
 | **MXL302** | `into_sexp()` inside a `vec!`/array literal (unprotected SEXPs across allocations) | Protect each element through a `ProtectScope`, or use the `IntoList` / `DataFrameRow` derives |
 | **MXL304** | Call to, or declaration of, R's non-API `ATTRIB` / `SET_ATTRIB` | `SexpExt::has_attributes()`, `is_identical()`, `get_attr()` / `set_attr()`, or `DUPLICATE_ATTRIB` |
-| **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts with `#[miniextendr(check_interrupt)]` |
+| **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts at entry with `#[miniextendr(check_interrupt)]` or inside a loop with `miniextendr_api::check_user_interrupt()` |
 
 #### MXL300: Direct Rf_error calls
 
@@ -90,7 +90,7 @@ Wrapping the call in `with_r_unwind_protect` does not help: it resumes the R err
 - `Quoted::eval()` for an unevaluated argument.
 - For `R_forceAndCall` / `Rf_applyClosure`, build the call with `RCall::from_sexp(f).arg(..)` and evaluate it with one of the above.
 
-For interrupts, `#[miniextendr(check_interrupt)]` checks once, before the arguments are converted and the receiver is borrowed. There is no safe check for inside a long loop yet ([#2101](https://github.com/A2-ai/miniextendr/issues/2101)).
+For interrupts, `#[miniextendr(check_interrupt)]` checks once, before the arguments are converted and the receiver is borrowed. Inside a long loop, call `miniextendr_api::check_user_interrupt()`. A pending interrupt unwinds the method and releases its borrow before R continues to the caller’s interrupt handler.
 
 **When the jump is intentional** (a fixture that tests R's own longjmp), suppress with `// mxl::allow(MXL305)`.
 
