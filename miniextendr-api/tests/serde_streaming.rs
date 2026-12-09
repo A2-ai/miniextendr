@@ -216,6 +216,90 @@ fn with_schema_skips_discovery_first_row_none_keeps_declared_type() {
 }
 
 #[test]
+fn rejected_row_does_not_replace_the_next_accepted_value() {
+    use std::collections::BTreeMap;
+
+    r_test_utils::with_r_thread(|| {
+        let mut b = SerdeRowBuilder::new(None);
+        b.push(BTreeMap::from([("a", 1)])).unwrap();
+        assert!(
+            b.push(BTreeMap::from([("a", 2), ("unexpected", 9)]))
+                .is_err()
+        );
+        assert_eq!(b.len(), 1);
+        b.push(BTreeMap::from([("a", 3)])).unwrap();
+        let frame = b.finish();
+        let a = frame.as_sexp().vector_elt(0);
+        assert_eq!([a.integer_elt(0), a.integer_elt(1)], [1, 3]);
+    });
+}
+
+#[test]
+fn rejected_row_restores_first_and_growing_schemas() {
+    #[derive(Serialize)]
+    struct Nested {
+        id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        extra: Option<i32>,
+    }
+
+    #[derive(Serialize)]
+    struct Row {
+        nested: Nested,
+        values: Vec<i32>,
+        check: Check,
+    }
+
+    struct Check(bool);
+
+    impl Serialize for Check {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            if self.0 {
+                serializer.serialize_bool(true)
+            } else {
+                Err(serde::ser::Error::custom("row rejected"))
+            }
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        use miniextendr_api::expression::r_eval_str_global;
+
+        struct ResetGcTorture;
+        impl Drop for ResetGcTorture {
+            fn drop(&mut self) {
+                unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+            }
+        }
+
+        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        let _reset = ResetGcTorture;
+
+        for grow in [false, true] {
+            let b = SerdeRowBuilder::new(None);
+            let mut b = if grow { b.grow_schema() } else { b };
+            let row = |id, extra, ok| Row {
+                nested: Nested { id, extra },
+                values: vec![id],
+                check: Check(ok),
+            };
+            assert!(b.push(row(0, Some(99), false)).is_err());
+            assert!(b.is_empty());
+            b.push(row(1, None, true)).unwrap();
+            assert!(b.push(row(2, Some(99), false)).is_err());
+            b.push(row(3, None, true)).unwrap();
+            let frame = b.finish();
+            assert_eq!(frame.ncol(), 3);
+            let cols = frame.as_sexp();
+            assert_eq!(cols.vector_elt(0).integer_elt(1), 3);
+            let values = cols.vector_elt(1);
+            assert_eq!(values.vector_elt(0).integer_elt(0), 1);
+            assert_eq!(values.vector_elt(1).integer_elt(0), 3);
+        }
+    });
+}
+
+#[test]
 fn with_schema_rejects_unknown_field_at_runtime() {
     r_test_utils::with_r_thread(|| {
         let mut b = SerdeRowBuilder::<Plain>::with_schema(
