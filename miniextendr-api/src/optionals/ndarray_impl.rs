@@ -117,6 +117,12 @@ use crate::into_r::IntoR;
 use crate::into_r_error::{IntoRError, r_dimension};
 use crate::{IsNA, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
+impl From<ndarray::ShapeError> for SexpError {
+    fn from(error: ndarray::ShapeError) -> Self {
+        Self::InvalidValue(error.to_string())
+    }
+}
+
 // region: Blanket implementations for ndarray types where T: RNativeType
 
 /// Blanket impl for `Array0<T>` (0-dimensional scalar arrays)
@@ -162,13 +168,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array2<T> {
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (nrow, ncol) = get_matrix_dims(sexp)?;
         let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
-        Array2::from_shape_vec((nrow, ncol).f(), slice.to_vec()).map_err(|_| {
-            SexpLengthError {
-                expected: nrow * ncol,
-                actual: slice.len(),
-            }
-            .into()
-        })
+        Array2::from_shape_vec((nrow, ncol).f(), slice.to_vec()).map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -183,13 +183,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array3<T> {
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (d0, d1, d2) = get_array3_dims(sexp)?;
         let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
-        Array3::from_shape_vec((d0, d1, d2).f(), slice.to_vec()).map_err(|_| {
-            SexpLengthError {
-                expected: d0 * d1 * d2,
-                actual: slice.len(),
-            }
-            .into()
-        })
+        Array3::from_shape_vec((d0, d1, d2).f(), slice.to_vec()).map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -214,15 +208,8 @@ impl<T: RNativeType + Copy> TryFromSexp for Array4<T> {
             .into());
         }
         let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
-        Array4::from_shape_vec((dims[0], dims[1], dims[2], dims[3]).f(), slice.to_vec()).map_err(
-            |_| {
-                SexpLengthError {
-                    expected: dims.iter().product(),
-                    actual: slice.len(),
-                }
-                .into()
-            },
-        )
+        Array4::from_shape_vec((dims[0], dims[1], dims[2], dims[3]).f(), slice.to_vec())
+            .map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -251,13 +238,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array5<T> {
             (dims[0], dims[1], dims[2], dims[3], dims[4]).f(),
             slice.to_vec(),
         )
-        .map_err(|_| {
-            SexpLengthError {
-                expected: dims.iter().product(),
-                actual: slice.len(),
-            }
-            .into()
-        })
+        .map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -286,13 +267,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array6<T> {
             (dims[0], dims[1], dims[2], dims[3], dims[4], dims[5]).f(),
             slice.to_vec(),
         )
-        .map_err(|_| {
-            SexpLengthError {
-                expected: dims.iter().product(),
-                actual: slice.len(),
-            }
-            .into()
-        })
+        .map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -308,13 +283,7 @@ impl<T: RNativeType + Copy> TryFromSexp for ArrayD<T> {
         let dims = get_array_dims(sexp).unwrap_or_else(|| vec![sexp.len()]);
         let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
         let shape = IxDyn(&dims);
-        ArrayD::from_shape_vec(shape.f(), slice.to_vec()).map_err(|_| {
-            SexpLengthError {
-                expected: dims.iter().product(),
-                actual: slice.len(),
-            }
-            .into()
-        })
+        ArrayD::from_shape_vec(shape.f(), slice.to_vec()).map_err(SexpError::from)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -425,13 +394,7 @@ macro_rules! impl_array2_try_from_sexp_coerce {
                 let (nrow, ncol) = get_matrix_dims(sexp)?;
                 let slice: &[$source] = unsafe { sexp.as_slice() };
                 let data: Vec<$target> = coerce_slice(slice)?;
-                Array2::from_shape_vec((nrow, ncol).f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: nrow * ncol,
-                        actual: slice.len(),
-                    }
-                    .into()
-                })
+                Array2::from_shape_vec((nrow, ncol).f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -459,13 +422,7 @@ macro_rules! impl_array3_try_from_sexp_coerce {
                 let (d0, d1, d2) = get_array3_dims(sexp)?;
                 let slice: &[$source] = unsafe { sexp.as_slice() };
                 let data: Vec<$target> = coerce_slice(slice)?;
-                Array3::from_shape_vec((d0, d1, d2).f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: d0 * d1 * d2,
-                        actual: slice.len(),
-                    }
-                    .into()
-                })
+                Array3::from_shape_vec((d0, d1, d2).f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -503,15 +460,8 @@ macro_rules! impl_array4_try_from_sexp_coerce {
                 }
                 let slice: &[$source] = unsafe { sexp.as_slice() };
                 let data: Vec<$target> = coerce_slice(slice)?;
-                Array4::from_shape_vec((dims[0], dims[1], dims[2], dims[3]).f(), data).map_err(
-                    |_| {
-                        SexpLengthError {
-                            expected: dims.iter().product(),
-                            actual: slice.len(),
-                        }
-                        .into()
-                    },
-                )
+                Array4::from_shape_vec((dims[0], dims[1], dims[2], dims[3]).f(), data)
+                    .map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -550,13 +500,7 @@ macro_rules! impl_array5_try_from_sexp_coerce {
                 let slice: &[$source] = unsafe { sexp.as_slice() };
                 let data: Vec<$target> = coerce_slice(slice)?;
                 Array5::from_shape_vec((dims[0], dims[1], dims[2], dims[3], dims[4]).f(), data)
-                    .map_err(|_| {
-                        SexpLengthError {
-                            expected: dims.iter().product(),
-                            actual: slice.len(),
-                        }
-                        .into()
-                    })
+                    .map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -598,13 +542,7 @@ macro_rules! impl_array6_try_from_sexp_coerce {
                     (dims[0], dims[1], dims[2], dims[3], dims[4], dims[5]).f(),
                     data,
                 )
-                .map_err(|_| {
-                    SexpLengthError {
-                        expected: dims.iter().product(),
-                        actual: slice.len(),
-                    }
-                    .into()
-                })
+                .map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -633,13 +571,7 @@ macro_rules! impl_arrayd_try_from_sexp_coerce {
                 let slice: &[$source] = unsafe { sexp.as_slice() };
                 let data: Vec<$target> = coerce_slice(slice)?;
                 let shape = IxDyn(&dims);
-                ArrayD::from_shape_vec(shape.f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: dims.iter().product(),
-                        actual: slice.len(),
-                    }
-                    .into()
-                })
+                ArrayD::from_shape_vec(shape.f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -754,14 +686,8 @@ macro_rules! impl_string_arrays_try_from_sexp {
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let (nrow, ncol) = get_matrix_dims(sexp)?;
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                let actual = data.len();
-                Array2::from_shape_vec((nrow, ncol).f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: nrow * ncol,
-                        actual,
-                    }
-                    .into()
-                })
+
+                Array2::from_shape_vec((nrow, ncol).f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -776,14 +702,8 @@ macro_rules! impl_string_arrays_try_from_sexp {
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let (d0, d1, d2) = get_array3_dims(sexp)?;
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                let actual = data.len();
-                Array3::from_shape_vec((d0, d1, d2).f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: d0 * d1 * d2,
-                        actual,
-                    }
-                    .into()
-                })
+
+                Array3::from_shape_vec((d0, d1, d2).f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -805,15 +725,9 @@ macro_rules! impl_string_arrays_try_from_sexp {
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let dims = get_array_dims(sexp).unwrap_or_else(|| vec![sexp.len()]);
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                let actual = data.len();
+
                 let shape = IxDyn(&dims);
-                ArrayD::from_shape_vec(shape.f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: dims.iter().product(),
-                        actual,
-                    }
-                    .into()
-                })
+                ArrayD::from_shape_vec(shape.f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -845,14 +759,8 @@ macro_rules! impl_string_array_try_from_sexp_fixed {
                     .into());
                 }
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                let actual = data.len();
-                $array::from_shape_vec(($(dims[$idx]),+).f(), data).map_err(|_| {
-                    SexpLengthError {
-                        expected: dims.iter().product(),
-                        actual,
-                    }
-                    .into()
-                })
+
+                $array::from_shape_vec(($(dims[$idx]),+).f(), data).map_err(SexpError::from)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1307,12 +1215,7 @@ pub unsafe fn from_r_matrix<T: RNativeType>(
     let slice: &[T] = unsafe { sexp.as_slice() };
 
     // R stores in column-major (Fortran) order, so create a Fortran-order view
-    let view = ArrayView2::from_shape((nrow, ncol).f(), slice).map_err(|_| SexpLengthError {
-        expected: nrow * ncol,
-        actual: slice.len(),
-    })?;
-
-    Ok(view)
+    ArrayView2::from_shape((nrow, ncol).f(), slice).map_err(SexpError::from)
 }
 
 /// Create an `ArrayView3` from an R 3D array without copying.
@@ -1353,12 +1256,7 @@ pub unsafe fn from_r_array3<T: RNativeType>(
     let slice: &[T] = unsafe { sexp.as_slice() };
 
     // R stores in column-major (Fortran) order, so create a Fortran-order view
-    let view = ArrayView3::from_shape((d0, d1, d2).f(), slice).map_err(|_| SexpLengthError {
-        expected: d0 * d1 * d2,
-        actual: slice.len(),
-    })?;
-
-    Ok(view)
+    ArrayView3::from_shape((d0, d1, d2).f(), slice).map_err(SexpError::from)
 }
 
 /// Create an `ArrayViewD` from an R N-dimensional array without copying.
@@ -1399,16 +1297,9 @@ pub unsafe fn from_r_array<T: RNativeType>(
     let dims = get_array_dims(sexp).unwrap_or_else(|| vec![sexp.len()]);
     let slice: &[T] = unsafe { sexp.as_slice() };
 
-    let expected_len: usize = dims.iter().product();
-
     // R stores in column-major (Fortran) order, so create a Fortran-order view
     let shape = IxDyn(&dims);
-    let view = ArrayViewD::from_shape(shape.f(), slice).map_err(|_| SexpLengthError {
-        expected: expected_len,
-        actual: slice.len(),
-    })?;
-
-    Ok(view)
+    ArrayViewD::from_shape(shape.f(), slice).map_err(SexpError::from)
 }
 // endregion
 
