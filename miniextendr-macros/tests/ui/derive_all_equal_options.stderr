@@ -1,4 +1,4 @@
-error: unknown `all_equal` option `tolerence`; a field takes `skip`, `label = "..."`, `with = "Self::f"`, `tolerance`, `scale`, `check_attributes` and `check_names`
+error: unknown `all_equal` option `tolerence`; a field takes `skip`, `label = "..."`, `with = "Self::f"`, `class = "Type"`, `tolerance`, `scale`, `check_attributes` and `check_names`
   --> tests/ui/derive_all_equal_options.rs:10:17
    |
 10 |     #[all_equal(tolerence = 0)]
