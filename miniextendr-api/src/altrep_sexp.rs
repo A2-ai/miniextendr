@@ -9,10 +9,8 @@
 //!
 //! - **[`AltrepSexp`]** — a `!Send + !Sync` wrapper that holds an ALTREP SEXP
 //!   and prevents it from crossing thread boundaries at compile time.
-//! - **[`ensure_materialized`]** — a function that forces materialization if
-//!   the SEXP is ALTREP, returning a SEXP with a stable data pointer.
-//!
-//! Plain (non-ALTREP) SEXPs are `Send + Sync` and are unaffected by either.
+//! - **[`ensure_materialized`]** — prepares supported ALTREP vectors on the R
+//!   main thread and returns the original handle. R API calls stay on that thread.
 //!
 //! # How ALTREP flows through miniextendr
 //!
@@ -41,7 +39,7 @@
 //! }
 //!
 //! // Or use the convenience helper on any SEXP:
-//! let safe_sexp = unsafe { ensure_materialized(sexp) };
+//! let prepared = unsafe { ensure_materialized(sexp) };
 //! ```
 
 use crate::from_r::r_slice;
@@ -50,8 +48,7 @@ use crate::{R_xlen_t, Rcomplex, SEXP, SEXPTYPE, SexpExt};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-/// A SEXP known to be ALTREP. `!Send + !Sync` — must be materialized on the
-/// R main thread before data can be accessed or sent to other threads.
+/// A SEXP known to be ALTREP. Access its elements on the R main thread.
 ///
 /// This type prevents ALTREP vectors from being accidentally sent to rayon
 /// or other worker threads where `DATAPTR_RO` would invoke R internals
@@ -84,7 +81,7 @@ use std::rc::Rc;
 ///
 /// All materialization methods must be called on the R main thread.
 ///
-/// - [`AltrepSexp::materialize`] — forces R to materialize, returns plain SEXP
+/// - [`AltrepSexp::materialize`] — prepares the elements and returns the original SEXP
 /// - [`AltrepSexp::materialize_integer`] — materialize INTSXP and return `&[i32]`
 /// - [`AltrepSexp::materialize_real`] — materialize REALSXP and return `&[f64]`
 /// - [`AltrepSexp::materialize_logical`] — materialize LGLSXP and return `&[i32]`
@@ -94,10 +91,9 @@ use std::rc::Rc;
 ///
 /// # Thread safety
 ///
-/// `AltrepSexp` is `!Send + !Sync` (via `PhantomData<Rc<()>>`). This is a
-/// compile-time guarantee: you cannot send an un-materialized ALTREP vector
-/// to another thread. Call one of the `materialize_*` methods first to get
-/// a `Send + Sync` slice or SEXP.
+/// `AltrepSexp` is `!Send + !Sync`. For parallel computation, extract Rust
+/// values on the R main thread. For example, [`Self::materialize_strings`]
+/// returns owned strings that can be moved into a worker.
 pub struct AltrepSexp {
     sexp: SEXP,
     /// PhantomData<Rc<()>> makes this type !Send + !Sync.
@@ -132,14 +128,12 @@ impl AltrepSexp {
         }
     }
 
-    /// Force materialization and return the (now materialized) SEXP.
+    /// Prepare an ALTREP vector for access on R's main thread and return its handle.
     ///
-    /// For contiguous types (INTSXP, REALSXP, LGLSXP, RAWSXP, CPLXSXP),
-    /// calls `DATAPTR_RO` to trigger ALTREP materialization.
-    /// For STRSXP, iterates `STRING_ELT` to force element materialization.
-    ///
-    /// After this call, the SEXP's data pointer is stable and can be safely
-    /// accessed from any thread (the SEXP itself is still `Send + Sync`).
+    /// For integer, real, logical, raw and complex vectors this requests
+    /// contiguous storage with `DATAPTR_RO`. For character vectors this reads
+    /// each element with `STRING_ELT`. The ALTREP class controls its caching.
+    /// Other types pass through. Subsequent R API calls still require the main thread.
     ///
     /// # Safety
     ///
@@ -306,19 +300,11 @@ impl std::fmt::Debug for AltrepSexp {
     }
 }
 
-/// If `sexp` is ALTREP, force materialization and return the SEXP.
-/// If not ALTREP, return as-is (no-op).
-///
-/// This is the main entry point for ensuring a SEXP is safe to access
-/// from non-R threads. After materialization, the data pointer is stable
-/// and the SEXP can be freely sent across threads.
-///
-/// Called automatically by `TryFromSexp for SEXP` — you only need to call
-/// this directly in `extern "C-unwind"` functions that receive raw SEXPs.
-///
-/// For contiguous types (INTSXP, REALSXP, LGLSXP, RAWSXP, CPLXSXP),
-/// calls `DATAPTR_RO` to trigger materialization. For STRSXP, iterates
-/// `STRING_ELT` to force each element to materialize.
+/// Prepare an ALTREP vector using [`AltrepSexp::materialize`] and return
+/// the original SEXP. Ordinary R objects pass through directly.
+/// [`TryFromSexp`](crate::from_r::TryFromSexp) calls this for a `SEXP` parameter
+/// inside a generated wrapper.
+/// Keep R API access on the R main thread, including later element reads.
 ///
 /// # Safety
 ///

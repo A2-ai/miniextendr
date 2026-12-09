@@ -166,10 +166,9 @@ Rust-only, join them, and perform any R API work back in the original callback.
 
 ### ALTREP and Thread Safety
 
-When R passes an ALTREP vector (e.g., `1:10`) to a `#[miniextendr]` function,
-miniextendr auto-materializes it on the R main thread before the function body
-runs. This ensures the data pointer is stable before any SEXP could cross a
-thread boundary.
+A generated wrapper prepares a `SEXP` parameter on the R main thread.
+Its ALTREP class can still run callbacks during later R API calls. Copy the
+values into owned Rust data before handing them to a worker.
 
 For explicit ALTREP handling, use `AltrepSexp`, a `!Send + !Sync` wrapper
 that prevents un-materialized ALTREP vectors from reaching rayon or other
