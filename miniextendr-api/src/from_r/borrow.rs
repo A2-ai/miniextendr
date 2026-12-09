@@ -1,7 +1,44 @@
 //! Native vector borrow metadata and pre-conversion alias checks.
 
 use crate::gc_protect::ProtectScope;
-use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
+use crate::{R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE, SexpExt};
+
+/// Byte addresses used only for overlap checks. Conversions retain their
+/// original typed pointers for creating references after preflight.
+#[derive(Clone, Copy)]
+pub(super) struct BufferRange {
+    start: usize,
+    bytes: usize,
+}
+
+impl BufferRange {
+    pub(super) fn new<T>(data: *const T, len: usize) -> Self {
+        Self {
+            start: data.addr(),
+            bytes: len * size_of::<T>(),
+        }
+    }
+
+    pub(super) fn overlaps(self, other: Self) -> bool {
+        if self.bytes == 0 || other.bytes == 0 {
+            return false;
+        }
+        if self.start <= other.start {
+            other.start - self.start < self.bytes
+        } else {
+            self.start - other.start < other.bytes
+        }
+    }
+
+    unsafe fn of_vector<T: RNativeType>(sexp: SEXP, mutable: bool) -> Self {
+        let data = if mutable {
+            unsafe { T::dataptr_mut(sexp).cast_const() }
+        } else {
+            unsafe { crate::sys::DATAPTR_RO(sexp).cast::<T>() }
+        };
+        Self::new(data, sexp.len())
+    }
+}
 
 /// The native vector storage borrowed by a conversion.
 ///
@@ -157,20 +194,11 @@ impl NativeBorrow {
     /// made of parts goes to the out-of-line [`Self::parts_conflict_with`].
     #[inline]
     fn conflicts_with(self, other: Self) -> bool {
-        if let (
-            BorrowShape::Vector {
-                sexptype: a,
-                mutable: am,
-                ..
-            },
-            BorrowShape::Vector {
-                sexptype: b,
-                mutable: bm,
-                ..
-            },
-        ) = (self.shape, other.shape)
+        if let (BorrowShape::Vector { mutable: am, .. }, BorrowShape::Vector { mutable: bm, .. }) =
+            (self.shape, other.shape)
         {
-            return (am || bm) && a == b;
+            // Different ALTREP types can expose views of the same bytes.
+            return am || bm;
         }
         self.parts_conflict_with(other)
     }
@@ -216,6 +244,29 @@ impl NativeBorrow {
                 .flatten()
                 .any(|arm| arm.needs_internal_check()),
         }
+    }
+
+    /// The exact storage the leaf conversion will request. The caller has
+    /// already checked its type and nonzero length.
+    unsafe fn buffer_range(self, sexp: SEXP) -> Option<BufferRange> {
+        let BorrowShape::Vector {
+            sexptype, mutable, ..
+        } = self.shape
+        else {
+            unreachable!("only a vector leaf has a buffer")
+        };
+        Some(unsafe {
+            match sexptype {
+                SEXPTYPE::INTSXP => BufferRange::of_vector::<i32>(sexp, mutable),
+                SEXPTYPE::REALSXP => BufferRange::of_vector::<f64>(sexp, mutable),
+                SEXPTYPE::LGLSXP => BufferRange::of_vector::<RLogical>(sexp, mutable),
+                SEXPTYPE::CPLXSXP => BufferRange::of_vector::<Rcomplex>(sexp, mutable),
+                SEXPTYPE::RAWSXP => BufferRange::of_vector::<u8>(sexp, mutable),
+                // Custom metadata can describe additional storage types.
+                // Keep a possible overlap when its layout is unknown.
+                _ => return None,
+            }
+        })
     }
 
     fn accepts_length(self, length: R_xlen_t) -> bool {
@@ -267,7 +318,7 @@ pub unsafe fn assert_no_aliases<const N: usize>(
 ) {
     let mut errors = Vec::new();
     unsafe {
-        for_each_conflict(&args, &borrows, |i, j| {
+        for_each_conflict(&args, &borrows, false, |i, j| {
             errors.push(message(&args, &borrows, i, j))
         })
     };
@@ -300,7 +351,7 @@ pub unsafe fn assert_or_select<const N: usize>(
     let mut select = [false; N];
     let mut errors = Vec::new();
     unsafe {
-        for_each_conflict(&args, &borrows, |i, j| {
+        for_each_conflict(&args, &borrows, true, |i, j| {
             let (si, sj) = (
                 NativeBorrow::selects(borrows[i]),
                 NativeBorrow::selects(borrows[j]),
@@ -332,6 +383,7 @@ pub unsafe fn assert_or_select<const N: usize>(
 unsafe fn for_each_conflict<const N: usize>(
     args: &[(SEXP, &str); N],
     borrows: &[Option<NativeBorrow>; N],
+    preparing: bool,
     mut found: impl FnMut(usize, usize),
 ) {
     for i in 0..N {
@@ -342,6 +394,8 @@ unsafe fn for_each_conflict<const N: usize>(
             if !a.conflicts_with(b) || (same_arg && !a.needs_internal_check()) {
                 continue;
             }
+            let may_select =
+                preparing && (NativeBorrow::selects(Some(a)) || NativeBorrow::selects(Some(b)));
             let mut path_a = Vec::new();
             let mut path_b = Vec::new();
             let aliases = unsafe {
@@ -355,9 +409,27 @@ unsafe fn for_each_conflict<const N: usize>(
                             b,
                             &mut path_b,
                             &mut |leaf_b, indices_b, borrow_b| {
-                                (!same_arg || indices_a < indices_b)
-                                    && leaf_a == leaf_b
-                                    && borrow_a.conflicts_with(borrow_b)
+                                if (same_arg && indices_a >= indices_b)
+                                    || !borrow_a.conflicts_with(borrow_b)
+                                {
+                                    return false;
+                                }
+                                if leaf_a == leaf_b {
+                                    return true;
+                                }
+                                if !leaf_a.is_altrep() && !leaf_b.is_altrep() {
+                                    return false;
+                                }
+                                // A top-level Either may select an owned arm. Defer pointer
+                                // requests until preparation establishes which arms borrow.
+                                if may_select {
+                                    return true;
+                                }
+                                match (borrow_a.buffer_range(leaf_a), borrow_b.buffer_range(leaf_b))
+                                {
+                                    (Some(a), Some(b)) => a.overlaps(b),
+                                    _ => true,
+                                }
                             },
                         )
                     },
@@ -381,11 +453,11 @@ fn message<const N: usize>(
     let name_b = args[j].1;
     let mut message = if i == j {
         format!(
-            "parameter `{name_a}` contains duplicate elements that borrow the same non-empty R vector mutably"
+            "parameter `{name_a}` contains duplicate elements or overlapping buffers, including a mutable borrow"
         )
     } else {
         format!(
-            "parameters `{name_a}` and `{name_b}` borrow the same non-empty R object, and at least one borrows it mutably; pass distinct vectors"
+            "parameters `{name_a}` and `{name_b}` borrow the same non-empty R object or overlapping native storage, and at least one borrows it mutably. Pass independent vectors"
         )
     };
     if [borrows[i], borrows[j]]

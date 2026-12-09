@@ -7,7 +7,7 @@ use miniextendr_api::from_r::{NativeBorrow, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::ListBuilder;
 use miniextendr_api::unwind_protect::with_r_unwind_protect;
-use miniextendr_api::{IntoR, SEXP};
+use miniextendr_api::{IntoR, SEXP, SexpExt};
 
 type Pair = (&'static mut i32, &'static i32);
 
@@ -223,6 +223,45 @@ fn tuple_preflight_preserves_owned_shared_empty_and_invalid_shape_cases() {
         assert!(!rejects(
             [(mixed, "mixed")],
             [<(&mut i32, &f64, &f64)>::NATIVE_BORROW]
+        ));
+    });
+}
+
+/// Exercise the guard alone. It never creates Rust references into either vector.
+#[test]
+fn preflight_checks_the_storage_of_an_r_attribute_wrapper() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let data = scope
+            .protect(
+                miniextendr_api::expression::r_eval_str_global(
+                    "local({ x <- integer(100000) + 0L; y <- x; names(y) <- NULL; list(x, y) })",
+                )
+                .unwrap(),
+            )
+            .get();
+        let x = data.vector_elt(0);
+        let y = data.vector_elt(1);
+        assert_ne!(x, y);
+        assert!(y.is_altrep());
+        let borrows = [<&mut [i32]>::NATIVE_BORROW, <&[i32]>::NATIVE_BORROW];
+        assert_pair(
+            alias_error([(x, "data"), (y, "view")], borrows),
+            "data",
+            "view",
+        );
+        let nested = list(&scope, &[x]);
+        assert_pair(
+            alias_error(
+                [(nested, "nested"), (y, "view")],
+                [<Vec<&mut [i32]>>::NATIVE_BORROW, <&[i32]>::NATIVE_BORROW],
+            ),
+            "nested",
+            "view",
+        );
+        assert!(!rejects(
+            [(x, "data"), (y, "view")],
+            [<&[i32]>::NATIVE_BORROW; 2]
         ));
     });
 }

@@ -97,7 +97,7 @@ fn metadata_avoids_unneeded_walks_and_preserves_length_rules() {
     assert!(!needs_check(&[]));
     assert!(!needs_check(&[None, Some(shared), Some(shared)]));
     assert!(!needs_check(&[Some(mutable)]));
-    assert!(!needs_check(&[
+    assert!(needs_check(&[
         Some(mutable),
         Some(NativeBorrow::slice(SEXPTYPE::REALSXP, true))
     ]));
@@ -121,7 +121,7 @@ fn tuple_metadata_keeps_field_shapes_and_owned_positions() {
     assert_eq!(<(i32, String)>::NATIVE_BORROW, None);
     assert!(!needs_check(&[<(i32, &mut i32)>::NATIVE_BORROW]));
     assert!(!needs_check(&[<(&i32, &i32)>::NATIVE_BORROW]));
-    assert!(!needs_check(&[<(&mut i32, &f64)>::NATIVE_BORROW]));
+    assert!(needs_check(&[<(&mut i32, &f64)>::NATIVE_BORROW]));
     assert!(needs_check(&[<((i32, &mut i32), (&i32,))>::NATIVE_BORROW]));
     assert!(needs_check(&[
         <(&mut [i32], String)>::NATIVE_BORROW,
@@ -183,8 +183,8 @@ fn either_metadata_takes_both_arms_and_marks_the_top_level() {
         <Either<&'static i32, String>>::NATIVE_BORROW,
         <&i32>::NATIVE_BORROW,
     ]));
-    // Other storage types never conflict.
-    assert!(!needs_check(&[
+    // ALTREP views of different native types may share storage.
+    assert!(needs_check(&[
         MutLeft::NATIVE_BORROW,
         <&f64>::NATIVE_BORROW
     ]));
@@ -206,6 +206,22 @@ fn choice_metadata_is_the_other_arm_for_non_character_input() {
     // The input's type decides the arm: nothing to prepare.
     assert!(!NativeBorrow::selects(choice));
     assert!(needs_check(&[choice, <&[f64]>::NATIVE_BORROW]));
-    assert!(!needs_check(&[choice, <&[i32]>::NATIVE_BORROW]));
+    assert!(needs_check(&[choice, <&[i32]>::NATIVE_BORROW]));
     assert!(!needs_check(&[choice]));
+}
+
+#[test]
+fn buffer_ranges_compare_nonempty_bytes_across_element_types() {
+    let values = [0i32; 4];
+    let ptr = values.as_ptr();
+    let integers = BufferRange::new(ptr, 2);
+    let bytes = ptr.cast::<u8>();
+    let inside = BufferRange::new(bytes.wrapping_add(2), 3);
+    let adjacent = BufferRange::new(ptr.wrapping_add(2), 1);
+    let empty = BufferRange::new(bytes.wrapping_add(1), 0);
+    assert!(integers.overlaps(inside));
+    assert!(inside.overlaps(integers));
+    assert!(!integers.overlaps(adjacent));
+    assert!(!adjacent.overlaps(integers));
+    assert!(!integers.overlaps(empty));
 }
