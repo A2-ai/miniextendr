@@ -17,7 +17,7 @@ empty when there is none.
 Scans the immediate subdirectories of \code{path} for a \code{configure.ac} with the
 \code{CARGO_FEATURES} marker, the canonical signal that a directory is a
 miniextendr rpkg. \code{\link[=find_rpkg_subdir]{find_rpkg_subdir()}} reduces the result to the single
-match an upgrade needs; \code{\link[=resolve_package_dir]{resolve_package_dir()}} words its own message when
+match an upgrade needs; \code{\link[=with_project]{with_project()}} words its own message when
 there are several.
 }
 \keyword{internal}

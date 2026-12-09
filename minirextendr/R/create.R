@@ -340,7 +340,7 @@ use_miniextendr <- function(path = ".",
                             miniextendr_version = "main", local_path = NULL,
                             claude_skills = TRUE, crate_name = NULL) {
   template_type <- match.arg(template_type)
-  with_project(path)
+  with_project(path, package = FALSE)
   # Warn if the package directory being scaffolded is not at a git workspace
   # root. Resolve everything from the *project* directory, not getwd():
   # with_project() sets the usethis project without changing the working dir
