@@ -274,7 +274,10 @@ pub(crate) fn build_match_arg_prelude(
             continue;
         };
         let r_name = formals.of(rust_name);
-        let quoted: Vec<String> = choices.iter().map(|c| format!("\"{c}\"")).collect();
+        let quoted: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\"{}\"", crate::naming::r_string_escape(c)))
+            .collect();
         let choices_expr = format!("c({})", quoted.join(", "));
         lines.extend(attribution.match_arg_lines(&r_name, &choices_expr, None, attrs));
     }
@@ -393,7 +396,10 @@ pub(crate) fn effective_r_defaults(
         let Some(choices) = attrs.choices.as_ref() else {
             continue;
         };
-        let quoted: Vec<String> = choices.iter().map(|c| format!("\"{c}\"")).collect();
+        let quoted: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\"{}\"", crate::naming::r_string_escape(c)))
+            .collect();
         if let Some(default) = attrs.choice_formal(&format!("c({})", quoted.join(", "))) {
             defaults.entry(formals.of(rust_name)).or_insert(default);
         }

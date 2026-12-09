@@ -162,6 +162,15 @@ pub fn choices_color(#[miniextendr(choices("red", "green", "blue"))] color: Stri
     format!("color={}", color)
 }
 
+/// Round-trip a literal choice containing punctuation or a control character.
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn choices_label(
+    #[miniextendr(choices("12\"", "C:\\temp", "line\nbreak", "caf\u{e9}", "100%", "brace}"))] label: String,
+) -> String {
+    label
+}
+
 /// @param n Count.
 /// @param verbose Whether to print details.
 #[miniextendr_api::miniextendr]

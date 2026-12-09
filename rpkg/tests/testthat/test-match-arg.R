@@ -545,3 +545,10 @@ test_that("an NA in a choice argument is refused as NA, unless it matches a choi
   expect_error(match_arg_set_mode("zzz"), "'mode' should be one of", fixed = TRUE)
   expect_error(match_arg_set_mode(1), "'mode' must be NULL or a character vector", fixed = TRUE)
 })
+
+test_that("literal choice labels survive generation of the R wrapper", {
+  labels <- c('12"', "C:\\temp", "line\nbreak", "caf\u00e9", "100%", "brace}")
+  expect_identical(eval(formals(choices_label)$label), labels)
+  expect_identical(choices_label(), labels[[1L]])
+  expect_identical(vapply(labels, choices_label, character(1), USE.NAMES = FALSE), labels)
+})

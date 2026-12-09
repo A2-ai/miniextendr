@@ -348,8 +348,14 @@ pub(crate) fn r_formal_names<'a>(
 /// two independently-maintained parsers can't drift on quoting/whitespace rules.
 pub(crate) fn split_choice_list(raw: &str) -> Vec<String> {
     raw.split(',')
-        .map(|s| s.trim().trim_matches('"').to_string())
+        .map(str::trim)
+        .map(|s| {
+            s.strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(s)
+        })
         .filter(|s| !s.is_empty())
+        .map(str::to_owned)
         .collect()
 }
 
