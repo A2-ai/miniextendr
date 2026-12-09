@@ -242,7 +242,20 @@ pub fn rng_bool(rng: &RngGuard) -> bool {
 /// @param max Upper bound.
 #[miniextendr(rng)]
 pub fn rng_range(min: f64, max: f64, rng: &RngGuard) -> f64 {
-    min + rng.unif_rand() * (max - min)
+    assert!(
+        min.is_finite() && max.is_finite() && min < max,
+        "rng_range requires finite bounds with min < max"
+    );
+    let u = rng.unif_rand();
+    let width = max - min;
+    let draw = if width.is_finite() {
+        min + u * width
+    } else {
+        // Opposite-sign endpoints can span more than f64::MAX.
+        (1.0 - u) * min + u * max
+    };
+    // Rounding can reach the excluded endpoint, even for adjacent doubles.
+    draw.min(max.next_down())
 }
 
 /// Generate n chi-squared-like values using the sum-of-normals method.

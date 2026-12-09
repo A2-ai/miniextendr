@@ -288,6 +288,25 @@ test_that("rng_range returns value in range", {
   expect_true(result >= 10.0 && result < 20.0)
 })
 
+test_that("rng_range uses one draw inside finite half-open bounds", {
+  limit <- .Machine$double.xmax
+  next_one <- 1 + .Machine$double.eps
+  set.seed(42)
+  expected <- runif(4)
+  set.seed(42)
+  expect_identical(rng_range(2, 6), 2 + 4 * expected[1])
+  expect_identical(rng_range(1, next_one), 1)
+  wide <- rng_range(-limit, limit)
+  expect_true(is.finite(wide) && wide >= -limit && wide < limit)
+  expect_identical(runif(1), expected[4])
+
+  set.seed(42)
+  for (bounds in list(c(0, 0), c(3, 1), c(-Inf, 1), c(1, Inf), c(0, NaN))) {
+    expect_error(rng_range(bounds[1], bounds[2]), "finite bounds")
+  }
+  expect_identical(runif(1), expected[1])
+})
+
 test_that("rng_chi_sq_approx returns positive values", {
   set.seed(789)
   result <- rng_chi_sq_approx(5L, 3L)
