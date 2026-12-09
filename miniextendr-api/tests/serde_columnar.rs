@@ -19,6 +19,66 @@ use miniextendr_api::serde::{
 };
 use serde::{Deserialize, Serialize};
 
+#[test]
+fn numeric_column_keys_are_rejected() {
+    use std::collections::BTreeMap;
+
+    r_test_utils::with_r_thread(|| {
+        let rows = [
+            BTreeMap::from([(1, 10), (2, 20)]),
+            BTreeMap::from([(1, 30), (2, 40)]),
+        ];
+        assert!(matches!(
+            vec_to_dataframe(&rows),
+            Err(RSerdeError::NonStringKey)
+        ));
+        assert!(matches!(
+            miniextendr_api::serde::iter_to_dataframe(&rows, None),
+            Err(RSerdeError::NonStringKey)
+        ));
+        #[cfg(feature = "rayon")]
+        {
+            use miniextendr_api::serde::{par_iter_to_dataframe, par_iter_to_dataframe_growing};
+            assert!(matches!(
+                par_iter_to_dataframe(&rows, None),
+                Err(RSerdeError::NonStringKey)
+            ));
+            assert!(matches!(
+                par_iter_to_dataframe_growing(&rows, None),
+                Err(RSerdeError::NonStringKey)
+            ));
+        }
+    });
+}
+
+#[test]
+fn numeric_column_keys_in_flattened_enum_payload_are_rejected() {
+    #[derive(Serialize)]
+    #[serde(tag = "kind")]
+    enum Event {
+        Add {
+            #[serde(flatten)]
+            extra: std::collections::BTreeMap<i32, i32>,
+        },
+    }
+
+    #[derive(Serialize)]
+    struct Row {
+        event: Event,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let rows = [Row {
+            event: Event::Add {
+                extra: [(1, 10)].into(),
+            },
+        }];
+        let err =
+            vec_to_dataframe_flatten_enums(&rows, &["event"]).expect_err("invalid payload key");
+        assert_eq!(err.to_string(), RSerdeError::NonStringKey.to_string());
+    });
+}
+
 // region: NamedListBuilder
 
 /// IntoR on a new() builder returns a 0-element named list.

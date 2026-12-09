@@ -104,7 +104,8 @@ macro_rules! reject_non_struct {
 /// `skip_serializing_if`, or one inside an `Option<Struct>` that is `None` in
 /// some rows) gets a column that is NA on the other rows. Columns appear in
 /// first-appearance order, and a nested struct's columns stay together, so a
-/// nested field first seen in a later row joins its parent's block.
+/// nested field first seen in a later row joins its parent's block. Map keys
+/// that supply column names must serialize as strings.
 pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSerdeError> {
     if rows.is_empty() {
         // SAFETY: `empty_dataframe` returns a well-formed 0-row data.frame SEXP.
@@ -114,8 +115,7 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
     // Phase 1: Discover schema from ALL rows (union of fields across enum variants)
     let mut acc = SchemaAccumulator::new(SchemaMode::Union);
     for row in rows {
-        // Skip rows that fail discovery (e.g., top-level None) — Union mode tolerates partial probes.
-        let _ = acc.feed(row);
+        acc.feed(row)?;
     }
     let schema = acc.finalize()?;
     let ncol = schema.fields.len();
@@ -474,17 +474,16 @@ where
     }
 
     // 1. Parallel union discovery: each worker probes its chunk into a local
-    //    accumulator. Per-row probe failures (e.g. top-level None) are
-    //    swallowed exactly like `vec_to_dataframe`'s Phase 1.
+    //    accumulator. Keep chunk order when reporting discovery errors.
     let chunk_size = par_chunk_size(rows.len());
-    let chunk_accs: Vec<SchemaAccumulator> = rows
+    let chunk_accs: Vec<Result<SchemaAccumulator, RSerdeError>> = rows
         .par_chunks(chunk_size)
         .map(|chunk| {
             let mut acc = SchemaAccumulator::new(SchemaMode::Union);
             for row in chunk {
-                let _ = acc.feed(row);
+                acc.feed(row)?;
             }
-            acc
+            Ok(acc)
         })
         .collect();
 
@@ -494,7 +493,7 @@ where
     //    identical to feeding every row into one accumulator.
     let mut acc = SchemaAccumulator::new(SchemaMode::Union);
     for chunk_acc in chunk_accs {
-        acc.merge(chunk_acc);
+        acc.merge(chunk_acc?);
     }
     let schema = acc.finalize().map_err(|_| {
         RSerdeError::Message(
@@ -542,8 +541,7 @@ fn par_chunk_size(nrow: usize) -> usize {
 ///
 /// `strict` mirrors [`ColumnFiller`]'s flag: when true, a row touching a field
 /// absent from `schema` errors (homogeneous first-row contract); when false it
-/// is silently skipped (union schema — a miss can only come from a row whose
-/// probe failed).
+/// is skipped (the union schema covers every row).
 #[cfg(feature = "rayon")]
 fn par_fill_merge<T>(
     rows: &[T],
@@ -602,8 +600,7 @@ where
 /// state and is safe to run on a rayon worker. `strict` carries
 /// [`ColumnFiller`]'s flag: the homogeneous path validates every row against
 /// the first-row schema (an unknown field errors); the growing path fills
-/// against a union schema where an unmapped field can only come from a row
-/// whose probe failed, skipped like `vec_to_dataframe` does.
+/// against the union of every row's fields, like [`vec_to_dataframe`].
 #[cfg(feature = "rayon")]
 struct ParChunkFiller<'a> {
     columns: Vec<ColumnBuffer>,
@@ -799,12 +796,7 @@ impl ser::SerializeMap for ParColumnFiller<'_> {
     type Error = RSerdeError;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), RSerdeError> {
-        let mut extractor = ValueExtractor::default();
-        key.serialize(&mut extractor)?;
-        self.pending_key = match extractor.value {
-            ExtractedValue::Str(s) => Some(s),
-            _ => Some(String::new()),
-        };
+        self.pending_key = Some(column_key(key)?);
         Ok(())
     }
 
@@ -1557,10 +1549,7 @@ impl SchemaAccumulator {
         }
     }
 
-    /// Probe one row and fold its shape into the union. Caller controls whether
-    /// to propagate or swallow the error (Union mode treats per-row failures
-    /// like top-level `None` as expected and skips them); a failed probe adds
-    /// nothing.
+    /// Probe one row and fold its shape into the union if discovery succeeds.
     fn feed<T: ?Sized + Serialize>(&mut self, row: &T) -> Result<(), RSerdeError> {
         let mut discoverer = SchemaDiscoverer::default();
         row.serialize(&mut discoverer)?;
@@ -1677,12 +1666,7 @@ impl ser::SerializeMap for SchemaMapDiscoverer<'_> {
     type Error = RSerdeError;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), RSerdeError> {
-        let mut extractor = ValueExtractor::default();
-        key.serialize(&mut extractor)?;
-        self.pending_key = match extractor.value {
-            ExtractedValue::Str(s) => Some(s),
-            _ => Some(String::new()),
-        };
+        self.pending_key = Some(column_key(key)?);
         Ok(())
     }
 
@@ -2051,6 +2035,16 @@ enum ExtractedValue {
     Str(String),
 }
 
+/// A row map's key supplies an R column name.
+fn column_key<K: ?Sized + Serialize>(key: &K) -> Result<String, RSerdeError> {
+    let mut extractor = ValueExtractor::default();
+    key.serialize(&mut extractor)?;
+    match extractor.value {
+        ExtractedValue::Str(name) => Ok(name),
+        _ => Err(RSerdeError::NonStringKey),
+    }
+}
+
 impl ser::Serializer for &mut ValueExtractor {
     type Ok = ();
     type Error = RSerdeError;
@@ -2377,12 +2371,7 @@ impl ser::SerializeMap for ColumnFiller<'_> {
     type Error = RSerdeError;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), RSerdeError> {
-        let mut extractor = ValueExtractor::default();
-        key.serialize(&mut extractor)?;
-        self.pending_key = match extractor.value {
-            ExtractedValue::Str(s) => Some(s),
-            _ => Some(String::new()),
-        };
+        self.pending_key = Some(column_key(key)?);
         Ok(())
     }
 
@@ -3606,14 +3595,8 @@ impl<M: ser::SerializeMap> ser::SerializeMap for ForwardingMapEmitter<'_, M> {
         key: &K,
         value: &V,
     ) -> Result<(), Self::Error> {
-        // Extract the key string via a sibling extractor.
-        let mut ve = ValueExtractor::default();
-        let _ = key.serialize(&mut ve);
-        let key_str = match ve.value {
-            ExtractedValue::Str(s) => s,
-            _ => return Ok(()),
-        };
-        self.forwarder.emit(&key_str, value)
+        let key = column_key(key).map_err(ser::Error::custom)?;
+        self.forwarder.emit(&key, value)
     }
 
     fn end(self) -> Result<(), Self::Error> {
@@ -4008,12 +3991,7 @@ impl<M: ser::SerializeMap> ser::SerializeMap for SelectingMapEmitter<'_, M> {
     type Error = M::Error;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
-        let mut ve = ValueExtractor::default();
-        let _ = key.serialize(&mut ve);
-        self.pending_key = match ve.value {
-            ExtractedValue::Str(s) => Some(s),
-            _ => None,
-        };
+        self.pending_key = Some(column_key(key).map_err(ser::Error::custom)?);
         Ok(())
     }
 
@@ -4031,14 +4009,8 @@ impl<M: ser::SerializeMap> ser::SerializeMap for SelectingMapEmitter<'_, M> {
         key: &K,
         value: &V,
     ) -> Result<(), Self::Error> {
-        let mut ve = ValueExtractor::default();
-        let _ = key.serialize(&mut ve);
-        match ve.value {
-            ExtractedValue::Str(s) => self.route(&s, value),
-            _ => Err(ser::Error::custom(
-                "vec_to_dataframe_flatten_enums: map key was not a string",
-            )),
-        }
+        let key = column_key(key).map_err(ser::Error::custom)?;
+        self.route(&key, value)
     }
 
     fn end(self) -> Result<(), Self::Error> {
