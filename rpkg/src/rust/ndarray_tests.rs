@@ -29,11 +29,17 @@ impl NdVec {
     }
 
     fn from_range(start: f64, end: f64, step: f64) -> Self {
+        assert!(
+            start.is_finite() && end.is_finite() && step.is_finite(),
+            "range start, end and step must be finite"
+        );
         let mut data = Vec::new();
         let mut val = start;
         while val < end {
+            let next = val + step;
+            assert!(next > val, "range step must advance towards the end");
             data.push(val);
-            val += step;
+            val = next;
         }
         NdVec(Array1::from_vec(data))
     }
