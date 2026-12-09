@@ -163,6 +163,41 @@ fn array1_f64_roundtrip() {
 
 #[cfg(feature = "ndarray")]
 #[test]
+fn empty_arrays_report_unrepresentable_ndarray_shapes() {
+    use miniextendr_api::preserved::Preserved;
+    use miniextendr_api::{SexpExt, ndarray_impl::from_r_array};
+    use ndarray::Array4;
+
+    r_test_utils::with_r_thread(|| {
+        let numbers = Preserved::new(Vec::<f64>::new());
+        let strings = Preserved::new(Vec::<String>::new());
+        let dims = Preserved::new(vec![i32::MAX, i32::MAX, 5, 0]);
+        numbers.as_sexp().set_dim(dims.as_sexp());
+        strings.as_sexp().set_dim(dims.as_sexp());
+        // SAFETY: the double vector is rooted for the lifetime of the view.
+        let view = unsafe { from_r_array::<f64>(numbers.as_sexp()) };
+        for error in [
+            ArrayD::<f64>::try_from_sexp(numbers.as_sexp()).unwrap_err(),
+            Array4::<f32>::try_from_sexp(numbers.as_sexp()).unwrap_err(),
+            ArrayD::<String>::try_from_sexp(strings.as_sexp()).unwrap_err(),
+            view.unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("overflow"), "{error}");
+        }
+
+        let small = Preserved::new(vec![2_i32, 0]);
+        numbers.as_sexp().set_dim(small.as_sexp());
+        assert_eq!(
+            ArrayD::<f64>::try_from_sexp(numbers.as_sexp())
+                .unwrap()
+                .shape(),
+            &[2, 0]
+        );
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
 fn arrayd_dynamic_dims() {
     // Test ArrayD with dynamic number of dimensions
     r_test_utils::with_r_thread(|| {
