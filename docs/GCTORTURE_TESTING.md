@@ -179,7 +179,9 @@ for the MALLOC_CHECK_ rounds). Label a PR that adds or changes a path holding
 SEXPs across allocations — `Vec<SEXP>`, sidecar fields, generic-list buffers,
 a new `gc_stress_*` fixture — and re-label after a force-push if the label was
 removed. An unlabeled PR skips the job, and a skipped job passes `ci-success`;
-a labeled PR whose shards fail blocks the merge. Two env vars, both handled by
+a labeled PR whose shards fail blocks the merge. CI reads the current PR labels when a run starts, including when a PR is
+opened with an opt-in label. Changing an unrelated label lets the running checks finish.
+Two env vars, both handled by
 `helper-gc-stress.R`, orchestrate the split:
 
 - `MINIEXTENDR_STRESS` — turns the torture blocks on. It is parsed with
