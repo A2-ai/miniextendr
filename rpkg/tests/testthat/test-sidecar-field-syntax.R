@@ -1240,6 +1240,19 @@ test_that("strict_rec: a list or environment without a pointer gets the type's n
     )
     expect_equal(conditionCall(e), read, label = deparse(read))
   }
+  for (call in alist(as.integer(old), as.integer(env))) {
+    e <- caught(eval(call))
+    expect_identical(conditionMessage(e), reason)
+    expect_identical(class(e)[1:4],
+                     c("strict_error_saved", "strict_error_field", "strict_error", "miniextendr_no_handle"))
+    expect_equal(conditionCall(e), call)
+  }
+  expect_identical(as.integer(new_strict_rec(4L)), 4L)
+  # An explicitly invoked method still distinguishes an unrelated class.
+  direct <- utils::getS3method("as.integer", "strict_rec")
+  e <- caught(direct(structure(list(), class = "other")))
+  expect_false(inherits(e, "miniextendr_no_handle"))
+  expect_match(conditionMessage(e), "expected a ")
   # The standalone accessor of its `Sidecar` field words it the same way.
   e <- caught(SidecarStrict_get_steps(old))
   expect_identical(conditionMessage(e), reason)

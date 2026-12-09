@@ -8,6 +8,7 @@
 \alias{names.strict_rec}
 \alias{as.list.strict_rec}
 \alias{.DollarNames.strict_rec}
+\alias{as.integer.strict_rec}
 \title{strict_rec S3 Class}
 \usage{
 new_strict_rec(id)
@@ -22,6 +23,8 @@ new_strict_rec(id)
 
 \method{.DollarNames}{strict_rec}(x, pattern = "")
 
+\method{as.integer}{strict_rec}(x, ...)
+
 strict_rec
 }
 \arguments{
@@ -33,7 +36,7 @@ strict_rec
 
 \item{i}{A field name, exactly; \code{[[} on the pointer itself also takes a whole-number position in the field order. On a list or an environment carrying the pointer, any other index goes to the object's own \code{[[} / \verb{[[<-}, which matches names exactly.}
 
-\item{...}{Passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.}
+\item{...}{Additional arguments.}
 
 \item{exact}{Ignored on the pointer itself, whose field names match exactly. A list or an environment carrying the pointer reads its own elements with \code{exact = TRUE} whatever is passed.}
 
@@ -43,4 +46,6 @@ strict_rec
 The readers of \code{strict_rec}.
 
 Create a \code{strict_rec} whose \code{steps} are \code{1:id}.
+
+Return the stored id as an integer.
 }

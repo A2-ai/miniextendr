@@ -36,7 +36,7 @@ fn case_distinct_vtables_keep_separate_externs_and_dispatch_rows() {
         trait_tag: mx_tag::new(5, 6),
         vtable_symbol: "__VTABLE_mypkg_counter_FOR_Foo".into(),
     };
-    let out = format_wasm_registry(&[], &[], &[upper, lower], &[]);
+    let out = format_wasm_registry(&[], &[], &[upper, lower], &[], &[]);
     for symbol in [
         "__VTABLE_mypkg_Counter_FOR_Foo",
         "__VTABLE_mypkg_counter_FOR_Foo",
@@ -51,7 +51,7 @@ fn case_distinct_vtables_keep_separate_externs_and_dispatch_rows() {
 #[test]
 fn header_carries_generator_version_and_content_hash() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert!(
         out.contains(&format!("generator-version: {GENERATOR_VERSION}")),
         "expected generator-version line; got:\n{out}"
@@ -65,8 +65,8 @@ fn header_carries_generator_version_and_content_hash() {
 #[test]
 fn content_hash_is_deterministic() {
     let (a, b, c) = sample_inputs();
-    let first = format_wasm_registry(&a, &b, &c, CLASSES);
-    let second = format_wasm_registry(&a, &b, &c, CLASSES);
+    let first = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
+    let second = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert_eq!(first, second);
 }
 
@@ -81,21 +81,27 @@ fn registration_order_does_not_change_snapshot() {
         trait_tag: mx_tag::new(3, 4),
         vtable_symbol: "__VTABLE_ANOTHER".into(),
     });
-    let expected = format_wasm_registry(&calls, &altreps, &dispatches, CLASSES);
+    let expected = format_wasm_registry(&calls, &altreps, &dispatches, CLASSES, &[]);
     calls.reverse();
     altreps.reverse();
     dispatches.reverse();
     assert_eq!(
         expected,
-        format_wasm_registry(&calls, &altreps, &dispatches, CLASSES)
+        format_wasm_registry(&calls, &altreps, &dispatches, CLASSES, &[])
     );
 }
 
 #[test]
 fn conversion_error_class_precedence_is_preserved() {
     let (calls, altreps, dispatches) = sample_inputs();
-    let forward = format_wasm_registry(&calls, &altreps, &dispatches, CLASSES);
-    let reversed = format_wasm_registry(&calls, &altreps, &dispatches, &[CLASSES[1], CLASSES[0]]);
+    let forward = format_wasm_registry(&calls, &altreps, &dispatches, CLASSES, &[]);
+    let reversed = format_wasm_registry(
+        &calls,
+        &altreps,
+        &dispatches,
+        &[CLASSES[1], CLASSES[0]],
+        &[],
+    );
     assert_ne!(forward, reversed);
     assert!(
         forward.find("\"pkg_error_argument\"").unwrap() < forward.find("\"pkg_error\"").unwrap()
@@ -110,15 +116,15 @@ fn content_hash_changes_when_body_changes() {
         name: "different_fn".into(),
         num_args: 1,
     });
-    let first = format_wasm_registry(&a, &b, &c, CLASSES);
-    let second = format_wasm_registry(&a2, &b, &c, CLASSES);
+    let first = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
+    let second = format_wasm_registry(&a2, &b, &c, CLASSES, &[]);
     assert_ne!(first, second);
 }
 
 #[test]
 fn emits_extern_decls_for_every_referenced_symbol() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     // call wrappers in the C-unwind block — params bound to `_` so the
     // declaration parses (extern fn decls require parameter bindings).
     assert!(out.contains("pub fn miniextendr_my_fn() -> SEXP;"));
@@ -131,7 +137,7 @@ fn emits_extern_decls_for_every_referenced_symbol() {
 #[test]
 fn emits_named_slice_constants() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert!(out.contains("pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef]"));
     assert!(out.contains("pub static MX_ALTREP_REGISTRATIONS_WASM: &[AltrepRegistration]"));
     assert!(out.contains("pub static MX_TRAIT_DISPATCH_WASM: &[TraitDispatchEntry]"));
@@ -143,7 +149,7 @@ fn emits_named_slice_constants() {
 #[test]
 fn emits_conversion_error_class_literals() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, &["pkg_error_argument", r#"odd"\class"#]);
+    let out = format_wasm_registry(&a, &b, &c, &["pkg_error_argument", r#"odd"\class"#], &[]);
     assert!(
         out.contains(
             "pub static MX_CONVERSION_ERROR_CLASS_WASM: &[&str] = &[\n    \
@@ -154,18 +160,32 @@ fn emits_conversion_error_class_literals() {
 }
 
 #[test]
+fn receiver_class_snapshot_is_sorted_deduplicated_and_hashed() {
+    let rows = [
+        ("crate::Z", "last"),
+        ("crate::A", "renamed"),
+        ("crate::A", "renamed"),
+    ];
+    let full = format_wasm_registry(&[], &[], &[], &[], &rows);
+    let unique = format_wasm_registry(&[], &[], &[], &[], &[rows[1], rows[0]]);
+    assert_eq!(full, unique);
+    assert!(full.contains(r#"("crate::A", "renamed")"#));
+    assert_ne!(full, format_wasm_registry(&[], &[], &[], &[], &[]));
+}
+
+#[test]
 fn conversion_error_class_changes_the_content_hash() {
     let (a, b, c) = sample_inputs();
     assert_ne!(
-        format_wasm_registry(&a, &b, &c, CLASSES),
-        format_wasm_registry(&a, &b, &c, &[])
+        format_wasm_registry(&a, &b, &c, CLASSES, &[]),
+        format_wasm_registry(&a, &b, &c, &[], &[])
     );
 }
 
 #[test]
 fn renders_mx_tag_with_const_constructor() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert!(
         out.contains("::miniextendr_api::abi::mx_tag::new(0xdeadbeefdeadbeef, 0x1234567812345678)"),
         "expected fully-qualified concrete_tag literal; got:\n{out}"
@@ -183,7 +203,7 @@ fn renders_mx_tag_with_const_constructor() {
 #[test]
 fn dispatch_free_output_has_no_dispatch_only_imports() {
     let (call_defs, _, _) = sample_inputs();
-    let out = format_wasm_registry(&call_defs, &[], &[], &[]);
+    let out = format_wasm_registry(&call_defs, &[], &[], &[], &[]);
     assert!(
         !out.contains("mx_tag"),
         "dispatch-free output must not mention mx_tag; got:\n{out}"
@@ -201,7 +221,7 @@ fn dispatch_free_output_has_no_dispatch_only_imports() {
 #[test]
 fn every_import_is_used_in_dispatch_free_output() {
     let (call_defs, _, _) = sample_inputs();
-    let out = format_wasm_registry(&call_defs, &[], &[], &[]);
+    let out = format_wasm_registry(&call_defs, &[], &[], &[], &[]);
     let (imports, rest): (Vec<&str>, Vec<&str>) = out.lines().partition(|l| l.starts_with("use "));
     assert!(!imports.is_empty(), "output has imports; got:\n{out}");
     let body = rest.join("\n");
@@ -230,7 +250,7 @@ fn every_import_is_used_in_dispatch_free_output() {
 #[test]
 fn dispatch_entries_reference_items_fully_qualified() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert!(
         !out.contains("use ::miniextendr_api::abi::mx_tag;"),
         "mx_tag header import must not be emitted; got:\n{out}"
@@ -251,7 +271,7 @@ fn dispatch_entries_reference_items_fully_qualified() {
 
 #[test]
 fn empty_inputs_produce_empty_slices() {
-    let out = format_wasm_registry(&[], &[], &[], &[]);
+    let out = format_wasm_registry(&[], &[], &[], &[], &[]);
     assert!(!out.contains("use ::miniextendr_api::SEXP;"));
     assert!(out.contains("pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[\n];"));
     assert!(
@@ -278,7 +298,7 @@ fn type_list_is_bare_types() {
 #[test]
 fn altrep_register_decls_use_safe_unwind_abi() {
     let (a, b, c) = sample_inputs();
-    let out = format_wasm_registry(&a, &b, &c, CLASSES);
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
     assert!(
         out.contains("unsafe extern \"C-unwind\" {\n    pub safe fn __mx_altrep_reg_MyType();"),
         "expected `safe extern C-unwind` to match AltrepRegistration.register; got:\n{out}"

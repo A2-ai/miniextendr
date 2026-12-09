@@ -708,7 +708,7 @@ fn refusal_message<T: TypedExternal>(receiver: SEXP, refused: Refused) -> String
 /// Another receiver (an atomic vector given the class) was never saved, so
 /// it gets neither (#1919).
 #[cold]
-fn refuse_no_handle<T: TypedExternal>(receiver: SEXP) -> ! {
+pub(super) fn refuse_no_handle<T: TypedExternal>(receiver: SEXP) -> ! {
     let saved_shape = matches!(receiver.type_of(), SEXPTYPE::VECSXP | SEXPTYPE::ENVSXP);
     let restored = if saved_shape {
         T::RESTORED_ERROR_CLASS

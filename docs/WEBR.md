@@ -330,7 +330,9 @@ it). `rpkg/src/rust/build.rs` enforces a related invariant: when building
 for wasm32 it parses the `// generator-version: N` header out of
 `wasm_registry.rs` and panics if it doesn't match the constant mirrored
 from `miniextendr-api/src/wasm_registry_writer.rs::GENERATOR_VERSION`.
-Bump both together when the generated-file shape changes.
+Version 5 records the registered R class for each Rust receiver type, including
+class-name overrides. When the snapshot format changes, bump the writer and
+the readers in rpkg and both scaffold templates together.
 
 `Makevars.in` branches the `$(WRAPPERS_R)` recipe on `IS_WASM_INSTALL`: the
 native branch `dyn.load`s the freshly-built shared object and calls back into it
