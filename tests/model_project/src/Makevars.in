@@ -116,7 +116,10 @@ $(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R)
 	  _shlib=$$(cygpath -m "$$_shlib"); \
 	  _wrappers=$$(cygpath -m "$$_wrappers"); \
 	fi; \
-	MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" -e "invisible(local({ lib <- dyn.load('$$_shlib'); .Call(getNativeSymbolInfo('miniextendr_write_wrappers', lib), '$$_wrappers'); dyn.unload('$$_shlib') }))"
+	MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" -e "lib <- dyn.load('$$_shlib')" \
+	  -e "changed <- .Call(getNativeSymbolInfo('miniextendr_write_wrappers', lib), '$$_wrappers')" \
+	  -e "if (isTRUE(changed)) message('NOTE: ', basename('$$_wrappers'), ' changed.')" \
+	  -e "dyn.unload('$$_shlib')"
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
 	@touch "$(WRAPPERS_STAMP)"
 
