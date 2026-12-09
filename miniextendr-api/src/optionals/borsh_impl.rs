@@ -34,17 +34,18 @@ pub struct Borsh<T>(pub T);
 
 // region: IntoR: Borsh<T> -> RAWSXP
 
-/// Convert `Borsh<T>` to R raw vector (RAWSXP) via borsh serialization.
+/// Serialize to an R raw vector (RAWSXP). A rejected value, such as a NaN,
+/// returns the serializer's error through the fallible conversion.
 impl<T: borsh::BorshSerialize> IntoR for Borsh<T> {
-    type Error = std::convert::Infallible;
+    type Error = crate::condition::RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let bytes = borsh::to_vec(&self.0).expect("borsh serialization failed");
+        let bytes = borsh::to_vec(&self.0)?;
         Ok(bytes.into_sexp())
     }
 
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        let bytes = borsh::to_vec(&self.0).expect("borsh serialization failed");
+        let bytes = borsh::to_vec(&self.0)?;
         Ok(unsafe { bytes.into_sexp_unchecked() })
     }
 }

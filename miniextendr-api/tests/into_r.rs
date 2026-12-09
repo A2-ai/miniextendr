@@ -15,6 +15,36 @@ fn string_elt_val(sexp: SEXP, idx: usize) -> Option<String> {
     sexp.string_elt_str(idx as R_xlen_t).map(|s| s.to_string())
 }
 
+#[cfg(feature = "borsh")]
+#[test]
+fn borsh_conversion_returns_serialization_errors() {
+    use miniextendr_api::condition::RConditionData;
+    use miniextendr_api::{Borsh, TryFromSexp};
+
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let convert = |value| {
+                if unchecked {
+                    // SAFETY: this test runs on the embedded R thread.
+                    unsafe { Borsh(value).try_into_sexp_unchecked() }
+                } else {
+                    Borsh(value).try_into_sexp()
+                }
+            };
+            let raw = convert(1.5_f64).unwrap();
+            assert_eq!(
+                Vec::<u8>::try_from_sexp(raw).unwrap(),
+                1.5_f64.to_le_bytes()
+            );
+            let err = convert(f64::NAN).unwrap_err();
+            assert_eq!(
+                err.message(),
+                borsh::to_vec(&f64::NAN).unwrap_err().to_string()
+            );
+        }
+    });
+}
+
 #[test]
 fn into_r_suite() {
     r_test_utils::with_r_thread(|| {
