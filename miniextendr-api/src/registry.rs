@@ -2796,10 +2796,10 @@ fn r_namespace_name(name: &str) -> String {
 /// standalone doc block, and delete all remaining markers.
 ///
 /// This is the write-time counterpart to the proc-macro marker emission in
-/// `s7_class.rs` and `s4_class.rs`.
+/// the S3, S4 and S7 class generators.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_generic_doc_markers(content: String) -> String {
-    use std::collections::HashMap;
+fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]) -> String {
+    use std::collections::{BTreeSet, HashMap};
 
     const MARKER_PREFIX: &str = ".__MX_GENERIC_DOC__(";
 
@@ -2807,6 +2807,7 @@ fn resolve_generic_doc_markers(content: String) -> String {
     // by generic name.  Preserve insertion order (first class encountered wins for kind/export).
     let mut by_generic: HashMap<String, (String, Vec<String>, bool, String, bool)> = HashMap::new();
 
+    let mut s3_classes = HashMap::<String, BTreeSet<String>>::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with(MARKER_PREFIX) {
@@ -2815,6 +2816,10 @@ fn resolve_generic_doc_markers(content: String) -> String {
         if let Some((kind, generic, class, export, dispatch, no_dots)) =
             parse_generic_doc_marker(trimmed)
         {
+            if kind == "S3" {
+                s3_classes.entry(generic).or_default().insert(class);
+                continue;
+            }
             let entry = by_generic
                 .entry(generic)
                 .or_insert_with(|| (kind, Vec::new(), export, dispatch, no_dots));
@@ -2822,8 +2827,71 @@ fn resolve_generic_doc_markers(content: String) -> String {
         }
     }
 
-    if by_generic.is_empty() {
+    if by_generic.is_empty() && s3_classes.is_empty() {
         return content;
+    }
+    if !s3_classes.is_empty() {
+        // Keep authored help, including aliases on shared topics. A noRd
+        // block contributes no alias. Without an explicit name roxygen can
+        // take the name from the object the block documents.
+        for source in
+            std::iter::once(content.as_str()).chain(hand_written.iter().map(|f| f.text.as_str()))
+        {
+            let mut block = Vec::new();
+            for line in source.lines().chain(std::iter::once("")) {
+                if let Some(doc) = line.trim_start().strip_prefix("#'") {
+                    block.push(doc.trim());
+                    continue;
+                }
+                if block.is_empty() {
+                    continue;
+                }
+                if !block.contains(&"@noRd") {
+                    let mut aliases = false;
+                    let mut named = false;
+                    for doc in &block {
+                        let mut words = doc.split_whitespace();
+                        match words.next() {
+                            Some("@aliases") => aliases = true,
+                            Some("@name") => {
+                                if let Some(name) = words.next() {
+                                    s3_classes.remove(name);
+                                    named = true;
+                                }
+                                aliases = false;
+                            }
+                            Some(tag) if tag.starts_with('@') => aliases = false,
+                            Some(name) if aliases => {
+                                s3_classes.remove(name);
+                            }
+                            _ => {}
+                        }
+                        if aliases {
+                            for name in words {
+                                s3_classes.remove(name);
+                            }
+                        }
+                    }
+                    if !named && let Some((name, _)) = parse_top_level_assignment(line) {
+                        s3_classes.remove(name);
+                    }
+                }
+                block.clear();
+            }
+        }
+        // A shared S4 or S7 generic already owns its page and its namespace
+        // directive. Let its original marker emit both at the same location.
+        for (generic, classes) in s3_classes {
+            by_generic.entry(generic).or_insert_with(|| {
+                (
+                    "S3".to_string(),
+                    classes.into_iter().collect(),
+                    false,
+                    "x".to_string(),
+                    false,
+                )
+            });
+        }
     }
 
     // Second pass: walk the content line by line.  For each generic, the first
@@ -2834,20 +2902,27 @@ fn resolve_generic_doc_markers(content: String) -> String {
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with(MARKER_PREFIX)
-            && let Some((_kind, generic, _class, _export, _dispatch, _no_dots)) =
+            && let Some((marker_kind, generic, _class, _export, _dispatch, _no_dots)) =
                 parse_generic_doc_marker(trimmed)
         {
             // Taking the entry emits each generic at its first marker.
+            if marker_kind == "S3"
+                && by_generic
+                    .get(&generic)
+                    .is_some_and(|entry| entry.0 != "S3")
+            {
+                continue;
+            }
             if let Some((kind, classes, export, dispatch, no_dots)) = by_generic.remove(&generic) {
                 let display = if is_syntactic_r_name(&generic) {
                     format!("`{generic}()`")
                 } else {
                     format!("`{generic}`")
                 };
-                let kind_phrase = if kind == "S4" {
-                    "an S4 generic"
-                } else {
-                    "an S7 generic"
+                let kind_phrase = match kind.as_str() {
+                    "S3" => "an S3 generic",
+                    "S4" => "an S4 generic",
+                    _ => "an S7 generic",
                 };
                 result.push_str(&format!("#' The {display} generic\n#'\n#' @description\n"));
                 result.push_str(&format!(
@@ -2855,7 +2930,13 @@ fn resolve_generic_doc_markers(content: String) -> String {
                 ));
                 result.push_str("#' package are available for:\n#' \\itemize{\n");
                 for class in classes {
-                    result.push_str(&format!("#'   \\item \\code{{\\link{{{class}}}}}\n"));
+                    if kind == "S3" {
+                        result.push_str(&format!(
+                            "#'   \\item \\code{{\\link[={generic}.{class}]{{{class}}}}}\n"
+                        ));
+                    } else {
+                        result.push_str(&format!("#'   \\item \\code{{\\link{{{class}}}}}\n"));
+                    }
                 }
                 result.push_str("#' }\n");
                 for arg in dispatch.split(',').map(str::trim) {
@@ -3963,9 +4044,24 @@ fn write_r_wrappers_with_bindings(
         content = resolve_list_return_wrappers(&content, &class_index);
     }
 
+    let hand_written = match r_dir {
+        Some(r_dir)
+            if !MX_REEXPORTS.is_empty()
+                || !unresolved_class_refs.is_empty()
+                || content.contains(r#".__MX_GENERIC_DOC__(kind="S3""#) =>
+        {
+            hand_written_r_files(
+                std::path::Path::new(r_dir),
+                std::path::Path::new(path),
+                parsed,
+            )
+        }
+        _ => Vec::new(),
+    };
+
     // Resolve .__MX_GENERIC_DOC__(...) markers into standalone Rd pages.
     //
-    // Each package-owned S7/S4 generic-creation site emits one marker line:
+    // Each documented package-owned generic emits one marker line:
     //   .__MX_GENERIC_DOC__(kind="S7", generic="get_value", class="MyClass",
     //                       export=true, dispatch="x", no_dots=false)
     //
@@ -3979,7 +4075,7 @@ fn write_r_wrappers_with_bindings(
     //
     // Method blocks keep their qualified @name Class-generic so the PR #83
     // duplicate-alias fix is not re-introduced.
-    content = resolve_generic_doc_markers(content);
+    content = resolve_generic_doc_markers(content, &hand_written);
 
     // A generated R6 parameter fallback gives way to docs on any block of
     // the class or on its in-package parent.
@@ -4004,19 +4100,6 @@ fn write_r_wrappers_with_bindings(
             panic!("{msg}");
         }
     }
-
-    // The package's hand-written R files, read only for a package that
-    // re-exports or whose wrappers name a class no Rust type registers.
-    let hand_written = match r_dir {
-        Some(r_dir) if !MX_REEXPORTS.is_empty() || !unresolved_class_refs.is_empty() => {
-            hand_written_r_files(
-                std::path::Path::new(r_dir),
-                std::path::Path::new(path),
-                parsed,
-            )
-        }
-        _ => Vec::new(),
-    };
 
     // A class reference no Rust type registers was written as its bare name.
     // That is the class when one of the package's R files binds the name at
