@@ -769,7 +769,7 @@ fn free_function_wraps_name_the_class_through_the_registry() {
         },
     );
     assert!(
-        r6.contains("if (is.null(.val)) NULL else .__MX_CLASS_REF_Board__$new(.ptr = .val)"),
+        r6.contains("if (is.null(.val)) NULL else .__MX_CLASS_REF_CTOR.Board__$new(.ptr = .val)"),
         "{r6}"
     );
 

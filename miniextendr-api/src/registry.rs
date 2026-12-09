@@ -3030,6 +3030,9 @@ enum ClassRefForm {
     /// S7 conversion, and the R6 / S7 / S4 class of a `WrapAs*` return or a
     /// trait impl.
     Loud,
+    /// The constructor or parent class inside a wrapper. Local classes use
+    /// the package namespace. An unregistered name can be an R import.
+    Constructor,
     /// `.__MX_CLASS_REF_OR_BARE_<RustName>__`: the bare Rust name, quietly.
     /// For a name any string can be: the S3 / Env / vctrs class of a
     /// `WrapAs*` return or a trait impl (#2265, #2266).
@@ -3059,7 +3062,7 @@ fn resolve_class_refs(
 ) -> (String, std::collections::BTreeSet<String>) {
     const PREFIX: &str = ".__MX_CLASS_REF_";
     const SUFFIX: &str = "__";
-    // Both start with `PREFIX`, so they are told apart after it matches.
+    const CTOR_PREFIX: &str = ".__MX_CLASS_REF_CTOR.";
     const OR_ANY_PREFIX: &str = ".__MX_CLASS_REF_OR_ANY_";
     const OR_BARE_PREFIX: &str = ".__MX_CLASS_REF_OR_BARE_";
 
@@ -3071,6 +3074,8 @@ fn resolve_class_refs(
         let rest_from_prefix = &remaining[start..];
         let (form, header_len) = if rest_from_prefix.starts_with(OR_ANY_PREFIX) {
             (ClassRefForm::OrAny, OR_ANY_PREFIX.len())
+        } else if rest_from_prefix.starts_with(CTOR_PREFIX) {
+            (ClassRefForm::Constructor, CTOR_PREFIX.len())
         } else if rest_from_prefix.starts_with(OR_BARE_PREFIX) {
             (ClassRefForm::OrBare, OR_BARE_PREFIX.len())
         } else {
@@ -3090,7 +3095,17 @@ fn resolve_class_refs(
             (Some(entry), ClassRefForm::OrAny) if entry.class_system != "s7" => {
                 result.push_str("S7::class_any");
             }
+            (Some(entry), ClassRefForm::Constructor) => {
+                result.push_str(".miniextendr_namespace$");
+                result.push_str(entry.r_class_name);
+            }
             (Some(entry), _) => result.push_str(entry.r_class_name),
+            (None, ClassRefForm::Constructor) => {
+                unresolved.insert(rust_name.to_string());
+                result.push_str(&format!(
+                    r#"base::get("{rust_name}", envir = .miniextendr_namespace)"#
+                ));
+            }
             (None, ClassRefForm::OrAny) => result.push_str("S7::class_any"),
             (None, ClassRefForm::OrBare) => result.push_str(rust_name),
             (None, ClassRefForm::Loud) => {
@@ -3123,10 +3138,16 @@ fn resolve_scalar_return_wrappers(
         |result, entry, expr| match entry {
             Some(entry) => match entry.class_system {
                 "r6" => {
-                    result.push_str(&format!("{}$new(.ptr = {})", entry.r_class_name, expr));
+                    result.push_str(&format!(
+                        ".miniextendr_namespace${}$new(.ptr = {})",
+                        entry.r_class_name, expr
+                    ));
                 }
                 "s7" => {
-                    result.push_str(&format!("{}(.ptr = {})", entry.r_class_name, expr));
+                    result.push_str(&format!(
+                        ".miniextendr_namespace${}(.ptr = {})",
+                        entry.r_class_name, expr
+                    ));
                 }
                 "s4" => {
                     result.push_str(&format!(
@@ -3166,13 +3187,13 @@ fn resolve_list_return_wrappers(
             Some(entry) => match entry.class_system {
                 "r6" => {
                     result.push_str(&format!(
-                        "lapply({}, function(.el) {}$new(.ptr = .el))",
+                        "lapply({}, function(.el) .miniextendr_namespace${}$new(.ptr = .el))",
                         expr, entry.r_class_name
                     ));
                 }
                 "s7" => {
                     result.push_str(&format!(
-                        "lapply({}, function(.el) {}(.ptr = .el))",
+                        "lapply({}, function(.el) .miniextendr_namespace${}(.ptr = .el))",
                         expr, entry.r_class_name
                     ));
                 }
@@ -3718,6 +3739,8 @@ fn format_conversion_error_class_binding(classes: &[&str]) -> String {
 const WRAPPERS_PREAMBLE_HEADER: &str = "# Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
+
+.miniextendr_namespace <- base::environment()
 
 # Internal helper for signalling a tagged Rust condition in R.
 ";

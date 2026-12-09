@@ -85,6 +85,6 @@ Reading_from_value <- function(value) {
   {
     .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-    Reading(.ptr = .val)
+    .miniextendr_namespace$Reading(.ptr = .val)
   }
 }

@@ -137,6 +137,20 @@ pub(crate) fn is_bare_identifier(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// An R class used inside a generated function to construct an object. Read
+/// a local class through the namespace captured by the wrapper file, since a
+/// formal can have exactly the class's name (#2202). For classes from another
+/// expansion the writer resolves the R name, including imports and aliases.
+pub(crate) fn constructor_ref(class_ref: &str) -> String {
+    if let Some(name) = class_ref.strip_prefix(".__MX_CLASS_REF_") {
+        format!(".__MX_CLASS_REF_CTOR.{name}")
+    } else if crate::naming::is_syntactic_r_name(class_ref) {
+        format!(".miniextendr_namespace${class_ref}")
+    } else {
+        class_ref.to_string()
+    }
+}
+
 /// Return a `.__MX_CLASS_REF_<name>__` placeholder (for bare identifiers) so the
 /// resolver can look up the actual R class name at wrapper write time, or `name`
 /// verbatim (for namespaced / non-identifier strings).

@@ -59,5 +59,5 @@ Counter$from_value <- function(v) {
   if (!isTRUE(length(v) == 1L)) .miniextendr_arg_error("v", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Counter__from_value, .call = sys.call(), v)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  Counter$new(.ptr = .val)
+  .miniextendr_namespace$Counter$new(.ptr = .val)
 }
