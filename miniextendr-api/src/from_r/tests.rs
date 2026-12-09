@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn lossy_character_conversion_accepts_null_and_nil() {
-    crate::r_test_utils::with_r_thread(|| {
+    crate::tests::with_r_thread(|| {
         // SAFETY: this conversion explicitly accepts C null and R's nil singleton.
         unsafe {
             assert_eq!(charsxp_to_string_lossy(SEXP::null()), None);
