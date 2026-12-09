@@ -10,7 +10,7 @@ Only `default` features are enabled automatically.
 | **Default** | | |
 | `doc-lint` | Build-time lint checking `#[miniextendr]` source-level attributes | (forwarded to miniextendr-macros) |
 | **Core / R Integration** | | |
-| `nonapi` | Non-API R symbols (stack controls, mutable `DATAPTR`, `ATTRIB` / `SET_ATTRIB`) | (none) |
+| `nonapi` | Non-API R symbols (mutable `DATAPTR`, `ATTRIB` / `SET_ATTRIB`) | (none) |
 | `rayon` | Parallel iterators via Rayon | rayon |
 | `connections` | Experimental custom R connection framework | (none) |
 | `indicatif` | Progress bars via R connections / console | indicatif (implies `connections`, `nonapi`) |
@@ -107,15 +107,8 @@ symbols may change between R versions and will cause `R CMD check` warnings.
   `is_identical()`; lint MXL304 flags direct use)
 - `OBJECT`, `SET_OBJECT`, `LEVELS`, `SETLEVELS` -- SEXP header bits (prefer
   `SexpExt::is_object()`)
-- `R_CStackStart`, `R_CStackLimit`, `R_CStackDir` -- process-global stack-check controls
-- `scope_with_r()`, `spawn_with_r()`, `with_stack_checking_disabled()` --
-  legacy stack-configuration utilities; they do not make off-main R API calls safe
 
 See [NONAPI.md](NONAPI.md) for the full tracking list.
-
-R's API remains main-thread-only. Package code must not change these stack
-globals or use the helpers as a substitute for `with_r_thread`; removal or
-relocation of that public surface is tracked in #1352.
 
 ### `rayon`
 

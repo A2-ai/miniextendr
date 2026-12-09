@@ -71,7 +71,6 @@
 //! - `ndarray_tests`: N-dimensional array tests (feature: `ndarray`)
 //! - `vctrs_tests`: vctrs compatibility tests (feature: `vctrs`)
 //! - `vctrs_class_example`: vctrs class implementation example (feature: `vctrs`)
-//! - `nonapi`: Non-API R internals tests (feature: `nonapi`)
 //! - `connection_tests`: R connection handling tests (feature: `connections`)
 //!
 //! # Adapter Tests (Feature-Gated)
@@ -2213,13 +2212,6 @@ pub fn sparse_iter_raw(n: i32) -> SEXP {
     };
     data.into_sexp()
 }
-
-// endregion
-
-// region: Nonapi module for lean-stack thread tests
-
-#[cfg(feature = "nonapi")]
-mod nonapi;
 
 // endregion
 

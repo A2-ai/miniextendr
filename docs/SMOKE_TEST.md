@@ -192,7 +192,7 @@ just devtools-test-stress rayon
 |--------|---------|
 | `gc-stress` | `test-gc-stress.R`, `test-gc-stress-fixtures.R` |
 | `panic` | `test-panic.R`, `test-panic-location.R`, `test-panic-telemetry.R` |
-| `thread` | `test-thread.R`, `test-thread-broken.R` |
+| `thread` | `test-thread.R` |
 | `trait-abi` | `test-trait-abi.R` |
 | `externalptr` | `test-externalptr.R`, `test-externalptr-*.R`, `test-vec-externalptr.R` |
 | `class-systems` | `test-class-systems.R` |
@@ -403,7 +403,6 @@ multiple files. For example:
 
 - `altrep` matches `test-altrep.R`, `test-altrep-builtins.R`,
   `test-altrep-helpers.R`, `test-altrep-serialization.R`, etc.
-- `thread` matches both `test-thread.R` and `test-thread-broken.R`.
 
 To see the full list of available test files:
 

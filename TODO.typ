@@ -47,13 +47,9 @@ See `plans/r6-deep-integration-plan.md` for full spec.
 - [x] Macro codegen snapshot tests — 12 expect-test snapshots for R wrappers and class systems
 - [x] Thread-safety assertions — checked FFI wrapper panic tests, RAII cleanup
   across thread boundaries (panic_tests.rs)
-  - Remaining gap: RThreadBuilder direct tests skipped (crashes R runtime)
 - [x] String ALTREP NA serialization — fixed in cc115a7 (use `Vec<Option<String>>`,
   register `Vec_Option_String` ALTREP class)
-- [~] Thread test re-enablement
-  - `test-thread.R` — disabled anti-pattern tests (R API calls from spawned threads); correctly disabled
-  - `test-thread-broken.R` — `RThreadBuilder` crashes R's stack checking; needs R-level API changes
-  - Both files serve as documentation
+- [x] Thread builder tests run pure Rust workers and convert their results on R's main thread.
 - [x] Cross-package test expansion — `Resettable` trait + `StatefulCounter` + 163 new tests
   - Multi-trait dispatch (Counter + Resettable on same type across packages)
   - Type discrimination (DoubleCounter is Counter but NOT Resettable)

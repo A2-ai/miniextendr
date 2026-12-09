@@ -24,7 +24,7 @@ a minimal `REngine` handle. See root `CLAUDE.md` for project rules.
 
 - `miniextendr-bench` (harness `init()` boots R once per process).
 - `miniextendr-api` dev-dependency (integration tests: `r_test_utils.rs`,
-  `thread_nonapi.rs`, `ppsize_limit.rs`).
+  `ppsize_limit.rs`).
 
 ## Layout
 

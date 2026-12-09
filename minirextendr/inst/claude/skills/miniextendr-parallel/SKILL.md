@@ -120,10 +120,7 @@ let handle = std::thread::Builder::new()
     .spawn(heavy_pure_rust)?;
 ```
 
-Do not use `StackCheckGuard`, `spawn_with_r`, or `scope_with_r` to call R from
-those threads. Disabling R's process-global stack check removes only one crash
-path and does not make the API or GC thread-safe; that misleading surface is
-tracked for removal in miniextendr issue #1352.
+Join the thread and convert its Rust result on R's main thread.
 
 ## Debugging
 

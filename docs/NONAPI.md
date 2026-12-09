@@ -22,27 +22,13 @@ Locations intentionally omit line numbers (they drift); use search on the symbol
 | `SET_ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Replace the attribute pairlist. Use `SexpExt::set_attr()` for one attribute, `DUPLICATE_ATTRIB` / `SHALLOW_DUPLICATE_ATTRIB` to copy all of them. MXL304 |
 | `OBJECT`, `SET_OBJECT` | `miniextendr-api/src/sys.rs` | `nonapi` | Object bit. Use `SexpExt::is_object()` (`Rf_isObject`); setting a `class` attribute sets the bit |
 | `LEVELS`, `SETLEVELS` | `miniextendr-api/src/sys.rs` | `nonapi` | The `gp` header field, not factor levels (those are the `levels` attribute, `SexpExt::get_levels()`) |
-| `R_CStackStart` | `miniextendr-api/src/sys.rs` (`nonapi_stack`) | `nonapi` | Process-global stack top; package code must not rewrite it for secondary-thread R calls |
-| `R_CStackLimit` | `miniextendr-api/src/sys.rs` (`nonapi_stack`) | `nonapi` | Process-global stack limit; disabling it does not make R's API thread-safe |
-| `R_CStackDir` | `miniextendr-api/src/sys.rs` (`nonapi_stack`) | `nonapi` | Process-global stack growth direction (-1 = down, 1 = up) |
 | `ptr_R_WriteConsoleEx` | `miniextendr-api/src/progress.rs` | `indicatif` (implies `nonapi`) | R console hook used by indicatif TermLike backend |
 
 Note: `miniextendr-engine` is entirely non-API (uses Rembedded.h/Rinterface.h for embedding R) and is not tracked here.
 
-## Test Utilities (Not Part of R Package)
-
-The file `miniextendr-api/tests/r_test_utils.rs` contains a `disable_r_stack_checking()` function
-that directly accesses `R_CStackLimit`. This code is **never part of the R package** because:
-
-1. It's in the `tests/` directory of `miniextendr-api`, which is only compiled for `cargo test`
-2. It uses `miniextendr-engine` to embed R for Rust unit tests
-3. The example R package (`rpkg/`) only vendors `miniextendr-api/src/` and `miniextendr-macros/src/`
-4. Test directories are excluded from vendoring
-
-This test utility exists because `cargo test` embeds R in a non-standard way
-(not via `R CMD`). It is test-harness infrastructure, not permission for an R
-package to call R APIs from secondary threads. The package-facing helpers and
-fixtures that currently suggest otherwise are tracked for removal in #1352.
+The embedding engine sets the stack limit during initialization, before R
+evaluates startup code. Rust test binaries use that engine to start their R
+runtime. Package threads use the stack configuration supplied by their R host.
 
 ## API Functions (Safe to Use)
 
