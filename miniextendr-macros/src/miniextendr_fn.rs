@@ -1808,7 +1808,25 @@ impl ParamAttrs {
     /// placeholder, #210).
     pub(crate) fn literal_choices_doc(&self) -> Option<String> {
         let choices = self.choices.as_ref()?;
-        let quoted: Vec<String> = choices.iter().map(|c| format!("\"{c}\"")).collect();
+        let quoted: Vec<String> = choices
+            .iter()
+            .map(|label| {
+                let quoted = format!("{label:?}");
+                if label
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+                {
+                    return quoted;
+                }
+                // Keep punctuation literal under both Rd and roxygen Markdown.
+                let escaped = quoted
+                    .replace('\\', "\\\\")
+                    .replace('{', "\\{")
+                    .replace('}', "\\}")
+                    .replace('%', "\\%");
+                format!("\\verb{{{escaped}}}")
+            })
+            .collect();
         let prefix = if self.several_ok {
             "One or more of"
         } else {
@@ -1895,6 +1913,16 @@ pub(crate) fn classify_choice_param(
     use syn::spanned::Spanned;
     if !attrs.is_choice() {
         return Ok(());
+    }
+    if attrs
+        .choices
+        .as_ref()
+        .is_some_and(|choices| choices.iter().any(|label| label.contains('\0')))
+    {
+        return Err(syn::Error::new(
+            ty.span(),
+            format!("choices for parameter `{param_name}` cannot contain NUL"),
+        ));
     }
     let layers = crate::type_inspect::choice_layers(ty);
     if let Some(layer) = crate::type_inspect::choice_layer_name(layers.value) {
