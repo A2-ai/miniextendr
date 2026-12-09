@@ -7479,6 +7479,56 @@ fn as_coercion_method_rdname_honoured_once() {
     );
 }
 
+#[test]
+fn as_coercion_respects_class_help_and_registration() {
+    let code: syn::ItemImpl = syn::parse_quote! {
+        impl Counter {
+            /// Coerce to a list.
+            #[miniextendr(as = "list")]
+            pub fn to_list(&self) -> List { unimplemented!() }
+        }
+    };
+    let mut parsed = parse_impl(ClassSystem::S3, code);
+    parsed.noexport = true;
+    let wrapper = generate_as_coercion_methods(&parsed);
+    assert!(wrapper.contains("as.list.Counter <- function(x, ...)"));
+    assert!(!wrapper.contains("#'"), "{wrapper}");
+
+    parsed.noexport = false;
+    parsed.internal = true;
+    let wrapper = generate_as_coercion_methods(&parsed);
+    assert!(wrapper.contains("#' @export"), "{wrapper}");
+    assert!(wrapper.contains("@rdname Counter"), "{wrapper}");
+}
+
+#[test]
+fn as_coercion_applies_choice_formals_and_checks_before_calling_rust() {
+    let parsed = parse_impl(
+        ClassSystem::S3,
+        syn::parse_quote! {
+            impl Counter {
+                #[miniextendr(as = "character", match_arg(style), no_na(separator))]
+                pub fn format(&self, style: Style, separator: String) -> String { unimplemented!() }
+            }
+        },
+    );
+    let wrapper = generate_as_coercion_methods(&parsed);
+    let params = wrapper
+        .lines()
+        .find(|line| line.starts_with("as.character.Counter <-"))
+        .unwrap();
+    assert!(
+        params.contains("style = .__MX_MATCH_ARG_CHOICES_"),
+        "{params}"
+    );
+    let call = wrapper.find(".Call(").unwrap();
+    assert!(
+        wrapper[..call].contains(".miniextendr_match_arg(style"),
+        "{wrapper}"
+    );
+    assert!(wrapper[..call].contains("anyNA(separator)"), "{wrapper}");
+}
+
 /// Without a user tag the coercion block still lands on the class page.
 #[test]
 fn as_coercion_method_rdname_defaults_to_class() {

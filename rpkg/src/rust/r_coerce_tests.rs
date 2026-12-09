@@ -18,6 +18,13 @@ pub struct RCoerceTestData {
     values: Vec<f64>,
 }
 
+/// Text representations offered by `as.character.RCoerceTestData`.
+#[derive(Clone, Copy, miniextendr_api::MatchArg)]
+pub enum CoercionTextStyle {
+    Summary,
+    Names,
+}
+
 /// Another test struct that returns errors for certain conversions.
 #[derive(ExternalPtr)]
 pub struct RCoerceErrorTest {
@@ -101,14 +108,26 @@ impl RCoerceTestData {
 
     /// Convert to character representation.
     ///
-    /// Returns a single string describing the data.
-    #[miniextendr(as = "character")]
-    pub fn as_character(&self) -> Result<SEXP, RCoerceError> {
-        let desc = format!(
-            "RCoerceTestData({} items: {})",
-            self.values.len(),
-            self.names.join(", ")
-        );
+    /// @param style Summary of the object or its names alone.
+    /// @param separator Text between successive names.
+    #[miniextendr(
+        as = "character",
+        match_arg(style),
+        no_na(separator),
+        defaults(separator = r#"", ""#)
+    )]
+    pub fn as_character(
+        &self,
+        style: CoercionTextStyle,
+        separator: String,
+    ) -> Result<SEXP, RCoerceError> {
+        let names = self.names.join(&separator);
+        let desc = match style {
+            CoercionTextStyle::Summary => {
+                format!("RCoerceTestData({} items: {names})", self.values.len())
+            }
+            CoercionTextStyle::Names => names,
+        };
 
         // Create a character vector of length 1
         unsafe {
