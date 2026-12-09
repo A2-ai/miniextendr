@@ -232,3 +232,75 @@ fn array_blanket_coverage_all_rnative_types() {
         }
     });
 }
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn owned_vector_uses_its_logical_slice() {
+    r_test_utils::with_r_thread(|| {
+        let v = ndarray::array![10_i32, 20, 30, 40, 50].slice_move(ndarray::s![1..;2]);
+        let result = v.try_into_sexp().unwrap();
+        assert_eq!(Vec::<i32>::try_from_sexp(result).unwrap(), [20, 40]);
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn dynamic_numeric_arrays_preserve_empty_axes_and_scalars() {
+    r_test_utils::with_r_thread(|| {
+        use miniextendr_api::{IxDyn, SexpExt};
+        for shape in [&[0, 3][..], &[2, 0, 3], &[2, 3, 0, 1]] {
+            let array = ArrayD::<i32>::zeros(IxDyn(shape));
+            let result = array.view().try_into_sexp().unwrap();
+            assert_eq!(result.len(), 0);
+            let dim = Vec::<i32>::try_from_sexp(result.get_dim()).unwrap();
+            assert_eq!(
+                dim,
+                shape
+                    .iter()
+                    .map(|&n| i32::try_from(n).unwrap())
+                    .collect::<Vec<_>>()
+            );
+            let owned = array.try_into_sexp().unwrap();
+            assert_eq!(owned.len(), 0);
+        }
+        let scalar = ndarray::arr0(42_i32).into_dyn().try_into_sexp().unwrap();
+        assert_eq!(scalar.get_dim(), miniextendr_api::SEXP::nil());
+        assert_eq!(Vec::<i32>::try_from_sexp(scalar).unwrap(), [42]);
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn oversized_numeric_and_character_axes_return_errors() {
+    r_test_utils::with_r_thread(|| {
+        let shape = (i32::MAX as usize + 1, 0);
+        let numeric = Array2::<i32>::zeros(shape);
+        assert!(numeric.view().try_into_sexp().is_err());
+        assert!(numeric.try_into_sexp().is_err());
+        assert!(Array2::<String>::default(shape).try_into_sexp().is_err());
+        assert!(
+            Array2::<Option<String>>::default(shape)
+                .try_into_sexp()
+                .is_err()
+        );
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn strided_matrix_is_written_in_r_column_order() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use miniextendr_api::expression::r_eval_str_global;
+        use miniextendr_api::{OwnedProtect, SexpExt};
+        let matrix = ndarray::array![[1_i32, 2, 3], [4, 5, 6]];
+        let view = matrix.slice(ndarray::s![..;-1, ..;2]);
+        r_eval_str_global("gctorture(TRUE)").unwrap();
+        let result = OwnedProtect::new(view.try_into_sexp().unwrap());
+        r_eval_str_global("gctorture(FALSE)").unwrap();
+        assert_eq!(Vec::<i32>::try_from_sexp(result.get_dim()).unwrap(), [2, 2]);
+        assert_eq!(
+            Vec::<i32>::try_from_sexp(result.get()).unwrap(),
+            [4, 1, 6, 3]
+        );
+    });
+}

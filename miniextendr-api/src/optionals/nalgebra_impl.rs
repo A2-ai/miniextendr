@@ -66,6 +66,7 @@ pub use nalgebra::{DMatrix, DVector, SMatrix, SVector};
 use crate::from_r::{SexpError, SexpLengthError, TryFromSexp};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
+use crate::into_r_error::{IntoRError, r_dimension};
 use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 use nalgebra::Scalar;
 
@@ -155,7 +156,7 @@ impl<T: RNativeType + Scalar> IntoR for DVector<T> {
 ///
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar> IntoR for DMatrix<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let nrow = self.nrows();
@@ -166,11 +167,8 @@ impl<T: RNativeType + Scalar> IntoR for DMatrix<T> {
 
         // Create R matrix with RAII protection
         Ok(unsafe {
-            let mat = crate::sys::Rf_allocMatrix(
-                T::SEXP_TYPE,
-                i32::try_from(nrow).expect("nrow exceeds i32"),
-                i32::try_from(ncol).expect("ncol exceeds i32"),
-            );
+            let mat =
+                crate::sys::Rf_allocMatrix(T::SEXP_TYPE, r_dimension(nrow)?, r_dimension(ncol)?);
             let guard = OwnedProtect::new(mat);
 
             let dst = std::slice::from_raw_parts_mut(
@@ -289,15 +287,11 @@ where
 ///
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for SMatrix<T, R, C> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(unsafe {
-            let mat = crate::sys::Rf_allocMatrix(
-                T::SEXP_TYPE,
-                i32::try_from(R).expect("nrow exceeds i32"),
-                i32::try_from(C).expect("ncol exceeds i32"),
-            );
+            let mat = crate::sys::Rf_allocMatrix(T::SEXP_TYPE, r_dimension(R)?, r_dimension(C)?);
             let guard = OwnedProtect::new(mat);
 
             let dst = std::slice::from_raw_parts_mut(
@@ -343,22 +337,22 @@ where
 // Note: Option<SVector<T, D>> IntoR is handled by Option<SMatrix<T, D, 1>> below.
 
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for Option<SMatrix<T, R, C>> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(match self {
-            Some(m) => m.into_sexp(),
-            None => crate::SEXP::nil(),
-        })
+        match self {
+            Some(m) => m.try_into_sexp(),
+            None => Ok(crate::SEXP::nil()),
+        }
     }
 
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        Ok(match self {
-            Some(m) => unsafe { m.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        })
+        match self {
+            Some(m) => unsafe { m.try_into_sexp_unchecked() },
+            None => Ok(crate::SEXP::nil()),
+        }
     }
 }
 // endregion
@@ -959,14 +953,14 @@ where
     R: RNativeType + Scalar + Copy,
     Coerced<T, R>: Scalar,
 {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let nrow = self.nrows();
         let ncol = self.ncols();
         let r_values: Vec<R> = self.iter().map(|c| (*c.as_inner()).into()).collect();
-        Ok(DMatrix::from_vec(nrow, ncol, r_values).into_sexp())
+        DMatrix::from_vec(nrow, ncol, r_values).try_into_sexp()
     }
 
     #[inline]
@@ -974,7 +968,7 @@ where
         let nrow = self.nrows();
         let ncol = self.ncols();
         let r_values: Vec<R> = self.iter().map(|c| (*c.as_inner()).into()).collect();
-        Ok(unsafe { DMatrix::from_vec(nrow, ncol, r_values).into_sexp_unchecked() })
+        unsafe { DMatrix::from_vec(nrow, ncol, r_values).try_into_sexp_unchecked() }
     }
 }
 
@@ -1126,9 +1120,14 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
             .into());
         }
         let len = sexp.len();
-        if len != nrows * ncols {
+        let expected = nrows.checked_mul(ncols).ok_or_else(|| {
+            SexpError::InvalidValue(format!(
+                "matrix dimensions {nrows} by {ncols} overflow usize"
+            ))
+        })?;
+        if len != expected {
             return Err(SexpLengthError {
-                expected: nrows * ncols,
+                expected,
                 actual: len,
             }
             .into());
@@ -1370,20 +1369,20 @@ impl<T: RNativeType + Scalar + Copy> IntoR for RDVector<T> {
 }
 
 impl<T: RNativeType + Scalar + Copy> IntoR for RDMatrix<T> {
-    type Error = std::convert::Infallible;
+    type Error = IntoRError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let nrow = r_dimension(self.nrows())?;
+        let ncol = r_dimension(self.ncols())?;
         let sexp = self.data.as_sexp();
         // Ensure dim attribute is set for matrix return
         unsafe {
             let dim = sexp.get_dim();
             if dim.type_of() != SEXPTYPE::INTSXP || dim.len() != 2 {
-                let nrow = self.nrows();
-                let ncol = self.ncols();
                 let (dim_sexp, dim_s) = crate::into_r::alloc_r_vector::<i32>(2);
                 let _guard = crate::gc_protect::OwnedProtect::new(dim_sexp);
-                dim_s[0].write(i32::try_from(nrow).expect("nrow exceeds i32"));
-                dim_s[1].write(i32::try_from(ncol).expect("ncol exceeds i32"));
+                dim_s[0].write(nrow);
+                dim_s[1].write(ncol);
                 sexp.set_dim(dim_sexp);
             }
         }
