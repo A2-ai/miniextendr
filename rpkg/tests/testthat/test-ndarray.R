@@ -22,6 +22,17 @@ test_that("NdVec from_range works", {
   expect_equal(v$len(), 5L)
   expect_equal(v$first(), 0)
   expect_equal(v$last(), 4)
+  expect_equal(NdVec$from_range(3, 1, 1)$len(), 0L)
+  expect_equal(NdVec$from_range(0, 1, 0.25)$last(), 0.75)
+})
+
+test_that("NdVec from_range rejects non-finite inputs and steps that cannot advance", {
+  skip_if_ndarray_disabled()
+  expect_error(NdVec$from_range(0, 1, 0), "step must advance")
+  expect_error(NdVec$from_range(0, 1, -1), "step must advance")
+  expect_error(NdVec$from_range(2^53, 2^53 + 2, 1), "step must advance")
+  expect_error(NdVec$from_range(0, Inf, 1), "must be finite")
+  expect_error(NdVec$from_range(0, 1, NaN), "must be finite")
 })
 
 test_that("NdVec RNdArrayOps - metadata", {
