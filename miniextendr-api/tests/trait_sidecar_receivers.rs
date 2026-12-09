@@ -171,9 +171,9 @@ fn raw_views_without_an_owner_refuse_owner_methods() {
 unsafe fn cell_data(ptr: &ExternalPtr<SlotHost>) -> *mut core::ffi::c_void {
     let erased = unsafe { ErasedExternalPtr::from_sexp(ptr.as_sexp()) };
     let cell = erased
-        .downcast_cell::<SlotHost>()
+        .downcast_cell_ptr::<SlotHost>()
         .expect("an ExternalPtr<SlotHost>");
-    core::ptr::from_ref(cell).cast_mut().cast()
+    cell.cast_mut().cast()
 }
 
 // Find by the semantic suffix; the registration prefix uses this test crate's

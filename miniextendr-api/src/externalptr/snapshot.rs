@@ -567,9 +567,8 @@ unsafe fn install<T: TypedExternal>(sexp: SEXP, carrier: SEXP, value: T) {
     unsafe { R_set_altrep_data1(carrier, sexp) };
     unsafe { R_set_altrep_data2(carrier, SEXP::nil()) };
 
-    let (_, any_raw) = ExternalPtr::<T>::erase(value);
     // Own the allocation until the finalizer that frees it is registered.
-    let allocation = unsafe { Box::from_raw(any_raw) };
+    let allocation = Box::new(ExternalPtr::<T>::erase(value));
     unsafe { R_RegisterCFinalizerEx(sexp, Some(release_any), Rboolean::TRUE) };
     let any_raw = Box::into_raw(allocation);
     unsafe { R_SetExternalPtrAddr(sexp, any_raw.cast()) };

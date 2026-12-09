@@ -39,4 +39,4 @@ Items annotated with `#[miniextendr]` self-register at link time via `linkme::di
 
 ## ExternalPtr storage
 
-`ExternalPtr<T>` stores `Box<Box<dyn Any>>`: a thin pointer in `R_ExternalPtrAddr` pointing to a fat pointer on the heap (carries the `Any` vtable). Type recovery uses `Any::downcast`, not R tag symbols. `cached_ptr` fields must have mutable provenance.
+`ExternalPtr<T>` stores `Box<Box<dyn Any>>`: a thin pointer in `R_ExternalPtrAddr` pointing to a fat pointer on the heap (carries the `Any` vtable). Type recovery uses `Any::downcast`, not R tag symbols. Each borrow resolves the current storage of the R object, including after a consuming method writes a new value back.

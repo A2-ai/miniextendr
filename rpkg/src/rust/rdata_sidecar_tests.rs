@@ -1304,19 +1304,16 @@ pub fn gc_stress_sidecar_fields() {
     assert_eq!(taken.n, 3);
     erased.restore_after_consuming::<SidecarSlotR6>(taken.rebuilt(9));
     churn();
-    // `keep`'s cached pointer predates the write-back, so read through a
-    // fresh handle.
-    let fresh = unsafe { ExternalPtr::<SidecarSlotR6>::wrap_sexp(sexp) }.expect("live pointer");
-    assert_eq!(fresh.borrow().n, 12);
-    assert_eq!(SidecarSlotR6::keys(&fresh), vec![1, 2, 3]);
-    assert_eq!(SidecarSlotR6::r_label(&fresh), "fresh");
+    // The original handle follows the same R object's replacement value.
+    assert_eq!(keep.borrow().n, 12);
+    assert_eq!(SidecarSlotR6::keys(&keep), vec![1, 2, 3]);
+    assert_eq!(SidecarSlotR6::r_label(&keep), "fresh");
     assert_eq!(
-        SidecarSlotR6::cache(&fresh)
+        SidecarSlotR6::cache(&keep)
             .expect("the write-back flushed the cache")
             .get_index::<i32>(0),
         Some(9)
     );
-    drop(fresh);
     drop(keep);
 
     // A `Sidecar<SEXP>` read back from the R side of the fence.

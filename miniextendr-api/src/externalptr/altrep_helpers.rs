@@ -130,9 +130,9 @@ pub unsafe fn altrep_data1_mut_unchecked<T: TypedExternal>(x: SEXP) -> Option<&'
 #[inline]
 unsafe fn data1_value_mut<T: TypedExternal>(erased: ErasedExternalPtr) -> Option<&'static mut T> {
     erased
-        .downcast_cell::<T>()
+        .downcast_cell_ptr::<T>()
         // SAFETY: caller contract; `RefCell::as_ptr` may be written through.
-        .map(|cell| unsafe { &mut *cell.as_ptr() })
+        .map(|cell| unsafe { &mut *(*cell).as_ptr() })
 }
 
 // Tests for ExternalPtr require R runtime, so they are in rpkg/src/rust/lib.rs

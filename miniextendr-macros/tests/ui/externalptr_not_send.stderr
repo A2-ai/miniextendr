@@ -1,14 +1,17 @@
-error[E0277]: `NonNull<RefCell<Counter>>` cannot be sent between threads safely
+error[E0277]: `*mut Counter` cannot be sent between threads safely
   --> tests/ui/externalptr_not_send.rs:15:17
    |
 15 |         s.spawn(move || a.borrow_mut().n += 1);
    |           ----- -------^^^^^^^^^^^^^^^^^^^^^^
    |           |     |
-   |           |     `NonNull<RefCell<Counter>>` cannot be sent between threads safely
+   |           |     `*mut Counter` cannot be sent between threads safely
    |           |     within this `{closure@$DIR/tests/ui/externalptr_not_send.rs:15:17: 15:24}`
    |           required by a bound introduced by this call
    |
-   = help: within `{closure@$DIR/tests/ui/externalptr_not_send.rs:15:17: 15:24}`, the trait `Send` is not implemented for `NonNull<RefCell<Counter>>`
+   = help: within `{closure@$DIR/tests/ui/externalptr_not_send.rs:15:17: 15:24}`, the trait `Send` is not implemented for `*mut Counter`
+   = note: required because it appears within the type `(Counter, *mut Counter)`
+note: required because it appears within the type `PhantomData<(Counter, *mut Counter)>`
+  --> $RUST/core/src/marker.rs
 note: required because it appears within the type `ExternalPtr<Counter>`
   --> $WORKSPACE/miniextendr-api/src/externalptr.rs
    |
@@ -22,17 +25,20 @@ note: required because `a` is used within this closure
 note: required by a bound in `Scope::<'scope, 'env>::spawn`
   --> $RUST/std/src/thread/scoped.rs
 
-error[E0277]: `NonNull<RefCell<Counter>>` cannot be sent between threads safely
+error[E0277]: `*mut Counter` cannot be sent between threads safely
   --> tests/ui/externalptr_not_send.rs:22:24
    |
 22 |     std::thread::spawn(move || drop(x));
    |     ------------------ -------^^^^^^^^
    |     |                  |
-   |     |                  `NonNull<RefCell<Counter>>` cannot be sent between threads safely
+   |     |                  `*mut Counter` cannot be sent between threads safely
    |     |                  within this `{closure@$DIR/tests/ui/externalptr_not_send.rs:22:24: 22:31}`
    |     required by a bound introduced by this call
    |
-   = help: within `{closure@$DIR/tests/ui/externalptr_not_send.rs:22:24: 22:31}`, the trait `Send` is not implemented for `NonNull<RefCell<Counter>>`
+   = help: within `{closure@$DIR/tests/ui/externalptr_not_send.rs:22:24: 22:31}`, the trait `Send` is not implemented for `*mut Counter`
+   = note: required because it appears within the type `(Counter, *mut Counter)`
+note: required because it appears within the type `PhantomData<(Counter, *mut Counter)>`
+  --> $RUST/core/src/marker.rs
 note: required because it appears within the type `ExternalPtr<Counter>`
   --> $WORKSPACE/miniextendr-api/src/externalptr.rs
    |

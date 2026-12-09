@@ -1637,9 +1637,13 @@ pub(super) fn generate_trait_method_c_wrapper(
             )
         })
         .collect();
-    let receiver = method
-        .has_self
-        .then(|| (quote::quote!(__miniextendr_receiver_addr), method.is_mut));
+    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
+    let receiver = method.has_self.then(|| {
+        (
+            quote::quote!(#self_ptr.as_ptr().cast::<::core::ffi::c_void>()),
+            method.is_mut,
+        )
+    });
     post_conversion.push(crate::trait_self_ref::alias_checks(
         type_ident, &handles, receiver,
     ));
@@ -1647,68 +1651,47 @@ pub(super) fn generate_trait_method_c_wrapper(
     if method.has_self {
         let self_sexp = crate::naming::self_sexp_ident();
         let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
-        let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
         let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
-        let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
-        let resolve = quote::quote! {
+        let trait_method_name = format!("{}::{}()", trait_name, method.r_method_name());
+        let self_extraction = quote::quote! {
             let #owner =
                 ::miniextendr_api::externalptr::ReceiverOwner::resolve::<#type_ident>(#self_sexp);
-        };
-        let self_extraction = if let Some(kind) = crate::trait_receiver::owner_receiver(&method.sig)
-        {
-            let receiver_mutability = method.is_mut.then(|| quote::quote!(mut));
-            let borrow = match kind {
-                crate::trait_receiver::OwnerReceiver::Shared => quote::quote!(borrow),
-                crate::trait_receiver::OwnerReceiver::Mutable => quote::quote!(borrow_mut),
+            let #self_ptr = match unsafe {
+                ::miniextendr_api::ExternalPtr::<#type_ident>::wrap_sexp(#owner.get())
+            } {
+                ::core::option::Option::Some(handle) => handle,
+                ::core::option::Option::None => {
+                    let erased = unsafe {
+                        ::miniextendr_api::externalptr::ErasedExternalPtr::from_sexp(#owner.get())
+                    };
+                    ::miniextendr_api::externalptr::handle_downcast_failed_in::<#type_ident>(
+                        &erased, #trait_method_name,
+                    )
+                }
             };
-            let address = (!self_ref_params.is_empty()).then(|| quote::quote! {
-                let __miniextendr_receiver_addr = #self_ptr.as_ptr().cast::<::core::ffi::c_void>();
-            });
-            // The alias preflight above runs before constructing either an
-            // exclusive view or any &Self argument reference. The view holds
-            // the value's RefCell borrow for the rest of the call.
-            post_conversion.push(quote::quote! {
-                let #self_ref = #self_ptr.#borrow();
-            });
+        };
+        // Argument conversion can call R and replace the value. Look up and
+        // borrow the current cell only once conversion and alias checks finish.
+        let borrow = if method.is_mut {
+            quote::quote!(borrow_mut)
+        } else {
+            quote::quote!(borrow)
+        };
+        let receiver = if crate::trait_receiver::owner_receiver(&method.sig).is_some() {
+            quote::quote! { let #self_ref = #self_ptr.#borrow(); }
+        } else if method.is_mut {
             quote::quote! {
-                #resolve
-                let #receiver_mutability #self_ptr = unsafe {
-                    ::miniextendr_api::externalptr::wrap_receiver::<#type_ident>(#owner.get())
-                };
-                #address
+                let mut #guard = #self_ptr.#borrow();
+                let #self_ref = &mut *#guard;
             }
         } else {
-            let trait_method_name = format!("{}::{}()", trait_name, method.r_method_name());
-            // Borrow after argument conversion and alias preflight: an R
-            // error that longjmps out of a conversion would skip the
-            // borrow's release.
-            post_conversion.push(crate::trait_self_ref::receiver_borrow(
-                &cell,
-                &guard,
-                &self_ref,
-                method.is_mut,
-            ));
-            let self_setup = (!self_ref_params.is_empty()).then(|| {
-                let address = crate::trait_self_ref::cell_address(&cell);
-                quote::quote! {
-                    let __miniextendr_receiver_addr = #address;
-                }
-            });
             quote::quote! {
-                #resolve
-                let #self_ptr = unsafe {
-                    ::miniextendr_api::externalptr::ErasedExternalPtr::from_sexp(#owner.get())
-                };
-                let #cell = match #self_ptr.downcast_cell::<#type_ident>() {
-                    ::core::option::Option::Some(cell) => cell,
-                    ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed_in::<#type_ident>(
-                        &#self_ptr, #trait_method_name,
-                    ),
-                };
-                #self_setup
+                let #guard = #self_ptr.#borrow();
+                let #self_ref = &*#guard;
             }
         };
+        post_conversion.push(receiver);
 
         // Call expression with self_ref and dereferenced &Self params
         // Use fully-qualified syntax to avoid ambiguity with generic traits
