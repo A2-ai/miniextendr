@@ -303,7 +303,8 @@ test_that("native strings are translated after Sys.setlocale to C", {
     }
     native <- rawToChar(as.raw(c(0x66, 0x61, 0xe7, 0x61, 0x64, 0x65)))
     expect_identical(Encoding(native), "unknown")
-    expect_identical(muffle_translation(conv_string_arg(native)), "fa<e7>ade")
+    # R translates unmarked bytes using the active platform and locale.
+    expect_identical(muffle_translation(conv_string_arg(native)), enc2utf8(native))
     # A `Vec<Cow<str>>` element owns its translation.
     expect_false(muffle_translation(zero_copy_vec_cow_str_all_borrowed(c("ascii", native))))
     # ASCII and UTF-8-marked strings are still borrowed.
@@ -422,6 +423,7 @@ run_strings_in_locale <- function(env) {
           ascii = conv_string_arg("ascii"),
           utf8 = conv_string_arg("fa\u00e7ade"),
           latin1 = conv_string_arg(latin1),
+          native_expected = enc2utf8(native),
           native = conv_string_arg(native),
           native_again = conv_string_arg(native),
           native_vec_cow_borrowed = zero_copy_vec_cow_str_all_borrowed(c("ascii", native))
@@ -460,9 +462,9 @@ for (loc in c("C", "POSIX")) {
     expect_identical(res$ascii, "ascii")
     expect_identical(res$utf8, "fa\u00e7ade")
     expect_identical(res$latin1, "fa\u00e7ade")
-    # The session's encoding is ASCII: 0xE7 has no character in it.
-    expect_identical(res$native, "fa<e7>ade")
-    expect_identical(res$native_again, "fa<e7>ade")
+    # Compare with base R in the same child locale.
+    expect_identical(res$native, res$native_expected)
+    expect_identical(res$native_again, res$native_expected)
     expect_false(res$native_vec_cow_borrowed)
     # Three native translations, one warning.
     expect_length(res$warnings, 1L)
