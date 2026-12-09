@@ -34,6 +34,59 @@ test_that("the monorepo creator refuses existing Cargo roots before scaffolding"
   }
 })
 
+test_that("new workspaces derive names from the resolved project directory", {
+  local_mocked_bindings(miniextendr_autoconf = function(...) invisible(),
+                        .package = "minirextendr")
+  for (case in list(c("some-dice", ".", "some.dice", "some.dice"),
+                    c("plainpkg", "./", "plainpkg", "rpkg"))) {
+    root <- file.path(withr::local_tempdir(), case[[1L]])
+    dir.create(root)
+    withr::with_dir(root, suppressMessages(create_miniextendr_monorepo(case[[2L]], open = FALSE)))
+    expect_identical(unname(read.dcf(file.path(root, case[[4L]], "DESCRIPTION"), "Package")[1L]),
+                     case[[3L]])
+    expect_true(file.exists(file.path(root, case[[1L]], "Cargo.toml")))
+    expect_false(file.exists(file.path(root, "DESCRIPTION")))
+  }
+})
+
+test_that("nested bindings point back to the new core crate", {
+  local_mocked_bindings(miniextendr_autoconf = function(...) invisible(),
+                        .package = "minirextendr")
+  root <- file.path(withr::local_tempdir(), "some-dice")
+  suppressMessages(create_miniextendr_monorepo(root, rpkg_name = "r/bindings", open = FALSE))
+  manifest <- readLines(file.path(root, "r/bindings/src/rust/Cargo.toml"))
+  expect_true(any(grepl('path = "../../../../some-dice"', manifest, fixed = TRUE)))
+})
+
+test_that("invalid scaffold names fail before any file is written", {
+  local_mocked_bindings(check_rust = function() stop("unexpected toolchain check"),
+                        .package = "minirextendr")
+  parent <- withr::local_tempdir()
+  root <- file.path(parent, "newpkg")
+  expect_error(create_miniextendr_monorepo(root, package = "2invalid"), "R package name")
+  expect_error(create_miniextendr_monorepo(root, crate_name = "wrong.name"), "crate_name")
+  expect_error(create_miniextendr_monorepo(root, rpkg_name = "."), "rpkg_name")
+  expect_error(create_miniextendr_monorepo(root, rpkg_name = "child/.."), "rpkg_name")
+  expect_error(create_miniextendr_monorepo(root, rpkg_name = "../outside"), "rpkg_name")
+  expect_false(dir.exists(root))
+})
+
+test_that("an existing crate can choose its R package name independently", {
+  local_mocked_bindings(miniextendr_autoconf = function(...) invisible(),
+                        .package = "minirextendr")
+  root <- withr::local_tempdir()
+  write_existing_library(root, "some-dice")
+  before <- readLines(file.path(root, "Cargo.toml"))
+  suppressMessages(use_miniextendr(root, "monorepo", rpkg_name = "r/bindings",
+                                   package = "somedice", claude_skills = FALSE))
+  expect_identical(readLines(file.path(root, "Cargo.toml")), before)
+  expect_identical(unname(read.dcf(file.path(root, "r/bindings", "DESCRIPTION"), "Package")[1L]),
+                   "somedice")
+  manifest <- readLines(file.path(root, "r/bindings", "src", "rust", "Cargo.toml"))
+  expect_true(any(grepl('package = "some-dice"', manifest, fixed = TRUE)))
+  expect_true(any(grepl('path = "../../../.."', manifest, fixed = TRUE)))
+})
+
 test_that("existing root and virtual workspaces produce distinct binding packages", {
   skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
   skip_if_not_installed("jsonlite")

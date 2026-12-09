@@ -6,9 +6,9 @@
 \usage{
 create_miniextendr_monorepo(
   path,
-  package = basename(path),
+  package = NULL,
   crate_name = gsub("\\\\.", "-", package),
-  rpkg_name = package,
+  rpkg_name = NULL,
   local_path = NULL,
   miniextendr_version = "main",
   open = interactive()
@@ -17,11 +17,14 @@ create_miniextendr_monorepo(
 \arguments{
 \item{path}{Path where to create the monorepo}
 
-\item{package}{R package name (default: derived from path)}
+\item{package}{R package name. Defaults to the project directory name with
+hyphens and underscores converted to dots.}
 
 \item{crate_name}{Main Rust crate name (default: derived from package name)}
 
-\item{rpkg_name}{Name of the R package subdirectory (default: same as package name)}
+\item{rpkg_name}{R package subdirectory. Defaults to the package name when
+distinct from the Rust crate directory, and to \code{rpkg} otherwise
+(\code{rpkg-rpkg} when the Rust crate is itself called \code{rpkg}).}
 
 \item{local_path}{Optional path to local miniextendr repository. If provided,
 vendors from local path instead of downloading from GitHub.}

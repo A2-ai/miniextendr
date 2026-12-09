@@ -11,7 +11,8 @@ use_miniextendr(
   miniextendr_version = "main",
   local_path = NULL,
   claude_skills = TRUE,
-  crate_name = NULL
+  crate_name = NULL,
+  package = NULL
 )
 }
 \arguments{
@@ -39,6 +40,9 @@ package.}
 \item{crate_name}{Rust workspace package to expose to R. Defaults to the root
 library package, or the sole library member of a virtual workspace. Required
 for virtual workspaces with multiple libraries. Only used for monorepos.}
+
+\item{package}{R package name for a monorepo. Defaults to the selected Rust
+crate name with hyphens and underscores converted to dots.}
 }
 \value{
 Invisibly returns TRUE

@@ -1,5 +1,38 @@
 # Package creation functions
 
+#' Validate the R package name before a scaffold writes its first file
+#' @param package Name to write to DESCRIPTION.
+#' @return Invisibly returns `TRUE` for a valid name.
+#' @keywords internal
+check_scaffold_package_name <- function(package) {
+  if (!is.character(package) || length(package) != 1L || is.na(package) ||
+      !grepl("^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$", package)) {
+    cli::cli_abort(c(
+      "Package name {.val {package}} is not a valid R package name.",
+      "i" = "Use at least two ASCII letters, digits, or dots, starting with a letter and ending with a letter or digit.",
+      if (is.character(package) && length(package) == 1L && !is.na(package)) {
+        c("i" = "Try: {.val {gsub('[^a-zA-Z0-9.]', '', package)}}")
+      }
+    ))
+  }
+  invisible(TRUE)
+}
+
+#' Resolve the destination of a scaffolded R package inside the Rust project
+#' @param rpkg_name Relative path to the R package directory.
+#' @param root Absolute project directory.
+#' @return Normalized path relative to the project root.
+#' @keywords internal
+scaffold_rpkg_dir <- function(rpkg_name, root) {
+  if (is.character(rpkg_name) && length(rpkg_name) == 1L && !is.na(rpkg_name) &&
+      nzchar(trimws(rpkg_name)) && !fs::is_absolute_path(rpkg_name)) {
+    dest <- fs::path_abs(rpkg_name, start = root)
+    relative <- as.character(fs::path_rel(dest, start = root))
+    if (relative != "." && fs::path_has_parent(dest, root)) return(relative)
+  }
+  cli::cli_abort("{.arg rpkg_name} must name a subdirectory inside the Rust project.")
+}
+
 #' Create a new miniextendr package
 #'
 #' Creates a new R package with full miniextendr scaffolding, ready for
@@ -19,17 +52,7 @@
 #' @export
 create_miniextendr_package <- function(path, open = interactive(),
                                         rstudio = TRUE, check_name = FALSE) {
-  # Validate package name (derived from directory basename)
-  # R package names: ASCII letters, digits, and dots only.
-  # Must start with a letter and not end with a dot. Minimum 2 characters.
-  pkg_name <- basename(normalizePath(path, mustWork = FALSE))
-  if (!grepl("^[a-zA-Z][a-zA-Z0-9.]*[a-zA-Z0-9]$", pkg_name) || nchar(pkg_name) < 2) {
-    cli::cli_abort(c(
-      "Package name {.val {pkg_name}} is not a valid R package name.",
-      "i" = "R package names must start with a letter, contain only ASCII letters, digits, and dots, and not end with a dot.",
-      "i" = "Try: {.val {gsub('[^a-zA-Z0-9.]', '', pkg_name)}}"
-    ))
-  }
+  check_scaffold_package_name(basename(normalizePath(path, mustWork = FALSE)))
 
   # Allow scaffolding into an existing project (e.g. a git repo) without the
   # interactive nested-project challenge that would otherwise abort a
@@ -70,9 +93,12 @@ create_miniextendr_package <- function(path, open = interactive(),
 #' `use_miniextendr(path, template_type = "monorepo")` to add R bindings.
 #'
 #' @param path Path where to create the monorepo
-#' @param package R package name (default: derived from path)
+#' @param package R package name. Defaults to the project directory name with
+#'   hyphens and underscores converted to dots.
 #' @param crate_name Main Rust crate name (default: derived from package name)
-#' @param rpkg_name Name of the R package subdirectory (default: same as package name)
+#' @param rpkg_name R package subdirectory. Defaults to the package name when
+#'   distinct from the Rust crate directory, and to `rpkg` otherwise
+#'   (`rpkg-rpkg` when the Rust crate is itself called `rpkg`).
 #' @param local_path Optional path to local miniextendr repository. If provided,
 #'   vendors from local path instead of downloading from GitHub.
 #' @param miniextendr_version Version tag to download (default: "main" for latest).
@@ -80,14 +106,15 @@ create_miniextendr_package <- function(path, open = interactive(),
 #' @param open Whether to open the new project in RStudio/IDE
 #' @return Path to the created monorepo (invisibly)
 #' @export
-create_miniextendr_monorepo <- function(path, package = basename(path),
+create_miniextendr_monorepo <- function(path, package = NULL,
                                          crate_name = gsub("\\.", "-", package),
-                                         rpkg_name = package,
+                                         rpkg_name = NULL,
                                          local_path = NULL,
                                          miniextendr_version = "main",
                                          open = interactive()) {
   cli::cli_h1("Creating miniextendr monorepo")
 
+  path <- as.character(fs::path_abs(path))
   manifest <- fs::path(path, "Cargo.toml")
   if (fs::file_exists(manifest)) {
     cli::cli_abort(c(
@@ -96,8 +123,19 @@ create_miniextendr_monorepo <- function(path, package = basename(path),
     ))
   }
 
-  # Validate rpkg_name != crate_name (they're both directories under the project root)
-  if (identical(rpkg_name, crate_name)) {
+  package <- package %||% gsub("[-_]", ".", basename(path))
+  check_scaffold_package_name(package)
+  if (!is.character(crate_name) || length(crate_name) != 1L || is.na(crate_name) ||
+      !grepl("^[[:alpha:]_][[:alnum:]_-]*$", crate_name) || crate_name == "_") {
+    cli::cli_abort("{.arg crate_name} must be a Rust library crate name.")
+  }
+  if (is.null(rpkg_name)) {
+    rpkg_name <- if (tolower(package) != tolower(crate_name)) package else "rpkg"
+    if (tolower(rpkg_name) == tolower(crate_name)) rpkg_name <- paste0(crate_name, "-rpkg")
+  }
+  rpkg_name <- scaffold_rpkg_dir(rpkg_name, path)
+
+  if (tolower(rpkg_name) == tolower(crate_name)) {
     cli::cli_abort(c(
       "{.arg rpkg_name} and {.arg crate_name} must be different (both are {.val {crate_name}}).",
       "i" = "Set {.arg rpkg_name} explicitly, e.g. {.code rpkg_name = \"{crate_name}-rpkg\"}"
@@ -124,7 +162,9 @@ create_miniextendr_monorepo <- function(path, package = basename(path),
     Package = tools::toTitleCase(package),
     crate_name = crate_name,
     crate_name_rs = to_rust_name(crate_name),
-    crate_path = paste0("../../../", crate_name),
+    crate_path = as.character(fs::path_rel(
+      fs::path(path, crate_name), start = fs::path(path, rpkg_name, "src", "rust")
+    )),
     core_example_prefix = "",
     # The example's closing line, prefix included: whisker reads the `}` in
     # `{{{core_example_prefix}}}}` as part of the tag and drops it.
@@ -330,6 +370,8 @@ create_rpkg_subdirectory <- function(data, rpkg_name = "rpkg") {
 #'   `"rpkg"` for a standalone R package, or `"monorepo"` for a Rust workspace.
 #' @param rpkg_name Name of the R package subdirectory for monorepo template
 #'   (default: "rpkg"). Only used when template_type is "monorepo".
+#' @param package R package name for a monorepo. Defaults to the selected Rust
+#'   crate name with hyphens and underscores converted to dots.
 #' @param crate_name Rust workspace package to expose to R. Defaults to the root
 #'   library package, or the sole library member of a virtual workspace. Required
 #'   for virtual workspaces with multiple libraries. Only used for monorepos.
@@ -348,7 +390,7 @@ use_miniextendr <- function(path = ".",
                             template_type = c("auto", "rpkg", "monorepo"),
                             rpkg_name = NULL,
                             miniextendr_version = "main", local_path = NULL,
-                            claude_skills = TRUE, crate_name = NULL) {
+                            claude_skills = TRUE, crate_name = NULL, package = NULL) {
   template_type <- match.arg(template_type)
   with_project(path)
   # Warn if the package directory being scaffolded is not at a git workspace
@@ -422,8 +464,10 @@ use_miniextendr <- function(path = ".",
   # Handle monorepo differently: create rpkg/ subdirectory
   if (template_type == "monorepo") {
     core <- get_monorepo_crate(crate_name = crate_name)
-    package_name <- gsub("[-_]", ".", core$name)
+    package_name <- package %||% gsub("[-_]", ".", core$name)
+    check_scaffold_package_name(package_name)
     rpkg_name <- rpkg_name %||% "rpkg"
+    rpkg_name <- scaffold_rpkg_dir(rpkg_name, usethis::proj_get())
     cli::cli_alert_info("Detected Rust project - creating R package in {.path {rpkg_name}/} subdirectory")
     cli::cli_alert_info("Using package name: {.val {package_name}}")
 
