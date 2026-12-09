@@ -1,5 +1,4 @@
-//! R's main thread, and advanced controls for R's process-global C-stack
-//! bounds.
+//! R's main thread and stack sizing for pure Rust worker threads.
 //!
 //! # R's main thread
 //!
@@ -22,72 +21,6 @@
 //! Threads the package spawns stay pure Rust: compute there, then hand the
 //! results to R on the main thread (see `rayon_bridge` for the pattern).
 //!
-//! # R API calls remain main-thread-only
-//!
-//! R's stack checking mechanism causes segfaults when R API functions are
-//! called from threads other than the main R thread. This module also exposes
-//! legacy tools that disable that one check, but doing so does **not** make
-//! R's API safe on a secondary thread.
-//!
-//! R's global state, garbage collector, and error signaling are not made
-//! thread-safe by changing `R_CStackLimit`. Writing R Extensions requires
-//! package R API calls to stay on R's main thread and specifically says packages
-//! must not change these variables to call stack-checking internals on a
-//! secondary thread. Do not use this module as an off-main R bridge in package
-//! code. The misleading package-facing surface is tracked for removal or
-//! relocation in #1352.
-//!
-//! `StackCheckGuard` is gated behind the `nonapi` feature because it
-//! mutates `R_CStackStart` / `R_CStackLimit` / `R_CStackDir`, none of which
-//! are part of R's public C API. The lint **MXL301** currently recognizes this
-//! guard as an unchecked-FFI context, but that only reflects the existing API;
-//! it does not override R's main-thread contract.
-//!
-//! # Don't use `Rf_error` here either
-//!
-//! A longjmp from a non-main thread is undefined behaviour even with the
-//! stack check disabled. Panic, capture the message in your guard's
-//! fallback (see [`crate::ffi_guard::guarded_ffi_call_with_fallback`]), and
-//! surface the failure to the main thread before letting R see it. The lint
-//! **MXL300** rejects direct `Rf_error` calls in user code.
-//!
-//! # Cross references
-//!
-//! - [`crate::sys`] — checked vs `*_unchecked` FFI surface.
-//! - [`crate::ffi_guard`] — guard taxonomy across boundaries.
-//!
-//! # Background
-//!
-//! R tracks three variables for stack overflow detection (all non-API):
-//! - `R_CStackStart` - top of the main thread's stack
-//! - `R_CStackLimit` - stack size limit
-//! - `R_CStackDir` - stack growth direction
-//!
-//! When R API functions check the stack, they compare the current stack pointer
-//! against these bounds. On a different thread, the stack is completely different,
-//! causing false stack overflow detection.
-//!
-//! # Solution
-//!
-//! Setting `R_CStackLimit` to `usize::MAX` disables R's own stack-address
-//! check. The OS still enforces its real stack limit, but all other R threading
-//! invariants remain unchanged.
-//!
-//! # Example
-//!
-//! ```ignore
-//! use miniextendr_api::thread::StackCheckGuard;
-//!
-//! // Advanced embedded-host bookkeeping only; not package R API access.
-//! let _guard = StackCheckGuard::disable();
-//! assert!(miniextendr_api::thread::is_stack_checking_disabled());
-//! ```
-//!
-//! # Feature Gate
-//!
-//! The stack-check controls require the `nonapi` feature because they access
-//! non-API R internals (`R_CStackLimit`, `R_CStackStart`, `R_CStackDir`).
-
 use std::sync::OnceLock;
 use std::thread::ThreadId;
 
@@ -191,161 +124,7 @@ fn assert_runtime_initialized() {
 }
 // endregion
 
-// region: C-stack bounds (nonapi)
-
-#[cfg(feature = "nonapi")]
-use crate::sys::nonapi_stack::{
-    get_r_cstack_dir, get_r_cstack_limit, get_r_cstack_start, set_r_cstack_limit,
-};
-
-#[cfg(feature = "nonapi")]
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// Global refcount for active stack check guards.
-/// When count > 0, stack checking is disabled.
-#[cfg(feature = "nonapi")]
-static STACK_GUARD_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-/// Original R_CStackLimit value before any guards were created.
-/// Only valid when STACK_GUARD_COUNT > 0.
-#[cfg(feature = "nonapi")]
-static ORIGINAL_STACK_LIMIT: AtomicUsize = AtomicUsize::new(0);
-
-/// RAII guard that disables R's process-global stack check and restores it on drop.
-///
-/// This does not make R API calls safe on a secondary thread. R package code
-/// must keep R API work on the main thread and should not use this guard.
-///
-/// Multiple guards can be active concurrently. Stack checking is only restored
-/// when the last guard is dropped.
-///
-/// # Example
-///
-/// ```ignore
-/// let _guard = StackCheckGuard::disable();
-/// assert!(miniextendr_api::thread::is_stack_checking_disabled());
-/// // Original process-global limit is restored when `_guard` is dropped.
-/// ```
-#[cfg(feature = "nonapi")]
-pub struct StackCheckGuard {
-    // Unit struct - state is in global atomics
-    _private: (),
-}
-
-#[cfg(feature = "nonapi")]
-impl StackCheckGuard {
-    /// Disable R's stack checking and return a guard that restores it on drop.
-    ///
-    /// Multiple guards can be created concurrently (even from different threads).
-    /// Stack checking is only restored when the last guard is dropped.
-    ///
-    /// # Process-global contract
-    ///
-    /// The caller must own the relevant embedded-R lifecycle, ensure R is
-    /// initialized, and prevent conflicting access to the stack globals. This
-    /// is not a supported way for an R package to call R from another thread.
-    #[must_use]
-    pub fn disable() -> Self {
-        // Atomically increment guard count and save original limit if we're the first
-        let prev_count = STACK_GUARD_COUNT.fetch_add(1, Ordering::SeqCst);
-        if prev_count == 0 {
-            // We're the first guard - save the original limit
-            let original = get_r_cstack_limit();
-            ORIGINAL_STACK_LIMIT.store(original, Ordering::SeqCst);
-            // Disable stack checking
-            unsafe {
-                set_r_cstack_limit(usize::MAX);
-            }
-        }
-        Self { _private: () }
-    }
-
-    /// Get the original limit value that will be restored (for debugging).
-    pub fn original_limit() -> usize {
-        ORIGINAL_STACK_LIMIT.load(Ordering::SeqCst)
-    }
-
-    /// Get the current number of active guards (for debugging).
-    pub fn active_count() -> usize {
-        STACK_GUARD_COUNT.load(Ordering::SeqCst)
-    }
-}
-
-#[cfg(feature = "nonapi")]
-impl Drop for StackCheckGuard {
-    fn drop(&mut self) {
-        // Atomically decrement guard count and restore limit if we're the last
-        let prev_count = STACK_GUARD_COUNT.fetch_sub(1, Ordering::SeqCst);
-        if prev_count == 1 {
-            // We were the last guard - restore the original limit
-            let original = ORIGINAL_STACK_LIMIT.load(Ordering::SeqCst);
-            unsafe {
-                set_r_cstack_limit(original);
-            }
-        }
-    }
-}
-
-/// Check if stack checking is currently disabled.
-///
-/// Returns `true` if `R_CStackLimit` is set to `usize::MAX`.
-#[cfg(feature = "nonapi")]
-pub fn is_stack_checking_disabled() -> bool {
-    get_r_cstack_limit() == usize::MAX
-}
-
-/// Get the current stack checking configuration (for debugging).
-///
-/// Returns `(start, limit, direction)`.
-#[cfg(feature = "nonapi")]
-pub fn get_stack_config() -> (usize, usize, i32) {
-    (
-        get_r_cstack_start(),
-        get_r_cstack_limit(),
-        get_r_cstack_dir(),
-    )
-}
-
-/// Disable stack checking permanently for the current session.
-///
-/// Unlike [`StackCheckGuard`], this does not restore the original value.
-/// This is only for an embedding host that owns the complete R process
-/// lifecycle. It must not be used by an R package to enable secondary-thread
-/// R API calls.
-///
-/// # Process-global contract
-///
-/// Call at most once during controlled embedded-R initialization, with no
-/// concurrent access to the stack globals.
-#[cfg(feature = "nonapi")]
-pub fn disable_stack_checking_permanently() {
-    unsafe {
-        set_r_cstack_limit(usize::MAX);
-    }
-    // Pin the saved limit to `usize::MAX` so a later `StackCheckGuard` drop can't
-    // silently re-enable checking. If a guard is already active, `ORIGINAL_STACK_LIMIT`
-    // holds the real pre-disable limit, and the last guard's drop would restore it —
-    // undoing the "permanent" disable. Overwriting it with `usize::MAX` makes that
-    // restore a no-op, so the disable stays durable regardless of guard ordering.
-    ORIGINAL_STACK_LIMIT.store(usize::MAX, Ordering::SeqCst);
-}
-
-/// Execute a closure with stack checking disabled.
-///
-/// This is a convenience wrapper around [`StackCheckGuard`].
-///
-/// This helper does not authorize R API calls from a secondary thread.
-#[cfg(feature = "nonapi")]
-pub fn with_stack_checking_disabled<F, R>(f: F) -> R
-where
-    F: FnOnce() -> R,
-{
-    let _guard = StackCheckGuard::disable();
-    f()
-}
-// endregion
-
-// region: Thread spawning with legacy R-sized stacks
+// region: Thread stack sizing
 
 /// Default stack size for the legacy R-sized thread builder (8 MiB).
 ///
@@ -381,46 +160,12 @@ pub const DEFAULT_R_STACK_SIZE: usize = 8 * 1024 * 1024;
 #[cfg(windows)]
 pub const WINDOWS_R_STACK_SIZE: usize = 64 * 1024 * 1024;
 
-/// Spawn a thread with the legacy R-oriented stack configuration.
-///
-/// This function:
-/// 1. Sets a stack size appropriate for R (8 MiB by default)
-/// 2. With `nonapi`, disables R's process-global stack check via `StackCheckGuard`
-/// 3. Restores stack checking when the thread completes
-///
-/// This does **not** make R API calls safe on the spawned thread. Keep package
-/// R calls on the main thread; this misleading surface is tracked in #1352.
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::thread::spawn_with_r;
-///
-/// let handle = spawn_with_r(|| expensive_pure_rust_computation())?;
-///
-/// let result = handle.join().unwrap();
-/// ```
-///
-/// # Errors
-///
-/// Returns an error if the thread cannot be spawned (e.g., resource exhaustion).
-#[cfg(feature = "nonapi")]
-pub fn spawn_with_r<F, T>(f: F) -> std::io::Result<std::thread::JoinHandle<T>>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    RThreadBuilder::new().spawn(f)
-}
-
 /// Builder for spawning pure-Rust threads with a legacy R-sized stack.
 ///
 /// This builder is always available and configures threads with stack sizes
 /// suitable for stack-heavy Rust workloads (8 MiB default, vs Rust's 2 MiB default).
 ///
-/// When the `nonapi` feature is enabled, spawned threads also automatically
-/// disable R's stack checking via `StackCheckGuard`. That changes only the
-/// stack-address check and does not make R API calls from the thread safe.
+/// Convert the result to an R object on R's main thread after joining.
 ///
 /// # Example
 ///
@@ -473,9 +218,6 @@ impl RThreadBuilder {
     }
 
     /// Spawn the thread with the configured settings.
-    ///
-    /// With `nonapi` feature: automatically disables R's stack checking.
-    /// Without `nonapi` feature: just spawns with the configured stack size.
     pub fn spawn<F, T>(self, f: F) -> std::io::Result<std::thread::JoinHandle<T>>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -487,18 +229,7 @@ impl RThreadBuilder {
             builder = builder.name(name);
         }
 
-        #[cfg(feature = "nonapi")]
-        {
-            builder.spawn(move || {
-                let _guard = StackCheckGuard::disable();
-                f()
-            })
-        }
-
-        #[cfg(not(feature = "nonapi"))]
-        {
-            builder.spawn(f)
-        }
+        builder.spawn(f)
     }
 
     /// Spawn and immediately join, returning the result.
@@ -519,43 +250,6 @@ impl RThreadBuilder {
             .map_err(|e| Box::new(e) as Box<dyn std::any::Any + Send>)?
             .join()
     }
-}
-
-/// Spawn a scoped thread with the legacy R-oriented stack configuration.
-///
-/// Like [`spawn_with_r`] but uses scoped threads, allowing the closure to
-/// borrow from the enclosing scope.
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::thread::scope_with_r;
-///
-/// let data = vec![1, 2, 3];
-///
-/// std::thread::scope(|s| {
-///     scope_with_r(s, |_| {
-///         // Can borrow `data` here!
-///         println!("data len: {}", data.len());
-///         // Keep the scoped work Rust-only; R API calls remain main-thread-only.
-///     });
-/// });
-/// ```
-#[cfg(feature = "nonapi")]
-pub fn scope_with_r<'scope, 'env, F, T>(
-    scope: &'scope std::thread::Scope<'scope, 'env>,
-    f: F,
-) -> std::thread::ScopedJoinHandle<'scope, T>
-where
-    F: FnOnce(&'scope std::thread::Scope<'scope, 'env>) -> T + Send + 'scope,
-    T: Send + 'scope,
-{
-    // Note: scoped threads don't support custom stack sizes in std
-    // This is a known limitation. For custom stack sizes, use spawn_with_r.
-    scope.spawn(move || {
-        let _guard = StackCheckGuard::disable();
-        f(scope)
-    })
 }
 
 // endregion
