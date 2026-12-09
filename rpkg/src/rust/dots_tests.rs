@@ -13,7 +13,7 @@ use miniextendr_api::{miniextendr, typed_list};
 /// greetings_with_nameless_dots(1, 2, 3)
 /// greetings_last_as_named_dots(1L, x = 1, y = 2)
 /// }
-/// @param ... Additional arguments (captured as dots).
+/// @param dots Additional arguments (captured as dots).
 pub fn greetings_with_named_dots(dots: ...) {
     let _ = dots;
 }
@@ -24,7 +24,6 @@ pub fn greetings_with_named_dots(dots: ...) {
 pub fn greetings_with_named_and_unused_dots(_dots: ...) {}
 
 /// Test dots handling with nameless dots (`_: ...`).
-/// @param ... Additional arguments (captured but unused).
 #[miniextendr]
 pub fn greetings_with_nameless_dots(_: ...) {}
 
