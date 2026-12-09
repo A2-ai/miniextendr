@@ -123,14 +123,14 @@ pub trait IntoR {
     /// The error type for fallible conversions.
     ///
     /// Use [`std::convert::Infallible`] for types that can never fail.
-    /// Use [`IntoRError`](crate::into_r_error::IntoRError) for types
+    /// Use [`IntoRError`] for types
     /// that may fail (e.g. strings exceeding R's i32 length limit).
     ///
     /// It implements [`RConditionData`](crate::condition::RConditionData):
     /// a returned value whose conversion fails raises the error's message,
     /// classes and fields in R (`kind = "result_err"`), and so does a failed
     /// element inside a tuple, as an entry of `e$errors`
-    /// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)).
+    /// ([`IntoRError::Elements`]).
     /// An error type with only a message implements `message()` alone; a
     /// foreign error converts into [`RError`](crate::condition::RError).
     type Error: crate::condition::RConditionData;
