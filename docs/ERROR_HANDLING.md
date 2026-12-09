@@ -407,6 +407,11 @@ The transport intercepts three failure modes:
 | A failed return conversion | `"result_err"` | an `AsSerialize` of a map whose keys are not strings ([above](#a-return-value-whose-conversion-fails)) |
 | `Option::None` | `"none_err"` | Returning `None` from `-> Option<()>` or `-> Option<SEXP>` (any other `Option<T>`, a method's `Option<Self>` included, converts `None` to `NULL` / `NA`) |
 
+For a method returning `None` where a value is required, the message names the
+R entry in the original call. A generic, a class-prefixed static function and
+an S7 shortcut can have different names even when they enter the same Rust
+method. A direct native call with no R entry uses the declared method name.
+
 **Not affected**: `Result<T, ()>` (unit error type) always returns `NULL` on `Err(())`,
 since a unit error is a deliberate sentinel, not a failure.
 

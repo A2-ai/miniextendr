@@ -205,6 +205,32 @@ pub unsafe fn make_rust_condition_value(
     }
 }
 
+/// A required method return was `None`. The ordinary `none_err` message is
+/// the fallback for a direct native call. The R condition builder can name
+/// the entry as called, including S3 dispatch and S7 shortcuts (#2077).
+///
+/// # Safety
+///
+/// The caller must meet [`make_rust_condition_value`]'s allocation contract.
+#[doc(hidden)]
+pub unsafe fn method_none_condition_value(message: &str, call: SEXP) -> SEXP {
+    // SAFETY: the caller provides the R allocation context. Keep the condition
+    // rooted while interning the attribute name and installing the marker.
+    let value = unsafe {
+        crate::gc_protect::OwnedProtect::new(make_rust_condition_value(
+            message,
+            kind::NONE_ERR,
+            None,
+            Some(call),
+        ))
+    };
+    let marker = value.get().get_attr(rust_condition_attr_symbol());
+    value
+        .get()
+        .set_attr(SEXP::symbol(".mx_method_none"), marker);
+    value.get()
+}
+
 /// Build the tagged value for an [`RCondition`](struct@RCondition) payload (`error!()`,
 /// `warning!()`, `message!()`, `condition!()`, a queued `defer_*` entry, or a
 /// payload reconstructed across a package boundary): its kind, message,
