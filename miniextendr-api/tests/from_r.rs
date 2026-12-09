@@ -928,6 +928,73 @@ fn aho_corasick_vec_option_from_list() {
 
 #[cfg(feature = "serde_json")]
 #[test]
+fn json_object_preserves_unique_list_keys() {
+    use miniextendr_api::OwnedProtect;
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::serde_impl::JsonValue;
+    r_test_utils::with_r_thread(|| unsafe {
+        for (src, key) in [
+            ("list(x = 1L, x = 2L)", "x"),
+            ("setNames(list(1L, 2L), c(NA_character_, 'V1'))", "V1"),
+            ("list(nested = setNames(list(1L, 2L), c('', '')))", ""),
+        ] {
+            let input = OwnedProtect::new(r_eval_str_global(src).unwrap());
+            let result = JsonValue::try_from_sexp(input.get());
+            assert!(
+                matches!(&result, Err(SexpError::DuplicateName(name)) if name == key),
+                "{src}: {result:?}"
+            );
+        }
+        let src = "setNames(list(1L, 2L, 3L), c('', NA_character_, 'last'))";
+        let input = OwnedProtect::new(r_eval_str_global(src).unwrap());
+        assert_eq!(
+            JsonValue::try_from_sexp(input.get()).unwrap(),
+            serde_json::json!({"":1, "V2":2, "last":3})
+        );
+    });
+}
+
+#[cfg(feature = "serde_json")]
+#[test]
+fn json_factor_labels_distinguish_missing_from_na_text() {
+    use miniextendr_api::OwnedProtect;
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::serde_impl::{
+        FactorHandling, JsonOptions, NaHandling, json_from_sexp_with,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let f = OwnedProtect::new(
+            r_eval_str_global(
+                "factor(c(NA_character_, 'NA'), levels = c('NA', NA_character_), exclude = NULL)",
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            json_from_sexp_with(f.get(), &JsonOptions::default()).unwrap(),
+            serde_json::json!([null, "NA"])
+        );
+        assert_eq!(
+            json_from_sexp_with(
+                f.get(),
+                &JsonOptions::new().na(NaHandling::String("missing".into()))
+            )
+            .unwrap(),
+            serde_json::json!(["missing", "NA"])
+        );
+        assert!(json_from_sexp_with(f.get(), &JsonOptions::strict()).is_err());
+        assert_eq!(
+            json_from_sexp_with(
+                f.get(),
+                &JsonOptions::strict().factor(FactorHandling::Index)
+            )
+            .unwrap(),
+            serde_json::json!([2, 1])
+        );
+    });
+}
+
+#[cfg(feature = "serde_json")]
+#[test]
 fn json_value_option_from_nil() {
     use miniextendr_api::serde_impl::JsonValue;
 
