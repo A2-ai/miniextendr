@@ -944,25 +944,20 @@ compute verbs return — single key column → scalar `GroupKey`, multiple → a
 0-based, and **keeps** `.drop = FALSE` empty groups as groups with empty index
 vectors (mirroring `group_by`'s retention of empty factor levels).
 
-Unlike `group_by`, this does **no** recomputation: a frame that does not
-inherit from `grouped_df` or `rowwise_df` is a `NotGroupedDataFrame` error —
-callers who want the framework to compute grouping use `group_by` /
-`group_by_multi`. A frame that does inherit from one of them but whose `groups`
-attribute is corrupt is reported as corrupt, with the same structural checks
-as `group_declaration` below (`GroupsNotDataFrame`, `MissingGroupRows`,
-`BadGroupRows`; a `.rows` list of doubles is rejected, as in dplyr). Other
-errors: `UnequalLengths` (a key column's length differs from that of `.rows`)
-and `UnsupportedGroupColumn` (a key column of an unsupported type).
+An ungrouped frame gives a `NotGroupedDataFrame` error. Use `group_by` or
+`group_by_multi` to group it. For a `grouped_df` or `rowwise_df`, the `groups`
+attribute must pass the same structural checks as `group_declaration` below
+(`GroupsNotDataFrame`, `MissingGroupRows`, `BadGroupRows`). A missing source
+column gives `NoSuchColumn`. A key column with the wrong length gives
+`UnequalLengths`, and an unsupported key type gives `UnsupportedGroupColumn`.
 
-**It trusts the cached rows.** `.rows` is dplyr's cache of the grouping, and
-`group_by_metadata` uses it as it is, after checking that it still fits the
-frame: every index in `1..=nrow` (`GroupIndexOutOfRange`) and every row in
-exactly one group (`GroupRowUncovered`, `GroupRowDuplicated`). These errors say
-the metadata is stale and how to fix it. The usual cause is subsetting a
-grouped frame without dplyr loaded — base `[` keeps the old `groups` attribute
-(with dplyr loaded, `[.grouped_df` regroups). The rows' key values are **not**
-compared with their group's key, so a pure reorder done that way
-(`df[c(3, 4, 1, 2), ]`) still fits and yields the old row positions (#1687).
+`group_by_metadata` checks that every cached index is in range
+(`GroupIndexOutOfRange`) and every row occurs exactly once (`GroupRowUncovered`,
+`GroupRowDuplicated`). It also reads each grouping column of the source frame
+in turn and compares each row's key with the key of its assigned group.
+If base R's `[.data.frame` kept the old `groups` attribute after a reorder,
+`GroupRowKeyMismatch` identifies the row, group and column that disagree.
+Reordering rows within a group preserves membership and passes these checks.
 
 Degenerate edge: a `groups` frame with **zero** key columns (e.g. a dplyr
 `rowwise_df`, whose `groups` frame is just `.rows`) yields empty-`Tuple` keys
@@ -1157,6 +1152,7 @@ A single error type covers every failure mode of both verbs:
 | `GroupIndexOutOfRange { group, value, nrow }` | A `.rows` index is `< 1` or `> nrow`: the grouping metadata is stale. |
 | `GroupRowUncovered { row, nrow }` | No group's `.rows` holds a row of the frame: the grouping metadata is stale. |
 | `GroupRowDuplicated { row, first_group, second_group }` | Two `.rows` entries hold the same row: the grouping metadata is stale. |
+| `GroupRowKeyMismatch { row, group, column }` | The row’s current value in a grouping column differs from the cached key for its assigned group. |
 | `Conversion(msg)` | A serde or other conversion failure, carried as a message (also covers "this shape has no reader"). |
 
 It implements `std::error::Error` and `From<RSerdeError>`, so `?` works in functions that mix serde and data-frame conversions.

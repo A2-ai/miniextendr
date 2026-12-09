@@ -196,6 +196,34 @@ test_that("group_by_metadata reports stale `.rows` after a subset", {
   expect_identical(group_declaration_of(more), list(vars = "k", drop = TRUE))
 })
 
+test_that("cached rows must match every grouping key after a permutation", {
+  df <- data.frame(site = "A", k = c("a", "a", "b", "b"), v = c(1, 2, 100, 200))
+  keys <- data.frame(site = "A", k = c("a", "b"))
+  gdf <- make_grouped(df, keys, list(1:2, 3:4))
+
+  stale <- subset_without_dplyr(gdf, c(3, 4, 1, 2))
+  expect_error(
+    group_metadata_frames(stale),
+    "row 1 does not match group 1 in column 'k'.*metadata is stale"
+  )
+  expect_identical(group_declaration_of(stale), list(vars = c("site", "k"), drop = TRUE))
+
+  valid <- subset_without_dplyr(gdf, c(2, 1, 4, 3))
+  frames <- group_metadata_frames(valid)
+  expect_identical(frames[["A.a"]]$v, c(2, 1))
+  expect_identical(frames[["A.b"]]$v, c(200, 100))
+})
+
+test_that("cached double keys distinguish NA from NaN and equate signed zero", {
+  df <- data.frame(k = c(-0, 0, NA_real_, NaN), v = 1:4)
+  keys <- data.frame(k = c(0, NA_real_, NaN))
+  gdf <- make_grouped(df, keys, list(1:2, 3L, 4L))
+  expect_identical(group_metadata_sizes(gdf), c(2L, 1L, 1L))
+
+  stale <- subset_without_dplyr(gdf, c(1, 2, 4, 3))
+  expect_error(group_metadata_sizes(stale), "row 3 does not match group 2 in column 'k'")
+})
+
 test_that("group_by_metadata reports `.rows` that claim a row twice", {
   df <- data.frame(k = c(1L, 1L, 2L, 2L), v = 1:4)
   across <- make_grouped(df, data.frame(k = 1:2), list(1:2, 2:4))
