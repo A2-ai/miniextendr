@@ -927,6 +927,18 @@ AC_CONFIG_COMMANDS([cargo-config],
     } > "$RPKG_CFG"
     echo "configure: wrote $RPKG_CFG (from-source mode, no monorepo siblings)"
   fi
+
+  dnl The full integration package exceeds Mach-O's 24-bit DWARF unwind
+  dnl offsets at opt-level 0. Keep debug assertions and native registration.
+  case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+    *-apple-darwin:dev)
+      {
+        echo ""
+        echo "@<:@profile.dev@:>@"
+        echo "opt-level = 1"
+      } >> "$RPKG_CFG"
+      ;;
+  esac
 ],
 [IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
  VENDOR_OUT_USER_SET="$VENDOR_OUT_USER_SET"

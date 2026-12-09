@@ -396,14 +396,31 @@ diff -ruN -U2 a/monorepo/rpkg/configure.ac b/monorepo/rpkg/configure.ac
 +dnl Create .cargo directory (it's a hidden dir not included in tarball)
  dnl AC_CONFIG_FILES handles Makevars and the win.def. The cargo config is
  dnl written by AC_CONFIG_COMMANDS below because its contents differ across
-@@ -990,5 +982,5 @@
+@@ -928,16 +920,4 @@
+     echo "configure: wrote $RPKG_CFG (from-source mode, no monorepo siblings)"
+   fi
+-
+-  dnl The full integration package exceeds Mach-O's 24-bit DWARF unwind
+-  dnl offsets at opt-level 0. Keep debug assertions and native registration.
+-  case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+-    *-apple-darwin:dev)
+-      {
+-        echo ""
+-        echo "@<:@profile.dev@:>@"
+-        echo "opt-level = 1"
+-      } >> "$RPKG_CFG"
+-      ;;
+-  esac
+ ],
+ [IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
+@@ -1002,5 +982,5 @@
      if test "$CARGO_MAJOR" -lt 1 || \
         (test "$CARGO_MAJOR" -eq 1 && test "$CARGO_MINOR" -lt 78); then
 -      echo "configure: WARNING: cargo $CARGO_VERSION cannot read Cargo.lock v$LOCKFILE_VERSION; regenerating" >&2
 +      echo "configure: WARNING: cargo $CARGO_VERSION cannot read Cargo.lock v$LOCKFILE_VERSION; regenerating lockfile" >&2
        rm -f "$LOCKFILE_PATH"
        $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
-@@ -1006,13 +998,22 @@
+@@ -1018,13 +998,22 @@
  AC_CONFIG_COMMANDS([post-config],
  [
 +  dnl Ensure Cargo.lock exists (needed by cargo for reproducible builds)
@@ -901,14 +918,31 @@ diff -ruN -U2 a/rpkg/configure.ac b/rpkg/configure.ac
 +dnl Create .cargo directory (it's a hidden dir not included in tarball)
  dnl AC_CONFIG_FILES handles Makevars and the win.def. The cargo config is
  dnl written by AC_CONFIG_COMMANDS below because its contents differ across
-@@ -990,5 +982,5 @@
+@@ -928,16 +920,4 @@
+     echo "configure: wrote $RPKG_CFG (from-source mode, no monorepo siblings)"
+   fi
+-
+-  dnl The full integration package exceeds Mach-O's 24-bit DWARF unwind
+-  dnl offsets at opt-level 0. Keep debug assertions and native registration.
+-  case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+-    *-apple-darwin:dev)
+-      {
+-        echo ""
+-        echo "@<:@profile.dev@:>@"
+-        echo "opt-level = 1"
+-      } >> "$RPKG_CFG"
+-      ;;
+-  esac
+ ],
+ [IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
+@@ -1002,5 +982,5 @@
      if test "$CARGO_MAJOR" -lt 1 || \
         (test "$CARGO_MAJOR" -eq 1 && test "$CARGO_MINOR" -lt 78); then
 -      echo "configure: WARNING: cargo $CARGO_VERSION cannot read Cargo.lock v$LOCKFILE_VERSION; regenerating" >&2
 +      echo "configure: WARNING: cargo $CARGO_VERSION cannot read Cargo.lock v$LOCKFILE_VERSION; regenerating lockfile" >&2
        rm -f "$LOCKFILE_PATH"
        $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
-@@ -1006,13 +998,22 @@
+@@ -1018,13 +998,22 @@
  AC_CONFIG_COMMANDS([post-config],
  [
 +  dnl Ensure Cargo.lock exists (needed by cargo for reproducible builds)
