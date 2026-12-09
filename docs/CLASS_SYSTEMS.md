@@ -1123,6 +1123,11 @@ An S7 property whose class is a class without a constructor needs a
 `default`, since S7 builds a property's default object by calling the class's
 constructor.
 
+An impl's `class = "Model.v2"` names an R binding. Use an ASCII letter or
+a dot followed by a non-digit to start the name, then letters, digits,
+dots or underscores. R reserved words, `...` and `..1`-style names are
+unavailable as class bindings.
+
 The class keeps the doc comments of its impl blocks in every system. A class
 named as its Rust type has its class page, `TypeName.Rd`, titled by default.
 An S3 or vctrs class the package names itself (`class = "..."`) has no class
