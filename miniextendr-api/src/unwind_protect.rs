@@ -729,8 +729,8 @@ fn drain_log_queue_if_available() {
 /// Core R_UnwindProtect wrapper. Returns `Ok(result)` on success,
 /// `Err(payload)` on Rust panic, or diverges via `R_ContinueUnwind` on R longjmp.
 ///
-/// Handles: CallData boxing, trampoline, cleanup handler, continuation token,
-/// `Box::from_raw` reclamation on all non-diverging paths.
+/// Owns the callback state across the trampoline, cleanup handler and
+/// continuation. R uses the pointer only during the protected call.
 ///
 /// Drains the cross-thread log queue (when the `log` feature is enabled) at
 /// each exit point so off-main-thread records reach R's console before the FFI
@@ -780,23 +780,23 @@ where
     unsafe {
         let token = get_continuation_token();
 
-        let data = Box::into_raw(Box::new(CallData::<F, R> {
+        // The trampoline runs synchronously. As in `call_unwinding`, its
+        // state lives in this frame, outside the protected call.
+        let mut data = CallData::<F, R> {
             f: Some(f),
             result: None,
             panic_payload: None,
-        }));
+        };
 
         let panic_result = catch_unwind(AssertUnwindSafe(|| {
             R_UnwindProtect_C_unwind(
                 Some(trampoline::<F, R>),
-                data.cast(),
+                (&raw mut data).cast(),
                 Some(cleanup_handler),
                 std::ptr::null_mut(),
                 token,
             )
         }));
-
-        let mut data = Box::from_raw(data);
 
         match panic_result {
             Ok(_) => {
