@@ -549,7 +549,12 @@ first row omits it or a nested struct's field is missing from the first row
 (`metadata_message` when only a later row's `metadata` has a `message`). A
 nested field typed only by a later row (`None` first) gets that row's type.
 Columns appear in first-appearance order, and a nested struct's columns stay
-together.
+together. If every row serializes `None` for an `Option<String>` field, the
+column contains logical `NA` values. If one row serializes `Some("ok")`, the
+column is character and the missing entries are `NA_character_`. An empty
+slice gives a data frame with zero rows and zero columns. To retain declared
+column types in both cases, use the [`DataFrameRow` derive](DATAFRAME.md#serde-rows),
+which also accepts borrowed rows.
 
 ```rust
 use miniextendr_api::dataframe::BuiltDataFrame;

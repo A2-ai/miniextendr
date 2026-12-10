@@ -1084,7 +1084,7 @@ fn get_logs() -> BuiltDataFrame {
 //   let logs = SerdeRows::<LogEntry>::from_dataframe(df)?.into_inner();
 ```
 
-Column types are inferred from serde field types:
+For scalar fields, serde infers each column type from the values the rows serialize.
 
 | Rust type | R column |
 |-----------|----------|
@@ -1092,11 +1092,16 @@ Column types are inferred from serde field types:
 | `i8` / `i16` / `i32` | integer |
 | `i64` / `u64` / `f32` / `f64` | numeric |
 | `String` / `&str` | character |
-| `Option<T>` | same type, `NA` for `None` |
+| `Option<T>` | `NA` in the observed scalar type. All-`None` values produce a logical column |
 
-This is useful when you already have serde-serializable types and don't want to add a `DataFrameRow` derive. For new types, prefer `#[derive(DataFrameRow)]`, which gives you a typed companion type and the reverse-direction reader.
+For a row with an `id: i32` and a `note: Option<String>`, the R result depends on how the schema is chosen.
 
-Requires the `serde` feature.
+| Input | `#[derive(DataFrameRow)]` | serde `vec_to_dataframe` |
+| --- | --- | --- |
+| Two rows with `note = None` | `note` is `c(NA_character_, NA_character_)` | `note` is `c(NA, NA)` |
+| Empty input | `id` is `integer(0)` and `note` is `character(0)` | Zero rows and zero columns |
+
+Use the derive when consumers need the declared columns even for empty or all-missing data. It generates a typed companion and a reader for converting the frame back to rows. Its `IntoDataFrame` implementation accepts owned rows and borrowed slices or vectors. To reuse an existing `Serialize` implementation, pass a slice to `vec_to_dataframe(&rows)` with the `serde` feature enabled. For nested and omitted fields, see [columnar serde assembly](SERDE_R.md).
 
 ## Missing data
 
