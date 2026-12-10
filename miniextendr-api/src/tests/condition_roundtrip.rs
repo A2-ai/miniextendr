@@ -59,6 +59,7 @@ fn condition_data_roundtrip_scalars_and_vecs() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "test message");
                 assert_eq!(class, vec!["my_test_class"]);
@@ -124,6 +125,7 @@ fn condition_data_roundtrip_no_data() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "plain error");
                 assert!(class.is_empty());
@@ -218,6 +220,7 @@ fn condition_data_roundtrip_warning_carries_data() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "truncated 3 rows");
                 assert_eq!(class, vec!["truncation_warning"]);
@@ -262,6 +265,7 @@ fn condition_class_vector_roundtrip() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "layered");
                 assert_eq!(class, classes);
@@ -319,6 +323,7 @@ fn result_err_parts_roundtrip() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "too large");
                 assert_eq!(class, vec!["pkg_too_large", "pkg_error"]);
@@ -379,6 +384,7 @@ fn conversion_parts_roundtrip() {
                 data,
                 call: miniextendr_api::condition::ConditionCall::Inherit,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "invalid 'n' argument: must be positive");
                 assert_eq!(
@@ -434,6 +440,7 @@ fn no_call_marker_roundtrip() {
                 data,
                 call,
                 parent: None,
+                r_condition: None,
             } => {
                 assert_eq!(message, "plain");
                 assert_eq!(class, vec!["pkg_override"]);
@@ -668,6 +675,7 @@ fn arg_error_roundtrip() {
                     data,
                     call: got,
                     parent: None,
+                    r_condition: None,
                 } => {
                     assert_eq!(message, "'mode' is bad");
                     assert_eq!(class, [CONVERSION_ERROR_CLASS_MARKER]);

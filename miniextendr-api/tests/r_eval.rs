@@ -360,12 +360,19 @@ fn test_nested_error_has_no_traceback() {
 /// object: its parts carry it, with no classes of their own. A failure Rust
 /// built (a parse failure) carries none and is raised from its message.
 fn test_err_parts_carry_the_r_condition() {
-    let err = r_str!(r#"stop(errorCondition("x", class = c("vctrs_error_x", "rlang_error")))"#)
+    let err = r_str!(r#"stop(errorCondition("x", call = quote(fit(x)), class = c("vctrs_error_x", "rlang_error")))"#)
         .expect_err("raises");
     let parts = miniextendr_api::condition::into_r_err_parts(&err);
-    assert_eq!(parts.r_condition, Some(err.condition()));
     assert_eq!(parts.message, "x");
     assert!(parts.class.is_empty());
+    // SAFETY: this suite runs on the R thread. The tag and the error root
+    // both objects through the identity check.
+    let tagged = unsafe {
+        miniextendr_api::gc_protect::OwnedProtect::new(
+            miniextendr_api::error_value::result_err_condition_value(parts, None),
+        )
+    };
+    assert_eq!(tagged.get().vector_elt(0), err.condition());
 
     // Converted to `RError` (Send, takes data fields): R's message, the
     // classes given.

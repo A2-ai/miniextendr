@@ -1,16 +1,30 @@
-# A trait method's value whose conversion into R fails with the condition R
-# raised: the implementing shim returns R's object in the tagged value's
-# message slot, and the View reads it as the cause (#2437).
-
-test_that("a View reads R's condition from a failed return conversion as the cause", {
-  refuse <- function() {
-    stop(errorCondition("refused by R", class = "mx_refused", row = 3L))
+test_that("a View signals the original R condition after deferred warnings", {
+  original <- errorCondition("refused by R", class = "mx_refused", row = 3L,
+                             context = new.env(), call = quote(fit(x)))
+  refuse <- function() stop(original)
+  for (forward in c(FALSE, TRUE)) {
+    events <- character()
+    caught <- tryCatch(withCallingHandlers(
+      miniextendr:::trait_view_calls_r(refuse, forward),
+      warning = function(w) {
+        events <<- c(events, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }), error = function(e) {
+        events <<- c(events, "error")
+        e
+      })
+    expect_identical(caught, original)
+    expect_identical(conditionCall(caught), quote(fit(x)))
+    expect_identical(events, c(if (forward) "before the trait call", "error"))
   }
-  e <- tryCatch(miniextendr:::trait_view_calls_r(refuse), error = identity)
-  expect_s3_class(e, "rust_error")
-  expect_identical(conditionMessage(e), "refused by R")
-  expect_s3_class(e$parent, "mx_refused")
-  expect_identical(e$parent$row, 3L)
+})
+
+test_that("a View preserves an environment-backed R error", {
+  original <- list2env(list(message = "refused by R", call = quote(fit(x))))
+  class(original) <- c("mx_refused", "error", "condition")
+  caught <- tryCatch(miniextendr:::trait_view_calls_r(function() stop(original)),
+                     error = identity)
+  expect_identical(caught, original)
 })
 
 test_that("a View reads the value back when the conversion succeeds", {

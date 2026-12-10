@@ -6893,3 +6893,27 @@ pub fn gc_stress_condition_parent() -> SEXP {
         rust_cause.vector_elt(4).vector_elt(0).vector_elt(0)
     }
 }
+
+/// Keep the original R error through a trait View and the next tagged value.
+#[miniextendr(noexport)]
+pub fn gc_stress_trait_r_condition() -> SEXP {
+    use miniextendr_api::condition::catch_condition;
+    use miniextendr_api::error_value::rust_condition_value;
+    use miniextendr_api::expression::r_eval_str_global;
+
+    // SAFETY: R's main thread inside a guarded call. Protect the function
+    // through the View call, then the rebuilt tag through the element read.
+    unsafe {
+        let f = OwnedProtect::new(
+            r_eval_str_global(
+                "function() stop(errorCondition('gc trait', class = 'mx_gc_trait', row = 3L))",
+            )
+            .expect("function expression"),
+        );
+        let condition =
+            catch_condition(|| crate::trait_r_condition_tests::trait_view_calls_r(f.get(), false))
+                .expect_err("the trait method's return conversion failed");
+        let value = OwnedProtect::new(rust_condition_value(condition, None));
+        value.get().vector_elt(0)
+    }
+}
