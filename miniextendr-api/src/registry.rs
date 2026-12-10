@@ -1699,7 +1699,7 @@ fn merge_class_blocks(
         }
         let (content, topic) =
             merged_class_content(definer, &type_blocks, namespaced.contains(path));
-        topics.insert(*path, topic);
+        topics.insert(*path, (definer.r_class_name, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
             source_file: first.source_file,
@@ -1709,13 +1709,14 @@ fn merge_class_blocks(
     }
 
     for entry in trait_impls {
-        let topic = topics
-            .get((entry.type_path)())
-            .map_or(entry.default_topic, String::as_str);
+        let (class, topic) = topics.get((entry.type_path)()).map_or(
+            (entry.default_topic, entry.default_topic),
+            |(class, topic)| (*class, topic.as_str()),
+        );
         fragments.push(WrapperFragment {
             content: std::borrow::Cow::Owned(resolve_class_member_docs(
                 entry.wrapper.content,
-                entry.default_topic,
+                class,
                 topic,
             )),
             ..WrapperFragment::from(entry.wrapper)
@@ -1986,11 +1987,12 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
         {
             block.push(lines.next().unwrap());
         }
-        let default_page = block.iter().any(|line| {
-            line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)
-                .is_some_and(|line| line.starts_with("#' @rdname "))
+        let default_page = block.iter().find_map(|line| {
+            line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)?
+                .strip_prefix("#' @rdname ")
         });
-        let page = if default_page {
+        let renamed = default_page.is_some_and(|page| page != class);
+        let page = if default_page.is_some() {
             Some(topic)
         } else {
             block
@@ -2005,16 +2007,19 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
         let no_rd = block.iter().any(|line| unmark(line).trim() == "#' @noRd");
         for line in block {
             match line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX) {
-                Some(default) if joined => {
-                    if default.starts_with("#' @rdname ") {
-                        result.push(format!("#' @rdname {topic}"));
-                    }
+                Some(default) if default.starts_with("#' @rdname ") => {
+                    result.push(format!("#' @rdname {topic}"));
                 }
-                Some(default) => result.push(default.to_owned()),
+                // A renamed class still needs the method formals. Its own
+                // class block already supplies its introduction.
+                Some(default) if !joined && (!renamed || default.starts_with("#' @param ")) => {
+                    result.push(default.to_owned());
+                }
+                Some(_) => {}
                 None => result.push(line.to_owned()),
             }
         }
-        if joined && !has_order && !no_rd && default_page {
+        if (joined || renamed) && !has_order && !no_rd && default_page.is_some() {
             result.push("#' @order NaN".to_owned());
         }
     }

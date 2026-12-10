@@ -19,6 +19,10 @@ renamed_tally
 \arguments{
 \item{value}{Initial tally.}
 
+\item{x}{An object}
+
+\item{...}{Additional arguments passed to methods}
+
 \item{n}{Amount to add.}
 }
 \description{

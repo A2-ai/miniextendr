@@ -49,6 +49,17 @@ test_that("all class systems keep their members on the impl topic", {
   expect_false("TopicS4_TopicProbe_topic_probe_origin" %in% aliases)
 })
 
+test_that("renamed S3 and S4 class topics document trait method arguments", {
+  db <- impl_topic_rd()
+  for (topic in c("renamed_tally.Rd", "RenamedShape.Rd")) {
+    page <- db[[topic]]
+    arguments <- Filter(function(node) identical(attr(node, "Rd_tag"), "\\arguments"), page)
+    items <- Filter(function(node) identical(attr(node, "Rd_tag"), "\\item"), arguments[[1L]])
+    params <- vapply(items, function(item) paste0(item[[1L]], collapse = ""), character(1))
+    expect_true(all(c("x", "...") %in% params), info = topic)
+  }
+})
+
 test_that("topic inheritance preserves callable constructors and secondary members", {
   expect_identical(TopicENV$new(4L)$topic_env_value(), 4L)
   expect_identical(TopicR6$new(4L)$topic_r6_value(0L), 4L)

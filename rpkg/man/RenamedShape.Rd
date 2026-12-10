@@ -16,6 +16,10 @@ RenamedShape_Area_unit()
 }
 \arguments{
 \item{side}{Side length.}
+
+\item{x}{A \code{RenamedShape} object}
+
+\item{...}{Additional arguments passed to methods}
 }
 \description{
 A shape whose S4 class is \code{RenamedShape}, not its Rust name.
