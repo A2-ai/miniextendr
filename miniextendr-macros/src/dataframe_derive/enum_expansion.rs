@@ -2804,14 +2804,11 @@ fn generate_split_method(
                                         ));
                                     }]
                                 } else if data.is_factor {
-                                    // Factor column: convert Vec<T> → FactorOptionVec<T> (all present).
                                     vec![quote_spanned! {ty.span()=>
                                         #pairs_var.push((
                                             #col_str.to_string(),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
-                                                ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(
-                                                    #buf.into_iter().map(|v| ::std::option::Option::Some(v)).collect::<::std::vec::Vec<_>>()
-                                                )
+                                                ::miniextendr_api::factor::FactorVec::<#ty>::from(#buf)
                                             )),
                                         ));
                                     }]
@@ -3003,12 +3000,9 @@ fn generate_split_method(
                                         (#col_str, __scope.protect_raw(#into_list_column(#buf)))
                                     }]
                                 } else if data.is_factor {
-                                    // Factor: convert Vec<T> → FactorOptionVec<T> (all present).
                                     vec![quote_spanned! {ty.span()=>
                                         (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
-                                            ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(
-                                                #buf.into_iter().map(|v| ::std::option::Option::Some(v)).collect::<::std::vec::Vec<_>>()
-                                            )
+                                            ::miniextendr_api::factor::FactorVec::<#ty>::from(#buf)
                                         )))
                                     }]
                                 } else {
