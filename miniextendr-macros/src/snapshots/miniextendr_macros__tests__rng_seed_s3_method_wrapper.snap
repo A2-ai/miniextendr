@@ -7,6 +7,7 @@ expression: wrapper
 #' .__MX_PARAM_FILLER__ @param object (no documentation available)
 #' .__MX_PARAM_FILLER__ @param nsim (no documentation available)
 #' .__MX_PARAM_FILLER__ @param seed (no documentation available)
+#' .__MX_PARAM_FILLER__ @param ... Additional arguments.
 #' @method simulate mx_fit
 #' @export
 simulate.mx_fit <- function(object, nsim = 1, seed = NULL, ...) {

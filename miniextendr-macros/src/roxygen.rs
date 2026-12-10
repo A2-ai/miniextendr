@@ -1470,8 +1470,8 @@ pub(crate) fn rename_param_tags(
             .count();
         if documented > 1 {
             return Err(format!(
-                "`@param {old}` documents the trait's parameter `{new}`, which another \
-                 `@param` documents too; keep one of them"
+                "`@param {old}` and another `@param` both document the R argument `{new}`; \
+                 keep one `@param {new}`"
             ));
         }
     }
@@ -1653,7 +1653,20 @@ pub(crate) fn push_fn_param_tags(
     parsed: &crate::miniextendr_fn::MiniextendrFunctionParsed,
     c_ident: &str,
     call_param_doc: Option<&str>,
-) -> Vec<(String, String)> {
+) -> syn::Result<Vec<(String, String)>> {
+    let formals = parsed.formals();
+    if let Some(ident) = parsed.dots_ident() {
+        let binding = crate::naming::ident_name(ident);
+        // A declared R formal can legitimately have the same name as the
+        // Rust dots binding. Its @param then documents that ordinary formal.
+        if param_documented(tags, &binding)
+            && !crate::r_wrapper_builder::r_formal_names(inputs, &formals)
+                .any(|(formal, _)| formal == binding)
+        {
+            rename_param_tags(tags, |name| (name == binding).then(|| "...".to_string()))
+                .map_err(|message| syn::Error::new(ident.span(), message))?;
+        }
+    }
     let mut match_arg_doc_placeholders = Vec::new();
     let missing_default_docs = parsed.missing_default_param_docs();
     let call_line = call_param_doc
@@ -1661,9 +1674,8 @@ pub(crate) fn push_fn_param_tags(
         .map(|doc| format!("@param .call {doc}"));
     if describe_in_topic(tags).is_some() || inherits_params(tags) {
         tags.extend(call_line);
-        return match_arg_doc_placeholders;
+        return Ok(match_arg_doc_placeholders);
     }
-    let formals = parsed.formals();
     for arg in inputs {
         let syn::FnArg::Typed(pt) = arg else {
             continue;
@@ -1672,7 +1684,15 @@ pub(crate) fn push_fn_param_tags(
             continue;
         };
         // `NArgs` is no R formal (#1860), so it gets no `@param`.
-        if parsed.is_dots_param(&pat_ident.ident) || crate::type_inspect::is_nargs_marker(&pt.ty) {
+        if crate::type_inspect::is_nargs_marker(&pt.ty) {
+            continue;
+        }
+        if parsed.is_dots_param(&pat_ident.ident) {
+            if !param_documented(tags, "...") && !has_roxygen_tag(tags, "inheritDotParams") {
+                tags.push(format!(
+                    "{PARAM_FILLER_MARKER}@param ... Additional arguments."
+                ));
+            }
             continue;
         }
         let rust_name = crate::naming::ident_name(&pat_ident.ident);
@@ -1706,7 +1726,7 @@ pub(crate) fn push_fn_param_tags(
         }
     }
     tags.extend(call_line);
-    match_arg_doc_placeholders
+    Ok(match_arg_doc_placeholders)
 }
 
 // endregion

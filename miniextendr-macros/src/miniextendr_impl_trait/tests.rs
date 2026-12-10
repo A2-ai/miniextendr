@@ -1132,7 +1132,7 @@ fn impl_parameter_names_in_options_and_r_code_are_checked() {
         /// @param factor New name.
     ));
     assert!(
-        docs.contains("`@param k` documents the trait's parameter `factor`"),
+        docs.contains("`@param k` and another `@param` both document the R argument `factor`"),
         "{docs}"
     );
 }

@@ -1,0 +1,5 @@
+error: `@param sources` and another `@param` both document the R argument `...`; keep one `@param ...`
+ --> tests/ui/dots_param_documented_twice.rs:6:16
+  |
+6 | pub fn collect(sources: ...) {}
+  |                ^^^^^^^

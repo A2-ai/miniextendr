@@ -1724,13 +1724,16 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     let call_param_doc = call_formal
         .and(call_attribution.param_doc())
         .filter(|_| !renders_no_page);
-    let match_arg_param_doc_placeholders = crate::roxygen::push_fn_param_tags(
+    let match_arg_param_doc_placeholders = match crate::roxygen::push_fn_param_tags(
         &mut roxygen_tags,
         inputs,
         &parsed,
         &c_ident_str,
         call_param_doc,
-    );
+    ) {
+        Ok(placeholders) => placeholders,
+        Err(error) => return error.into_compile_error().into(),
+    };
 
     // A standalone function's reference page is titled by its R wrapper name — never
     // the doc-comment prose. rustdoc summaries are markdown (intra-doc links, code
