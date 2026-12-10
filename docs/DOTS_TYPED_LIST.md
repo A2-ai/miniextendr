@@ -41,6 +41,13 @@ Don't write a bare `...` with no pattern. rustc rejects it before `#[miniextendr
 
 ### Named Dots
 
+For standalone functions, write `@param ...` or name the Rust dots binding
+in the tag, for example `@param sources Input files.` for `sources: ...`.
+The generated help uses `...`. Document it once. When another argument has
+the R formal `sources`, use `@param ...` for dots and `@param sources` for
+that argument. Undocumented dots get a default description on their own
+page. Use `@inheritDotParams` to take their description from another function.
+
 You give dots a name with the `name: ...` syntax, which becomes a `name: &Dots` parameter:
 
 ```rust

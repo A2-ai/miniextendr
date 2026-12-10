@@ -1687,7 +1687,7 @@ fn rename_param_tags_maps_each_name() {
     ];
     let err = rename_param_tags(&mut tags, rename).unwrap_err();
     assert!(
-        err.contains("`@param k` documents the trait's parameter `factor`"),
+        err.contains("`@param k` and another `@param` both document the R argument `factor`"),
         "{err}"
     );
 }
@@ -1816,7 +1816,7 @@ fn params_not_documented_elsewhere_for_own_page_tags() {
         tag_list(&["@name observed", "@title Observed values"]),
         // A field list without `params`: the arguments are not inherited.
         tag_list(&["@inherit observed return description"]),
-        // Only `...` is inherited, and `...` never gets a generated line.
+        // Only `...` is inherited. The ordinary arguments still need fillers.
         tag_list(&["@inheritDotParams observed"]),
         // Tag names match exactly, not by prefix.
         tag_list(&["@rdnamex observed", "@inheritParamsx observed"]),
@@ -1847,13 +1847,14 @@ fn generated_fn_param_tags_with_call(
         &parsed,
         "C_pkg_summary",
         call_param_doc,
-    );
+    )
+    .unwrap();
     (tags, placeholders)
 }
 
 /// The same signature under each doc block: one argument the author
 /// documents, one plain, one `match_arg`, one `choices`, plus unnamed dots
-/// (never given a generated line).
+/// (documented under the R formal).
 fn summary_fn(doc_tag: Option<&str>) -> proc_macro2::TokenStream {
     let doc_tag = doc_tag.map(|tag| quote::quote!(#[doc = #tag]));
     quote::quote! {
@@ -1887,6 +1888,7 @@ fn summary_filler_lines(mode_placeholder: &str) -> Vec<String> {
         "@param weights (no documentation available)".to_string(),
         format!("@param mode {mode_placeholder}"),
         "@param side One of \"low\", \"high\".".to_string(),
+        "@param ... Additional arguments.".to_string(),
     ]
     .into_iter()
     .map(|line| format!("{PARAM_FILLER_MARKER}{line}"))
@@ -1901,6 +1903,39 @@ fn fn_param_tags_fill_every_undocumented_argument_on_its_own_page() {
     expected.extend(summary_filler_lines(&mode_placeholder));
     assert_eq!(param_lines(&tags), expected, "got {tags:?}");
     assert_eq!(placeholders, [(mode_placeholder, "mode".to_string())]);
+}
+
+#[test]
+fn dots_document_their_r_formal_and_preserve_inherited_docs() {
+    let (tags, _) = generated_fn_param_tags(quote::quote! {
+        /// @param x,sources Shared text.
+        fn collect(x: i32, sources: ...) {}
+    });
+    assert_eq!(param_lines(&tags), ["@param x,... Shared text."]);
+
+    let (tags, _) = generated_fn_param_tags(quote::quote! {
+        /// @inheritDotParams configured
+        fn collect(x: i32, rest: LazyDots) {}
+    });
+    assert_eq!(
+        param_lines(&tags),
+        [format!(
+            "{PARAM_FILLER_MARKER}@param x (no documentation available)"
+        )]
+    );
+
+    let (tags, _) = generated_fn_param_tags(quote::quote! {
+        /// @param sources A regular argument.
+        /// @param ... Additional arguments.
+        fn collect(#[miniextendr(formal = "sources")] x: i32, sources: ...) {}
+    });
+    assert_eq!(
+        param_lines(&tags),
+        [
+            "@param sources A regular argument.",
+            "@param ... Additional arguments."
+        ]
+    );
 }
 
 /// An explicit `&Dots` parameter is `...` in `\usage` wherever it sits, so it

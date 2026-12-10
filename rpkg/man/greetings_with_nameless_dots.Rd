@@ -7,7 +7,7 @@
 greetings_with_nameless_dots(...)
 }
 \arguments{
-\item{...}{Additional arguments (captured but unused).}
+\item{...}{Additional arguments.}
 }
 \description{
 Test dots handling with nameless dots (\verb{_: ...}).
