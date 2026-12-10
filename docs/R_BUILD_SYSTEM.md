@@ -584,6 +584,22 @@ excluded from the artifact.
 
 Staged crates follow [Cargo’s package file-selection rules](https://doc.rust-lang.org/cargo/reference/manifest.html#the-exclude-and-include-fields). Check `cargo package --list` for an ancestor core crate: Git ignore rules require its manifest to be tracked. For an untracked source tree, use `package.include` or `package.exclude` to keep generated output out of the crate. In a Git checkout, untracked files that Git does not ignore are packaged too, and ignored ones are left out. Bootstrap never stages files in Git.
 
+### pak and sccache
+
+A pak install of a miniextendr package has been observed to hang when Cargo
+started its sccache server during the build. An upstream report describes
+the background server keeping inherited file descriptors open. A build
+frontend waiting for a pipe to close can then keep waiting after compilation.
+The particular descriptor involved in the pak report is unknown.
+[Upstream sccache report](https://github.com/mozilla/sccache/issues/2313)
+
+Start the server with `sccache --start-server` before invoking pak, or set
+`RUSTC_WRAPPER=""` for the installing R process. The empty value overrides
+Cargo's configured compiler wrapper for that process. Both approaches built
+and installed a vendored miniextendr package on macOS with sccache 0.18.0.
+A cold-server install also completed in that check, so a cold server alone
+does not reproduce the hang.
+
 ## See Also
 
 - [LINKING.md](LINKING.md): how miniextendr links to libR (engine vs package)

@@ -477,6 +477,24 @@ Ensure the function is:
 
 Then rebuild: `minirextendr::miniextendr_build()`
 
+### A pak install stays busy after compilation
+
+If Cargo uses sccache as its Rust compiler wrapper and the install never
+returns, start the cache server in a terminal before retrying.
+
+```sh
+sccache --start-server
+```
+
+You can also bypass the wrapper for a single install.
+
+```sh
+RUSTC_WRAPPER="" Rscript -e 'pak::pkg_install("owner/repo/rpkg")'
+```
+
+Use your package's repository reference. The [R build guide](R_BUILD_SYSTEM.md#pak-and-sccache)
+explains when these workarounds apply.
+
 ### Compilation Errors
 
 Check `src/rust/Cargo.toml` for dependency issues. Run:
