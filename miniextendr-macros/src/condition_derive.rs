@@ -775,6 +775,7 @@ fn derive_condition(
                     data: ::miniextendr_api::condition::RConditionData::data(&value),
                     call: ::miniextendr_api::condition::RConditionData::call(&value),
                     parent: ::miniextendr_api::condition::RConditionData::__mx_parent(&value),
+                    r_condition: ::core::option::Option::None,
                 }
             }
         }

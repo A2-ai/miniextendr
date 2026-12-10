@@ -95,6 +95,7 @@ fn arg_error_payload() {
             data,
             call: got_call,
             parent: None,
+            r_condition: None,
         } = cond
         else {
             panic!("expected a conversion RCondition, got {cond:?}");
@@ -169,6 +170,7 @@ fn error_class_vector_and_keyed_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "layered");
             assert_eq!(class, vec!["member", "family"]);
@@ -1820,6 +1822,7 @@ fn error_message_only_backcompat() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "plain 42");
             assert!(class.is_empty());
@@ -1840,6 +1843,7 @@ fn error_class_only_backcompat() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "missing field: x");
             assert_eq!(class, vec!["my_error"]);
@@ -1861,6 +1865,7 @@ fn error_single_data_pair() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "v = 41");
             assert!(class.is_empty());
@@ -1896,6 +1901,7 @@ fn error_class_and_data_list_all_value_types() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "out of range");
             assert_eq!(class, vec!["validation_error"]);
@@ -1928,6 +1934,7 @@ fn warning_with_class_and_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "dropped");
             assert_eq!(class, vec!["trunc"]);
@@ -1969,6 +1976,7 @@ fn condition_with_class_and_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "processed 10");
             assert_eq!(class, vec!["progress"]);
@@ -1990,6 +1998,7 @@ fn call_none_on_every_condition_macro() {
             data,
             call,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "plain 1");
             assert!(class.is_empty());
@@ -2025,6 +2034,7 @@ fn call_none_on_every_condition_macro() {
             data,
             call,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "overrides an earlier row");
             assert_eq!(class, vec!["pkg_override"]);

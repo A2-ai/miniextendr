@@ -820,3 +820,9 @@ test_that("matrix readers unwind R provider conditions and recover under gctortu
   gctorture(FALSE)
   check_matrix_provider_recovery(results)
 })
+
+test_that("gc_stress_trait_r_condition keeps R's object through a trait View", {
+  cond <- miniextendr:::gc_stress_trait_r_condition()
+  expect_s3_class(cond, "mx_gc_trait")
+  expect_identical(cond$row, 3L)
+})

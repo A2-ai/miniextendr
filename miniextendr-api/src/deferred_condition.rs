@@ -208,6 +208,7 @@ pub fn defer_warning(payload: impl RConditionData) {
         data: payload.data(),
         call: payload.call(),
         parent: payload.__mx_parent(),
+        r_condition: None,
     });
 }
 
@@ -227,6 +228,7 @@ pub fn defer_message(payload: impl RConditionData) {
         data: payload.data(),
         call: payload.call(),
         parent: payload.__mx_parent(),
+        r_condition: None,
     });
 }
 
@@ -243,6 +245,7 @@ pub fn defer_condition(payload: impl RConditionData) {
         data: payload.data(),
         call: payload.call(),
         parent: payload.__mx_parent(),
+        r_condition: None,
     });
 }
 
@@ -554,7 +557,7 @@ macro_rules! defer_warning {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         });
     }};
 }
@@ -582,7 +585,7 @@ macro_rules! defer_message {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         });
     }};
 }
@@ -607,7 +610,7 @@ macro_rules! defer_condition {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         });
     }};
 }
