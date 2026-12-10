@@ -51,8 +51,23 @@ test_that("trait methods bind borrowed views in the C wrapper and the vtable shi
   expect_error(host$RootedViews$view_describe("3", NULL, "trait"))
   expect_identical(
     miniextendr:::rooted_views_through_view(),
-    c("through view", "1,2,3", "NA:4,5:shim")
+    c("through view", "1,2,3", "NA:4,5:shim", "omitted", "NULL", "through view")
   )
+})
+
+test_that("optional rooted views distinguish omission, NULL and supplied values", {
+  host <- RootedViewHost$new()
+  for (read in list(miniextendr:::rooted_optional_strings, host$RootedViews$optional_strings)) {
+    expect_identical(read(), "omitted")
+    expect_identical(read(NULL), "NULL")
+    expect_identical(read(c("present", "later")), "present")
+    expect_identical(read(NA_character_), "<NA>")
+    expect_error(read(1L))
+  }
+  expect_identical(host$nullable_length(NULL), -1L)
+  expect_identical(host$nullable_length(integer()), 0L)
+  expect_identical(host$nullable_length(1:3), 3L)
+  expect_error(host$nullable_length("wrong"))
 })
 
 test_that("uncached ALTSTRING elements survive generated argument conversion", {

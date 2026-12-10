@@ -1212,8 +1212,16 @@ to take a `SEXP` and call `try_from_root` in the body; one of a reference
 converts through `TryFromSexp`. Mutable references (`&mut [T]`, `Option<&mut [T]>`) and reference
 containers other than `Vec` still convert through `TryFromSexp` with an
 unconstrained lifetime (#1427).
-`Missing`, `Either` and `Result<_, ()>` of a view, and trait methods returning
-one, have no rooted conversion yet (#2038).
+A `Missing<T>` parameter containing a view skips conversion when the caller
+omits the argument. A `Result<T, ()>` containing a view reads `NULL` as
+`Err(())`. Supplied values borrow from the original argument in both cases.
+These wrappers can be combined as `Missing<Result<StrVec<'_>, ()>>` to
+distinguish omission, explicit `NULL` and a supplied character vector.
+An `Either` containing a view still needs a rooted conversion (#2038).
+
+A trait View owns the R root for its return value only until the method
+returns. Return `ProtectedStrVec` or an owned `Vec<T>` from the trait method
+when the caller needs to keep the value.
 
 ---
 
