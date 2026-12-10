@@ -86,21 +86,19 @@ The wrapper writer takes one character vector, `c(<wrappers file>, <R/ dir>)`.
 With the `R/` directory it also checks the names `reexport!` re-exports against
 the package's hand-written R files, and stops the install on one the package
 defines or exports itself. A `tools/write-wrappers.R` from before that passes
-the wrappers path alone, and the check reads only the generated wrappers. The
-check runs when the wrappers are generated, so an in-place install that
-doesn't relink (below) doesn't see a hand-written file added since; the next
-relink, or any install from a tarball, does.
+the wrappers path alone and checks the generated wrappers. The current script
+parses the files R installs, including the active platform's code, and passes
+the binding names as an attribute of the same character vector.
 
-Each writer replaces its file only when the content changed, so an unchanged
-file keeps its bytes and its mtime. Make therefore tracks the pass with a stamp,
-`rust-target/.miniextendr-wrappers`, not with the wrappers file: the stamp
-depends on `$(SHLIB)`, on the wrappers file and on the feature record below,
-and a rule without a recipe makes a missing wrappers file or record (a fresh
-checkout, or a tarball built without one) count as changed. The result:
+Each writer replaces its file only when the content changes. Make records a
+successful pass in `rust-target/.miniextendr-wrappers`. Its prerequisites are
+the shared library, the wrappers file, the feature record and a list of R source
+filenames and checksums (`rust-target/.miniextendr-r-inputs`).
 
-- An install where nothing under `src/rust` changed runs Cargo (make always
-  asks it), which compiles nothing. The shared library is not relinked and the
-  wrappers are not regenerated.
+- Adding, changing or deleting a hand-written R source reruns the writer on
+  the existing library.
+- An install with the same Rust and R inputs keeps the library, wrappers and
+  stamp at their existing timestamps.
 - A Rust edit that leaves the generated R code alone relinks the library and
   regenerates, but the writer keeps the existing file.
 - In a source checkout, a Rust edit that changes existing wrappers prints
@@ -295,7 +293,7 @@ $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 # Link first, then generate wrappers from that same shared library. The
 # writers keep unchanged files, so a stamp records the pass.
 all: $(SHLIB) $(WRAPPERS_STAMP)
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R)
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
     Rscript ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"
     touch "$(WRAPPERS_STAMP)"
 $(WRAPPERS_R):
@@ -370,7 +368,7 @@ R CMD INSTALL:
      a. Compile stub.c → stub.o (R's CC)
      b. cargo build → librpkg.a (Rust staticlib, includes R_init_*)
      c. $(SHLIB_LINK) -o miniextendr.so stub.o librpkg.a (R's linker)
-     d. If miniextendr.so was relinked (or the wrappers file is missing),
+     d. After a relink, a hand-written R edit, or a missing wrapper output,
         tools/write-wrappers.R loads it and writes
         R/miniextendr-wrappers.R + src/rust/wasm_registry.rs when they changed
         (a release tarball stops instead when the wrappers differ from the
