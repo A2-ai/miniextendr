@@ -28,10 +28,10 @@ test_that("NA in the input is NA in the mean", {
 
 test_that("a BuiltList survives gctorture while R reads it mid-build", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE))
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   s <- gc_stress_built_list()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(s$n, 64L)
   expect_identical(s$values, as.numeric(1:64))
   expect_identical(attr(s, "fields"), "n,mean,values")

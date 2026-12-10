@@ -39,8 +39,8 @@ test_that("a boxed unsized marker returns its slice as ALTREP", {
 
 test_that("array ALTREPs survive reads, writes and copies under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   s <- miniextendr:::array_string_altrep()
   s[2] <- "written"
   t <- s
@@ -48,7 +48,7 @@ test_that("array ALTREPs survive reads, writes and copies under gctorture", {
   i <- miniextendr:::array_int_altrep()
   i[3] <- 30L
   b <- miniextendr:::boxed_slice_marker_altrep()[c(3L, 1L)]
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(s, c("one", "written"))
   expect_identical(t, c(NA, "written"))
   expect_identical(i, c(1L, 2L, 30L))

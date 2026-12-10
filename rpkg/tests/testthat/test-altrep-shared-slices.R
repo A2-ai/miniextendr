@@ -51,8 +51,8 @@ test_that("a logical vector takes NA", {
 
 test_that("shared slices survive writes and copies under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   s <- miniextendr:::shared_slice_strings()
   first <- s[1]
   t <- s
@@ -61,7 +61,7 @@ test_that("shared slices survive writes and copies under gctorture", {
   i <- miniextendr:::shared_slice_int()
   j <- i
   j[3] <- 30L
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(first, "a")
   expect_identical(s, c("a", "b", "written"))
   expect_identical(t, c("a", NA, "c"))

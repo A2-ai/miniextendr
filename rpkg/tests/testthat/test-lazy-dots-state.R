@@ -132,8 +132,8 @@ test_that("state() keeps each environment it reported after forcing, under gctor
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(5L)) {
@@ -150,6 +150,6 @@ test_that("state() keeps each environment it reported after forcing, under gctor
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
 })

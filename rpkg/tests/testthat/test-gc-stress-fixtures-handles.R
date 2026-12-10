@@ -13,8 +13,8 @@ test_that("gc_stress_trait_view_args passes every argument through the View", {
 
 test_that("gc_stress_trait_view_args keeps View arguments rooted under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -66,11 +66,11 @@ test_that("Preserved handles in an ExternalPtr struct keep their objects", {
 
 test_that("Preserved handles and REnv::define hold values under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   preserved <- miniextendr:::gc_stress_preserved()
   env <- miniextendr:::gc_stress_env_bindings()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_preserved(preserved)
   check_env_bindings(env)
   rm(preserved)

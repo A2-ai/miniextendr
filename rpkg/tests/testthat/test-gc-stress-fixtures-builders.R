@@ -24,19 +24,19 @@ test_that("NamedListBuilder finishes lists, rooted lists and rooted frames", {
 
 test_that("NamedListBuilder holds every finish across allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   result <- miniextendr:::gc_stress_named_list_builder()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_named_list_builder(result)
 })
 
 test_that("serde dispatch holds its result across allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   result <- miniextendr:::gc_stress_dispatch_to_dataframes()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_named(result, c("ok", "err"))
   expect_identical(result$ok$id, setdiff(0:29, seq.int(0L, 29L, by = 3L)))
   expect_identical(result$err$id, seq.int(0L, 29L, by = 3L))
@@ -46,9 +46,9 @@ test_that("serde dispatch holds its result across allocations under gctorture", 
 test_that("gc_stress_named_df_list_builder returns a valid named list under gctorture", {
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  # Flip gctorture on for the loop, off when done regardless of failure.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  # Restore the caller's interval after the loop, including on failure.
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -85,12 +85,12 @@ test_that("gc_stress_named_df_list_builder returns correct structure", {
 
 test_that("gc_stress_altrep_string_cache keeps cached strings under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   x <- miniextendr:::gc_stress_altrep_string_cache()
   x[3] <- "assigned"
   y <- x[c(1:4, 11L)]
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(y, c("written", NA, "assigned", "cache-3", NA))
 })
 
@@ -108,10 +108,10 @@ test_that("gc_stress_altrep_string_cache returns the written values", {
 
 test_that("gc_stress_list_accumulator keeps every pushed value under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   res <- miniextendr:::gc_stress_list_accumulator()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(lengths(res, use.names = FALSE), 1:12)
 })
 
@@ -125,10 +125,10 @@ test_that("gc_stress_list_accumulator names every element of a named accumulator
 
 test_that("gc_stress_protect_scope_spill keeps values past the scope's stack entries", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   res <- miniextendr:::gc_stress_protect_scope_spill()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_length(res, 264L)
   expect_identical(res[[1]], c(0L, 0L))
   expect_identical(res[[264]], c(263L, -263L))

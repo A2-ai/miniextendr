@@ -124,13 +124,13 @@ test_that("class-wrapped arguments survive gctorture", {
   skip_gc_stress_if_disabled()
   a <- SidecarSlotR6$new(2L)
   b <- SidecarSlotR6$new(4L)
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   for (i in seq_len(3)) {
     sidecar_swap(a, b)
     expect_null(miniextendr:::gc_stress_externalptr_argument_root())
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(a$n, 4L)
   expect_identical(b$n, 2L)
 })

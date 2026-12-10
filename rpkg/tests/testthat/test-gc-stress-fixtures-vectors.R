@@ -7,8 +7,8 @@ test_that("list iterators root their caches through copy and restoration", {
 
 test_that("list iterator caches survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expected <- lapply(0:7, function(i) if (i == 2L) NULL else c(i, i + 10L))
   expect_identical(miniextendr:::gc_stress_altrep_list_iterator(), expected)
 })
@@ -31,8 +31,8 @@ test_that("derive lists keep R's writes", {
 
 test_that("derive list writes survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   check_altrep_list_writes()
 })
 
@@ -40,8 +40,8 @@ test_that("derive list writes survive gctorture", {
 
 test_that("tuple container rows retain all children under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   rows <- miniextendr:::gc_stress_tuple_containers()
   expected <- lapply(0:15, function(i) {
     if (i %% 4L == 0L) NULL else list(i, paste0("row-", i), c(i, i + 1L))
@@ -51,8 +51,8 @@ test_that("tuple container rows retain all children under gctorture", {
 
 test_that("rooted list borrows retain transient ALTREP elements", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expect_null(miniextendr:::gc_stress_rooted_list_borrows())
 })
 
@@ -60,8 +60,8 @@ test_that("RArray::new keeps its payload rooted while it sets the dims", {
   expected <- matrix(c(0, 1, 2, 3, 4, 5, 6, 7, NA, NA, NA, NA), 4L, 3L)
   expect_identical(miniextendr:::gc_stress_rarray_new(), expected)
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   for (i in seq_len(10L)) {
     expect_identical(miniextendr:::gc_stress_rarray_new(), expected)
   }
@@ -90,9 +90,9 @@ test_that("an R provider condition unwinds matrix readers and the next read succ
 
 test_that("matrix readers unwind R provider conditions and recover under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   results <- lapply(c(TRUE, FALSE), matrix_provider_recovery)
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_matrix_provider_recovery(results)
 })

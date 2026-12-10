@@ -316,8 +316,8 @@ test_that("a call-less error drops the raising guard's call argument", {
 
 test_that("call-less conditions survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(10L)) {
     w <- tryCatch(callless_warning(TRUE), warning = function(w) w)
@@ -331,7 +331,7 @@ test_that("call-less conditions survive gctorture", {
     }
   }
   expect_null(miniextendr:::gc_stress_condition_data())
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 10L)
 })
 

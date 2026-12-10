@@ -63,8 +63,8 @@ test_that("uncached ALTSTRING elements survive generated argument conversion", {
 
 test_that("uncached ALTSTRING borrows survive GC torture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   for (i in seq_len(3L)) {
     x <- miniextendr:::rooted_uncached_strings()
     expect_true(miniextendr:::rooted_uncached_strings_check(x, x, x, x, x))

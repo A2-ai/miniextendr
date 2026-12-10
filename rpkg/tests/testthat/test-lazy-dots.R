@@ -557,8 +557,8 @@ test_that("the iterator and get() fixtures hold their values under gctorture", {
       identical(miniextendr:::lazy_dots_get_force(a = stop("no"), b = paste0("b", y), key = "b"), "b2")
     )
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(5L)) {
@@ -575,7 +575,7 @@ test_that("the iterator and get() fixtures hold their values under gctorture", {
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
 
@@ -614,8 +614,8 @@ test_that("the LazyDots fixtures hold their values under gctorture", {
       identical(format(structure(pi, class = "mx_lazy_next"), digits = 3), "<3.14>")
     )
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(5L)) {
@@ -632,7 +632,7 @@ test_that("the LazyDots fixtures hold their values under gctorture", {
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
 

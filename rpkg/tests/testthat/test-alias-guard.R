@@ -87,10 +87,10 @@ test_that("instance methods use the same pre-conversion guard", {
 
 test_that("nested alias checks retain roots under gctorture", {
   skip_gc_stress_if_disabled()
+  previous_gc_step <- gctorture2(1L)
   result <- tryCatch({
-    gctorture(TRUE)
     miniextendr:::gc_stress_slice_alias_guard()
-  }, finally = gctorture(FALSE))
+  }, finally = gctorture2(previous_gc_step))
   expect_null(result)
 })
 
@@ -109,10 +109,10 @@ test_that("RNG cleanup keeps alias conditions alive with a shared seed", {
     set.seed(1252)
     saved_seed <- .Random.seed
     x <- c(1L, 2L)
+    previous_gc_step <- gctorture2(1L)
     err <- tryCatch({
-      gctorture(TRUE)
       get(fn)(list(x), x)
-    }, error = identity, finally = gctorture(FALSE))
+    }, error = identity, finally = gctorture2(previous_gc_step))
     expect_s3_class(err, "error")
     expect_match(conditionMessage(err), "aliasing")
     expect_identical(x, c(1L, 2L))
@@ -245,9 +245,9 @@ test_that("owned, shared-only and differently typed tuple fields pass the guard"
 
 test_that("tuple alias checks retain roots under gctorture", {
   skip_gc_stress_if_disabled()
+  previous_gc_step <- gctorture2(1L)
   result <- tryCatch({
-    gctorture(TRUE)
     miniextendr:::gc_stress_tuple_alias_guard()
-  }, finally = gctorture(FALSE))
+  }, finally = gctorture2(previous_gc_step))
   expect_null(result)
 })

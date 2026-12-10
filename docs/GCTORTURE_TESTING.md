@@ -40,6 +40,19 @@ gctorture(TRUE)
 gctorture(FALSE)
 ```
 
+A test that temporarily collects on every allocation must restore the caller's
+integer interval. The nightly sweep starts at `100L`, while an ordinary test
+session starts at `0L`. Inside a test or function, save the previous step and
+restore it on exit, including when a fixture raises an error.
+
+```r
+previous_gc_step <- gctorture2(1L)
+on.exit(gctorture2(previous_gc_step), add = TRUE)
+```
+
+`gctorture(TRUE)` returns a logical value and loses the previous interval.
+The full-suite harness checks the interval again after the last file.
+
 ### 2. `test_dir` loads more packages
 
 `testthat::test_dir` may attach extra packages (rlang, withr, dplyr, …) the first time

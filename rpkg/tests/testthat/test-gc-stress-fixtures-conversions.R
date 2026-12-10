@@ -96,8 +96,8 @@ test_that("vctrs, serde_json and raw-tagged fixtures stay intact under gctorture
   )
   fixtures <- Filter(function(f) exists(f, envir = ns, inherits = FALSE), fixtures)
   if (length(fixtures) == 0L) skip("no fixture is compiled into this build")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (f in fixtures) {
@@ -135,8 +135,8 @@ test_that("str_borrow_len round-trips a zero-copy &str argument", {
 
 test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -164,8 +164,8 @@ test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctortur
 # structure assertions the sweep can't make.
 test_that("List::from_values / from_pairs string fixtures survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   for (i in seq_len(5L)) {
     v <- miniextendr:::test_list_from_values_strings_gctorture()

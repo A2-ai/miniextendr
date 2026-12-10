@@ -138,8 +138,8 @@ res <- tryCatch(
   error = function(e) e
 )
 
-# Disable torture before we do any reporting allocations.
-gctorture2(step = 0L)
+# Disable torture before reporting and check the interval the tests left in effect.
+final_step <- gctorture2(step = 0L)
 
 if (inherits(res, "condition")) {
   cat("gctorture-full-sweep: test_dir() itself errored:\n")
@@ -171,7 +171,11 @@ if (nrow(failed) > 0L) {
   }
 }
 
-if (n_failed > 0L || n_error > 0L) {
+if (final_step != step) {
+  cat(sprintf("gctorture-full-sweep: tests changed the GC interval from %d to %d\n", step, final_step))
+}
+
+if (n_failed > 0L || n_error > 0L || final_step != step) {
   quit(status = 1L, save = "no")
 }
 

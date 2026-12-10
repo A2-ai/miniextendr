@@ -54,8 +54,8 @@ test_that("DataFrameRow split and as_list fixtures stay intact under gctorture",
     "gc_stress_dataframe_struct_as_list"
   )
   ns <- getNamespace("miniextendr")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (f in fixtures) {
@@ -105,8 +105,8 @@ test_that("a held into_dataframe_split result survives the caller's allocations 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
   f <- miniextendr:::gc_stress_dataframe_split_held
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (i in seq_len(10L)) {

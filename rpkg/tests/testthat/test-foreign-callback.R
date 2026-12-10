@@ -71,9 +71,9 @@ test_that("the caller's calling handlers run and the callback carries on", {
 
 test_that("each path crosses the foreign frame under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   out <- foreign_callback_outcomes()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_foreign_callback_outcomes(out)
 })

@@ -896,8 +896,8 @@ test_that("unevaluated arguments and R exits survive gctorture", {
   skip_gc_stress_if_disabled()
   t <- structure(tbl, class = c("mx_quoted_tbl", "data.frame"))
   limit <- 5
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(5L)) {
     rows <- miniextendr:::quoted_rows(tbl, b > limit)
@@ -930,7 +930,7 @@ test_that("unevaluated arguments and R exits survive gctorture", {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 5L)
 })
 
@@ -940,8 +940,8 @@ test_that("try_eval_with_handlers survives gctorture", {
     warning("muffled")
     "value"
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(5L)) {
     e <- miniextendr:::quoted_try_call(function() stop(errorCondition("gc", class = "mx_gc")))
@@ -966,7 +966,7 @@ test_that("try_eval_with_handlers survives gctorture", {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 5L)
 })
 
@@ -974,8 +974,8 @@ test_that("Quosure evaluation survives gctorture", {
   skip_gc_stress_if_disabled()
   skip_if_not_installed("rlang")
   a <- 100
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(3L)) {
     out <- miniextendr:::quosure_eval_tidy(tbl, a * 2)
@@ -984,22 +984,22 @@ test_that("Quosure evaluation survives gctorture", {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 3L)
 })
 
 test_that("Quosure::args() holds its quosures under gctorture", {
   skip_gc_stress_if_disabled()
   skip_if_not_installed("rlang")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(3L)) {
     if (identical(miniextendr:::gc_stress_quosure_args(), 4L)) {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 3L)
 })
 

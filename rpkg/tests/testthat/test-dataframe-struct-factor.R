@@ -94,7 +94,7 @@ test_that("struct factor readers validate levels, type, length and all invalid c
 
 test_that("struct factor construction and readers retain roots under GC pressure", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expect_null(gc_stress_struct_factor())
 })

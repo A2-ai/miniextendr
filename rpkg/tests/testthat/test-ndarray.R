@@ -656,8 +656,8 @@ test_that("gc_stress_ndarray_string survives gctorture", {
   skip_if_ndarray_disabled()
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)

@@ -22,8 +22,8 @@ test_that("gc_stress_iter_to_dataframe survives gctorture(TRUE)", {
     exists("gc_stress_iter_to_dataframe", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_iter_to_dataframe not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   df <- miniextendr:::gc_stress_iter_to_dataframe()
   expect_equal(nrow(df), 50L)
@@ -55,8 +55,8 @@ test_that("gc_stress_builder_with_schema survives gctorture(TRUE)", {
     exists("gc_stress_builder_with_schema", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_builder_with_schema not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   df <- miniextendr:::gc_stress_builder_with_schema()
   expect_equal(nrow(df), 50L)
@@ -85,8 +85,8 @@ test_that("gc_stress_builder_grow_schema survives gctorture(TRUE)", {
     exists("gc_stress_builder_grow_schema", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_builder_grow_schema not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   df <- miniextendr:::gc_stress_builder_grow_schema()
   expect_equal(nrow(df), 30L)

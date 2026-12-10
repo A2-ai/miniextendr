@@ -28,8 +28,8 @@ test_that("every no-arg gc_stress_* fixture survives gctorture", {
   fixtures <- gc_stress_shard_subset(fixtures)
   expect_gt(length(fixtures), 0L)
 
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)

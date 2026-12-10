@@ -3,8 +3,8 @@
 test_that("gc_stress_expression_call survives gctorture and returns the right value", {
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -32,8 +32,8 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -51,7 +51,7 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -62,8 +62,8 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -81,7 +81,7 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -100,8 +100,8 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -119,7 +119,7 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
