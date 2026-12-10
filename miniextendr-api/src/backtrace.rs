@@ -56,7 +56,7 @@ pub(crate) fn take_last_panic_location() -> Option<(String, u32)> {
 ///
 /// Repeated calls leave an installed hook in place. Shutdown clears the flag
 /// so a later initialization can install the hook again in the same image.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_panic_hook() {
     if INSTALLED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

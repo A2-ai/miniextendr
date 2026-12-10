@@ -102,7 +102,7 @@ pub fn join_result<T>(result: std::thread::Result<T>) -> Result<T, String> {
 /// Must be called from R's main thread, typically from `R_init_<pkgname>`.
 /// Idempotent: later calls keep the first thread.
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_runtime_init() {
     let _ = R_MAIN_THREAD_ID.set(std::thread::current().id());
     crate::deferred_condition::open_channel();
@@ -114,7 +114,7 @@ pub extern "C-unwind" fn miniextendr_runtime_init() {
 /// R calls the generated `R_unload_<pkg>` during DLL removal, while its code
 /// is still mapped. Idempotent.
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_runtime_shutdown() {
     crate::unwind_protect::release_pending_roots();
     crate::backtrace::miniextendr_panic_hook_uninstall();

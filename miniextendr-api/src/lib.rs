@@ -410,7 +410,7 @@ pub static ALTREP_PKG_NAME: AltrepPkgName = AltrepPkgName;
 /// because we don't track which registrations are still pending; a string
 /// literal passed from C satisfies both.
 #[doc(hidden)]
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C" fn miniextendr_set_altrep_pkg_name(name: *const std::ffi::c_char) {
     let name = if name.is_null() {
         c"unknown".as_ptr()
