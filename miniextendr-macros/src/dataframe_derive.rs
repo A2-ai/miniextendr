@@ -1375,22 +1375,17 @@ pub fn derive_dataframe_row(input: DeriveInput) -> syn::Result<TokenStream> {
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(self.into_sexp())
-            }
-
-            #[inline]
-            unsafe fn try_into_sexp_unchecked(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                self.try_into_sexp()
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
             }
 
             #[inline]
             fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::convert::ColumnSource::into_column_list(self).into_sexp()
+                ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::convert::ColumnSource::into_column_list(self))
             }
 
             #[inline]
             unsafe fn into_sexp_unchecked(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::convert::ColumnSource::into_column_list(self).into_sexp()
+                ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::convert::ColumnSource::into_column_list(self))
             }
         }
     })
@@ -2122,7 +2117,7 @@ fn derive_struct_dataframe(
             // pairs for auto-expand fields.
             let tag_push_pair = if let Some(ref tag_name) = attrs.tag {
                 quote! {
-                    __df_pairs.push((#tag_name.to_string(), __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col))));
+                    __df_pairs.push((::std::string::String::from(#tag_name), __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col))));
                 }
             } else {
                 TokenStream::new()
@@ -2141,7 +2136,7 @@ fn derive_struct_dataframe(
                         );
                         quote! {
                             __df_pairs.push((
-                                #col_name_str.to_string(),
+                                ::std::string::String::from(#col_name_str),
                                 __scope.protect_raw(#column),
                             ));
                         }
@@ -2153,7 +2148,7 @@ fn derive_struct_dataframe(
                                 let column = col(&format_ident!("{}_{}", data.base_name, i));
                                 quote! {
                                     __df_pairs.push((
-                                        #name.to_string(),
+                                        ::std::string::String::from(#name),
                                         __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
                                     ));
                                 }
@@ -2168,7 +2163,7 @@ fn derive_struct_dataframe(
                                 let column = col(&format_ident!("{}_{}", data.base_name, i));
                                 quote! {
                                     __df_pairs.push((
-                                        #name.to_string(),
+                                        ::std::string::String::from(#name),
                                         __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
                                     ));
                                 }
@@ -2188,17 +2183,16 @@ fn derive_struct_dataframe(
                         quote! {
                             {
                                 let __auto = #column;
-                                let __max = __auto.iter().map(|v| v.len()).max().unwrap_or(0);
-                                let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = (0..__max)
-                                    .map(|_| ::std::vec::Vec::with_capacity(_n_rows))
-                                    .collect();
+                                let __max = __auto.iter().map(|v| <[_]>::len(v)).max().unwrap_or(0);
+                                let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect((0..__max)
+                                    .map(|_| ::std::vec::Vec::with_capacity(_n_rows)));
                                 for __row_vec in __auto {
                                     let mut __elems = #elems_iter;
                                     for __col in __cols.iter_mut() {
                                         __col.push(::core::iter::Iterator::next(&mut __elems));
                                     }
                                 }
-                                for (__i, __col) in __cols.into_iter().enumerate() {
+                                for (__i, __col) in ::core::iter::IntoIterator::into_iter(__cols).enumerate() {
                                     __df_pairs.push((
                                         ::std::format!("{}_{}", #col_name_str, __i + 1),
                                         __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__col)),
@@ -2239,11 +2233,11 @@ fn derive_struct_dataframe(
                         let vals_name = format!("{}_values", data.base_name);
                         quote! {
                             __df_pairs.push((
-                                #keys_name.to_string(),
+                                ::std::string::String::from(#keys_name),
                                 __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#keys_col)),
                             ));
                             __df_pairs.push((
-                                #vals_name.to_string(),
+                                ::std::string::String::from(#vals_name),
                                 __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#vals_col)),
                             ));
                         }
@@ -2502,7 +2496,7 @@ fn derive_struct_dataframe(
     };
 
     let tag_push = if has_tag {
-        quote! { __mx_col__tag.push(#row_name_str.to_string()); }
+        quote! { __mx_col__tag.push(::std::string::String::from(#row_name_str)); }
     } else {
         TokenStream::new()
     };
@@ -2610,8 +2604,7 @@ fn derive_struct_dataframe(
                 let keys_col = column_local(&format_ident!("{}_keys", data.base_name));
                 let vals_col = column_local(&format_ident!("{}_values", data.base_name));
                 quote! {
-                    let (__mx_keys, __mx_vals) = #access
-                        .into_iter()
+                    let (__mx_keys, __mx_vals) = ::core::iter::IntoIterator::into_iter(#access)
                         .unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
                     #keys_col.push(__mx_keys);
                     #vals_col.push(__mx_vals);
@@ -2842,7 +2835,7 @@ fn derive_struct_dataframe(
 
         // Write calls per resolved field (parallel scatter-write only).
         let tag_write = if has_tag {
-            quote! { __w_tag.write(__i, #row_name_str.to_string()); }
+            quote! { __w_tag.write(__i, ::std::string::String::from(#row_name_str)); }
         } else {
             TokenStream::new()
         };
@@ -2944,8 +2937,7 @@ fn derive_struct_dataframe(
                     let w_keys = format_ident!("__w_{}_keys", data.base_name);
                     let w_vals = format_ident!("__w_{}_values", data.base_name);
                     quote! {
-                        let (__mx_keys, __mx_vals) = #access
-                            .into_iter()
+                        let (__mx_keys, __mx_vals) = ::core::iter::IntoIterator::into_iter(#access)
                             .unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
                         #w_keys.write(__i, __mx_keys);
                         #w_vals.write(__i, __mx_vals);
@@ -3060,7 +3052,7 @@ fn derive_struct_dataframe(
             if i > 0 {
                 iter_init_tokens.extend(quote! { , });
             }
-            iter_init_tokens.extend(quote! { #name: <::std::vec::Vec<#ty>>::into_iter(#name) });
+            iter_init_tokens.extend(quote! { #name: <::std::vec::Vec<#ty> as ::core::iter::IntoIterator>::into_iter(#name) });
         }
 
         // For next(): reconstruct original field names (col_name == rust_name for Single)
@@ -3286,9 +3278,8 @@ fn derive_struct_dataframe(
                                         __v
                                     } else {
                                         // Non-list column → every row is an empty collection.
-                                        (0..__nrow)
-                                            .map(|_| ::core::convert::Into::into(::std::vec::Vec::<#elem_ty>::new()))
-                                            .collect()
+                                        ::core::iter::Iterator::collect((0..__nrow)
+                                            .map(|_| ::core::convert::Into::into(::std::vec::Vec::<#elem_ty>::new())))
                                     }
                                 };
                                 if #col_var.len() != __nrow {
@@ -3298,7 +3289,7 @@ fn derive_struct_dataframe(
                                     ));
                                 }
                             });
-                            seq_decls.push(quote! { let mut #it_var = #col_var.into_iter(); });
+                            seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
                             seq_builds.push(quote! { #rust_name: #it_var.next().unwrap() });
                             par_builds.push(
                                 quote! { #rust_name: ::core::clone::Clone::clone(&#col_var[__i]) },
@@ -3314,7 +3305,7 @@ fn derive_struct_dataframe(
                                 &data.ty,
                                 data.is_factor,
                             ));
-                            seq_decls.push(quote! { let mut #it_var = #col_var.into_iter(); });
+                            seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
                             seq_builds.push(quote! { #rust_name: #it_var.next().unwrap() });
                             par_builds.push(
                                 quote! { #rust_name: ::core::clone::Clone::clone(&#col_var[__i]) },
@@ -3336,7 +3327,7 @@ fn derive_struct_dataframe(
                             format_ident!("__efit_{}_{}", crate::naming::unraw(rust_name), k);
                         let col_name_str = format!("{}_{}", data.base_name, k);
                         extracts.push(pull_col(&col_var, &col_name_str, elem_ty, false));
-                        seq_decls.push(quote! { let mut #it_var = #col_var.into_iter(); });
+                        seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
                         it_nexts.push(quote! { #it_var.next().unwrap() });
                         idx_clones.push(quote! { ::core::clone::Clone::clone(&#col_var[__i]) });
                     }
@@ -3359,19 +3350,23 @@ fn derive_struct_dataframe(
                             format_ident!("__evit_{}_{}", crate::naming::unraw(rust_name), k);
                         let col_name_str = format!("{}_{}", data.base_name, k);
                         extracts.push(pull_col(&col_var, &col_name_str, &opt_ty, false));
-                        seq_decls.push(quote! { let mut #it_var = #col_var.into_iter(); });
+                        seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
                         it_nexts.push(quote! { #it_var.next().unwrap() });
                         idx_clones.push(quote! { ::core::clone::Clone::clone(&#col_var[__i]) });
                     }
-                    // `.into()` converts the collected `Vec<elem>` to the field's
+                    // Convert the collected `Vec<elem>` to the field's
                     // own container type (`Vec<T>` identity or `Box<[T]>`).
                     seq_builds.push(quote! {
-                        #rust_name: [ #(#it_nexts),* ]
-                            .into_iter().flatten().collect::<::std::vec::Vec<#elem_ty>>().into()
+                        #rust_name: {
+                            let __mx_cells = ::core::iter::IntoIterator::into_iter([ #(#it_nexts),* ]).flatten();
+                            ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
+                        }
                     });
                     par_builds.push(quote! {
-                        #rust_name: [ #(#idx_clones),* ]
-                            .into_iter().flatten().collect::<::std::vec::Vec<#elem_ty>>().into()
+                        #rust_name: {
+                            let __mx_cells = ::core::iter::IntoIterator::into_iter([ #(#idx_clones),* ]).flatten();
+                            ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
+                        }
                     });
                 }
                 // `Vec<T>`/`Box<[T]>` + `expand` → a runtime-determined number of
@@ -3415,11 +3410,10 @@ fn derive_struct_dataframe(
                     // Both seq and par index by row (`__i`): the columns are a
                     // `Vec<Vec<…>>`, so there is nothing to drain field-wise.
                     let build = quote! {
-                        #rust_name: #cols_var
-                            .iter()
-                            .filter_map(|__c| ::core::clone::Clone::clone(&__c[__i]))
-                            .collect::<::std::vec::Vec<#elem_ty>>()
-                            .into()
+                        #rust_name: {
+                            let __mx_cells = #cols_var.iter().filter_map(|__c| ::core::clone::Clone::clone(&__c[__i]));
+                            ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
+                        }
                     };
                     seq_builds.push(build.clone());
                     par_builds.push(build);
@@ -3450,11 +3444,10 @@ fn derive_struct_dataframe(
                                     ));
                                 }
                             };
-                            let __sel: ::std::vec::Vec<&str> = __names
+                            let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(__names
                                 .iter()
                                 .filter(|__n| __n.starts_with(__prefix))
-                                .map(|__n| __n.as_str())
-                                .collect();
+                                .map(|__n| __n.as_str()));
                             if __sel.is_empty() {
                                 return ::core::result::Result::Err(::std::format!(
                                     "struct column `{}`: no columns with prefix `{}` found in the data.frame",
@@ -3489,7 +3482,7 @@ fn derive_struct_dataframe(
                             ));
                         }
                     });
-                    seq_decls.push(quote! { let mut #it_var = #vec_var.into_iter(); });
+                    seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#vec_var); });
                     seq_builds.push(quote! { #rust_name: #it_var.next().unwrap() });
                     par_builds
                         .push(quote! { #rust_name: ::core::clone::Clone::clone(&#vec_var[__i]) });
@@ -3547,7 +3540,7 @@ fn derive_struct_dataframe(
                                     __v
                                 } else {
                                     // Non-list column → all rows have empty maps.
-                                    (0..__nrow).map(|_| ::std::vec::Vec::new()).collect()
+                                    ::core::iter::Iterator::collect((0..__nrow).map(|_| ::std::vec::Vec::new()))
                                 }
                             };
                             if #col_var.len() != __nrow {
@@ -3561,20 +3554,21 @@ fn derive_struct_dataframe(
                     extracts.push(extract_col(&keys_var, &keys_col_name, key_ty));
                     extracts.push(extract_col(&vals_var, &vals_col_name, val_ty));
 
-                    seq_decls.push(quote! { let mut #keys_it_var = #keys_var.into_iter(); });
-                    seq_decls.push(quote! { let mut #vals_it_var = #vals_var.into_iter(); });
+                    seq_decls.push(quote! { let mut #keys_it_var = ::core::iter::IntoIterator::into_iter(#keys_var); });
+                    seq_decls.push(quote! { let mut #vals_it_var = ::core::iter::IntoIterator::into_iter(#vals_var); });
                     seq_builds.push(quote! {
                         #rust_name: {
                             let __k = #keys_it_var.next().unwrap();
                             let __v = #vals_it_var.next().unwrap();
-                            __k.into_iter().zip(__v).collect::<#map_ty>()
+                            ::core::iter::Iterator::collect::<#map_ty>(::core::iter::IntoIterator::into_iter(__k).zip(__v))
                         }
                     });
                     par_builds.push(quote! {
-                        #rust_name: ::core::clone::Clone::clone(&#keys_var[__i])
-                            .into_iter()
-                            .zip(::core::clone::Clone::clone(&#vals_var[__i]))
-                            .collect::<#map_ty>()
+                        #rust_name: {
+                            let keys = ::core::clone::Clone::clone(&#keys_var[__i]);
+                            let vals = ::core::clone::Clone::clone(&#vals_var[__i]);
+                            ::core::iter::Iterator::collect::<#map_ty>(::core::iter::IntoIterator::into_iter(keys).zip(vals))
+                        }
                     });
                 }
             }
@@ -3597,14 +3591,11 @@ fn derive_struct_dataframe(
                 use ::miniextendr_api::rayon_bridge::rayon::prelude::*;
                 ::miniextendr_api::optionals::parallel::ensure_pool();
                 let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
                 let __nrow = __view.nrow();
                 #(#extracts)*
-                let __rows: ::std::vec::Vec<Self> = (0..__nrow)
-                    .into_par_iter()
-                    .map(|__i| Self { #(#par_builds),* })
-                    .collect();
-                ::core::result::Result::Ok(__rows)
+                let __mx_rows = (0..__nrow).into_par_iter().map(|__i| Self { #(#par_builds),* });
+                ::core::result::Result::Ok(::miniextendr_api::rayon_bridge::rayon::iter::ParallelIterator::collect(__mx_rows))
             }
         };
 
@@ -3626,7 +3617,7 @@ fn derive_struct_dataframe(
                 sexp: ::miniextendr_api::SEXP,
             ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
                 let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
                 let __nrow = __view.nrow();
                 #(#extracts)*
                 #(#seq_decls)*
@@ -3669,7 +3660,7 @@ fn derive_struct_dataframe(
             for #df_name #ty_generics #where_clause
         {
             fn from_rows(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                rows.into()
+                ::core::convert::Into::into(rows)
             }
 
             #from_rows_par_method
@@ -3685,7 +3676,7 @@ fn derive_struct_dataframe(
         impl #impl_generics #row_name #ty_generics #where_clause {
             #[doc(hidden)]
             pub fn to_dataframe(rows: ::std::vec::Vec<Self>) -> #df_name #ty_generics {
-                rows.into()
+                ::core::convert::Into::into(rows)
             }
 
             #reader_methods

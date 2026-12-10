@@ -1187,9 +1187,8 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                 let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
                 let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
                     || {
-                        use ::miniextendr_api::into_r::IntoR;
                         if !unsafe { ::miniextendr_api::externalptr::sidecar_r_live::<#ty>(x, false) } {
-                            return ::std::vec::Vec::<::std::string::String>::new().into_sexp();
+                            return ::miniextendr_api::IntoR::into_sexp(::std::vec::Vec::<::std::string::String>::new());
                         }
                         let __mx_data =
                             unsafe { ::miniextendr_api::externalptr::sidecar_r_struct::<#ty>(x) };

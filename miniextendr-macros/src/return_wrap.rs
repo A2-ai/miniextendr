@@ -258,7 +258,10 @@ impl ReturnWrap {
                 Some((container, rest)) => {
                     let inner = map(quote!(__mx_value), rest);
                     if *container == Container::Vec {
-                        quote!((#call).into_iter().map(|__mx_value| #inner).collect::<::std::vec::Vec<_>>())
+                        quote!({
+                            let __mx_values = ::core::iter::IntoIterator::into_iter(#call);
+                            ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(__mx_values.map(|__mx_value| #inner))
+                        })
                     } else {
                         quote!((#call).map(|__mx_value| #inner))
                     }
