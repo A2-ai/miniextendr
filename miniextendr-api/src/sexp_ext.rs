@@ -8,7 +8,6 @@
 use std::marker::PhantomData;
 
 use crate::from_r::{charsxp_to_str_or_panic, try_charsxp_to_str};
-use crate::gc_protect::ProtectScope;
 use crate::sexp_types::{R_xlen_t, RNativeType, Rboolean, Rcomplex, SEXPTYPE};
 use crate::{IsNA, SEXP};
 // Pull in everything raw from sys. Type re-exports (SEXP, SEXPTYPE, etc.)
@@ -17,19 +16,18 @@ use crate::{IsNA, SEXP};
 // naturally.
 use crate::sys::{
     ALTREP, CAR, CAR_unchecked, CDR, CDR_unchecked, COMPLEX_ELT, DATAPTR_RO, DATAPTR_RO_unchecked,
-    IDENT_USE_CLOENV, INTEGER_ELT, LOGICAL_ELT, PRINTNAME, R_BaseEnv, R_CHAR, R_CHAR_unchecked,
-    R_ClassSymbol, R_DimNamesSymbol, R_DimSymbol, R_LevelsSymbol, R_NaString, R_NamesSymbol,
-    R_RowNamesSymbol, R_compute_identical, RAW_ELT, REAL_ELT, Rf_asChar, Rf_asInteger,
-    Rf_asLogical, Rf_asReal, Rf_classgets, Rf_coerceVector, Rf_cons, Rf_cons_unchecked,
-    Rf_copyMostAttrib, Rf_copyMostAttrib_unchecked, Rf_dimgets, Rf_dimnamesgets, Rf_duplicate,
-    Rf_eval, Rf_getAttrib, Rf_getAttrib_unchecked, Rf_inherits, Rf_install, Rf_isArray,
-    Rf_isFactor, Rf_isFunction, Rf_isList, Rf_isMatrix, Rf_isObject, Rf_isS4, Rf_lang2, Rf_lcons,
-    Rf_namesgets, Rf_setAttrib, Rf_setAttrib_unchecked, Rf_shallow_duplicate, Rf_xlength,
-    Rf_xlength_unchecked, Rf_xlengthgets, SET_COMPLEX_ELT, SET_INTEGER_ELT, SET_LOGICAL_ELT,
-    SET_RAW_ELT, SET_REAL_ELT, SET_STRING_ELT, SET_STRING_ELT_unchecked, SET_TAG,
-    SET_TAG_unchecked, SET_VECTOR_ELT, SET_VECTOR_ELT_unchecked, SETCAR, SETCAR_unchecked, SETCDR,
-    SETCDR_unchecked, STRING_ELT, STRING_ELT_unchecked, TAG, TYPEOF, VECTOR_ELT,
-    VECTOR_ELT_unchecked,
+    IDENT_USE_CLOENV, INTEGER_ELT, LOGICAL_ELT, PRINTNAME, R_CHAR, R_CHAR_unchecked, R_ClassSymbol,
+    R_DimNamesSymbol, R_DimSymbol, R_LevelsSymbol, R_NaString, R_NamesSymbol, R_RowNamesSymbol,
+    R_compute_identical, RAW_ELT, REAL_ELT, Rf_asChar, Rf_asInteger, Rf_asLogical, Rf_asReal,
+    Rf_classgets, Rf_coerceVector, Rf_cons, Rf_cons_unchecked, Rf_copyMostAttrib,
+    Rf_copyMostAttrib_unchecked, Rf_dimgets, Rf_dimnamesgets, Rf_duplicate, Rf_getAttrib,
+    Rf_getAttrib_unchecked, Rf_inherits, Rf_isArray, Rf_isFactor, Rf_isFunction, Rf_isList,
+    Rf_isMatrix, Rf_isObject, Rf_isS4, Rf_lcons, Rf_namesgets, Rf_setAttrib,
+    Rf_setAttrib_unchecked, Rf_shallow_duplicate, Rf_xlength, Rf_xlength_unchecked, Rf_xlengthgets,
+    SET_COMPLEX_ELT, SET_INTEGER_ELT, SET_LOGICAL_ELT, SET_RAW_ELT, SET_REAL_ELT, SET_STRING_ELT,
+    SET_STRING_ELT_unchecked, SET_TAG, SET_TAG_unchecked, SET_VECTOR_ELT, SET_VECTOR_ELT_unchecked,
+    SETCAR, SETCAR_unchecked, SETCDR, SETCDR_unchecked, STRING_ELT, STRING_ELT_unchecked, TAG,
+    TYPEOF, VECTOR_ELT, VECTOR_ELT_unchecked,
 };
 
 /// Extension trait for SEXP providing safe(r) accessors and type checking.
@@ -377,12 +375,9 @@ pub trait SexpExt {
     /// R uses its attribute slot for the global string cache, and
     /// `identical()` skips it too.
     ///
-    /// The check evaluates `attributes(quote(x))` in the base environment, so
-    /// it allocates a call and, when attributes exist, the list
-    /// `attributes()` returns. R's constant-time test `ANY_ATTRIB` only
-    /// exists from R 4.5.0 and miniextendr supports R 4.4. `ATTRIB` is not
-    /// part of R's API, and `R CMD check` (R >= 4.6) reports packages that
-    /// call it.
+    /// On R 4.5 and newer, this checks the attribute slot directly and asks
+    /// for the names of a pairlist with an empty slot. On R 4.4 it evaluates
+    /// `attributes(quote(x))` in the base environment.
     ///
     /// To reproduce R's `identical(x, y)`, which compares attributes as well
     /// as values, use [`is_identical`](Self::is_identical).
@@ -954,12 +949,22 @@ impl SexpExt for SEXP {
         // A CHARSXP's ATTRIB slot links the string-cache hash chain;
         // `attributes()` would walk those CHARSXPs as if they were pairlist
         // nodes.
-        if self.type_of() == SEXPTYPE::CHARSXP {
+        let kind = self.type_of();
+        if kind == SEXPTYPE::CHARSXP {
             return false;
+        }
+        #[cfg(r_4_5)]
+        {
+            (unsafe { crate::sys::ANY_ATTRIB(*self) != 0 })
+                || (kind == SEXPTYPE::LISTSXP && !self.get_names().is_nil())
         }
         // `attributes` is a builtin, so its argument is evaluated: wrap the
         // value in `quote()` so a symbol, call or promise is passed as is.
+        #[cfg(not(r_4_5))]
         unsafe {
+            use crate::gc_protect::ProtectScope;
+            use crate::sys::{R_BaseEnv, Rf_eval, Rf_install, Rf_lang2};
+
             let scope = ProtectScope::new();
             let quoted = scope.protect_raw(Rf_lang2(Rf_install(c"quote".as_ptr()), *self));
             let call = scope.protect_raw(Rf_lang2(Rf_install(c"attributes".as_ptr()), quoted));
