@@ -2047,7 +2047,7 @@ dependencies = [
 [[package]]
 name = "miniextendr-api"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr#dadf3b6755628b0d092554d3e1ffb73f86657210"
+source = "git+https://github.com/A2-ai/miniextendr#fd22a905dc17c2ae6aba4d862c2003555e1305f3"
 dependencies = [
  "aho-corasick",
  "arrow-array",
@@ -2062,10 +2062,12 @@ dependencies = [
  "bytes",
  "datafusion",
  "either",
+ "errno",
  "globset",
  "indexmap",
  "indicatif",
  "jiff",
+ "libc",
  "linkme",
  "log",
  "md5",
@@ -2099,7 +2101,7 @@ dependencies = [
 [[package]]
 name = "miniextendr-lint"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr#dadf3b6755628b0d092554d3e1ffb73f86657210"
+source = "git+https://github.com/A2-ai/miniextendr#fd22a905dc17c2ae6aba4d862c2003555e1305f3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2109,7 +2111,7 @@ dependencies = [
 [[package]]
 name = "miniextendr-macros"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr#dadf3b6755628b0d092554d3e1ffb73f86657210"
+source = "git+https://github.com/A2-ai/miniextendr#fd22a905dc17c2ae6aba4d862c2003555e1305f3"
 dependencies = [
  "proc-macro2",
  "quote",
