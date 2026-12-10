@@ -692,3 +692,49 @@ fn arg_error_roundtrip() {
         }
     });
 }
+
+#[test]
+fn batched_element_and_its_parent_keep_their_calls_across_trait_transport() {
+    use miniextendr_api::condition::{RCondition, RError, into_r_err_parts};
+    use miniextendr_api::error_value::{result_err_condition_value, rust_condition_value};
+    use miniextendr_api::{IntoR, OwnedProtect, RCallValue, SEXP, SexpExt};
+
+    struct Refused;
+    impl IntoR for Refused {
+        type Error = RError;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            Err(RError::new("element refused")
+                .with_call(RCallValue::new("element"))
+                .with_parent(RCondition {
+                    message: "cause".into(),
+                    call: RCallValue::new("cause").into(),
+                    ..Default::default()
+                }))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let error = (42, Refused).try_into_sexp().unwrap_err();
+        let original =
+            OwnedProtect::new(result_err_condition_value(into_r_err_parts(&error), None));
+        let decoded = RCondition::from_tagged_sexp(original.get()).expect("batched condition");
+        let rebuilt = OwnedProtect::new(rust_condition_value(decoded, None));
+        for tagged in [original.get(), rebuilt.get()] {
+            let entries = tagged.vector_elt(4).vector_elt(0);
+            let entry = entries.vector_elt(0);
+            assert_eq!(entry.vector_elt(0).integer_elt(0), 2);
+            let element = entry.vector_elt(1);
+            let cause = element.vector_elt(4).vector_elt(0);
+            for (condition, name) in [(element, "element"), (cause, "cause")] {
+                let call = condition.vector_elt(3);
+                assert!(call.is_language(), "expected {name}()");
+                let expected = OwnedProtect::new(RCallValue::new(name).into_sexp());
+                assert!(bool::from(miniextendr_api::sys::R_compute_identical(
+                    call,
+                    expected.get(),
+                    16
+                )));
+            }
+        }
+    });
+}

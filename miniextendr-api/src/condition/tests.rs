@@ -2266,30 +2266,3 @@ fn debug_fallback_via_macro() {
 }
 
 // endregion
-
-/// A failed element's cause Rust built travels with it into `e$errors`, as
-/// the `.mx_parent` field of its `RValue` tagged value.
-#[test]
-fn tagged_rvalue_keeps_a_rust_cause() {
-    let (kind, parts) = RCondition {
-        message: "element".into(),
-        ..Default::default()
-    }
-    .with_parent(RCondition {
-        message: "cause".into(),
-        class: vec!["pkg_cause".into()],
-        ..Default::default()
-    })
-    .into_parts();
-    let RValue::List(slots) = super::tagged_rvalue(kind, parts) else {
-        panic!("a tagged value is a list");
-    };
-    let (_, RValue::List(data)) = &slots[4] else {
-        panic!("the data slot holds the cause: {:?}", slots[4]);
-    };
-    let [(Some(name), RValue::List(cause))] = data.as_slice() else {
-        panic!("one field, the cause: {data:?}");
-    };
-    assert_eq!(name, ".mx_parent");
-    assert!(matches!(&cause[0].1, RValue::Character(m) if m == &[Some("cause".to_owned())]));
-}

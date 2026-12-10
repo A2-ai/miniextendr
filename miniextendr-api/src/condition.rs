@@ -668,51 +668,6 @@ pub fn catch_condition<T>(f: impl FnOnce() -> T) -> Result<T, RCondition> {
     }
 }
 
-/// A condition of `kind` as the tagged value the R raise helper reads
-/// (`error`, `kind`, `class`, `call`, `data`), in [`RValue`](crate::RValue)
-/// form, so it can travel inside another condition's data: a failed element
-/// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements),
-/// `e$errors`).
-///
-/// `RValue` holds no call and no R object, so a given call is the captured
-/// one here, and a cause R raised ([`ConditionParent::R`]) is dropped
-/// (#2414). A cause Rust built travels as the `.mx_parent` field.
-pub(crate) fn tagged_rvalue(kind: &str, parts: ErrParts) -> crate::RValue {
-    use crate::RValue;
-    let text = |value: String| RValue::Character(vec![Some(value)]);
-    let class = if parts.class.is_empty() {
-        RValue::Null
-    } else {
-        RValue::Character(parts.class.into_iter().map(Some).collect())
-    };
-    let call = match parts.call {
-        ConditionCall::Inherit | ConditionCall::Given(_) => RValue::Null,
-        ConditionCall::None => RValue::Logical(vec![Some(false)]),
-    };
-    let mut fields = parts.data;
-    if let Some(ConditionParent::Rust(cause)) = parts.parent {
-        let (kind, parts) = cause.into_parts();
-        fields
-            .get_or_insert_with(Vec::new)
-            .push((PARENT_FIELD.to_owned(), tagged_rvalue(kind, parts)));
-    }
-    let data = fields.map_or(RValue::Null, |fields| {
-        RValue::List(
-            fields
-                .into_iter()
-                .map(|(name, value)| (Some(name), value))
-                .collect(),
-        )
-    });
-    RValue::List(vec![
-        (Some("error".to_owned()), text(parts.message)),
-        (Some("kind".to_owned()), text(kind.to_owned())),
-        (Some("class".to_owned()), class),
-        (Some("call".to_owned()), call),
-        (Some("data".to_owned()), data),
-    ])
-}
-
 // endregion
 
 // region: Macros
@@ -3965,7 +3920,7 @@ impl RCondition {
                         };
                         continue;
                     }
-                    if let Ok(value) = crate::RValue::try_from_sexp(value) {
+                    if let Ok(value) = crate::RValue::read_data(value, name == ERRORS_FIELD) {
                         fields.push((name, value));
                     }
                 }

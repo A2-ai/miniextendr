@@ -30,3 +30,12 @@ test_that("a View preserves an environment-backed R error", {
 test_that("a View reads the value back when the conversion succeeds", {
   expect_identical(miniextendr:::trait_view_calls_r(function() 42L), 42L)
 })
+
+test_that("a failed tuple field retains the condition R originally raised", {
+  original <- list2env(list(message = "refused by R", call = quote(fit(x))))
+  class(original) <- c("mx_refused", "error", "condition")
+  batch <- tryCatch(miniextendr:::tuple_calls_r(function() stop(original)), error = identity)
+  expect_length(batch$errors, 1L)
+  expect_identical(batch$errors[[1L]]$index, 2L)
+  expect_identical(batch$errors[[1L]]$condition, original)
+})

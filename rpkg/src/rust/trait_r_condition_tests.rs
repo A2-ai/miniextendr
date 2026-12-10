@@ -79,3 +79,9 @@ pub fn trait_view_calls_r(f: SEXP, #[miniextendr(default = "FALSE")] forward: bo
         }
     }
 }
+
+/// Convert an R call as a tuple field, retaining the condition it raised.
+#[miniextendr(noexport)]
+pub fn tuple_calls_r(f: SEXP) -> (i32, CallsR) {
+    (1, CallsR(f))
+}
