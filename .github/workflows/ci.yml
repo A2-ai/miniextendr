@@ -1330,7 +1330,7 @@ jobs:
         uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: rpkg
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck, any::usethis, any::roxygen2
           needs: check
 
       - name: Install Rust toolchain
@@ -1386,6 +1386,16 @@ jobs:
 
       - name: Install cargo-revendor
         run: cargo install --path cargo-revendor
+
+      - name: Install bindgen for the native scaffold
+        run: cargo install --locked bindgen-cli --version 0.73.2 --target x86_64-pc-windows-msvc
+
+      - name: Install and call a scaffold with native cli headers
+        env:
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+        run: |
+          R CMD INSTALL minirextendr
+          Rscript scripts/test-native-scaffold.R
 
       - name: Configure and vendor
         run: |

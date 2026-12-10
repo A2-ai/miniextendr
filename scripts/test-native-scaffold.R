@@ -1,0 +1,28 @@
+repo <- normalizePath(".")
+parent <- tempfile("mx-native-", tmpdir = Sys.getenv("RUNNER_TEMP", tempdir()))
+dir.create(parent)
+pkg <- file.path(parent, "nativeprobe")
+lib <- file.path(parent, "lib")
+dir.create(lib)
+minirextendr::create_miniextendr_package(pkg, open = FALSE, rstudio = FALSE)
+minirextendr::use_local_miniextendr(repo, path = pkg)
+result <- minirextendr::use_native_package("cli", headers = "cli/progress.h", path = pkg)
+if (!isTRUE(result$success)) stop(result$error)
+stopifnot(file.exists(result$ffi_rs), file.exists(result$static_wrappers_c))
+cat("\n#[miniextendr]\npub fn active_bars() -> i32 {\n    unsafe { native::cli_ffi::cli_progress_num() }\n}\n",
+    file = file.path(pkg, "src", "rust", "lib.rs"), append = TRUE)
+withr::with_dir(pkg, {
+  stopifnot(system2("bash", c("-c", "autoconf")) == 0L)
+})
+install <- function() {
+  result <- callr::rcmd("INSTALL", c(paste0("--library=", lib), pkg), show = TRUE)
+  stopifnot(result$status == 0L)
+}
+install()
+roxygen2::roxygenise(pkg, load_code = roxygen2::load_source)
+install()
+.libPaths(c(lib, .libPaths()))
+invisible(loadNamespace("cli"))
+result <- nativeprobe::active_bars()
+stopifnot(identical(result, 0L))
+cat("Rust called the cli progress shim in the installed package.\n")
