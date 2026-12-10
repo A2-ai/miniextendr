@@ -1395,7 +1395,7 @@ jobs:
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           R CMD INSTALL minirextendr
-          Rscript scripts/test-native-scaffold.R
+          RTOOLS_BASH="$(cygpath -m /usr/bin/bash.exe)" Rscript scripts/test-native-scaffold.R
 
       - name: Configure and vendor
         run: |

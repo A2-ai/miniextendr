@@ -12,7 +12,8 @@ stopifnot(file.exists(result$ffi_rs), file.exists(result$static_wrappers_c))
 cat("\n#[miniextendr]\npub fn active_bars() -> i32 {\n    unsafe { native::cli_ffi::cli_progress_num() }\n}\n",
     file = file.path(pkg, "src", "rust", "lib.rs"), append = TRUE)
 withr::with_dir(pkg, {
-  stopifnot(system2("bash", c("-c", "autoconf")) == 0L)
+  bash <- Sys.getenv("RTOOLS_BASH", "bash")
+  stopifnot(system2(bash, c("-c", "autoconf")) == 0L)
 })
 install <- function() {
   result <- callr::rcmd("INSTALL", c(paste0("--library=", lib), pkg), show = TRUE)
