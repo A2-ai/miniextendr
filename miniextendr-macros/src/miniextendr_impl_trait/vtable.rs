@@ -368,13 +368,25 @@ pub(super) fn generate_impl_vtable(
         concrete_type,
         declaration,
     );
+    // Reserve the exported name in Rust's crate-wide macro namespace, with the
+    // impl's own span so rustc points to both claims even across modules.
+    let impl_span = syn::spanned::Spanned::span(concrete_type);
+    let mut reserved_name = static_name.clone();
+    reserved_name.set_span(impl_span);
+    let reserve_symbol = quote::quote_spanned! {impl_span=>
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! #reserved_name { () => {}; }
+    };
     Ok(quote::quote! {
+        #reserve_symbol
         #[doc(hidden)]
         #[repr(C)]
         #[allow(non_camel_case_types)]
         pub struct #layout_name #fields
 
         #shims
+
         #[doc(hidden)]
         #[unsafe(no_mangle)]
         #[allow(non_upper_case_globals)]
