@@ -4,6 +4,7 @@
 \name{impl_topics}
 \alias{impl_topics}
 \alias{topic_s3_value}
+\alias{topic_probe_value}
 \alias{TopicENV}
 \alias{TopicENV$new}
 \alias{TopicENV$topic_env_value}
@@ -40,6 +41,19 @@
 \alias{vec_ptype2.TopicVctrs.TopicVctrs}
 \alias{vec_cast.TopicVctrs.TopicVctrs}
 \alias{topicvctrs_origin}
+\alias{TopicENV$TopicProbe$topic_probe_value}
+\alias{TopicENV$TopicProbe$topic_probe_origin}
+\alias{TopicR6$TopicProbe$topic_probe_value}
+\alias{TopicR6$TopicProbe$topic_probe_origin}
+\alias{topic_probe_value.TopicS3}
+\alias{TopicS3$TopicProbe$topic_probe_origin}
+\alias{s4_trait_TopicProbe_topic_probe_value}
+\alias{s4_trait_TopicProbe_topic_probe_value,TopicS4-method}
+\alias{s7_trait_TopicProbe_topic_probe_value}
+\alias{TopicS7_topic_probe_value}
+\alias{attr(TopicS7, "TopicProbe")$topic_probe_origin}
+\alias{TopicVctrs$TopicStatic$topic_probe_origin}
+\alias{TopicVctrs$TopicStatic$CODE}
 \title{Classes sharing an author-defined topic}
 \usage{
 TopicENV
@@ -83,6 +97,14 @@ new_topicvctrs(amounts)
 \method{vec_cast}{TopicVctrs.TopicVctrs}(x, to, ...)
 
 topicvctrs_origin(offset)
+
+TopicVctrs
+
+\method{topic_probe_value}{TopicS3}(x, ...)
+
+\S4method{s4_trait_TopicProbe_topic_probe_value}{TopicS4}(x, ...)
+
+TopicS7_topic_probe_value(.mx_self, ...)
 }
 \arguments{
 \item{x, .mx_self, self}{An object, documented by the topic.}

@@ -3,9 +3,16 @@
 \docType{class}
 \name{RenamedShape}
 \alias{RenamedShape}
+\alias{s4_trait_Area_area}
+\alias{s4_trait_Area_area,RenamedShape-method}
+\alias{RenamedShape_Area_unit}
 \title{RenamedShape S4 Class}
 \usage{
 RenamedShape(side)
+
+\S4method{s4_trait_Area_area}{RenamedShape}(x, ...)
+
+RenamedShape_Area_unit()
 }
 \arguments{
 \item{side}{Side length.}

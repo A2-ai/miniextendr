@@ -25,7 +25,14 @@ test_that("all class systems keep their members on the impl topic", {
     "TopicS7Peer", "TopicS7_from_peer", "convert-TopicS7-to-TopicS7Peer",
     "convert-TopicS7Peer-to-TopicS7",
     "new_topicvctrs", "topicvctrs_origin", "vec_ptype_abbr.TopicVctrs",
-    "vec_ptype2.TopicVctrs.TopicVctrs", "vec_cast.TopicVctrs.TopicVctrs"
+    "vec_ptype2.TopicVctrs.TopicVctrs", "vec_cast.TopicVctrs.TopicVctrs",
+    "TopicENV$TopicProbe$topic_probe_value", "TopicENV$TopicProbe$topic_probe_origin",
+    "TopicR6$TopicProbe$topic_probe_value", "TopicR6$TopicProbe$topic_probe_origin",
+    "topic_probe_value.TopicS3", "TopicS3$TopicProbe$topic_probe_origin",
+    "s4_trait_TopicProbe_topic_probe_value", "s4_trait_TopicProbe_topic_probe_value,TopicS4-method",
+    "s7_trait_TopicProbe_topic_probe_value", "TopicS7_topic_probe_value",
+    'attr(TopicS7, "TopicProbe")$topic_probe_origin',
+    "TopicVctrs$TopicStatic$topic_probe_origin", "TopicVctrs$TopicStatic$CODE"
   )
   for (alias in expected) expect_true(alias %in% aliases, info = alias)
   expect_false(any(paste0(c("TopicENV", "TopicR6", "TopicS3", "TopicS4", "TopicS7", "TopicS7Peer", "TopicVctrs"), ".Rd") %in% names(db)))
@@ -38,6 +45,8 @@ test_that("all class systems keep their members on the impl topic", {
   override <- paste0(as.character(db[["impl_topic_override.Rd"]]), collapse = "")
   expect_match(override, "topic_override.TopicS3", fixed = TRUE)
   expect_false("topic_override.TopicS3" %in% aliases)
+  expect_match(override, "TopicS4_TopicProbe_topic_probe_origin", fixed = TRUE)
+  expect_false("TopicS4_TopicProbe_topic_probe_origin" %in% aliases)
 })
 
 test_that("topic inheritance preserves callable constructors and secondary members", {
@@ -47,6 +56,9 @@ test_that("topic inheritance preserves callable constructors and secondary membe
   expect_identical(s4_topic_s4_value(TopicS4(4L)), 4L)
   expect_identical(topic_s7_value(TopicS7(4L)), 4L)
   expect_identical(topic_override(TopicS3$new(4L)), 4L)
+  expect_identical(topic_probe_value(TopicS3$new(4L)), 4L)
+  expect_identical(TopicS4_TopicProbe_topic_probe_origin(), 42L)
+  expect_identical(TopicVctrs$TopicStatic$topic_probe_origin(), 42L)
   for (origin in list(TopicENV$origin, TopicR6$origin, topics3_origin,
                      TopicS4_origin, TopicS7_origin, topicvctrs_origin)) {
     expect_identical(origin(7L), 7L)

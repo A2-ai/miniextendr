@@ -1082,7 +1082,8 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         trait_name,
         class_system,
         r_wrappers::binds_trait_namespace(class_system, &methods, &[]),
-        &source_line_lit,
+        &type_ident,
+        &r_wrappers_const,
     );
     let expanded = quote::quote! {
         #vtable
@@ -1091,7 +1092,6 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         #(#c_wrappers)*
 
         // R wrapper registration via distributed slice
-        #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #r_wrappers_const: ::miniextendr_api::registry::RWrapperEntry =
             ::miniextendr_api::registry::RWrapperEntry {
@@ -1137,7 +1137,8 @@ fn trait_impl_registration(
     trait_name: &syn::Ident,
     system: ClassSystem,
     binds_namespace: bool,
-    source_line: &syn::LitInt,
+    type_ident: &syn::Ident,
+    wrapper: &syn::Ident,
 ) -> TokenStream {
     let system = system.to_ident().to_string();
     quote::quote! {
@@ -1151,8 +1152,8 @@ fn trait_impl_registration(
                     trait_name: ::core::stringify!(#trait_name),
                     class_system: #system,
                     binds_namespace: #binds_namespace,
-                    source_file: ::core::file!(),
-                    source_line: #source_line,
+                    default_topic: ::core::stringify!(#type_ident),
+                    wrapper: &#wrapper,
                 };
         };
     }

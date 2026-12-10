@@ -12,8 +12,9 @@ fn render_trait_r_wrapper(
     consts: &[TraitConst],
     opts: TraitWrapperOpts,
 ) -> syn::Result<String> {
-    generate_trait_r_wrapper(type_ident, trait_name, methods, consts, opts)
-        .map(|r| bare_class_refs(&r))
+    generate_trait_r_wrapper(type_ident, trait_name, methods, consts, opts).map(|r| {
+        bare_class_refs(&r.replace(crate::miniextendr_impl::CLASS_MEMBER_DEFAULT_PREFIX, ""))
+    })
 }
 
 /// Replace each `.__MX_CLASS_REF_<Name>__` / `.__MX_CLASS_REF_OR_BARE_<Name>__`
@@ -2375,6 +2376,7 @@ fn trait_wrappers_build_names_from_the_class_name() {
     // header comments, the C symbols and the `@rdname` page.
     let rust_named = |r: &str| {
         let rest = r
+            .replace(crate::miniextendr_impl::CLASS_MEMBER_DEFAULT_PREFIX, "")
             .replace(QUIET, "<class>")
             .replace(".__MX_CLASS_REF_Foo__", "<class>");
         for line in rest.lines() {

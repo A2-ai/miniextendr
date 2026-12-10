@@ -3257,8 +3257,13 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
     trait_name: "Probe",
     class_system: "s3",
     binds_namespace: true,
-    source_file: "traits.rs",
-    source_line: 20,
+    default_topic: "Widget",
+    wrapper: &RWrapperEntry {
+        priority: RWrapperPriority::TraitImpl,
+        source_file: "traits.rs",
+        source_line: 20,
+        content: "",
+    },
 };
 
 #[test]
@@ -3279,6 +3284,25 @@ fn trait_system_uses_the_concrete_type_and_accepts_s3() {
         },
     ];
     assert!(merge_class_blocks(&[block], &impls).is_ok());
+}
+
+#[test]
+fn trait_without_local_class_keeps_its_generated_topic() {
+    let entry = TraitImplEntry {
+        wrapper: &RWrapperEntry {
+            priority: RWrapperPriority::TraitImpl,
+            source_file: "traits.rs",
+            source_line: 20,
+            content: ".__MX_CLASS_MEMBER_DEFAULT__#' @rdname Widget\nWidget$Probe$value <- function() 1",
+        },
+        ..WIDGET_NAMESPACE
+    };
+    let fragments = merge_class_blocks(&[], &[entry]).unwrap();
+    assert_eq!(fragments.len(), 1);
+    assert_eq!(
+        fragments[0].content,
+        "#' @rdname Widget\nWidget$Probe$value <- function() 1"
+    );
 }
 
 /// The classes `blocks` merge into, with `trait_namespaces` registered.
