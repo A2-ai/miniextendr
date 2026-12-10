@@ -1073,8 +1073,11 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     } else {
         (
             quote! {
-                let __mx_classes = ::std::iter::once(<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME)
-                    .chain(<Self as ::miniextendr_api::vctrs::VctrsClass>::additional_classes().iter().copied());
+                let __mx_extra = <Self as ::miniextendr_api::vctrs::VctrsClass>::additional_classes();
+                let __mx_classes = ::core::iter::Iterator::chain(
+                    ::core::iter::once(<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME),
+                    ::core::iter::Iterator::copied(__mx_extra.iter()),
+                );
                 let __class: ::std::vec::Vec<&'static str> = ::core::iter::Iterator::collect(__mx_classes);
             },
             quote! { &__class },

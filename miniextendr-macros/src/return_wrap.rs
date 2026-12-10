@@ -260,7 +260,7 @@ impl ReturnWrap {
                     if *container == Container::Vec {
                         quote!({
                             let __mx_values = ::core::iter::IntoIterator::into_iter(#call);
-                            ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(__mx_values.map(|__mx_value| #inner))
+                            ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(::core::iter::Iterator::map(__mx_values, |__mx_value| #inner))
                         })
                     } else {
                         quote!((#call).map(|__mx_value| #inner))

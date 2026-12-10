@@ -167,7 +167,7 @@ pub(crate) fn param_doc_entry_tokens(
                 suffix: #suffix,
                 choices_str: || {
                     let choices = <#choices_ty as ::miniextendr_api::match_arg::MatchArg>::CHOICES;
-                    let quoted = choices.iter().map(|c| ::std::format!("\"{}\"", c));
+                    let quoted = ::core::iter::Iterator::map(choices.iter(), |c| ::std::format!("\"{}\"", c));
                     ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(quoted).join(", ")
                 },
             };

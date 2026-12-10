@@ -112,7 +112,7 @@ pub fn simulate_shadow_fit(
     rng: &RngGuard,
 ) -> ::std::vec::Vec<f64> {
     let _ = seed;
-    ::core::iter::Iterator::collect((0..nsim).map(|_| rng.norm_rand()))
+    ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..nsim, |_| rng.norm_rand()))
 }
 
 #[miniextendr(unwrap_in_r)]
