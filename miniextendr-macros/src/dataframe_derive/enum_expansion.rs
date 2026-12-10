@@ -874,7 +874,7 @@ pub(super) fn derive_enum_dataframe(
             let tag_push_pair = if let Some(ref tag_name) = attrs.tag {
                 quote! {
                     __df_pairs.push((
-                        #tag_name.to_string(),
+                        ::std::string::String::from(#tag_name),
                         __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col)),
                     ));
                 }
@@ -898,7 +898,7 @@ pub(super) fn derive_enum_dataframe(
                     let name_str = ident_name(&c.col_name);
                     quote! {
                         __df_pairs.push((
-                            #name_str.to_string(),
+                            ::std::string::String::from(#name_str),
                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
                         ));
                     }
@@ -918,7 +918,7 @@ pub(super) fn derive_enum_dataframe(
                     let into_option_list_column = list_column_fn(&c.ty, true);
                     quote! {
                         __df_pairs.push((
-                            #name_str.to_string(),
+                            ::std::string::String::from(#name_str),
                             __scope.protect_raw(#into_option_list_column(#column)),
                         ));
                     }
@@ -941,7 +941,7 @@ pub(super) fn derive_enum_dataframe(
                     };
                     quote! {
                         __df_pairs.push((
-                            #name_str.to_string(),
+                            ::std::string::String::from(#name_str),
                             __scope.protect_raw(#converted),
                         ));
                     }
@@ -964,12 +964,11 @@ pub(super) fn derive_enum_dataframe(
                             let __auto = #column;
                             let __max = __auto.iter()
                                 .filter_map(|v| v.as_ref())
-                                .map(|v| v.len())
+                                .map(|v| <[_]>::len(v))
                                 .max()
                                 .unwrap_or(0);
-                            let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = (0..__max)
-                                .map(|_| ::std::vec::Vec::with_capacity(_n_rows))
-                                .collect();
+                            let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect((0..__max)
+                                .map(|_| ::std::vec::Vec::with_capacity(_n_rows)));
                             for __opt_vec in __auto {
                                 let mut __elems = ::core::option::Option::map(
                                     __opt_vec,
@@ -982,7 +981,7 @@ pub(super) fn derive_enum_dataframe(
                                     ));
                                 }
                             }
-                            for (__i, __col) in __cols.into_iter().enumerate() {
+                            for (__i, __col) in ::core::iter::IntoIterator::into_iter(__cols).enumerate() {
                                 __df_pairs.push((
                                     ::std::format!("{}_{}", #base_name_str, __i + 1),
                                     __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__col)),
@@ -1009,7 +1008,7 @@ pub(super) fn derive_enum_dataframe(
                             // (no Clone needed: we consume the Vec<Option<Inner>>).
                             let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
                             let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
-                            for (__row_i, __opt) in #column.into_iter().enumerate() {
+                            for (__row_i, __opt) in ::core::iter::IntoIterator::into_iter(#column).enumerate() {
                                 if let ::core::option::Option::Some(__inner) = __opt {
                                     __present_idx.push(__row_i);
                                     __inner_rows.push(__inner);
@@ -1307,7 +1306,7 @@ pub(super) fn derive_enum_dataframe(
                 } else if borrowed {
                     quote! { #tag_col.push(#variant_name_str); }
                 } else {
-                    quote! { #tag_col.push(#variant_name_str.to_string()); }
+                    quote! { #tag_col.push(::std::string::String::from(#variant_name_str)); }
                 };
 
                 // Build push statements for each schema column.
@@ -1409,7 +1408,7 @@ pub(super) fn derive_enum_dataframe(
                                                     )
                                                 }
                                             } else {
-                                                quote! { #binding.into_iter() }
+                                                quote! { ::core::iter::IntoIterator::into_iter(#binding) }
                                             };
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
                                             let keys_col_ty = &c.ty;
@@ -1755,7 +1754,7 @@ pub(super) fn derive_enum_dataframe(
                 let variant_name_str = variant_name.to_string();
 
                 let tag_write = if has_tag {
-                    quote! { __w_tag.write(__i, #variant_name_str.to_string()); }
+                    quote! { __w_tag.write(__i, ::std::string::String::from(#variant_name_str)); }
                 } else {
                     TokenStream::new()
                 };
@@ -1840,7 +1839,7 @@ pub(super) fn derive_enum_dataframe(
                                                 <::std::vec::Vec<#val_ty> as ::miniextendr_api::dataframe::SameColumn<#vals_col_ty>>::into_column(__mx_vals)
                                             };
                                             return quote! {
-                                                let (__mx_keys, __mx_vals) = #binding.into_iter().unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
+                                                let (__mx_keys, __mx_vals) = ::core::iter::IntoIterator::into_iter(#binding).unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
                                                 #w_name.write(__i, ::core::option::Option::Some(#keys));
                                                 #w_vals.write(__i, ::core::option::Option::Some(#vals));
                                             };
@@ -1993,7 +1992,7 @@ pub(super) fn derive_enum_dataframe(
             for #df_name #ty_generics #where_clause
         {
             fn from_rows(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                rows.into()
+                ::core::convert::Into::into(rows)
             }
 
             #from_rows_par_method
@@ -2026,7 +2025,7 @@ pub(super) fn derive_enum_dataframe(
         impl #impl_generics #row_name #ty_generics #where_clause {
             #[doc(hidden)]
             pub fn to_dataframe(rows: ::std::vec::Vec<Self>) -> #df_name #ty_generics {
-                rows.into()
+                ::core::convert::Into::into(rows)
             }
 
             #enum_reader_methods
@@ -2634,7 +2633,7 @@ fn generate_split_method(
                                     format_ident!("__s_{}_{}_values", snake, data.base_name);
                                 // unzip() guarantees pairwise alignment of keys and values.
                                 vec![quote! {
-                                    let (__mx_keys, __mx_vals) = #binding.into_iter().unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
+                                    let (__mx_keys, __mx_vals) = ::core::iter::IntoIterator::into_iter(#binding).unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>();
                                     #keys_buf.push(__mx_keys);
                                     #vals_buf.push(__mx_vals);
                                 }]
@@ -2776,14 +2775,14 @@ fn generate_split_method(
                                     let into_list_column = list_column_fn(ty, false);
                                     vec![quote! {
                                         #pairs_var.push((
-                                            #col_str.to_string(),
+                                            ::std::string::String::from(#col_str),
                                             __scope.protect_raw(#into_list_column(#buf)),
                                         ));
                                     }]
                                 } else if data.is_factor {
                                     vec![quote_spanned! {ty.span()=>
                                         #pairs_var.push((
-                                            #col_str.to_string(),
+                                            ::std::string::String::from(#col_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
                                                 ::miniextendr_api::factor::FactorVec::<#ty>::from(#buf)
                                             )),
@@ -2792,7 +2791,7 @@ fn generate_split_method(
                                 } else {
                                     vec![quote! {
                                         #pairs_var.push((
-                                            #col_str.to_string(),
+                                            ::std::string::String::from(#col_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
                                         ));
                                     }]
@@ -2806,7 +2805,7 @@ fn generate_split_method(
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     quote! {
                                         #pairs_var.push((
-                                            #col_str.to_string(),
+                                            ::std::string::String::from(#col_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
                                         ));
                                     }
@@ -2820,7 +2819,7 @@ fn generate_split_method(
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     quote! {
                                         #pairs_var.push((
-                                            #col_str.to_string(),
+                                            ::std::string::String::from(#col_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
                                         ));
                                     }
@@ -2835,17 +2834,16 @@ fn generate_split_method(
                                 vec![quote! {
                                     {
                                         let __auto = #buf;
-                                        let __max = __auto.iter().map(|v| v.len()).max().unwrap_or(0);
-                                        let mut __auto_cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = (0..__max)
-                                            .map(|_| ::std::vec::Vec::with_capacity(#n_var))
-                                            .collect();
+                                        let __max = __auto.iter().map(|v| <[_]>::len(v)).max().unwrap_or(0);
+                                        let mut __auto_cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect((0..__max)
+                                            .map(|_| ::std::vec::Vec::with_capacity(#n_var)));
                                         for __row_vec in __auto {
                                             let mut __elems = #elems_iter;
                                             for __acol in __auto_cols.iter_mut() {
                                                 __acol.push(::core::iter::Iterator::next(&mut __elems));
                                             }
                                         }
-                                        for (__ai, __acol) in __auto_cols.into_iter().enumerate() {
+                                        for (__ai, __acol) in ::core::iter::IntoIterator::into_iter(__auto_cols).enumerate() {
                                             #pairs_var.push((
                                                 ::std::format!("{}_{}", #base_str, __ai + 1),
                                                 __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__acol)),
@@ -2864,13 +2862,13 @@ fn generate_split_method(
                                 vec![
                                     quote! {
                                         #pairs_var.push((
-                                            #keys_str.to_string(),
+                                            ::std::string::String::from(#keys_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#keys_buf)),
                                         ));
                                     },
                                     quote! {
                                         #pairs_var.push((
-                                            #vals_str.to_string(),
+                                            ::std::string::String::from(#vals_str),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#vals_buf)),
                                         ));
                                     },
@@ -3236,7 +3234,11 @@ fn enum_reader_field_value(
                     }
                 })
                 .collect();
-            quote! { [ #(#slots),* ].into_iter().flatten().collect::<::std::vec::Vec<#elem_ty>>().into() }
+            quote! {{
+                let __mx_cells = ::core::iter::IntoIterator::into_iter([ #(#slots),* ]).flatten();
+                let __mx_values: ::std::vec::Vec<#elem_ty> = ::core::iter::Iterator::collect(__mx_cells);
+                ::core::convert::Into::into(__mx_values)
+            }}
         }
         EnumResolvedField::AutoExpandVec(data) => {
             let elem_ty = &data.elem_ty;
@@ -3261,7 +3263,7 @@ fn enum_reader_field_value(
             let elems = quote_spanned! {elem_ty.span()=>
                 ::core::iter::Iterator::map(#cells, <#elem_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::from_column)
             };
-            quote! { #elems.collect::<::std::vec::Vec<#elem_ty>>().into() }
+            quote! { ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(#elems)) }
         }
         EnumResolvedField::Map(data) => {
             let keys_var = format_ident!("__mapcol_{}_keys", data.base_name.replace('-', "_"));
@@ -3289,7 +3291,7 @@ fn enum_reader_field_value(
                             #variant_name_str, __i, #base, __keys.len(), __vals.len()
                         ));
                     }
-                    __keys.into_iter().zip(__vals).collect::<#map_ty>()
+                    ::core::iter::Iterator::collect::<#map_ty>(::core::iter::IntoIterator::into_iter(__keys).zip(__vals))
                 }
             }
         }
@@ -3558,9 +3560,8 @@ fn build_enum_reader(
                         // Build presence mask: row i is present iff its tag is one of the
                         // variants that contribute this Struct field.
                         let __contributing: &[&str] = &[#(#contributing_variant_names),*];
-                        let __present_indices: ::std::vec::Vec<usize> = (0..__nrow)
-                            .filter(|&__i| __contributing.contains(&__tag[__i].as_str()))
-                            .collect();
+                        let __present_indices: ::std::vec::Vec<usize> = ::core::iter::Iterator::collect((0..__nrow)
+                            .filter(|&__i| __contributing.contains(&__tag[__i].as_str())));
 
                         let __inner_result: ::std::vec::Vec<#inner_ty> = if __present_indices.is_empty() {
                             ::std::vec::Vec::new()
@@ -3577,11 +3578,10 @@ fn build_enum_reader(
                                     ));
                                 }
                             };
-                            let __sel: ::std::vec::Vec<&str> = __names
+                            let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(__names
                                 .iter()
                                 .filter(|__n| __n.starts_with(__prefix))
-                                .map(|__n| __n.as_str())
-                                .collect();
+                                .map(|__n| __n.as_str()));
                             if __sel.is_empty() {
                                 return ::core::result::Result::Err(::std::format!(
                                     "struct column `{}`: no columns with prefix `{}` found",
@@ -3617,8 +3617,8 @@ fn build_enum_reader(
 
                         // Scatter dense Vec<Inner> back to Vec<Option<Inner>> of length __nrow.
                         let mut __result: ::std::vec::Vec<::core::option::Option<#inner_ty>> =
-                            (0..__nrow).map(|_| ::core::option::Option::None).collect();
-                        let mut __dense_iter = __inner_result.into_iter();
+                            ::core::iter::Iterator::collect((0..__nrow).map(|_| ::core::option::Option::None));
+                        let mut __dense_iter = ::core::iter::IntoIterator::into_iter(__inner_result);
                         for &__i in &__present_indices {
                             __result[__i] = ::core::option::Option::Some(
                                 __dense_iter.next().expect("dense iter must match present count")
@@ -3670,7 +3670,7 @@ fn build_enum_reader(
                     __v
                 } else {
                     // Non-list column → no map present in any row.
-                    (0..__nrow).map(|_| ::core::option::Option::None).collect()
+                    ::core::iter::Iterator::collect((0..__nrow).map(|_| ::core::option::Option::None))
                 }
             };
             if #col_var.len() != __nrow {
@@ -3741,7 +3741,7 @@ fn build_enum_reader(
     // region: sequential body
     let seq_body = quote! {
         let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ::std::string::ToString::to_string(&e))?;
         let __nrow = __view.nrow();
         #(#extracts)*
         let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
@@ -3772,10 +3772,10 @@ fn build_enum_reader(
             use ::miniextendr_api::rayon_bridge::rayon::prelude::*;
             ::miniextendr_api::optionals::parallel::ensure_pool();
             let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| ::std::string::ToString::to_string(&e))?;
             let __nrow = __view.nrow();
             #(#extracts)*
-            let __rows: ::std::vec::Vec<Self> = (0..__nrow)
+            let __mx_rows = (0..__nrow)
                 .into_par_iter()
                 .map(|__i| -> ::core::result::Result<Self, ::std::string::String> {
                     match #tag_var[__i].as_str() {
@@ -3787,9 +3787,8 @@ fn build_enum_reader(
                             ))
                         }
                     }
-                })
-                .collect::<::core::result::Result<::std::vec::Vec<Self>, _>>()?;
-            ::core::result::Result::Ok(__rows)
+                });
+            ::miniextendr_api::rayon_bridge::rayon::iter::ParallelIterator::collect(__mx_rows)
         }
     };
     // endregion

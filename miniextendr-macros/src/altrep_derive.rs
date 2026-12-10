@@ -959,7 +959,7 @@ pub fn derive_altrep_logical(input: syn::DeriveInput) -> syn::Result<TokenStream
             if let Some(d) = elt_delegate {
                 quote! { fn elt(&self, i: usize) -> ::miniextendr_api::altrep_data::Logical { self.#d.elt(i) } }
             } else if let Some(f) = elt_field {
-                quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { self.#f.into() } }
+                quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { ::core::convert::Into::into(self.#f) } }
             } else {
                 quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { ::miniextendr_api::altrep_data::Logical::Na } }
             }
