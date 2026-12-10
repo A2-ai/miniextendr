@@ -175,6 +175,7 @@ jobs:
         uses: raven-actions/actionlint@v2
         with:
           version: 1.7.12
+          cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
   # ===========================================================================
   # Version consistency check
@@ -1332,6 +1333,7 @@ jobs:
           working-directory: rpkg
           extra-packages: any::rcmdcheck
           needs: check
+          cache: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -1359,17 +1361,8 @@ jobs:
         if: steps.sccache.outcome == 'success'
         run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
 
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          # Tarball installs build in a temporary unpack directory, and the
-          # Makevars deletes its rust-target afterwards, so no target dir is
-          # left to cache. Cache only the cargo registry and git checkouts.
-          workspaces: rpkg/src/rust -> ../../rust-target
-          cache-targets: false
-          shared-key: r-windows
-          cache-on-failure: true
-
+      # This job runs only on labelled PRs. Main never populates its Windows
+      # Cargo cache, and a cache saved here is private to the PR ref.
       - name: Configure Windows Rust environment
         run: |
           # Add Rtools to GITHUB_PATH for all subsequent steps
