@@ -1,8 +1,8 @@
 error[E0277]: the trait bound `FactorOptionVec<Status>: IntoR` is not satisfied
-  --> tests/ui/derive_dataframe_enum_nested_enum_as_factor_payload.rs:12:10
+  --> tests/ui/derive_dataframe_enum_nested_enum_as_factor_payload.rs:18:17
    |
-12 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^ the trait `IntoR` is not implemented for `FactorOptionVec<Status>`
+18 |         status: Status,
+   |                 ^^^^^^ the trait `IntoR` is not implemented for `FactorOptionVec<Status>`
    |
    = note: an `Option<Class>` return converts when spelled `Option<ExternalPtr<Class>>`, or with an explicit class wrap: `Option<WrapAsR6<Class>>` or `#[miniextendr(wrap = "r6")]` (any class system)
 help: the trait `IntoR` is conditionally implemented for `FactorOptionVec<T>`
@@ -13,7 +13,6 @@ help: the trait `IntoR` is conditionally implemented for `FactorOptionVec<T>`
    |         |
    |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`
    |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `Status: UnitEnumFactor` is not satisfied
   --> tests/ui/derive_dataframe_enum_nested_enum_as_factor_payload.rs:18:17

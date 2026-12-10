@@ -1684,7 +1684,9 @@ fn column_sexp(
             },
         }
     } else {
-        quote! { ::miniextendr_api::IntoR::into_sexp(#access) }
+        quote_spanned! {syn::spanned::Spanned::span(ty)=>
+            <_ as ::miniextendr_api::IntoR>::into_sexp(#access)
+        }
     }
 }
 
@@ -3208,7 +3210,7 @@ fn derive_struct_dataframe(
                     },
                 }
             } else {
-                quote! {
+                quote_spanned! {syn::spanned::Spanned::span(elem_ty)=>
                     <::std::vec::Vec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__col_sexp)
                 }
             };

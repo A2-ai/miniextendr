@@ -942,12 +942,15 @@ pub(super) fn derive_enum_dataframe(
                     let column = col(&c.col_name);
                     let name_str = ident_name(&c.col_name);
                     let ty = &c.ty;
+                    let converted = quote_spanned! {ty.span()=>
+                        ::miniextendr_api::IntoR::into_sexp(
+                            ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(#column)
+                        )
+                    };
                     quote! {
                         __df_pairs.push((
                             #name_str.to_string(),
-                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
-                                ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(#column)
-                            )),
+                            __scope.protect_raw(#converted),
                         ));
                     }
                 })
@@ -1138,7 +1141,7 @@ pub(super) fn derive_enum_dataframe(
         .iter()
         .map(|sc| {
             let inner_ty = &sc.inner_ty;
-            quote! {
+            quote_spanned! {inner_ty.span()=>
                 const _: () = ::miniextendr_api::markers::assert_no_payload_field_collision(
                     <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::FIELDS,
                     <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::TAG,
@@ -1184,7 +1187,7 @@ pub(super) fn derive_enum_dataframe(
                 .iter()
                 .map(|s| quote! { #s })
                 .collect::<Vec<_>>();
-            quote! {
+            quote_spanned! {inner_ty.span()=>
                 const _: () = ::miniextendr_api::markers::assert_no_sibling_field_collision(
                     &[#(#sibling_lits),*],
                     #base_str,
@@ -2802,7 +2805,7 @@ fn generate_split_method(
                                     }]
                                 } else if data.is_factor {
                                     // Factor column: convert Vec<T> → FactorOptionVec<T> (all present).
-                                    vec![quote! {
+                                    vec![quote_spanned! {ty.span()=>
                                         #pairs_var.push((
                                             #col_str.to_string(),
                                             __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
@@ -3001,7 +3004,7 @@ fn generate_split_method(
                                     }]
                                 } else if data.is_factor {
                                     // Factor: convert Vec<T> → FactorOptionVec<T> (all present).
-                                    vec![quote! {
+                                    vec![quote_spanned! {ty.span()=>
                                         (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
                                             ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(
                                                 #buf.into_iter().map(|v| ::std::option::Option::Some(v)).collect::<::std::vec::Vec<_>>()
