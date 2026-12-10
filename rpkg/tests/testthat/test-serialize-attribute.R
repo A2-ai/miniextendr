@@ -51,8 +51,8 @@ test_that("serializer errors stay classed Rust errors", {
 test_that("the serialized return boundary survives GC stress", {
   skip_if_missing_feature("serde")
   skip_on_cran()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expect_identical(miniextendr:::gc_stress_serialized_return(),
                    list(value = 41L, label = "value-41"))
   expect_identical(serialized_trait_view(41L), c(41L, 42L))

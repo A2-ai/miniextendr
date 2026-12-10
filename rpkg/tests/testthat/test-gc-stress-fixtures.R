@@ -31,19 +31,19 @@ test_that("NamedListBuilder finishes lists, rooted lists and rooted frames", {
 
 test_that("NamedListBuilder holds every finish across allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   result <- miniextendr:::gc_stress_named_list_builder()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_named_list_builder(result)
 })
 
 test_that("serde dispatch holds its result across allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   result <- miniextendr:::gc_stress_dispatch_to_dataframes()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_named(result, c("ok", "err"))
   expect_identical(result$ok$id, setdiff(0:29, seq.int(0L, 29L, by = 3L)))
   expect_identical(result$err$id, seq.int(0L, 29L, by = 3L))
@@ -53,9 +53,8 @@ test_that("serde dispatch holds its result across allocations under gctorture", 
 test_that("gc_stress_named_df_list_builder returns a valid named list under gctorture", {
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  # Flip gctorture on for the loop, off when done regardless of failure.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -92,12 +91,12 @@ test_that("gc_stress_named_df_list_builder returns correct structure", {
 
 test_that("gc_stress_altrep_string_cache keeps cached strings under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   x <- miniextendr:::gc_stress_altrep_string_cache()
   x[3] <- "assigned"
   y <- x[c(1:4, 11L)]
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(y, c("written", NA, "assigned", "cache-3", NA))
 })
 
@@ -115,10 +114,10 @@ test_that("gc_stress_altrep_string_cache returns the written values", {
 
 test_that("gc_stress_list_accumulator keeps every pushed value under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   res <- miniextendr:::gc_stress_list_accumulator()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(lengths(res, use.names = FALSE), 1:12)
 })
 
@@ -132,10 +131,10 @@ test_that("gc_stress_list_accumulator names every element of a named accumulator
 
 test_that("gc_stress_protect_scope_spill keeps values past the scope's stack entries", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   res <- miniextendr:::gc_stress_protect_scope_spill()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_length(res, 264L)
   expect_identical(res[[1]], c(0L, 0L))
   expect_identical(res[[264]], c(263L, -263L))
@@ -199,8 +198,8 @@ test_that("DataFrameRow split and as_list fixtures stay intact under gctorture",
     "gc_stress_dataframe_struct_as_list"
   )
   ns <- getNamespace("miniextendr")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (f in fixtures) {
@@ -250,8 +249,8 @@ test_that("a held into_dataframe_split result survives the caller's allocations 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
   f <- miniextendr:::gc_stress_dataframe_split_held
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (i in seq_len(10L)) {
@@ -374,8 +373,8 @@ test_that("vctrs, serde_json and raw-tagged fixtures stay intact under gctorture
   )
   fixtures <- Filter(function(f) exists(f, envir = ns, inherits = FALSE), fixtures)
   if (length(fixtures) == 0L) skip("no fixture is compiled into this build")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   fail <- character(0L)
   for (f in fixtures) {
@@ -413,8 +412,8 @@ test_that("str_borrow_len round-trips a zero-copy &str argument", {
 
 test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -442,8 +441,8 @@ test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctortur
 # structure assertions the sweep can't make.
 test_that("List::from_values / from_pairs string fixtures survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   for (i in seq_len(5L)) {
     v <- miniextendr:::test_list_from_values_strings_gctorture()
@@ -482,8 +481,8 @@ test_that("every no-arg gc_stress_* fixture survives gctorture", {
   fixtures <- gc_stress_shard_subset(fixtures)
   expect_gt(length(fixtures), 0L)
 
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -518,8 +517,8 @@ test_that("every no-arg gc_stress_* fixture survives gctorture", {
 test_that("gc_stress_expression_call survives gctorture and returns the right value", {
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -547,8 +546,8 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -566,7 +565,7 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -577,8 +576,8 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -596,7 +595,7 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -615,8 +614,8 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
 
   skip_gc_stress_if_disabled()
   # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -634,7 +633,7 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -656,8 +655,8 @@ test_that("gc_stress_trait_view_args passes every argument through the View", {
 
 test_that("gc_stress_trait_view_args keeps View arguments rooted under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   fail <- character(0L)
@@ -709,11 +708,11 @@ test_that("Preserved handles in an ExternalPtr struct keep their objects", {
 
 test_that("Preserved handles and REnv::define hold values under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   preserved <- miniextendr:::gc_stress_preserved()
   env <- miniextendr:::gc_stress_env_bindings()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_preserved(preserved)
   check_env_bindings(env)
   rm(preserved)
@@ -731,8 +730,8 @@ test_that("list iterators root their caches through copy and restoration", {
 
 test_that("list iterator caches survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expected <- lapply(0:7, function(i) if (i == 2L) NULL else c(i, i + 10L))
   expect_identical(miniextendr:::gc_stress_altrep_list_iterator(), expected)
 })
@@ -755,8 +754,8 @@ test_that("derive lists keep R's writes", {
 
 test_that("derive list writes survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   check_altrep_list_writes()
 })
 
@@ -764,8 +763,8 @@ test_that("derive list writes survive gctorture", {
 
 test_that("tuple container rows retain all children under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   rows <- miniextendr:::gc_stress_tuple_containers()
   expected <- lapply(0:15, function(i) {
     if (i %% 4L == 0L) NULL else list(i, paste0("row-", i), c(i, i + 1L))
@@ -775,8 +774,8 @@ test_that("tuple container rows retain all children under gctorture", {
 
 test_that("rooted list borrows retain transient ALTREP elements", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   expect_null(miniextendr:::gc_stress_rooted_list_borrows())
 })
 
@@ -784,8 +783,8 @@ test_that("RArray::new keeps its payload rooted while it sets the dims", {
   expected <- matrix(c(0, 1, 2, 3, 4, 5, 6, 7, NA, NA, NA, NA), 4L, 3L)
   expect_identical(miniextendr:::gc_stress_rarray_new(), expected)
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   for (i in seq_len(10L)) {
     expect_identical(miniextendr:::gc_stress_rarray_new(), expected)
   }
@@ -814,9 +813,9 @@ test_that("an R provider condition unwinds matrix readers and the next read succ
 
 test_that("matrix readers unwind R provider conditions and recover under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   results <- lapply(c(TRUE, FALSE), matrix_provider_recovery)
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   check_matrix_provider_recovery(results)
 })

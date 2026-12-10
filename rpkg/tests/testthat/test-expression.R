@@ -204,8 +204,8 @@ test_that("expr_call_builder propagates R evaluation errors", {
 
 test_that("RCall keeps freshly allocated inline arguments reachable", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   for (i in seq_len(20L)) {
@@ -213,14 +213,14 @@ test_that("RCall keeps freshly allocated inline arguments reachable", {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_equal(ok, 20L)
 })
 
 test_that("a returned REvalError keeps R's condition reachable under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   ok <- 0L
   for (i in seq_len(5L)) {
@@ -235,7 +235,7 @@ test_that("a returned REvalError keeps R's condition reachable under gctorture",
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_equal(ok, 5L)
 })
 

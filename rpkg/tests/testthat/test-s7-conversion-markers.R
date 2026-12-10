@@ -35,8 +35,8 @@ test_that("S7 conversion checks Result errors before class construction", {
 test_that("S7 conversion markers remain safe under GC stress", {
   skip_on_cran()
   input <- ConvertInput(14L)
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   converted <- S7::convert(input, TypedConversion)
   expect_identical(conversion_value(S7::convert(converted, ConvertInput)), 14L)
 })

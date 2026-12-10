@@ -264,10 +264,10 @@ test_that("Latin-1 string reads survive allocation", {
 
 test_that("Latin-1 string reads survive allocation under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   result <- miniextendr:::gc_stress_latin1_string_reads()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(result, paste0("DéV", 0:5))
 })
 

@@ -170,8 +170,8 @@ test_that("nested calls flush only their own queue", {
 
 test_that("deferred conditions survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   ok <- 0L
   for (i in seq_len(20L)) {
     out <- collect_conditions(deferred_mixed_order())
@@ -180,7 +180,7 @@ test_that("deferred conditions survive gctorture", {
       ok <- ok + 1L
     }
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(ok, 20L)
 })
 
@@ -306,13 +306,13 @@ test_that("connection writes flush locally and finalization suppresses queues", 
 test_that("deferred ALTREP SEXP results survive gctorture and handler allocation", {
   skip_gc_stress_if_disabled()
   x <- deferred_guard_altrep(0L)
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   values <- numeric(3L)
   for (i in seq_along(values)) {
     values[[i]] <- withCallingHandlers(sum(x), guard_sum = function(c) gc())
   }
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(values, rep(33, 3L))
   expect_identical(deferred_pending_count(), 0L)
 })
@@ -323,12 +323,12 @@ test_that("connection open signalling keeps the new connection alive under GC", 
   skip_if_not(exists("deferred_guard_connection", mode = "function"))
   skip_if_no_custom_connections()
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   opened <- withCallingHandlers(deferred_guard_connection(), guard_connection_open = function(c) gc())
   close(opened)
   miniextendr:::gc_stress_deferred_connection_open()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(deferred_pending_count(), 0L)
 })
 

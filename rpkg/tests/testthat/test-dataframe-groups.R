@@ -374,10 +374,10 @@ test_that("gc_stress_group_by_double smoke-runs and partitions every row", {
 test_that("double-key grouping survives gctorture", {
   skip_gc_stress_if_disabled()
   ref <- miniextendr:::gc_stress_group_by_double()
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   out <- miniextendr:::gc_stress_group_by_double()
-  gctorture(old)
+  gctorture2(previous_gc_step)
   expect_identical(out, ref)
 })
 
@@ -469,10 +469,10 @@ test_that("select_rows with matrix columns survives gctorture", {
   skip_gc_stress_if_disabled()
   df <- row_shaped_frame()
   ref <- df[c(4L, 2L), , drop = FALSE]
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   out <- miniextendr:::dataframe_select_rows(df, c(4L, 2L))
-  gctorture(old)
+  gctorture2(previous_gc_step)
   expect_equal(out, ref, ignore_attr = "row.names")
 })
 

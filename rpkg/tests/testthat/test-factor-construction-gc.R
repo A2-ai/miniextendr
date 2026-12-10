@@ -7,14 +7,14 @@ test_that("factor constructors retain cold and repeated allocations under gctort
   results <- run_isolated({
     # Loading miniextendr does not initialize its Rust factor caches. No factor
     # conversion may precede this block: the first call must hit the cold cache.
-    gctorture(TRUE)
-    on.exit(gctorture(FALSE), add = TRUE)
+    previous_gc_step <- gctorture2(1L)
+    on.exit(gctorture2(previous_gc_step), add = TRUE)
     results <- vector("list", 3L)
     for (i in seq_along(results)) {
       results[[i]] <- gc_stress_factor_construction()
     }
     gc()
-    gctorture(FALSE)
+    gctorture2(previous_gc_step)
     results
   }, timeout = 120)
 

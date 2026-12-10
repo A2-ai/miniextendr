@@ -394,27 +394,27 @@ test_that("load() restores the good objects next to one that can't be decoded", 
 
 test_that("the saved-value round trip survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   gc_stress_saved_value()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   succeed()
 })
 
 test_that("the exact save survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   gc_stress_saved_shapes()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   succeed()
 })
 
 test_that("R objects in a save survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   gc_stress_saved_robject()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   succeed()
 })

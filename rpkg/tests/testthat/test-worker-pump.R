@@ -93,10 +93,10 @@ test_that("arguments are checked before any thread starts", {
 
 test_that("a pump growing an R list survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE))
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   log <- gc_stress_worker_pump()
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(names(log), paste0("tick", 0:31))
   expect_identical(log$tick31, rep(31L, 8L))
 })

@@ -67,13 +67,13 @@ test_that("gc_stress_altrep_clone_cache returns the copied written values", {
 
 test_that("gc_stress_altrep_clone_cache keeps cached strings under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   x <- miniextendr:::gc_stress_altrep_clone_cache()
   y <- x
   y[3] <- "assigned"
   z <- y[c(1:4, 11L)]
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(z, c("written", NA, "assigned", "cache-3", NA))
   expect_identical(x[3], "cache-2")
 })
@@ -166,8 +166,8 @@ test_that("gc_stress_altrep_guarded_bridges returns the bridged values", {
 
 test_that("allocating bridges stay protected under a non-default guard", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   res <- miniextendr:::gc_stress_altrep_guarded_bridges()
   x <- miniextendr:::altrep_rust_unwind_ints(16L, 2L)
   y <- x + 1L
@@ -175,7 +175,7 @@ test_that("allocating bridges stay protected under a non-default guard", {
   t <- s
   t[3L] <- "w"
   u <- paste0(t, "")
-  gctorture(FALSE)
+  gctorture2(previous_gc_step)
   expect_identical(res$ints, rep(7L, 64L))
   expect_identical(y, rep(3L, 16L))
   expect_identical(u[1:4], c("v1", "v2", "w", "v4"))

@@ -54,8 +54,8 @@ test_that("explicit vctrs wrapping retains record behavior and parent classes", 
 test_that("cross-class and trait factory wrapping survives GC stress", {
   skip_on_cran()
   factory <- WrapFactory$new()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   board <- factory$build(3L, 4L)
   expect_identical(board$dimensions(), c(3L, 4L))
   expect_identical(WrapBoard$WrapBoardFactory$copy_board(board)$dimensions(), c(3L, 4L))

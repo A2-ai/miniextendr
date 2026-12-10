@@ -354,8 +354,8 @@ test_that("sidecar values stay rooted under GC churn", {
 
 test_that("sidecar values stay rooted under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
   for (i in seq_len(3)) {
     expect_null(miniextendr:::gc_stress_sidecar_fields())
   }

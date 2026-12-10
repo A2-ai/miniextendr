@@ -19,8 +19,8 @@ test_that("gc_stress_borrowed_rows survives gctorture(TRUE)", {
     exists("gc_stress_borrowed_rows", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_borrowed_rows not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
+  previous_gc_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_gc_step), add = TRUE)
 
   n <- miniextendr:::gc_stress_borrowed_rows()
   expect_equal(n, 10L)
