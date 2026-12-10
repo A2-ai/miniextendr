@@ -10,8 +10,7 @@ skip_if_no_git <- function() {
 # Create a fresh git repo in a tempdir with a quiet identity and one commit
 # (needed before `git worktree add` can attach). Returns the repo path.
 # Uses plain tempfile/dir.create so the dir outlives this helper's frame.
-make_git_repo <- function() {
-  repo <- tempfile("git-hooks-repo-")
+make_git_repo <- function(repo = tempfile("git-hooks-repo-")) {
   dir.create(repo)
   withr::with_dir(repo, {
     system2("git", c("init", "-q"))
@@ -108,4 +107,54 @@ test_that("no git repository warns and returns FALSE", {
   expect_false(res)
   # Checker agrees: nothing installed.
   expect_false(any(has_miniextendr_git_hooks(bare)))
+})
+
+test_that("automatic scaffold hooks stay within the project being created", {
+  skip_if_no_git()
+  skip_if(Sys.which("cargo") == "", "cargo not available")
+  withr::local_options(list(usethis.allow_nested_project = TRUE))
+  usethis::local_project(NULL, setwd = FALSE)
+
+  root <- withr::local_tempdir()
+  for (layout in c("monorepo", "package")) {
+    repo <- make_git_repo(file.path(root, layout))
+    hooks <- file.path(repo, ".githooks")
+    dir.create(hooks)
+    system2("git", c("-C", shQuote(repo), "config", "core.hooksPath", shQuote(hooks)))
+    pre_commit <- file.path(hooks, "pre-commit")
+    original <- charToRaw("#!/bin/sh\n# parent project hook\n")
+    writeBin(original, pre_commit)
+
+    pkg <- file.path(repo, "nestedpkg")
+    if (layout == "monorepo") {
+      suppressMessages(create_miniextendr_monorepo(
+        pkg, package = "nestedpkg", crate_name = "corelib", open = FALSE
+      ))
+    } else {
+      expect_warning(
+        suppressMessages(create_miniextendr_package(pkg, open = FALSE, rstudio = FALSE)),
+        "not being called from the git workspace root"
+      )
+    }
+
+    manifest <- if (layout == "monorepo") "Cargo.toml" else "DESCRIPTION"
+    expect_true(file.exists(file.path(pkg, manifest)))
+    expect_identical(readBin(pre_commit, "raw", n = file.size(pre_commit)), original)
+    expect_false(file.exists(file.path(hooks, "post-merge")))
+  }
+})
+
+test_that("a standalone monorepo installs its own hooks", {
+  skip_if_no_git()
+  skip_if(Sys.which("cargo") == "", "cargo not available")
+  root <- withr::local_tempdir()
+  project <- file.path(root, "newrepo")
+  usethis::local_project(NULL, setwd = FALSE)
+
+  suppressMessages(create_miniextendr_monorepo(
+    project, package = "rootpkg", crate_name = "corelib", open = FALSE
+  ))
+
+  expect_true(file.exists(file.path(project, ".git")))
+  expect_true(all(has_miniextendr_git_hooks(project)))
 })

@@ -12,7 +12,8 @@ use_miniextendr(
   local_path = NULL,
   claude_skills = TRUE,
   crate_name = NULL,
-  package = NULL
+  package = NULL,
+  git_hooks = TRUE
 )
 }
 \arguments{
@@ -43,6 +44,9 @@ for virtual workspaces with multiple libraries. Only used for monorepos.}
 
 \item{package}{R package name for a monorepo. Defaults to the selected Rust
 crate name with hyphens and underscores converted to dots.}
+
+\item{git_hooks}{Install Git hooks for standalone R package scaffolding in
+the enclosing repository. Defaults to \code{TRUE}.}
 }
 \value{
 Invisibly returns TRUE
