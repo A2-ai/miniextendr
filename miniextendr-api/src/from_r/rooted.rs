@@ -107,6 +107,39 @@ where
     }
 }
 
+// An owned scalar can share a converter with a borrowed Either arm. Delegate
+// only types that own their result: a raw converter can also return references.
+macro_rules! rooted_owned_scalars {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFromRoot<'_> for $ty {
+            type Error = <Self as TryFromSexp>::Error;
+
+            fn try_from_root(root: Root<'_>) -> Result<Self, Self::Error> {
+                Self::try_from_sexp(root.get())
+            }
+        }
+    )+};
+}
+
+rooted_owned_scalars!(
+    bool,
+    i8,
+    u8,
+    i16,
+    u16,
+    i32,
+    u32,
+    i64,
+    u64,
+    isize,
+    usize,
+    f32,
+    f64,
+    String,
+    crate::RLogical,
+    crate::Rcomplex,
+);
+
 /// The missing-argument sentinel skips the inner conversion. A supplied
 /// value, including NULL, is read with the same root as the outer argument.
 impl<'a, T: TryFromRoot<'a>> TryFromRoot<'a> for crate::Missing<T> {
