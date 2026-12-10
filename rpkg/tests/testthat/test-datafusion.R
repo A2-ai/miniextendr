@@ -18,6 +18,15 @@ test_that("DataFusion SQL query works on data.frame", {
   expect_true(all(result$x > 2))
 })
 
+test_that("zero-row queries keep their projected names and column types", {
+  df <- make_test_df()
+  sql <- miniextendr:::test_df_sql_query(df, "SELECT name AS label, x AS id FROM df WHERE FALSE")
+  expect_identical(sql, data.frame(label = character(), id = integer()))
+
+  limited <- miniextendr:::test_df_sort_limit(df, "x", TRUE, 0L)
+  expect_identical(limited, df[FALSE, , drop = FALSE])
+})
+
 test_that("DataFusion SQL aggregation works", {
   df <- make_test_df()
   result <- miniextendr:::test_df_sql_query(df, "SELECT SUM(y) as total FROM df")
