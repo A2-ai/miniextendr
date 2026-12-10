@@ -3787,14 +3787,9 @@ impl RCondition {
     ///
     /// Reconstructs the matching [`ConditionKind`] for each kind, with class,
     /// message, data and a [`ConditionCall::None`] or [`ConditionCall::Given`]
-    /// choice kept: `"error"`/`"panic"`/`"result_err"`/`"none_err"`/
-    /// `"other_rust_error"` → [`ConditionKind::Error`] (the tagged kind
-    /// itself is not kept); `"conversion"` → [`ConditionKind::Conversion`],
-    /// so an argument error keeps `kind = "conversion"` across a package
-    /// boundary (and an [`crate::arg_error!`] its class marker, which the
-    /// consumer's wrapper resolves); `"warning"`, `"message"` and
-    /// `"condition"` → the kind of that name. Unknown kinds degrade to
-    /// [`ConditionKind::Error`] with the kind string prefixed to the message.
+    /// choice kept. An argument error keeps its conversion marker, which the
+    /// consumer's wrapper resolves. Unknown kinds degrade to [`ConditionKind::Error`]
+    /// with the kind string prefixed to the message.
     ///
     /// A message slot holding the condition object R raised (an
     /// [`REvalError`](crate::expression::REvalError) as a trait method's
