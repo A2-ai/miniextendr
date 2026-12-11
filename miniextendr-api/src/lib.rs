@@ -534,9 +534,10 @@ macro_rules! report_growth {
 ///
 /// # Safety
 ///
-/// Expands to an `unsafe` block. Must be reached from the R
-/// main thread — the underlying FFI is `#[r_ffi_checked]`, so a call from
-/// another thread panics before it reaches R.
+/// `code` and `env` are evaluated first, outside the macro's `unsafe` block, so
+/// an unsafe operation in them still needs the caller's own `unsafe`. Must be
+/// reached from the R main thread — the underlying FFI is `#[r_ffi_checked]`,
+/// so a call from another thread panics before it reaches R.
 ///
 /// # Example
 ///
@@ -550,16 +551,23 @@ macro_rules! report_growth {
 #[macro_export]
 macro_rules! r_str {
     ($code:expr $(,)?) => {
-        unsafe {
-            $crate::expression::r_eval_str(
-                ::core::convert::AsRef::<str>::as_ref(&$code),
-                $crate::sys::R_GlobalEnv,
-            )
+        match $code {
+            // A caller's own `unsafe` block may already surround the macro.
+            #[allow(unused_unsafe)]
+            code => unsafe {
+                $crate::expression::r_eval_str(
+                    ::core::convert::AsRef::<str>::as_ref(&code),
+                    $crate::sys::R_GlobalEnv,
+                )
+            },
         }
     };
     ($code:expr, env = $env:expr $(,)?) => {
-        unsafe {
-            $crate::expression::r_eval_str(::core::convert::AsRef::<str>::as_ref(&$code), $env)
+        match ($code, $env) {
+            #[allow(unused_unsafe)]
+            (code, env) => unsafe {
+                $crate::expression::r_eval_str(::core::convert::AsRef::<str>::as_ref(&code), env)
+            },
         }
     };
 }

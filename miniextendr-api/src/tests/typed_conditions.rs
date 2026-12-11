@@ -1,5 +1,5 @@
 //! Typed payload derivation feeds the existing condition transport.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::condition::ConditionCall;
 use miniextendr_api::{RCondition, RValue};

@@ -2519,8 +2519,7 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
 /// wrappers writer is the only caller, so the panic surfaces as a load-time
 /// error in the host R session rather than a broken wrapper.
 #[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub fn match_arg_formal(choices: &[&str], preferred: &str, placeholder: &str) -> String {
+pub(crate) fn match_arg_formal(choices: &[&str], preferred: &str, placeholder: &str) -> String {
     format!(
         "c({})",
         quoted_match_arg_choices(choices, preferred, placeholder)
@@ -3305,7 +3304,7 @@ const FIELD_AT_HELPER: &str = r#"# Internal helper for selecting a field by posi
 /// [`crate::match_arg::match_arg_param`] and the generated conversion of a
 /// `match_arg` type word in Rust (#1767): all take their words from
 /// `match_arg::match_arg_wording!`, and the API tests
-/// (`miniextendr-api/tests/match_arg_param.rs`) evaluate this source and
+/// (`miniextendr-api/src/tests/match_arg_param.rs`) evaluate this source and
 /// compare them on every input class (#1741).
 ///
 /// History, kept here because the R comments ship in every package and cite
@@ -3315,9 +3314,8 @@ const FIELD_AT_HELPER: &str = r#"# Internal helper for selecting a field by posi
 /// `several_ok` match is #1472, reading a factor as its labels is #1552, the
 /// `aliases` argument ([`match_arg_aliases_arg`]) is #1843, and the `listed`
 /// argument, the clause naming the listed aliases, is #2148.
-#[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub const ARG_CHECK_HELPERS: [&str; 3] =
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) const ARG_CHECK_HELPERS: [&str; 3] =
     [ARG_ERROR_HELPER, MATCH_ARG_SEVERAL_HELPER, MATCH_ARG_HELPER];
 
 /// R-side checks raise the conversion condition a Rust conversion would raise,

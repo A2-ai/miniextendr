@@ -1193,9 +1193,14 @@ pub fn __mx_borrow<T: TypedExternal>(ptr: &ExternalPtr<T>) -> ExternalPtrRef<'_,
 /// [`ExternalPtr::borrow_mut`] for a generated wrapper's argument.
 #[doc(hidden)]
 #[inline]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "generated wrappers hand over their &mut T argument's handle, also through Option::as_mut(..).map(..)"
+// In the lib's test build the generated wrappers in `tests/` pass this fn to
+// `Option::map`, which makes clippy skip the lint.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "generated wrappers hand over their &mut T argument's handle, also through Option::as_mut(..).map(..)"
+    )
 )]
 pub fn __mx_borrow_mut<T: TypedExternal>(ptr: &mut ExternalPtr<T>) -> ExternalPtrMut<'_, T> {
     ptr.borrow_mut()
@@ -2308,12 +2313,13 @@ impl ExternalPtr<()> {
         self.stored_cell::<T>().is_some()
     }
 
-    /// The current cell's raw address for callers of the trait ABI.
-    /// A consuming method may replace it. Dereferencing it requires the
-    /// owner to remain rooted and the cell to remain in its slot.
-    #[doc(hidden)]
+    /// The current cell's raw address, for the tests that hand an ordinary
+    /// pointer's cell to the trait-ABI vtable shims. A consuming method may
+    /// replace it. Dereferencing it requires the owner to remain rooted and
+    /// the cell to remain in its slot.
+    #[cfg(test)]
     #[inline]
-    pub fn downcast_cell_ptr<T: TypedExternal>(&self) -> Option<*const RefCell<T>> {
+    pub(crate) fn downcast_cell_ptr<T: TypedExternal>(&self) -> Option<*const RefCell<T>> {
         self.stored_cell::<T>().map(ptr::from_ref)
     }
 

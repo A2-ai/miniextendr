@@ -4,7 +4,7 @@
 //! keeps the inner type's check, and optional vectors read a plain `NA` as a
 //! value.
 
-mod r_test_utils;
+use super::r_test_utils;
 
 use std::any::type_name;
 use std::fmt::Debug;
@@ -15,12 +15,13 @@ use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{
     MatchArg, ProtectScope, Rcomplex, SEXP, TryFromRoot, match_arg_null_or,
-    match_arg_option_from_sexp, r_str,
+    match_arg_option_from_sexp,
 };
 
 /// `src` evaluated in R's global environment, kept rooted.
 fn eval(src: &str) -> OwnedProtect {
-    unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) }
+    let value = r_str!(src).expect("R source should evaluate");
+    unsafe { OwnedProtect::new(value) }
 }
 
 /// Inputs every optional scalar reads as `None`.

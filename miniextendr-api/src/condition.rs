@@ -485,8 +485,7 @@ impl RCondition {
     /// [`ErrParts`] (message, class, data, call choice) that
     /// `crate::error_value::condition_parts_value` builds the tagged value
     /// from.
-    #[doc(hidden)]
-    pub fn into_parts(self) -> (&'static str, ErrParts) {
+    pub(crate) fn into_parts(self) -> (&'static str, ErrParts) {
         (
             self.kind.as_str(),
             ErrParts {
@@ -577,8 +576,7 @@ impl RCondition {
 /// ([`crate::unwind_protect::with_r_unwind_protect_shim`]): the condition is
 /// raised by another package's wrapper, and takes the implementing package's
 /// classes, as from that package's own wrapper.
-#[doc(hidden)]
-pub const CONVERSION_ERROR_CLASS_MARKER: &str = ".miniextendr_conversion_error_class";
+pub(crate) const CONVERSION_ERROR_CLASS_MARKER: &str = ".miniextendr_conversion_error_class";
 
 /// `class` with [`CONVERSION_ERROR_CLASS_MARKER`] replaced by `crate_classes`,
 /// in place, as the generated `.miniextendr_raise_condition` replaces it in R.
@@ -2781,8 +2779,7 @@ const CONVERSION_RUST_TYPE_FIELD: &str = "rust_type";
 ///   the error type's [`RConditionData::call`] says: the R-side checks
 ///   (`.miniextendr_arg_error`) raise the same condition with the call
 ///   (#1591), and an argument error must not differ by which side caught it.
-#[doc(hidden)]
-pub fn conversion_err_parts(
+pub(crate) fn conversion_err_parts(
     prefix: &str,
     param: &str,
     rust_type: Option<&str>,

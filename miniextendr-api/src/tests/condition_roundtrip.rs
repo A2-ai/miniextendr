@@ -4,7 +4,7 @@
 // data through `make_rust_condition_value_with_data` + `from_tagged_sexp`.
 // They require an R runtime and are guarded by `r_test_utils::with_r_thread`.
 
-mod r_test_utils;
+use super::r_test_utils;
 
 /// The marker type of a crate that declares no `serde_error_shape!`, for the
 /// `Err` probe's marker argument (resolved only under `serde`).

@@ -1300,8 +1300,7 @@ pub trait TryFromSexp: Sized {
 /// An element type's check on an R value, as the newtype containers pass it
 /// to [`TryFromSexp::__mx_try_from_sexp_with_check`]: `T::check_sexp`, with
 /// the checks of any enclosing newtypes before it. Not public API.
-#[doc(hidden)]
-pub type ElementCheck<'a> = dyn Fn(SEXP) -> Result<(), SexpError> + 'a;
+pub(crate) type ElementCheck<'a> = dyn Fn(SEXP) -> Result<(), SexpError> + 'a;
 
 /// The [`ElementCheck`] that accepts every value: what a container starts
 /// from when nothing encloses it. Not public API.
