@@ -46,8 +46,8 @@ if (nzchar(sweep_lib)) {
   .libPaths(c(sweep_lib, .libPaths()))
 }
 
-# Balance files by the step=100 timings recorded in #1751. Files without
-# measurements get a one-minute estimate until a run supplies a better one.
+# Step=100 timings from run 48463045249. Keep weights for unchanged files
+# taking at least five minutes and use a one-minute estimate for the rest.
 sweep_filter <- NULL
 shard_spec <- Sys.getenv("MINIEXTENDR_GCTORTURE_SHARD", "")
 if (nzchar(shard_spec)) {
@@ -61,14 +61,21 @@ if (nzchar(shard_spec)) {
 
   files <- sort(list.files(tests_dir, pattern = "^test-.*\\.R$"), method = "radix")
   measured <- c(
-    "doc-shared-pages" = 9000L, # Lower bound: still running at the cutoff.
-    "coerce-inputs" = 4588L,
-    "dataframe-struct-flatten" = 3508L,
-    "conditions-comprehensive" = 3450L,
-    "dots-more" = 1830L,
-    "dataframe-groups" = 1407L,
-    "fast-fixtures" = 1321L,
-    "dataframe-list-columns" = 738L
+    # The former gc-stress-fixtures timing predates its split across files.
+    "vctrs-export-control" = 1657L,
+    "shadowed-formals" = 891L,
+    "roxygen-carry" = 787L,
+    "export-control" = 777L,
+    "trait-abi" = 646L,
+    "constructor-inference" = 557L,
+    "trait-class-env" = 542L,
+    "dots-position" = 474L,
+    "sidecar-null-if-none" = 446L,
+    "feature-adapters" = 404L,
+    "dataframe-enum-payload-matrix" = 363L,
+    "split-impl-blocks" = 341L,
+    "match-arg" = 327L,
+    "param-checks" = 322L
   )
   weights <- measured[sub("^test-(.*)\\.R$", "\\1", files)]
   weights[is.na(weights)] <- 60L
@@ -138,8 +145,8 @@ res <- tryCatch(
   error = function(e) e
 )
 
-# Disable torture before we do any reporting allocations.
-gctorture2(step = 0L)
+# Disable torture before reporting and check the interval the tests left in effect.
+final_step <- gctorture2(step = 0L)
 
 if (inherits(res, "condition")) {
   cat("gctorture-full-sweep: test_dir() itself errored:\n")
@@ -171,7 +178,11 @@ if (nrow(failed) > 0L) {
   }
 }
 
-if (n_failed > 0L || n_error > 0L) {
+if (final_step != step) {
+  cat(sprintf("gctorture-full-sweep: tests changed the GC interval from %d to %d\n", step, final_step))
+}
+
+if (n_failed > 0L || n_error > 0L || final_step != step) {
   quit(status = 1L, save = "no")
 }
 

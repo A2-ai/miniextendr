@@ -158,17 +158,7 @@ test_that("call = caller: the omission guard keeps the caller attribution (#1548
 })
 
 test_that("the auto-generated @param line says that omitting means no choice", {
-  rd_db <- tryCatch(tools::Rd_db("miniextendr"), error = function(e) NULL)
-  skip_if(is.null(rd_db), "tools::Rd_db('miniextendr') unavailable — package not installed")
-  # The Rd page that documents `topic`.
-  rd_text <- function(topic) {
-    pages <- vapply(rd_db, function(rd) {
-      gsub("\\s+", " ", paste(utils::capture.output(print(rd)), collapse = " "))
-    }, character(1))
-    page <- pages[grepl(paste0("\\alias{", topic, "}"), pages, fixed = TRUE)]
-    expect_length(page, 1L)
-    page[[1L]]
-  }
+  rd_text <- installed_rd_lookup()
   # Each standalone fixture documents its own page (#1289); the R6 method has
   # its own argument list.
   omitted_or_whole <- "omitting the argument or passing the whole list means no choice."
@@ -370,16 +360,7 @@ test_that("S3 trait generics and vctrs static helpers are exported by name", {
 })
 
 test_that("method choice params get the choice text as their @param line", {
-  rd_db <- tryCatch(tools::Rd_db("miniextendr"), error = function(e) NULL)
-  skip_if(is.null(rd_db), "tools::Rd_db('miniextendr') unavailable — package not installed")
-  rd_text <- function(topic) {
-    pages <- vapply(rd_db, function(rd) {
-      gsub("\\s+", " ", paste(utils::capture.output(print(rd)), collapse = " "))
-    }, character(1))
-    page <- pages[grepl(paste0("\\alias{", topic, "}"), pages, fixed = TRUE)]
-    expect_length(page, 1L)
-    page[[1L]]
-  }
+  rd_text <- installed_rd_lookup()
   omittable_levels <- "One of \"low\", \"mid\", \"high\"; omitting the argument or passing the whole list means no choice."
   # `level` is a `choices(...)` param of the inherent S3 / S7 / vctrs methods
   # (an S4 method has no usage entry, so no argument docs);
@@ -505,16 +486,7 @@ test_that("no_default on an env method: bare formal, omitted is Absent", {
 })
 
 test_that("no_default: the usage line shows the bare argument and the @param line drops the omission note", {
-  rd_db <- tryCatch(tools::Rd_db("miniextendr"), error = function(e) NULL)
-  skip_if(is.null(rd_db), "tools::Rd_db('miniextendr') unavailable — package not installed")
-  rd_text <- function(topic) {
-    pages <- vapply(rd_db, function(rd) {
-      gsub("\\s+", " ", paste(utils::capture.output(print(rd)), collapse = " "))
-    }, character(1))
-    page <- pages[grepl(paste0("\\alias{", topic, "}"), pages, fixed = TRUE)]
-    expect_length(page, 1L)
-    page[[1L]]
-  }
+  rd_text <- installed_rd_lookup()
   mode_page <- rd_text("match_arg_no_default_mode")
   expect_match(mode_page, "match_arg_no_default_mode(mode)", fixed = TRUE)
   expect_match(mode_page, "One of \"Fast\", \"Safe\", \"Debug\".", fixed = TRUE)
