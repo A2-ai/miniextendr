@@ -22,6 +22,7 @@
 //! this does not establish the root lifetime or exclude borrows held elsewhere
 //! by a direct caller (the remaining lifetime-boundary work is #1427).
 
+use crate::from_r::borrow::BufferRange;
 use crate::from_r::prepared::{Prepared, native_leaf};
 use crate::from_r::{
     NativeBorrow, SexpError, SexpLengthError, SexpTypeError, TryFromSexp, map_vecsxp_batched,
@@ -34,23 +35,6 @@ use crate::{RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 struct MutableRange<T> {
     data: *mut T,
     len: usize,
-}
-
-impl<T> MutableRange<T> {
-    fn overlaps(&self, other: &Self) -> bool {
-        if self.len == 0 || other.len == 0 {
-            return false;
-        }
-        let a = self.data.addr();
-        let b = other.data.addr();
-        // Each range describes an existing R allocation. Compare integer
-        // addresses only; retain the original mutable pointer for borrowing.
-        if a <= b {
-            b - a < self.len * core::mem::size_of::<T>()
-        } else {
-            a - b < other.len * core::mem::size_of::<T>()
-        }
-    }
 }
 
 /// Validate every element and every raw buffer before creating any references.
@@ -88,7 +72,10 @@ fn map_mutable_list<T: RNativeType, U>(
             data: unsafe { T::dataptr_mut(element) },
             len,
         };
-        let overlaps = ranges.iter().any(|previous| range.overlaps(previous));
+        let bytes = BufferRange::new(range.data, range.len);
+        let overlaps = ranges
+            .iter()
+            .any(|previous| bytes.overlaps(BufferRange::new(previous.data, previous.len)));
         ranges.push(range);
         if overlaps {
             Err(SexpError::InvalidValue(
