@@ -29,6 +29,7 @@ fn sortedness_roundtrip() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn range_i32_long_vector_length_elements_and_sum() {
     let range = i32::MIN..i32::MAX;
     let len = usize::try_from(u32::MAX).unwrap();

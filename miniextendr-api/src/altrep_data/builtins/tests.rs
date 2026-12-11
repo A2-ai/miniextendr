@@ -206,3 +206,48 @@ fn cow_f64_no_na_with_na_real_is_false() {
 }
 
 // endregion
+
+#[test]
+fn integer_range_metadata_describes_missing_elements() {
+    let na = i32::MIN;
+    let lo = i64::from(na);
+    let hi = i64::from(i32::MAX);
+    assert_eq!(AltIntegerData::no_na(&(i64::MIN..i64::MIN)), Some(true));
+    assert_eq!(
+        AltIntegerData::is_sorted(&(na..na + 3)),
+        Some(Sortedness::IncreasingNaFirst)
+    );
+    assert_eq!(
+        AltIntegerData::is_sorted(&(lo - 1..lo + 3)),
+        Some(Sortedness::IncreasingNaFirst)
+    );
+    assert_eq!(
+        AltIntegerData::is_sorted(&(hi - 1..hi + 2)),
+        Some(Sortedness::Increasing)
+    );
+    assert_eq!(AltIntegerData::is_sorted(&(lo..hi + 2)), None);
+    assert_eq!(AltIntegerData::max(&(na..na + 1), true), None);
+}
+
+#[test]
+fn lazy_range_lengths_respect_r_vector_limits() {
+    let max = if usize::BITS == 64 {
+        1_i64 << 52
+    } else {
+        i64::from(i32::MAX)
+    };
+    assert_eq!(
+        AltrepLen::altrep_len(&(0_i64..max)),
+        usize::try_from(max).unwrap()
+    );
+    assert_eq!(
+        AltrepLen::altrep_len(&(0.0..max as f64)),
+        usize::try_from(max).unwrap()
+    );
+    for r in [0_i64..(max + 1), i64::MIN..i64::MAX] {
+        assert!(std::panic::catch_unwind(|| r.altrep_len()).is_err());
+    }
+    for end in [(max + 1) as f64, f64::INFINITY] {
+        assert!(std::panic::catch_unwind(|| (0.0..end).altrep_len()).is_err());
+    }
+}
