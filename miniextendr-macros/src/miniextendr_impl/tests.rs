@@ -3586,7 +3586,7 @@ fn other_class_return_strategy_detects_bare_capitalized_type_only() {
 
     let parsed = parse_impl(ClassSystem::R6, item_impl);
     let build = parsed.methods.iter().find(|m| m.ident == "build").unwrap();
-    assert_eq!(build.returns_other_class().unwrap().to_string(), "Board");
+    assert_eq!(build.return_class().unwrap().1.to_string(), "Board");
     assert_eq!(
         crate::ReturnStrategy::for_method(build),
         crate::ReturnStrategy::ReturnOtherClass
@@ -3595,7 +3595,10 @@ fn other_class_return_strategy_detects_bare_capitalized_type_only() {
     for name in ["label", "many", "count"] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert!(
-            method.returns_other_class().is_none(),
+            !matches!(
+                method.return_class(),
+                Some((crate::ReturnStrategy::ReturnOtherClass, _))
+            ),
             "{name} should not be treated as a scalar cross-class return"
         );
     }
@@ -3633,7 +3636,7 @@ fn other_class_return_strategy_detects_option_and_result_containers() {
     for name in ["maybe", "checked"] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert_eq!(
-            method.returns_other_class().unwrap().to_string(),
+            method.return_class().unwrap().1.to_string(),
             "Board",
             "{name} should resolve the Ok/Some type argument as the cross-class target"
         );
@@ -3652,13 +3655,16 @@ fn other_class_return_strategy_detects_option_and_result_containers() {
     ] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert!(
-            method.returns_other_class().is_none(),
+            !matches!(
+                method.return_class(),
+                Some((crate::ReturnStrategy::ReturnOtherClass, _))
+            ),
             "{name} should not be treated as a scalar cross-class return"
         );
     }
 
     // `Option<Self>` still takes the `ReturnSelf` strategy (checked before
-    // `returns_other_class` in `ReturnStrategy::for_method`).
+    // class wrapping in `ReturnStrategy::for_method`).
     let maybe_self = parsed
         .methods
         .iter()
@@ -3712,7 +3718,7 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
     for name in ["many", "maybe_many", "checked_many", "many_handles"] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert_eq!(
-            method.returns_other_class_list().unwrap().to_string(),
+            method.return_class().unwrap().1.to_string(),
             "Board",
             "{name} should resolve the Vec element type as the cross-class target"
         );
@@ -3721,22 +3727,19 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
             crate::ReturnStrategy::ReturnOtherClassList
         );
         // The two families never overlap on one method.
-        assert!(method.returns_other_class().is_none());
+        assert!(!matches!(
+            method.return_class(),
+            Some((crate::ReturnStrategy::ReturnOtherClass, _))
+        ));
     }
 
-    // `Vec<Self>` (#1375): the syntactic detector has no impl-ident
-    // visibility, so `returns_other_class_list()` stays `None` (unlike the
-    // spelled-out-name siblings above), but `returns_self_list()` reports the
-    // shape and `ReturnStrategy::for_method` takes the same
-    // `ReturnOtherClassList` path — the concrete name is substituted later, at
-    // `with_return_class_from_method` (see the r6 emission test below).
+    // The writer substitutes the enclosing Rust type for the inferred `Self`.
     let many_selves = parsed
         .methods
         .iter()
         .find(|m| m.ident == "many_selves")
         .unwrap();
-    assert!(many_selves.returns_other_class_list().is_none());
-    assert!(many_selves.returns_self_list());
+    assert_eq!(many_selves.return_class().unwrap().1, "Self");
     assert_eq!(
         crate::ReturnStrategy::for_method(many_selves),
         crate::ReturnStrategy::ReturnOtherClassList
@@ -3752,12 +3755,11 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
     ] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert!(
-            method.returns_other_class_list().is_none(),
+            !matches!(
+                method.return_class(),
+                Some((crate::ReturnStrategy::ReturnOtherClassList, _))
+            ),
             "{name} should not be treated as a list cross-class return"
-        );
-        assert!(
-            !method.returns_self_list(),
-            "{name} should not be treated as a Vec<Self> cross-class return"
         );
         assert_eq!(
             crate::ReturnStrategy::for_method(method),
@@ -3771,7 +3773,7 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
     // #1375: the explicit-handle spelling `ExternalPtr<Class>` wraps
     // identically to a bare `Class` return (`IntoR for ExternalPtr<T>`
     // already produces a bare `EXTPTRSXP`), including through the
-    // `Option`/`Result` wrappers `returns_other_class` recognizes for the
+    // `Option`/`Result` wrappers recognized for the
     // bare-name case.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Builder {
@@ -3779,6 +3781,9 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
             pub fn maybe_handle(&self) -> Option<ExternalPtr<Board>> { unimplemented!() }
             pub fn checked_handle(&self) -> Result<ExternalPtr<Board>, String> { unimplemented!() }
             pub fn null_on_err_handle(&self) -> Result<ExternalPtr<Board>, ()> { unimplemented!() }
+            pub fn maybe_self(&self) -> Option<ExternalPtr<Self>> { unimplemented!() }
+            pub fn checked_selves(&self) -> Result<Vec<ExternalPtr<Self>>, String> { unimplemented!() }
+            pub fn null_self(&self) -> Result<ExternalPtr<Self>, ()> { unimplemented!() }
         }
     };
 
@@ -3787,7 +3792,7 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
     for name in ["handle", "maybe_handle", "checked_handle"] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert_eq!(
-            method.returns_other_class().unwrap().to_string(),
+            method.return_class().unwrap().1.to_string(),
             "Board",
             "{name} should resolve the ExternalPtr-wrapped type as the cross-class target"
         );
@@ -3795,8 +3800,30 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
             crate::ReturnStrategy::for_method(method),
             crate::ReturnStrategy::ReturnOtherClass
         );
-        assert!(method.returns_other_class_list().is_none());
+        assert!(!matches!(
+            method.return_class(),
+            Some((crate::ReturnStrategy::ReturnOtherClassList, _))
+        ));
     }
+
+    for (name, expected) in [
+        ("maybe_self", crate::ReturnStrategy::ReturnOtherClass),
+        (
+            "checked_selves",
+            crate::ReturnStrategy::ReturnOtherClassList,
+        ),
+    ] {
+        let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
+        let (strategy, class) = method.return_class().unwrap();
+        assert_eq!(strategy, expected);
+        assert_eq!(class, "Self");
+    }
+    let null_self = parsed
+        .methods
+        .iter()
+        .find(|m| m.ident == "null_self")
+        .unwrap();
+    assert!(null_self.return_class().is_none());
 
     // `Result<ExternalPtr<Board>, ()>` keeps the existing NULL-on-Err
     // exclusion — the unit-error check runs before peeling ExternalPtr.
@@ -3805,7 +3832,7 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
         .iter()
         .find(|m| m.ident == "null_on_err_handle")
         .unwrap();
-    assert!(null_on_err.returns_other_class().is_none());
+    assert!(null_on_err.return_class().is_none());
     assert_eq!(
         crate::ReturnStrategy::for_method(null_on_err),
         crate::ReturnStrategy::Direct
@@ -4010,7 +4037,7 @@ fn r6_vec_self_return_emits_write_time_list_marker_with_receiver_class() {
     // #1375: `-> Vec<Self>` inside `impl Board` must substitute the receiver
     // class name ("Board") into the write-time list marker even though the
     // syntactic detector can't see it — `ReturnStrategy::for_method` routes
-    // through `returns_self_list()`, and `with_return_class_from_method`
+    // through the inferred list strategy, and `with_return_class_from_method`
     // substitutes `type_ident.to_string()`.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Board {
@@ -4046,7 +4073,7 @@ fn r6_vec_self_return_uses_rust_type_name_not_class_name_override() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Board {
             pub fn new() -> Self { unimplemented!() }
-            pub fn replicate(&self, n: i32) -> Vec<Self> { unimplemented!() }
+            pub fn replicate(&self, n: i32) -> Vec<ExternalPtr<Self>> { unimplemented!() }
         }
     };
 
