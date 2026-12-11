@@ -227,7 +227,15 @@ impl SEXP {
     /// in R's global symbol table and never garbage collected.
     #[inline]
     pub fn install_char(charsxp: SEXP) -> SEXP {
-        unsafe { Rf_installChar(charsxp) }
+        assert_eq!(crate::SexpExt::type_of(&charsxp), SEXPTYPE::CHARSXP);
+        // R checks the byte limit after translating the name to the native
+        // encoding. Keep its input rooted while the callback boundary allocates.
+        // The returned symbol is interned for the rest of the session.
+        unsafe {
+            let _root = crate::OwnedProtect::new(charsxp);
+            crate::unwind_protect::call_r_callback(|| Rf_installChar(charsxp))
+        }
+        .unwrap_or_else(|err| panic!("R symbol installation failed: {err}"))
     }
 
     /// Create an R symbol (SYMSXP) from a Rust `&str`.
@@ -236,6 +244,14 @@ impl SEXP {
     /// The symbol is interned and never garbage collected.
     #[inline]
     pub fn symbol(name: &str) -> SEXP {
+        if name.is_ascii() {
+            // ASCII denotes the same symbol in native and UTF-8 encodings.
+            return unsafe { crate::expression::RSymbol::new(name) }.as_sexp();
+        }
+        assert!(
+            !name.as_bytes().contains(&0),
+            "symbol name must not contain null bytes"
+        );
         Self::install_char(Self::charsxp(name))
     }
 

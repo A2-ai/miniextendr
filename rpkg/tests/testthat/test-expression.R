@@ -253,8 +253,13 @@ test_that("RSymbol::new interns the symbol R's as.name() gives", {
   # A name that isn't syntactic, and one that isn't ASCII.
   expect_identical(expr_symbol("my var"), as.name("my var"))
   expect_identical(expr_symbol("café"), as.name("café"))
-  # R refuses an empty name with its own error.
+  # Both rejected names must unwind the fixture's Rust frame.
+  before <- miniextendr:::quoted_sentinel_drops()
   expect_error(expr_symbol(""), "zero-length variable name")
+  expect_error(expr_symbol(strrep("a", 10001L)), "10000 bytes")
+  expect_identical(miniextendr:::quoted_sentinel_drops(), before + 2L)
+  longest <- strrep("a", 10000L)
+  expect_identical(expr_symbol(longest), as.name(longest))
 })
 
 test_that("an RSymbol call argument is a variable reference", {
