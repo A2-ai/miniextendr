@@ -397,39 +397,57 @@ fn test_coercion() {
 }
 
 /// The `Option<T>` / `Vec<Option<T>>` forms of the native types convert
-/// through their own coerced helpers; those of the other numeric types keep
+/// through their own coerced conversions; those of the other numeric types keep
 /// `TryFromSexp`, which already reads every numeric source (#2274).
 #[test]
 fn test_coercion_of_optional_types() {
     let builder = RustConversionBuilder::new().with_coerce_param("x".to_string());
     for (ty, helper) in [
-        ("Option<bool>", "try_from_sexp_coerced_option_bool"),
-        ("Vec<Option<bool>>", "try_from_sexp_coerced_option_bool_vec"),
-        ("Option<i32>", "try_from_sexp_coerced_option_i32"),
+        (
+            "Option<bool>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: bool >"),
+        ),
+        (
+            "Vec<Option<bool>>",
+            &coerced_read(
+                ":: std :: vec :: Vec < :: core :: option :: Option < :: core :: primitive :: bool > >",
+            ),
+        ),
+        (
+            "Option<i32>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: i32 >"),
+        ),
         (
             "::std::vec::Vec<::core::option::Option<i32>>",
-            "try_from_sexp_coerced_option_i32_vec",
+            &coerced_read(
+                ":: std :: vec :: Vec < :: core :: option :: Option < :: core :: primitive :: i32 > >",
+            ),
         ),
-        ("Option<f64>", "try_from_sexp_coerced_option_f64"),
-        ("Vec<Option<f64>>", "try_from_sexp_coerced_option_f64_vec"),
+        (
+            "Option<f64>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: f64 >"),
+        ),
+        (
+            "Vec<Option<f64>>",
+            &coerced_read(
+                ":: std :: vec :: Vec < :: core :: option :: Option < :: core :: primitive :: f64 > >",
+            ),
+        ),
     ] {
         let s = conversion_text(&builder, &format!("x: {ty}"));
-        assert!(
-            s.contains(&format!(":: miniextendr_api :: from_r :: {helper} (")),
-            "{ty}: {s}"
-        );
+        assert!(s.contains(&format!("{helper} (")), "{ty}: {s}");
     }
     for ty in ["Option<u16>", "Vec<Option<i64>>", "Option<f32>"] {
         let s = conversion_text(&builder, &format!("x: {ty}"));
-        assert!(!s.contains("try_from_sexp_coerced"), "{ty}: {s}");
+        assert!(!s.contains("TryFromSexpCoerced"), "{ty}: {s}");
         assert!(s.contains("TryFromSexp :: try_from_sexp"), "{ty}: {s}");
     }
     // Without `coerce`, the bare conversion.
     let s = conversion_text(&RustConversionBuilder::new(), "x: Option<i32>");
-    assert!(!s.contains("try_from_sexp_coerced"), "{s}");
+    assert!(!s.contains("TryFromSexpCoerced"), "{s}");
 }
 
-/// A `Nullable<T>` converts through `Option<T>`'s coerced helper and wraps
+/// A `Nullable<T>` converts through `Option<T>`'s coerced conversion and wraps
 /// its value, under `Missing` inside the read (#2294); a non-native numeric
 /// `Nullable<T>` keeps its own `TryFromSexp`, which reads every source.
 #[test]
@@ -437,17 +455,23 @@ fn test_coercion_of_nullable_types() {
     let builder = RustConversionBuilder::new().with_coerce_param("x".to_string());
     let api = ":: miniextendr_api ::";
     for (ty, helper) in [
-        ("Nullable<i32>", "try_from_sexp_coerced_option_i32"),
+        (
+            "Nullable<i32>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: i32 >"),
+        ),
         (
             "miniextendr_api::Nullable<f64>",
-            "try_from_sexp_coerced_option_f64",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: f64 >"),
         ),
-        ("Nullable<bool>", "try_from_sexp_coerced_option_bool"),
+        (
+            "Nullable<bool>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: bool >"),
+        ),
     ] {
         let s = conversion_text(&builder, &format!("x: {ty}"));
         assert!(
             s.contains(&format!(
-                ":: core :: result :: Result :: map ({api} from_r :: {helper} (arg_0) , {api} Nullable)"
+                ":: core :: result :: Result :: map ({helper} (arg_0) , {api} Nullable)"
             )),
             "{ty}: {s}"
         );
@@ -455,12 +479,13 @@ fn test_coercion_of_nullable_types() {
     let s = conversion_text(&builder, "x: Missing<Nullable<i32>>");
     assert!(
         s.contains(&format!(
-            "{api} missing :: __mx_missing_or (arg_0 , | __mx_sexp | :: core :: result :: Result :: map ({api} from_r :: try_from_sexp_coerced_option_i32 (__mx_sexp) , {api} Nullable) ,)"
+            "{api} missing :: __mx_missing_or (arg_0 , | __mx_sexp | :: core :: result :: Result :: map ({} (__mx_sexp) , {api} Nullable) ,)",
+            coerced_read(":: core :: option :: Option < :: core :: primitive :: i32 >")
         )),
         "{s}"
     );
     let s = conversion_text(&builder, "x: Nullable<u16>");
-    assert!(!s.contains("try_from_sexp_coerced"), "{s}");
+    assert!(!s.contains("TryFromSexpCoerced"), "{s}");
     assert!(s.contains("TryFromSexp :: try_from_sexp (arg_0)"), "{s}");
     // `Vec<Nullable<T>>` has no conversion, so no mapping either.
     assert!(
@@ -1108,20 +1133,26 @@ fn no_na_checks_the_coerced_argument_before_conversion() {
 }
 
 /// A coerced `Missing<T>` reads the sentinel as `Absent` and a present
-/// argument through `T`'s coerced helper; the non-native numeric types keep
+/// argument through `T`'s coerced conversion; the non-native numeric types keep
 /// `Missing<T>`'s own `TryFromSexp` (#2274).
 #[test]
 fn coerced_missing_wraps_the_helper() {
     let builder = RustConversionBuilder::new().with_coerce_param("x".to_string());
     for (ty, helper) in [
-        ("Missing<i32>", "try_from_sexp_coerced_i32"),
-        ("Missing<Option<f64>>", "try_from_sexp_coerced_option_f64"),
-        ("Missing<Vec<bool>>", "try_from_sexp_coerced_bool_vec"),
+        ("Missing<i32>", &coerced_read(":: core :: primitive :: i32")),
+        (
+            "Missing<Option<f64>>",
+            &coerced_read(":: core :: option :: Option < :: core :: primitive :: f64 >"),
+        ),
+        (
+            "Missing<Vec<bool>>",
+            &coerced_read(":: std :: vec :: Vec < :: core :: primitive :: bool >"),
+        ),
     ] {
         let s = conversion_text(&builder, &format!("x: {ty}"));
         assert!(
             s.contains(&format!(
-                ":: miniextendr_api :: missing :: __mx_missing_or (arg_0 , :: miniextendr_api :: from_r :: {helper} ,)"
+                ":: miniextendr_api :: missing :: __mx_missing_or (arg_0 , {helper} ,)"
             )),
             "{ty}: {s}"
         );
@@ -1186,7 +1217,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
 
     let s = conversion_text(&builder, "_cond: Quoted<'a>");
     assert!(
-        s.contains("let _cond : Quoted < '_ > = match unsafe { :: miniextendr_api :: Quoted :: from_wrapper_arg (& arg_0) }"),
+        s.contains("let _cond : Quoted < '_ > = match unsafe { :: miniextendr_api :: Quoted :: __mx_from_wrapper_arg (& arg_0) }"),
         "{s}"
     );
     assert!(
@@ -1198,7 +1229,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
     let s = conversion_text(&builder, "cols: Missing<Quosure>");
     assert_eq!(
         s,
-        "let cols : Missing < Quosure > = unsafe { :: miniextendr_api :: Quosure :: missing_from_wrapper_arg (& arg_0) } ;"
+        "let cols : Missing < Quosure > = unsafe { :: miniextendr_api :: Quosure :: __mx_missing_from_wrapper_arg (& arg_0) } ;"
     );
 
     for src in ["cond: Quoted", "cols: Missing<Quosure<'_>>"] {
@@ -1240,12 +1271,12 @@ fn test_lazy_dots_binds_from_the_wrapper_frame_in_every_context() {
         let s = conversion_text(&builder, "rest: LazyDots<'a>");
         assert_eq!(
             s,
-            "let rest : LazyDots < '_ > = unsafe { :: miniextendr_api :: LazyDots :: from_wrapper_arg (& arg_0) } ;"
+            "let rest : LazyDots < '_ > = unsafe { :: miniextendr_api :: LazyDots :: __mx_from_wrapper_arg (& arg_0) } ;"
         );
         let s = conversion_text(&builder, "_rest: miniextendr_api::LazyDots");
         assert_eq!(
             s,
-            "let _rest : miniextendr_api :: LazyDots = unsafe { :: miniextendr_api :: LazyDots :: from_wrapper_arg (& arg_0) } ;"
+            "let _rest : miniextendr_api :: LazyDots = unsafe { :: miniextendr_api :: LazyDots :: __mx_from_wrapper_arg (& arg_0) } ;"
         );
         let syn::FnArg::Typed(pat_type) = parse_param("rest: LazyDots") else {
             unreachable!()
@@ -1403,4 +1434,12 @@ fn character_borrows_have_no_native_borrow_metadata() {
         let ty: syn::Type = syn::parse_str(ty).unwrap();
         assert!(owned_string_storage(&ty, &syn::parse_quote!(__owned_text)).is_none());
     }
+}
+
+/// The read a `coerce` parameter of the mapped type `ty` converts through,
+/// as token text.
+fn coerced_read(ty: &str) -> String {
+    format!(
+        "< {ty} as :: miniextendr_api :: from_r :: TryFromSexpCoerced > :: try_from_sexp_coerced"
+    )
 }

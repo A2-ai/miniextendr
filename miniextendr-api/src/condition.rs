@@ -249,7 +249,7 @@ pub enum ConditionKind {
     Condition,
     /// An argument error (`kind = "conversion"`): raised by
     /// [`crate::arg_error!`] / [`ArgError::raise`] (built by
-    /// [`RCondition::arg_error`]), and a failed argument conversion once
+    /// [`RCondition::__mx_arg_error`]), and a failed argument conversion once
     /// reconstructed across a package boundary.
     Conversion,
 }
@@ -485,8 +485,7 @@ impl RCondition {
     /// [`ErrParts`] (message, class, data, call choice) that
     /// `crate::error_value::condition_parts_value` builds the tagged value
     /// from.
-    #[doc(hidden)]
-    pub fn into_parts(self) -> (&'static str, ErrParts) {
+    pub(crate) fn into_parts(self) -> (&'static str, ErrParts) {
         (
             self.kind.as_str(),
             ErrParts {
@@ -542,11 +541,11 @@ impl RCondition {
     /// argument error of parameter `param` (its R name) with `message`.
     ///
     /// `kind = "conversion"`, `e$param` as the only data field, and the class
-    /// [`CONVERSION_ERROR_CLASS_MARKER`], which the generated R replaces with
+    /// `CONVERSION_ERROR_CLASS_MARKER`, which the generated R replaces with
     /// the crate's `conversion_error_class`: the condition the wrapper's own
     /// argument checks raise (`.miniextendr_arg_error`).
     #[doc(hidden)]
-    pub fn arg_error(param: impl Into<String>, message: String, call: ConditionCall) -> Self {
+    pub fn __mx_arg_error(param: impl Into<String>, message: String, call: ConditionCall) -> Self {
         RCondition {
             kind: ConditionKind::Conversion,
             message,
@@ -577,10 +576,9 @@ impl RCondition {
 /// ([`crate::unwind_protect::with_r_unwind_protect_shim`]): the condition is
 /// raised by another package's wrapper, and takes the implementing package's
 /// classes, as from that package's own wrapper.
-#[doc(hidden)]
-pub const CONVERSION_ERROR_CLASS_MARKER: &str = ".miniextendr_conversion_error_class";
+pub(crate) const CONVERSION_ERROR_CLASS_MARKER: &str = ".miniextendr_conversion_error_class";
 
-/// `class` with [`CONVERSION_ERROR_CLASS_MARKER`] replaced by `crate_classes`,
+/// `class` with `CONVERSION_ERROR_CLASS_MARKER` replaced by `crate_classes`,
 /// in place, as the generated `.miniextendr_raise_condition` replaces it in R.
 /// A raising guard has no generated R to do it, so it calls this with
 /// [`crate_conversion_error_class`].
@@ -632,7 +630,7 @@ pub(crate) fn crate_conversion_error_class() -> &'static [&'static str] {
 /// and call choice: [`error!`](crate::error!) / [`rust_error!`](crate::rust_error!),
 /// [`warning!`](crate::warning!), [`message!`](crate::message!),
 /// [`condition!`](crate::condition!), [`RCondition::raise`], the argument and
-/// conversion errors ([`RCondition::arg_error`]) and the `ExternalPtr` type
+/// conversion errors ([`RCondition::__mx_arg_error`]) and the `ExternalPtr` type
 /// errors. An `Err` can be raised again with [`RCondition::raise`] or queued
 /// with [`RCondition::defer`].
 ///
@@ -1411,7 +1409,7 @@ macro_rules! rust_condition {
 ///
 /// A `macro_rules!` macro cannot read `[package.metadata.miniextendr]`, so the
 /// tagged condition value carries the marker class
-/// [`CONVERSION_ERROR_CLASS_MARKER`]
+/// `CONVERSION_ERROR_CLASS_MARKER`
 /// and the generated wrapper's `.miniextendr_raise_condition` replaces it with
 /// `.miniextendr_conversion_error_class`, the binding its own checks use. Across
 /// a trait-ABI call the consumer package's wrapper raises the condition, so
@@ -1491,7 +1489,7 @@ macro_rules! arg_error {
         $crate::arg_error!(@no_class_or_data)
     };
     (@param $call:expr; param = $param:expr, $($arg:tt)+) => {
-        ::std::panic::panic_any($crate::condition::RCondition::arg_error(
+        ::std::panic::panic_any($crate::condition::RCondition::__mx_arg_error(
             $param,
             ::std::format!($($arg)+),
             $call,
@@ -1799,7 +1797,7 @@ pub trait RConditionData {
     /// call the function builds; the default keeps the call the transport
     /// captured. Honoured by `defer_*` and by `Result` returns; an
     /// argument-conversion error always keeps the call (see
-    /// [`conversion_err_parts`]). `#[condition(call = none)]` or
+    /// `conversion_err_parts`). `#[condition(call = none)]` or
     /// `#[condition(call = <expr>)]` on a derived type or variant overrides
     /// this.
     fn call(&self) -> ConditionCall {
@@ -2231,7 +2229,7 @@ impl ArgError {
     /// condition is the one the generated wrapper raises for that parameter;
     /// see [`crate::arg_error!`].
     pub fn raise(self) -> ! {
-        std::panic::panic_any(RCondition::arg_error(
+        std::panic::panic_any(RCondition::__mx_arg_error(
             self.param,
             self.message,
             ConditionCall::Inherit,
@@ -2781,8 +2779,7 @@ const CONVERSION_RUST_TYPE_FIELD: &str = "rust_type";
 ///   the error type's [`RConditionData::call`] says: the R-side checks
 ///   (`.miniextendr_arg_error`) raise the same condition with the call
 ///   (#1591), and an argument error must not differ by which side caught it.
-#[doc(hidden)]
-pub fn conversion_err_parts(
+pub(crate) fn conversion_err_parts(
     prefix: &str,
     param: &str,
     rust_type: Option<&str>,
@@ -2842,8 +2839,7 @@ pub fn conversion_err_parts(
 /// the classes `crate_class` (the crate's `conversion_error_class`), and
 /// `param` as the only data field, `e$param`. No `rust_type`: the R guard
 /// has none, and the two paths raise one condition.
-#[doc(hidden)]
-pub fn arg_check_parts(message: &str, param: &str, crate_class: &[&str]) -> ErrParts {
+pub(crate) fn arg_check_parts(message: &str, param: &str, crate_class: &[&str]) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,

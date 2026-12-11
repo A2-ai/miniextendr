@@ -47,8 +47,9 @@ mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
 mod borrowed;
+pub use borrowed::DataFrameRowBorrow;
 #[doc(hidden)]
-pub use borrowed::{DataFrameRowBorrow, StringColumn};
+pub use borrowed::StringColumn;
 
 // region: Error type
 
@@ -1666,7 +1667,10 @@ impl<Df: ColumnarFrame<Row>, Row> FromRowsParSequential<Df, Row> for &FromRowsPa
 /// renamed import, another path) moves its values into and out of that column
 /// through this identity, so the derive needs no name resolution: a spelling
 /// of the column's type passes, and any other type is refused at the field.
-#[doc(hidden)]
+///
+/// Its one impl is the identity, `impl<T> SameColumn<T> for T`; the derive
+/// names it, and an error naming it means two variants give the same-named
+/// field different types.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` field can't share a column of `{T}`",
     label = "the same-named fields of every variant share one column, typed as the first variant writes it",
@@ -1819,11 +1823,13 @@ macro_rules! __dataframe_row_when_rayon {
 /// The orphan rule forbids the derive from writing `impl IntoDataFrame for Vec<Row>` in the user
 /// crate: both `IntoDataFrame` and `Vec` are foreign there, and `Row` only appears *covered*
 /// inside `Vec<_>`, so there is no uncovered local type. Instead the derive implements this
-/// `#[doc(hidden)]` trait on the local `Row` type (legal — `Row` is local), and `miniextendr_api`
+/// trait on the local `Row` type (legal — `Row` is local), and `miniextendr_api`
 /// carries the blanket [`IntoDataFrame`] / [`FromDataFrame`] impls for `Vec<T: DataFrameRowConvert>`
 /// below (legal — `IntoDataFrame` is local *here*). Users still call the public
 /// `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(df)?` verbs.
-#[doc(hidden)]
+///
+/// `#[derive(DataFrameRow)]` implements it; it is not implemented by hand. A
+/// `Vec<Row>` that has no data.frame conversion means `Row` lacks the derive.
 pub trait DataFrameRowConvert: Sized {
     /// Build a [`DataFrame`] from a row vector (sequential).
     fn rows_into_dataframe(rows: Vec<Self>) -> Result<DataFrame, DataFrameError>;
@@ -1894,13 +1900,14 @@ impl<T: DataFrameRowConvert> FromDataFrame for Vec<T> {
 ///
 /// Same orphan-rule bridge as [`DataFrameRowConvert`]: the derive cannot write
 /// `impl IntoDataFrameSplit for Vec<Row>` in the user crate (`Row` is covered by `Vec<_>`), so
-/// it implements this `#[doc(hidden)]` trait on the local enum type and `miniextendr_api`
+/// it implements this trait on the local enum type and `miniextendr_api`
 /// carries the blanket [`IntoDataFrameSplit`] impl for `Vec<T: DataFrameRowSplit>` below.
 ///
 /// Deliberately a **separate** bridge from [`DataFrameRowConvert`]: the split representation
 /// only exists for enums, and a method here (even defaulted) would grow the verb onto every
 /// struct row type. Users call the public `rows.into_dataframe_split()` verb.
-#[doc(hidden)]
+///
+/// `#[derive(DataFrameRow)]` implements it for an enum; it is not implemented by hand.
 pub trait DataFrameRowSplit: Sized {
     /// Partition a row vector by variant into one `data.frame` per variant.
     fn rows_into_dataframe_split(rows: Vec<Self>) -> DataFrameShape;

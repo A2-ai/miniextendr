@@ -7,8 +7,21 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 
-mod sealed {
-    pub trait Owner {}
+/// The sealed half of [`SidecarOwner`] / [`SidecarOwnerMut`]: the borrow
+/// each handle gives the sidecar accessors. Outside this crate the module is
+/// unreachable, so no other type can implement the public traits.
+pub(crate) mod sealed {
+    use super::{ExternalPtrMut, ExternalPtrRef, TypedExternal};
+
+    pub trait Owner<T: TypedExternal + ?Sized> {
+        /// The value, borrowed shared, with its R object.
+        fn sidecar_read(&self) -> ExternalPtrRef<'_, T>;
+    }
+
+    pub trait OwnerMut<T: TypedExternal + ?Sized>: Owner<T> {
+        /// The value, borrowed exclusively, with its R object.
+        fn sidecar_write(&mut self) -> ExternalPtrMut<'_, T>;
+    }
 }
 
 /// A handle that reaches a concrete value together with its R object, for
@@ -19,19 +32,14 @@ mod sealed {
 /// handles: an `ExternalPtr` borrows its value for the read, a view already
 /// holds the borrow. Implementations are sealed because the owner and data
 /// must describe the same allocation.
-pub trait SidecarOwner<T: TypedExternal + ?Sized>: sealed::Owner {
-    /// The value, borrowed shared, with its R object.
-    #[doc(hidden)]
-    fn __mx_read(&self) -> ExternalPtrRef<'_, T>;
-}
+pub trait SidecarOwner<T: TypedExternal + ?Sized>: sealed::Owner<T> {}
 
 /// A handle accepted by generated sidecar setters: an
 /// [`ExternalPtr`](super::ExternalPtr), which borrows its value exclusively
 /// for the write, or an [`ExternalPtrMut`].
-pub trait SidecarOwnerMut<T: TypedExternal + ?Sized>: SidecarOwner<T> {
-    /// The value, borrowed exclusively, with its R object.
-    #[doc(hidden)]
-    fn __mx_write(&mut self) -> ExternalPtrMut<'_, T>;
+pub trait SidecarOwnerMut<T: TypedExternal + ?Sized>:
+    SidecarOwner<T> + sealed::OwnerMut<T>
+{
 }
 
 /// Where a shared view gets its value: the `RefCell` borrow it holds, or a
@@ -152,7 +160,7 @@ impl<'a, T: TypedExternal> ExternalPtrRef<'a, T> {
     /// stay rooted for `'a`; the slot reference alone does not root it. The cell
     /// must remain valid for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
+    pub unsafe fn __mx_from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
         Self::from_guard(owner, borrow_value(unsafe { &*cell }))
     }
 }
@@ -210,7 +218,7 @@ impl<'a, T: TypedExternal> ExternalPtrMut<'a, T> {
     /// stay rooted for `'a`; the slot reference alone does not root it. The cell
     /// must remain valid for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
+    pub unsafe fn __mx_from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
         Self::from_guard(owner, borrow_value_mut(unsafe { &*cell }))
     }
 }
@@ -266,32 +274,34 @@ impl<T: TypedExternal + ?Sized + fmt::Display> fmt::Display for ExternalPtrMut<'
     }
 }
 
-impl<T: TypedExternal> sealed::Owner for super::ExternalPtr<T> {}
-impl<T: TypedExternal + ?Sized> sealed::Owner for ExternalPtrRef<'_, T> {}
-impl<T: TypedExternal + ?Sized> sealed::Owner for ExternalPtrMut<'_, T> {}
-
-impl<T: TypedExternal> SidecarOwner<T> for super::ExternalPtr<T> {
-    fn __mx_read(&self) -> ExternalPtrRef<'_, T> {
+impl<T: TypedExternal> sealed::Owner<T> for super::ExternalPtr<T> {
+    fn sidecar_read(&self) -> ExternalPtrRef<'_, T> {
         self.borrow()
     }
 }
-impl<T: TypedExternal + ?Sized> SidecarOwner<T> for ExternalPtrRef<'_, T> {
-    fn __mx_read(&self) -> ExternalPtrRef<'_, T> {
+impl<T: TypedExternal + ?Sized> sealed::Owner<T> for ExternalPtrRef<'_, T> {
+    fn sidecar_read(&self) -> ExternalPtrRef<'_, T> {
         self.rb()
     }
 }
-impl<T: TypedExternal + ?Sized> SidecarOwner<T> for ExternalPtrMut<'_, T> {
-    fn __mx_read(&self) -> ExternalPtrRef<'_, T> {
+impl<T: TypedExternal + ?Sized> sealed::Owner<T> for ExternalPtrMut<'_, T> {
+    fn sidecar_read(&self) -> ExternalPtrRef<'_, T> {
         self.rb()
     }
 }
-impl<T: TypedExternal> SidecarOwnerMut<T> for super::ExternalPtr<T> {
-    fn __mx_write(&mut self) -> ExternalPtrMut<'_, T> {
+impl<T: TypedExternal> sealed::OwnerMut<T> for super::ExternalPtr<T> {
+    fn sidecar_write(&mut self) -> ExternalPtrMut<'_, T> {
         self.borrow_mut()
     }
 }
-impl<T: TypedExternal + ?Sized> SidecarOwnerMut<T> for ExternalPtrMut<'_, T> {
-    fn __mx_write(&mut self) -> ExternalPtrMut<'_, T> {
+impl<T: TypedExternal + ?Sized> sealed::OwnerMut<T> for ExternalPtrMut<'_, T> {
+    fn sidecar_write(&mut self) -> ExternalPtrMut<'_, T> {
         self.rb_mut()
     }
 }
+
+impl<T: TypedExternal> SidecarOwner<T> for super::ExternalPtr<T> {}
+impl<T: TypedExternal + ?Sized> SidecarOwner<T> for ExternalPtrRef<'_, T> {}
+impl<T: TypedExternal + ?Sized> SidecarOwner<T> for ExternalPtrMut<'_, T> {}
+impl<T: TypedExternal> SidecarOwnerMut<T> for super::ExternalPtr<T> {}
+impl<T: TypedExternal + ?Sized> SidecarOwnerMut<T> for ExternalPtrMut<'_, T> {}

@@ -415,7 +415,7 @@ impl<'a> LazyDots<'a> {
     /// R's main thread; `arg` is the frame of a function with a `...` formal
     /// and stays rooted for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_wrapper_arg(arg: &'a SEXP) -> Self {
+    pub unsafe fn __mx_from_wrapper_arg(arg: &'a SEXP) -> Self {
         let env = *arg;
         assert!(
             env.is_environment(),

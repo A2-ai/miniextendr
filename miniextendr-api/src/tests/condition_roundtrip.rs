@@ -4,7 +4,7 @@
 // data through `make_rust_condition_value_with_data` + `from_tagged_sexp`.
 // They require an R runtime and are guarded by `r_test_utils::with_r_thread`.
 
-mod r_test_utils;
+use super::r_test_utils;
 
 /// The marker type of a crate that declares no `serde_error_shape!`, for the
 /// `Err` probe's marker argument (resolved only under `serde`).
@@ -652,7 +652,7 @@ fn arg_error_roundtrip() {
             } else {
                 ConditionCall::Inherit
             };
-            let cond = RCondition::arg_error("mode", "'mode' is bad".to_string(), call);
+            let cond = RCondition::__mx_arg_error("mode", "'mode' is bad".to_string(), call);
             let sexp = OwnedProtect::new(rust_condition_value(cond, None));
             let sexp = sexp.get();
             assert_eq!(sexp.vector_elt(1).string_elt_str(0), Some(kind::CONVERSION));

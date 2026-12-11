@@ -39,6 +39,10 @@ pub(crate) fn cov_fn_option_unit(flag: i32) -> Option<()> {
 }
 
 #[miniextendr]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "covers the generated `Option<T>` return path"
+)]
 pub(crate) fn cov_fn_option_value(flag: i32, _unit: ()) -> Option<i32> {
     Some(flag.abs())
 }
@@ -111,11 +115,19 @@ pub(crate) fn cov_fn_arg_plus_unnamed_dots(_count: i32, _: ...) {}
 // region: Invisible / visible return
 
 #[miniextendr]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "covers the invisible `Option<()>` return path"
+)]
 pub(crate) fn cov_fn_invisible_option() -> Option<()> {
     Some(())
 }
 
 #[miniextendr]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "covers the invisible `Result<(), E>` return path"
+)]
 pub(crate) fn cov_fn_invisible_result() -> Result<(), ()> {
     Ok(())
 }
@@ -142,6 +154,10 @@ pub(crate) fn cov_fn_attr_rng(x: i32) -> i32 {
 }
 
 #[miniextendr(unwrap_in_r)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "covers `unwrap_in_r` on a `Result` return"
+)]
 pub(crate) fn cov_fn_attr_unwrap_in_r(x: i32) -> Result<i32, &'static str> {
     Ok(x)
 }

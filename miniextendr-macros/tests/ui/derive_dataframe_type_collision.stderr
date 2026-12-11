@@ -6,7 +6,7 @@ error[E0277]: a `std::string::String` field can't share a column of `f64`
   |         |
   |         `std::string::String` doesn't satisfy the trait bound
   |
-  = help: the trait `miniextendr_api::dataframe::SameColumn<f64>` is not implemented for `std::string::String`
+  = help: the trait `SameColumn<f64>` is not implemented for `std::string::String`
   = note: to keep fields of different types in one column as text, put `#[dataframe(conflicts = "string")]` on the enum
 
 error[E0277]: a `std::string::String` field can't share a column of `f64`
@@ -15,5 +15,5 @@ error[E0277]: a `std::string::String` field can't share a column of `f64`
 9 |     B { value: String },
   |                ^^^^^^ the same-named fields of every variant share one column, typed as the first variant writes it
   |
-  = help: the trait `miniextendr_api::dataframe::SameColumn<f64>` is not implemented for `std::string::String`
+  = help: the trait `SameColumn<f64>` is not implemented for `std::string::String`
   = note: to keep fields of different types in one column as text, put `#[dataframe(conflicts = "string")]` on the enum

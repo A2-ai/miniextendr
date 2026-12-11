@@ -45,11 +45,9 @@ mod slice;
 mod stream;
 mod traits;
 
+pub use slice::{AltrepElement, AltrepFamily, AltrepSlice, family};
 #[doc(hidden)]
-pub use slice::{
-    AltrepElement, AltrepFamily, AltrepSlice, family, native_view, native_view_mut,
-    set_slice_altrep_attributes,
-};
+pub use slice::{native_view, native_view_mut, set_slice_altrep_attributes};
 
 pub use buffer::AltrepBuffer;
 pub(crate) use core::fill_region;

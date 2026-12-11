@@ -2018,9 +2018,8 @@ impl RegisterAltrep for StringArray {
 // The `#[cfg_attr(not(wasm32), distributed_slice)]` pattern matches the pattern
 // used by user-defined ALTREP types (see `miniextendr-macros/src/altrep.rs`).
 
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Float64Array() {
+extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Float64Array() {
     Float64Array::get_or_init_class();
 }
 
@@ -2029,7 +2028,6 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Float64Array() {
     crate::linkme::distributed_slice(crate::registry::MX_ALTREP_REGISTRATIONS),
     linkme(crate = crate::linkme)
 )]
-#[doc(hidden)]
 #[allow(non_upper_case_globals)]
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_Float64Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
@@ -2037,9 +2035,8 @@ static __MX_ALTREP_REG_ENTRY_builtin_arrow_Float64Array: crate::registry::Altrep
         symbol: "__mx_altrep_reg_builtin_arrow_Float64Array",
     };
 
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Int32Array() {
+extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Int32Array() {
     Int32Array::get_or_init_class();
 }
 
@@ -2048,7 +2045,6 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_Int32Array() {
     crate::linkme::distributed_slice(crate::registry::MX_ALTREP_REGISTRATIONS),
     linkme(crate = crate::linkme)
 )]
-#[doc(hidden)]
 #[allow(non_upper_case_globals)]
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_Int32Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
@@ -2056,9 +2052,8 @@ static __MX_ALTREP_REG_ENTRY_builtin_arrow_Int32Array: crate::registry::AltrepRe
         symbol: "__mx_altrep_reg_builtin_arrow_Int32Array",
     };
 
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_UInt8Array() {
+extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_UInt8Array() {
     UInt8Array::get_or_init_class();
 }
 
@@ -2067,7 +2062,6 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_UInt8Array() {
     crate::linkme::distributed_slice(crate::registry::MX_ALTREP_REGISTRATIONS),
     linkme(crate = crate::linkme)
 )]
-#[doc(hidden)]
 #[allow(non_upper_case_globals)]
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_UInt8Array: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
@@ -2075,9 +2069,8 @@ static __MX_ALTREP_REG_ENTRY_builtin_arrow_UInt8Array: crate::registry::AltrepRe
         symbol: "__mx_altrep_reg_builtin_arrow_UInt8Array",
     };
 
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_BooleanArray() {
+extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_BooleanArray() {
     BooleanArray::get_or_init_class();
 }
 
@@ -2086,7 +2079,6 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_BooleanArray() {
     crate::linkme::distributed_slice(crate::registry::MX_ALTREP_REGISTRATIONS),
     linkme(crate = crate::linkme)
 )]
-#[doc(hidden)]
 #[allow(non_upper_case_globals)]
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_BooleanArray: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {
@@ -2094,9 +2086,8 @@ static __MX_ALTREP_REG_ENTRY_builtin_arrow_BooleanArray: crate::registry::Altrep
         symbol: "__mx_altrep_reg_builtin_arrow_BooleanArray",
     };
 
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_StringArray() {
+extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_StringArray() {
     StringArray::get_or_init_class();
 }
 
@@ -2105,7 +2096,6 @@ pub extern "C-unwind" fn __mx_altrep_reg_builtin_arrow_StringArray() {
     crate::linkme::distributed_slice(crate::registry::MX_ALTREP_REGISTRATIONS),
     linkme(crate = crate::linkme)
 )]
-#[doc(hidden)]
 #[allow(non_upper_case_globals)]
 static __MX_ALTREP_REG_ENTRY_builtin_arrow_StringArray: crate::registry::AltrepRegistration =
     crate::registry::AltrepRegistration {

@@ -1676,7 +1676,8 @@ pub struct Wrapper(Vec<i32>);   // List conversion instead of ExternalPtr
 When no explicit mode attribute (`list` / `dataframe` / `externalptr`) is also
 present, `prefer = "list"` and `prefer = "dataframe"` resolve to the **same full
 mode** as their explicit counterparts. Only `prefer = "native"` has no
-explicit-mode counterpart: it generates `ExternalPtr` plus the
+explicit-mode counterpart: it generates `ExternalPtr` with
+`#[externalptr(no_into_r)]` plus the
 `PreferRNativeType` derive, whose `IntoR` needs the struct to implement
 `RNativeType` (a `#[repr(transparent)]` newtype with
 `#[derive(Clone, Copy, RNativeType)]`). See `expand_struct` in
@@ -1691,13 +1692,14 @@ explicit-mode counterpart: it generates `ExternalPtr` plus the
 | `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList`) |
 | `#[miniextendr(prefer = "dataframe")]` | Same as `#[miniextendr(dataframe)]` — full dataframe mode (`DataFrameRow` + companion type) |
 | `#[miniextendr(prefer = "externalptr")]` | ExternalPtr (explicit; identical to the no-mode-attr default) |
-| `#[miniextendr(prefer = "native")]` | `ExternalPtr` + `PreferRNativeType` (needs `RNativeType`) |
+| `#[miniextendr(prefer = "native")]` | `ExternalPtr` + `#[externalptr(no_into_r)]` + `PreferRNativeType` (needs `RNativeType`) |
 
-To keep the `PreferRNativeType` derive's concrete `IntoR` (which routes through
-`AsRNative`) from colliding with the blanket `impl<T: IntoExternalPtr> IntoR`
-(E0119, #1283), a struct-level `prefer = "native"` type deliberately does **not**
-implement `IntoExternalPtr`. As a result the `AsExternalPtr` call-site wrapper
-does not apply to such a type — its default `IntoR` is the native representation.
+`#[externalptr(no_into_r)]` keeps the `PreferRNativeType` derive's concrete
+`IntoR` (which routes through `AsRNative`) from colliding with the blanket
+`impl<T: IntoExternalPtr> IntoR` (E0119, #1283): such a type does not implement
+`IntoExternalPtr`, so its default `IntoR` is the native representation. The
+`AsExternalPtr` call-site wrapper and a function-level `prefer = "externalptr"`
+still return it as an external pointer.
 
 #### List Mode
 

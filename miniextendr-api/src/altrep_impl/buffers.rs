@@ -20,9 +20,8 @@ macro_rules! buffer_class {
         crate::$infer!(AltrepBuffer<$elem>);
         super::builtins::impl_register_altrep_builtin!(AltrepBuffer<$elem>, $class);
 
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $register() {
+        extern "C-unwind" fn $register() {
             <AltrepBuffer<$elem> as RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(

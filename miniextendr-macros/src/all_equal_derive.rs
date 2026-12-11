@@ -780,13 +780,12 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
 
     Ok(quote! {
         #[doc = #c_doc]
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
         #[allow(non_snake_case)]
         // A field's clone is spanned at its type, so a `Copy` field is
         // linted in the user's crate.
         #[allow(clippy::clone_on_copy)]
-        pub unsafe extern "C-unwind" fn #c_ident(
+        unsafe extern "C-unwind" fn #c_ident(
             x: ::miniextendr_api::SEXP,
             i: ::miniextendr_api::SEXP,
         ) -> ::miniextendr_api::SEXP {
@@ -819,12 +818,10 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        #[doc(hidden)]
         #registration
 
         /// The `all.equal()` method's R source, via distributed slice.
         #[doc = #source_location_doc]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALL_EQUAL), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #entry_ident: ::miniextendr_api::registry::AllEqualEntry =

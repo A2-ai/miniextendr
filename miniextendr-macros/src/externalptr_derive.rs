@@ -127,7 +127,7 @@
 //! the Rust accessors keep the Rust identifier. The name must be a syntactic
 //! R name, unique in the type, and not `.ptr`. A `Sidecar` field's R name is
 //! also the save format (#2215): a save names the field's slot after it
-//! (`SIDECAR_NAMES`), and a reload finds the slot by it. So
+//! (`__MX_SIDECAR_NAMES`), and a reload finds the slot by it. So
 //! renaming the Rust field keeps earlier saves readable (give it the old
 //! ident as its `name` if it had none), while renaming the R name orphans
 //! the slot in every earlier save.
@@ -280,6 +280,9 @@ struct ExternalPtrAttrs {
     /// read_only_hint = ...)`: the field methods' own errors (#1899, #1920,
     /// #2112, #2268).
     field_error: FieldErrorOptions,
+    /// `no_into_r`: leave out `IntoExternalPtr` and the `Vec<T>` element
+    /// conversion, so the type can take another `IntoR` (#1283).
+    no_into_r: bool,
 }
 
 /// `#[externalptr(field_error(class = ..., message = ..., no_field_hint = ...,
@@ -318,6 +321,9 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
     let mut class_system = ClassSystem::Env; // Default
     let mut restored: Option<RestoredOptions> = None;
     let mut field_error: Option<FieldErrorOptions> = None;
+    // Not refused when repeated: `#[miniextendr(prefer = "native")]` writes
+    // it, and the user may have written it too.
+    let mut no_into_r = false;
 
     for attr in &input.attrs {
         if attr.path().is_ident("externalptr") {
@@ -335,6 +341,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
                     "s4" => class_system = ClassSystem::S4,
                     "s7" => class_system = ClassSystem::S7,
                     "vctrs" => class_system = ClassSystem::Vctrs,
+                    "no_into_r" => no_into_r = true,
                     "restored" => {
                         if restored.is_some() {
                             return Err(meta.error("`restored(...)` is given twice"));
@@ -351,7 +358,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
                         return Err(syn::Error::new_spanned(
                             &meta.path,
                             format!(
-                                "unknown `externalptr` option '{}'; expected a class system (env, r6, s3, s4, s7, vctrs), `restored(class = ..., message = ..., refuse = ...)` or `field_error(class = ..., message = ...)`",
+                                "unknown `externalptr` option '{}'; expected a class system (env, r6, s3, s4, s7, vctrs), `no_into_r`, `restored(class = ..., message = ..., refuse = ...)` or `field_error(class = ..., message = ...)`",
                                 ident_str
                             ),
                         ));
@@ -366,6 +373,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
         class_system,
         restored: restored.unwrap_or_default(),
         field_error: field_error.unwrap_or_default(),
+        no_into_r,
     })
 }
 
@@ -913,7 +921,7 @@ pub(crate) struct SidecarSlot {
     /// identifier (#1891). Every R-facing string uses it: `.rdata_fields_T`,
     /// the `$` switch labels, the R6 binding / S7 property, the standalone
     /// `T_get_<name>()` / `T_set_<name>()` and the setter's message. A
-    /// `Sidecar` field's save slot is named by it too (`SIDECAR_NAMES`, the
+    /// `Sidecar` field's save slot is named by it too (`__MX_SIDECAR_NAMES`, the
     /// name the accessors and `__mx_visit_sidecars` pass, #2215).
     pub(crate) r_name: String,
     /// Rust type of the field, used in conversion-based getter/setter codegen.
@@ -2101,10 +2109,9 @@ fn generate_sidecar_accessors(
             #[doc = #getter_doc_lit]
             #[doc = #source_location_doc]
             #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
             #[allow(non_snake_case)]
-            pub unsafe extern "C-unwind" fn #getter_fn_name(
+            unsafe extern "C-unwind" fn #getter_fn_name(
                 x: ::miniextendr_api::SEXP,
                 #require_live: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
@@ -2131,7 +2138,6 @@ fn generate_sidecar_accessors(
         let getter_registration =
             crate::call_method_def::call_method_def(&getter_def_ident, &getter_fn_name, 2);
         c_functions.push(quote::quote! {
-            #[doc(hidden)]
             #getter_registration
         });
 
@@ -2146,10 +2152,9 @@ fn generate_sidecar_accessors(
                 #[doc = #setter_doc_lit]
                 #[doc = #source_location_doc]
                 #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-                #[doc(hidden)]
                 #[unsafe(no_mangle)]
                 #[allow(non_snake_case)]
-                pub unsafe extern "C-unwind" fn #setter_fn_name(
+                unsafe extern "C-unwind" fn #setter_fn_name(
                     x: ::miniextendr_api::SEXP,
                     value: ::miniextendr_api::SEXP,
                     #require_live: ::miniextendr_api::SEXP,
@@ -2179,7 +2184,6 @@ fn generate_sidecar_accessors(
             );
             let setter_def = crate::call_method_def::call_method_def_value(&setter_fn_name, 3);
             c_functions.push(quote::quote! {
-                #[doc(hidden)]
                 #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_SETTERS), linkme(crate = ::miniextendr_api::linkme))]
                 #[allow(non_upper_case_globals, non_snake_case)]
                 static #setter_def_ident: ::miniextendr_api::registry::SidecarSetterEntry =
@@ -2250,10 +2254,9 @@ fn generate_sidecar_accessors(
             crate::call_method_def::call_method_def(&live_def_ident, &live_fn_name, 2);
         c_functions.push(quote::quote! {
             #[doc = #live_doc]
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
             #[allow(non_snake_case)]
-            pub unsafe extern "C-unwind" fn #live_fn_name(
+            unsafe extern "C-unwind" fn #live_fn_name(
                 x: ::miniextendr_api::SEXP,
                 raise: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
@@ -2277,7 +2280,6 @@ fn generate_sidecar_accessors(
                 }
             }
 
-            #[doc(hidden)]
             #live_registration
         });
     }
@@ -2336,7 +2338,6 @@ fn generate_sidecar_accessors(
                     Span::call_site(),
                 );
                 quote::quote! {
-                    #[doc(hidden)]
                     #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_S7_SIDECAR_PROPS), linkme(crate = ::miniextendr_api::linkme))]
                     #[allow(non_upper_case_globals)]
                     static #entry_ident: ::miniextendr_api::registry::SidecarPropEntry =
@@ -2364,7 +2365,6 @@ fn generate_sidecar_accessors(
         /// Sidecar accessor R wrapper code via distributed slice.
         #[doc = #source_location_doc]
         #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #const_name_wrappers: ::miniextendr_api::registry::RWrapperEntry =
@@ -2384,7 +2384,6 @@ fn generate_sidecar_accessors(
         /// The standalone sidecar accessors, exported, internal and internal
         /// without setters, via distributed slice.
         #[doc = #source_location_doc]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_ACCESSORS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #const_name_accessors: ::miniextendr_api::registry::SidecarAccessorsEntry =
@@ -2511,7 +2510,7 @@ fn generate_typed_external(
         });
         quote::quote! {
             const R_SLOT_COUNT: usize = #count;
-            const SIDECAR_NAMES: &'static [&'static str] = &[#(#names),*];
+            const __MX_SIDECAR_NAMES: &'static [&'static str] = &[#(#names),*];
 
             fn __mx_visit_sidecars(
                 &self,
@@ -2713,23 +2712,21 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 /// 4. Generates `IntoExternalPtr` marker impl (enables `IntoR` blanket impl)
 ///    and a concrete `IntoRVecElement` impl (enables the `IntoR for Vec<T>`
 ///    blanket, so `-> Vec<MyType>` returns a `VECSXP` of external pointers —
-///    #1284). Both are suppressed when `emit_into_r_marker` is `false`, which
-///    the struct-level `#[miniextendr(prefer = "native")]` path uses so its
-///    concrete `AsRNative` `IntoR` does not collide with the blanket
-///    `IntoExternalPtr` `IntoR` (E0119, #1283).
+///    #1284). `#[externalptr(no_into_r)]` leaves both out, so another
+///    `IntoR` (the struct-level `#[miniextendr(prefer = "native")]` path's
+///    concrete `AsRNative` one, a Prefer derive, a hand-written impl) does not
+///    collide with the blanket `IntoExternalPtr` `IntoR` (E0119, #1283).
 /// 5. Generates sidecar accessor FFI functions, registration constants, and R wrappers.
 ///
 /// Returns the combined token stream of all generated items.
-pub fn derive_external_ptr(
-    input: DeriveInput,
-    emit_into_r_marker: bool,
-) -> syn::Result<TokenStream> {
+pub fn derive_external_ptr(input: DeriveInput) -> syn::Result<TokenStream> {
     // Parse the class system and the restored refusal's classes / message
     // from the #[externalptr(...)] attribute
     let ExternalPtrAttrs {
         class_system,
         restored,
         field_error,
+        no_into_r,
     } = parse_externalptr_attrs(&input)?;
 
     // Parse sidecar information from struct fields
@@ -2739,7 +2736,7 @@ pub fn derive_external_ptr(
         generate_typed_external(&input, &sidecar_info, &restored, &field_error, None, true);
     let snapshot_registration = generate_snapshot_registration(&input);
     let sidecar_rust_accessors = generate_sidecar_rust_accessors(&input, &sidecar_info);
-    let (into_external_ptr, into_r_vec_element) = if emit_into_r_marker {
+    let (into_external_ptr, into_r_vec_element) = if !no_into_r {
         (
             generate_into_external_ptr(&input),
             generate_into_r_vec_element(&input),
@@ -2776,15 +2773,13 @@ fn generate_snapshot_registration(input: &DeriveInput) -> TokenStream {
     let entry_ident =
         quote::format_ident!("__MX_SNAPSHOT_REG_ENTRY_{}", crate::naming::unraw(ident));
     quote::quote! {
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
         #[allow(non_snake_case)]
-        pub extern "C-unwind" fn #reg_fn_name() {
+        extern "C-unwind" fn #reg_fn_name() {
             ::miniextendr_api::externalptr::__mx_register_snapshot::<#ident>();
         }
 
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALTREP_REGISTRATIONS), linkme(crate = ::miniextendr_api::linkme))]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static #entry_ident: ::miniextendr_api::registry::AltrepRegistration =
             ::miniextendr_api::registry::AltrepRegistration {
@@ -2827,7 +2822,6 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
                 ));
         }
 
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static #base_vtable_name: ::miniextendr_api::abi::mx_base_vtable =
             ::miniextendr_api::abi::mx_base_vtable {
@@ -2837,7 +2831,6 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
                 data_offset: ::miniextendr_api::abi::ErasedObject::<#type_ident>::DATA_OFFSET,
             };
 
-        #[doc(hidden)]
         #[doc = #source_loc_doc]
         #[allow(non_snake_case)]
         fn #wrap_fn_name(data: #type_ident) -> *mut ::miniextendr_api::abi::mx_erased {

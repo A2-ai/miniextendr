@@ -812,7 +812,6 @@ pub unsafe trait CustomConnections {
     ///
     /// R's main thread; `description`, `mode` and `class_name` are valid C
     /// strings and `ptr` is valid for a write.
-    #[doc(hidden)]
     unsafe fn new_custom_connection(
         description: *const c_char,
         mode: *const c_char,

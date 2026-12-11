@@ -1115,7 +1115,7 @@ pub fn restore(path: &str) -> Restored {
 | Raised inside `f` | `catch_condition` |
 |---|---|
 | `error!` / `rust_error!`, `warning!`, `message!`, `condition!`, `RCondition::raise()` | `Err`, with the kind, classes, `data` and call choice |
-| an argument or conversion error (`arg_error!`, `RCondition::arg_error`), an `ExternalPtr` type error | `Err` (kind `ConditionKind::Conversion` / `Error`) |
+| an argument or conversion error (`arg_error!`, `RCondition::__mx_arg_error`), an `ExternalPtr` type error | `Err` (kind `ConditionKind::Conversion` / `Error`) |
 | an R error, interrupt or other R exit crossing the Rust frames (R code run through `eval_with_handlers`, `with_r_unwind_protect`, ...) | resumed: R carries on to where it was jumping |
 | a plain `panic!()` or any other payload | resumed: it becomes an R error at the boundary, with its source location |
 

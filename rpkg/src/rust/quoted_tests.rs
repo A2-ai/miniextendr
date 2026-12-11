@@ -611,7 +611,7 @@ pub fn gc_stress_quoted() -> i32 {
         ));
         let arg = OwnedProtect::new(List::from_raw_values(vec![expr.get(), R_GlobalEnv]).as_sexp());
         let arg_sexp = arg.get();
-        let quoted = Quoted::from_wrapper_arg(&arg_sexp).expect("an argument was passed");
+        let quoted = Quoted::__mx_from_wrapper_arg(&arg_sexp).expect("an argument was passed");
         assert!(quoted.as_name().expect("text").is_none());
 
         // A data mask with both columns, from a named list built here.
@@ -627,14 +627,14 @@ pub fn gc_stress_quoted() -> i32 {
 
         // `Missing<Quoted>` on the missing-argument sentinel.
         let missing = SEXP::missing_arg();
-        assert!(Quoted::missing_from_wrapper_arg(&missing).is_missing());
+        assert!(Quoted::__mx_missing_from_wrapper_arg(&missing).is_missing());
 
         // A string as a name.
         let name = OwnedProtect::new(SEXP::scalar_string_from_str("col"));
         let named =
             OwnedProtect::new(List::from_raw_values(vec![name.get(), R_GlobalEnv]).as_sexp());
         let named_sexp = named.get();
-        let named = Quoted::from_wrapper_arg(&named_sexp).expect("an argument was passed");
+        let named = Quoted::__mx_from_wrapper_arg(&named_sexp).expect("an argument was passed");
         assert_eq!(named.as_name().expect("text"), Some("col"));
 
         total

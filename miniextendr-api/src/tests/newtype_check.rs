@@ -3,14 +3,14 @@
 //! `TryFromSexpElement` impl: the scalar and every container of a newtype run
 //! it on the R value before the inner type reads it (#1815).
 
-mod r_test_utils;
+use super::r_test_utils;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use miniextendr_api::condition::RError;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::OwnedProtect;
-use miniextendr_api::{RValue, SEXP, SexpExt, TryFromSexpElement, r_str};
+use miniextendr_api::{RValue, SEXP, SexpExt, TryFromSexpElement};
 
 /// How many times [`plain_number`] ran.
 static CHECKS: AtomicUsize = AtomicUsize::new(0);
@@ -40,7 +40,8 @@ fn convert<T>(src: &str, unchecked: bool) -> (Result<T, SexpError>, usize)
 where
     T: TryFromSexp<Error = SexpError>,
 {
-    let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
+    let value = r_str!(src).expect("R source should evaluate");
+    let input = unsafe { OwnedProtect::new(value) };
     let before = CHECKS.load(Ordering::Relaxed);
     let value = if unchecked {
         unsafe { T::try_from_sexp_unchecked(input.get()) }
@@ -319,7 +320,8 @@ fn convert_elements<T>(src: &str, unchecked: bool) -> (Result<T, SexpError>, Vec
 where
     T: TryFromSexp<Error = SexpError>,
 {
-    let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
+    let value = r_str!(src).expect("R source should evaluate");
+    let input = unsafe { OwnedProtect::new(value) };
     ELEMENT_CHECKS.lock().unwrap().clear();
     let value = if unchecked {
         unsafe { T::try_from_sexp_unchecked(input.get()) }
@@ -686,7 +688,8 @@ fn convert_meters<T>(src: &str) -> (Result<T, SexpError>, usize)
 where
     T: TryFromSexp<Error = SexpError>,
 {
-    let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
+    let value = r_str!(src).expect("R source should evaluate");
+    let input = unsafe { OwnedProtect::new(value) };
     let before = METER_CHECKS.load(Ordering::Relaxed);
     let value = T::try_from_sexp(input.get());
     (value, METER_CHECKS.load(Ordering::Relaxed) - before)

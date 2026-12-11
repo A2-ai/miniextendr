@@ -1,5 +1,5 @@
 //! Trait conversion failures unwind Rust resources and return tagged conditions.
-mod r_test_utils;
+use super::r_test_utils;
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -276,7 +276,7 @@ fn inherited_c_wrapper_keeps_custom_conversion_condition() {
             .get();
         let text = scope.protect("wrong type".into_sexp()).get();
         let value = scope
-            .protect(C_trait_conversion_errors_Host__ConvertGeneric__custom(
+            .protect(C_miniextendr_api_Host__ConvertGeneric__custom(
                 SEXP::nil(),
                 host,
                 SEXP::nil(),

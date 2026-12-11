@@ -1205,7 +1205,6 @@ pub(crate) fn doc_conflict_warnings(
         warnings.extend(quote! {
             const _: () = {
                 #[deprecated(note = #msg)]
-                #[doc(hidden)]
                 #[allow(dead_code)]
                 const MINIEXTENDR_DOC_LINT_TITLE: () = ();
                 let _ = MINIEXTENDR_DOC_LINT_TITLE;
@@ -1227,7 +1226,6 @@ pub(crate) fn doc_conflict_warnings(
         warnings.extend(quote! {
             const _: () = {
                 #[deprecated(note = #msg)]
-                #[doc(hidden)]
                 #[allow(dead_code)]
                 const MINIEXTENDR_DOC_LINT_DESC: () = ();
                 let _ = MINIEXTENDR_DOC_LINT_DESC;
@@ -1350,10 +1348,8 @@ fn strip_tags_in(
         warnings.extend(quote_spanned! { span =>
             const _: () = {
                 #[deprecated(note = #msg)]
-                #[doc(hidden)]
                 #[allow(dead_code)]
                 const _MINIEXTENDR_IMPL_METHOD_TAG_WARN: () = ();
-                #[doc(hidden)]
                 #[allow(dead_code)]
                 const _MINIEXTENDR_IMPL_METHOD_TAG_USE: () = _MINIEXTENDR_IMPL_METHOD_TAG_WARN;
             };

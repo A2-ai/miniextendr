@@ -140,7 +140,7 @@ impl<'a> Quoted<'a> {
     ///
     /// R's main thread; `arg` stays rooted for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_wrapper_arg(arg: &'a SEXP) -> Option<Self> {
+    pub unsafe fn __mx_from_wrapper_arg(arg: &'a SEXP) -> Option<Self> {
         let arg = *arg;
         if arg == SEXP::missing_arg() {
             return None;
@@ -160,14 +160,14 @@ impl<'a> Quoted<'a> {
         })
     }
 
-    /// [`Self::from_wrapper_arg`] for a `Missing<Quoted>` parameter.
+    /// [`Self::__mx_from_wrapper_arg`] for a `Missing<Quoted>` parameter.
     ///
     /// # Safety
     ///
-    /// As [`Self::from_wrapper_arg`].
+    /// As [`Self::__mx_from_wrapper_arg`].
     #[doc(hidden)]
-    pub unsafe fn missing_from_wrapper_arg(arg: &'a SEXP) -> Missing<Self> {
-        match unsafe { Self::from_wrapper_arg(arg) } {
+    pub unsafe fn __mx_missing_from_wrapper_arg(arg: &'a SEXP) -> Missing<Self> {
+        match unsafe { Self::__mx_from_wrapper_arg(arg) } {
             Some(quoted) => Missing::Present(quoted),
             None => Missing::Absent,
         }
@@ -479,7 +479,7 @@ impl<'a> Quosure<'a> {
     ///
     /// R's main thread; `arg` stays rooted for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_wrapper_arg(arg: &'a SEXP) -> Option<Self> {
+    pub unsafe fn __mx_from_wrapper_arg(arg: &'a SEXP) -> Option<Self> {
         let quo = *arg;
         if quo == SEXP::missing_arg() {
             return None;
@@ -493,14 +493,14 @@ impl<'a> Quosure<'a> {
         (quosure.expr != SEXP::missing_arg()).then_some(quosure)
     }
 
-    /// [`Self::from_wrapper_arg`] for a `Missing<Quosure>` parameter.
+    /// [`Self::__mx_from_wrapper_arg`] for a `Missing<Quosure>` parameter.
     ///
     /// # Safety
     ///
-    /// As [`Self::from_wrapper_arg`].
+    /// As [`Self::__mx_from_wrapper_arg`].
     #[doc(hidden)]
-    pub unsafe fn missing_from_wrapper_arg(arg: &'a SEXP) -> Missing<Self> {
-        match unsafe { Self::from_wrapper_arg(arg) } {
+    pub unsafe fn __mx_missing_from_wrapper_arg(arg: &'a SEXP) -> Missing<Self> {
+        match unsafe { Self::__mx_from_wrapper_arg(arg) } {
             Some(quosure) => Missing::Present(quosure),
             None => Missing::Absent,
         }
