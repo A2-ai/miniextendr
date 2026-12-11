@@ -1953,6 +1953,22 @@ impl RError {
         }
     }
 
+    /// Keep a typed error's R condition when returning `Result<T, RError>`.
+    /// Use `result.map_err(RError::from_condition)?` for an error implementing
+    /// [`RConditionData`]. The standard [`From`] conversion records the
+    /// [`std::error::Error`] message and cause chain.
+    pub fn from_condition(e: impl RConditionData) -> Self {
+        Self {
+            message: e.message(),
+            class: e.class(),
+            data: e.data().unwrap_or_default(),
+            call: e.call(),
+            argument_message: e.argument_message().map(String::into_boxed_str),
+            keeps_internal_fields: e.__mx_keeps_internal_fields(),
+            parent: e.__mx_parent().map(Box::new),
+        }
+    }
+
     /// Raise the condition without a call: `conditionCall(e)` is `NULL` and
     /// the printed condition has no `In f(...) :` prefix, like R's
     /// `stop(..., call. = FALSE)`. For an error or warning about the data, not
@@ -2150,15 +2166,7 @@ impl RConditionData for std::convert::Infallible {
 /// and a conversion whose error converts into `SexpError` keeps its classes.
 impl<E: RConditionData> From<E> for crate::from_r::SexpError {
     fn from(e: E) -> Self {
-        crate::from_r::SexpError::Condition(RError {
-            message: e.message(),
-            class: e.class(),
-            data: e.data().unwrap_or_default(),
-            call: e.call(),
-            argument_message: e.argument_message().map(String::into_boxed_str),
-            keeps_internal_fields: e.__mx_keeps_internal_fields(),
-            parent: e.__mx_parent().map(Box::new),
-        })
+        crate::from_r::SexpError::Condition(RError::from_condition(e))
     }
 }
 

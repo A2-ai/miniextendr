@@ -665,6 +665,12 @@ pub fn parse_port(s: &str) -> Result<i32, RError> {
 }
 ```
 
+When a function returns `Result<T, RError>` and a callee's error implements
+both `std::error::Error` and `RConditionData`, plain `?` uses the standard
+error conversion and keeps its display text and cause chain. Write
+`check(value).map_err(RError::from_condition)?` to carry the callee's R
+classes, fields, call choice and parent through to R handlers.
+
 The `.without_call()` builder raises the error with no call
 ([Conditions without a call](#conditions-without-a-call)). `RError` implements
 `Display` (the message) but not `std::error::Error`, which keeps the blanket
