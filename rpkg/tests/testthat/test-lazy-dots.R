@@ -557,8 +557,9 @@ test_that("the iterator and get() fixtures hold their values under gctorture", {
     )
   }
   for (i in seq_len(5L)) {
-    expect_no_error(with_gc_torture(run()))
+    with_gc_torture(run())
   }
+  succeed()
 })
 
 # endregion
@@ -596,8 +597,9 @@ test_that("the LazyDots fixtures hold their values under gctorture", {
     )
   }
   for (i in seq_len(5L)) {
-    expect_no_error(with_gc_torture(run()))
+    with_gc_torture(run())
   }
+  succeed()
 })
 
 # endregion

@@ -656,7 +656,8 @@ test_that("gc_stress_ndarray_string survives gctorture", {
   skip_if_ndarray_disabled()
   skip_gc_stress_if_disabled()
   for (i in seq_len(5L)) {
-    expect_no_error(with_gc_torture(miniextendr:::gc_stress_ndarray_string()))
+    result <- with_gc_torture(miniextendr:::gc_stress_ndarray_string())
+    expect_identical(dim(result), c(4L, 3L))
   }
 })
 

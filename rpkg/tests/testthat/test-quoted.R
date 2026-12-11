@@ -989,7 +989,8 @@ test_that("Quosure::args() holds its quosures under gctorture", {
   skip_gc_stress_if_disabled()
   skip_if_not_installed("rlang")
   for (i in seq_len(3L)) {
-    expect_identical(with_gc_torture(miniextendr:::gc_stress_quosure_args()), 4L)
+    result <- with_gc_torture(miniextendr:::gc_stress_quosure_args())
+    expect_identical(result, 4L)
   }
 })
 

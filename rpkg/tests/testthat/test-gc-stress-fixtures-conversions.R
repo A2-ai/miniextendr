@@ -99,8 +99,9 @@ test_that("vctrs, serde_json and raw-tagged fixtures stay intact under gctorture
 
   for (name in fixtures) {
     fixture <- get(name, envir = ns, inherits = FALSE)
-    expect_no_error(with_gc_torture(fixture()))
+    with_gc_torture(fixture())
   }
+  succeed()
 })
 
 # endregion
@@ -119,7 +120,8 @@ test_that("str_borrow_len round-trips a zero-copy &str argument", {
 
 test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctorture", {
   skip_gc_stress_if_disabled()
-  expect_null(with_gc_torture(miniextendr:::gc_stress_str_borrow()))
+  result <- with_gc_torture(miniextendr:::gc_stress_str_borrow())
+  expect_null(result)
 })
 
 # endregion

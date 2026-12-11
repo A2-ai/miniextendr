@@ -132,6 +132,7 @@ test_that("state() keeps each environment it reported after forcing, under gctor
 
   skip_gc_stress_if_disabled()
   for (i in seq_len(5L)) {
-    expect_identical(with_gc_torture(miniextendr:::gc_stress_lazy_dots_state()), expected)
+    state <- with_gc_torture(miniextendr:::gc_stress_lazy_dots_state())
+    expect_identical(state, expected)
   }
 })
