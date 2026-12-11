@@ -154,22 +154,14 @@ pub fn r_version_cfg_directives(set: Option<&str>, known: Option<&str>) -> Vec<S
 /// would take in `target/`, `vendor/` and `.cargo/` and rerun the script after
 /// every build.
 ///
-/// `Cargo.toml` holds `[lib] path` (#1745) but is watched only while no crate
-/// root file can be found or read. Then no source file is watched, and without
-/// the manifest nothing would ever rerun the lint to clear its warning. A
-/// healthy crate leaves it unwatched: every scaffolded `configure` touches
-/// `Cargo.toml`, and watching it would rebuild the crate on every install (a
-/// crate cargo builds but the lint cannot read, such as an inline
-/// `lib = { path = ... }`, pays that cost until the spelling is rewritten).
-/// Moving the root file away is still seen, since a watched file that
-/// disappears reruns the script (#1752).
+/// Watch the manifest itself for changes to `[lib] path`, including when the
+/// old root still exists. Configure leaves its timestamp alone (#1752).
 pub fn build_directives(manifest_dir: &Path) -> Vec<String> {
     let mut directives = Vec::new();
 
     let root = CrateRoot::resolve(manifest_dir);
     let manifest = manifest_dir.join("Cargo.toml");
-    let root_found = matches!(&root, Ok(root) if root.file.is_file());
-    if !root_found && manifest.is_file() {
+    if manifest.is_file() {
         directives.push(rerun_directive(&manifest));
     }
 

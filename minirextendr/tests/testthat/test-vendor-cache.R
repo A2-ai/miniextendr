@@ -109,15 +109,22 @@ test_that("a built package cleans its build directories in source mode and a che
     for (name in names(vars)) {
       rendered <- gsub(paste0("@", name, "@"), vars[[name]], rendered, fixed = TRUE)
     }
-    writeLines(rendered, file.path(pkg, "Makevars"))
+    makevars <- file.path(pkg, "src", "Makevars")
+    manifest <- file.path(pkg, "src", "rust", "Cargo.toml")
+    writeLines(rendered, makevars)
+    writeLines("[workspace]", manifest)
+    previous <- Sys.time() - 60
+    Sys.setFileTime(makevars, previous)
+    Sys.setFileTime(manifest, previous)
+    manifest_time <- file.mtime(manifest)
     log <- file.path(root, paste0("built-", built, ".log"))
     status <- withr::with_dir(pkg, system2("make", c(
-      "-f", "Makevars", "-o", "probe.so",
+      "-f", shQuote(makevars), "-o", "probe.so",
       "-o", shQuote(file.path(target, ".miniextendr-wrappers")),
       "SHLIB=probe.so", "all"), stdout = log, stderr = log))
     expect_identical(status, 0L, info = paste(readLines(log), collapse = "\n"))
-    # Both are source-mode installs: the pkgbuild touch of Cargo.toml runs.
-    expect_true(file.exists(file.path(pkg, "src/rust/Cargo.toml")))
+    expect_gt(file.mtime(makevars), previous)
+    expect_identical(file.mtime(manifest), manifest_time)
     expect_identical(file.exists(file.path(target, "sentinel")), !built)
     expect_identical(dir.exists(file.path(pkg, "src/rust/.cargo")), !built)
   }
