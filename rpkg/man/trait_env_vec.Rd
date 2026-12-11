@@ -6,6 +6,8 @@
 \alias{vec_ptype2.trait_env_vec.trait_env_vec}
 \alias{vec_cast.trait_env_vec.trait_env_vec}
 \alias{trait_env_vec_total}
+\alias{trait_env_vec$ClassEnvStatics$label}
+\alias{trait_env_vec$ClassEnvStatics$CODE}
 \title{trait_env_vec vctrs S3 Class}
 \usage{
 \method{vec_ptype_abbr}{trait_env_vec}(x, ...)
@@ -34,4 +36,6 @@ vctrs class \code{trait_env_vec}, whose vectors the package builds with
 \code{vctrs::new_vctr()}.
 
 The sum of \code{amounts}.
+
+A label for the class.
 }

@@ -197,3 +197,80 @@ impl TopicS3 {
         self.value
     }
 }
+
+#[miniextendr]
+pub trait TopicProbe {
+    fn topic_probe_value(&self) -> i32;
+    fn topic_probe_origin() -> i32;
+}
+
+#[miniextendr(env)]
+impl TopicProbe for TopicENV {
+    fn topic_probe_value(&self) -> i32 {
+        self.value
+    }
+
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}
+
+#[miniextendr(r6)]
+impl TopicProbe for TopicR6 {
+    fn topic_probe_value(&self) -> i32 {
+        self.value
+    }
+
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}
+
+#[miniextendr(s3)]
+impl TopicProbe for TopicS3 {
+    fn topic_probe_value(&self) -> i32 {
+        self.value
+    }
+
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}
+
+#[miniextendr(s4)]
+impl TopicProbe for TopicS4 {
+    fn topic_probe_value(&self) -> i32 {
+        self.value
+    }
+
+    /// @rdname impl_topic_override
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}
+
+#[miniextendr(s7)]
+impl TopicProbe for TopicS7 {
+    fn topic_probe_value(&self) -> i32 {
+        self.value
+    }
+
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}
+
+#[miniextendr]
+pub trait TopicStatic {
+    const CODE: i32;
+    fn topic_probe_origin() -> i32;
+}
+
+#[miniextendr(vctrs)]
+impl TopicStatic for TopicVctrs {
+    const CODE: i32 = 7;
+
+    fn topic_probe_origin() -> i32 {
+        42
+    }
+}

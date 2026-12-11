@@ -2,7 +2,7 @@
 #'
 #' Members from secondary Rust impl blocks belong to this topic too.
 #' @name impl_topics
-#' @aliases topic_s3_value
+#' @aliases topic_s3_value topic_probe_value
 #' @param value Initial value, documented by the topic.
 #' @param offset Offset, documented by the topic.
 #' @param amounts Numeric amounts, documented by the topic.

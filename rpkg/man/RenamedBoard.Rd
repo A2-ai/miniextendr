@@ -2,6 +2,9 @@
 % Please edit documentation in R/miniextendr-wrappers.R
 \name{RenamedBoard}
 \alias{RenamedBoard}
+\alias{RenamedBoard$MatrixCounter$custom_get}
+\alias{RenamedBoard$MatrixCounter$custom_add}
+\alias{RenamedBoard$MatrixCounter$default_value}
 \title{RenamedBoard R6 Class}
 \description{
 A board whose R6 class is \code{RenamedBoard}, not its Rust name.
