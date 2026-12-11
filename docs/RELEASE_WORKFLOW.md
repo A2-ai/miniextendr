@@ -39,7 +39,7 @@ jobs:
       - name: Install build tools
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            git gh glibc-langpack-en
+            glibc-langpack-en
 ```
 
 `glibc-langpack-en` is lightweight and also makes `en_US.UTF-8` available as an
@@ -83,7 +83,9 @@ fetch even if a token is available.
       - name: Install build tools (AlmaLinux 8 minimal)
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            git gh dnf-plugins-core which procps-ng glibc-langpack-en
+            git dnf-plugins-core
+          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+          dnf install -y gh
       - uses: actions/checkout@v4
       - name: Configure git auth for cargo private deps
         env:
@@ -101,6 +103,11 @@ instead of libgit2.
 > git repos in *another* GitHub organization or user account, `GITHUB_TOKEN`
 > will fail with a 404. Use a fine-grained PAT stored as a repository secret
 > (e.g. `secrets.GH_PAT`) and substitute it in the `GH_TOKEN:` env line.
+
+The Linux job also installs R with rig, which resolves the release RPM and
+uses the CentOS 8 binary repository in Posit Package Manager. It obtains `checkbashisms`
+from Debian devscripts for the shell checks in `R CMD check --as-cran`.
+Both release jobs install Pandoc before resolving vignette dependencies.
 
 ### Gotcha 4: macOS needs auth + `CARGO_NET_GIT_FETCH_WITH_CLI`
 

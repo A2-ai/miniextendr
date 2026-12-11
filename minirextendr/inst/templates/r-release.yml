@@ -1,7 +1,7 @@
 # This template encodes six platform gotchas:
 #   1. LANG=C.UTF-8 scoped to container jobs (AlmaLinux 8 has no UTF-8 locale by default)
 #   2. NOT set workflow-level (macOS rejects C.UTF-8 — glibc-only locale identifier)
-#   3. AlmaLinux minimal needs `dnf install git gh` + `gh auth setup-git`
+#   3. AlmaLinux needs the GitHub CLI RPM repository before `gh auth setup-git`
 #   4. CARGO_NET_GIT_FETCH_WITH_CLI=true for cargo + private git deps on both platforms
 #   5. macOS SDK + MACOSX_DEPLOYMENT_TARGET pinned to CRAN's binary-distribution targets
 #   6. CRAN system libraries (libcurl, openssl, libtiff, …) prefetched into /opt/R/<arch>
@@ -45,7 +45,17 @@ jobs:
       - name: Install build tools (AlmaLinux 8 minimal)
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            git gh dnf-plugins-core which procps-ng glibc-langpack-en
+            dnf-plugins-core epel-release git which procps-ng glibc-langpack-en \
+            autoconf gcc gcc-c++ make perl sudo tar xz
+          dnf config-manager --set-enabled powertools
+          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+          dnf install -y gh
+
+      - name: Install checkbashisms for R CMD check
+        run: |
+          curl -fsSL --retry 3 https://salsa.debian.org/debian/devscripts/-/raw/v2.25.15/scripts/checkbashisms.pl -o /tmp/checkbashisms
+          echo "7ffec5f4f3282d7551b7f1dd103d84ea6034bb1f177efdce2cebc60bfd72c088  /tmp/checkbashisms" | sha256sum -c -
+          install -m 755 /tmp/checkbashisms /usr/local/bin/checkbashisms
 
       - uses: actions/checkout@v4
 
@@ -58,9 +68,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh auth setup-git
 
-      - uses: r-lib/actions/setup-r@v2
-        with:
-          r-version: release
+      - name: Install R release for AlmaLinux
+        run: |
+          curl -fsSL --retry 3 https://github.com/r-lib/rig/releases/download/v0.11.1/r-rig-0.11.1-1.x86_64.rpm -o /tmp/rig.rpm
+          echo "90d2877c8842ffd495665c09d00d93e4859e173ef7af62cfec8451f5f79c460b  /tmp/rig.rpm" | sha256sum -c -
+          dnf install -y /tmp/rig.rpm
+          rig add release --without-pak
+          echo 'options(repos = c(CRAN = "https://packagemanager.posit.co/cran/__linux__/centos8/latest"))' >> "$(R RHOME)/etc/Rprofile.site"
+
+      - uses: r-lib/actions/setup-pandoc@v2
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
@@ -159,6 +175,8 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.r-version }}
+
+      - uses: r-lib/actions/setup-pandoc@v2
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
