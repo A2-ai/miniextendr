@@ -577,6 +577,7 @@ The `IntoExternalPtr` marker trait triggers a blanket `IntoR` implementation tha
 derive, or one written by hand. The type keeps everything else the derive
 generates, and `AsExternalPtr(value)` still returns it as an external pointer:
 
+<!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{ExternalPtr, PreferRNativeType, RNativeType};
 

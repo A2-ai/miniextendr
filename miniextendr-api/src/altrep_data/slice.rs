@@ -39,7 +39,11 @@ use crate::{RLogical, RNativeType, Rcomplex, SEXP};
 /// A struct whose ALTREP vector is the elements of one slice field.
 ///
 /// `#[derive(Altrep)]` implements it; there is no reason to write it by hand.
-#[doc(hidden)]
+/// The element type picks the R vector through [`AltrepElement::Family`]:
+/// `i32`, `f64`, `u8`, `RLogical`, `Rcomplex` and `#[derive(RNativeType)]`
+/// newtypes are read in place, `bool` makes a logical, `String` a character,
+/// a `#[derive(RFactor)]` enum a factor and a `#[derive(MatchArg)]` enum a
+/// character of its choice names.
 pub trait AltrepSlice: TypedExternal + Sized {
     /// The element type; its [`AltrepElement::Family`] picks the R vector type.
     type Element: AltrepElement;
@@ -64,7 +68,6 @@ pub trait AltrepSlice: TypedExternal + Sized {
 /// of the family's R storage element (`i32`, `f64`, `RLogical`, `u8`,
 /// `Rcomplex`) and every bit pattern of it is a valid `Self`: R reads, and
 /// for an owned slice writes, a `[Self]` in place.
-#[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no R vector form for `#[derive(Altrep)]`",
     label = "no R vector form for this element type",
@@ -89,7 +92,6 @@ pub unsafe trait AltrepElement: Sized + 'static {
 }
 
 /// The R vector types an [`AltrepElement`] can make.
-#[doc(hidden)]
 pub mod family {
     /// An integer vector (`INTSXP`); factors too.
     pub struct Integer;
@@ -109,8 +111,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// What each [`family`] contributes to a slice ALTREP class.
-#[doc(hidden)]
+/// What each [`family`] contributes to a slice ALTREP class. Sealed: the
+/// families in [`family`] are the only ones.
 pub trait AltrepFamily: sealed::Sealed + 'static {
     /// The element's R value: `i32`, `f64`, `Logical`, `u8`, `Rcomplex`, or
     /// `Option<&str>` (`None` is `NA`).

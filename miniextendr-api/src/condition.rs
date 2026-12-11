@@ -541,7 +541,7 @@ impl RCondition {
     /// argument error of parameter `param` (its R name) with `message`.
     ///
     /// `kind = "conversion"`, `e$param` as the only data field, and the class
-    /// [`CONVERSION_ERROR_CLASS_MARKER`], which the generated R replaces with
+    /// `CONVERSION_ERROR_CLASS_MARKER`, which the generated R replaces with
     /// the crate's `conversion_error_class`: the condition the wrapper's own
     /// argument checks raise (`.miniextendr_arg_error`).
     #[doc(hidden)]
@@ -578,7 +578,7 @@ impl RCondition {
 /// classes, as from that package's own wrapper.
 pub(crate) const CONVERSION_ERROR_CLASS_MARKER: &str = ".miniextendr_conversion_error_class";
 
-/// `class` with [`CONVERSION_ERROR_CLASS_MARKER`] replaced by `crate_classes`,
+/// `class` with `CONVERSION_ERROR_CLASS_MARKER` replaced by `crate_classes`,
 /// in place, as the generated `.miniextendr_raise_condition` replaces it in R.
 /// A raising guard has no generated R to do it, so it calls this with
 /// [`crate_conversion_error_class`].
@@ -1409,7 +1409,7 @@ macro_rules! rust_condition {
 ///
 /// A `macro_rules!` macro cannot read `[package.metadata.miniextendr]`, so the
 /// tagged condition value carries the marker class
-/// [`CONVERSION_ERROR_CLASS_MARKER`]
+/// `CONVERSION_ERROR_CLASS_MARKER`
 /// and the generated wrapper's `.miniextendr_raise_condition` replaces it with
 /// `.miniextendr_conversion_error_class`, the binding its own checks use. Across
 /// a trait-ABI call the consumer package's wrapper raises the condition, so
@@ -1797,7 +1797,7 @@ pub trait RConditionData {
     /// call the function builds; the default keeps the call the transport
     /// captured. Honoured by `defer_*` and by `Result` returns; an
     /// argument-conversion error always keeps the call (see
-    /// [`conversion_err_parts`]). `#[condition(call = none)]` or
+    /// `conversion_err_parts`). `#[condition(call = none)]` or
     /// `#[condition(call = <expr>)]` on a derived type or variant overrides
     /// this.
     fn call(&self) -> ConditionCall {

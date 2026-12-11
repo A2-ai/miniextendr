@@ -420,7 +420,7 @@ pub struct MatchArgChoicesEntry {
     pub choices: &'static [&'static str],
     /// User-supplied `default = "..."` value (unquoted, e.g. `"zstd"`), or `""`
     /// if the user did not supply one. When non-empty, the write-time pass
-    /// moves this choice to the front of the formal ([`match_arg_formal`]),
+    /// moves this choice to the front of the formal (`match_arg_formal`),
     /// so `.miniextendr_match_arg()` picks it for `NULL` and for the omitted
     /// argument.
     pub preferred_default: &'static str,
@@ -643,9 +643,8 @@ pub struct TraitImplEntry {
 /// refuses them (`merge_class_blocks`).
 ///
 /// An impl block with several methods that could be the constructor and
-/// none declared requires it ([`require_class_constructor`]): the type then
-/// compiles only when another of its impl blocks declares the constructor.
-#[doc(hidden)]
+/// none declared requires it: the type then compiles only when another of
+/// its impl blocks declares the constructor. It is not implemented by hand.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has several methods that could be its constructor, and none is declared",
     label = "this method returns `Self` and takes no receiver, like another method of `{Self}`",
@@ -2566,7 +2565,7 @@ fn quoted_match_arg_choices(choices: &[&str], preferred: &str, placeholder: &str
 /// Aliases a hand-written impl got wrong (empty, `"NA"`, a choice, repeated,
 /// a prefix of another choice, or naming no choice; the rules
 /// `#[derive(MatchArg)]` enforces at compile time) panic with the
-/// placeholder, as [`match_arg_formal`] does for a bad default.
+/// placeholder, as `match_arg_formal` does for a bad default.
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn match_arg_aliases_arg(
@@ -2606,7 +2605,7 @@ pub fn match_arg_aliases_arg(
 
 /// `content` with one `match_arg` parameter's placeholders resolved from its
 /// [`MatchArgChoicesEntry`]: every choices placeholder (the formal and the
-/// check) by [`match_arg_formal`], and the check's `, <aliases placeholder>`
+/// check) by `match_arg_formal`, and the check's `, <aliases placeholder>`
 /// by [`match_arg_aliases_arg`], which is empty for a type without aliases.
 #[cfg(not(target_arch = "wasm32"))]
 fn splice_match_arg_entry(content: &str, entry: &MatchArgChoicesEntry) -> String {
