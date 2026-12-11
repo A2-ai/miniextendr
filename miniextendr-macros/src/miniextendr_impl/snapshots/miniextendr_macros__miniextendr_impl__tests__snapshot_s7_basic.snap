@@ -134,6 +134,6 @@ Counter_from_parts <- function(a, b) {
   {
     .val <- .Call(C_miniextendr_macros_Counter__from_parts, .call = sys.call(), a, b)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-    Counter(.ptr = .val)
+    .miniextendr_namespace$Counter(.ptr = .val)
   }
 }

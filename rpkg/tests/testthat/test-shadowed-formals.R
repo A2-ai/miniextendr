@@ -77,6 +77,25 @@ test_that("an R6 method's formal named length leaves its guards alone", {
   expect_identical(e$param, "length")
 })
 
+test_that("a class constructor resolves in the package when its name is a formal", {
+  holder <- miniextendr:::ShadowedHolder$new()
+  holder$resize(length = 12)
+  other <- function(...) stop("used the argument as a constructor")
+  for (obj in list(holder$copy_holder(), holder$copy_holder(other),
+                   holder$copies()[[1L]], holder$copies(other)[[1L]])) {
+    expect_s3_class(obj, "ShadowedHolder")
+    expect_identical(obj$resize(length = 5), 5)
+  }
+  s7 <- miniextendr:::ShadowedS7(9L)
+  for (obj in list(miniextendr:::ShadowedS7_copy_shadowed(s7),
+                   miniextendr:::ShadowedS7_copy_shadowed(s7, other))) {
+    expect_true(S7::S7_inherits(obj, miniextendr:::ShadowedS7))
+  }
+  for (obj in list(holder$make_counter(), holder$make_counter(other))) {
+    expect_true(S7::S7_inherits(obj, miniextendr:::S7Counter))
+  }
+})
+
 # region: every wrapper
 
 # Calls, anywhere in `expr`, to a bare function name that is a formal in scope

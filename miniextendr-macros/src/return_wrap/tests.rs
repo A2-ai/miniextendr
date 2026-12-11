@@ -132,7 +132,7 @@ fn external_ptr_payload_names_its_class() {
         assert!(
             plan.unwrap()
                 .r_expression(".val", None)
-                .contains(".__MX_CLASS_REF_Board__$new(.ptr = ")
+                .contains(".__MX_CLASS_REF_CTOR.Board__$new(.ptr = ")
         );
     }
 }
@@ -143,9 +143,9 @@ fn external_ptr_payload_names_its_class() {
 #[test]
 fn self_target_is_verbatim_and_named_targets_use_the_registry() {
     for (output, target) in [
-        ("-> WrapAsR6<Self>", "ActualClass"),
-        ("-> WrapAsR6<other::Board>", ".__MX_CLASS_REF_Board__"),
-        ("-> WrapAsR6<Board>", ".__MX_CLASS_REF_Board__"),
+        ("-> WrapAsR6<Self>", ".miniextendr_namespace$ActualClass"),
+        ("-> WrapAsR6<other::Board>", ".__MX_CLASS_REF_CTOR.Board__"),
+        ("-> WrapAsR6<Board>", ".__MX_CLASS_REF_CTOR.Board__"),
     ] {
         let (plan, _) = resolve(&syn::parse_str(output).unwrap(), None).unwrap();
         assert_eq!(
@@ -164,9 +164,10 @@ fn self_target_is_verbatim_and_named_targets_use_the_registry() {
 fn named_targets_resolve_quietly_or_loudly_by_system() {
     const QUIET: &str = ".__MX_CLASS_REF_OR_BARE_Board__";
     const LOUD: &str = ".__MX_CLASS_REF_Board__";
+    const CTOR: &str = ".__MX_CLASS_REF_CTOR.Board__";
     for (marker, expected) in [
-        ("WrapAsR6", format!("{LOUD}$new(.ptr = .val)")),
-        ("WrapAsS7", format!("{LOUD}(.ptr = .val)")),
+        ("WrapAsR6", format!("{CTOR}$new(.ptr = .val)")),
+        ("WrapAsS7", format!("{CTOR}(.ptr = .val)")),
         ("WrapAsS4", format!("methods::new(\"{LOUD}\", ptr = .val)")),
         ("WrapAsS3", format!("structure(.val, class = \"{QUIET}\")")),
         ("WrapAsEnv", format!("structure(.val, class = \"{QUIET}\")")),

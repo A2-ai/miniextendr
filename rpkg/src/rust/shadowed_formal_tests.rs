@@ -108,4 +108,46 @@ impl ShadowedHolder {
         self.size = length;
         self.size
     }
+    /// Copy the holder while its class name is also an optional R argument.
+    #[miniextendr(formal(unused = "ShadowedHolder"))]
+    pub fn copy_holder(&self, unused: Missing<SEXP>) -> Self {
+        let _ = unused;
+        Self { size: self.size }
+    }
+
+    /// Return a list of the R6 class whose name is also the argument.
+    #[miniextendr(formal(unused = "ShadowedHolder"))]
+    pub fn copies(&self, unused: Missing<SEXP>) -> Vec<Self> {
+        let _ = unused;
+        vec![Self { size: self.size }]
+    }
+
+    /// Return an explicit S7 class whose constructor has the formal's name.
+    #[miniextendr(formal(unused = "S7Counter"))]
+    pub fn make_counter(
+        &self,
+        unused: Missing<SEXP>,
+    ) -> miniextendr_api::WrapAsS7<crate::s7_tests::S7Counter> {
+        let _ = unused;
+        miniextendr_api::WrapAsS7(crate::s7_tests::S7Counter::new(47))
+    }
+}
+
+/// An S7 class whose R name differs from the Rust name.
+#[derive(ExternalPtr)]
+pub struct ShadowedClass {
+    value: i32,
+}
+
+#[miniextendr(s7, class = "ShadowedS7", noexport)]
+impl ShadowedClass {
+    pub fn new(value: i32) -> Self {
+        Self { value }
+    }
+
+    #[miniextendr(formal(unused = "ShadowedS7"))]
+    pub fn copy_shadowed(&self, unused: Missing<SEXP>) -> Self {
+        let _ = unused;
+        Self { value: self.value }
+    }
 }

@@ -804,6 +804,19 @@ fn or_any_registered_non_s7_type_falls_back_to_class_any() {
     assert_eq!(output, "class = S7::class_any");
 }
 
+#[test]
+fn an_unregistered_constructor_uses_the_package_imports() {
+    let (rendered, missing) = resolve_class_refs(
+        ".__MX_CLASS_REF_CTOR.Imported__(.ptr = .val)",
+        &Default::default(),
+    );
+    assert_eq!(
+        rendered,
+        r#"base::get("Imported", envir = .miniextendr_namespace)(.ptr = .val)"#
+    );
+    assert!(missing.contains("Imported"));
+}
+
 /// A loud placeholder no class registers is written as its bare Rust name and
 /// returned, once, for the writer to report unless the package's R files bind
 /// it (#2387); the quiet forms and resolved names are not returned.
@@ -862,7 +875,10 @@ fn return_wrapper_resolves_r6_constructor() {
     }];
     let input = "return(.__MX_WRAP_RETURN_R6Board__(.val))";
     let output = resolve_return_wrappers(input, &entries);
-    assert_eq!(output, "return(R6Board$new(.ptr = .val))");
+    assert_eq!(
+        output,
+        "return(.miniextendr_namespace$R6Board$new(.ptr = .val))"
+    );
 }
 
 #[test]
@@ -876,7 +892,7 @@ fn return_wrapper_resolves_s7_override_constructor() {
     }];
     let input = ".__MX_WRAP_RETURN_S7Board__(.val)";
     let output = resolve_return_wrappers(input, &entries);
-    assert_eq!(output, "PrettyBoard(.ptr = .val)");
+    assert_eq!(output, ".miniextendr_namespace$PrettyBoard(.ptr = .val)");
 }
 
 #[test]
@@ -976,8 +992,7 @@ fn scalar_and_list_markers_resolve_independently() {
     }];
     let input =
         "a <- .__MX_WRAP_RETURN_R6Board__(.val)\nb <- .__MX_WRAP_LIST_RETURN_R6Board__(.val)";
-    let expected =
-        "a <- R6Board$new(.ptr = .val)\nb <- lapply(.val, function(.el) R6Board$new(.ptr = .el))";
+    let expected = "a <- .miniextendr_namespace$R6Board$new(.ptr = .val)\nb <- lapply(.val, function(.el) .miniextendr_namespace$R6Board$new(.ptr = .el))";
 
     let scalar_first = resolve_list_wrappers(&resolve_return_wrappers(input, &entries), &entries);
     let list_first = resolve_return_wrappers(&resolve_list_wrappers(input, &entries), &entries);
@@ -998,7 +1013,7 @@ fn list_return_wrapper_resolves_r6_lapply() {
     let output = resolve_list_wrappers(input, &entries);
     assert_eq!(
         output,
-        "return(lapply(.val, function(.el) R6Board$new(.ptr = .el)))"
+        "return(lapply(.val, function(.el) .miniextendr_namespace$R6Board$new(.ptr = .el)))"
     );
 }
 
@@ -1015,7 +1030,7 @@ fn list_return_wrapper_resolves_s7_override_lapply() {
     let output = resolve_list_wrappers(input, &entries);
     assert_eq!(
         output,
-        "lapply(.val, function(.el) PrettyBoard(.ptr = .el))"
+        "lapply(.val, function(.el) .miniextendr_namespace$PrettyBoard(.ptr = .el))"
     );
 }
 

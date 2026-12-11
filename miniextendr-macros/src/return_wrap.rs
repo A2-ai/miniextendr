@@ -288,6 +288,10 @@ impl ReturnWrap {
         } else {
             crate::r_class_formatter::class_ref_for(self.system, &self.target)
         };
+        let target = match self.system {
+            ClassSystem::R6 | ClassSystem::S7 => crate::r_class_formatter::constructor_ref(&target),
+            _ => target,
+        };
         let wrap = |value: &str| match self.system {
             ClassSystem::R6 => format!("{target}$new(.ptr = {value})"),
             ClassSystem::S7 => format!("{target}(.ptr = {value})"),
