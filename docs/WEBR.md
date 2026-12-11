@@ -156,9 +156,8 @@ prints how to enter and remove it.
    `MINIEXTENDR_STRESS` unset so the opt-in gctorture blocks, which have
    their own CI job, don't run under the much slower interpreter). Suite counts are
    reported but test failures never gate: many tests legitimately fail or
-   skip under wasm (thread / fork / subprocess assumptions). Only a
-   harness error before the counts line turns the gate red, and a 20-minute
-   in-runner budget abandons (without failing) a wedged suite.
+   skip under wasm (thread / fork / subprocess assumptions). The runner prints the file name as each file starts. A harness error or a
+   20-minute timeout before the final counts fails the step.
 
 Pass `--scaffold` (or set `WEBR_SCAFFOLD=1`) to add a local-parity
 reproduction of CI's scaffold legs (#1259 standalone + #1271 monorepo)
@@ -597,11 +596,10 @@ install regenerates `wasm_registry.rs`), Phase 2 (emcc wasm install →
 (`tests/webr-node-smoke/smoke.mjs`) that NODEFS-mounts the wasm install,
 installs the package's Imports from `cran.r-universe.dev` and `repo.r-wasm.org`, and drives
 `library(miniextendr)`. Tier 2 only proves the side-module *links*; tier 3
-is what proves it *loads* in a real webR runtime. On `workflow_dispatch`
-runs only, tier 3 also runs the informational testthat pass (#1255,
-`SMOKE_TESTTHAT=1`, never gating on test failures; see "Building locally"
-above). PRs and pushes to `main` skip it: in CI the whole suite runs past
-the pass's 20-minute budget without printing counts (#2377).
+is what proves it *loads* in a real webR runtime. Each tier-3 run also tests
+scalar conversions and wrapper visibility against the installed wasm package.
+A manual dispatch accepts a `testthat_filter` regex, including `.*` for all
+test files. The runner reports file names and final assertion counts (#2377).
 
 The same job also runs a **scaffold leg** (#1259): it installs minirextendr
 from the checkout, scaffolds a fresh end-user package with

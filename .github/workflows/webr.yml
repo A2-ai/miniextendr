@@ -49,6 +49,11 @@ on:
       - 'Dockerfile.webr-arm64'
       - '.github/workflows/webr.yml'
   workflow_dispatch:
+    inputs:
+      testthat_filter:
+        description: "Test file regex for webR (use .* for the full suite)"
+        type: string
+        default: "^(scalar-conversions|visibility-more)$"
 
 permissions:
   contents: read
@@ -323,7 +328,7 @@ jobs:
       github.event_name != 'pull_request' ||
       contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     # Main-push/dispatch runs get extra headroom for the informational
-    # testthat pass in tier 3 (#1255, dispatch only, up to 40 min at the step cap) plus the
+    # testthat pass in tier 3 (#1255, up to 40 min at the step cap) plus the
     # monorepo scaffold leg (#1271, two extra compiles of a minimal crate —
     # one native, one wasm+build-std); per-PR runs keep the historical 90.
     timeout-minutes: ${{ github.event_name == 'pull_request' && 90 || 150 }}
@@ -784,14 +789,10 @@ jobs:
           # above which only run there. Unset (e.g. in tests/webr-smoke.sh
           # without --scaffold) the runner behaves exactly as before.
           SMOKE_SCAFFOLD_PKG: ${{ github.event_name != 'pull_request' && 'mxsmoke,mxmono' || 'mxsmoke' }}
-          # Informational testthat pass (#1255): on workflow_dispatch only,
-          # run rpkg's testthat suite inside the webR session and report
-          # counts. PRs and pushes to main stay load-only: on main pushes the
-          # whole suite ran past smoke.mjs's 20-min budget every time and
-          # printed no counts (#2377). Test failures never gate (many
-          # legitimately fail under wasm); only a harness error before the
-          # counts line turns the step red.
-          SMOKE_TESTTHAT: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          # Exercise Rust/R conversions and wrapper visibility in the same wasm
+          # session. A dispatch can select a different subset or the full suite.
+          SMOKE_TESTTHAT: "1"
+          SMOKE_TESTTHAT_FILTER: ${{ inputs.testthat_filter || '^(scalar-conversions|visibility-more)$' }}
         run: |
           set -euo pipefail
           # Hard wall-clock cap: webR init + Imports install + library load
@@ -800,5 +801,4 @@ jobs:
           # cap is 900 + that budget + slack. If we ever hit the cap the
           # runner has wedged on something — fail visibly rather than
           # burning the job timeout.
-          if [ "${SMOKE_TESTTHAT:-}" = "1" ]; then cap=2400; else cap=900; fi
-          timeout "$cap" node smoke.mjs
+          timeout 2400 node smoke.mjs
