@@ -63,7 +63,9 @@
 //! choice: it goes to `R` (or is `None` under `Option<Either<..>>`).
 
 use crate::condition::ArgError;
-use crate::from_r::{NativeBorrow, SexpError, TryFromSexp, charsxp_to_cow_lossy};
+#[cfg(feature = "either")]
+use crate::from_r::SexpError;
+use crate::from_r::{NativeBorrow, TryFromSexp, charsxp_to_cow_lossy};
 use crate::gc_protect::ProtectScope;
 use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 
@@ -185,6 +187,9 @@ macro_rules! match_arg_wording {
     (not_scalar) => {
         "must be of length 1"
     };
+    (empty_several) => {
+        "must be of length >= 1"
+    };
     (not_a_choice) => {
         "should be one of"
     };
@@ -225,6 +230,24 @@ pub enum MatchArgError {
         /// The valid choices.
         choices: &'static [&'static str],
         /// The type's aliases ([`MatchArg::ALIASES`]).
+        aliases: &'static [MatchArgAlias],
+    },
+    /// A several-choice argument was given an empty character vector.
+    Empty {
+        /// The valid choices.
+        choices: &'static [&'static str],
+        /// The type's aliases.
+        aliases: &'static [MatchArgAlias],
+    },
+    /// A several-choice element matched no choice.
+    InvalidElement {
+        /// The one-based position in the R vector.
+        position: usize,
+        /// The input string at that position.
+        input: String,
+        /// The valid choices.
+        choices: &'static [&'static str],
+        /// The type's aliases.
         aliases: &'static [MatchArgAlias],
     },
     /// The input was NA.
@@ -286,6 +309,8 @@ impl MatchArgError {
         match self {
             MatchArgError::InvalidType { choices, .. }
             | MatchArgError::InvalidLength { choices, .. }
+            | MatchArgError::Empty { choices, .. }
+            | MatchArgError::InvalidElement { choices, .. }
             | MatchArgError::IsNa { choices, .. }
             | MatchArgError::NoMatch { choices, .. } => choices,
         }
@@ -296,6 +321,8 @@ impl MatchArgError {
         match self {
             MatchArgError::InvalidType { aliases, .. }
             | MatchArgError::InvalidLength { aliases, .. }
+            | MatchArgError::Empty { aliases, .. }
+            | MatchArgError::InvalidElement { aliases, .. }
             | MatchArgError::IsNa { aliases, .. }
             | MatchArgError::NoMatch { aliases, .. } => aliases,
         }
@@ -341,11 +368,20 @@ impl MatchArgError {
         let what = match self {
             MatchArgError::InvalidType { .. } => match_arg_wording!(not_character).to_string(),
             MatchArgError::InvalidLength { .. } => match_arg_wording!(not_scalar).to_string(),
+            MatchArgError::Empty { .. } => match_arg_wording!(empty_several).to_string(),
             MatchArgError::IsNa { .. } => match_arg_wording!(is_na).to_string(),
-            MatchArgError::NoMatch { .. } => {
+            MatchArgError::NoMatch { .. } | MatchArgError::InvalidElement { .. } => {
+                let element = match self {
+                    MatchArgError::InvalidElement {
+                        position, input, ..
+                    } => {
+                        format!("element {position} ({}) ", r_quote(input))
+                    }
+                    _ => String::new(),
+                };
                 let quoted: Vec<String> = formal.iter().map(|c| r_quote(c)).collect();
                 format!(
-                    "{} {}{}",
+                    "{element}{} {}{}",
                     match_arg_wording!(not_a_choice),
                     quoted.join(", "),
                     listed_aliases_clause(self.choices(), self.aliases(), r_quote)
@@ -369,6 +405,12 @@ impl MatchArgError {
                 format!("got {}", crate::typed_list::sexptype_name(*actual))
             }
             MatchArgError::InvalidLength { actual, .. } => format!("got length {actual}"),
+            MatchArgError::Empty { .. } => "got length 0".into(),
+            MatchArgError::InvalidElement {
+                position, input, ..
+            } => {
+                format!("got {input:?} at element {position}")
+            }
             MatchArgError::IsNa { .. } => "NA is not allowed".to_string(),
             MatchArgError::NoMatch { input, .. } => format!("got {input:?}"),
         }
@@ -467,6 +509,15 @@ impl std::fmt::Display for MatchArgError {
             ),
             MatchArgError::InvalidLength { actual, .. } => {
                 write!(f, "expected {expected}, got length {actual}")
+            }
+            MatchArgError::Empty { .. } => write!(f, "expected {expected}, got length 0"),
+            MatchArgError::InvalidElement {
+                position, input, ..
+            } => {
+                write!(
+                    f,
+                    "expected {expected}, got {input:?} at element {position}"
+                )
             }
             MatchArgError::IsNa { .. } => write!(f, "expected {expected}, got NA"),
             MatchArgError::NoMatch { input, .. } => {
@@ -571,19 +622,6 @@ pub fn choices_sexp<T: MatchArg>() -> SEXP {
             vec.set_string_elt(i as R_xlen_t, charsxp);
         }
         vec
-    }
-}
-
-/// Map a `SexpError` from a string `TryFromSexp` conversion into a `MatchArgError`.
-///
-/// Only `Type` and `Length` are produced by the `&str`/`Option<&str>`/
-/// `Vec<Option<&str>>` conversions we delegate to — other variants are
-/// unreachable in this context.
-fn sexp_err_to_match_arg_err<T: MatchArg>(e: SexpError) -> MatchArgError {
-    match e {
-        SexpError::Type(t) => MatchArgError::invalid_type::<T>(t.actual),
-        SexpError::Length(l) => MatchArgError::invalid_length::<T>(l.actual),
-        other => unreachable!("unexpected SexpError from string conversion: {other}"),
     }
 }
 
@@ -1126,8 +1164,8 @@ impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
 /// `Either<Vec<T>, R>` parameter (#1612), `match_arg_either_or` calls it
 /// only for character or factor input, so `NULL` never reaches it there.
 ///
-/// Note: factors (INTSXP) are not handled here — the R wrapper coerces factors
-/// to character before the `.Call()` boundary, on the `Either` path too.
+/// Factors match by label. The first invalid choice names its one-based
+/// position, unless an unmatched NA takes precedence as in the R helper.
 pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchArgError> {
     // NIL → all choices (match.arg default with several.ok = TRUE).
     if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -1137,17 +1175,48 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             .collect();
     }
 
-    if sexp.type_of() != SEXPTYPE::STRSXP {
+    let levels = if sexp.is_factor() {
+        Some(sexp.get_levels())
+    } else if sexp.type_of() == SEXPTYPE::STRSXP {
+        None
+    } else {
         return Err(not_character::<T>(sexp));
+    };
+    let len = sexp.xlength();
+    if len == 0 {
+        return Err(MatchArgError::Empty {
+            choices: T::CHOICES,
+            aliases: T::ALIASES,
+        });
     }
-    // STRSXP path — `None` is NA_character_, matched as the string "NA" the
-    // way `pmatch()` does (IsNa error when that matches no choice).
-    <Vec<Option<&'static str>> as TryFromSexp>::try_from_sexp(sexp)
-        .map_err(sexp_err_to_match_arg_err::<T>)?
-        .into_iter()
-        .map(|opt| match opt {
-            Some(s) => match_choice::<T>(s),
+    let label = |i| match levels {
+        Some(levels) => factor_label(sexp, levels, i),
+        None => {
+            let charsxp = sexp.string_elt(i);
+            (!charsxp.is_na_string()).then(|| choice_label(charsxp))
+        }
+    };
+    (0..len)
+        .map(|i| match label(i) {
             None => match_na::<T>(),
+            Some(input) => match_choice::<T>(&input).map_err(|error| {
+                let MatchArgError::NoMatch { input, .. } = error else {
+                    return error;
+                };
+                // The failed match owns its label before another ALTREP
+                // element can allocate. The R helper reports an unmatched NA anywhere before it
+                // names the first bad choice. Only scan ahead on failure.
+                if (i + 1..len).any(|j| label(j).is_none()) && match_na::<T>().is_err() {
+                    MatchArgError::is_na::<T>()
+                } else {
+                    MatchArgError::InvalidElement {
+                        position: usize::try_from(i + 1).expect("positive R index fits usize"),
+                        input,
+                        choices: T::CHOICES,
+                        aliases: T::ALIASES,
+                    }
+                }
+            }),
         })
         .collect()
 }
