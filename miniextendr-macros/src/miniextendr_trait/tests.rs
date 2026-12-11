@@ -3,7 +3,7 @@ use super::*;
 // Helper to parse a trait and validate it
 fn validate_trait_str(input: proc_macro2::TokenStream) -> syn::Result<()> {
     let trait_item: ItemTrait = syn::parse2(input)?;
-    validate_trait(&trait_item)
+    abi_methods(&trait_item).map(drop)
 }
 
 // region: Trait-level validation tests
