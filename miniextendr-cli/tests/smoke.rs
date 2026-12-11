@@ -81,6 +81,32 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn feature_enable_and_list_round_trip_a_cargo_manifest() {
+    let scratch = Scratch::new("features");
+    let rust_dir = scratch.0.join("src/rust");
+    std::fs::create_dir_all(&rust_dir).unwrap();
+    let manifest = rust_dir.join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        "[package]\nname = 'demo'\nversion = '0.1.0'\n[features]\ndefault = []\n",
+    )
+    .unwrap();
+
+    let path = scratch.0.to_str().unwrap();
+    let enable = run(&["--path", path, "feature", "enable", "either"]);
+    assert!(enable.status.success(), "{enable:?}");
+    let list = run(&["--path", path, "feature", "list", "--json"]);
+    assert!(list.status.success(), "{list:?}");
+    let features: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(
+        features,
+        serde_json::json!({"default": [], "either": ["miniextendr-api/either"]})
+    );
+    let document: toml::Table = std::fs::read_to_string(manifest).unwrap().parse().unwrap();
+    assert_eq!(document["package"]["name"].as_str(), Some("demo"));
+}
+
 /// End-to-end (minus configure/compile): `init package` through the real
 /// binary produces the canonical two-mode build system.
 #[test]
