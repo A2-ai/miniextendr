@@ -568,7 +568,7 @@ generate_empty_detect_script <- function(package_name, features_var) {
     "  #   indicatif            : progress-bar integration, opt-in (not in the",
     "  #                          default integration set).",
     "  deny <- c(",
-    "    \"default\", \"full\", \"nonapi\",",
+    "    \"default\", \"full\", \"nonapi\", \"r-system-libs\",",
     "    \"macro-coverage\", \"growth-debug\",",
     "    \"strict-default\", \"coerce-default\", \"no-preconditions-default\",",
     "    \"r6-default\", \"s7-default\",",
