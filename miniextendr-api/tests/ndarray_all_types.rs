@@ -17,33 +17,21 @@ fn array1_all_rnative_types() {
 
         unsafe {
             // i32
-            let sexp_int = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 3));
-            let int_slice: &mut [i32] = sexp_int.as_mut_slice();
-            int_slice[0] = 1;
-            int_slice[1] = 2;
-            int_slice[2] = 3;
+            let sexp_int = Rf_protect([1, 2, 3].into_sexp());
             let arr_i32: Array1<i32> = TryFromSexp::try_from_sexp(sexp_int).unwrap();
             assert_eq!(arr_i32[0], 1);
             assert_eq!(arr_i32[1], 2);
             assert_eq!(arr_i32[2], 3);
 
             // f64
-            let sexp_real = Rf_protect(Rf_allocVector(SEXPTYPE::REALSXP, 3));
-            let real_slice: &mut [f64] = sexp_real.as_mut_slice();
-            real_slice[0] = 1.5;
-            real_slice[1] = 2.5;
-            real_slice[2] = 3.5;
+            let sexp_real = Rf_protect([1.5, 2.5, 3.5].into_sexp());
             let arr_f64: Array1<f64> = TryFromSexp::try_from_sexp(sexp_real).unwrap();
             assert_eq!(arr_f64[0], 1.5);
             assert_eq!(arr_f64[1], 2.5);
             assert_eq!(arr_f64[2], 3.5);
 
             // u8
-            let sexp_raw = Rf_protect(Rf_allocVector(SEXPTYPE::RAWSXP, 3));
-            let raw_slice: &mut [u8] = sexp_raw.as_mut_slice();
-            raw_slice[0] = 10;
-            raw_slice[1] = 20;
-            raw_slice[2] = 30;
+            let sexp_raw = Rf_protect([10_u8, 20, 30].into_sexp());
             let arr_u8: Array1<u8> = TryFromSexp::try_from_sexp(sexp_raw).unwrap();
             assert_eq!(arr_u8[0], 10);
             assert_eq!(arr_u8[1], 20);
@@ -94,18 +82,16 @@ fn array0_scalar_all_types() {
 fn array2_u8_blanket_impl() {
     // Verify Array2 works for u8 (raw matrices)
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocMatrix, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
             // Create 2x2 raw matrix
-            let sexp = Rf_protect(Rf_allocMatrix(SEXPTYPE::RAWSXP, 2, 2));
-            let slice: &mut [u8] = sexp.as_mut_slice();
-            slice[0] = 1;
-            slice[1] = 2;
-            slice[2] = 3;
-            slice[3] = 4;
+            let sexp = Rf_protect(
+                miniextendr_api::RMatrix::<u8>::new([2, 2], |data| {
+                    data.copy_from_slice(&[1, 2, 3, 4])
+                })
+                .as_sexp(),
+            );
 
             let arr: Array2<u8> = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(arr.nrows(), 2);
@@ -125,17 +111,11 @@ fn array2_u8_blanket_impl() {
 fn arrayd_i32_from_vector() {
     // Test ArrayD created from R vector (1D)
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
         use ndarray::ArrayD;
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 5));
-            let slice: &mut [i32] = sexp.as_mut_slice();
-            for (i, slot) in slice.iter_mut().enumerate() {
-                *slot = i as i32;
-            }
+            let sexp = Rf_protect([0, 1, 2, 3, 4].into_sexp());
 
             let arr: ArrayD<i32> = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(arr.ndim(), 1);

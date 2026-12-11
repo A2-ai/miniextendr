@@ -12,17 +12,10 @@ use miniextendr_api::{Array0, Array1, Array2, Array3, ArrayD};
 fn array1_i32_blanket_impl() {
     // Verify blanket impl works for i32
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 4));
-            let slice: &mut [i32] = sexp.as_mut_slice();
-            slice[0] = 1;
-            slice[1] = 2;
-            slice[2] = 3;
-            slice[3] = 4;
+            let sexp = Rf_protect([1, 2, 3, 4].into_sexp());
 
             let arr: Array1<i32> = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(arr.len(), 4);
@@ -41,16 +34,10 @@ fn array1_i32_blanket_impl() {
 fn array1_u8_blanket_impl() {
     // Verify blanket impl works for u8 (raw)
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::RAWSXP, 3));
-            let slice: &mut [u8] = sexp.as_mut_slice();
-            slice[0] = 10;
-            slice[1] = 20;
-            slice[2] = 30;
+            let sexp = Rf_protect([10_u8, 20, 30].into_sexp());
 
             let arr: Array1<u8> = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(arr.len(), 3);
@@ -68,18 +55,16 @@ fn array1_u8_blanket_impl() {
 fn array2_i32_blanket_impl() {
     // Verify blanket impl works for i32 matrices
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocMatrix, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
             // Create 2x3 matrix
-            let sexp = Rf_protect(Rf_allocMatrix(SEXPTYPE::INTSXP, 2, 3));
-            let slice: &mut [i32] = sexp.as_mut_slice();
-            // Column-major layout
-            for (i, slot) in slice.iter_mut().enumerate() {
-                *slot = i as i32 + 1;
-            }
+            let sexp = Rf_protect(
+                miniextendr_api::RMatrix::<i32>::new([2, 3], |data| {
+                    data.copy_from_slice(&[1, 2, 3, 4, 5, 6])
+                })
+                .as_sexp(),
+            );
 
             let arr: Array2<i32> = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(arr.nrows(), 2);
@@ -99,24 +84,15 @@ fn array2_i32_blanket_impl() {
 fn array3_i32_blanket_impl() {
     // Verify blanket impl works for 3D arrays
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
         use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
             // Create 2x3x2 = 12 element 3D array
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 12));
-            let data: &mut [i32] = sexp.as_mut_slice();
-            for (i, slot) in data.iter_mut().enumerate() {
-                *slot = i as i32 + 1;
-            }
+            let sexp = Rf_protect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].into_sexp());
 
             // Set dimensions
-            let dims = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 3));
-            let dims_data: &mut [i32] = dims.as_mut_slice();
-            dims_data[0] = 2;
-            dims_data[1] = 3;
-            dims_data[2] = 2;
+            let dims = Rf_protect([2, 3, 2].into_sexp());
             sexp.set_dim(dims);
 
             let arr: Array3<i32> = TryFromSexp::try_from_sexp(sexp).unwrap();
@@ -201,24 +177,15 @@ fn empty_arrays_report_unrepresentable_ndarray_shapes() {
 fn arrayd_dynamic_dims() {
     // Test ArrayD with dynamic number of dimensions
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
         use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
             // Create 3D array: 2x3x2
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 12));
-            let data: &mut [i32] = sexp.as_mut_slice();
-            for (i, slot) in data.iter_mut().enumerate() {
-                *slot = i as i32;
-            }
+            let sexp = Rf_protect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].into_sexp());
 
             // Set dimensions
-            let dims = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 3));
-            let dims_data: &mut [i32] = dims.as_mut_slice();
-            dims_data[0] = 2; // dim[0]
-            dims_data[1] = 3; // dim[1]
-            dims_data[2] = 2; // dim[2]
+            let dims = Rf_protect([2, 3, 2].into_sexp());
 
             sexp.set_dim(dims);
 
