@@ -946,28 +946,13 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         lines.push("  ),".to_string());
     }
 
-    // `S7::new_object()`'s first argument for an object holding `ptr`, chosen
-    // as S7's own `new_constructor()` chooses it. A concrete parent's part is
-    // an instance of it, built with its constructor through the `.ptr`
-    // shortcut every generated constructor has (S7 1.0 requires an instance
-    // of a concrete parent there). An abstract parent's part is
-    // `S7::S7_object()`, which S7 accepts for one, so the parent's own
-    // constructor never runs: a hand-written abstract parent has no `.ptr`
-    // formal (#2387). A class without a parent starts from `S7::S7_object()`
-    // too. The parent is a class object, so `@abstract` is decided when the
-    // subclass is constructed, whichever package defines it.
-    //
-    // The constructor is called as `{p}@constructor`, the same function as
-    // the class object: called by its name, codetools (`R CMD check`) and the
-    // byte compiler would report `.ptr` as an unused argument of a
-    // hand-written abstract parent in the same package, in the branch the
-    // `@abstract` test never takes.
-    let parent_object = |ptr: &str| match &parsed_impl.s7_parent {
-        Some(parent) => {
-            let p = class_ref_or_verbatim(parent);
-            format!("if ({p}@abstract) S7::S7_object() else {p}@constructor(.ptr = {ptr})")
+    let mut constructor = Vec::new();
+    let parent_object = |ptr: &str| {
+        if parsed_impl.s7_parent.is_some() {
+            format!(".mx_parent_part(.ptr = {ptr})")
+        } else {
+            "S7::S7_object()".to_string()
         }
-        None => "S7::S7_object()".to_string(),
     };
 
     if let Some(ctx) = parsed_impl.constructor_context() {
@@ -978,49 +963,73 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         } else {
             format!("{}, .ptr = NULL", ctx.params)
         };
-        lines.push(format!("  constructor = function({}) {{", params_with_ptr));
+        constructor.push(format!("function({}) {{", params_with_ptr));
         // Preconditions + match.arg only when not using .ptr shortcut
         if !ctor_preconditions.is_empty() || !ctor_match_arg.is_empty() {
-            lines.push("    if (is.null(.ptr)) {".to_string());
+            constructor.push("  if (is.null(.ptr)) {".to_string());
             for check in &ctor_preconditions {
-                lines.push(format!("      {}", check));
+                constructor.push(format!("    {}", check));
             }
             for line in &ctor_match_arg {
-                lines.push(format!("      {}", line));
+                constructor.push(format!("    {}", line));
             }
-            lines.push("    }".to_string());
+            constructor.push("  }".to_string());
         }
-        lines.push("    if (!is.null(.ptr)) {".to_string());
-        lines.push(format!(
-            "      S7::new_object({}, .ptr = .ptr)",
+        constructor.push("  if (!is.null(.ptr)) {".to_string());
+        constructor.push(format!(
+            "    S7::new_object({}, .ptr = .ptr)",
             parent_object(".ptr")
         ));
-        lines.push("    } else {".to_string());
-        lines.push(format!("      .val <- {}", ctx.static_call()));
-        lines.extend(crate::method_return_builder::condition_check_lines(
-            "      ",
-        ));
-        lines.push(format!(
-            "      S7::new_object({}, .ptr = .val)",
+        constructor.push("  } else {".to_string());
+        constructor.push(format!("    .val <- {}", ctx.static_call()));
+        constructor.extend(crate::method_return_builder::condition_check_lines("    "));
+        constructor.push(format!(
+            "    S7::new_object({}, .ptr = .val)",
             parent_object(".val")
         ));
-        lines.push("    }".to_string());
-        lines.push("  }".to_string());
+        constructor.push("  }".to_string());
+        constructor.push("}".to_string());
     } else {
         // No constructor: the factories and cross-class returns wrap their
         // pointer with `Class(.ptr = val)`, and `Class()` raises an error
         // rather than build an object without a pointer. An abstract class
         // keeps S7's own refusal ("Can't construct an object from abstract
         // class"). S7 requires `new_object()` in the body.
-        lines.push("  constructor = function(.ptr = NULL) {".to_string());
+        constructor.push("function(.ptr = NULL) {".to_string());
         if !parsed_impl.s7_abstract {
-            lines.push(format!("    {}", super::no_constructor_guard(&class_name)));
+            constructor.push(format!("  {}", super::no_constructor_guard(&class_name)));
         }
-        lines.push(format!(
-            "    S7::new_object({}, .ptr = .ptr)",
+        constructor.push(format!(
+            "  S7::new_object({}, .ptr = .ptr)",
             parent_object(".ptr")
         ));
-        lines.push("  }".to_string());
+        constructor.push("}".to_string());
+    }
+
+    if let Some(parent) = &parsed_impl.s7_parent {
+        // Choose the initializer once, in the constructor's private environment.
+        // Its call must stay inside new_object(): S7 permits an abstract parent
+        // constructor to run while it is building its child's parent part.
+        lines.push("  constructor = local({".to_string());
+        lines.push(format!(
+            "    .mx_class <- {}",
+            class_ref_or_verbatim(parent)
+        ));
+        lines.extend([
+            "    .mx_props <- S7::prop_info(.mx_class)",
+            "    .mx_parent_part <- if (.mx_class@abstract && !any(.mx_props$name != \".ptr\" & (!.mx_props$getter | .mx_props$setter))) {",
+            "      function(.ptr) S7::S7_object()",
+            "    } else if (\".ptr\" %in% names(formals(.mx_class@constructor))) {",
+            "      .mx_class@constructor",
+            "    } else {",
+            "      function(.ptr) .mx_class@constructor()",
+            "    }",
+        ].map(str::to_string));
+        lines.extend(constructor.into_iter().map(|line| format!("    {line}")));
+        lines.push("  })".to_string());
+    } else {
+        constructor[0].insert_str(0, "constructor = ");
+        lines.extend(constructor.into_iter().map(|line| format!("  {line}")));
     }
 
     lines.push(")".to_string());
