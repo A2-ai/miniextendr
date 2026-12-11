@@ -1,0 +1,17 @@
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+ --> tests/ui/rooted_optional_views_rejected.rs:6:45
+  |
+6 | pub fn keep(_strings: Missing<Result<StrVec<'static>, ()>>) {}
+  |                                             ^^^^^^^
+
+error: a trait View cannot return a borrow of its temporary R result; return `ProtectedStrVec` or an owned `Vec<T>`
+  --> tests/ui/rooted_optional_views_rejected.rs:10:26
+   |
+10 |     fn strings(&self) -> StrVec<'_>;
+   |                          ^^^^^^^^^^
+
+error: a trait View cannot return a borrow of its temporary R result; return `ProtectedStrVec` or an owned `Vec<T>`
+  --> tests/ui/rooted_optional_views_rejected.rs:15:25
+   |
+15 |     fn values(&self) -> RCow<'_, i32>;
+   |                         ^^^^^^^^^^^^^
