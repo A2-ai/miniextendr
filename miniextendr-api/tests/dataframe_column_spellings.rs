@@ -114,16 +114,23 @@ pub enum Expanded {
 
 // A `$t:ty` fragment reaches the derive inside an invisible group.
 macro_rules! from_macro {
-    ($t:ty) => {
-        #[derive(DataFrameRow)]
+    ($t:ty, $optional:ty, $series:ty) => {
+        #[derive(Clone, Debug, PartialEq, DataFrameRow)]
         #[dataframe(align, tag = "kind")]
         pub enum FromMacro {
             Generated { id: $t },
             Written { id: i32 },
         }
+
+        #[derive(Clone, Debug, PartialEq, DataFrameRow)]
+        pub struct MacroFields {
+            optional: $optional,
+            #[dataframe(expand)]
+            series: $series,
+        }
     };
 }
-from_macro!(::core::primitive::i32);
+from_macro!(::core::primitive::i32, Option<i32>, Vec<i32>);
 
 #[test]
 fn equivalent_scalar_spellings_keep_native_columns_and_roundtrip() {
@@ -160,10 +167,32 @@ fn equivalent_scalar_spellings_keep_native_columns_and_roundtrip() {
 #[test]
 fn macro_fragment_types_share_the_written_column() {
     r_test_utils::with_r_thread(|| {
-        let frame = vec![FromMacro::Generated { id: 1 }, FromMacro::Written { id: 2 }]
-            .into_dataframe()
-            .unwrap();
+        let rows = vec![FromMacro::Generated { id: 1 }, FromMacro::Written { id: 2 }];
+        let frame = rows.clone().into_dataframe().unwrap();
         assert_eq!(frame.column::<Vec<i32>>("id").unwrap(), [1, 2]);
+        assert_eq!(Vec::<FromMacro>::from_dataframe(*frame).unwrap(), rows);
+        #[cfg(feature = "rayon")]
+        {
+            let frame = rows.clone().into_dataframe_par().unwrap();
+            assert_eq!(Vec::<FromMacro>::from_dataframe_par(*frame).unwrap(), rows);
+        }
+
+        let rows = vec![
+            MacroFields {
+                optional: None,
+                series: vec![1, 2],
+            },
+            MacroFields {
+                optional: Some(3),
+                series: vec![4],
+            },
+        ];
+        let frame = rows.clone().into_dataframe().unwrap();
+        assert_eq!(
+            frame.column::<Vec<Option<i32>>>("series_2").unwrap(),
+            [Some(2), None]
+        );
+        assert_eq!(Vec::<MacroFields>::from_dataframe(*frame).unwrap(), rows);
     });
 }
 
