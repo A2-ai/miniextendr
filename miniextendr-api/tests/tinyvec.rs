@@ -122,17 +122,11 @@ fn arrayvec_capacity_ok() {
 #[test]
 fn arrayvec_capacity_error() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         // Create R vector with 10 elements
         let sexp = unsafe {
-            let s = Rf_protect(Rf_allocVector(SEXPTYPE::INTSXP, 10));
-            let slice: &mut [i32] = s.as_mut_slice();
-            for (i, slot) in slice.iter_mut().enumerate() {
-                *slot = i as i32;
-            }
+            let s = Rf_protect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].into_sexp());
             Rf_unprotect(1);
             s
         };

@@ -52,16 +52,10 @@ fn bytes_empty() {
 #[test]
 fn bytes_from_raw_vector() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::RAWSXP, 3));
-            let slice: &mut [u8] = sexp.as_mut_slice();
-            slice[0] = 100;
-            slice[1] = 200;
-            slice[2] = 255;
+            let sexp = Rf_protect([100_u8, 200, 255].into_sexp());
 
             let bytes: Bytes = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(bytes.len(), 3);
@@ -78,17 +72,10 @@ fn bytes_from_raw_vector() {
 #[test]
 fn bytesmut_from_raw_vector() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::SEXPTYPE;
-        use miniextendr_api::prelude::SexpExt;
-        use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
+        use miniextendr_api::sys::{Rf_protect, Rf_unprotect};
 
         unsafe {
-            let sexp = Rf_protect(Rf_allocVector(SEXPTYPE::RAWSXP, 4));
-            let slice: &mut [u8] = sexp.as_mut_slice();
-            slice[0] = 10;
-            slice[1] = 20;
-            slice[2] = 30;
-            slice[3] = 40;
+            let sexp = Rf_protect([10_u8, 20, 30, 40].into_sexp());
 
             let mut bytes: BytesMut = TryFromSexp::try_from_sexp(sexp).unwrap();
             assert_eq!(bytes.len(), 4);

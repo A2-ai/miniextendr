@@ -78,6 +78,8 @@ unsafe extern "C-unwind" fn quadratic_gr(n: c_int, par: *mut f64, gr: *mut f64, 
     let state = unsafe { &mut *ex.cast::<Quadratic<'_>>() };
     let n = usize::try_from(n).expect("lbfgsb passes n >= 0");
     let par = unsafe { std::slice::from_raw_parts(par, n) };
+    // R allocates these output slots without initializing their values.
+    unsafe { gr.write_bytes(0, n) };
     let gr = unsafe { std::slice::from_raw_parts_mut(gr, n) };
     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| state.gradient(par, gr))) {
         gr.fill(0.0);
@@ -211,7 +213,7 @@ unsafe extern "C-unwind" fn infinite_fn(_n: c_int, _par: *mut f64, _ex: *mut c_v
 unsafe extern "C-unwind" fn zero_gr(n: c_int, _par: *mut f64, gr: *mut f64, _ex: *mut c_void) {
     let n = usize::try_from(n).expect("lbfgsb passes n >= 0");
     // SAFETY: lbfgsb passes `n` writable gradient slots.
-    unsafe { std::slice::from_raw_parts_mut(gr, n) }.fill(0.0);
+    unsafe { gr.write_bytes(0, n) };
 }
 
 /// Call `lbfgsb` on two unbounded parameters with stack-only state, so an R
