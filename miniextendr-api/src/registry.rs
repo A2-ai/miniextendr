@@ -543,6 +543,8 @@ pub struct ClassBlockEntry {
     pub type_path: fn() -> &'static str,
     /// R-visible class name (`class = "..."`, else the type's identifier).
     pub r_class_name: &'static str,
+    /// The class system used to generate this block's R code.
+    pub class_system: &'static str,
     /// Source file of the impl block (`file!()`).
     pub source_file: &'static str,
     /// Line of the impl's type in `source_file`.
@@ -669,6 +671,10 @@ pub const fn require_class_constructor<T: ?Sized + ClassConstructor<Block>, Bloc
 /// renderings also carry the field helpers that those methods call. Written
 /// with the sidecar fragments.
 pub struct SidecarAccessorsEntry {
+    /// Full Rust type path, matched against the class impl across modules.
+    pub type_path: fn() -> &'static str,
+    /// Class system of an emitted R6 or S7 integration.
+    pub integration_system: Option<&'static str>,
     /// Rust type identifier, matched against [`ClassNameEntry::rust_type`].
     pub rust_type: &'static str,
     /// The page and the exported accessors.
@@ -988,28 +994,54 @@ pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo)
 fn sidecar_accessor_fragments(
     accessors: &[SidecarAccessorsEntry],
     classes: &[ClassNameEntry],
-) -> Vec<WrapperFragment> {
-    accessors
-        .iter()
-        .map(|entry| {
-            let content = if read_only_fields(classes, entry.rust_type) {
-                entry.internal_read_only
-            } else if classes
+    blocks: &[ClassBlockEntry],
+) -> Result<Vec<WrapperFragment>, String> {
+    let mut fragments = Vec::new();
+    let mut errors = Vec::new();
+    for entry in accessors {
+        if let Some(system) = entry.integration_system {
+            let path = (entry.type_path)();
+            if let Some(block) = blocks
                 .iter()
-                .any(|class| class.rust_type == entry.rust_type && class.field_syntax)
+                .filter(|block| (block.type_path)() == path && block.class_system != system)
+                .min_by_key(|block| (block.source_file, block.source_line))
             {
-                entry.internal
-            } else {
-                entry.exported
-            };
-            WrapperFragment {
-                priority: RWrapperPriority::Sidecar,
-                content: std::borrow::Cow::Borrowed(content),
-                source_file: entry.source_file,
-                source_line: entry.source_line,
+                errors.push(format!(
+                    "sidecar fields of `{path}`: #[externalptr({system})] at {}:{} conflicts with \
+                     its {} class impl at {}:{}. Use #[externalptr({})] on the type.",
+                    entry.source_file,
+                    entry.source_line,
+                    block.class_system,
+                    block.source_file,
+                    block.source_line,
+                    block.class_system
+                ));
+                continue;
             }
-        })
-        .collect()
+        }
+        let content = if read_only_fields(classes, entry.rust_type) {
+            entry.internal_read_only
+        } else if classes
+            .iter()
+            .any(|class| class.rust_type == entry.rust_type && class.field_syntax)
+        {
+            entry.internal
+        } else {
+            entry.exported
+        };
+        fragments.push(WrapperFragment {
+            priority: RWrapperPriority::Sidecar,
+            content: std::borrow::Cow::Borrowed(content),
+            source_file: entry.source_file,
+            source_line: entry.source_line,
+        });
+    }
+    if errors.is_empty() {
+        Ok(fragments)
+    } else {
+        errors.sort_unstable();
+        Err(errors.join("\n"))
+    }
 }
 
 /// The `all.equal()` methods of `#[derive(AllEqual)]` as fragments (#2149):
@@ -2023,10 +2055,10 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         .iter()
         .map(WrapperFragment::from)
         .chain(classes)
-        .chain(sidecar_accessor_fragments(
-            &MX_SIDECAR_ACCESSORS,
-            &MX_CLASS_NAMES,
-        ))
+        .chain(
+            sidecar_accessor_fragments(&MX_SIDECAR_ACCESSORS, &MX_CLASS_NAMES, &MX_CLASS_BLOCKS)
+                .unwrap_or_else(|msg| panic!("{msg}")),
+        )
         .chain(
             all_equal_fragments(&MX_ALL_EQUAL, &MX_CLASS_NAMES)
                 .unwrap_or_else(|msg| panic!("{msg}")),

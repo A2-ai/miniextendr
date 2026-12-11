@@ -1626,7 +1626,10 @@ the class system.
    Sidecar Accessors" page, unless the class uses the S3, S4 or env field
    syntax below: then `$` / `[[` are the class's R API and the standalone
    accessors are internal, for the package's own R code.
-3. `r_data_accessors` on the impl also wires the fields into the class:
+3. An `#[externalptr(r6)]` or `#[externalptr(s7)]` derive that emits active
+   bindings or properties must agree with the class impl. An install reports
+   both source locations if their class systems differ.
+4. `r_data_accessors` on the impl also wires the fields into the class:
    `#[miniextendr(r6(r_data_accessors))]` makes them active bindings,
    `#[miniextendr(s7(r_data_accessors))]` S7 properties, and
    `s3(r_data_accessors)`, `s4(r_data_accessors)` or `env(r_data_accessors)`
