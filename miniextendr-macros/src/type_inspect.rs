@@ -263,6 +263,22 @@ pub(crate) fn rng_guard_arg() -> proc_macro2::TokenStream {
 
 // region: borrowed vector views (#1427)
 
+/// The value of a `Result<T, ()>` argument; its unit error crosses as NULL.
+pub(crate) fn nullable_result_inner(ty: &syn::Type) -> Option<&syn::Type> {
+    let syn::Type::Path(path) = ty else {
+        return None;
+    };
+    let segment = path.path.segments.last()?;
+    if path.qself.is_none()
+        && segment.ident == "Result"
+        && matches!(second_type_argument(segment), Some(syn::Type::Tuple(t)) if t.elems.is_empty())
+    {
+        first_type_argument(segment)
+    } else {
+        None
+    }
+}
+
 /// Conversions selected from the rooted call argument rather than a raw SEXP.
 /// The Cow vector cases are character vectors, not arbitrary lists of views.
 pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
@@ -277,6 +293,12 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
     };
     if seg.ident == "StrVec" || seg.ident == "RCow" || seg.ident == "Cow" {
         return true;
+    }
+    if seg.ident == "Missing" {
+        return first_type_argument(seg).is_some_and(is_rooted_view);
+    }
+    if let Some(inner) = nullable_result_inner(ty) {
+        return is_rooted_view(inner);
     }
     seg.ident == "Vec"
         && first_type_argument(seg).is_some_and(|elem| {

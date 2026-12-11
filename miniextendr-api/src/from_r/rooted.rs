@@ -105,6 +105,32 @@ where
     }
 }
 
+/// The missing-argument sentinel skips the inner conversion. A supplied
+/// value, including NULL, is read with the same root as the outer argument.
+impl<'a, T: TryFromRoot<'a>> TryFromRoot<'a> for crate::Missing<T> {
+    type Error = T::Error;
+    const NATIVE_BORROW: Option<NativeBorrow> = T::NATIVE_BORROW;
+
+    fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
+        crate::missing::__mx_missing_or(root.get(), |_| T::try_from_root(root))
+    }
+}
+
+/// A unit error represents NULL. Conversion failures on supplied values
+/// still propagate as errors of the outer conversion.
+impl<'a, T: TryFromRoot<'a>> TryFromRoot<'a> for Result<T, ()> {
+    type Error = T::Error;
+    const NATIVE_BORROW: Option<NativeBorrow> = T::NATIVE_BORROW;
+
+    fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
+        if root.get().type_of() == SEXPTYPE::NILSXP {
+            Ok(Err(()))
+        } else {
+            T::try_from_root(root).map(Ok)
+        }
+    }
+}
+
 impl<'a> TryFromRoot<'a> for StrVec<'a> {
     type Error = SexpError;
 

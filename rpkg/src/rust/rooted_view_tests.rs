@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use miniextendr_api::gc_protect::ProtectScope;
-use miniextendr_api::{IntoR, RCow, StrVec, miniextendr};
+use miniextendr_api::{IntoR, Missing, RCow, StrVec, miniextendr};
 
 /// `label:values:text`, with `NA` for a missing label.
 fn describe(values: &[i32], label: Option<&str>, text: &str) -> String {
@@ -27,6 +27,17 @@ fn describe(values: &[i32], label: Option<&str>, text: &str) -> String {
 #[miniextendr(noexport)]
 pub fn rooted_strvec_first(strings: StrVec<'_>) -> Option<String> {
     strings.get_str(0).map(str::to_owned)
+}
+
+/// The three distinct states of an optional, nullable string-vector argument.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn rooted_optional_strings(strings: Missing<Result<StrVec<'_>, ()>>) -> String {
+    match strings {
+        Missing::Absent => "omitted".to_owned(),
+        Missing::Present(Err(())) => "NULL".to_owned(),
+        Missing::Present(Ok(strings)) => strings.get_str(0).unwrap_or("<NA>").to_owned(),
+    }
 }
 
 /// A borrowed `RCow` returned while its argument root is still live: the
@@ -78,6 +89,14 @@ impl RootedViewHost {
         values
     }
 
+    /// The length of a supplied vector, or -1 for NULL.
+    /// @param values An integer vector or NULL.
+    pub fn nullable_length(&self, values: Result<RCow<'_, i32>, ()>) -> i32 {
+        values.map_or(-1, |v| {
+            i32::try_from(v.len()).expect("fixture length fits i32")
+        })
+    }
+
     /// `label:values:text`.
     /// @param values An integer vector.
     /// @param label A string, or `NULL`.
@@ -90,6 +109,8 @@ impl RootedViewHost {
 /// Trait methods taking borrowed views.
 #[miniextendr]
 pub trait RootedViews {
+    /// Distinguish an omitted string vector, a NULL, and a supplied vector.
+    fn optional_strings(&self, strings: Missing<Result<StrVec<'_>, ()>>) -> String;
     /// The first string (`NA` for `NA` or empty).
     fn view_first(&self, strings: StrVec<'_>) -> Option<String>;
     /// A copy of the values.
@@ -100,6 +121,11 @@ pub trait RootedViews {
 
 #[miniextendr(env, noexport)]
 impl RootedViews for RootedViewHost {
+    /// @param strings An optional character vector or NULL.
+    fn optional_strings(&self, strings: Missing<Result<StrVec<'_>, ()>>) -> String {
+        rooted_optional_strings(strings)
+    }
+
     /// @param strings A character vector.
     fn view_first(&self, strings: StrVec<'_>) -> Option<String> {
         strings.get_str(0).map(str::to_owned)
@@ -145,6 +171,11 @@ pub fn rooted_views_through_view() -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(","),
             described,
+            view.optional_strings(Missing::Absent),
+            view.optional_strings(Missing::Present(Err(()))),
+            view.optional_strings(Missing::Present(Ok(
+                StrVec::try_from_root(strings).expect("a character vector")
+            ))),
         ]
     }
 }
