@@ -196,7 +196,7 @@ use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ptr::{self, NonNull};
 
 use crate::RValue;
-use crate::condition::{ConditionKind, RCondition};
+use crate::condition::{ConditionKind, ConditionParent, RCondition};
 use crate::gc_protect::ProtectScope;
 use crate::protect_pool::{ProtectKey, ProtectPool};
 use crate::sys::{
@@ -521,10 +521,14 @@ pub(crate) unsafe fn refuse_restored<T: TypedExternal>(sexp: SEXP, receiver: SEX
         NullAddress::Restored | NullAddress::OtherVersion { .. }
     ) && let Some(cause) = unsafe { snapshot::decode_failure::<T>(sexp) }
     {
+        let detail = match &cause {
+            ConditionParent::Rust(condition) => &condition.message,
+            ConditionParent::R(condition) => condition.message(),
+        };
         std::panic::panic_any(
             RCondition {
                 kind: ConditionKind::Error,
-                message: decode_failed_message::<T>(&name(), &cause.message),
+                message: decode_failed_message::<T>(&name(), detail),
                 class: restored_classes_of::<T>(RESTORED_NO_VALUE_CLASS),
                 ..Default::default()
             }

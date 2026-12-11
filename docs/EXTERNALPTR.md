@@ -1205,13 +1205,13 @@ m2$total()                 # the value came back
   message ``this `Model` object was restored from a saved session, but its
   saved value could not be read: <cause>; re-create it`` (or
   `<restored message> (its saved value could not be read: <cause>)`). The
-  cause is `e$parent`, of class `miniextendr_decode_error` with serde's
-  message; a `Deserialize` impl that raises an `RCondition` keeps its own
-  classes. The object stays refused, and saving it again writes the saved
-  value back unchanged. `unserialize()` itself does not raise, so `load()`
-  of an `.RData` file restores the other objects next to one that fails;
-  only an R error raised by the type's own `Deserialize` code propagates
-  from it (#2244).
+  cause is `e$parent`. A serde error has class `miniextendr_decode_error`
+  and carries serde's message. A Rust `RCondition` retains its classes.
+  When the decoder calls R and R raises an error, the parent is the
+  original R condition, including its call and custom fields.
+  `load()` restores the other objects in the same `.RData` file. The
+  failed object stays refused, and saving it again writes the saved value
+  back unchanged. Interrupts and restarts during decoding still propagate.
 - **Without raising.** `ExternalPtr::<T>::wrap_sexp(x)` attaches the value
   too, and returns `None` for a save that fails to decode.
   `wrap_sexp_with_error` and the `TryFromSexp` conversion raise its refusal,

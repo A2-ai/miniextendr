@@ -226,6 +226,36 @@ impl PlainR6 {
 
 // region: Decoding failures and other versions
 
+/// Run a saved R callback during deserialization, under the snapshot boundary.
+#[derive(miniextendr_api::ExternalPtr, Serialize, Deserialize)]
+#[serde(crate = "crate::serde")]
+pub struct SavedDecodeHook {
+    #[serde(deserialize_with = "run_saved_hook")]
+    hook: RObject,
+}
+
+fn run_saved_hook<'de, D: Deserializer<'de>>(d: D) -> Result<RObject, D::Error> {
+    let hook = RObject::deserialize(d)?;
+    let _sentinel = crate::quoted_tests::DropSentinel;
+    // SAFETY: the snapshot callback is on R's thread and hook roots the callable.
+    unsafe { RCall::from_sexp(hook.as_sexp()).eval_with_handlers(miniextendr_api::sys::R_BaseEnv) };
+    Ok(hook)
+}
+
+/// @param hook Function called when the value is deserialized.
+#[miniextendr(noexport)]
+pub fn saved_decode_hook(hook: SEXP) -> ExternalPtr<SavedDecodeHook> {
+    ExternalPtr::new(SavedDecodeHook {
+        hook: RObject::new(hook),
+    })
+}
+
+/// @param x A restored decode-hook fixture.
+#[miniextendr(noexport)]
+pub fn saved_read_hook(x: &SavedDecodeHook) -> SEXP {
+    x.hook.as_sexp()
+}
+
 /// Saves any count, but decodes only a count that is not negative.
 #[derive(miniextendr_api::ExternalPtr, Serialize, Deserialize)]
 #[serde(crate = "crate::serde")]
