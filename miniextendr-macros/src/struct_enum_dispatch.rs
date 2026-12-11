@@ -152,7 +152,7 @@ pub fn expand_struct_or_enum(
 ) -> proc_macro::TokenStream {
     // Try parsing as struct first, then enum
     if let Ok(item_struct) = syn::parse::<syn::ItemStruct>(item.clone()) {
-        return expand_struct(attr, item, &item_struct);
+        return expand_struct(attr, &item_struct);
     }
 
     if let Ok(item_enum) = syn::parse::<syn::ItemEnum>(item.clone()) {
@@ -192,10 +192,9 @@ pub fn expand_struct_or_enum(
 ///   #1283) + `PreferRNativeType` marker
 fn expand_struct(
     attr: proc_macro::TokenStream,
-    item: proc_macro::TokenStream,
     item_struct: &syn::ItemStruct,
 ) -> proc_macro::TokenStream {
-    let attrs = match parse_attrs(attr.clone()) {
+    let attrs = match parse_attrs(attr) {
         Ok(a) => a,
         Err(e) => return e.into_compile_error().into(),
     };
@@ -300,39 +299,19 @@ fn expand_struct(
         .into();
     }
 
-    // The ExternalPtr helper needs the native preference flag below.
-    let derive_input: syn::DeriveInput = match syn::parse(item.clone()) {
-        Ok(d) => d,
-        Err(e) => return e.into_compile_error().into(),
-    };
-    let derive_input = strip_miniextendr_attrs(derive_input);
-    let item_ts: proc_macro2::TokenStream = item.into();
-
-    // Default for multi-field or explicit externalptr: ExternalPtr
-    // Also handles prefer = "native" (ExternalPtr + native preference marker)
-    let result = (|| -> syn::Result<proc_macro2::TokenStream> {
-        // Suppress the `IntoExternalPtr` marker (and its blanket `IntoR`) for
-        // `prefer = "native"` so the concrete `AsRNative` `IntoR` from
-        // `derive_prefer_rnative` below is the type's sole `IntoR` (E0119, #1283).
-        let external_ptr = crate::externalptr_derive::derive_external_ptr(
-            derive_input.clone(),
-            attrs.prefer.as_deref() != Some("native"),
-        )?;
-
-        // Apply native preference marker if specified
-        let prefer = if attrs.prefer.as_deref() == Some("native") {
-            crate::list_derive::derive_prefer_rnative(derive_input)
-        } else {
-            proc_macro2::TokenStream::new()
-        };
-
-        Ok(quote::quote! {
-            #item_ts
-            #external_ptr
-            #prefer
-        })
-    })();
-    result.unwrap_or_else(|e| e.into_compile_error()).into()
+    if attrs.prefer.as_deref() == Some("native") {
+        // Keep the sidecar and typed handle. PreferRNativeType owns IntoR (#1283).
+        quote::quote! {
+            #[derive(::miniextendr_api::__MxNativeExternalPtr, ::miniextendr_api::PreferRNativeType)]
+            #item_struct
+        }
+    } else {
+        quote::quote! {
+            #[derive(::miniextendr_api::ExternalPtr)]
+            #item_struct
+        }
+    }
+    .into()
 }
 
 /// Dispatches `#[miniextendr]` on a fieldless enum to the correct derive path.

@@ -224,8 +224,6 @@
 pub use linkme;
 
 // Procedural macros (re-exported from miniextendr-macros)
-#[doc(hidden)]
-pub use miniextendr_macros::__mx_trait_impl_expand;
 #[doc(inline)]
 pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
@@ -246,6 +244,8 @@ pub use miniextendr_macros::reexport;
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
+#[doc(hidden)]
+pub use miniextendr_macros::{__MxNativeExternalPtr, __mx_trait_impl_expand};
 #[doc(inline)]
 pub use miniextendr_macros::{IsNA, RNativeType};
 // Note: RFactor derive macro is re-exported - it shares the name with the RFactor trait
