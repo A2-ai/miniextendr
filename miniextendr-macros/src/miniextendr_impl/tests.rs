@@ -9842,7 +9842,7 @@ fn env_field_methods_with_a_fallback() {
     );
 }
 
-/// The `.Call` entries: the value borrowed through `sidecar_r_struct`, the
+/// The `.Call` entries: the value borrowed through `SidecarReceiver::borrow`, the
 /// path's `Self` resolved, `None` handed back as the method's sentinel, and
 /// the names entry's `character(0)` for a pointer without its Rust value.
 #[test]
@@ -9858,10 +9858,10 @@ fn field_fallback_c_entries() {
             "fn {entry} (x : :: miniextendr_api :: SEXP , name : :: miniextendr_api :: SEXP , none : :: miniextendr_api :: SEXP ,)"
         ),
         format!("fn {names} (x : :: miniextendr_api :: SEXP ,)"),
-        "sidecar_r_struct :: < Engine > (x)".to_string(),
+        "SidecarReceiver :: < Engine > :: resolve (x)".to_string(),
         "match Engine :: column (__mx_value , & __mx_name)".to_string(),
         ":: core :: option :: Option :: None => none".to_string(),
-        "sidecar_r_live :: < Engine > (x , false)".to_string(),
+        "SidecarReceiver :: < Engine > :: try_resolve (x)".to_string(),
         "Engine :: column_names (__mx_value)".to_string(),
         "__MX_CALL_DEF_RDATA_FALLBACK_Engine".to_string(),
         "__MX_CALL_DEF_RDATA_NAMES_Engine".to_string(),

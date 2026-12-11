@@ -1059,7 +1059,7 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
 /// (#344, #348), the body under `with_r_unwind_protect`, so a panic or the
 /// function's own `rust_error!(class = ...)` reaches R as a tagged condition
 /// the method raises on its call, and the deferred conditions signalled at
-/// the call. They borrow the value through `sidecar_r_struct`, as a struct
+/// the call. They borrow the value through `SidecarReceiver::borrow`, as a struct
 /// field's getter does: a restored pointer raises the type's restored error
 /// before the function runs, a pointer of another type the receiver error,
 /// and a running method holding the value mutably
@@ -1139,8 +1139,8 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                                 ::core::panic!("the field fallback takes one name: {err}")
                             }
                         };
-                    let __mx_data =
-                        unsafe { ::miniextendr_api::externalptr::sidecar_r_struct::<#ty>(x) };
+                    let __mx_owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#ty>::resolve(x) };
+                    let __mx_data = __mx_owner.borrow();
                     let __mx_value: &#ty = &__mx_data;
                     #value
                 },
@@ -1194,11 +1194,11 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                 let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
                     || {
                         use ::miniextendr_api::into_r::IntoR;
-                        if !unsafe { ::miniextendr_api::externalptr::sidecar_r_live::<#ty>(x, false) } {
+                        let owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#ty>::try_resolve(x) };
+                        let ::core::option::Option::Some(owner) = owner.filter(|owner| owner.is_live()) else {
                             return ::std::vec::Vec::<::std::string::String>::new().into_sexp();
-                        }
-                        let __mx_data =
-                            unsafe { ::miniextendr_api::externalptr::sidecar_r_struct::<#ty>(x) };
+                        };
+                        let __mx_data = owner.borrow();
                         let __mx_value: &#ty = &__mx_data;
                         #value
                         #names_sexp

@@ -1251,13 +1251,14 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
     let field_name = &slot.name;
 
     // Helper: the live struct behind the pointer, borrowed shared for the
-    // getter. `sidecar_r_struct` panics (caught by the surrounding
+    // getter. `SidecarReceiver::borrow` panics (caught by the surrounding
     // with_r_unwind_protect and raised as an R error) on a non-pointer, a
     // wrong type, or a pointer without an address (a restored object: the
     // classed errors) instead of silently returning R_NilValue, and while a
     // running method holds the struct mutably (`miniextendr_borrow_conflict`).
     let extract_ref = quote::quote! {
-        let __mx_data = ::miniextendr_api::externalptr::sidecar_r_struct::<#struct_name>(x);
+        let __mx_owner = ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x);
+        let __mx_data = __mx_owner.borrow();
         let data: &#struct_name = &__mx_data;
     };
 
@@ -1265,8 +1266,7 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
         SlotKind::Sidecar(index) => {
             quote::quote! {
                 unsafe {
-                    ::miniextendr_api::externalptr::sidecar_r_get::<#struct_name>(
-                        x,
+                    ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x).get(
                         #index,
                         ::miniextendr_api::externalptr::sidecar_require_live(require_live),
                     )
@@ -1379,11 +1379,11 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
 
     // Helper: the live struct behind the pointer, borrowed exclusively for
     // the setter. Failure modes panic like the getter's
-    // (`sidecar_r_struct_mut`) instead of silently no-op'ing, and a running
+    // (`SidecarReceiver::borrow_mut`) instead of silently no-op'ing, and a running
     // method holding the struct makes it raise `miniextendr_borrow_conflict`.
     let extract_mut = quote::quote! {
-        let mut __mx_data =
-            ::miniextendr_api::externalptr::sidecar_r_struct_mut::<#struct_name>(x);
+        let __mx_owner = ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x);
+        let mut __mx_data = __mx_owner.borrow_mut();
         let data: &mut #struct_name = &mut __mx_data;
     };
 
@@ -1441,13 +1441,12 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                 unsafe {
                     let require_live =
                         ::miniextendr_api::externalptr::sidecar_require_live(require_live);
-                    ::miniextendr_api::externalptr::sidecar_r_check::<#struct_name>(x, require_live);
+                    let owner = ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x);
+                    owner.check_write(require_live);
                     if let ::core::result::Result::Err(e) = <#value_ty as TryFromSexp>::try_from_sexp(value) {
                         return #err_value;
                     }
-                    ::miniextendr_api::externalptr::sidecar_r_set::<#struct_name>(
-                        x, #index, value, require_live,
-                    );
+                    owner.set(#index, value, require_live);
                     x
                 }
             }

@@ -16,7 +16,7 @@
 //! - One `.Call` entry, `C_<crate>__mx_all_equal_<Type>(x, i)`, of the
 //!   sidecar accessors' kind (no call slot): it returns compared field `i`
 //!   (1-based) of the Rust value `x` carries, `x` being any receiver
-//!   `sidecar_r_struct` reads (a pointer, or an R6 / S4 / S7 object, a list
+//!   `SidecarReceiver::borrow` reads (a pointer, or an R6 / S4 / S7 object, a list
 //!   or an environment holding one in `.ptr`). Reading the value refuses a
 //!   restored object with the type's `miniextendr_restored_*` error. A
 //!   field's R value is
@@ -683,7 +683,8 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
         let index = i32::try_from(i + 1).expect("a struct has fewer than i32::MAX fields");
         let member = &field.member;
         let borrow = quote! {
-            let __mx_data = unsafe { ::miniextendr_api::externalptr::sidecar_r_struct::<#name>(x) };
+            let __mx_owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) };
+            let __mx_data = __mx_owner.borrow();
             let __mx_value: &#name = &__mx_data;
         };
         let body = match &field.value {
@@ -704,7 +705,7 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
                 quote! {{ #borrow #convert }}
             }
             FieldValue::Sidecar(index) => quote! {
-                unsafe { ::miniextendr_api::externalptr::sidecar_r_get::<#name>(x, #index, true) }
+                unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }.get(#index, true)
             },
             FieldValue::Pointer { optional: false } => quote! {{
                 #borrow
