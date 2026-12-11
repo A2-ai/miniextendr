@@ -390,8 +390,8 @@ fn inherits_workspace(item: &toml_edit::Item) -> bool {
 ///
 /// When cargo package can't run (unpublished deps), we copy the crate directly.
 /// But workspace inheritance (`version.workspace = true`, etc.) won't resolve
-/// outside the workspace. This function reads the workspace root's
-/// `[workspace.package]` and replaces the inherited fields.
+/// outside the workspace. Resolve inherited package fields, dependencies and lint
+/// settings against the original workspace before detaching the copy.
 pub fn resolve_workspace_inheritance(
     vendor_crate_dir: &Path,
     original_crate_dir: &Path,
@@ -414,7 +414,14 @@ pub fn resolve_workspace_inheritance(
             .and_then(toml_edit::Item::as_table_like)
             .is_some_and(|deps| deps.iter().any(|(_, dep)| inherits_workspace(dep)))
     });
-    if !package_inherits && !dependency_inherits {
+    let lints_inherit = doc.get("lints").is_some_and(inherits_workspace);
+    // Cargo locates the workspace from the source manifest. An explicit path
+    // there would point at a different directory from the vendored copy.
+    let had_workspace_path = doc
+        .get_mut("package")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .is_some_and(|pkg| pkg.remove("workspace").is_some());
+    if !package_inherits && !dependency_inherits && !lints_inherit && !had_workspace_path {
         return Ok(());
     }
 
@@ -430,6 +437,14 @@ pub fn resolve_workspace_inheritance(
     let ws_doc: toml_edit::DocumentMut = ws_content
         .parse()
         .with_context(|| format!("failed to parse {}", ws_manifest.display()))?;
+
+    if lints_inherit {
+        doc["lints"] = ws_doc
+            .get("workspace")
+            .and_then(|workspace| workspace.get("lints"))
+            .with_context(|| format!("missing [workspace.lints] in {}", ws_manifest.display()))?
+            .clone();
+    }
 
     // Resolve [package] fields: version, edition, authors, etc.
     if let Some(ws_pkg) = ws_doc.get("workspace").and_then(|w| w.get("package"))
