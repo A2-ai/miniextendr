@@ -29,7 +29,7 @@
 #' @return Invisibly returns TRUE
 #' @export
 use_claude_skills <- function(path = ".") {
-  with_project(path)
+  with_project(path, package = FALSE)
 
   replace_miniextendr_skills(usethis::proj_get())
 

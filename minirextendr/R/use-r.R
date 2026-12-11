@@ -82,7 +82,7 @@ use_miniextendr_namespace <- function(path = ".") {
 #' @return Invisibly returns TRUE
 #' @keywords internal
 use_miniextendr_description <- function(path = ".") {
-  with_project(path)
+  with_project(path, package = FALSE)
   desc_path <- usethis::proj_path("DESCRIPTION")
 
   if (!fs::file_exists(desc_path)) {
@@ -175,7 +175,7 @@ use_miniextendr_rbuildignore <- function(path = ".", subdir = NULL) {
 #' @return Invisibly returns TRUE
 #' @keywords internal
 use_miniextendr_gitignore <- function(path = ".", subdir = NULL) {
-  with_project(path)
+  with_project(path, package = FALSE)
   # Shared "read template, filter comments" prep with the monorepo path
   # (create_rpkg_subdirectory()) — see mx_ignore_patterns() (#1151).
   # usethis handles deduplication and file creation automatically.
@@ -196,7 +196,7 @@ use_miniextendr_gitignore <- function(path = ".", subdir = NULL) {
 #'   `.gitattributes`.
 #' @keywords internal
 use_miniextendr_gitattributes <- function(path = ".", subdir = NULL) {
-  with_project(path)
+  with_project(path, package = FALSE)
   lines <- readLines(template_path("gitattributes", subdir = subdir))
   usethis::write_union(usethis::proj_path(".gitattributes"), lines)
   invisible(TRUE)

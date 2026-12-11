@@ -6,31 +6,69 @@
 #' `usethis::proj_path()` / `usethis::proj_get()` calls resolve relative
 #' to `path`. The project is restored when the calling function exits.
 #'
-#' When `path` is `"."` and a project is already active, the current project
-#' is kept. This ensures nested function calls (e.g., `use_miniextendr()`
-#' calling `use_miniextendr_description()`) inherit the parent's project
-#' setting rather than resetting to the working directory.
+#' Package helpers use a directory containing `DESCRIPTION`. From a workspace
+#' with exactly one marked miniextendr package, they select that package and
+#' print its path. An ambiguous or missing package is reported before any edit.
 #'
-#' @param path Path to the R package root (default `"."`).
+#' @param path Package or project directory. `"."` and `NULL` inherit the active
+#'   usethis project. The outer call names that project if it differs from the
+#'   working directory.
+#' @param package Whether to resolve an R package. Workspace tools and
+#'   scaffolders that create `DESCRIPTION` use the project directory directly.
+#' @param on_invalid Function to report an unresolved package path. The validator
+#'   reports the diagnostic and returns `FALSE`; other helpers abort.
 #' @param .local_envir Environment where the deferred restore should run
 #'   (default: the caller's frame, i.e. the function that called
 #'   `with_project()`).
-#' @return Called for its side effect; returns `NULL` invisibly.
+#' @return Invisibly, whether the project was selected.
 #' @keywords internal
-with_project <- function(path, .local_envir = parent.frame()) {
-  # NULL is documented as "use the active project" on several exported
-  # signatures; usethis::local_project(NULL) would instead UNSET the active
-  # project, so treat NULL exactly like "." (audit 2026-07-06 #7).
-  if (is.null(path) || identical(path, ".")) {
-    path <- "."
-    active <- tryCatch(usethis::proj_get(), error = function(e) NULL)
-    if (!is.null(active)) {
-      path <- active
-    }
+with_project <- function(path, .local_envir = parent.frame(), package = TRUE,
+                         on_invalid = cli::cli_abort) {
+  implicit <- is.null(path) || identical(path, ".")
+  if (implicit) {
+    path <- tryCatch(usethis::proj_get(), error = function(e) ".")
   }
+  path <- normalizePath(path, mustWork = FALSE)
+  if (implicit && !identical(path, normalizePath(getwd())) &&
+      !identical(path, getOption("minirextendr.scoped_project"))) {
+    cli::cli_alert_info("Using active project {.path {path}}.")
+  }
+
+  if (package && !file.exists(file.path(path, "DESCRIPTION"))) {
+    call_name <- as.character(sys.call(-1L)[[1L]])
+    caller <- call_name[length(call_name)]
+    found <- if (dir.exists(path)) rpkg_subdir_candidates(path) else character()
+    # Ignore configure scripts in non-package tooling directories.
+    found <- found[file.exists(file.path(path, found, "DESCRIPTION"))]
+    if (length(found) != 1L) {
+      candidates <- found
+      if (!length(candidates) && dir.exists(path)) {
+        dirs <- list.dirs(path, full.names = FALSE, recursive = FALSE)
+        candidates <- dirs[file.exists(file.path(path, dirs, "DESCRIPTION"))]
+      }
+      if (!length(candidates)) candidates <- "<package directory>"
+      examples <- cli::cli_vec(
+        sprintf('%s("%s")', caller, file.path(path, candidates)),
+        list("vec-last" = " or ")
+      )
+      on_invalid(c(
+        if (length(found)) {
+          "{.path {path}} holds {length(found)} miniextendr packages."
+        } else {
+          "DESCRIPTION not found in {.path {path}}. This directory is not an R package."
+        },
+        "i" = "Pass the package directory as {.arg path}, e.g. {.code {examples}}."
+      ))
+      return(invisible(FALSE))
+    }
+    path <- file.path(path, found)
+    cli::cli_alert_info("Monorepo layout detected: {.fn {caller}} runs on the package {.path {path}}.")
+  }
+
+  withr::local_options(list(minirextendr.scoped_project = path), .local_envir = .local_envir)
   usethis::local_project(path, .local_envir = .local_envir, quiet = TRUE,
                          force = TRUE, setwd = FALSE)
-  invisible()
+  invisible(TRUE)
 }
 
 # Template type for current session (used by template functions)

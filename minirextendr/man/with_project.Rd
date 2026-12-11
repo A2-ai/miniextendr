@@ -4,17 +4,30 @@
 \alias{with_project}
 \title{Set active project for the duration of the calling function}
 \usage{
-with_project(path, .local_envir = parent.frame())
+with_project(
+  path,
+  .local_envir = parent.frame(),
+  package = TRUE,
+  on_invalid = cli::cli_abort
+)
 }
 \arguments{
-\item{path}{Path to the R package root (default \code{"."}).}
+\item{path}{Package or project directory. \code{"."} and \code{NULL} inherit the active
+usethis project. The outer call names that project if it differs from the
+working directory.}
 
 \item{.local_envir}{Environment where the deferred restore should run
 (default: the caller's frame, i.e. the function that called
 \code{with_project()}).}
+
+\item{package}{Whether to resolve an R package. Workspace tools and
+scaffolders that create \code{DESCRIPTION} use the project directory directly.}
+
+\item{on_invalid}{Function to report an unresolved package path. The validator
+reports the diagnostic and returns \code{FALSE}; other helpers abort.}
 }
 \value{
-Called for its side effect; returns \code{NULL} invisibly.
+Invisibly, whether the project was selected.
 }
 \description{
 Calls \code{usethis::local_project()} so that all downstream
@@ -22,9 +35,8 @@ Calls \code{usethis::local_project()} so that all downstream
 to \code{path}. The project is restored when the calling function exits.
 }
 \details{
-When \code{path} is \code{"."} and a project is already active, the current project
-is kept. This ensures nested function calls (e.g., \code{use_miniextendr()}
-calling \code{use_miniextendr_description()}) inherit the parent's project
-setting rather than resetting to the working directory.
+Package helpers use a directory containing \code{DESCRIPTION}. From a workspace
+with exactly one marked miniextendr package, they select that package and
+print its path. An ambiguous or missing package is reported before any edit.
 }
 \keyword{internal}

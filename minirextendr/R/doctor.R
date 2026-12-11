@@ -65,7 +65,7 @@
 #' @return Invisibly returns a list with `pass`, `warn`, and `fail` entries.
 #' @export
 miniextendr_doctor <- function(path = ".", webr = FALSE) {
-  with_project(resolve_package_dir(path, "miniextendr_doctor"))
+  with_project(path)
   cli::cli_h1("miniextendr doctor")
 
   results <- list(pass = character(), warn = character(), fail = character())

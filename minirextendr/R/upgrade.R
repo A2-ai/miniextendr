@@ -395,7 +395,7 @@ report_upgrade_changes <- function(changes) {
 #' Scans the immediate subdirectories of `path` for a `configure.ac` with the
 #' `CARGO_FEATURES` marker, the canonical signal that a directory is a
 #' miniextendr rpkg. [find_rpkg_subdir()] reduces the result to the single
-#' match an upgrade needs; [resolve_package_dir()] words its own message when
+#' match an upgrade needs; [with_project()] words its own message when
 #' there are several.
 #'
 #' @param path Path to the monorepo workspace root.
@@ -492,7 +492,7 @@ upgrade_layout <- function(path, rpkg_subdir = NULL) {
 upgrade_root_gitignore <- function(root, rpkg_name) {
   patterns <- gsub("{{rpkg_name}}", rpkg_name, mx_ignore_patterns("gitignore"),
                    fixed = TRUE)
-  with_project(root)
+  with_project(root, package = FALSE)
   usethis::use_git_ignore(patterns, directory = ".")
   invisible()
 }

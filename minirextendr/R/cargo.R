@@ -1002,7 +1002,7 @@ cargo_new <- function(path = ".",
                       vcs = c("none", "git", "hg", "pijul", "fossil"),
                       add_to_workspace = TRUE,
                       quiet = FALSE) {
-  with_project(path)
+  with_project(path, package = FALSE)
   vcs <- match.arg(vcs)
   check_rust()
 
