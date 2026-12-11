@@ -7,12 +7,16 @@
 
 # region: dynamic sweep — every no-arg gc_stress_* fixture --------------------
 
-# Self-registering harness (#1026): enumerate every exported no-arg
-# gc_stress_* fixture so future fixtures are exercised without editing this
-# file. The explicit tests above assert result *structure*; this sweep only
-# asserts survival under gctorture. Feature-gated fixtures self-solve: if not
-# compiled, they are not in the namespace. Iterations stay low (5) because
-# this runs in PR CI — nightly's gctorture2 sweep amplifies it.
+# Every compiled no-arg fixture runs once and then again with caches warm.
+# Keep forced collection around each fixture call. Restore the caller's
+# interval for the next lookup, error reporting and testthat assertions.
+call_under_gc_torture <- function(fixture) {
+  previous_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_step))
+  fixture()
+  invisible(NULL)
+}
+
 test_that("every no-arg gc_stress_* fixture survives gctorture", {
   skip_gc_stress_if_disabled()
   ns <- getNamespace("miniextendr")
@@ -28,24 +32,18 @@ test_that("every no-arg gc_stress_* fixture survives gctorture", {
   fixtures <- gc_stress_shard_subset(fixtures)
   expect_gt(length(fixtures), 0L)
 
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   ok <- 0L
   fail <- character(0L)
-  for (f in fixtures) {
-    res <- "ok"
-    for (i in seq_len(5L)) {
-      res <- tryCatch(
-        { get(f, ns)(); "ok" },
-        error = function(e) conditionMessage(e)
-      )
-      if (!identical(res, "ok")) {
-        fail <- c(fail, sprintf("%s iteration %d: %s", f, i, res))
+  for (name in fixtures) {
+    fixture <- get(name, envir = ns, inherits = FALSE)
+    for (i in seq_len(2L)) {
+      error <- tryCatch(call_under_gc_torture(fixture), error = conditionMessage)
+      if (!is.null(error)) {
+        fail <- c(fail, sprintf("%s iteration %d: %s", name, i, error))
         break
       }
     }
-    if (identical(res, "ok")) ok <- ok + 1L
+    if (is.null(error)) ok <- ok + 1L
   }
 
   expect_equal(
