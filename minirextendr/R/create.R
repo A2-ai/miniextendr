@@ -37,7 +37,9 @@ scaffold_rpkg_dir <- function(rpkg_name, root) {
 #'
 #' Creates a new R package with full miniextendr scaffolding, ready for
 #' Rust development. This combines `usethis::create_package()` with
-#' `use_miniextendr()`.
+#' `use_miniextendr()`. Creation installs Git hooks when the new package is
+#' itself the root of a Git repository. To install hooks for an enclosing
+#' repository, call [use_miniextendr_git_hooks()] explicitly.
 #'
 #' Works non-interactively even when `path` is **already a project** (e.g. an
 #' existing git repo). `usethis::create_package()` normally raises an
@@ -74,7 +76,7 @@ create_miniextendr_package <- function(path, open = interactive(),
   usethis::proj_set(path, force = TRUE)
 
   # Add miniextendr scaffolding
-  use_miniextendr(template_type = "rpkg")
+  use_miniextendr(template_type = "rpkg", git_hooks = file.exists(usethis::proj_path(".git")))
 
   # Open if requested
   if (open) {
@@ -89,6 +91,8 @@ create_miniextendr_package <- function(path, open = interactive(),
 #' Creates a new Rust workspace with an embedded R package. This is the
 #' "monorepo" template where Rust is the primary project and the R package
 #' lives inside it (similar to how miniextendr itself is organized).
+#' When created inside another Git repository, the new project shares its
+#' version control. To install hooks there, call [use_miniextendr_git_hooks()].
 #' For a directory that already contains a Cargo.toml, use
 #' `use_miniextendr(path, template_type = "monorepo")` to add R bindings.
 #'
@@ -210,19 +214,21 @@ create_miniextendr_monorepo <- function(path, package = NULL,
     )
   }
 
-  # Initialize git
-  if (!fs::file_exists(usethis::proj_path(".git"))) {
+  # usethis also sees enclosing repositories. Only initialize a new one
+  # when this directory has no repository, and only install hooks at its root.
+  if (!file.exists(file.path(path, ".git")) && is.null(resolve_git_hooks_dir(path))) {
     usethis::use_git()
   }
 
-  # Git hooks
-  cli::cli_h2("Installing git hooks")
-  tryCatch(
-    use_miniextendr_git_hooks(),
-    error = function(e) {
-      cli::cli_alert_info("Tip: run {.code minirextendr::use_miniextendr_git_hooks()} to install git hooks")
-    }
-  )
+  if (file.exists(file.path(path, ".git"))) {
+    cli::cli_h2("Installing git hooks")
+    tryCatch(
+      use_miniextendr_git_hooks(),
+      error = function(e) {
+        cli::cli_alert_info("Tip: run {.code minirextendr::use_miniextendr_git_hooks()} to install git hooks")
+      }
+    )
+  }
 
   cli::cli_h1("Monorepo created!")
   cli::cli_alert_info("Next steps:")
@@ -384,13 +390,16 @@ create_rpkg_subdirectory <- function(data, rpkg_name = "rpkg") {
 #'   via [use_claude_skills()] (default `TRUE`). The skills are agent-facing
 #'   documentation only — they are `.Rbuildignore`d and never affect the built
 #'   package.
+#' @param git_hooks Install Git hooks for standalone R package scaffolding in
+#'   the enclosing repository. Defaults to `TRUE`.
 #' @return Invisibly returns TRUE
 #' @export
 use_miniextendr <- function(path = ".",
                             template_type = c("auto", "rpkg", "monorepo"),
                             rpkg_name = NULL,
                             miniextendr_version = "main", local_path = NULL,
-                            claude_skills = TRUE, crate_name = NULL, package = NULL) {
+                            claude_skills = TRUE, crate_name = NULL, package = NULL,
+                            git_hooks = TRUE) {
   template_type <- match.arg(template_type)
   with_project(path, package = FALSE)
   # Warn if the package directory being scaffolded is not at a git workspace
@@ -570,14 +579,15 @@ use_miniextendr <- function(path = ".",
     use_claude_skills()
   }
 
-  # Git hooks
-  cli::cli_h2("Installing git hooks")
-  tryCatch(
-    use_miniextendr_git_hooks(),
-    error = function(e) {
-      cli::cli_alert_info("Tip: run {.code minirextendr::use_miniextendr_git_hooks()} to install git hooks")
-    }
-  )
+  if (git_hooks) {
+    cli::cli_h2("Installing git hooks")
+    tryCatch(
+      use_miniextendr_git_hooks(),
+      error = function(e) {
+        cli::cli_alert_info("Tip: run {.code minirextendr::use_miniextendr_git_hooks()} to install git hooks")
+      }
+    )
+  }
 
   # Summary
   cli::cli_h1("Setup complete!")
