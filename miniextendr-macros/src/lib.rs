@@ -4038,9 +4038,9 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             }
         }
 
-        /// R_unload_<pkg> entry point — R calls this on `detach(unload=TRUE)` /
-        /// `dyn.unload()`. Uninstalls the miniextendr panic hook before R
-        /// unmaps the library's code.
+        /// R runs this hook during DLL removal, before releasing the library
+        /// to the system loader. Namespace unload reaches it when the package
+        /// or its loader explicitly unloads the DLL.
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn #unload_name(
             _dll: *mut ::miniextendr_api::sys::DllInfo,
