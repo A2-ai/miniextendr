@@ -153,6 +153,13 @@ the package's Makevars. Caller-supplied Cargo `links` overrides bypass
 build-script output, so their additional search directories must also
 be available to R's linker. [rustc native static libraries](https://doc.rust-lang.org/rustc/command-line-arguments/print-options.html#native-static-libs)
 
+On Linux, `-L` helps R link the package. When R later loads the installed
+package, the dynamic loader must also find each shared library it needs.
+For a library in a private directory, add that directory to
+`LD_LIBRARY_PATH` before starting R, preserving any existing entries as
+in the [Linux launch example](#rpath-behavior). This also applies when a
+transitive sys crate supplied the directory during the build.
+
 ## Standalone Binaries (miniextendr-engine)
 
 When embedding R in a Rust binary (benchmarks, tools, etc.), the binary must:
