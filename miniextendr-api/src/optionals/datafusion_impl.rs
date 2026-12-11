@@ -137,24 +137,7 @@ impl RSessionContext {
     ///
     /// Multiple result batches are concatenated into one.
     pub fn sql_to_record_batch(&self, query: &str) -> Result<RecordBatch, String> {
-        let rt = runtime();
-        let df = rt
-            .block_on(self.ctx.sql(query))
-            .map_err(|e| e.to_string())?;
-        let batches: Vec<RecordBatch> = rt.block_on(df.collect()).map_err(|e| e.to_string())?;
-
-        if batches.is_empty() {
-            return Ok(RecordBatch::new_empty(Arc::new(
-                arrow_schema::Schema::empty(),
-            )));
-        }
-
-        if batches.len() == 1 {
-            return Ok(batches.into_iter().next().expect("len checked == 1"));
-        }
-
-        let schema = batches[0].schema();
-        arrow_select::concat::concat_batches(&schema, &batches).map_err(|e| e.to_string())
+        self.sql(query)?.collect()
     }
 
     /// Execute a SQL query and return results as `Vec<RecordBatch>`.
@@ -279,14 +262,13 @@ impl RDataFrame {
 
     /// Execute the query plan and collect all results into a single RecordBatch.
     pub fn collect(self) -> Result<RecordBatch, String> {
+        let schema = Arc::clone(self.df.schema().inner());
         let rt = runtime();
         let batches: Vec<RecordBatch> =
             rt.block_on(self.df.collect()).map_err(|e| e.to_string())?;
 
         if batches.is_empty() {
-            return Ok(RecordBatch::new_empty(Arc::new(
-                arrow_schema::Schema::empty(),
-            )));
+            return Ok(RecordBatch::new_empty(schema));
         }
 
         if batches.len() == 1 {
