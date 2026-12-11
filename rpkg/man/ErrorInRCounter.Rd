@@ -5,6 +5,7 @@
 \alias{ErrorInRCounter$new}
 \alias{ErrorInRCounter$get}
 \alias{ErrorInRCounter$inc}
+\alias{ErrorInRCounter$wait_for_interrupt}
 \alias{ErrorInRCounter$panic_method}
 \alias{ErrorInRCounter$failing_method}
 \alias{$.ErrorInRCounter}
@@ -32,6 +33,12 @@ Create a new counter.
 Get the current value -- should always succeed.
 
 Increment -- mutable method, should succeed and allow chaining.
+
+Poll for an R interrupt while holding a mutable borrow.
+
+\describe{
+\item{\code{ready}}{Path created after the method enters its loop.}
+}
 
 Deliberately panic in a method.
 

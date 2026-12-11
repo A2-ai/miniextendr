@@ -463,7 +463,8 @@ A method or function that calls back into R should go through the
 - `Quoted::eval()` evaluates an unevaluated argument.
 
 `#[miniextendr(check_interrupt)]` checks for an interrupt once, before any
-borrow is taken; a safe check inside a long loop is #2101. The lint MXL305
+borrow is taken. In a long loop, call `miniextendr_api::check_user_interrupt()`
+to release the borrow before the original R interrupt continues. The lint MXL305
 flags `Rf_eval`, `R_forceAndCall`, `Rf_applyClosure` and `R_CheckUserInterrupt`
 in `#[miniextendr]` bodies.
 

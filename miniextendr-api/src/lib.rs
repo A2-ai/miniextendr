@@ -453,6 +453,7 @@ pub mod into_r_as;
 pub use into_r_as::{IntoRAs, StorageCoerceError};
 pub mod pump;
 pub mod unwind_protect;
+pub use unwind_protect::check_user_interrupt;
 
 // R's main thread (`with_r_thread`, `is_r_main_thread`) plus advanced
 // stack-configuration utilities; the latter are not permission for off-main

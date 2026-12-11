@@ -23,8 +23,8 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
             };
             let help = if interrupt {
                 "Use `#[miniextendr(check_interrupt)]` to check once, before the arguments \
-                 are converted and the receiver is borrowed. A check inside a long loop has \
-                 no safe helper yet (A2-ai/miniextendr#2101). Suppress an intentional site \
+                 are converted and the receiver is borrowed. Inside a long loop, use \
+                 `miniextendr_api::check_user_interrupt()`. Suppress an intentional site \
                  with `// mxl::allow(MXL305)`."
             } else {
                 "Run R code through the `miniextendr_api::expression` evaluators, which stop \
