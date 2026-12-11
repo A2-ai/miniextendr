@@ -36,3 +36,14 @@ test_that("a BuiltList survives gctorture while R reads it mid-build", {
   expect_identical(s$values, as.numeric(1:64))
   expect_identical(attr(s, "fields"), "n,mean,values")
 })
+
+test_that("R attribute errors unwind the builder and its exclusive argument borrow", {
+  probe <- PtrIdentityTest$new(7L)
+  before <- miniextendr:::quoted_sentinel_drops()
+  expect_error(built_list_rejected_attribute(probe, TRUE), "factor", class = "simpleError")
+  expect_identical(miniextendr:::quoted_sentinel_drops(), before + 1L)
+
+  # The same handle must be available for another exclusive borrow.
+  expect_error(built_list_rejected_attribute(probe, FALSE), "names", class = "simpleError")
+  expect_identical(miniextendr:::quoted_sentinel_drops(), before + 2L)
+})

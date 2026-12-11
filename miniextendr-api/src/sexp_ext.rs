@@ -619,6 +619,21 @@ pub trait SexpExt {
     // endregion
 }
 
+/// Root all setter inputs before the callback boundary can allocate. Each
+/// operation calls exactly one R setter and owns nothing across its R exit.
+#[inline]
+fn set_attribute<const N: usize>(inputs: [SEXP; N], set: impl FnOnce([SEXP; N]) -> SEXP + Copy) {
+    // SAFETY: OwnedProtect checks R's thread. The roots stay outside the
+    // callback, and the in-place setters discard their return values.
+    let _roots = inputs.map(|value| unsafe { crate::OwnedProtect::new(value) });
+    unsafe {
+        crate::unwind_protect::call_r_callback(|| {
+            set(inputs);
+        })
+    }
+    .unwrap_or_else(|err| panic!("R attribute assignment failed: {err}"));
+}
+
 impl SexpExt for SEXP {
     #[inline]
     fn type_of(&self) -> SEXPTYPE {
@@ -863,9 +878,9 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_attr(&self, name: SEXP, val: SEXP) {
-        unsafe {
-            Rf_setAttrib(*self, name, val);
-        }
+        set_attribute([*self, name, val], |[object, name, value]| unsafe {
+            Rf_setAttrib(object, name, value)
+        });
     }
 
     #[inline]
@@ -875,9 +890,9 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_names(&self, names: SEXP) {
-        unsafe {
-            Rf_namesgets(*self, names);
-        }
+        set_attribute([*self, names], |[object, value]| unsafe {
+            Rf_namesgets(object, value)
+        });
     }
 
     #[inline]
@@ -887,9 +902,9 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_class(&self, class: SEXP) {
-        unsafe {
-            Rf_classgets(*self, class);
-        }
+        set_attribute([*self, class], |[object, value]| unsafe {
+            Rf_classgets(object, value)
+        });
     }
 
     #[inline]
@@ -899,9 +914,9 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_dim(&self, dim: SEXP) {
-        unsafe {
-            Rf_dimgets(*self, dim);
-        }
+        set_attribute([*self, dim], |[object, value]| unsafe {
+            Rf_dimgets(object, value)
+        });
     }
 
     #[inline]
@@ -911,9 +926,9 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_dimnames(&self, dimnames: SEXP) {
-        unsafe {
-            Rf_dimnamesgets(*self, dimnames);
-        }
+        set_attribute([*self, dimnames], |[object, value]| unsafe {
+            Rf_dimnamesgets(object, value)
+        });
     }
 
     #[inline]
@@ -923,9 +938,7 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_levels(&self, levels: SEXP) {
-        unsafe {
-            Rf_setAttrib(*self, R_LevelsSymbol, levels);
-        }
+        self.set_attr(unsafe { R_LevelsSymbol }, levels);
     }
 
     #[inline]
@@ -935,9 +948,7 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_row_names(&self, row_names: SEXP) {
-        unsafe {
-            Rf_setAttrib(*self, R_RowNamesSymbol, row_names);
-        }
+        self.set_attr(unsafe { R_RowNamesSymbol }, row_names);
     }
 
     #[inline]

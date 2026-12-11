@@ -5,7 +5,9 @@
 //! See `tests/testthat/test-built-list.R`.
 
 use miniextendr_api::expression::{RCall, REvalError};
-use miniextendr_api::{BuiltList, NamedListBuilder, miniextendr};
+use miniextendr_api::{BuiltList, ExternalPtrMut, NamedListBuilder, miniextendr};
+
+use crate::externalptr_identity_tests::PtrIdentityTest;
 
 /// A classed summary of `x`: `list(n, mean, values)` with class
 /// `c("summary_of", "list")`, and a `fields` attribute that R computes from
@@ -26,4 +28,23 @@ pub fn built_list_summary(x: Vec<f64>) -> Result<BuiltList, REvalError> {
     // rooted by `summary`.
     let fields: Vec<String> = unsafe { RCall::new("names").arg(summary.as_sexp()).eval_base_as() }?;
     Ok(summary.set_attr("fields", fields.join(",")))
+}
+
+/// Assign an attribute R can reject while holding the probe's exclusive borrow.
+/// @param probe A PtrIdentityTest handle.
+/// @param factor Set the class to factor, or assign two names to a one-element list.
+#[miniextendr(noexport)]
+pub fn built_list_rejected_attribute(
+    probe: ExternalPtrMut<'_, PtrIdentityTest>,
+    factor: bool,
+) -> BuiltList {
+    let _sentinel = crate::quoted_tests::DropSentinel;
+    let mut parts = NamedListBuilder::new();
+    parts.push("value", probe.value());
+    let list = parts.into_list();
+    if factor {
+        list.set_class(&["factor"])
+    } else {
+        list.set_attr("names", vec!["a", "b"])
+    }
 }
