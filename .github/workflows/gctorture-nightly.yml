@@ -18,7 +18,7 @@ name: gctorture nightly
 # plus a manual workflow_dispatch trigger for on-demand verification.
 
 on:
-  # The nightly schedule is DISABLED (#2070, see #1751: shards hit the
+  # The nightly schedule is DISABLED (#1751: shards hit the
   # 300-minute timeout). gctorture runs locally until then; the manual trigger
   # below still works. To re-enable, restore:
   #   schedule:

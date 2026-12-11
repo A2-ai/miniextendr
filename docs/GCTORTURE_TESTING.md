@@ -164,16 +164,8 @@ just devtools-test-stress gc-stress-fixtures  # FILTER is positional
 
 or use the per-function harness above for a faster loop.
 
-CI stress coverage is temporarily suspended pending #2070: the
-`r-stress-tests` job requires repository variable `MX_GC_STRESS_CI=true`
-(unset means off), and the full sweep's nightly schedule is disabled. The
-manual full-sweep dispatch and local recipes remain available. A green
-`CI Success` does not establish that the stress tests ran.
-
-Only the sharded `r-stress-tests` job and the full sweep set
-`MINIEXTENDR_STRESS`. With the variable enabled, `r-stress-tests` still
-requires matching R paths;
-scheduled and dispatched runs bypass that path filter. On a pull request it
+Only the sharded `r-stress-tests` job and the manual full sweep set
+`MINIEXTENDR_STRESS`. The shards run on matching R changes; scheduled and dispatched runs bypass that path filter. On a pull request it
 runs **only when the PR carries the `gc-stress` label** (the same opt-in shape as `heap-check`
 for the MALLOC_CHECK_ rounds). Label a PR that adds or changes a path holding
 SEXPs across allocations — `Vec<SEXP>`, sidecar fields, generic-list buffers,
@@ -195,9 +187,10 @@ Two env vars, both handled by
   fixture index. Unset locally, so `just devtools-test-stress` runs the whole
   sweep.
 
-The shard layout retains the same fixtures and iteration counts. During the
-CI suspension, use the local stress recipe for this coverage; neither a PR
-label nor a main push restores it.
+The six shards each run one explicit `test-gc-stress-fixtures-*.R` group.
+The runner also discovers files that call `skip_gc_stress_if_disabled()` and
+distributes them among the shards. Each explicit test runs once. Each shard
+runs its own portion of the no-arg sweep with the usual five iterations.
 
 ## Adding to CI (nightly deep sweep)
 
@@ -205,13 +198,13 @@ The manually dispatched `gctorture nightly` workflow invokes the full-suite
 recipe at `step = 100` on the Linux R-release runner. It is
 **wired up** at `.github/workflows/gctorture-nightly.yml` (#1024):
 
-- The 04:00 UTC daily schedule is disabled pending #2070;
+- The 04:00 UTC daily schedule is disabled pending #1751;
   `workflow_dispatch` remains available for on-demand runs. It is
   deliberately **not** on the `pull_request` / `push` matrix — the full sweep needs
   ~11 hours of runner time, far too expensive for a PR gate, so it fans out over a
   six-shard matrix (`MINIEXTENDR_GCTORTURE_SHARD=k/n` partitions the test files).
 - `timeout-minutes: 300` per shard; the historical two-hour estimate no longer
-  holds for every shard, and timeouts are tracked in #2070. The harness also
+  holds for every shard, and timeouts are tracked in #1751. The harness also
   calls `setTimeLimit(Inf)` /
   `options(timeout = Inf)` so R's own wall-clock limits never abort the
   (deliberately slow) run.
