@@ -616,7 +616,7 @@ pub(super) fn derive_enum_dataframe(
                     // The container is what the column stores, so it must be
                     // one kind in every variant; its element joins the column
                     // as a scalar field does (#2141): rustc checks it.
-                    let container_kind = |ty: &syn::Type| match ty {
+                    let container_kind = |ty: &syn::Type| match super::field_type(ty) {
                         syn::Type::Reference(_) => "&[T]".to_string(),
                         syn::Type::Path(tp) => tp
                             .path
