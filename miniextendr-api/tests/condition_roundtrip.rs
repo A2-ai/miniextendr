@@ -272,6 +272,30 @@ fn condition_class_vector_roundtrip() {
     });
 }
 
+#[test]
+fn error_kinds_survive_decoding_and_reraising() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use miniextendr_api::condition::RCondition;
+        use miniextendr_api::error_value::{kind, make_rust_condition_value, rust_condition_value};
+        use miniextendr_api::gc_protect::OwnedProtect;
+
+        for kind in [
+            kind::ERROR,
+            kind::CONVERSION,
+            kind::PANIC,
+            kind::RESULT_ERR,
+            kind::NONE_ERR,
+        ] {
+            let item = OwnedProtect::new(make_rust_condition_value("problem", kind, None, None));
+            let condition = RCondition::from_tagged_sexp(item.get()).expect("producer condition");
+            let raised = OwnedProtect::new(rust_condition_value(condition, None));
+            let condition = RCondition::from_tagged_sexp(raised.get()).expect("consumer condition");
+            assert_eq!(condition.kind.as_str(), kind);
+            assert_eq!(condition.message, "problem");
+        }
+    });
+}
+
 /// `result_err_condition_value` (#1434): the probed parts of a classed error
 /// land in the tagged value with `kind = "result_err"`, class and data intact.
 #[test]
@@ -289,7 +313,7 @@ fn result_err_parts_roundtrip() {
         let sexp = result_err_condition_value(parts, None);
         match RCondition::from_tagged_sexp(sexp).expect("tagged") {
             RCondition {
-                kind: ConditionKind::Error,
+                kind: ConditionKind::ResultErr,
                 message,
                 class,
                 data,

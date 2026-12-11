@@ -1606,8 +1606,8 @@ to inspect a tagged SEXP. Two different mechanisms cover the two contexts:
   to a same-package call: `tryCatch(rust_error = h, ...)` matches; user
   classes from `error!(class = "...", ...)` match before `rust_error`. Structured
   `data =` fields (tagged SEXP slot [4]) are also preserved across the re-panic
-  boundary — `e$field_name` is accessible in R handlers even when the error
-  crossed a package boundary (see #996 path-1).
+  boundary. R handlers can read the original `e$field_name` and `e$kind`,
+  including `"panic"`, `"result_err"` and `"none_err"` (#996, #1588).
 
 - **ALTREP `r_unwind` callbacks** (and `with_r_unwind_protect_or_raise`): the
   guard builds the tagged value a wrapper would receive and raises it with the
