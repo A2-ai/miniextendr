@@ -96,6 +96,7 @@ fn arg_error_payload() {
             data,
             call: got_call,
             parent: None,
+            r_condition: None,
         } = cond
         else {
             panic!("expected a conversion RCondition, got {cond:?}");
@@ -170,6 +171,7 @@ fn error_class_vector_and_keyed_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "layered");
             assert_eq!(class, vec!["member", "family"]);
@@ -1821,6 +1823,7 @@ fn error_message_only_backcompat() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "plain 42");
             assert!(class.is_empty());
@@ -1841,6 +1844,7 @@ fn error_class_only_backcompat() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "missing field: x");
             assert_eq!(class, vec!["my_error"]);
@@ -1862,6 +1866,7 @@ fn error_single_data_pair() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "v = 41");
             assert!(class.is_empty());
@@ -1897,6 +1902,7 @@ fn error_class_and_data_list_all_value_types() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "out of range");
             assert_eq!(class, vec!["validation_error"]);
@@ -1929,6 +1935,7 @@ fn warning_with_class_and_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "dropped");
             assert_eq!(class, vec!["trunc"]);
@@ -1970,6 +1977,7 @@ fn condition_with_class_and_data() {
             data,
             call: super::ConditionCall::Inherit,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "processed 10");
             assert_eq!(class, vec!["progress"]);
@@ -1991,6 +1999,7 @@ fn call_none_on_every_condition_macro() {
             data,
             call,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "plain 1");
             assert!(class.is_empty());
@@ -2026,6 +2035,7 @@ fn call_none_on_every_condition_macro() {
             data,
             call,
             parent: None,
+            r_condition: None,
         } => {
             assert_eq!(message, "overrides an earlier row");
             assert_eq!(class, vec!["pkg_override"]);
@@ -2257,30 +2267,3 @@ fn debug_fallback_via_macro() {
 }
 
 // endregion
-
-/// A failed element's cause Rust built travels with it into `e$errors`, as
-/// the `.mx_parent` field of its `RValue` tagged value.
-#[test]
-fn tagged_rvalue_keeps_a_rust_cause() {
-    let (kind, parts) = RCondition {
-        message: "element".into(),
-        ..Default::default()
-    }
-    .with_parent(RCondition {
-        message: "cause".into(),
-        class: vec!["pkg_cause".into()],
-        ..Default::default()
-    })
-    .into_parts();
-    let RValue::List(slots) = super::tagged_rvalue(kind, parts) else {
-        panic!("a tagged value is a list");
-    };
-    let (_, RValue::List(data)) = &slots[4] else {
-        panic!("the data slot holds the cause: {:?}", slots[4]);
-    };
-    let [(Some(name), RValue::List(cause))] = data.as_slice() else {
-        panic!("one field, the cause: {data:?}");
-    };
-    assert_eq!(name, ".mx_parent");
-    assert!(matches!(&cause[0].1, RValue::Character(m) if m == &[Some("cause".to_owned())]));
-}

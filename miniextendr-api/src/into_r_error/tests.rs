@@ -72,10 +72,10 @@ fn field<'a>(list: &'a RValue, name: &str) -> &'a RValue {
     }
 }
 
-fn text(value: &RValue) -> Vec<String> {
-    match value {
-        RValue::Character(values) => values.iter().map(|v| v.clone().unwrap()).collect(),
-        other => panic!("expected character, got {other:?}"),
+fn entry_condition(entry: &RValue) -> &crate::condition::RCondition {
+    match field(entry, "condition") {
+        RValue::TaggedCondition(condition) => condition,
+        other => panic!("expected a tagged condition, got {other:?}"),
     }
 }
 
@@ -135,21 +135,22 @@ fn failing_fields_that_share_a_class_keep_it_and_every_condition() {
     assert_eq!(entry_index(&entries[1]), vec![Some(4)]);
     // Each entry's condition is the element's own tagged value: its message,
     // `kind = "result_err"`, its classes and its fields.
-    let condition = field(&entries[0], "condition");
+    let condition = entry_condition(&entries[0]);
     assert_eq!(
-        text(field(condition, "error")),
-        vec!["map keys must be strings for R named lists"]
+        condition.message,
+        "map keys must be strings for R named lists"
     );
-    assert_eq!(text(field(condition, "kind")), vec!["result_err"]);
-    assert_eq!(
-        text(field(condition, "class")),
-        vec!["miniextendr_serde_error"]
-    );
-    assert!(matches!(field(condition, "call"), RValue::Null));
+    assert_eq!(condition.kind, ConditionKind::ResultErr);
+    assert_eq!(condition.class, SERDE);
     assert!(matches!(
-        field(field(condition, "data"), "value"),
-        RValue::Integer(v) if v == &[Some(7)]
+        condition.call,
+        crate::condition::ConditionCall::Inherit
     ));
+    let [(name, value)] = condition.data.as_deref().unwrap() else {
+        panic!("one data field")
+    };
+    assert_eq!(name, "value");
+    assert!(matches!(value, RValue::Integer(v) if v == &[Some(7)]));
 }
 
 #[test]
@@ -174,11 +175,11 @@ fn failing_fields_of_different_classes_have_no_shared_class() {
     let entries = entries(&error);
     assert_eq!(entries.len(), 2);
     assert_eq!(
-        text(field(field(&entries[0], "condition"), "class")),
+        entry_condition(&entries[0]).class,
         vec!["miniextendr_serde_error"]
     );
     assert_eq!(
-        text(field(field(&entries[1], "condition"), "class")),
+        entry_condition(&entries[1]).class,
         vec!["over_cap_error", "cap_error"]
     );
 }
@@ -193,10 +194,7 @@ fn an_unclassed_failure_among_classed_ones_drops_the_shared_class() {
     assert!(error.class().is_empty());
     // The unclassed element's condition has no class slot.
     let entries = entries(&error);
-    assert!(matches!(
-        field(field(&entries[1], "condition"), "class"),
-        RValue::Null
-    ));
+    assert!(entry_condition(&entries[1]).class.is_empty());
 }
 
 #[test]
@@ -328,8 +326,10 @@ fn a_nested_tuple_field_keeps_its_own_failed_elements() {
     assert_eq!(error.class(), vec!["miniextendr_serde_error".to_owned()]);
     let entries = entries(&error);
     assert_eq!(entry_index(&entries[0]), vec![Some(1)]);
-    let condition = field(&entries[0], "condition");
-    let nested = field(field(condition, "data"), ERRORS_FIELD);
+    let [(name, nested)] = entry_condition(&entries[0]).data.as_deref().unwrap() else {
+        panic!("one nested errors field")
+    };
+    assert_eq!(name, ERRORS_FIELD);
     assert!(matches!(nested, RValue::List(items) if items.len() == 1));
 }
 

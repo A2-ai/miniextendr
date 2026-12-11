@@ -4,7 +4,7 @@
 //! (e.g., string exceeds R's `i32` length limit, or fields of a tuple fail).
 
 use crate::RValue;
-use crate::condition::{ConditionCall, ConditionData, ErrParts, RConditionData};
+use crate::condition::{ConditionData, ConditionKind, RCondition, RConditionData};
 use crate::from_r::BatchedErrors;
 
 /// Error returned by [`IntoR::try_into_sexp`](crate::into_r::IntoR::try_into_sexp)
@@ -96,10 +96,22 @@ impl RConditionData for IntoRError {
 
     fn data(&self) -> Option<ConditionData> {
         match self {
-            IntoRError::Elements(failed) => Some(vec![(
-                crate::condition::ERRORS_FIELD.to_owned(),
-                failed.errors_rvalue(),
-            )]),
+            IntoRError::Elements(failed) => {
+                let entries = failed.elements.iter().map(|element| {
+                    let entry = RValue::List(vec![
+                        (Some("index".into()), index_rvalue(&element.index)),
+                        (
+                            Some("condition".into()),
+                            RValue::TaggedCondition(Box::new(element.condition.clone())),
+                        ),
+                    ]);
+                    (None, entry)
+                });
+                Some(vec![(
+                    crate::condition::ERRORS_FIELD.to_owned(),
+                    RValue::List(entries.collect()),
+                )])
+            }
             IntoRError::StringTooLong { .. }
             | IntoRError::LengthOverflow { .. }
             | IntoRError::DimensionOverflow { .. } => None,
@@ -157,17 +169,6 @@ impl FailedElements {
     pub fn elements(&self) -> &[FailedElement] {
         &self.elements
     }
-
-    /// `e$errors` as the tagged values the R raise helper builds into
-    /// `list(index = , condition = )` entries.
-    fn errors_rvalue(&self) -> RValue {
-        RValue::List(
-            self.elements
-                .iter()
-                .map(|element| (None, element.entry_rvalue()))
-                .collect(),
-        )
-    }
 }
 
 /// One failing element of a [`FailedElements`]: its position and the parts
@@ -176,25 +177,10 @@ impl FailedElements {
 pub struct FailedElement {
     /// Position path, numbered as R counts (1-based).
     index: Vec<usize>,
-    message: String,
-    class: Vec<String>,
-    data: Option<ConditionData>,
-    call: ConditionCall,
-    parent: Option<crate::condition::ConditionParent>,
+    condition: RCondition,
 }
 
 impl FailedElement {
-    fn new(index: usize, parts: ErrParts) -> Self {
-        FailedElement {
-            index: vec![index + 1],
-            message: parts.message,
-            class: parts.class,
-            data: parts.data,
-            call: parts.call,
-            parent: parts.parent,
-        }
-    }
-
     /// The element's position, numbered as R counts: one number for a field
     /// or an element, the row then the field for a `Vec` of tuples.
     pub fn index(&self) -> &[usize] {
@@ -203,36 +189,17 @@ impl FailedElement {
 
     /// The element's own message.
     pub fn message(&self) -> &str {
-        &self.message
+        &self.condition.message
     }
 
     /// The element's own classes.
     pub fn class(&self) -> &[String] {
-        &self.class
+        &self.condition.class
     }
 
     /// The element's own fields.
     pub fn data(&self) -> Option<&ConditionData> {
-        self.data.as_ref()
-    }
-
-    /// `list(index = , condition = <tagged value>)`.
-    fn entry_rvalue(&self) -> RValue {
-        let parts = ErrParts {
-            r_condition: None,
-            parent: self.parent.clone(),
-            message: self.message.clone(),
-            class: self.class.clone(),
-            data: self.data.clone(),
-            call: self.call.clone(),
-        };
-        RValue::List(vec![
-            (Some("index".to_owned()), index_rvalue(&self.index)),
-            (
-                Some("condition".to_owned()),
-                crate::condition::tagged_rvalue(crate::error_value::kind::RESULT_ERR, parts),
-            ),
-        ])
+        self.condition.data.as_ref()
     }
 }
 
@@ -272,10 +239,21 @@ impl ElementFailures {
     /// Record the failure of the element at 0-based `index`.
     #[track_caller]
     pub(crate) fn push<E: RConditionData + ?Sized>(&mut self, index: usize, error: &E) {
-        self.share(error.class());
         let parts = crate::condition::into_r_err_parts(error);
+        self.share(parts.class.clone());
         let reason = parts.message.clone();
-        self.elements.push(FailedElement::new(index, parts));
+        self.elements.push(FailedElement {
+            index: vec![index + 1],
+            condition: RCondition {
+                kind: ConditionKind::ResultErr,
+                message: parts.message,
+                class: parts.class,
+                data: parts.data,
+                call: parts.call,
+                r_condition: parts.r_condition,
+                parent: parts.parent,
+            },
+        });
         self.batch.push(index, || reason);
     }
 

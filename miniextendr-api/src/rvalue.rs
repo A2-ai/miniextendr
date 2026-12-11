@@ -1,11 +1,12 @@
 //! `RValue` — an owned, `Send`, R-native value tree.
 //!
-//! The `serde_json::Value` analogue for R's base data types: an owned (no live
-//! `SEXP`), inspectable (`Debug + Clone`), `Send` (a `panic_any` payload can
-//! carry it) representation of "an arbitrary R native value". Use it wherever
+//! An owned, inspectable (`Debug + Clone`) tree of R's base data types, similar
+//! to `serde_json::Value`. It is `Send`, so a `panic_any` payload can carry it.
+//! Use it wherever
 //! you need to carry a dynamic/heterogeneous R value through Rust — e.g.
 //! condition `data =` payloads, which travel through `panic_any` before any R
-//! object exists.
+//! object exists. Ordinary data contains no live R objects. Inside the framework’s
+//! failed-element field, a tagged condition can also own a preserved R cause.
 //!
 //! Tuples with 1–12 fields convert into unnamed [`RValue::List`] entries,
 //! recursively using each field's `Into<RValue>` implementation. This lets
@@ -47,6 +48,9 @@ pub enum RValue {
     Raw(Vec<u8>),
     /// Generic list (`VECSXP`). Recursive; a `None` name is an unnamed slot.
     List(Vec<(Option<String>, RValue)>),
+    /// A failed element's condition, materialised with its own call and cause.
+    #[doc(hidden)]
+    TaggedCondition(Box<crate::condition::RCondition>),
 }
 
 // region: IntoR
@@ -71,35 +75,34 @@ impl IntoR for RValue {
             RValue::Complex(v) => v.into_sexp(),
             RValue::Character(v) => v.into_sexp(),
             RValue::Raw(v) => v.into_sexp(),
-            RValue::List(pairs) => list_into_sexp(pairs),
-        }
-    }
-}
-
-/// Build a `VECSXP` from list pairs, recursing into each child.
-///
-/// Each child `SEXP` is `protect_raw`-rooted before the next child allocates —
-/// the same GC discipline as `AsNamedList::into_sexp` (#1030/#1045), required
-/// under `gctorture`. The scope drops once the list is built.
-fn list_into_sexp(pairs: Vec<(Option<String>, RValue)>) -> SEXP {
-    use crate::list::List;
-    // SAFETY: `IntoR::into_sexp` for `#[miniextendr]` return values runs on the R
-    // main thread.
-    unsafe {
-        let scope = crate::gc_protect::ProtectScope::new();
-        if pairs.iter().any(|(name, _)| name.is_some()) {
-            // Named (R fills unnamed slots with ""). `from_raw_pairs` sets names.
-            let named: Vec<(String, SEXP)> = pairs
-                .into_iter()
-                .map(|(name, val)| (name.unwrap_or_default(), scope.protect_raw(val.into_sexp())))
-                .collect();
-            List::from_raw_pairs(named).into_sexp()
-        } else {
-            let values: Vec<SEXP> = pairs
-                .into_iter()
-                .map(|(_, val)| scope.protect_raw(val.into_sexp()))
-                .collect();
-            List::from_raw_values(values).into_sexp()
+            // SAFETY: R runs this closure on its main thread. The destination
+            // and its optional names stay protected throughout construction.
+            RValue::List(pairs) => crate::with_r_thread(|| unsafe {
+                let n = isize::try_from(pairs.len()).expect("R list is too long");
+                let list =
+                    crate::OwnedProtect::new(crate::sys::Rf_allocVector(SEXPTYPE::VECSXP, n));
+                let names = pairs.iter().any(|(name, _)| name.is_some()).then(|| {
+                    crate::OwnedProtect::new(crate::sys::Rf_allocVector(SEXPTYPE::STRSXP, n))
+                });
+                // The destination owns each child before the next allocation. Only
+                // the list and its optional names need protect-stack entries here.
+                for (i, (name, value)) in (0..n).zip(pairs) {
+                    list.get().set_vector_elt(i, value.into_sexp());
+                    if let Some(names) = &names {
+                        names
+                            .get()
+                            .set_string_elt(i, SEXP::charsxp(name.as_deref().unwrap_or("")));
+                    }
+                }
+                if let Some(names) = &names {
+                    list.get().set_names(names.get());
+                }
+                list.get()
+            }),
+            RValue::TaggedCondition(condition) => crate::with_r_thread(|| {
+                // SAFETY: R's main thread. The receiving list roots the returned value.
+                unsafe { crate::error_value::rust_condition_value(*condition, None) }
+            }),
         }
     }
 }
@@ -112,6 +115,14 @@ impl TryFromSexp for RValue {
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        Self::read_data(sexp, false)
+    }
+}
+
+impl RValue {
+    /// In the reserved failed-element field, recognise nested tagged conditions
+    /// before the ordinary list walker discards their class and call.
+    pub(crate) fn read_data(sexp: SEXP, nested_conditions: bool) -> Result<Self, SexpError> {
         let n = sexp.len();
         match sexp.type_of() {
             SEXPTYPE::NILSXP => Ok(RValue::Null),
@@ -153,6 +164,15 @@ impl TryFromSexp for RValue {
             // SAFETY: type checked to be RAWSXP; `as_slice` handles the empty (0x1) case.
             SEXPTYPE::RAWSXP => Ok(RValue::Raw(unsafe { sexp.as_slice::<u8>() }.to_vec())),
             SEXPTYPE::VECSXP => {
+                if nested_conditions
+                    && sexp.is_object()
+                    && let Some(condition) = crate::with_r_thread(|| {
+                        // SAFETY: R's main thread and the outer tagged value roots this child.
+                        unsafe { crate::condition::RCondition::from_tagged_sexp(sexp) }
+                    })
+                {
+                    return Ok(Self::TaggedCondition(Box::new(condition)));
+                }
                 let names = sexp.get_names();
                 let mut pairs = Vec::with_capacity(n);
                 for i in 0..n as isize {
@@ -175,7 +195,10 @@ impl TryFromSexp for RValue {
                                 })?;
                         (!name.is_empty()).then(|| name.to_string())
                     };
-                    pairs.push((name, RValue::try_from_sexp(sexp.vector_elt(i))?));
+                    pairs.push((
+                        name,
+                        Self::read_data(sexp.vector_elt(i), nested_conditions)?,
+                    ));
                 }
                 Ok(RValue::List(pairs))
             }
@@ -356,7 +379,7 @@ impl RValue {
             RValue::Complex(_) => SEXPTYPE::CPLXSXP,
             RValue::Character(_) => SEXPTYPE::STRSXP,
             RValue::Raw(_) => SEXPTYPE::RAWSXP,
-            RValue::List(_) => SEXPTYPE::VECSXP,
+            RValue::List(_) | RValue::TaggedCondition(_) => SEXPTYPE::VECSXP,
         }
     }
 

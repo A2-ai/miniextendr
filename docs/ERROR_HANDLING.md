@@ -188,6 +188,11 @@ wherever the conversion fails; an error type with only a message implements
 `message()` alone, and a foreign error converts into `RError`. It is not a
 panic, so the message names no file of the framework (#2272).
 
+When a return conversion calls R and fails with the condition R raised
+(`IntoR::Error = REvalError`), its handler receives that original condition,
+including its class, fields and call. This also applies through a trait View,
+including nested calls. The consumer signals any queued warnings first.
+
 `AsSerialize<T>` (and `#[miniextendr(serialize)]`) fails this way when serde
 refuses the value, for example a map whose keys are not strings, and so do
 `AsJson<T>` / `AsJsonPretty<T>` when `serde_json` refuses it. Their error,

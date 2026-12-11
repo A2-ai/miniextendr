@@ -248,7 +248,7 @@ pub(crate) unsafe fn condition_parts_value(
             ConditionParent::R(object) => scope.protect_raw(condition_parts_value(
                 kind::ERROR,
                 ErrParts {
-                    r_condition: Some(object.sexp()),
+                    r_condition: Some(object),
                     message: String::new(),
                     class: Vec::new(),
                     data: None,
@@ -270,9 +270,12 @@ pub(crate) unsafe fn condition_parts_value(
         // R's own condition object goes in the message slot, where the R
         // helper raises it as it is. Copying it without the `tryCatch()`
         // frame's call allocates, so the value is protected meanwhile; the
-        // error that gave `cond` roots it.
+        // handle roots the condition until the value holds it.
         if let Some(cond) = parts.r_condition {
-            value.set_vector_elt(0, crate::expression::without_try_catch_frame_call(cond));
+            value.set_vector_elt(
+                0,
+                crate::expression::without_try_catch_frame_call(cond.sexp()),
+            );
         }
         value
     }

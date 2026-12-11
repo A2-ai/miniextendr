@@ -316,6 +316,9 @@ pub struct RCondition {
     pub data: Option<ConditionData>,
     /// Which call the condition reports; a message never reports one.
     pub call: ConditionCall,
+    /// The original error object forwarded through a trait View. When present,
+    /// the R handler receives this object with its own call, classes and fields.
+    pub r_condition: Option<RConditionObject>,
     /// The cause, raised as `e$parent` ([`with_parent`](Self::with_parent)).
     pub parent: Option<ConditionParent>,
 }
@@ -345,11 +348,14 @@ impl From<RCondition> for ConditionParent {
 /// a parse failure say, the `simpleError` Rust built with the message).
 impl From<&crate::expression::REvalError> for ConditionParent {
     fn from(e: &crate::expression::REvalError) -> Self {
-        // SAFETY: an `REvalError` lives on R's main thread and roots its
-        // condition.
-        ConditionParent::R(unsafe {
-            RConditionObject::new(e.condition(), e.message().to_owned(), e.classes().to_vec())
-        })
+        Self::R(e.into())
+    }
+}
+
+impl From<&crate::expression::REvalError> for RConditionObject {
+    fn from(e: &crate::expression::REvalError) -> Self {
+        // SAFETY: an REvalError lives on R's main thread and roots its condition.
+        unsafe { Self::new(e.condition(), e.message().to_owned(), e.classes().to_vec()) }
     }
 }
 
@@ -359,7 +365,7 @@ impl From<crate::expression::REvalError> for ConditionParent {
     }
 }
 
-/// An R condition object kept as a cause ([`ConditionParent::R`]).
+/// An R condition object kept for signalling or as a cause ([`ConditionParent::R`]).
 ///
 /// The object is on R's precious list until the last copy drops. Copies share
 /// it, so cloning one, or the condition holding it, does not touch R, and it
@@ -478,6 +484,7 @@ impl RCondition {
             data: check_err_fields(e.data(), e.__mx_keeps_internal_fields()),
             call: e.call(),
             parent: e.__mx_parent(),
+            r_condition: None,
         }
     }
 
@@ -489,7 +496,7 @@ impl RCondition {
         (
             self.kind.as_str(),
             ErrParts {
-                r_condition: None,
+                r_condition: self.r_condition,
                 message: self.message,
                 class: self.class,
                 data: self.data,
@@ -555,7 +562,7 @@ impl RCondition {
                 crate::RValue::from(param.into()),
             )]),
             call,
-            parent: None,
+            ..Default::default()
         }
     }
 }
@@ -657,51 +664,6 @@ pub fn catch_condition<T>(f: impl FnOnce() -> T) -> Result<T, RCondition> {
             Err(payload) => std::panic::resume_unwind(payload),
         },
     }
-}
-
-/// A condition of `kind` as the tagged value the R raise helper reads
-/// (`error`, `kind`, `class`, `call`, `data`), in [`RValue`](crate::RValue)
-/// form, so it can travel inside another condition's data: a failed element
-/// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements),
-/// `e$errors`).
-///
-/// `RValue` holds no call and no R object, so a given call is the captured
-/// one here, and a cause R raised ([`ConditionParent::R`]) is dropped
-/// (#2414). A cause Rust built travels as the `.mx_parent` field.
-pub(crate) fn tagged_rvalue(kind: &str, parts: ErrParts) -> crate::RValue {
-    use crate::RValue;
-    let text = |value: String| RValue::Character(vec![Some(value)]);
-    let class = if parts.class.is_empty() {
-        RValue::Null
-    } else {
-        RValue::Character(parts.class.into_iter().map(Some).collect())
-    };
-    let call = match parts.call {
-        ConditionCall::Inherit | ConditionCall::Given(_) => RValue::Null,
-        ConditionCall::None => RValue::Logical(vec![Some(false)]),
-    };
-    let mut fields = parts.data;
-    if let Some(ConditionParent::Rust(cause)) = parts.parent {
-        let (kind, parts) = cause.into_parts();
-        fields
-            .get_or_insert_with(Vec::new)
-            .push((PARENT_FIELD.to_owned(), tagged_rvalue(kind, parts)));
-    }
-    let data = fields.map_or(RValue::Null, |fields| {
-        RValue::List(
-            fields
-                .into_iter()
-                .map(|(name, value)| (Some(name), value))
-                .collect(),
-        )
-    });
-    RValue::List(vec![
-        (Some("error".to_owned()), text(parts.message)),
-        (Some("kind".to_owned()), text(kind.to_owned())),
-        (Some("class".to_owned()), class),
-        (Some("call".to_owned()), call),
-        (Some("data".to_owned()), data),
-    ])
 }
 
 // endregion
@@ -1097,7 +1059,7 @@ macro_rules! error {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         })
     }};
 }
@@ -1200,7 +1162,7 @@ macro_rules! warning {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         })
     }};
 }
@@ -1258,7 +1220,7 @@ macro_rules! message {
             class: ::std::vec::Vec::new(),
             data: $crate::__mx_condition_data!($data),
             call: $crate::condition::ConditionCall::Inherit,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         })
     };
     ($($arg:tt)*) => {
@@ -1268,7 +1230,7 @@ macro_rules! message {
             class: ::std::vec::Vec::new(),
             data: ::std::option::Option::None,
             call: $crate::condition::ConditionCall::Inherit,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         })
     };
 }
@@ -1330,7 +1292,7 @@ macro_rules! condition {
             class: __mx_class,
             data: __mx_data,
             call: __mx_call,
-            parent: ::core::option::Option::None,
+            ..::core::default::Default::default()
         })
     }};
 }
@@ -1840,10 +1802,10 @@ pub trait RConditionData {
     /// place of a condition built from the other methods. An
     /// [`REvalError`](crate::expression::REvalError) gives the error R raised,
     /// so a returned `Err(e)` is R's own condition: its classes, fields and
-    /// call, which methods for those classes read. The value must stay rooted
-    /// for as long as `self` lives.
+    /// call, which methods for those classes read. The handle keeps it rooted
+    /// until the tagged value holds it.
     #[doc(hidden)]
-    fn __mx_r_condition(&self) -> Option<crate::SEXP> {
+    fn __mx_r_condition(&self) -> Option<RConditionObject> {
         None
     }
 
@@ -2149,6 +2111,9 @@ impl RConditionData for RCondition {
     fn __mx_keeps_internal_fields(&self) -> bool {
         true
     }
+    fn __mx_r_condition(&self) -> Option<RConditionObject> {
+        self.r_condition.clone()
+    }
     /// The cause [`RCondition::with_parent`] attached (a refusal
     /// [`catch_condition`] caught carries one).
     fn __mx_parent(&self) -> Option<ConditionParent> {
@@ -2256,9 +2221,9 @@ pub struct ErrParts {
     /// R's own condition object, raised as it is instead of a condition
     /// built from the other parts: the error R raised that an
     /// [`REvalError`](crate::expression::REvalError) holds
-    /// ([`RConditionData::__mx_r_condition`]). The error roots it while the
-    /// `Err` arm builds the tagged value from these parts.
-    pub r_condition: Option<crate::SEXP>,
+    /// ([`RConditionData::__mx_r_condition`]). The handle roots it until the
+    /// tagged value contains it.
+    pub r_condition: Option<RConditionObject>,
     pub message: String,
     pub class: Vec<String>,
     pub data: Option<ConditionData>,
@@ -3635,6 +3600,7 @@ macro_rules! serde_condition {
                     data: __mx_parts.data,
                     call: __mx_parts.call,
                     parent: __mx_parts.parent,
+                    r_condition: __mx_parts.r_condition,
                 }
             }
         }
@@ -3795,10 +3761,9 @@ impl RCondition {
     /// consumer's wrapper resolves. Unknown kinds degrade to [`ConditionKind::Error`]
     /// with the kind string prefixed to the message.
     ///
-    /// A message slot holding the condition object R raised (an
-    /// [`REvalError`](crate::expression::REvalError) as a trait method's
-    /// return conversion error) is read as [`RCondition::from_data`] reads
-    /// that error: R's message, with R's object as the `parent`.
+    /// When a trait method's return conversion fails with the error R raised,
+    /// its message slot carries the R condition itself. Keep that object through
+    /// the consumer's guard so R can signal it after any deferred conditions.
     ///
     /// # Safety
     ///
@@ -3847,11 +3812,8 @@ impl RCondition {
         // The message slot holds a condition object when the error was the
         // condition R raised (`RConditionData::__mx_r_condition`: an
         // `REvalError` as a trait method's return conversion error, #2437).
-        // Read across a View like an `REvalError` converted into a Rust
-        // condition (`RCondition::from_data`): R's message, with R's object
-        // as the cause.
         let msg_sexp = sexp.vector_elt(0);
-        let r_object = (msg_sexp.is_list() && msg_sexp.inherits_class(c"condition")).then(|| {
+        let r_object = msg_sexp.inherits_class(c"condition").then(|| {
             // SAFETY: R's main thread; `msg_sexp` is reachable from the
             // guarded `sexp`.
             unsafe {
@@ -3917,7 +3879,7 @@ impl RCondition {
         // (see `error_value::condition_parts_value`), read back into `parent`:
         // one whose message slot holds a condition object is the condition R
         // raised, kept as it is; any other is decoded like this one.
-        let mut parent: Option<ConditionParent> = r_object.map(ConditionParent::R);
+        let mut parent = None;
         let data: Option<ConditionData> = if len >= 5 {
             let data_sexp = sexp.vector_elt(4);
             if data_sexp.is_nil() || !data_sexp.is_list() {
@@ -3962,7 +3924,7 @@ impl RCondition {
                         };
                         continue;
                     }
-                    if let Ok(value) = crate::RValue::try_from_sexp(value) {
+                    if let Ok(value) = crate::RValue::read_data(value, name == ERRORS_FIELD) {
                         fields.push((name, value));
                     }
                 }
@@ -4015,6 +3977,7 @@ impl RCondition {
             data,
             call,
             parent,
+            r_condition: r_object,
         })
     }
 }

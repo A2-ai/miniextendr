@@ -99,7 +99,7 @@ pub fn test_condition_with_parent_chain() -> i32 {
         class: vec!["pkg_middle".into()],
         data: Some(vec![("step".into(), RValue::Integer(vec![Some(2)]))]),
         call: ConditionCall::None,
-        parent: None,
+        ..Default::default()
     }
     .with_parent(root);
     let replaced = RCondition {
