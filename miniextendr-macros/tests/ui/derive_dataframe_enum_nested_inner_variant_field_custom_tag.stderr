@@ -1,8 +1,8 @@
 error[E0080]: evaluation panicked: DataFrameRow inner-payload field collision: an inner enum payload field has the same name as the inner enum's discriminant tag. After outer prefix expansion this produces two columns with identical names, causing silent data corruption. Rename the inner payload field or add `#[dataframe(rename = "...")]` on it to use a different column name.
-  --> tests/ui/derive_dataframe_enum_nested_inner_variant_field_custom_tag.rs:15:10
+  --> tests/ui/derive_dataframe_enum_nested_inner_variant_field_custom_tag.rs:18:29
    |
-15 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^ evaluation of `_` failed inside this call
+18 |     Wrap { id: i32, status: Inner },
+   |                             ^^^^^ evaluation of `_` failed inside this call
    |
 note: inside `miniextendr_api::markers::assert_no_payload_field_collision`
   --> $RUST/core/src/panic.rs
