@@ -242,8 +242,8 @@ macro_rules! __impl_altvec_dataptr {
             fn dataptr(x: $crate::SEXP, writable: bool) -> *mut ::core::ffi::c_void {
                 // Check data2 cache first (materialized by a prior call).
                 unsafe {
-                    if let ::core::option::Option::Some(data2) = $crate::altrep_data::materialized_altrep_data2(x) {
-                        return $crate::sys::DATAPTR_RO(data2).cast_mut();
+                    if let ::core::option::Option::Some(ptr) = $crate::altrep_data::cached_numeric_dataptr::<$elem>(x, writable) {
+                        return ptr;
                     }
                 }
 
@@ -284,7 +284,7 @@ macro_rules! __impl_altvec_dataptr {
                 // The underlying data can't provide a contiguous pointer (e.g., Arrow
                 // array with null bitmask). Materialize into data2 via Elt methods.
                 // Must never return null — R doesn't fall back when custom Dataptr is set.
-                unsafe { $crate::altrep_data::materialize_altrep_data2::<$elem>(x) }
+                unsafe { $crate::altrep_data::materialize_altrep_data2::<$elem>(x, writable) }
             }
 
             const HAS_DATAPTR_OR_NULL: bool = true;

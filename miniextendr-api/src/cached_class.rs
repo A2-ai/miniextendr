@@ -182,6 +182,11 @@ cached_symbol!(
 );
 
 cached_symbol!(
+    /// Marks a numeric ALTREP cache created for read-only access.
+    pub(crate) fn altrep_read_only_symbol() = c"miniextendr_read_only"
+);
+
+cached_symbol!(
     /// Cached `mx_raw_type` symbol (for raw conversion type tags).
     #[cfg(feature = "raw_conversions")]
     pub(crate) fn mx_raw_type_symbol() = c"mx_raw_type"

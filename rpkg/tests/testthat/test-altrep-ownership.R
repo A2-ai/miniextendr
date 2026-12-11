@@ -216,6 +216,19 @@ test_that("an iterator cache survives a clone-policy copy", {
   expect_true(is_altrep(x))
 })
 
+test_that("reading a range buffer preserves its compact serialized state", {
+  x <- range_int_altrep(1L, 101L)
+  before <- serialize(x, NULL)
+  expect_identical(altrep_sexp_materialize_int(x), 1:100)
+  expect_identical(serialize(x, NULL), before)
+  restored <- unserialize(before)
+  expect_true(is_altrep(restored))
+  expect_identical(restored, 1:100)
+
+  x[1L] <- 500L
+  expect_identical(unserialize(serialize(x, NULL)), c(500L, 2:100))
+})
+
 test_that("an iterator cache round-trips through serialization", {
   x <- miniextendr:::altrep_range_cache(10L, 16L)
   expect_identical(x[[2L]], 11L)

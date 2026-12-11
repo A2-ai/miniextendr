@@ -273,10 +273,10 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 ///
 /// Until then the Rust data is current, so a class may answer from it:
 /// serialize its state, subset it, report its sortedness, NAs, sum or range.
-/// A numeric cache exists only once `Dataptr` handed R a pointer it may
-/// write through, so for those families that is until data2 exists. A string
-/// cache also fills on reads, so a string ALTREP counts as written only once
-/// `Set_elt` or a writable `Dataptr` has marked its cache.
+/// A numeric cache filled for read-only access still mirrors the Rust data.
+/// A writable pointer request removes its read-only marker. An unmarked
+/// numeric cache, including one installed by a custom class, may hold edits.
+/// String caches track writes separately, and list caches are created on write.
 ///
 /// # Safety
 /// As for [`materialized_altrep_data2`].
@@ -289,8 +289,40 @@ pub unsafe fn altrep_values_written(x: SEXP) -> bool {
         Some(cache) if cache.type_of() == crate::SEXPTYPE::STRSXP => unsafe {
             crate::altrep_impl::altstring_cache_written(cache)
         },
-        Some(_) => true,
+        Some(cache) if cache.type_of() == crate::SEXPTYPE::VECSXP => true,
+        Some(cache) => unsafe {
+            cache
+                .get_attr_unchecked(crate::cached_class::altrep_read_only_symbol())
+                .is_nil()
+        },
     }
+}
+
+/// Return a cached numeric buffer for a `Dataptr` request, if present.
+/// A writable request permanently ends the read-only status of this cache.
+///
+/// # Safety
+/// `x` must be a live ALTREP of storage type `T` using the bridge's data2
+/// convention, on R's thread. Only write through the pointer if `writable`.
+#[doc(hidden)]
+pub unsafe fn cached_numeric_dataptr<T: crate::RNativeType>(
+    x: SEXP,
+    writable: bool,
+) -> Option<*mut core::ffi::c_void> {
+    use crate::SexpExt;
+
+    let cache = unsafe { materialized_altrep_data2(x) }?;
+    Some(unsafe {
+        if writable {
+            let marker = crate::cached_class::altrep_read_only_symbol();
+            if !cache.get_attr_unchecked(marker).is_nil() {
+                cache.set_attr_unchecked(marker, SEXP::nil());
+            }
+            T::dataptr_mut(cache).cast()
+        } else {
+            sys::DATAPTR_RO_unchecked(cache).cast_mut()
+        }
+    })
 }
 
 /// Read a region from a materialized atomic vector, without consulting data1.
@@ -319,18 +351,24 @@ pub unsafe fn materialized_altrep_region<T: Copy>(
 /// Called by `__impl_altvec_dataptr` when the custom `dataptr()` returns `None`.
 /// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it from
 /// `T::elt()` (which goes through R's ALTREP Elt dispatch), stores in data2,
-/// and returns DATAPTR of data2.
+/// and returns its pointer. A read-only request records that the new cache
+/// still mirrors the Rust values. Use [`cached_numeric_dataptr`] to service
+/// subsequent requests for the same cache.
 ///
 /// # Safety
-/// - `x` must be a valid ALTREP SEXP of element type `T`
+/// - `x` must be a valid ALTREP SEXP of element type `T` with no existing cache
+/// - Only write through the pointer when `writable` is true
 /// - Must be called on R's main thread
-pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(x: SEXP) -> *mut core::ffi::c_void {
+pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
+    x: SEXP,
+    writable: bool,
+) -> *mut core::ffi::c_void {
     use crate::SexpExt;
     use crate::altrep_ext::AltrepSexpExt;
 
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
-    unsafe { sys::Rf_protect_unchecked(vec) };
+    let cache = unsafe { crate::OwnedProtect::new(vec) };
     for (i, slot) in dst.iter_mut().enumerate() {
         slot.write(T::elt(
             x,
@@ -339,9 +377,16 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(x: SEXP) -> *mut c
     }
 
     unsafe {
-        AltrepSexpExt::set_altrep_data2(&x, vec);
-        sys::Rf_unprotect_unchecked(1);
-        sys::DATAPTR_RO_unchecked(vec).cast_mut()
+        if !writable {
+            let marker = crate::cached_class::altrep_read_only_symbol();
+            cache.get().set_attr_unchecked(marker, marker);
+        }
+        AltrepSexpExt::set_altrep_data2(&x, cache.get());
+        if writable {
+            T::dataptr_mut(cache.get()).cast()
+        } else {
+            sys::DATAPTR_RO_unchecked(cache.get()).cast_mut()
+        }
     }
 }
 

@@ -167,8 +167,8 @@ where
     S: RNativeType,
 {
     unsafe {
-        if let Some(data2) = crate::altrep_data::materialized_altrep_data2(x) {
-            return crate::sys::DATAPTR_RO(data2).cast_mut();
+        if let Some(ptr) = crate::altrep_data::cached_numeric_dataptr::<S>(x, writable) {
+            return ptr;
         }
         if <T::Element as AltrepElement>::NATIVE {
             if !writable {
@@ -185,7 +185,7 @@ where
                 return ptr;
             }
         }
-        crate::altrep_data::materialize_altrep_data2::<S>(x)
+        crate::altrep_data::materialize_altrep_data2::<S>(x, writable)
     }
 }
 

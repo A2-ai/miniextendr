@@ -133,7 +133,11 @@ fn every_atomic_family_reads_its_materialized_buffer() {
             ($ty:ty, $family:ident, $elem:ty, $source:expr, $replacement:expr) => {{
                 let x = unsafe { OwnedProtect::new($source) };
                 assert!(<$ty as AltVec>::dataptr_or_null(x.get()).is_null());
+                let read = <$ty as AltVec>::dataptr(x.get(), false);
+                assert!(!unsafe { miniextendr_api::altrep_data::altrep_values_written(x.get()) });
                 let ptr = <$ty as AltVec>::dataptr(x.get(), true).cast::<$elem>();
+                assert_eq!(ptr.cast(), read);
+                assert!(unsafe { miniextendr_api::altrep_data::altrep_values_written(x.get()) });
                 unsafe { *ptr = $replacement };
                 assert_eq!(<$ty as $family>::elt(x.get(), 0), $replacement);
                 let mut out = [$replacement; 2];
@@ -179,6 +183,38 @@ fn every_atomic_family_reads_its_materialized_buffer() {
             MaterializingComplex(vec![Rcomplex { r: 1.0, i: 2.0 }; 2]).into_sexp(),
             Rcomplex { r: 9.0, i: -3.0 }
         );
+    });
+}
+
+#[test]
+fn read_only_range_cache_preserves_compact_state_and_summaries() {
+    use miniextendr_api::{SexpExt, TryFromSexp, altrep_data::altrep_values_written};
+    type Range = std::ops::Range<i32>;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new((1i32..101).into_sexp_altrep());
+        let ptr = miniextendr_api::sys::DATAPTR_RO(x.get());
+        assert_eq!(<Range as AltVec>::dataptr_or_null(x.get()), ptr);
+        assert!(!altrep_values_written(x.get()));
+        let state = <Range as Altrep>::serialized_state(x.get());
+        assert!(!state.is_null_ptr());
+        let state = OwnedProtect::new(state);
+        assert_eq!(Vec::<i32>::try_from_sexp(state.get()).unwrap(), [1, 101]);
+        let total = OwnedProtect::new(<Range as AltInteger>::sum(x.get(), false));
+        assert_eq!(total.get().integer_elt(0), 5050);
+        assert_ne!(
+            <Range as AltInteger>::is_sorted(x.get()),
+            UNKNOWN_SORTEDNESS
+        );
+        assert_eq!(<Range as AltInteger>::no_na(x.get()), 1);
+
+        let writable = <Range as AltVec>::dataptr(x.get(), true);
+        assert_eq!(writable.cast_const(), ptr);
+        assert!(altrep_values_written(x.get()));
+        assert!(<Range as Altrep>::serialized_state(x.get()).is_null_ptr());
+        assert!(<Range as AltInteger>::sum(x.get(), false).is_null_ptr());
+        assert_eq!(miniextendr_api::sys::DATAPTR_RO(x.get()), ptr);
+        assert!(altrep_values_written(x.get()));
     });
 }
 

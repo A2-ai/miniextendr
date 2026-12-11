@@ -1,6 +1,7 @@
 //! ALTREP owners with `#[r_data] Sidecar<T>` fields, for `test-altrep-sidecar.R`.
 use miniextendr_api::altrep_data::{
-    AltIntegerData, AltrepLen, materialize_altrep_data2, materialized_altrep_data2,
+    AltIntegerData, AltrepLen, cached_numeric_dataptr, materialize_altrep_data2,
+    materialized_altrep_data2,
 };
 use miniextendr_api::altrep_registration::RegisterAltrep;
 use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep};
@@ -43,14 +44,12 @@ impl AltInteger for SidecarVector {
 
 impl AltVec for SidecarVector {
     const HAS_DATAPTR: bool = true;
-    fn dataptr(x: SEXP, _writable: bool) -> *mut core::ffi::c_void {
+    fn dataptr(x: SEXP, writable: bool) -> *mut core::ffi::c_void {
         // Never expose the sidecar's possibly shared vector as writable.
         // Once copied, data2 is authoritative for length and element reads.
         unsafe {
-            match materialized_altrep_data2(x) {
-                Some(cache) => miniextendr_api::sys::DATAPTR_RO(cache).cast_mut(),
-                None => materialize_altrep_data2::<i32>(x),
-            }
+            cached_numeric_dataptr::<i32>(x, writable)
+                .unwrap_or_else(|| materialize_altrep_data2::<i32>(x, writable))
         }
     }
     const HAS_DATAPTR_OR_NULL: bool = true;
