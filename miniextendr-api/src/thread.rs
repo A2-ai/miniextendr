@@ -79,6 +79,22 @@ where
     f()
 }
 
+/// Convert a joined worker's panic into an error for a `#[miniextendr]` return.
+/// Accepts the result of joining either an ordinary or a scoped Rust thread.
+///
+/// ```
+/// use miniextendr_api::thread::join_result;
+///
+/// assert_eq!(join_result(std::thread::spawn(|| 42).join()), Ok(42));
+/// assert_eq!(
+///     std::thread::scope(|s| join_result(s.spawn(|| panic!("worker failed")).join())),
+///     Err::<(), _>("worker failed".to_owned()),
+/// );
+/// ```
+pub fn join_result<T>(result: std::thread::Result<T>) -> Result<T, String> {
+    result.map_err(|payload| crate::unwind_protect::panic_payload_to_string(&*payload).into_owned())
+}
+
 /// Initialize the miniextendr runtime: record the calling thread as R's main
 /// thread, and open there the channels that bring it the deferred conditions
 /// queued on other threads and the preserved objects released there.

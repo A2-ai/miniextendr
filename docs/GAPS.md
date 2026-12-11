@@ -656,53 +656,13 @@ See [THREADS.md](THREADS.md) for the thread safety model, [SAFETY.md](SAFETY.md)
 
 ---
 
-### 5.6 Thread Panic Propagation Limitation
+### 5.6 Joined worker panics
 
-**Status:** Known limitation
-**Impact:** Low (edge case)
-**Location:** `rpkg/src/rust/panic_tests.rs`
-**Tracking:** [#1349](https://github.com/A2-ai/miniextendr/issues/1349)
-
-Panics from spawned threads cannot be cleanly propagated through `extern "C-unwind"` functions.
-
-**The problem:**
-```rust
-#[miniextendr]
-pub extern "C-unwind" fn problematic() -> SEXP {
-    let result = std::thread::spawn(|| {
-        panic!("error on spawned thread");
-    }).join();
-
-    // Trying to propagate the panic causes:
-    // "fatal runtime error: failed to initiate panic, error 5"
-    if let Err(e) = result {
-        std::panic::resume_unwind(e);  // CRASHES
-    }
-    // ...
-}
-```
-
-**Why:** The Rust panic runtime interacts poorly with miniextendr's panic handling when panics cross thread boundaries through FFI functions.
-
-**Workaround:** Handle thread errors explicitly rather than propagating panics:
-```rust
-#[miniextendr]
-pub fn safe_threaded_work() -> Result<i32, String> {
-    let result = std::thread::spawn(|| {
-        // work that might fail
-        42
-    }).join();
-
-    match result {
-        Ok(v) => Ok(v),
-        Err(_) => Err("thread panicked".to_string()),
-    }
-}
-```
-
-**Tests:** See `test-errors-more.R` for skipped tests demonstrating this behavior.
-
-See [ERROR_HANDLING.md](ERROR_HANDLING.md) for the full error handling model and [THREADS.md](THREADS.md) for the main-thread invariant.
+A Rust-ABI `#[miniextendr]` function can return a worker's panic message as
+an R error using `thread::join_result(worker.join())`. A hand-written
+`extern "C-unwind"` entry point owns its error boundary. Both checked
+thread fixtures use generated wrappers and are exercised in the same R
+session. See [Thread safety](THREADS.md#main-thread-invariant) and [#1349](https://github.com/A2-ai/miniextendr/issues/1349).
 
 ---
 

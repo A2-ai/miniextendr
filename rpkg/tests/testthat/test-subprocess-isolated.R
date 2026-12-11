@@ -17,32 +17,15 @@ skip_on_os("windows")
 # `run_isolated()` (run an expression in a fresh subprocess with miniextendr
 # loaded) lives in helper-subprocess.R, shared with test-rayon.R.
 
-# ===========================================================================
-# From test-errors-more.R: Thread panic propagation
-# ===========================================================================
-# These call R API from a spawned thread. The checked FFI wrappers detect
-# wrong-thread usage and panic. The panic then propagates through
-# extern "C-unwind", which can cause "failed to initiate panic" runtime
-# errors. In a subprocess, a crash is acceptable -- we just verify the
-# process doesn't hang and exits with an error.
-
-test_that("unsafe_C_r_error_in_thread signals error in subprocess", {
-  result <- tryCatch(
-    run_isolated(miniextendr:::unsafe_C_r_error_in_thread()),
-    error = function(e) e
-  )
-  # The subprocess should produce an error (either a clean R error or a crash).
-  # If we get here with an error object, the test passes -- the subprocess
-  # did not hang and the crash was contained.
-  expect_true(inherits(result, "error"))
-})
-
-test_that("unsafe_C_r_print_in_thread signals error in subprocess", {
-  result <- tryCatch(
-    run_isolated(miniextendr:::unsafe_C_r_print_in_thread()),
-    error = function(e) e
-  )
-  expect_true(inherits(result, "error"))
+test_that("a subprocess catches both worker errors and keeps running", {
+  result <- run_isolated({
+    first <- tryCatch(miniextendr:::unsafe_C_r_error_in_thread(), error = conditionMessage)
+    second <- tryCatch(miniextendr:::unsafe_C_r_print_in_thread(), error = conditionMessage)
+    list(first, second, miniextendr::add(20L, 22L))
+  })
+  expect_match(result[[1L]], "Rf_error called from non-main thread")
+  expect_match(result[[2L]], "Rprintf called from non-main thread")
+  expect_identical(result[[3L]], 42L)
 })
 
 # ===========================================================================
