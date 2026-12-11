@@ -15,3 +15,9 @@ error: a trait View cannot return a borrow of its temporary R result; return `Pr
    |
 15 |     fn values(&self) -> RCow<'_, i32>;
    |                         ^^^^^^^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+  --> tests/ui/rooted_optional_views_rejected.rs:19:66
+   |
+19 | pub fn keep_either(_values: miniextendr_api::Either<String, RCow<'static, i32>>) {}
+   |                                                                  ^^^^^^^

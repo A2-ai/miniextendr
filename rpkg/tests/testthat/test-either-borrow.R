@@ -213,3 +213,17 @@ test_that("the prepared arms keep their roots under gctorture", {
   }, finally = gctorture(FALSE))
   expect_identical(result, 3L)
 })
+
+test_that("rooted Either arms retain order, errors and optional input states", {
+  expect_identical(ns$either_rooted_integer(3L), "scalar 3")
+  expect_identical(ns$either_rooted_integer(1:4), "vector 4")
+  expect_identical(ns$either_rooted_integer(integer()), "vector 0")
+  error <- tryCatch(ns$either_rooted_integer("text"), error = identity)
+  expect_s3_class(error, "rust_error")
+  expect_identical(error$param, "x")
+  expect_identical(conditionMessage(error), "'x' must be integer: got character")
+  expect_identical(ns$either_rooted_text(), "omitted")
+  expect_identical(ns$either_rooted_text(NULL), "NULL")
+  expect_identical(ns$either_rooted_text(c("first", "second")), "first")
+  expect_identical(ns$either_rooted_text(NA_character_), "<NA>")
+})

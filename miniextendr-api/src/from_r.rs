@@ -696,6 +696,7 @@ impl KindExpected {
     fn join(&self, right: &KindExpected) -> String {
         use crate::match_arg::choice_expectation;
         match (self, right) {
+            (KindExpected::Noun(l), KindExpected::Noun(r)) if l == r => l.clone(),
             (KindExpected::Noun(l), KindExpected::Noun(r)) => format!("{l} or {r}"),
             (KindExpected::Choices(l, aliases), KindExpected::Noun(r)) => {
                 choice_expectation(l, aliases, false, &format!(", or {r}"))

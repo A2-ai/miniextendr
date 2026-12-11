@@ -1221,7 +1221,13 @@ omits the argument. A `Result<T, ()>` containing a view reads `NULL` as
 `Err(())`. Supplied values borrow from the original argument in both cases.
 These wrappers can be combined as `Missing<Result<StrVec<'_>, ()>>` to
 distinguish omission, explicit `NULL` and a supplied character vector.
-An `Either` containing a view still needs a rooted conversion (#2038).
+With the `either` feature, `Either<L, R>` containing a view tries both arms
+against the same root, left first. For example, `Either<RCow<'_, i32>, String>`
+accepts an integer vector or a string. Both arms implement `TryFromRoot`;
+owned numeric, logical and string scalars delegate to their usual input
+conversion. A downstream type can implement `TryFromRoot` for its own arm.
+The alias check considers both rooted arms when another argument borrows the
+same storage mutably.
 
 A trait View owns the R root for its return value only until the method
 returns. Return `ProtectedStrVec` or an owned `Vec<T>` from the trait method

@@ -247,6 +247,32 @@ where
     }
 }
 
+/// Try the left arm first, keeping the input rooted through either conversion.
+impl<'a, L, R> crate::TryFromRoot<'a> for Either<L, R>
+where
+    L: crate::TryFromRoot<'a>,
+    R: crate::TryFromRoot<'a>,
+    L::Error: Into<SexpError>,
+    R::Error: Into<SexpError>,
+{
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> =
+        NativeBorrow::either(&[L::NATIVE_BORROW, R::NATIVE_BORROW]);
+
+    fn try_from_root(root: crate::Root<'a>) -> Result<Self, Self::Error> {
+        let left_error = match L::try_from_root(root) {
+            Ok(left) => return Ok(Either::Left(left)),
+            Err(error) => error,
+        };
+        R::try_from_root(root)
+            .map(Either::Right)
+            .map_err(|error| SexpError::EitherConversion {
+                left_error: Box::new(left_error.into()),
+                right_error: Box::new(error.into()),
+            })
+    }
+}
+
 /// Implements `TryFromSexp` for `Option<Either<L, R>>`.
 ///
 /// `NULL` → `None`, before either arm is tried; any other value converts as

@@ -15,4 +15,7 @@ pub trait Values {
     fn values(&self) -> RCow<'_, i32>;
 }
 
+#[miniextendr]
+pub fn keep_either(_values: miniextendr_api::Either<String, RCow<'static, i32>>) {}
+
 fn main() {}
