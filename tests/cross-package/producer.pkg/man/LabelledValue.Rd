@@ -32,13 +32,13 @@ LabelledValue
 \description{
 Labels kept in a sidecar, reached through the \code{Tagged} trait.
 
-Create a LabelledValue with one label
+\code{LabelledValue$new()}: Create a LabelledValue with one label
 
 \describe{
 \item{\code{first}}{The first label}
 }
 
-The labels kept in the implementor's sidecar.
+\code{LabelledValue$Tagged$labels()}: The labels kept in the implementor's sidecar.
 
 Arguments of \code{LabelledValue$Tagged$add_label()}:
 

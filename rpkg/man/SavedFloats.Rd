@@ -32,7 +32,7 @@ Arguments of \code{SavedFloats$new()}:
 \item{\code{n}}{The number of values.}
 }
 
-Whether the values are \verb{0, 1, ..., n - 1} for \code{n} values.
+\code{SavedFloats$holds()}: Whether the values are \verb{0, 1, ..., n - 1} for \code{n} values.
 
 \describe{
 \item{\code{n}}{The number of values expected.}

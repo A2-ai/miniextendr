@@ -27,5 +27,5 @@ WithEnums
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-\code{WithEnums$new_circle()} is another name for the constructor \code{WithEnums$new()}.
+\code{WithEnums$new_circle()}: \code{WithEnums$new_circle()} is another name for the constructor \code{WithEnums$new()}.
 }

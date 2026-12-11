@@ -28,19 +28,19 @@ ErrorInRCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new counter.
+\code{ErrorInRCounter$new()}: Create a new counter.
 
-Get the current value -- should always succeed.
+\code{ErrorInRCounter$get()}: Get the current value -- should always succeed.
 
-Increment -- mutable method, should succeed and allow chaining.
+\code{ErrorInRCounter$inc()}: Increment -- mutable method, should succeed and allow chaining.
 
-Poll for an R interrupt while holding a mutable borrow.
+\code{ErrorInRCounter$wait_for_interrupt()}: Poll for an R interrupt while holding a mutable borrow.
 
 \describe{
 \item{\code{ready}}{Path created after the method enters its loop.}
 }
 
-Deliberately panic in a method.
+\code{ErrorInRCounter$panic_method()}: Deliberately panic in a method.
 
-Return Result::Err in a method.
+\code{ErrorInRCounter$failing_method()}: Return Result::Err in a method.
 }

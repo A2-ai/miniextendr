@@ -27,17 +27,17 @@ DoublerEnv
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new DoublerEnv.
+\code{DoublerEnv$new()}: Create a new DoublerEnv.
 
 \describe{
 \item{\code{v}}{Initial value.}
 }
 
-Get the stored value.
+\code{DoublerEnv$value()}: Get the stored value.
 
-Instance method returning a plain scalar.
+\code{DoublerEnv$Doubler$doubled()}: Instance method returning a plain scalar.
 
-Instance factory returning \code{Self} — must be re-wrapped into a classed object.
+\code{DoublerEnv$Doubler$duplicate()}: Instance factory returning \code{Self} — must be re-wrapped into a classed object.
 
-Static factory returning \code{Self} — must be re-wrapped into a classed object.
+\code{DoublerEnv$Doubler$spawn()}: Static factory returning \code{Self} — must be re-wrapped into a classed object.
 }

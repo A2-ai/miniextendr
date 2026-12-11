@@ -50,7 +50,7 @@ S3 generic for \code{omit_grade}
 
 S3 generic for \code{omit_grades}
 
-Pick the default grade, or none.
+\code{OmitPickS3$GradeDefaults$default_grade()}: Pick the default grade, or none.
 
 \describe{
 \item{\code{grade}}{One of "low", "mid", "high", or NULL; omitting the argument or passing the whole list means no choice.}

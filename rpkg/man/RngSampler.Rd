@@ -27,13 +27,13 @@ RngSampler
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new RngSampler.
+\code{RngSampler$new()}: Create a new RngSampler.
 
-Get the seed hint (for testing).
+\code{RngSampler$seed_hint()}: Get the seed hint (for testing).
 
-Sample n uniform values using the rng attribute on a method.
+\code{RngSampler$sample_uniform()}: Sample n uniform values using the rng attribute on a method.
 
-Sample n normal values.
+\code{RngSampler$sample_normal()}: Sample n normal values.
 
-Static method with rng.
+\code{RngSampler$static_sample()}: Static method with rng.
 }

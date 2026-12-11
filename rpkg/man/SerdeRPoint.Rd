@@ -25,7 +25,7 @@ SerdeRPoint
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Serialize this Point to an R list.
+\code{SerdeRPoint$to_r()}: Serialize this Point to an R list.
 
-Deserialize a Point from an R list.
+\code{SerdeRPoint$from_r()}: Deserialize a Point from an R list.
 }

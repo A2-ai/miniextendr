@@ -37,15 +37,15 @@ Arguments of \code{GrowableVec$from_vec()}:
 \item{\code{data}}{Integer vector of initial elements.}
 }
 
-Extend the collection with items from a vector.
+\code{GrowableVec$RExtend$extend_from_vec()}: Extend the collection with items from a vector.
 
 The items are moved into the collection.
 
-Get the current length of the collection.
+\code{GrowableVec$RExtend$len()}: Get the current length of the collection.
 
 Optional - returns -1 if not implemented.
 
-Check if the collection is empty.
+\code{GrowableVec$RExtend$is_empty()}: Check if the collection is empty.
 
 Returns false when length is unknown.
 }

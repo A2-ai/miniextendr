@@ -30,27 +30,27 @@ EnvConsumingBuilder
 \description{
 Chains as \code{b$with_amount(1L)$try_amount(2L)$total()}.
 
-Start at zero.
+\code{EnvConsumingBuilder$new()}: Start at zero.
 
-\code{self -> Self} step.
+\code{EnvConsumingBuilder$with_amount()}: \code{self -> Self} step.
 
 \describe{
 \item{\code{amount}}{Amount to add.}
 }
 
-\verb{self -> Result<Self, E>} step.
+\code{EnvConsumingBuilder$try_amount()}: \verb{self -> Result<Self, E>} step.
 
 \describe{
 \item{\code{amount}}{Amount to add (must be non-negative).}
 }
 
-Fallible in-place step (#1433).
+\code{EnvConsumingBuilder$checked_bump()}: Fallible in-place step (#1433).
 
 \describe{
 \item{\code{amount}}{Amount to add (must be non-negative).}
 }
 
-Read the total.
+\code{EnvConsumingBuilder$total()}: Read the total.
 
-Terminal consume.
+\code{EnvConsumingBuilder$finish()}: Terminal consume.
 }

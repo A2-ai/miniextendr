@@ -26,11 +26,11 @@ FallibleImpl
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new FallibleImpl.
+\code{FallibleImpl$new()}: Create a new FallibleImpl.
 
-Get value via inherent method.
+\code{FallibleImpl$inherent_value()}: Get value via inherent method.
 
-Get a value -- should succeed.
+\code{FallibleImpl$Fallible$get_value()}: Get a value -- should succeed.
 
-Deliberately panic.
+\code{FallibleImpl$Fallible$will_panic()}: Deliberately panic.
 }

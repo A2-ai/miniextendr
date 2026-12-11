@@ -39,13 +39,13 @@ DoubleCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Get the current value (inherent method)
+\code{DoubleCounter$get_value()}: Get the current value (inherent method)
 
-\code{DoubleCounter$create()} is another name for the constructor \code{DoubleCounter$new()}.
+\code{DoubleCounter$create()}: \code{DoubleCounter$create()} is another name for the constructor \code{DoubleCounter$new()}.
 
-Get the current counter value.
+\code{DoubleCounter$Counter$value()}: Get the current counter value.
 
-Increment the counter by its default step.
+\code{DoubleCounter$Counter$increment()}: Increment the counter by its default step.
 
 Arguments of \code{DoubleCounter$Counter$add()}:
 
@@ -53,41 +53,41 @@ Arguments of \code{DoubleCounter$Counter$add()}:
 \item{\code{n}}{The amount to add.}
 }
 
-Panic with a plain message — used by spike tests to verify rust_error class.
+\code{DoubleCounter$Counter$panic_plain()}: Panic with a plain message — used by spike tests to verify rust_error class.
 
-Panic with a custom class via error!() — used to verify user-class layering.
+\code{DoubleCounter$Counter$error_with_class()}: Panic with a custom class via error!() — used to verify user-class layering.
 
-Raise a bare \verb{error!()} (no user class) — verifies \code{rust_error} layering
+\code{DoubleCounter$Counter$raise_error()}: Raise a bare \verb{error!()} (no user class) — verifies \code{rust_error} layering
 and \code{e$kind == "error"} across the trait-ABI boundary.
 
-Raise a \verb{warning!()} — verifies \code{rust_warning} layering and
+\code{DoubleCounter$Counter$raise_warning()}: Raise a \verb{warning!()} — verifies \code{rust_warning} layering and
 \code{e$kind == "warning"} across the trait-ABI boundary.
 
-Raise a \verb{warning!(call = none, ...)} — verifies that the "no call"
+\code{DoubleCounter$Counter$raise_warning_without_call()}: Raise a \verb{warning!(call = none, ...)} — verifies that the "no call"
 marker survives the trait-ABI re-panic, so the consumer's warning has
 \code{conditionCall() = NULL} (#1725).
 
-Raise a \verb{warning!(call = <expr>, ...)} with the call
+\code{DoubleCounter$Counter$raise_warning_with_call()}: Raise a \verb{warning!(call = <expr>, ...)} with the call
 \code{x$table <- value} — verifies that a given call survives the
 trait-ABI re-panic, so the consumer's warning reports it instead of
 the consumer's own call (#1852).
 
-Raise a \verb{message!()} — verifies \code{rust_message} layering and
+\code{DoubleCounter$Counter$raise_message()}: Raise a \verb{message!()} — verifies \code{rust_message} layering and
 \code{e$kind == "message"} across the trait-ABI boundary.
 
-Raise a classed \verb{condition!()} — verifies the custom class is catchable
+\code{DoubleCounter$Counter$raise_condition_classed()}: Raise a classed \verb{condition!()} — verifies the custom class is catchable
 and \code{e$kind == "condition"} across the trait-ABI boundary.
 
-Raise an \verb{error!()} with structured \verb{data =} fields — verifies that
+\code{DoubleCounter$Counter$raise_error_with_data()}: Raise an \verb{error!()} with structured \verb{data =} fields — verifies that
 \code{ConditionData} survives the trait-ABI vtable re-panic path
 (\code{from_tagged_sexp} slot 4 round-trip, issue #996 path-1).
 
-Raise an \verb{arg_error!()} for argument \code{mode} — verifies that the
+\code{DoubleCounter$Counter$raise_arg_error()}: Raise an \verb{arg_error!()} for argument \code{mode} — verifies that the
 argument error keeps \code{e$kind == "conversion"} and \code{e$param} across the
 trait-ABI boundary and takes the implementing package's
 \code{conversion_error_class}, whichever package calls it.
 
-Raise an error whose cause is a Rust condition with its own call,
+\code{DoubleCounter$Counter$raise_error_with_parents()}: Raise an error whose cause is a Rust condition with its own call,
 whose own cause is the condition R raised: verifies that both kinds of
 cause (\code{e$parent}, #1874) survive the trait-ABI re-panic, the given
 call included.

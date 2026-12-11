@@ -28,11 +28,11 @@ AtomicCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create an atomic counter holding \code{initial}.
+\code{AtomicCounter$new()}: Create an atomic counter holding \code{initial}.
 
 \describe{
 \item{\code{initial}}{Starting value.}
 }
 
-\code{AtomicCounter$new_atomic()} is another name for the constructor \code{AtomicCounter$new()}.
+\code{AtomicCounter$new_atomic()}: \code{AtomicCounter$new_atomic()} is another name for the constructor \code{AtomicCounter$new()}.
 }

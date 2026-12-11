@@ -45,19 +45,19 @@ NdVec
 \description{
 NdVec methods: 1D numeric array operations, slicing, and conversion.
 
-Create a one-dimensional numeric array.
+\code{NdVec$new()}: Create a one-dimensional numeric array.
 
 \describe{
 \item{\code{data}}{Numeric vector in element order.}
 }
 
-Get the element at the given 1-based index.
+\code{NdVec$get()}: Get the element at the given 1-based index.
 
 \describe{
 \item{\code{index}}{1-based index. Errors if out of \verb{1..=length}.}
 }
 
-Extract the elements \code{start:end} (1-based, inclusive on both ends —
+\code{NdVec$slice_1d()}: Extract the elements \code{start:end} (1-based, inclusive on both ends —
 R's \code{x[start:end]} convention).
 
 \describe{
@@ -65,15 +65,15 @@ R's \code{x[start:end]} convention).
 \item{\code{end}}{1-based inclusive end index. Errors unless \verb{1 <= start <= end <= length}.}
 }
 
-Get elements at the given 1-based indices.
+\code{NdVec$get_many()}: Get elements at the given 1-based indices.
 
 \describe{
 \item{\code{indices}}{1-based indices. Out-of-bounds indices yield \code{NA}.}
 }
 
-Check if the given 1-based index is valid.
+\code{NdVec$is_valid_index()}: Check if the given 1-based index is valid.
 
-Create an increasing sequence with an exclusive upper bound.
+\code{NdVec$from_range()}: Create an increasing sequence with an exclusive upper bound.
 
 \describe{
 \item{\code{start}}{Finite first value.}

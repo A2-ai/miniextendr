@@ -31,23 +31,23 @@ PanickyCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new panicky counter.
+\code{PanickyCounter$new()}: Create a new panicky counter.
 
 \describe{
 \item{\code{initial}}{Starting value.}
 }
 
-Get value.
+\code{PanickyCounter$get_value()}: Get value.
 
-Add (may panic).
+\code{PanickyCounter$try_add()}: Add (may panic).
 
-\code{PanickyCounter$new_panicky()} is another name for the constructor \code{PanickyCounter$new()}.
+\code{PanickyCounter$new_panicky()}: \code{PanickyCounter$new_panicky()} is another name for the constructor \code{PanickyCounter$new()}.
 
-Get the current value.
+\code{PanickyCounter$Counter$value()}: Get the current value.
 
-Increment the counter by 1.
+\code{PanickyCounter$Counter$increment()}: Increment the counter by 1.
 
-Add n to the counter (checked - may panic on overflow).
+\code{PanickyCounter$Counter$checked_add()}: Add n to the counter (checked - may panic on overflow).
 
-Static method: Returns the default initial value for this counter type.
+\code{PanickyCounter$Counter$default_initial()}: Static method: Returns the default initial value for this counter type.
 }

@@ -29,23 +29,23 @@ PtrSelfTest
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new PtrSelfTest.
+\code{PtrSelfTest$new()}: Create a new PtrSelfTest.
 
 \describe{
 \item{\code{value}}{Integer value.}
 }
 
-Regular &self method — returns the stored value.
+\code{PtrSelfTest$value()}: Regular &self method — returns the stored value.
 
-Handle self — checks the pointer state.
+\code{PtrSelfTest$is_null_ptr()}: Handle self — checks the pointer state.
 
-Shared view self — reads the value through \code{Deref}.
+\code{PtrSelfTest$value_via_ptr()}: Shared view self — reads the value through \code{Deref}.
 
-Exclusive view self — writes the value through \code{DerefMut}.
+\code{PtrSelfTest$set_value_via_ptr()}: Exclusive view self — writes the value through \code{DerefMut}.
 
 \describe{
 \item{\code{new_val}}{The new value.}
 }
 
-Handle self — reads the value through a checked \code{borrow()}.
+\code{PtrSelfTest$value_owned_ptr()}: Handle self — reads the value through a checked \code{borrow()}.
 }

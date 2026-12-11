@@ -28,9 +28,9 @@ SavedShapes
 internally tagged enums, R's \code{NA} in a double, wide integers, maps with
 keys that are not strings and nested options.
 
-The value with every shape.
+\code{SavedShapes$new()}: The value with every shape.
 
-The names of the fields whose value differs from a new object's,
+\code{SavedShapes$mismatches()}: The names of the fields whose value differs from a new object's,
 doubles compared by their bits: \code{character(0)} when every field
 matches.
 }

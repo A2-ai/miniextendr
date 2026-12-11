@@ -37,37 +37,37 @@ Point
 \description{
 Point inherent methods: constructor and field accessors.
 
-Get a compact debug string representation.
+\code{Point$RDebug$debug_str()}: Get a compact debug string representation.
 
-Get a pretty-printed debug string with indentation.
+\code{Point$RDebug$debug_str_pretty()}: Get a pretty-printed debug string with indentation.
 
-Convert to a user-friendly string.
+\code{Point$RDisplay$as_r_string()}: Convert to a user-friendly string.
 
-Compute a hash of this value.
+\code{Point$RHash$hash()}: Compute a hash of this value.
 
 Returns the \code{DefaultHasher} \code{u64} output as a 16-character lowercase
 hex string, which keeps all 64 bits: R has no 64-bit integer, and a
 number would lose the low bits above \code{2^53}.
 
-Create a deep copy of this value.
+\code{Point$RClone$clone()}: Create a deep copy of this value.
 
-Create a new instance with default values.
+\code{Point$RDefault$default()}: Create a new instance with default values.
 
-Parse a string into this type.
+\code{Point$RFromStr$from_str()}: Parse a string into this type.
 
 Returns \code{Some(value)} on success, \code{None} on parse failure, which R
 receives as \code{NULL}.
 
-Create a bitwise copy of this value.
+\code{Point$RCopy$copy()}: Create a bitwise copy of this value.
 
 For Copy types, this is always cheap (O(1), no heap allocation).
 
-Check if this type implements Copy.
+\code{Point$RCopy$is_copy()}: Check if this type implements Copy.
 
 Always returns true for types implementing this trait.
 Useful for runtime type checking in R.
 
-Compare with another value.
+\code{Point$ROrd$cmp()}: Compare with another value.
 
 Returns:
 \itemize{

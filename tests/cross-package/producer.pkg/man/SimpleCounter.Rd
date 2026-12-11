@@ -51,60 +51,60 @@ SimpleCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Get current value (inherent method)
+\code{SimpleCounter$get_value()}: Get current value (inherent method)
 
-Get the current counter value.
+\code{SimpleCounter$Counter$value()}: Get the current counter value.
 
-Increment the counter by its default step.
+\code{SimpleCounter$Counter$increment()}: Increment the counter by its default step.
 
-Add a specific value to the counter.
+\code{SimpleCounter$Counter$add()}: Add a specific value to the counter.
 
-Panic with a plain message so the consumer can test rust_error class layering.
+\code{SimpleCounter$Counter$panic_plain()}: Panic with a plain message so the consumer can test rust_error class layering.
 
-Use error!() with a custom class so the consumer can test user-class layering.
+\code{SimpleCounter$Counter$error_with_class()}: Use error!() with a custom class so the consumer can test user-class layering.
 
-Bare error!() — no user class, so the consumer verifies plain rust_error.
+\code{SimpleCounter$Counter$raise_error()}: Bare error!() — no user class, so the consumer verifies plain rust_error.
 
-warning!() — consumer verifies rust_warning + e$kind round-trip.
+\code{SimpleCounter$Counter$raise_warning()}: warning!() — consumer verifies rust_warning + e$kind round-trip.
 
-Raise a \verb{warning!(call = none, ...)} — verifies that the "no call"
+\code{SimpleCounter$Counter$raise_warning_without_call()}: Raise a \verb{warning!(call = none, ...)} — verifies that the "no call"
 marker survives the trait-ABI re-panic, so the consumer's warning has
 \code{conditionCall() = NULL} (#1725).
 
-Raise a \verb{warning!(call = <expr>, ...)} with the call
+\code{SimpleCounter$Counter$raise_warning_with_call()}: Raise a \verb{warning!(call = <expr>, ...)} with the call
 \code{x$table <- value} — verifies that a given call survives the
 trait-ABI re-panic, so the consumer's warning reports it instead of
 the consumer's own call (#1852).
 
-message!() — consumer verifies rust_message + e$kind round-trip.
+\code{SimpleCounter$Counter$raise_message()}: message!() — consumer verifies rust_message + e$kind round-trip.
 
-condition!() with a custom class — consumer verifies catchability + kind.
+\code{SimpleCounter$Counter$raise_condition_classed()}: condition!() with a custom class — consumer verifies catchability + kind.
 
-Raise an error with structured data fields — tests ConditionData
+\code{SimpleCounter$Counter$raise_error_with_data()}: Raise an error with structured data fields — tests ConditionData
 round-trip through from_tagged_sexp slot [4] (issue #996 path-1).
 
-arg_error!() — consumer verifies kind, param and its own crate classes.
+\code{SimpleCounter$Counter$raise_arg_error()}: arg_error!() — consumer verifies kind, param and its own crate classes.
 
-Raise an error whose cause is a Rust condition with its own call,
+\code{SimpleCounter$Counter$raise_error_with_parents()}: Raise an error whose cause is a Rust condition with its own call,
 whose own cause is the condition R raised: verifies that both kinds of
 cause (\code{e$parent}, #1874) survive the trait-ABI re-panic, the given
 call included.
 
-Call the R function \code{f} with no arguments while holding the object
+\code{SimpleCounter$CallsBack$add_around()}: Call the R function \code{f} with no arguments while holding the object
 mutably, then add 1 to it and return the new value.
 
-Queue a warning, then add 1 to the object and return the new value.
+\code{SimpleCounter$CallsBack$warn_and_add()}: Queue a warning, then add 1 to the object and return the new value.
 The implementing package's shim signals the warning as it returns.
 
-Reset to the default state.
+\code{SimpleCounter$Resettable$reset()}: Reset to the default state.
 
-Check if the object is in its default state.
+\code{SimpleCounter$Resettable$is_default()}: Check if the object is in its default state.
 
-Return the supplied values unchanged.
+\code{SimpleCounter$AliasedValues$echo()}: Return the supplied values unchanged.
 
-The implementor's value plus the weight's.
+\code{SimpleCounter$Weighs$weigh()}: The implementor's value plus the weight's.
 
-Add the implementor's value to the weight, held mutably for the call.
+\code{SimpleCounter$Weighs$load()}: Add the implementor's value to the weight, held mutably for the call.
 
-How many arguments the dots hold.
+\code{SimpleCounter$Weighs$count_dots()}: How many arguments the dots hold.
 }

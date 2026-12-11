@@ -24,9 +24,9 @@ AliasGuardProbe
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create an alias-check probe.
+\code{AliasGuardProbe$new()}: Create an alias-check probe.
 
-Check list and direct-slice arguments through an instance method.
+\code{AliasGuardProbe$check()}: Check list and direct-slice arguments through an instance method.
 
 \describe{
 \item{\code{a}}{List of integer vectors.}

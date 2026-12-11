@@ -47,7 +47,7 @@ NdArrayDyn
 \description{
 NdArrayDyn methods: N-dimensional array operations, indexing, and reshaping.
 
-Create a numeric array with the given dimensions.
+\code{NdArrayDyn$new()}: Create a numeric array with the given dimensions.
 
 \describe{
 \item{\code{shape}}{Integer vector of dimension sizes.}
@@ -55,13 +55,13 @@ Create a numeric array with the given dimensions.
 varying fastest. Its length must equal the product of \code{shape}.}
 }
 
-Get the element at the given n-dimensional 1-based index.
+\code{NdArrayDyn$get_nd()}: Get the element at the given n-dimensional 1-based index.
 
 \describe{
 \item{\code{indices}}{1-based indices, one per dimension. Errors on a non-positive index, an out-of-bounds index, or a length mismatch with the array's dimensionality.}
 }
 
-Extract a subarray bounded by \code{start} and \code{end} (1-based, inclusive on
+\code{NdArrayDyn$slice_nd()}: Extract a subarray bounded by \code{start} and \code{end} (1-based, inclusive on
 both ends per dimension — R's \code{x[s1:e1, s2:e2, ...]} convention).
 Elements are returned flattened in column-major (R) order.
 
@@ -70,9 +70,9 @@ Elements are returned flattened in column-major (R) order.
 \item{\code{end}}{1-based inclusive end indices, one per dimension. Errors on a dimensionality mismatch or when any dimension violates \verb{1 <= start <= end <= extent}.}
 }
 
-Check if the given 1-based n-dimensional index is valid.
+\code{NdArrayDyn$is_valid_nd()}: Check if the given 1-based n-dimensional index is valid.
 
-Get all elements where dimension \code{axis} is fixed at position \code{index}.
+\code{NdArrayDyn$axis_slice()}: Get all elements where dimension \code{axis} is fixed at position \code{index}.
 Both arguments are 1-based: \code{axis} follows R's \code{MARGIN} convention
 (1 = first dimension), and \code{index} matches \code{row}/\code{col}. Elements are
 returned in column-major (R) order.
@@ -82,7 +82,7 @@ returned in column-major (R) order.
 \item{\code{index}}{1-based position along that dimension. Errors if out of \verb{1..=extent}.}
 }
 
-Reshape the array to new dimensions (data must fit exactly).
+\code{NdArrayDyn$reshape()}: Reshape the array to new dimensions (data must fit exactly).
 
 \describe{
 \item{\code{new_shape}}{Target dimensions. Errors if the total element count doesn't match the array's current length.}

@@ -42,16 +42,16 @@ FallbackEnv
 \description{
 The env class \code{FallbackEnv}, with field syntax and a fallback.
 
-Create a \code{FallbackEnv} whose dictionary has \code{greeting}, \code{kind} and
+\code{FallbackEnv$new()}: Create a \code{FallbackEnv} whose dictionary has \code{greeting}, \code{kind} and
 \code{describe}.
 
 \describe{
 \item{\code{kind}}{The kind.}
 }
 
-The kind and the number of words.
+\code{FallbackEnv$describe()}: The kind and the number of words.
 
-Calls \code{f()} while this method holds the object mutably: a read of the
+\code{FallbackEnv$hold()}: Calls \code{f()} while this method holds the object mutably: a read of the
 object in \code{f}, the fallback's included, is a borrow conflict.
 
 \describe{

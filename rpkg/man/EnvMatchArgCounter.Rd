@@ -38,7 +38,7 @@ Arguments of \code{EnvMatchArgCounter$reset()}:
 \item{\code{modes}}{One or more of "Fast", "Safe", "Debug".}
 }
 
-A mode with no default (#1828): the formal is bare, and an omitted
+\code{EnvMatchArgCounter$pick()}: A mode with no default (#1828): the formal is bare, and an omitted
 argument reaches Rust as \code{Absent}.
 
 \describe{

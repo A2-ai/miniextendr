@@ -9,7 +9,7 @@ expression: generate_env_r_wrapper(&parsed)
 Counter <- new.env(parent = emptyenv())
 
 # Counter::new (<unspecified>:1:1)
-#' @description Create a new counter
+#' @description \code{Counter$new()}: Create a new counter
 #'
 #' \describe{
 #'   \item{\code{value}}{Initial value}
@@ -27,7 +27,7 @@ Counter$new <- function(value) {
 }
 
 # Counter::get (<unspecified>:1:1)
-#' @description Get the current value
+#' @description \code{Counter$get()}: Get the current value
 #' @name Counter$get
 #' @rdname Counter
 Counter$get <- function() {
@@ -36,7 +36,7 @@ Counter$get <- function() {
 }
 
 # Counter::increment (<unspecified>:1:1)
-#' @description Increment by one
+#' @description \code{Counter$increment()}: Increment by one
 #' @name Counter$increment
 #' @rdname Counter
 Counter$increment <- function() {
@@ -46,7 +46,7 @@ Counter$increment <- function() {
 }
 
 # Counter::add (<unspecified>:1:1)
-#' @description Add a value and return the result
+#' @description \code{Counter$add()}: Add a value and return the result
 #' @name Counter$add
 #' @rdname Counter
 Counter$add <- function(n) {
@@ -57,7 +57,7 @@ Counter$add <- function(n) {
 }
 
 # Counter::from_string (<unspecified>:1:1)
-#' @description Create from string
+#' @description \code{Counter$from_string()}: Create from string
 #' @name Counter$from_string
 #' @rdname Counter
 Counter$from_string <- function(s) {

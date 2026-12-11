@@ -46,26 +46,26 @@ NdMatrix
 \description{
 NdMatrix methods: 2D numeric matrix operations, row/col access, and conversion.
 
-Create a two-dimensional numeric array.
+\code{NdMatrix$new()}: Create a two-dimensional numeric array.
 
 \describe{
 \item{\code{data}}{Numeric R matrix.}
 }
 
-Get the element at (row, col) (1-based).
+\code{NdMatrix$get_2d()}: Get the element at (row, col) (1-based).
 
 \describe{
 \item{\code{row}}{1-based row index. Errors if out of \verb{1..=nrows()}.}
 \item{\code{col}}{1-based column index. Errors if out of \verb{1..=ncols()}.}
 }
 
-Get a row as a vector (1-based).
+\code{NdMatrix$row()}: Get a row as a vector (1-based).
 
 \describe{
 \item{\code{row}}{1-based row index. Errors if out of \verb{1..=nrows()}.}
 }
 
-Get a column as a vector (1-based).
+\code{NdMatrix$col()}: Get a column as a vector (1-based).
 
 \describe{
 \item{\code{col}}{1-based column index. Errors if out of \verb{1..=ncols()}.}

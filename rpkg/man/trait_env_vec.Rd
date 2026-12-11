@@ -37,5 +37,5 @@ vctrs class \code{trait_env_vec}, whose vectors the package builds with
 
 The sum of \code{amounts}.
 
-A label for the class.
+\code{trait_env_vec$ClassEnvStatics$label()}: A label for the class.
 }

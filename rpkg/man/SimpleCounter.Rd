@@ -31,23 +31,23 @@ SimpleCounter
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a new counter with given initial value.
+\code{SimpleCounter$new()}: Create a new counter with given initial value.
 
 \describe{
 \item{\code{initial}}{Starting value.}
 }
 
-Get the counter's value.
+\code{SimpleCounter$get_value()}: Get the counter's value.
 
-Add to the counter using the trait method.
+\code{SimpleCounter$trait_add()}: Add to the counter using the trait method.
 
-\code{SimpleCounter$new_counter()} is another name for the constructor \code{SimpleCounter$new()}.
+\code{SimpleCounter$new_counter()}: \code{SimpleCounter$new_counter()} is another name for the constructor \code{SimpleCounter$new()}.
 
-Get the current value.
+\code{SimpleCounter$Counter$value()}: Get the current value.
 
-Increment the counter by 1.
+\code{SimpleCounter$Counter$increment()}: Increment the counter by 1.
 
-Add n to the counter (checked - may panic on overflow).
+\code{SimpleCounter$Counter$checked_add()}: Add n to the counter (checked - may panic on overflow).
 
-Static method: Returns the default initial value for this counter type.
+\code{SimpleCounter$Counter$default_initial()}: Static method: Returns the default initial value for this counter type.
 }

@@ -28,20 +28,20 @@ BorrowedRowsStore
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a store holding the sample rows of one case.
+\code{BorrowedRowsStore$new()}: Create a store holding the sample rows of one case.
 
 \describe{
 \item{\code{case}}{\code{"full"}, \code{"na"} (every optional value absent) or \code{"empty"}.}
 }
 
-The struct rows as a data frame, converted from \verb{&[Row]}.
+\code{BorrowedRowsStore$obs_slice()}: The struct rows as a data frame, converted from \verb{&[Row]}.
 
-The struct rows as a data frame, converted from \verb{&Vec<Row>}.
+\code{BorrowedRowsStore$obs_vec()}: The struct rows as a data frame, converted from \verb{&Vec<Row>}.
 
-The enum rows as a data frame, converted from \verb{&[Row]}.
+\code{BorrowedRowsStore$events_slice()}: The enum rows as a data frame, converted from \verb{&[Row]}.
 
-The enum rows as a data frame, converted from \verb{&Vec<Row>}.
+\code{BorrowedRowsStore$events_vec()}: The enum rows as a data frame, converted from \verb{&Vec<Row>}.
 
-Number of struct rows the store holds (the borrowed conversions leave
+\code{BorrowedRowsStore$n_obs()}: Number of struct rows the store holds (the borrowed conversions leave
 them in place).
 }

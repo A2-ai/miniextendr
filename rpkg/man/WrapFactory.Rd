@@ -40,69 +40,69 @@ WrapFactory
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Construct the factory.
+\code{WrapFactory$new()}: Construct the factory.
 
-Return a usable R6 board from an Env instance method.
-
-\describe{
-\item{\code{w,h}}{Board dimensions.}
-}
-
-The equivalent attribute spelling keeps the Rust return type unchanged.
+\code{WrapFactory$build()}: Return a usable R6 board from an Env instance method.
 
 \describe{
 \item{\code{w,h}}{Board dimensions.}
 }
 
-A marker around an \code{ExternalPtr} handle wraps like the bare class (#1375).
+\code{WrapFactory$build_attr()}: The equivalent attribute spelling keeps the Rust return type unchanged.
 
 \describe{
 \item{\code{w,h}}{Board dimensions.}
 }
 
-The attribute spelling accepts the same handle return.
+\code{WrapFactory$build_handle()}: A marker around an \code{ExternalPtr} handle wraps like the bare class (#1375).
 
 \describe{
 \item{\code{w,h}}{Board dimensions.}
 }
 
-Wrap an S7 counter.
+\code{WrapFactory$build_handle_attr()}: The attribute spelling accepts the same handle return.
 
-Attribute equivalent for S7.
+\describe{
+\item{\code{w,h}}{Board dimensions.}
+}
 
-Wrap an S4 counter.
+\code{WrapFactory$s7()}: Wrap an S7 counter.
 
-Attribute equivalent for S4.
+\code{WrapFactory$s7_attr()}: Attribute equivalent for S7.
 
-Wrap an S3 counter.
+\code{WrapFactory$s4()}: Wrap an S4 counter.
 
-Attribute equivalent for S3.
+\code{WrapFactory$s4_attr()}: Attribute equivalent for S4.
 
-Wrap another Env class.
+\code{WrapFactory$s3()}: Wrap an S3 counter.
 
-Nested class-system attribute spelling.
+\code{WrapFactory$s3_attr()}: Attribute equivalent for S3.
 
-Preserve error transport before constructing the R6 object.
+\code{WrapFactory$env()}: Wrap another Env class.
+
+\code{WrapFactory$env_attr()}: Nested class-system attribute spelling.
+
+\code{WrapFactory$fallible()}: Preserve error transport before constructing the R6 object.
 
 \describe{
 \item{\code{fail}}{Whether to return an error.}
 }
 
-Wrap each returned board independently.
+\code{WrapFactory$boards()}: Wrap each returned board independently.
 
-Optional method returns give \code{NULL} for \code{None}, like every \code{Option} return.
+\code{WrapFactory$optional_boards()}: Optional method returns give \code{NULL} for \code{None}, like every \code{Option} return.
 
 \describe{
 \item{\code{present}}{Whether to return a vector.}
 }
 
-An optional class return gives \code{NULL} for \code{None}.
+\code{WrapFactory$optional_board()}: An optional class return gives \code{NULL} for \code{None}.
 
 \describe{
 \item{\code{present}}{Whether to return a board.}
 }
 
-Visibility applies to the completed R6 object.
+\code{WrapFactory$hidden()}: Visibility applies to the completed R6 object.
 }
 \examples{
 factory <- WrapFactory$new()

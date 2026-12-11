@@ -36,9 +36,9 @@ Arguments of \code{ChainedError$new()}:
 \item{\code{inner_msg}}{Character string for the inner (source) error message.}
 }
 
-Get the error message (Display representation).
+\code{ChainedError$RError$error_message()}: Get the error message (Display representation).
 
-Get all error messages in the chain, from outermost to innermost.
+\code{ChainedError$RError$error_chain()}: Get all error messages in the chain, from outermost to innermost.
 
-Get the number of errors in the chain.
+\code{ChainedError$RError$error_chain_length()}: Get the number of errors in the chain.
 }

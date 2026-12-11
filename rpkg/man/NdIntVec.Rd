@@ -41,19 +41,19 @@ NdIntVec
 \description{
 NdIntVec methods: 1D integer array operations, slicing, and conversion.
 
-Create a one-dimensional integer array.
+\code{NdIntVec$new()}: Create a one-dimensional integer array.
 
 \describe{
 \item{\code{data}}{Integer vector in element order.}
 }
 
-Get the element at the given 1-based index.
+\code{NdIntVec$get()}: Get the element at the given 1-based index.
 
 \describe{
 \item{\code{index}}{1-based index. Errors if out of \verb{1..=length}.}
 }
 
-Extract the elements \code{start:end} (1-based, inclusive on both ends —
+\code{NdIntVec$slice_1d()}: Extract the elements \code{start:end} (1-based, inclusive on both ends —
 R's \code{x[start:end]} convention).
 
 \describe{
