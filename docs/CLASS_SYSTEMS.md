@@ -661,44 +661,25 @@ S7::method(print, Point) <- function(x, ...) {
 }
 ```
 
-A subclass (`s7(parent = "Shape")`) chooses the first argument of
-`new_object()` as S7's own constructors do. For a concrete parent, S7 requires
-an instance of it, which the subclass builds with the parent's constructor
-through that constructor's `.ptr` shortcut. For an abstract parent it passes
-`S7::S7_object()`, so the parent's constructor doesn't run:
+An S7 subclass declared with `s7(parent = "Shape")` chooses how to build
+its parent part when the subclass is defined. Both the Rust constructor and
+the `.ptr` shortcut for a returned object initialize that part inside
+`S7::new_object()`. S7 permits an abstract parent to be constructed there.
 
-```r
-Circle <- S7::new_class("Circle", parent = Shape,
-    properties = list(
-        .ptr = S7::class_any
-    ),
-    constructor = function(radius, .ptr = NULL) {
-        if (!is.null(.ptr)) {
-            S7::new_object(if (Shape@abstract) S7::S7_object() else Shape@constructor(.ptr = .ptr), .ptr = .ptr)
-        } else {
-            .val <- .Call(C_mypkg_Circle__new, radius)
-            S7::new_object(if (Shape@abstract) S7::S7_object() else Shape@constructor(.ptr = .val), .ptr = .val)
-        }
-    }
-)
-```
+- A parent with a `.ptr` constructor receives the subclass's external
+  pointer. Every generated miniextendr constructor accepts this argument.
+- A hand-written parent whose constructor takes no required arguments can
+  supply its own property defaults. An implicit character default, for
+  example, produces `character()`. A quoted default runs for each object,
+  in the parent constructor's environment.
+- An abstract parent with only read-only dynamic properties or the shared
+  `.ptr` starts from `S7::S7_object()` and needs no parent constructor.
 
-`@abstract` is read from the class object when a `Circle` is built, so the
-parent can be any S7 class whose constructor takes `.ptr` (every miniextendr
-class, `s7(abstract)` ones included), or any abstract S7 class, such as one
-written by hand in R. A bare name that no Rust type in the package registers
-is written as is; give a class from another package as `pkg::Class`. A
-hand-written parent in the package must be defined in a file that R sources
-before the wrappers file. Without a `Collate` field, R sources the files in
-name order. The wrappers writer reports a bare parent name only when neither
-a Rust type nor a top-level binding in one of the package's R files defines it.
-
-Two limits come from the parent's constructor not running:
-
-- An abstract parent's stored properties are not set, so S7 refuses the
-  object. A dynamic property (`new_property(getter = ...)`) works (#2419).
-- A concrete parent written in R has no `.ptr` formal, so its constructor
-  can't be called this way (#2387).
+A parent that requires additional arguments still needs an adapter (#2387).
+Use a bare name for a class in the same package or `pkg::Class` for one
+from another package. Define a hand-written parent before the generated
+wrappers file in R's collation order. The wrapper writer checks that a bare
+parent is either registered by Rust or bound in one of the package's R files.
 
 The generated S7 code needs S7 1.0.0 or later, so `minirextendr::use_s7()`
 adds `S7 (>= 1.0.0)` to `Imports`.

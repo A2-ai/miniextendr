@@ -427,10 +427,8 @@ impl S7OverrideCircle {
 //
 // `MxS7HandShape` is an abstract S7 class (`abstract = TRUE`) that the package
 // defines in `R/hand_s7_shape.R`, so no Rust type registers it: the wrapper
-// names it as written, and the writer finds the name bound in that file. S7
-// constructs no abstract class, so the subclass constructor passes
-// `S7::S7_object()` to `S7::new_object()` in place of a parent object, as S7's
-// own constructors do.
+// names it as written. The parent constructor supplies its own property
+// defaults inside S7::new_object, including when wrapping a returned pointer.
 
 /// A square whose S7 parent is an abstract class written in R.
 #[derive(miniextendr_api::ExternalPtr)]

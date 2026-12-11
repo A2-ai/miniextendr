@@ -5484,17 +5484,11 @@ fn s7_wrapper_parent() {
         wrapper.contains("Circle <- S7::new_class(\"Circle\", parent = .__MX_CLASS_REF_Shape__,")
     );
 
-    // `new_object()`'s first argument is chosen as S7's `new_constructor()`
-    // chooses it: `S7::S7_object()` for an abstract parent, else an instance
-    // built with the parent's constructor through its `.ptr` shortcut, on both
-    // of the constructor's paths (#2387). The constructor is read from the class
-    // object, so codetools doesn't check the call against a hand-written
-    // abstract parent's formals.
     for expected in [
-        "S7::new_object(if (.__MX_CLASS_REF_Shape__@abstract) S7::S7_object() \
-         else .__MX_CLASS_REF_Shape__@constructor(.ptr = .ptr), .ptr = .ptr)",
-        "S7::new_object(if (.__MX_CLASS_REF_Shape__@abstract) S7::S7_object() \
-         else .__MX_CLASS_REF_Shape__@constructor(.ptr = .val), .ptr = .val)",
+        ".mx_class <- .__MX_CLASS_REF_Shape__",
+        "function(.ptr) .mx_class@constructor()",
+        "S7::new_object(.mx_parent_part(.ptr = .ptr), .ptr = .ptr)",
+        "S7::new_object(.mx_parent_part(.ptr = .val), .ptr = .val)",
     ] {
         assert!(
             wrapper.contains(expected),
@@ -5512,13 +5506,7 @@ fn s7_wrapper_parent() {
     attrs.s7_parent = Some("Shape".to_string());
     let parsed = ParsedImpl::parse(attrs, item_impl).unwrap();
     let wrapper = generate_s7_r_wrapper(&parsed);
-    assert!(
-        wrapper.contains(
-            "    S7::new_object(if (.__MX_CLASS_REF_Shape__@abstract) S7::S7_object() \
-             else .__MX_CLASS_REF_Shape__@constructor(.ptr = .ptr), .ptr = .ptr)"
-        ),
-        "{wrapper}"
-    );
+    assert!(wrapper.contains("S7::new_object(.mx_parent_part(.ptr = .ptr), .ptr = .ptr)"));
 
     // A qualified parent from another package, possibly written by hand in R,
     // passes through verbatim; whether it is abstract is read from the class
@@ -5536,13 +5524,7 @@ fn s7_wrapper_parent() {
         wrapper.contains("Circle <- S7::new_class(\"Circle\", parent = otherpkg::Base,"),
         "{wrapper}"
     );
-    assert!(
-        wrapper.contains(
-            "S7::new_object(if (otherpkg::Base@abstract) S7::S7_object() \
-             else otherpkg::Base@constructor(.ptr = .val), .ptr = .val)"
-        ),
-        "{wrapper}"
-    );
+    assert!(wrapper.contains(".mx_class <- otherpkg::Base"), "{wrapper}");
 }
 
 #[test]
