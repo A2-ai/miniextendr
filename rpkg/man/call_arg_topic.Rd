@@ -12,7 +12,7 @@ call_arg_joined(x, .call = NULL)
 \arguments{
 \item{x}{Returned.}
 
-\item{.call}{The call conditions from this function report: NULL (the default) for this call, a frame such as environment() for the call of the function owning that frame, or a call object. Pass it by name.}
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for this call, a frame such as \code{environment()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \value{
 \code{x}.

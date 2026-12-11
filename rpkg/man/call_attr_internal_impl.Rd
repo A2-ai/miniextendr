@@ -9,7 +9,7 @@ call_attr_internal_impl(x, .call = NULL)
 \arguments{
 \item{x}{Must be positive.}
 
-\item{.call}{The call conditions from this function report: NULL (the default) for the calling function's call, a frame such as parent.frame() for the call of the function owning that frame, or a call object. Pass it by name.}
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for the calling function's call, a frame such as \code{parent.frame()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
 A \code{call = caller} entry point that renders a page (\code{internal}), so

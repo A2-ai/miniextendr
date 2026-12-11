@@ -618,8 +618,11 @@ fn call_attribution_argument_strings() {
     );
     assert_eq!(argument.formal(), Some(".call = NULL"));
     let doc = argument.param_doc().expect("call_arg documents .call");
-    assert!(doc.contains("NULL (the default) for this call"), "{doc}");
-    assert!(doc.contains("environment()"), "{doc}");
+    assert!(
+        doc.contains(r"\code{NULL} (the default) for this call"),
+        "{doc}"
+    );
+    assert!(doc.contains(r"\code{environment()}"), "{doc}");
     assert!(doc.contains("Pass it by name"), "{doc}");
     // It is `wrapper` attribution plus the formal: same spelling, same marker.
     assert_eq!(argument.name(), "wrapper");
@@ -733,7 +736,8 @@ fn call_attribution_formal_is_caller_and_argument_only() {
     let doc = CallAttribution::Caller
         .param_doc()
         .expect("caller documents .call");
-    assert!(doc.contains("parent.frame()"), "{doc}");
+    assert!(doc.contains(r"\code{NULL}"), "{doc}");
+    assert!(doc.contains(r"\code{parent.frame()}"), "{doc}");
     assert!(doc.contains("Pass it by name"), "{doc}");
     assert_eq!(CallAttribution::Wrapper.param_doc(), None);
 }

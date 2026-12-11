@@ -972,13 +972,13 @@ impl CallAttribution {
     pub fn param_doc(self) -> Option<&'static str> {
         match self {
             CallAttribution::Caller => Some(
-                "The call conditions from this function report: NULL (the default) for \
-                 the calling function's call, a frame such as parent.frame() for the call \
+                "The call conditions from this function report: \\code{NULL} (the default) for \
+                 the calling function's call, a frame such as \\code{parent.frame()} for the call \
                  of the function owning that frame, or a call object. Pass it by name.",
             ),
             CallAttribution::Argument => Some(
-                "The call conditions from this function report: NULL (the default) for \
-                 this call, a frame such as environment() for the call of the function \
+                "The call conditions from this function report: \\code{NULL} (the default) for \
+                 this call, a frame such as \\code{environment()} for the call of the function \
                  owning that frame, or a call object. Pass it by name.",
             ),
             CallAttribution::Wrapper
