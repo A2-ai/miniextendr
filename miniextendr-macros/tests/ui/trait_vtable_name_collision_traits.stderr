@@ -1,0 +1,10 @@
+error[E0428]: the name `__VTABLE_$CRATE_Read_FOR_Meter` is defined multiple times
+  --> tests/ui/trait_vtable_name_collision_traits.rs:23:19
+   |
+13 |     impl Read for Meter { fn read(&self) -> i32 { 3 } }
+   |                   ----- previous definition of the macro `__VTABLE_$CRATE_Read_FOR_Meter` here
+...
+23 |     impl Read for Meter { fn read(&self) -> i32 { 4 } }
+   |                   ^^^^^ `__VTABLE_$CRATE_Read_FOR_Meter` redefined here
+   |
+   = note: `__VTABLE_$CRATE_Read_FOR_Meter` must be defined only once in the macro namespace of this module

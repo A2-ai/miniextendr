@@ -1,0 +1,10 @@
+error[E0428]: the name `__VTABLE_$CRATE_Counter_FOR_Gauge` is defined multiple times
+  --> tests/ui/trait_vtable_name_collision.rs:27:22
+   |
+15 |     impl Counter for Gauge {
+   |                      ----- previous definition of the macro `__VTABLE_$CRATE_Counter_FOR_Gauge` here
+...
+27 |     impl Counter for Gauge {
+   |                      ^^^^^ `__VTABLE_$CRATE_Counter_FOR_Gauge` redefined here
+   |
+   = note: `__VTABLE_$CRATE_Counter_FOR_Gauge` must be defined only once in the macro namespace of this module

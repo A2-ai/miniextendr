@@ -59,7 +59,10 @@ use the declaration's defaults, and `Self::Item` resolves through the concrete
 trait impl. Both ABI callbacks and R wrappers call the original Rust default;
 no default body is copied into the impl. Explicit overrides keep their own
 signature, body and wrapper options. Static defaults get R wrappers too.
-The exported vtable static symbols used by webR remain unchanged.
+The exported vtable name includes the implementing crate, trait and concrete
+type. Two module-local types with the same name can therefore claim the same
+vtable for a trait. Rust reports both impls during compilation; give one type
+or trait a distinct name. An import alias retains the declaration's name.
 
 Inherited defaults and empty annotated impls infer argument types from the
 concrete trait method. Private declaration-local aliases therefore need no
