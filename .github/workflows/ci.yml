@@ -1390,6 +1390,12 @@ jobs:
       - name: Install cargo-revendor
         run: cargo install --path cargo-revendor
 
+      - name: Exercise Rtools native providers in the package check
+        working-directory: rpkg
+        run: |
+          features=$(Rscript --vanilla tools/detect-features.R)
+          echo "CARGO_FEATURES=${features:+$features,}r-system-libs" >> "$GITHUB_ENV"
+
       - name: Configure and vendor
         run: |
           just configure

@@ -12,9 +12,16 @@ test_that("native link flags keep target paths, frameworks and library order", {
     script(paste0("/cache/", target, "/debug/build/other-hash/out"), "native=/package libs"),
     '{"message":"native-static-libs: -lz -framework Accelerate -lx -ly -lx -lR -lSystem"}'
   )
-  expect_equal(helper$native_response(messages, target, "", FALSE),
+  expect_equal(helper$native_response(messages, target, ""),
                sprintf('"%s"', c("-L/package libs", "-F/SDK", "-lz", "-framework",
                                   "Accelerate", "-lx", "-ly", "-lx")))
+  messages <- c(sub("-ly -lx", "-ly -lobsolete_fortran -lx", messages, fixed = TRUE),
+    '{"reason":"compiler-artifact","package_id":"r-src-id","target":{"name":"r_src"}}',
+    sprintf(paste0('{"reason":"build-script-executed","package_id":"r-src-id",',
+                   '"out_dir":"/cache/%s/debug/build/r-src/out","linked_paths":["native=/obsolete"],',
+                   '"linked_libs":["dylib=obsolete_fortran"]}'), target))
+  expect_equal(helper$native_response(messages, target, "", c("-framework", "Accelerate", "-ly")),
+               sprintf('"%s"', c("-L/package libs", "-F/SDK", "-lz", "-lx", "-lx")))
 })
 
 test_that("a downstream build script and R link the selected native providers", {
