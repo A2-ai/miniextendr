@@ -40,7 +40,9 @@ Path to the created package (invisibly)
 \description{
 Creates a new R package with full miniextendr scaffolding, ready for
 Rust development. This combines \code{usethis::create_package()} with
-\code{use_miniextendr()}.
+\code{use_miniextendr()}. Creation installs Git hooks when the new package is
+itself the root of a Git repository. To install hooks for an enclosing
+repository, call \code{\link[=use_miniextendr_git_hooks]{use_miniextendr_git_hooks()}} explicitly.
 }
 \details{
 Works non-interactively even when \code{path} is \strong{already a project} (e.g. an
