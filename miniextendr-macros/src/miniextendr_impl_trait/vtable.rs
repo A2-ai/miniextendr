@@ -943,11 +943,12 @@ pub(super) fn extract_methods(
                     (false, false)
                 }
             });
-            // The unforced dots are no trait-method parameter (#1892), nor is
-            // the RNG guard (#2002).
-            crate::miniextendr_fn::refuse_lazy_dots_in_trait_method(&method.sig.inputs)?;
-            crate::miniextendr_fn::refuse_rng_guard_in_trait_method(&method.sig.inputs)?;
             let mut attrs = parse_trait_method_attrs(&method.attrs)?;
+            if !attrs.skip {
+                // A wrapper cannot pass unforced dots or an RNG guard through the ABI.
+                crate::miniextendr_fn::refuse_lazy_dots_in_trait_method(&method.sig.inputs)?;
+                crate::miniextendr_fn::refuse_rng_guard_in_trait_method(&method.sig.inputs)?;
+            }
             // The wrappers name every parameter as the declaration does, for
             // every impl: the R formals, `e$param` and the messages are the
             // trait's. Wrappers call the method positionally, so the impl's

@@ -164,36 +164,25 @@ pub fn expand_trait(
 ) -> proc_macro::TokenStream {
     let trait_item = syn::parse_macro_input!(item as ItemTrait);
 
-    // Validate trait constraints
-    if let Err(e) = validate_trait(&trait_item) {
-        return e.into_compile_error().into();
-    }
-
-    // Generate the expanded code
-    let expanded = generate_trait_abi(&trait_item);
-
-    expanded.into()
+    generate_trait_abi(&trait_item).into()
 }
 
-/// Validate that the trait meets requirements for ABI generation.
-///
-/// # Constraints
-///
-/// - Instance methods use shared/mutable references or explicit borrowed-owner receivers
-/// - Methods cannot be async
-/// - Methods cannot have generic parameters
-/// - Generic type parameters on the trait itself are allowed
-fn validate_trait(trait_item: &ItemTrait) -> syn::Result<()> {
-    let trait_name = &trait_item.ident;
-
-    // Validate each method
+/// Collect exposed instance methods in declaration order. Static methods also
+/// get R wrappers, so validate them even though they have no vtable slot.
+fn abi_methods(trait_item: &ItemTrait) -> syn::Result<Vec<MethodInfo>> {
+    let mut methods = Vec::new();
     for item in &trait_item.items {
         if let syn::TraitItem::Fn(method) = item {
-            validate_method(method, trait_name)?;
+            let info = extract_method_info(method)?;
+            if !info.skip {
+                validate_method(method, &trait_item.ident)?;
+                if info.has_self {
+                    methods.push(info);
+                }
+            }
         }
     }
-
-    Ok(())
+    Ok(methods)
 }
 
 /// Validate a single trait method for ABI compatibility.
@@ -321,25 +310,10 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
     // Collect trait where clause
     let trait_where_clause = trait_item.generics.where_clause.as_ref();
 
-    // Collect method information
-    // Filter to only include instance methods (with &self or &mut self) that aren't skipped
-    let methods: Vec<_> = {
-        let mut collected = Vec::new();
-        for item in &trait_item.items {
-            if let syn::TraitItem::Fn(method) = item {
-                let info = match extract_method_info(method) {
-                    Ok(info) => info,
-                    Err(e) => return e.into_compile_error(),
-                };
-                if info.has_self && !info.skip {
-                    collected.push(info);
-                }
-            }
-        }
-        collected
-    }
-    .into_iter()
-    .collect();
+    let methods = match abi_methods(trait_item) {
+        Ok(methods) => methods,
+        Err(error) => return error.into_compile_error(),
+    };
 
     // Query must reject incompatible declarations before a View reads a slot.
     // Package/module paths must not enter the tag: independently compiled
@@ -1596,32 +1570,34 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     let mut param_names = Vec::new();
     for (i, arg) in method.sig.inputs.iter().skip(skip_count).enumerate() {
         if let syn::FnArg::Typed(pat_type) = arg {
-            if crate::return_wrap::contains_marker(&pat_type.ty) {
-                return Err(syn::Error::new_spanned(
-                    &pat_type.ty,
-                    "class return markers are return-position only",
-                ));
-            }
-            // `Checked<T>` / `Unchecked<T>` (#1566) steer an R wrapper's type
-            // checks and `NonNa<T>` its `no_na` check, and a trait's View
-            // passes arguments on as R values: the wrappers belong to each
-            // impl, which says it there.
-            let (markers, _) = crate::type_inspect::peel_param_markers(&pat_type.ty)?;
-            if let Some(marker) = markers.first() {
-                let name = match pat_type.pat.as_ref() {
-                    syn::Pat::Ident(pat_ident) => crate::naming::ident_name(&pat_ident.ident),
-                    _ => "x".to_string(),
-                };
-                return Err(syn::Error::new_spanned(
-                    &pat_type.ty,
-                    format!(
-                        "`{}<T>` in a `#[miniextendr]` trait method: the trait's View passes \
+            if !skip {
+                if crate::return_wrap::contains_marker(&pat_type.ty) {
+                    return Err(syn::Error::new_spanned(
+                        &pat_type.ty,
+                        "class return markers are return-position only",
+                    ));
+                }
+                // `Checked<T>` / `Unchecked<T>` (#1566) steer an R wrapper's type
+                // checks and `NonNa<T>` its `no_na` check, and a trait's View
+                // passes arguments on as R values: the wrappers belong to each
+                // impl, which says it there.
+                let (markers, _) = crate::type_inspect::peel_param_markers(&pat_type.ty)?;
+                if let Some(marker) = markers.first() {
+                    let name = match pat_type.pat.as_ref() {
+                        syn::Pat::Ident(pat_ident) => crate::naming::ident_name(&pat_ident.ident),
+                        _ => "x".to_string(),
+                    };
+                    return Err(syn::Error::new_spanned(
+                        &pat_type.ty,
+                        format!(
+                            "`{}<T>` in a `#[miniextendr]` trait method: the trait's View passes \
                          arguments on as R values, and each impl's wrapper checks them; spell it \
                          on the impl, `#[miniextendr({})]`",
-                        marker.name(),
-                        marker.impl_keyword(&name),
-                    ),
-                ));
+                            marker.name(),
+                            marker.impl_keyword(&name),
+                        ),
+                    ));
+                }
             }
             param_types.push((*pat_type.ty).clone());
             if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() {
@@ -1637,6 +1613,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     // the vtable bounds work on the inner type.
     let return_type = match &method.sig.output {
         syn::ReturnType::Default => None,
+        syn::ReturnType::Type(_, ty) if skip => Some((**ty).clone()),
         syn::ReturnType::Type(_, ty) => {
             if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return") {
                 return Err(err);
