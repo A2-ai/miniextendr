@@ -74,14 +74,12 @@
 /// The registration fn is always emitted; the `#[distributed_slice]` attribute
 /// is guarded by `cfg_attr(not(target_arch = "wasm32"), ...)` so linkme's
 /// compile-error arm is not reached on wasm32 targets.
-#[doc(hidden)]
 macro_rules! impl_builtin_altrep_family {
     // dataptr arm — type has a direct contiguous native pointer
     ($ty:ty, integer, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altinteger_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -89,7 +87,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -99,9 +96,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, real, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altreal_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -109,7 +105,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -119,9 +114,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, logical, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altlogical_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -129,7 +123,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -139,9 +132,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, raw, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altraw_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -149,7 +141,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -159,9 +150,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, string, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altstring_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -169,7 +159,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -179,9 +168,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, complex, dataptr, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altcomplex_from_data!($ty, dataptr, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -189,7 +177,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -207,9 +194,8 @@ macro_rules! impl_builtin_altrep_family {
     // data2). `serialize` is added to all builtin instantiations.
     ($ty:ty, integer, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altinteger_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -217,7 +203,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -227,9 +212,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, real, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altreal_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -237,7 +221,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -247,9 +230,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, logical, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altlogical_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -257,7 +239,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -267,9 +248,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, raw, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altraw_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -277,7 +257,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -287,9 +266,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, string, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altstring_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -297,7 +275,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -307,9 +284,8 @@ macro_rules! impl_builtin_altrep_family {
     };
     ($ty:ty, complex, materializing, $reg_fn:ident, $entry_ident:ident) => {
         $crate::impl_altcomplex_from_data!($ty, serialize);
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $reg_fn() {
+        extern "C-unwind" fn $reg_fn() {
             <$ty as $crate::altrep::RegisterAltrep>::get_or_init_class();
         }
         #[cfg_attr(
@@ -317,7 +293,6 @@ macro_rules! impl_builtin_altrep_family {
                     $crate::linkme::distributed_slice($crate::registry::MX_ALTREP_REGISTRATIONS),
                     linkme(crate = $crate::linkme)
                 )]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static $entry_ident: $crate::registry::AltrepRegistration =
             $crate::registry::AltrepRegistration {
@@ -542,7 +517,7 @@ impl_builtin_altrep_family!(
 //   pub struct MyVec(pub Vec<i32>);
 //
 // Each type uses a static OnceLock to cache the ALTREP class handle, which is
-// registered on first use with the current package's name (from ALTREP_PKG_NAME).
+// registered on first use with the current package's name (from `AltrepPkgName`).
 
 use crate::altrep::RegisterAltrep;
 

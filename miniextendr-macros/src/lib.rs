@@ -3980,7 +3980,6 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         #[cfg(not(target_arch = "wasm32"))]
         #[::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_CONVERSION_ERROR_CLASS)]
         #[linkme(crate = ::miniextendr_api::linkme)]
-        #[doc(hidden)]
         static __MX_CONVERSION_ERROR_CLASS: ::miniextendr_api::registry::ConversionErrorClassEntry =
             ::miniextendr_api::registry::ConversionErrorClassEntry {
                 classes: &[#(#conversion_error_class),*],
@@ -3996,7 +3995,6 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         // `miniextendr_api::registry::install_wasm_runtime_slices`.
         #[cfg(target_arch = "wasm32")]
         #[path = "wasm_registry.rs"]
-        #[doc(hidden)]
         mod __miniextendr_wasm_registry;
 
         #[unsafe(no_mangle)]

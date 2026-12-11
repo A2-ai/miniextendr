@@ -2101,10 +2101,9 @@ fn generate_sidecar_accessors(
             #[doc = #getter_doc_lit]
             #[doc = #source_location_doc]
             #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
             #[allow(non_snake_case)]
-            pub unsafe extern "C-unwind" fn #getter_fn_name(
+            unsafe extern "C-unwind" fn #getter_fn_name(
                 x: ::miniextendr_api::SEXP,
                 #require_live: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
@@ -2131,7 +2130,6 @@ fn generate_sidecar_accessors(
         let getter_registration =
             crate::call_method_def::call_method_def(&getter_def_ident, &getter_fn_name, 2);
         c_functions.push(quote::quote! {
-            #[doc(hidden)]
             #getter_registration
         });
 
@@ -2146,10 +2144,9 @@ fn generate_sidecar_accessors(
                 #[doc = #setter_doc_lit]
                 #[doc = #source_location_doc]
                 #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-                #[doc(hidden)]
                 #[unsafe(no_mangle)]
                 #[allow(non_snake_case)]
-                pub unsafe extern "C-unwind" fn #setter_fn_name(
+                unsafe extern "C-unwind" fn #setter_fn_name(
                     x: ::miniextendr_api::SEXP,
                     value: ::miniextendr_api::SEXP,
                     #require_live: ::miniextendr_api::SEXP,
@@ -2179,7 +2176,6 @@ fn generate_sidecar_accessors(
             );
             let setter_def = crate::call_method_def::call_method_def_value(&setter_fn_name, 3);
             c_functions.push(quote::quote! {
-                #[doc(hidden)]
                 #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_SETTERS), linkme(crate = ::miniextendr_api::linkme))]
                 #[allow(non_upper_case_globals, non_snake_case)]
                 static #setter_def_ident: ::miniextendr_api::registry::SidecarSetterEntry =
@@ -2250,10 +2246,9 @@ fn generate_sidecar_accessors(
             crate::call_method_def::call_method_def(&live_def_ident, &live_fn_name, 2);
         c_functions.push(quote::quote! {
             #[doc = #live_doc]
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
             #[allow(non_snake_case)]
-            pub unsafe extern "C-unwind" fn #live_fn_name(
+            unsafe extern "C-unwind" fn #live_fn_name(
                 x: ::miniextendr_api::SEXP,
                 raise: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
@@ -2277,7 +2272,6 @@ fn generate_sidecar_accessors(
                 }
             }
 
-            #[doc(hidden)]
             #live_registration
         });
     }
@@ -2336,7 +2330,6 @@ fn generate_sidecar_accessors(
                     Span::call_site(),
                 );
                 quote::quote! {
-                    #[doc(hidden)]
                     #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_S7_SIDECAR_PROPS), linkme(crate = ::miniextendr_api::linkme))]
                     #[allow(non_upper_case_globals)]
                     static #entry_ident: ::miniextendr_api::registry::SidecarPropEntry =
@@ -2364,7 +2357,6 @@ fn generate_sidecar_accessors(
         /// Sidecar accessor R wrapper code via distributed slice.
         #[doc = #source_location_doc]
         #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #const_name_wrappers: ::miniextendr_api::registry::RWrapperEntry =
@@ -2384,7 +2376,6 @@ fn generate_sidecar_accessors(
         /// The standalone sidecar accessors, exported, internal and internal
         /// without setters, via distributed slice.
         #[doc = #source_location_doc]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_ACCESSORS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #const_name_accessors: ::miniextendr_api::registry::SidecarAccessorsEntry =
@@ -2776,15 +2767,13 @@ fn generate_snapshot_registration(input: &DeriveInput) -> TokenStream {
     let entry_ident =
         quote::format_ident!("__MX_SNAPSHOT_REG_ENTRY_{}", crate::naming::unraw(ident));
     quote::quote! {
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
         #[allow(non_snake_case)]
-        pub extern "C-unwind" fn #reg_fn_name() {
+        extern "C-unwind" fn #reg_fn_name() {
             ::miniextendr_api::externalptr::__mx_register_snapshot::<#ident>();
         }
 
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALTREP_REGISTRATIONS), linkme(crate = ::miniextendr_api::linkme))]
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static #entry_ident: ::miniextendr_api::registry::AltrepRegistration =
             ::miniextendr_api::registry::AltrepRegistration {
@@ -2827,7 +2816,6 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
                 ));
         }
 
-        #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         static #base_vtable_name: ::miniextendr_api::abi::mx_base_vtable =
             ::miniextendr_api::abi::mx_base_vtable {
@@ -2837,7 +2825,6 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
                 data_offset: ::miniextendr_api::abi::ErasedObject::<#type_ident>::DATA_OFFSET,
             };
 
-        #[doc(hidden)]
         #[doc = #source_loc_doc]
         #[allow(non_snake_case)]
         fn #wrap_fn_name(data: #type_ident) -> *mut ::miniextendr_api::abi::mx_erased {

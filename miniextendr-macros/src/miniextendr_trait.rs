@@ -1075,7 +1075,6 @@ fn generate_method_shim(
         ///
         /// Converts SEXP arguments, calls the method, and returns SEXP result.
         /// Both Rust panics and R longjmps are caught via `with_r_unwind_protect`.
-        #[doc(hidden)]
         #[allow(non_snake_case)]
         unsafe extern "C" fn #shim_name<#(#trait_type_params,)* #impl_t: #trait_bound #(+ #impl_bounds)*>(
             #data: *mut ::std::os::raw::c_void,

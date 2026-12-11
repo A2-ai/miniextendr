@@ -500,7 +500,7 @@ where
     <T as TryFromSexp>::Error: fmt::Display,
 {
     assert_main_thread(name, O::TYPE_NAME);
-    let value = ptr.__mx_read();
+    let value = ptr.sidecar_read();
     // SAFETY: on R's main thread; the handle's EXTPTRSXP is live and was
     // built for an `O`.
     let prot = unsafe { R_ExternalPtrProtected(super::ExternalPtrRef::as_sexp(&value)) };
@@ -531,7 +531,7 @@ pub fn sidecar_set<O, T>(
     T: IntoR,
 {
     assert_main_thread(name, O::TYPE_NAME);
-    let target = ptr.__mx_write();
+    let target = ptr.sidecar_write();
     // SAFETY: as in `sidecar_get`. Storing allocates nothing.
     let prot = unsafe { R_ExternalPtrProtected(super::ExternalPtrMut::as_sexp(&target)) };
     field(&target).discard_pending();

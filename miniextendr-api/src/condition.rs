@@ -2842,8 +2842,7 @@ pub fn conversion_err_parts(
 /// the classes `crate_class` (the crate's `conversion_error_class`), and
 /// `param` as the only data field, `e$param`. No `rust_type`: the R guard
 /// has none, and the two paths raise one condition.
-#[doc(hidden)]
-pub fn arg_check_parts(message: &str, param: &str, crate_class: &[&str]) -> ErrParts {
+pub(crate) fn arg_check_parts(message: &str, param: &str, crate_class: &[&str]) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,

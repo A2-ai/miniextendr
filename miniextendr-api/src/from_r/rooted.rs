@@ -170,8 +170,7 @@ impl<'a> TryFromRoot<'a> for Cow<'a, str> {
 /// the others read a list. One `Vec<E>` impl over this trait, rather than one
 /// impl per element shape, keeps a nested `Vec<Vec<..>>` from sending type
 /// inference into unbounded recursion when the element type is not yet known.
-#[doc(hidden)]
-pub trait RootedVecElement<'a>: Sized {
+pub(crate) trait RootedVecElement<'a>: Sized {
     /// Native storage the vector borrows, for wrapper alias checks.
     const NATIVE_BORROW: Option<NativeBorrow>;
 

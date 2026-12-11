@@ -1305,13 +1305,12 @@ pub type ElementCheck<'a> = dyn Fn(SEXP) -> Result<(), SexpError> + 'a;
 
 /// The [`ElementCheck`] that accepts every value: what a container starts
 /// from when nothing encloses it. Not public API.
-#[doc(hidden)]
 #[inline]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "an ElementCheck, whose signature returns a Result"
 )]
-pub fn no_element_check(_sexp: SEXP) -> Result<(), SexpError> {
+pub(crate) fn no_element_check(_sexp: SEXP) -> Result<(), SexpError> {
     Ok(())
 }
 

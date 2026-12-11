@@ -361,8 +361,7 @@ unsafe fn gather_native<T: RNativeType + Copy>(src: crate::SEXP, idx: &[usize]) 
 /// index in `idx` must be `< xlength(src)`. The returned SEXP is unprotected;
 /// the caller must root it (e.g. via `SET_VECTOR_ELT` into a protected list)
 /// before performing any allocation.
-#[doc(hidden)]
-pub unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
+pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
     // SAFETY: caller guarantees R main thread, a valid `src`, and in-range indices.
     #[allow(unused_unsafe)]
     unsafe {

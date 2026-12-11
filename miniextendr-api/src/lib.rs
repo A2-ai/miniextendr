@@ -393,11 +393,6 @@ impl AltrepPkgName {
     }
 }
 
-/// Opaque handle for ALTREP package name.
-/// Use `ALTREP_PKG_NAME.as_ptr()` to get the C string pointer.
-#[doc(hidden)]
-pub static ALTREP_PKG_NAME: AltrepPkgName = AltrepPkgName;
-
 /// Set the ALTREP package name. Called from C entrypoint.
 /// # Safety
 /// The provided pointer must point to a valid null-terminated C string
@@ -409,9 +404,8 @@ pub static ALTREP_PKG_NAME: AltrepPkgName = AltrepPkgName;
 /// remain valid across those calls. We keep the session-lifetime contract
 /// because we don't track which registrations are still pending; a string
 /// literal passed from C satisfies both.
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn miniextendr_set_altrep_pkg_name(name: *const std::ffi::c_char) {
+unsafe extern "C" fn miniextendr_set_altrep_pkg_name(name: *const std::ffi::c_char) {
     let name = if name.is_null() {
         c"unknown".as_ptr()
     } else {
@@ -432,8 +426,7 @@ pub fn altrep_dll_info() -> *mut sys::DllInfo {
 }
 
 /// Store the DllInfo pointer during package init.
-#[doc(hidden)]
-pub fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
+pub(crate) fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
     ALTREP_DLL_INFO.store(dll.cast(), Ordering::Release);
 }
 
@@ -976,15 +969,13 @@ pub use adapter_traits::{
 
 /// This is used to ensure the macros of `miniextendr-macros` treat this crate as a "user crate"
 /// atleast in the `macro_coverage`
-#[doc(hidden)]
 extern crate self as miniextendr_api;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(feature = "macro-coverage")]
-#[doc(hidden)]
-pub mod macro_coverage;
+mod macro_coverage;
 
 /// The crate-root marker `miniextendr_init!` defines in a package crate, for
 /// the `#[miniextendr]` items of `macro_coverage`: under `serde` their `Err`
