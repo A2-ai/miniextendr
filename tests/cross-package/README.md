@@ -1,25 +1,10 @@
 # Cross-Package Trait Dispatch Test
 
-This directory contains example code demonstrating cross-package
-interoperability with miniextendr's trait ABI system.
-
-## Overview
-
-Two R packages interact via trait dispatch:
-
-- **producer** - Defines the `Counter` trait and implements it for
-  `SimpleCounter`
-- **consumer** - Accepts any `Counter` implementation through the erased trait
-  ABI
-
-The key point: objects created in producer can be passed to consumer's generic
-functions, which dispatch via vtables without consumer depending on producer's
-concrete types.
+The `shared-traits` crate declares `Counter`. In `producer.pkg`,
+`SimpleCounter` increments by one. In `consumer.pkg`, `DoubleCounter`
+increments by two. The same consumer function can operate on either object.
 
 ## Building the packages
-
-This directory contains two complete R packages: `producer.pkg` and
-`consumer.pkg`.
 
 ### Quick start
 
@@ -91,149 +76,55 @@ producer.pkg/
 │   ├── Makevars.in
 │   ├── stub.c
 │   └── rust/
-│       ├── Cargo.toml.in
+│       ├── Cargo.toml
 │       ├── lib.rs
 │       └── build.rs
 └── tests/testthat/
 ```
 
-## How it works
+## How dispatch works
 
-### 1. Producer package (`producer/lib.rs`)
+Both packages depend on the same Rust trait declaration. Applying
+`#[miniextendr]` to the trait generates its tag, vtable type and
+`CounterView`. The tag identifies the trait interface, including its
+method signatures and their order. [Shared trait](shared-traits/src/lib.rs)
 
-```rust
-#[miniextendr]
-pub trait Counter {
-    fn value(&self) -> i32;
-    fn increment(&mut self);
-    fn add(&mut self, n: i32);
-}
+In the producer, `#[miniextendr] impl Counter for SimpleCounter` registers
+the methods. The exported `new_counter()` constructs a `SimpleCounter`,
+wraps it with the generated `__mx_wrap_SimpleCounter`, and returns the
+trait-ABI external pointer to R through `ccall::mx_wrap`.
+[Producer implementation](producer.pkg/src/rust/lib.rs)
 
-#[derive(ExternalPtr)]
-pub struct SimpleCounter { value: i32 }
-
-#[miniextendr]
-impl Counter for SimpleCounter {
-    fn value(&self) -> i32 { self.value }
-    fn increment(&mut self) { self.value += 1; }
-    fn add(&mut self, n: i32) { self.value += n; }
-}
-```
-
-Generated infrastructure includes:
-
-- `TAG_Counter` - 128-bit type tag for runtime identification
-- `CounterVTable` - function pointer table for trait methods
-- `__VTABLE_producer_pkg_Counter_FOR_SimpleCounter` - concrete vtable for `SimpleCounter`
-- `__MxWrapperSimpleCounter` - type-erased wrapper with `mx_erased` header
-
-### 2. Consumer package (`consumer/lib.rs`)
+The consumer imports `CounterView` from `shared_traits`. The view roots
+the R receiver, looks up the trait vtable and calls the implementation for
+the concrete object. [Consumer implementation](consumer.pkg/src/rust/lib.rs)
 
 ```rust
 #[miniextendr]
-pub trait Counter {
-    fn value(&self) -> i32;
-    fn increment(&mut self);
-    fn add(&mut self, n: i32);
-}
-
-#[miniextendr]
-fn increment_twice(counter_sexp: SEXP) -> i32 {
-    unsafe {
-        let mut counter_ptr = ErasedExternalPtr::from_sexp(counter_sexp);
-
-        let counter = counter_ptr
-            .downcast_trait_mut::<dyn Counter>()
-            .expect("Not a Counter");
-
-        counter.increment();
-        counter.increment();
-        counter.value()
-    }
+pub fn increment_twice(counter_sexp: SEXP) -> i32 {
+    let mut counter = unsafe { CounterView::from_sexp(counter_sexp) };
+    counter.increment();
+    counter.increment();
+    counter.value()
 }
 ```
 
-Key mechanisms:
-
-- `ErasedExternalPtr` - type-erased pointer with `mx_erased` header
-- `downcast_trait_mut` / `downcast_trait_ref` - vtable lookup via type tags
-- Type-tag matching ensures ABI compatibility between packages
-
-### 3. R usage
+From the repository root, start R after building both packages. The calls
+below check the return value and the mutation the next call observes.
 
 ```r
-library(producer.pkg)
-library(consumer.pkg)
+.libPaths(c("tests/cross-package/.r-lib", .libPaths()))
 
-counter <- SimpleCounter$new(10L)
+simple <- producer.pkg::new_counter(10L)
+stopifnot(identical(consumer.pkg::increment_twice(simple), 12L))
+stopifnot(identical(consumer.pkg::add_and_get(simple, 5L), 17L))
+stopifnot(identical(consumer.pkg::peek_value(simple), 17L))
 
-consumer.pkg::increment_twice(counter)  # 12
-consumer.pkg::add_and_get(counter, 5L)  # 17
-
-counter$get_value()  # 17
+double <- consumer.pkg::new_double_counter(10L)
+stopifnot(identical(consumer.pkg::increment_twice(double), 14L))
 ```
 
-## ABI compatibility requirements
-
-For cross-package trait dispatch to work:
-
-1. Both packages must use the same trait definition.
-2. `TAG_Counter` must hash to the same value.
-3. Method signatures and method order must match.
-4. The producer side must register `#[miniextendr]` on `impl Trait for Type`.
-
-## What gets generated
-
-### Producer (`impl Counter for SimpleCounter`)
-
-```rust
-struct __MxWrapperSimpleCounter {
-    erased: mx_erased,
-    data: SimpleCounter,
-}
-
-static __MX_BASE_VTABLE_SimpleCounter: mx_base_vtable = ...;
-static __VTABLE_producer_pkg_Counter_FOR_SimpleCounter: CounterVTable =
-    __Counter_build_vtable::<SimpleCounter>();
-
-fn __mx_wrap_SimpleCounter(data: SimpleCounter) -> *mut mx_erased { ... }
-```
-
-### Consumer
-
-Consumer only needs the trait interface. At runtime it:
-
-1. reads the `mx_erased` header with `ErasedExternalPtr::from_sexp()`
-2. checks the tag against `TAG_Counter`
-3. casts the vtable pointer to `*const CounterVTable`
-4. calls methods through the function pointers
-
-## Testing cross-package scenarios
-
-### Scenario 1: Plain `ExternalPtr` passing
-
-```r
-obj <- SimpleCounter$new(5L)
-```
-
-### Scenario 2: Trait dispatch
-
-```r
-counter <- SimpleCounter$new(5L)
-consumer.pkg::increment_twice(counter)
-```
-
-### Scenario 3: Multiple implementations
-
-```r
-consumer.pkg::increment_twice(fast)
-consumer.pkg::increment_twice(atomic)
-```
-
-## Implementation notes
-
-- Trait definitions must be exactly identical.
-- Type tags use `mx_tag_from_path(concat!(module_path!(), "::Counter"))`.
-- Vtables are statically initialized at compile time.
-- No runtime codegen or dynamic linking trickery is required.
-- Dispatch crosses package boundaries through R's `.Call` interface.
+The consumer suite also tests read-only calls, multiple implementations,
+and propagation of method failures across the package boundary.
+[Interop tests](consumer.pkg/tests/testthat/test-interop.R) ·
+[Error-class tests](consumer.pkg/tests/testthat/test-error-classes.R)
