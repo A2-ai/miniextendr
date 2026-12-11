@@ -622,7 +622,7 @@ elements, conditions and the fixtures:
 #### R-side preconditions: markers and defaults
 
 A generated wrapper checks each argument's R type before the `.Call()`, one
-guard per check (`if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n",
+guard per check (`if (!is.integer(n)) .miniextendr_arg_error("n",
 "must be integer")`), so a wrong argument fails in R with a message naming it.
 These are the *type-derived* checks. Without them the Rust conversion still
 refuses the argument with the same condition (`kind = "conversion"`,
@@ -754,7 +754,7 @@ pub fn scale_by(#[miniextendr(no_na)] factor: f64, #[miniextendr(no_na)] xs: Vec
 
 ```r
 if (!isTRUE(inherits(x, "pkg_obj"))) .miniextendr_arg_error("x", "must inherit from 'pkg_obj'")
-if (!isTRUE(is.list(x))) .miniextendr_arg_error("x", "must be a list")
+if (!is.list(x)) .miniextendr_arg_error("x", "must be a list")
 ```
 
 `no_na` runs first, then `inherits` and `not_inherits`, then the parameter's
@@ -906,8 +906,8 @@ pub fn fit_summary(
 
 ```r
 if (!isTRUE(inherits(model, "pkg_model"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; create one with `pkg_model()`.")
-if (!isTRUE(is.list(model))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; create one with `pkg_model()`.")
-if (!isTRUE(is.double(weight))) .miniextendr_arg_error("weight", "must be double")
+if (!is.list(model)) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; create one with `pkg_model()`.")
+if (!is.double(weight)) .miniextendr_arg_error("weight", "must be double")
 if (!isTRUE(length(weight) == 1L)) .miniextendr_arg_error("weight", "must have length 1")
 if (!isTRUE(!anyNA(weight))) .miniextendr_arg_error("weight", message = "`weight` must be a number, not NA")
 ```
@@ -969,7 +969,7 @@ pub fn set_dose(
 if (!isTRUE(inherits(model, "pkg_model") || !inherits(model, "data.frame"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`. To name the dose column of a data frame, use `col_dose()`.")
 if (!isTRUE(inherits(model, "pkg_model") || !inherits(model, c("pkg_fit", "pkg_results")))) .miniextendr_arg_error("model", message = "`model` is a fit; pass its `$model`.")
 if (!isTRUE(inherits(model, "pkg_model"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
-if (!isTRUE(is.list(model))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
+if (!is.list(model)) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
 ```
 
 Each hint is one more guard ahead of the `inherits` guard, so the hints are
@@ -1140,7 +1140,7 @@ pub fn resample(overwrite: bool, length: f64) -> f64 { /* ... */ }
 
 ```r
 if (!isTRUE(base::length(overwrite) == 1L)) .miniextendr_arg_error("overwrite", "must have length 1")
-if (!isTRUE(is.double(length))) .miniextendr_arg_error("length", "must be double")
+if (!is.double(length)) .miniextendr_arg_error("length", "must be double")
 if (!isTRUE(base::length(length) == 1L)) .miniextendr_arg_error("length", "must have length 1")
 ```
 

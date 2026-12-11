@@ -11,9 +11,9 @@ expression: generate_vctrs_r_wrapper(&parsed)
 #' @importFrom vctrs new_vctr new_rcrd new_list_of vec_ptype2 vec_cast vec_ptype_abbr
 #' @export
 new_rational <- function(n, d) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
-  if (!isTRUE(is.integer(d))) .miniextendr_arg_error("d", "must be integer")
+  if (!is.integer(d)) .miniextendr_arg_error("d", "must be integer")
   if (!isTRUE(length(d) == 1L)) .miniextendr_arg_error("d", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Rational__new, .call = sys.call(), n, d)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -48,7 +48,7 @@ vec_cast.Rational.Rational <- function(x, to, ...) x
 #' @rdname Rational
 #' @export
 rational_numerator <- function(n) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be an integer vector")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be an integer vector")
   .val <- .Call(C_miniextendr_macros_Rational__numerator, .call = sys.call(), n)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }

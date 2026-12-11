@@ -18,7 +18,7 @@ Temperature <- R6::R6Class("Temperature",
     #' @param celsius Temperature in Celsius.
     initialize = function(celsius, .ptr = NULL) {
       if (is.null(.ptr)) {
-        if (!isTRUE(is.double(celsius))) .miniextendr_arg_error("celsius", "must be double")
+        if (!is.double(celsius)) .miniextendr_arg_error("celsius", "must be double")
         if (!isTRUE(length(celsius) == 1L)) .miniextendr_arg_error("celsius", "must have length 1")
       }
       if (!is.null(.ptr)) {
@@ -42,7 +42,7 @@ Temperature <- R6::R6Class("Temperature",
 #' @description Set the temperature in Celsius.
 #' .__MX_INHERITED_PARAM__(class="Temperature", parent="", method="set_celsius", param="value")
 Temperature$set("public", "set_celsius", function(value) {
-  if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+  if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Temperature__set_celsius, .call = sys.call(), private$.ptr, value)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -54,7 +54,7 @@ Temperature$set("active", "celsius", function(value) {
     .val <- .Call(C_miniextendr_macros_Temperature__celsius, .call = sys.call(), private$.ptr)
     if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
   } else {
-    if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+    if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
     if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
     .val <- .Call(C_miniextendr_macros_Temperature__set_celsius, .call = sys.call(), private$.ptr, value)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))

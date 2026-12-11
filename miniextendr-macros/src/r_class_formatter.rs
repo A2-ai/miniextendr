@@ -689,7 +689,7 @@ impl<'a> MethodContext<'a> {
     ///    [`DotsPolicy::r_check`](crate::dots_policy::DotsPolicy::r_check)),
     ///    which reads the wrapper's `formals` (the R formals list of the
     ///    `function()` the prelude opens) and is skipped when they have no `...`
-    /// 5. `precondition_checks` — one `isTRUE()` guard per check on typed params
+    /// 5. `precondition_checks` — one guard per check on typed params
     /// 6. `match_arg_prelude` — `base::match.arg(param)` validation
     /// 7. `r_post_checks` — user code after all checks, before `.Call()`
     ///

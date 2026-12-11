@@ -4465,7 +4465,7 @@ fn parsed_fn_formal_reaches_every_r_name() {
     .join("\n");
     assert!(
         guards.contains(
-            "if (!isTRUE(is.logical(na.rm))) .miniextendr_arg_error(\"na.rm\", \"must be logical\")"
+            "if (!is.logical(na.rm)) .miniextendr_arg_error(\"na.rm\", \"must be logical\")"
         ),
         "{guards}"
     );

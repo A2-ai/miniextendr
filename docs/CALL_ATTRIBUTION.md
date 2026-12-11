@@ -168,7 +168,7 @@ call ([below](#a-helper-in-between-call)):
 ```r
 call_attr_caller_impl <- function(x, .call = NULL) {
   .mx_call <- .miniextendr_caller_call(.call)
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", .mx_call)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", .mx_call)
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", .mx_call)
   .val <- .Call(C_mypkg_call_attr_caller_impl, .call = .mx_call, x)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
@@ -183,14 +183,16 @@ Error in call_attr_caller(-1L) : x must be positive, got -1
 Error in call_attr_caller(1.5) : 'x' must be integer
 ```
 
-The R-side checks take the caller's call under this option (#1548). Every
-wrapper emits each precondition as a guard,
-`if (!isTRUE(<check>)) .miniextendr_arg_error("<p>", "<requirement>")`, whose
-helper raises the same argument error as a failed Rust conversion (#1591) and
-by default reports the wrapper's own call, the frame `stopifnot()` used to
-report (`isTRUE()` keeps `stopifnot()`'s failure semantics, and the guards are
-cheaper than the `stopifnot()` call they replaced); the choice helpers default
-to the same frame. With that default a Rust-side failure would name the public
+The R-side checks take the caller's call under this option (#1548). When a
+check fails, `.miniextendr_arg_error()` raises the same class of argument error
+as a failed Rust conversion (#1591). It defaults to the wrapper's own call,
+as do the choice helpers. The wrapper tests base storage predicates such as
+`is.integer(x)` directly. If forcing `x` itself raises an R error, R supplies
+its call. For example, `verb(stop("failed"))` reports `verb(stop("failed"))`
+where the former guard reported `isTRUE(is.integer(x))`. The guard still uses
+`isTRUE()` where a check can return `NA`, such as `length(x) == 1L`.
+
+With the default call, a Rust-side failure would name the public
 function and a bad choice or a non-integer argument the bridge
 (`verb_impl(...)`). A `call = caller` wrapper therefore passes `.mx_call` to
 every precondition guard, and the caller's call to every choice parameter's
@@ -339,7 +341,7 @@ pub fn call_arg_verb(x: i32, #[miniextendr(match_arg)] mode: Mode) -> Result<i32
 ```r
 call_arg_verb <- function(x, mode = c("Fast", "Safe", "Debug"), .call = NULL) {
   .mx_call <- if (is.null(.call)) sys.call() else .miniextendr_caller_call(.call, own = TRUE)
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", .mx_call)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", .mx_call)
   ...
 }
 
@@ -494,7 +496,7 @@ pub fn no_call_verb(x: i32, #[miniextendr(match_arg)] mode: Mode) -> Result<i32,
 
 ```r
 no_call_verb <- function(x, mode = c("Fast", "Safe", "Debug")) {
-  if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", NULL)
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer", NULL)
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", NULL)
   mode <- .miniextendr_match_arg(mode, c("Fast", "Safe", "Debug"), "mode", NULL)
   .val <- .Call(C_mypkg_no_call_verb, .call = FALSE, x, mode)

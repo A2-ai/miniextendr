@@ -99,7 +99,7 @@ users — R-facing function and class names are unchanged.
 Counter <- new.env(parent = emptyenv())
 
 Counter$new <- function(initial) {
-  if (!isTRUE(is.integer(initial))) .miniextendr_arg_error("initial", "must be integer")
+  if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_mypkg_Counter__new, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))

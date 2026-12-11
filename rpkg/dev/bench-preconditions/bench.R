@@ -83,7 +83,7 @@ for (rep in seq_len(REPS)) {
     record("scalar", "floors", 1, "1.5",
            mk(raw_call = unsafe_C_pcb_raw_floor(1.5),
               raw_type_len = unsafe_C_pcb_type_len(1.5),
-              r_guard_only = isTRUE(is.double(1.5)) && isTRUE(length(1.5) == 1L)), rep)
+              r_guard_only = is.double(1.5) && isTRUE(length(1.5) == 1L)), rep)
   }
 
   if ("vector" %in% groups) {
