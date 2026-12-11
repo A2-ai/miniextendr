@@ -73,8 +73,8 @@ const SCAFFOLD_PKGS = (process.env.SMOKE_SCAFFOLD_PKG ?? "")
   .filter((s) => s.length > 0);
 
 // Informational testthat pass (#1255): opt-in via SMOKE_TESTTHAT=1. The local
-// smoke (tests/webr-smoke.sh) defaults it ON; CI enables it on
-// workflow_dispatch only (#2377). See the header
+// smoke (tests/webr-smoke.sh) defaults it ON; CI selects a bounded subset
+// whenever tier 3 runs (#2377). See the header
 // comment and informationalTestthat() below for the tolerate-and-report
 // semantics.
 const SMOKE_TESTTHAT = process.env.SMOKE_TESTTHAT === "1";
@@ -303,9 +303,11 @@ async function main() {
       return;
     }
     if (outcome === "budget") {
-      console.log(
-        `[tier3][testthat] ${TESTTHAT_BUDGET_MS / 60000}-min budget exceeded — abandoning the informational pass (not a gate: a suite wedged on a fork/subprocess attempt is a wasm incompatibility, not a harness error; the stuck R worker is torn down by webR.close()).`,
+      console.error(
+        `[tier3][testthat] ${TESTTHAT_BUDGET_MS / 60000}-min budget exceeded before final counts. See the last test file above.`,
       );
+      process.exitCode = 1;
+      return;
     }
   }
 
@@ -347,7 +349,7 @@ async function informationalTestthat() {
     ? ` (filter: ${JSON.stringify(SMOKE_TESTTHAT_FILTER)})`
     : "";
   console.log(
-    `[tier3][testthat] NODEFS-mounted ${testsDir} -> ${TESTS_MOUNT}; running test_dir (silent reporter)${filterLabel}...`,
+    `[tier3][testthat] NODEFS-mounted ${testsDir} -> ${TESTS_MOUNT}; running test_dir${filterLabel}...`,
   );
   // Hand the regex to R as a string value, not spliced into the code, so no
   // quoting in the filter can break the R source.
@@ -367,18 +369,28 @@ async function informationalTestthat() {
   // - load_package = "installed": run against the wasm-installed package
   //   already attached — never pkgload::load_all(), which would try to
   //   compile Rust inside the webR session.
-  // - reporter = "silent" + stop_on_failure = FALSE: counts are the
-  //   contract; per-expectation output would be enormous and failures are
-  //   expected. The tryCatch turns a harness-level error into a sentinel
-  //   that we re-throw JS-side.
-  const res = await webR.evalR(`
-    tryCatch({
+  // Stream each file name while the suite runs. evalR normally buffers R's
+  // console output until the evaluation returns, which loses the last file
+  // when the budget expires.
+  const progress = (async () => {
+    for await (const msg of webR.stream()) {
+      if (msg.type === "stdout" && msg.data.startsWith("[tier3][testthat] ")) {
+        console.log(msg.data);
+      }
+    }
+    throw new Error("webR closed before testthat returned counts");
+  })();
+  const result = webR.evalRString(`
+    local({
       Sys.setenv(NOT_CRAN = "true")
+      reporter <- R6::R6Class(inherit = testthat::SilentReporter, public = list(
+        start_file = function(filename) cat("[tier3][testthat] ", filename, "\\n", sep = "")
+      ))
       res <- testthat::test_dir(
         "${TESTS_MOUNT}/testthat",
         package = "miniextendr",
         load_package = "installed",
-        reporter = "silent",
+        reporter = reporter$new(),
         stop_on_failure = FALSE,
         filter = if (nzchar(.smoke_testthat_filter)) .smoke_testthat_filter else NULL
       )
@@ -388,9 +400,9 @@ async function informationalTestthat() {
         sum(df$passed), sum(df$failed), sum(df$skipped),
         sum(df$error), sum(df$warning)
       )
-    }, error = function(e) paste0("HARNESS_ERROR: ", conditionMessage(e)))
-  `);
-  const line = unwrapScalar(await res.toJs());
+    })
+  `, { captureStreams: false });
+  const line = await Promise.race([result, progress]);
   if (typeof line !== "string" || !line.startsWith("COUNTS ")) {
     throw new Error(String(line));
   }
