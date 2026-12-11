@@ -2108,6 +2108,41 @@ fn s4_generic_collisions_allow_distinct_generics() {
 }
 
 #[test]
+fn s4_owned_generic_requires_an_instance_method_and_a_local_name() {
+    for (system, attrs, inputs) in [
+        (
+            ClassSystem::S4,
+            quote::quote!(s4(own)),
+            quote::quote!(&self),
+        ),
+        (
+            ClassSystem::S4,
+            quote::quote!(s4(generic = "foreign::measure", own)),
+            quote::quote!(&self),
+        ),
+        (
+            ClassSystem::S4,
+            quote::quote!(s4(generic = "measure", own)),
+            quote::quote!(),
+        ),
+        (
+            ClassSystem::S3,
+            quote::quote!(s4(generic = "measure", own)),
+            quote::quote!(&self),
+        ),
+    ] {
+        let item = syn::parse_quote! { impl Counter { #[miniextendr(#attrs)] pub fn inspect(#inputs) -> i32 { 1 } } };
+        let parsed = parse_impl(system, item);
+        assert!(
+            check_method_formals(&parsed)
+                .unwrap_err()
+                .to_string()
+                .contains("requires an S4 instance method")
+        );
+    }
+}
+
+#[test]
 fn s4_wrapper_generic_override() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Counter {

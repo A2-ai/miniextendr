@@ -89,9 +89,21 @@ test_that("S4 methods attach to show, length and an explicitly named generic", {
 
   expect_identical(length(m), 42L)
 
-  # A generic no other package defines is still created under its name.
+  # The explicitly owned generic dispatches on the declared receiver.
   expect_true(exists("formals_fresh_generic", envir = ns, inherits = FALSE))
-  expect_identical(formals_fresh_generic(m), 7L)
+  generic <- getExportedValue("miniextendr", "formals_fresh_generic")
+  expect_identical(generic@package, "miniextendr")
+  expect_identical(names(formals(generic)), c("item", "..."))
+  expect_identical(generic(item = m), 7L)
+  expect_identical(generic(item = SplitS4(11L)), 11L)
+
+  path <- getNamespaceInfo(ns, "path")
+  db <- if (dir.exists(file.path(path, "man"))) tools::Rd_db(dir = path) else tools::Rd_db("miniextendr")
+  page <- db[["formals_fresh_generic.Rd"]]
+  expect_false(is.null(page))
+  text <- paste(as.character(page), collapse = "")
+  for (name in c("FormalsS4", "SplitS4", "item")) expect_match(text, name, fixed = TRUE)
+  expect_false(any(c("show.Rd", "length.Rd") %in% names(db)))
 })
 
 test_that("S4 trait methods attach to show", {
