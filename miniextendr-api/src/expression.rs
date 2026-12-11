@@ -446,7 +446,7 @@ impl REnv {
             !name.contains('\0'),
             "a binding name must not contain null bytes"
         );
-        unsafe { self.define_symbol(SEXP::symbol(name), value) }
+        unsafe { self.define_with_symbol(value, || SEXP::symbol(name)) }
     }
 
     /// [`define`](Self::define) for a name already interned as a symbol.
@@ -455,6 +455,11 @@ impl REnv {
     ///
     /// As [`define`](Self::define); `symbol` is a SYMSXP.
     pub(crate) unsafe fn define_symbol(&self, symbol: SEXP, value: SEXP) {
+        unsafe { self.define_with_symbol(value, || symbol) }
+    }
+
+    /// As `define_symbol`, resolving the symbol after the inputs are rooted.
+    unsafe fn define_with_symbol(&self, value: SEXP, symbol: impl FnOnce() -> SEXP) {
         struct Define {
             symbol: SEXP,
             value: SEXP,
@@ -473,6 +478,8 @@ impl REnv {
             let scope = ProtectScope::new();
             let env = scope.protect_raw(self.sexp);
             let value = scope.protect_raw(value);
+            // Interning a fresh name can allocate.
+            let symbol = symbol();
             let mut data = Define { symbol, value, env };
             crate::unwind_protect::call_unwinding(define, (&raw mut data).cast());
         }
