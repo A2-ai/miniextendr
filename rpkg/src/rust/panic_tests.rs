@@ -122,12 +122,8 @@ pub fn nested_panic() {
 /// @examples
 /// try(add_panic(1L, 2L))
 /// try(add_r_error(1L, 2L))
-/// \dontrun{
-/// # These use checked FFI wrappers that detect wrong-thread usage,
-/// # but thread panic propagation causes runtime errors.
-/// miniextendr:::unsafe_C_r_error_in_thread()
-/// miniextendr:::unsafe_C_r_print_in_thread()
-/// }
+/// try(miniextendr:::unsafe_C_r_error_in_thread())
+/// try(miniextendr:::unsafe_C_r_print_in_thread())
 pub fn add_panic(_left: i32, _right: i32) -> i32 {
     let _a = MsgOnDrop;
     panic!("we cannot add right now! ")
@@ -244,49 +240,23 @@ pub extern "C-unwind" fn C_r_error_in_catch() -> SEXP {
     }
 }
 
-/// Extract panic message from a thread join error.
-fn extract_panic_message(e: Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = e.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = e.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "thread panicked".to_string()
-    }
-}
-
-/// Test that checked Rf_error on a non-R thread panics with a clear thread-check message.
-#[miniextendr(noexport)]
-#[allow(non_snake_case)]
-#[allow(clippy::diverging_sub_expression)]
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn C_r_error_in_thread() -> SEXP {
-    // Use checked Rf_error - will panic with clear message about wrong thread.
-    // Since Rf_error returns !, the thread always panics, so unwrap_err is safe.
-    let e = std::thread::spawn(|| unsafe {
+/// Return the checked Rf_error thread diagnostic to R through the ordinary wrapper.
+#[miniextendr(noexport, r_name = "unsafe_C_r_error_in_thread")]
+pub fn r_error_in_thread() -> Result<(), String> {
+    let worker = std::thread::spawn(|| unsafe {
+        // The checked wrapper rejects the thread before entering R.
         miniextendr_api::sys::Rf_error(c"%s".as_ptr(), c"arg1".as_ptr()) // mxl::allow(MXL300)
-    })
-    .join()
-    .unwrap_err();
-
-    panic!("{}", extract_panic_message(e));
+    });
+    miniextendr_api::thread::join_result(worker.join())
 }
 
-/// Test that checked Rprintf on a non-R thread panics with a clear thread-check message.
-#[miniextendr(noexport)]
-#[allow(non_snake_case)]
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn C_r_print_in_thread() -> SEXP {
-    // Use checked Rprintf - will panic with clear message about wrong thread.
-    let result = std::thread::spawn(|| unsafe {
+/// Return the checked Rprintf thread diagnostic to R through the ordinary wrapper.
+#[miniextendr(noexport, r_name = "unsafe_C_r_print_in_thread")]
+pub fn r_print_in_thread() -> Result<(), String> {
+    let worker = std::thread::spawn(|| unsafe {
         miniextendr_api::sys::Rprintf(c"%s".as_ptr(), c"arg1".as_ptr())
-    })
-    .join();
-
-    match result {
-        Ok(()) => miniextendr_api::SEXP::nil(),
-        Err(e) => panic!("{}", extract_panic_message(e)),
-    }
+    });
+    miniextendr_api::thread::join_result(worker.join())
 }
 
 // endregion
