@@ -698,7 +698,7 @@ A root keeps values alive; it does not make access exclusive. Mutable
 references still need their own borrowing contract, so don't derive them from a
 copyable `Root`.
 
-## Testing for one stack entry per element (`with_protect_headroom`)
+## Testing for one stack entry per element
 
 R's protect stack holds `--max-ppsize` entries: 50 000 by default, and R
 ignores a value below 10 000 or above 500 000. Code that keeps one entry per

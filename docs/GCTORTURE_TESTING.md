@@ -193,7 +193,7 @@ distributes them among the shards. Each explicit test runs once. Each shard
 runs each no-arg fixture in its portion twice, collecting at every allocation
 inside each invocation. Fixture lookup and test reporting use the previous GC
 interval. For a test of one protect-stack entry per element, use a small input
-that exceeds the available stack headroom. See [the headroom harness](GC_PROTECT.md#testing-for-one-stack-entry-per-element-with_protect_headroom).
+that exceeds the available stack headroom. See [the headroom harness](GC_PROTECT.md#testing-for-one-stack-entry-per-element).
 
 ## Adding to CI (nightly deep sweep)
 
