@@ -404,7 +404,7 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 <::std::vec::Vec<#inner> as ::miniextendr_api::IntoR>::into_sexp(
                     ::core::iter::Iterator::collect::<::std::vec::Vec<#inner>>(
-                        ::core::iter::IntoIterator::into_iter(values).map(|v| #unwrap_v)
+                        ::core::iter::Iterator::map(::core::iter::IntoIterator::into_iter(values), |v| #unwrap_v)
                     )
                 )
             }

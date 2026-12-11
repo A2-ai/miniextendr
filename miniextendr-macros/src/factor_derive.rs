@@ -495,7 +495,9 @@ fn derive_interaction_factor(
             const CHOICES: &'static [&'static str] = &[#(#combined_level_strs),*];
 
             fn from_choice(choice: &str) -> ::core::option::Option<Self> {
-                let idx_1 = <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES.iter().position(|&l| l == choice).map(|i| i as i32 + 1)?;
+                let __mx_choices = <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES;
+                let __mx_index = ::core::iter::Iterator::position(&mut __mx_choices.iter(), |&l| l == choice)?;
+                let idx_1 = __mx_index as i32 + 1;
                 <Self as ::miniextendr_api::RFactor>::from_level_index(idx_1)
             }
 
