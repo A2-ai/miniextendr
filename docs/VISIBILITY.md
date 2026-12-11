@@ -7,22 +7,42 @@ occupies. This document explains the mapping.
 
 ---
 
-## Three-Tier Model
+## Function exports and help
 
-Every `#[miniextendr]` function always gets a C symbol registered in `R_CallMethodDef`.
-What varies is whether the generated R wrapper carries `@export`, `@keywords internal`,
-or neither.
+Every annotated standalone function gets a registered C routine and an R
+wrapper in the package namespace. The table shows what roxygen2 generates
+for a documented wrapper. The S3 column applies when the function declares
+`s3(generic = "...", class = "...")`.
 
-| Rust visibility | `#[miniextendr]` option | `@export` | `@keywords internal` | NAMESPACE |
-|-----------------|------------------------|-----------|----------------------|-----------|
-| `pub fn` | (none) | yes | no | exported |
-| `pub fn` | `noexport` | no | no | not in NAMESPACE |
-| `pub fn` | `internal` | no | yes | not in NAMESPACE |
-| non-`pub fn` | (none) | no | no | not in NAMESPACE |
-| non-`pub fn` | `export` | yes | no | exported |
+| Rust visibility | Option or hand-written tag | Export tag | `@keywords internal` | Rd page or alias | S3 registration | `call = caller` allowed |
+|---|---|---|---|---|---|---|
+| `pub` | Default | Yes | No | Yes | Yes | No |
+| Either | `noexport` | No | No | None (`@noRd`) | No | Yes |
+| Either | `internal` | No | Yes | Hidden from package index | No | Yes |
+| Non-`pub` | Default | No | No | Yes, when documented | No | No |
+| Non-`pub` | `export` | Yes | No | Yes | Yes | No |
+| Either | `/// @noRd` | No | No | None | No | No |
+| Either | `/// @keywords internal` | No | Yes | Hidden from package index | No | No |
 
-Non-`pub` functions behave identically to `pub` + `noexport`: an R wrapper is generated and
-the C symbol is registered, but no `@export` is emitted.
+An export tag on an ordinary function gives callers `pkg::name`. On a
+standalone S3 method it registers dispatch through the generic. A qualified
+S3 generic gets delayed registration through `@exportS3Method`. The table
+assumes one option or tag per row. An explicit `/// @export` also requests
+an export on a private function and triggers MXL106.
+
+A documented private function can be reached with `?name`. An undocumented
+private function with no arguments generates no page by default. Choose
+`noexport` to suppress the alias even on a shared page. Caller attribution
+requires an explicit `internal` or `noexport` option.
+
+### Porting from extendr
+
+extendr packages commonly put `@export` on each function they expose to R.
+With miniextendr, every ordinary `#[miniextendr] pub fn` requests an export
+by default. After regenerating the wrappers and documentation, diff the new
+`NAMESPACE` against the original package. Check both `export()` and
+`S3method()` entries. Use the table above to retain each function's original
+visibility and help topic. [extendr package guide](https://extendr.rs/rextendr/articles/package.html)
 
 ---
 
@@ -38,8 +58,8 @@ NAMESPACE controls importability from _outside_ the package. It has no effect on
 `.Call()` visibility within the package itself.
 
 ```rust
-// C_mypkg_internal_helper is callable via .Call() from R code in the same package,
-// but does not appear in NAMESPACE and cannot be imported by downstream packages.
+// R code in this package can call the registered routine.
+#[miniextendr]
 fn internal_helper(x: i32) -> i32 {
     x + 1
 }
@@ -51,8 +71,8 @@ fn internal_helper(x: i32) -> i32 {
 
 | Attribute | Effect on R wrapper |
 |-----------|---------------------|
-| `noexport` | Omit `@export`; wrapper exists and C symbol is registered |
-| `internal` | Omit `@export`; add `@keywords internal`; appears in `?help` only when searched directly |
+| `noexport` | Add `@noRd` and suppress automatic export |
+| `internal` | Add `@keywords internal` and suppress automatic export |
 | `export` | Force `@export` on a non-`pub` function |
 | `r_name = "..."` | Rename the R wrapper (e.g. `r_name = "is.widget"`); does not affect NAMESPACE membership |
 | `postfix = "..."` | Append a suffix to the Rust name for the R wrapper (`postfix = "_impl"` on `fn f` gives `f_impl`); states the "hand-written `f()` delegates to generated `f_impl()`" convention once. Exclusive with `r_name` and `s3(...)`. A crate-wide default for `noexport` / `internal` functions lives in `Cargo.toml` (see [below](#crate-level-default-from-the-manifest)) |
@@ -65,7 +85,7 @@ fn internal_helper(x: i32) -> i32 {
 |------|-----|
 | Public API function | `pub fn` (default) |
 | `pub` for Rust trait bounds, but package-internal | `#[miniextendr(noexport)]` |
-| Internal helper that should appear in `?help` search | `#[miniextendr(internal)]` |
+| Internal helper with a directly accessible help page | `#[miniextendr(internal)]` |
 | Non-`pub` function that must be exported | `#[miniextendr(export)]` (rare; prefer making the fn `pub`) |
 | Rename the R-facing name | `r_name = "my.function"` |
 | Internal entry point behind a hand-written R function | `#[miniextendr(noexport, postfix = "_impl")]` |
@@ -77,7 +97,7 @@ fn internal_helper(x: i32) -> i32 {
 
 The following combinations are compile errors:
 
-- `internal + noexport` — `internal` is a strict superset; drop `noexport`
+- `internal + noexport` — choose `internal` for a hidden help page or `noexport` to omit the page
 - `export + noexport` — contradictory
 - `export + internal` — contradictory
 - `postfix + r_name` — both set the R wrapper name; use one
@@ -383,7 +403,7 @@ keep the R wrapper internal. To export a non-`pub` fn on purpose, use
 warning[MXL203]: `internal` and `noexport` are redundant together
 ```
 
-`internal` already suppresses `@export` _and_ adds `@keywords internal`. Drop `noexport`.
+Choose `internal` to keep an internal help topic. Choose `noexport` to omit it.
 
 ```rust
 // Bad
@@ -393,19 +413,6 @@ pub fn helper() -> i32 { 42 }
 // Good
 #[miniextendr(internal)]
 pub fn helper() -> i32 { 42 }
-```
-
----
-
-## Quick Decision Guide
-
-```
-Is the function part of the package's public API?
-├── Yes → pub fn (default)
-├── No — should it appear in help search?
-│   ├── Yes, but not exported → pub fn + #[miniextendr(internal)]
-│   └── No → non-pub fn  (or pub + #[miniextendr(noexport)])
-└── Need pub for Rust trait bounds only? → pub fn + #[miniextendr(noexport)]
 ```
 
 ---

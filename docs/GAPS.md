@@ -104,8 +104,9 @@ See [FEATURES.md](FEATURES.md) for the full feature flags reference.
 
 **Status:** All implemented
 **Resolution:** `#[miniextendr(internal)]` injects `@keywords internal` and suppresses `@export`.
-`#[miniextendr(noexport)]` suppresses `@export` only. Both work on standalone functions
-and all 6 class system impl blocks via `ClassDocBuilder::with_export_control()`.
+`#[miniextendr(noexport)]` also adds `@noRd`, which suppresses help aliases.
+See [Function exports and help](VISIBILITY.md#function-exports-and-help) for standalone functions
+and [class impl blocks](CLASS_SYSTEMS.md#class-impl-blocks) for class-level options.
 `#[miniextendr(doc = "...")]` provides custom roxygen override (replaces auto-generated docs).
 
 **Working example:**
