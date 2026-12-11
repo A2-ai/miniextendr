@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: aed5ab749ddcc00e
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: b7aadee304e8fd38
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -211,7 +211,7 @@ DoubleCounter <- new.env(parent = emptyenv())
 #' @name DoubleCounter$new
 #' @rdname DoubleCounter
 DoubleCounter$new <- function(initial) {
-  if (!isTRUE(is.integer(initial))) .miniextendr_arg_error("initial", "must be integer")
+  if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__create, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -234,7 +234,7 @@ DoubleCounter$get_value <- function() {
 #' @name DoubleCounter$create
 #' @rdname DoubleCounter
 DoubleCounter$create <- function(initial) {
-  if (!isTRUE(is.integer(initial))) .miniextendr_arg_error("initial", "must be integer")
+  if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__create, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -300,7 +300,7 @@ consumer_get_class <- function(x) {
 #' @return TRUE if object has the specified class
 #' @export
 has_class <- function(x, class_name) {
-  if (!isTRUE(is.character(class_name))) .miniextendr_arg_error("class_name", "must be character")
+  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .val <- .Call(C_consumer_pkg_has_class, .call = sys.call(), x, class_name)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -314,7 +314,7 @@ has_class <- function(x, class_name) {
 #' @return An external pointer to the wrapped DoubleCounter
 #' @export
 new_double_counter <- function(initial) {
-  if (!isTRUE(is.integer(initial))) .miniextendr_arg_error("initial", "must be integer")
+  if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_new_double_counter, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -340,7 +340,7 @@ increment_twice <- function(counter_sexp) {
 #' @return The counter's value after adding n
 #' @export
 add_and_get <- function(counter_sexp, n) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_consumer_pkg_add_and_get, .call = sys.call(), counter_sexp, n)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -508,7 +508,7 @@ view_value_after_gc <- function(make_counter) {
 #' @return The labels after the addition
 #' @export
 tagged_add_and_read <- function(obj, label) {
-  if (!isTRUE(is.character(label))) .miniextendr_arg_error("label", "must be character")
+  if (!is.character(label)) .miniextendr_arg_error("label", "must be character")
   if (!isTRUE(length(label) == 1L)) .miniextendr_arg_error("label", "must have length 1")
   .val <- .Call(C_consumer_pkg_tagged_add_and_read, .call = sys.call(), obj, label)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -605,7 +605,7 @@ counter_panic_plain <- function(counter_sexp) {
 #' @param class_name The class name to use with error!()
 #' @export
 counter_error_with_class <- function(counter_sexp, class_name) {
-  if (!isTRUE(is.character(class_name))) .miniextendr_arg_error("class_name", "must be character")
+  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_error_with_class, .call = sys.call(), counter_sexp, class_name)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -623,7 +623,7 @@ counter_error_with_class <- function(counter_sexp, class_name) {
 #' @param msg The error message
 #' @export
 counter_raise_error <- function(counter_sexp, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_error, .call = sys.call(), counter_sexp, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -641,7 +641,7 @@ counter_raise_error <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning <- function(counter_sexp, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_warning, .call = sys.call(), counter_sexp, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -661,7 +661,7 @@ counter_raise_warning <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_without_call <- function(counter_sexp, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_warning_without_call, .call = sys.call(), counter_sexp, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -681,7 +681,7 @@ counter_raise_warning_without_call <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_with_call <- function(counter_sexp, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_warning_with_call, .call = sys.call(), counter_sexp, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -700,7 +700,7 @@ counter_raise_warning_with_call <- function(counter_sexp, msg) {
 #' @param mode The value reported as a bad `mode` argument
 #' @export
 counter_raise_arg_error <- function(counter_sexp, mode) {
-  if (!isTRUE(is.character(mode))) .miniextendr_arg_error("mode", "must be character")
+  if (!is.character(mode)) .miniextendr_arg_error("mode", "must be character")
   if (!isTRUE(length(mode) == 1L)) .miniextendr_arg_error("mode", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_arg_error, .call = sys.call(), counter_sexp, mode)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -718,7 +718,7 @@ counter_raise_arg_error <- function(counter_sexp, mode) {
 #' @param msg The message body
 #' @export
 counter_raise_message <- function(counter_sexp, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_message, .call = sys.call(), counter_sexp, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -738,9 +738,9 @@ counter_raise_message <- function(counter_sexp, msg) {
 #' @param msg The condition message
 #' @export
 counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
-  if (!isTRUE(is.character(class_name))) .miniextendr_arg_error("class_name", "must be character")
+  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_counter_raise_condition_classed, .call = sys.call(), counter_sexp, class_name, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -785,7 +785,7 @@ counter_raise_error_with_parents <- function(counter_sexp) {
 #' @return A greeting string
 #' @export
 consumer_greet <- function(name) {
-  if (!isTRUE(is.character(name))) .miniextendr_arg_error("name", "must be character")
+  if (!is.character(name)) .miniextendr_arg_error("name", "must be character")
   if (!isTRUE(length(name) == 1L)) .miniextendr_arg_error("name", "must have length 1")
   .val <- .Call(C_consumer_pkg_consumer_greet, .call = sys.call(), name)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
@@ -855,7 +855,7 @@ attr(DoubleCounter$Counter$increment, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$add
 #' @rdname DoubleCounter
 DoubleCounter$Counter$add <- function(.mx_self, n) {
-  if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be integer")
+  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__add, .call = sys.call(), .mx_self, n)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -877,7 +877,7 @@ attr(DoubleCounter$Counter$panic_plain, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$error_with_class
 #' @rdname DoubleCounter
 DoubleCounter$Counter$error_with_class <- function(.mx_self, class_name) {
-  if (!isTRUE(is.character(class_name))) .miniextendr_arg_error("class_name", "must be character")
+  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__error_with_class, .call = sys.call(), .mx_self, class_name)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -890,7 +890,7 @@ attr(DoubleCounter$Counter$error_with_class, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_error
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_error <- function(.mx_self, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_error, .call = sys.call(), .mx_self, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -903,7 +903,7 @@ attr(DoubleCounter$Counter$raise_error, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_warning
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_warning <- function(.mx_self, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning, .call = sys.call(), .mx_self, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -917,7 +917,7 @@ attr(DoubleCounter$Counter$raise_warning, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_warning_without_call
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_warning_without_call <- function(.mx_self, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning_without_call, .call = sys.call(), .mx_self, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -932,7 +932,7 @@ attr(DoubleCounter$Counter$raise_warning_without_call, ".__mx_instance__") <- TR
 #' @name DoubleCounter$Counter$raise_warning_with_call
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_warning_with_call <- function(.mx_self, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning_with_call, .call = sys.call(), .mx_self, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -945,7 +945,7 @@ attr(DoubleCounter$Counter$raise_warning_with_call, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_message
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_message <- function(.mx_self, msg) {
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_message, .call = sys.call(), .mx_self, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -958,9 +958,9 @@ attr(DoubleCounter$Counter$raise_message, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_condition_classed
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_condition_classed <- function(.mx_self, class_name, msg) {
-  if (!isTRUE(is.character(class_name))) .miniextendr_arg_error("class_name", "must be character")
+  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
-  if (!isTRUE(is.character(msg))) .miniextendr_arg_error("msg", "must be character")
+  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_condition_classed, .call = sys.call(), .mx_self, class_name, msg)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -987,7 +987,7 @@ attr(DoubleCounter$Counter$raise_error_with_data, ".__mx_instance__") <- TRUE
 #' @name DoubleCounter$Counter$raise_arg_error
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_arg_error <- function(.mx_self, mode) {
-  if (!isTRUE(is.character(mode))) .miniextendr_arg_error("mode", "must be character")
+  if (!is.character(mode)) .miniextendr_arg_error("mode", "must be character")
   if (!isTRUE(length(mode) == 1L)) .miniextendr_arg_error("mode", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_arg_error, .call = sys.call(), .mx_self, mode)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))

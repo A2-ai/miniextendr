@@ -18,7 +18,7 @@ Mixed <- S7::new_class("Mixed",
   ), .rdata_properties_Mixed),
   constructor = function(x, .ptr = NULL) {
     if (is.null(.ptr)) {
-      if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
+      if (!is.double(x)) .miniextendr_arg_error("x", "must be double")
       if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1")
     }
     if (!is.null(.ptr)) {

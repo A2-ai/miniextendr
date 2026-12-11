@@ -730,10 +730,10 @@ e_rust$rust_type
 #> NULL
 ```
 
-The R-side checks are one guard per check,
-`if (!isTRUE(<check>)) .miniextendr_arg_error("<p>", "<requirement>")`,
-calling a helper in the generated wrappers file only when the check fails;
-a passing argument costs one `isTRUE()` test per check. A check with the
+Each R-side check calls `.miniextendr_arg_error("<p>", "<requirement>")`
+only on failure. The wrapper tests a base storage predicate such as
+`is.integer(x)` directly. Other predicates use `isTRUE()` so a check that
+returns `NA` also raises the argument error. A check with the
 author's message passes it instead of the requirement,
 `.miniextendr_arg_error("<p>", message = "<message>")`, and the helper uses
 it as the condition message unchanged. The receiver check of an S7 method

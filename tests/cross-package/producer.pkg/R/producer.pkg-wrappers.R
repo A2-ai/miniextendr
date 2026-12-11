@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: cf8c94bd5eed9f41
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 11cead5b5d6b76fc
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -1460,7 +1460,7 @@ producer_named_checks_impl <- function(x, mode = c("fast", "slow")) {
 producer_named_checks_msg_impl <- function(x) {
   if (!isTRUE(!anyNA(x))) .miniextendr_arg_error("x", message = "`x` must not contain NA")
   if (!isTRUE(inherits(x, "producer_num"))) .miniextendr_arg_error("x", message = "`x` must be a `producer_num`")
-  if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", message = "`x` must be a `producer_num`")
+  if (!is.double(x)) .miniextendr_arg_error("x", message = "`x` must be a `producer_num`")
   .val <- .Call(C_producer_pkg_producer_named_checks_msg, .call = sys.call(), x)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }

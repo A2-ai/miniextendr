@@ -166,9 +166,9 @@ fn type_guards_call_the_base_length() {
     let out = qualify(&guards, &["overwrite", "length"]);
     assert_eq!(
         out,
-        "if (!isTRUE(is.logical(overwrite))) .miniextendr_arg_error(\"overwrite\", \"must be logical\")\n\
+        "if (!is.logical(overwrite)) .miniextendr_arg_error(\"overwrite\", \"must be logical\")\n\
          if (!isTRUE(base::length(overwrite) == 1L)) .miniextendr_arg_error(\"overwrite\", \"must have length 1\")\n\
-         if (!isTRUE(is.double(length))) .miniextendr_arg_error(\"length\", \"must be double\")\n\
+         if (!is.double(length)) .miniextendr_arg_error(\"length\", \"must be double\")\n\
          if (!isTRUE(base::length(length) == 1L)) .miniextendr_arg_error(\"length\", \"must have length 1\")"
     );
 }

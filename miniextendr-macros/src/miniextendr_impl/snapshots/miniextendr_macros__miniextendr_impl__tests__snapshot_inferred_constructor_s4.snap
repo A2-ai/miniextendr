@@ -16,7 +16,7 @@ methods::setClass("Reading", slots = c(ptr = "externalptr"))
 #' @rdname Reading
 #' @export
 Reading <- function(value) {
-  if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+  if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
@@ -42,7 +42,7 @@ methods::setMethod("s4_value", "Reading", function(x, ...) {
 #' @rdname Reading
 #' @export
 Reading_from_value <- function(value) {
-  if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+  if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   {
     .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)

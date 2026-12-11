@@ -15,7 +15,7 @@ Reading <- S7::new_class("Reading",
   ),
   constructor = function(value, .ptr = NULL) {
     if (is.null(.ptr)) {
-      if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+      if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
       if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
     }
     if (!is.null(.ptr)) {
@@ -80,7 +80,7 @@ Reading_value <- function(.mx_self, ...) {
 #' @rdname Reading
 #' @export
 Reading_from_value <- function(value) {
-  if (!isTRUE(is.double(value))) .miniextendr_arg_error("value", "must be double")
+  if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   {
     .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)

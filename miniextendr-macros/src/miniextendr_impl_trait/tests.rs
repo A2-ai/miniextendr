@@ -852,7 +852,7 @@ fn test_bug2_precondition_checks_emitted_for_trait_method() {
     .unwrap();
 
     assert!(
-        result.contains("if (!isTRUE(is.integer(amount)))"),
+        result.contains("if (!is.integer(amount))"),
         "trait method with a typed param should emit precondition guards, got:\n{}",
         result
     );
@@ -3122,7 +3122,7 @@ fn scale_impl_expansion(attrs: proc_macro2::TokenStream) -> String {
     .to_string()
 }
 
-const K_TYPE_GUARD: &str = "if (!isTRUE(is.double(k)))";
+const K_TYPE_GUARD: &str = "if (!is.double(k))";
 const D_NO_NA_GUARD: &str = "if (!isTRUE(!anyNA(d)))";
 
 /// `no_preconditions` on a trait impl drops the type guards in every class
