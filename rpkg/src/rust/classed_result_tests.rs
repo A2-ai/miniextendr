@@ -148,6 +148,12 @@ impl ClassedChecker {
 
 // region: RError
 
+/// Carry a typed package error through a function returning `RError`.
+#[miniextendr(noexport)]
+pub fn rerror_from_classed(field: &str) -> Result<i32, RError> {
+    require_field(field).map_err(RError::from_condition)
+}
+
 /// `Result<i32, RError>` built from a `ParseIntError` via `From`, then classed.
 #[miniextendr]
 pub fn rerror_parse(s: &str) -> Result<i32, RError> {

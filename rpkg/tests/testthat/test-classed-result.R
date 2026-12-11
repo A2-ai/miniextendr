@@ -41,6 +41,16 @@ test_that("classed Result errors work on the unit-return and impl-method arms", 
   expect_equal(e$max, 10)
 })
 
+test_that("a classed Rust error keeps its R fields and handlers through RError", {
+  direct <- tryCatch(classed_result_missing(""), error = identity)
+  e <- tryCatch(miniextendr:::rerror_from_classed(""), pkg_error_missing_field = identity)
+  expect_identical(class(e), class(direct))
+  expect_identical(conditionMessage(e), conditionMessage(direct))
+  expect_identical(e$field, "id")
+  expect_identical(e$kind, "result_err")
+  expect_identical(miniextendr:::rerror_from_classed("abc"), 3L)
+})
+
 test_that("RError: From<Error> keeps the message, builders add class and data", {
   expect_equal(rerror_parse("42"), 42L)
   e <- tryCatch(rerror_parse("x"), error = function(e) e)
