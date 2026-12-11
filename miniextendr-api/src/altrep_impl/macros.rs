@@ -433,11 +433,11 @@ macro_rules! __impl_alt_elt {
             if let ::core::option::Option::Some(data2) =
                 unsafe { $crate::altrep_data::materialized_altrep_data2(x) }
             {
-                return <$elem as $crate::RNativeType>::elt(data2, i.max(0));
+                return <$elem as $crate::RNativeType>::elt(data2, ::core::cmp::max(i, 0));
             }
             unsafe {
                 <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
-                    <$ty as $trait>::elt(data, i.max(0) as usize)
+                    <$ty as $trait>::elt(data, ::core::cmp::max(i, 0) as usize)
                 })
             }
         }
@@ -946,9 +946,9 @@ macro_rules! __impl_altlogical_methods {
 
             fn elt(x: $crate::SEXP, i: $crate::R_xlen_t) -> i32 {
                 if let ::core::option::Option::Some(data2) = unsafe { $crate::altrep_data::materialized_altrep_data2(x) } {
-                    return <$crate::RLogical as $crate::RNativeType>::elt(data2, i.max(0)).to_i32();
+                    return <$crate::RLogical as $crate::RNativeType>::elt(data2, ::core::cmp::max(i, 0)).to_i32();
                 }
-                let i = i.max(0) as usize;
+                let i = ::core::cmp::max(i, 0) as usize;
                 unsafe { <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(x, |data| {
                     if let ::core::option::Option::Some(values) = <$ty as $crate::altrep_data::AltLogicalData>::as_r_slice(data) {
                         values[i]
@@ -1168,7 +1168,7 @@ macro_rules! impl_altlist_from_data_generic {
                 unsafe {
                     <$ty as $crate::altrep_data::AltrepExtract>::with_altrep_data(
                         x,
-                        |data| <$ty as $crate::altrep_data::AltListData>::elt(data, i.max(0) as usize),
+                        |data| <$ty as $crate::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize),
                     )
                 }
             }

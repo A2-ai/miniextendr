@@ -1190,10 +1190,9 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                 let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
                 let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
                     || {
-                        use ::miniextendr_api::into_r::IntoR;
                         let owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#ty>::try_resolve(x) };
                         let ::core::option::Option::Some(owner) = owner.filter(|owner| owner.is_live()) else {
-                            return ::std::vec::Vec::<::std::string::String>::new().into_sexp();
+                            return ::miniextendr_api::IntoR::into_sexp(::std::vec::Vec::<::std::string::String>::new());
                         };
                         let __mx_data = owner.borrow();
                         let __mx_value: &#ty = &__mx_data;

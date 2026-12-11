@@ -959,7 +959,7 @@ pub fn derive_altrep_logical(input: syn::DeriveInput) -> syn::Result<TokenStream
             if let Some(d) = elt_delegate {
                 quote! { fn elt(&self, i: usize) -> ::miniextendr_api::altrep_data::Logical { self.#d.elt(i) } }
             } else if let Some(f) = elt_field {
-                quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { self.#f.into() } }
+                quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { ::core::convert::Into::into(self.#f) } }
             } else {
                 quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { ::miniextendr_api::altrep_data::Logical::Na } }
             }
@@ -1192,7 +1192,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
                     unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<#name #ty_generics, _, true>(x, |data|
-                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, i.max(0) as usize)
+                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)
                     ) }.unwrap_or_else(::miniextendr_api::SEXP::nil)
                 }
             }
@@ -1200,7 +1200,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
-                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data(x, |data| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, i.max(0) as usize)) }
+                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data(x, |data| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)) }
                 }
             }
         };
