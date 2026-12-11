@@ -20,22 +20,14 @@
 //! # `AltrepExtract` implementation
 //!
 //! `NativeSexpIntAltrep` is a zero-sized type (ZST) — all state lives in
-//! `data1` on the ALTREP SEXP.  `altrep_extract_ref` / `altrep_extract_mut`
-//! return references to a static singleton, which is sound because the
-//! singleton carries no mutable state.
-//!
-//! Pointer provenance for `altrep_extract_mut`: we must NOT write `&mut INSTANCE`
-//! directly (Stacked Borrows UB on aliased mutable refs to statics).  We use
-//! `std::ptr::addr_of_mut!` to produce a raw pointer and then call
-//! `.as_mut().unwrap_unchecked()` — the provenance-clean pattern described in
-//! CLAUDE.md.
+//! `data1` on the ALTREP SEXP. Each operation receives its own marker.
 //!
 //! # Registration path
 //!
 //! This PoC does NOT use `#[derive(AltrepInteger)]`.  Instead it manually
 //! implements the required trait hierarchy:
 //!
-//! 1. `AltrepExtract` — singleton extraction (custom impl, no ExternalPtr)
+//! 1. `AltrepExtract` — scoped marker (custom impl, no ExternalPtr)
 //! 2. `Altrep` + `AltVec` + `AltInteger` — low-level method tables (manual)
 //! 3. `InferBase` — maps the type to `INTSXP` + installs method tables
 //! 4. `RegisterAltrep` — class registration via `OnceLock`
@@ -63,27 +55,17 @@ use miniextendr_api::{impl_inferbase_integer, miniextendr};
 /// `gc_stress_native_sexp_altrep()` (GC-torture fixture).
 pub struct NativeSexpIntAltrep;
 
-/// Static singleton — the ZST has no state, so one instance suffices.
-static mut INSTANCE: NativeSexpIntAltrep = NativeSexpIntAltrep;
-
 // endregion
 
-// region: AltrepExtract — return static singleton instead of ExternalPtr
+// region: AltrepExtract — borrow a local marker
 
 impl AltrepExtract for NativeSexpIntAltrep {
-    unsafe fn altrep_extract_ref(_x: SEXP) -> &'static Self {
-        // SAFETY: `NativeSexpIntAltrep` is a ZST with no interior mutability.
-        // Shared references to a ZST are always safe.  R's GC keeps the ALTREP
-        // SEXP (and thus `data1`) alive for the callback duration.
-        unsafe { &*std::ptr::addr_of!(INSTANCE) }
+    unsafe fn with_altrep_data<R>(_x: SEXP, read: impl FnOnce(&Self) -> R) -> R {
+        read(&NativeSexpIntAltrep)
     }
 
-    unsafe fn altrep_extract_mut(_x: SEXP) -> &'static mut Self {
-        // SAFETY: `NativeSexpIntAltrep` is a ZST — no data can be aliased.
-        // `addr_of_mut!` avoids creating a mutable reference directly to a
-        // static (Stacked Borrows UB on ZST statics).  The raw pointer is then
-        // reborrrowed as `&mut`, valid because the ZST occupies no memory.
-        unsafe { std::ptr::addr_of_mut!(INSTANCE).as_mut().unwrap_unchecked() }
+    unsafe fn with_altrep_data_mut<R>(_x: SEXP, edit: impl FnOnce(&mut Self) -> R) -> R {
+        edit(&mut NativeSexpIntAltrep)
     }
 }
 
@@ -268,9 +250,8 @@ fn build_native_sexp_altrep(values: &[i32]) -> SEXP {
 ///
 /// Unlike the usual ExternalPtr-backed ALTREP, the backing data (`data1`) is a
 /// plain R integer vector stored directly in the ALTREP `data1` slot.
-/// `AltrepExtract` is implemented via a static singleton: the ZST
-/// `NativeSexpIntAltrep` has no state — all data lives in `data1` on the
-/// ALTREP SEXP itself.
+/// Each `AltrepExtract` operation borrows a fresh zero-sized marker.
+/// Element access reads the native integer vector in `data1`.
 ///
 /// This mirrors R's own `compact_intseq` pattern (see
 /// `src/main/altclasses.c` in the R source), where `data1` stores the

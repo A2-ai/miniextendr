@@ -3511,7 +3511,7 @@ fn test_derive_altrep_list_generates_registration() {
     );
     assert!(output_str.contains("__impl_altrep_base"));
     assert!(output_str.contains("AltList"));
-    assert!(output_str.contains("altrep_extract_ref"));
+    assert!(output_str.contains("with_altrep_data"));
     assert!(output_str.contains("impl_inferbase_list"));
 }
 // endregion

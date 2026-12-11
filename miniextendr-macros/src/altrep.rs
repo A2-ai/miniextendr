@@ -75,14 +75,9 @@ pub(crate) fn generate_direct_altrep_registration(
         "Convert [`{}`] to an R ALTREP SEXP.\n\nIn debug builds, asserts that we're on R's main thread.",
         ident
     );
-    let ref_doc = format!(
-        "Immutable reference wrapper for [`{}`] ALTREP data. Implements `TryFromSexp` and `Deref<Target = {}>`.",
-        ident, ident
-    );
-    let mut_doc = format!(
-        "Mutable reference wrapper for [`{}`] ALTREP data. Implements `TryFromSexp`, `Deref`, and `DerefMut`.",
-        ident
-    );
+    let ref_doc = format!("Shared access to [`{ident}`] ALTREP data through `borrow()`.");
+    let mut_doc =
+        format!("Access to [`{ident}`] ALTREP data through `borrow()` and `borrow_mut()`.");
 
     // For non-generic types, emit a registration fn + a distributed_slice
     // entry pairing the fn pointer with its `#[no_mangle]` symbol name.
@@ -280,13 +275,10 @@ pub(crate) fn generate_direct_altrep_registration(
             }
         }
 
-        // ALTREP data1 reads take no `RefCell` borrow until #2103 measures
-        // the checked read.
-        impl #impl_generics ::core::ops::Deref for #ref_ident #ty_generics #where_clause {
-            type Target = #ident #ty_generics;
-
-            fn deref(&self) -> &Self::Target {
-                unsafe { self.0.as_ref_unchecked() }
+        impl #impl_generics #ref_ident #ty_generics #where_clause {
+            /// Hold a shared borrow of the stored data.
+            pub fn borrow(&self) -> ::miniextendr_api::ExternalPtrRef<'_, #ident #ty_generics> {
+                self.0.borrow()
             }
         }
 
@@ -316,17 +308,15 @@ pub(crate) fn generate_direct_altrep_registration(
             }
         }
 
-        impl #impl_generics ::core::ops::Deref for #mut_ident #ty_generics #where_clause {
-            type Target = #ident #ty_generics;
-
-            fn deref(&self) -> &Self::Target {
-                unsafe { self.0.as_ref_unchecked() }
+        impl #impl_generics #mut_ident #ty_generics #where_clause {
+            /// Hold a shared borrow of the stored data.
+            pub fn borrow(&self) -> ::miniextendr_api::ExternalPtrRef<'_, #ident #ty_generics> {
+                self.0.borrow()
             }
-        }
 
-        impl #impl_generics ::core::ops::DerefMut for #mut_ident #ty_generics #where_clause {
-            fn deref_mut(&mut self) -> &mut Self::Target {
-                unsafe { self.0.as_mut_unchecked() }
+            /// Hold an exclusive borrow of the stored data.
+            pub fn borrow_mut(&self) -> ::miniextendr_api::ExternalPtrMut<'_, #ident #ty_generics> {
+                self.0.borrow_mut()
             }
         }
 

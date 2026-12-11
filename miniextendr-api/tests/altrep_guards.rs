@@ -60,3 +60,34 @@ fn native_read_guards_keep_materializing_dataptr() {
         );
     });
 }
+
+#[test]
+fn trivial_and_pure_reads_report_the_borrow_conflict_to_r() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::expression::RCall;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let pure = OwnedProtect::new(PureIntegers.into_sexp());
+        let trivial = OwnedProtect::new(TrivialIntegers.into_sexp());
+        let pure_owner = PureIntegersMut::try_from_sexp(pure.get()).unwrap();
+        let trivial_owner = TrivialIntegersMut::try_from_sexp(trivial.get()).unwrap();
+        {
+            let _pure = pure_owner.borrow_mut();
+            let _trivial = trivial_owner.borrow_mut();
+            for x in [pure.get(), trivial.get()] {
+                let error = RCall::new("length").arg(x).eval_base().unwrap_err();
+                assert!(
+                    error
+                        .classes()
+                        .iter()
+                        .any(|c| c == "miniextendr_borrow_conflict"),
+                    "{error:?}"
+                );
+            }
+        }
+        for x in [pure.get(), trivial.get()] {
+            let len = OwnedProtect::new(RCall::new("length").arg(x).eval_base().unwrap());
+            assert_eq!(i32::try_from_sexp(len.get()).unwrap(), 3);
+        }
+    });
+}

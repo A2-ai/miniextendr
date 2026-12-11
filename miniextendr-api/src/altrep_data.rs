@@ -56,7 +56,7 @@ pub(crate) use core::fill_region;
 pub use core::{
     AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepSerialize, InferBase,
     Logical, Sortedness, altrep_values_written, materialize_altrep_data2,
-    materialized_altrep_data2, materialized_altrep_region,
+    materialized_altrep_data2, materialized_altrep_region, with_altrep_data1,
 };
 pub use iter::*;
 pub use stream::*;

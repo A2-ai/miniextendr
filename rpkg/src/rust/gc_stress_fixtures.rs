@@ -437,6 +437,22 @@ pub fn gc_stress_altrep_guarded_bridges() -> SEXP {
     }
 }
 
+/// A generated data1 handle keeps its owner alive after its ALTREP is released.
+#[miniextendr(noexport)]
+pub fn gc_stress_altrep_checked_borrow() -> i32 {
+    use crate::altrep_ownership_tests::{RustUnwindInts, RustUnwindIntsRef};
+    use miniextendr_api::TryFromSexp;
+
+    unsafe {
+        let handle = {
+            let x = OwnedProtect::new(RustUnwindInts { len: 1, value: 37 }.into_sexp());
+            RustUnwindIntsRef::try_from_sexp(x.get()).unwrap()
+        };
+        miniextendr_api::sys::R_gc();
+        handle.borrow().value
+    }
+}
+
 /// Root R values only through ALTREP data1 sidecar slots.
 ///
 /// A writable `Dataptr` copies into data2, so a write through it leaves the

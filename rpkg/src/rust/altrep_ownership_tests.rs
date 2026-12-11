@@ -55,6 +55,30 @@ pub fn altrep_cloned_ints(values: Vec<i32>) -> ClonedInts {
     ClonedInts(values)
 }
 
+/// Run R while an integer ALTREP's data1 is borrowed.
+#[miniextendr(noexport)]
+pub fn altrep_visit_cloned_ints(x: SEXP, callback: SEXP, exclusive: bool) -> SEXP {
+    use miniextendr_api::{AltrepExtract, OwnedProtect, sys};
+
+    let class = ClonedInts::get_or_init_class();
+    assert!(
+        x.is_altrep() && unsafe { class.inherits(x) },
+        "expected ClonedInts"
+    );
+    unsafe {
+        // Exercise R's native error/restart path, including the borrow cleanup
+        // when R returns directly to an enclosing handler.
+        let call = OwnedProtect::new(sys::Rf_lang1(callback));
+        if exclusive {
+            // mxl::allow(MXL305): exercise the native R exit through the installed cleanup.
+            ClonedInts::with_altrep_data_mut(x, |_| sys::Rf_eval(call.get(), sys::R_BaseEnv))
+        } else {
+            // mxl::allow(MXL305): same native R exit under a shared borrow.
+            ClonedInts::with_altrep_data(x, |_| sys::Rf_eval(call.get(), sys::R_BaseEnv))
+        }
+    }
+}
+
 /// A string ALTREP that stays ALTREP when R duplicates it.
 #[miniextendr(noexport)]
 pub fn altrep_cloned_strings(values: Vec<Option<String>>) -> ClonedStrings {
@@ -90,9 +114,9 @@ pub fn altrep_buffer_extend(x: SEXP, values: Vec<i32>) -> SEXP {
         x.is_altrep() && unsafe { class.inherits(x) },
         "not an integer buffer ALTREP"
     );
-    let buffer = unsafe { miniextendr_api::altrep_data1_mut::<AltrepBuffer<i32>>(x) }
+    let buffer = unsafe { miniextendr_api::altrep_data1_as::<AltrepBuffer<i32>>(x) }
         .expect("integer buffer owner");
-    buffer.edit(|current| current.extend(values));
+    buffer.borrow_mut().edit(|current| current.extend(values));
     x
 }
 // endregion

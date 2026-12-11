@@ -322,6 +322,14 @@ unsafe extern "C-unwind" {
         cont: SEXP,
     ) -> SEXP;
 
+    /// Run a C callback with cleanup on both return and nonlocal R exits.
+    pub(crate) fn R_ExecWithCleanup(
+        fun: unsafe extern "C-unwind" fn(*mut ::core::ffi::c_void) -> SEXP,
+        data: *mut ::core::ffi::c_void,
+        clean: unsafe extern "C-unwind" fn(*mut ::core::ffi::c_void),
+        clean_data: *mut ::core::ffi::c_void,
+    ) -> SEXP;
+
     /// Version of `R_UnwindProtect` that accepts `extern "C-unwind"` function pointers
     #[link_name = "R_UnwindProtect"]
     pub(crate) fn R_UnwindProtect_C_unwind(

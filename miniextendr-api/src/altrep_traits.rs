@@ -26,7 +26,7 @@
 //!
 //! | Mode | What it wraps | Use when |
 //! |---|---|---|
-//! | [`AltrepGuard::Unsafe`] | nothing | callback is trivial, allocation-free, and cannot panic |
+//! | [`AltrepGuard::Unsafe`] | panic catch only | callback is trivial, allocation-free, and cannot panic |
 //! | [`AltrepGuard::RustUnwind`] | [`catch_unwind`](std::panic::catch_unwind) | pure-Rust callback that may panic but never enters R API code |
 //! | [`AltrepGuard::RUnwind`] *(default)* | `R_UnwindProtect` (R's C API) | callback calls into R (e.g. `Rf_mkCharLenCE`, `Rf_allocVector`) and may longjmp |
 //!
@@ -43,9 +43,8 @@ use core::ffi::c_void;
 ///
 /// Each mode trades off safety vs performance:
 ///
-/// - [`Unsafe`](AltrepGuard::Unsafe): No protection. If the callback panics,
-///   behavior is undefined (unwinding through C frames). Use only for trivial
-///   callbacks that cannot panic.
+/// - [`Unsafe`](AltrepGuard::Unsafe): Runs trivial native reads without a
+///   deferred-condition boundary. A framework borrow conflict still reaches R.
 ///
 /// - [`RustUnwind`](AltrepGuard::RustUnwind): Wraps in `catch_unwind`, converting
 ///   Rust panics to R errors. Suitable for pure-Rust callbacks.
@@ -59,7 +58,7 @@ use core::ffi::c_void;
 /// monomorphization time — zero runtime overhead for the chosen mode.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AltrepGuard {
-    /// No protection. Fastest, but if the callback panics, behavior is undefined.
+    /// Trivial native reads without R dispatch or deferred conditions.
     Unsafe,
     /// `catch_unwind` — catches Rust panics, converts to R errors.
     RustUnwind,

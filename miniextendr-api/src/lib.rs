@@ -854,8 +854,6 @@ pub use externalptr::{
     altrep_data1_as,
     // ALTREP helpers (unchecked - for performance-critical callbacks)
     altrep_data1_as_unchecked,
-    altrep_data1_mut,
-    altrep_data1_mut_unchecked,
     altrep_data2_as,
     altrep_data2_as_unchecked,
 };

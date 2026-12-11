@@ -50,30 +50,24 @@ Use native-SEXP storage when:
 a `&Self` (or `&mut Self`) from an ALTREP SEXP.  The default blanket
 implementation extracts via `ExternalPtr` downcast from `data1`.
 
-Power users can override this trait to use a different storage strategy.  For
-the native-SEXP pattern, the trick is to make `Self` a zero-sized type (ZST)
-and return a static singleton:
+With native-SEXP storage, `Self` can be a zero-sized marker. Each operation
+borrows a fresh marker, so calls can nest.
 
 ```rust
 pub struct NativeSexpIntAltrep;
 
-static mut INSTANCE: NativeSexpIntAltrep = NativeSexpIntAltrep;
-
 impl AltrepExtract for NativeSexpIntAltrep {
-    unsafe fn altrep_extract_ref(_x: SEXP) -> &'static Self {
-        // SAFETY: ZST — no data can be aliased.
-        unsafe { &*std::ptr::addr_of!(INSTANCE) }
+    unsafe fn with_altrep_data<R>(_x: SEXP, read: impl FnOnce(&Self) -> R) -> R {
+        read(&NativeSexpIntAltrep)
     }
 
-    unsafe fn altrep_extract_mut(_x: SEXP) -> &'static mut Self {
-        // SAFETY: ZST with no interior state.
-        // `addr_of_mut!` avoids Stacked Borrows UB on mutable static refs.
-        unsafe { std::ptr::addr_of_mut!(INSTANCE).as_mut().unwrap_unchecked() }
+    unsafe fn with_altrep_data_mut<R>(_x: SEXP, edit: impl FnOnce(&mut Self) -> R) -> R {
+        edit(&mut NativeSexpIntAltrep)
     }
 }
 ```
 
-The singleton carries no data; all element-access methods read from `data1`
+The element-access methods read from `data1`
 on the ALTREP SEXP (accessed via `x.altrep_data1_raw_unchecked()` in the
 low-level trait methods).
 
@@ -85,7 +79,7 @@ Because this pattern bypasses the `ExternalPtr` route, you need to implement
 the full low-level trait hierarchy manually rather than using
 `#[derive(AltrepInteger)]`:
 
-1. **`AltrepExtract`** — return the static singleton (no ExternalPtr lookup).
+1. **`AltrepExtract`** — lend a local marker to each operation.
 2. **`AltrepLen` + `AltIntegerData`** — stubs only; the low-level `Altrep` /
    `AltInteger` impls read from `data1` directly.
 3. **`AltrepDataptr<i32>`** — stub; the low-level `AltVec::dataptr` forwards
@@ -108,27 +102,6 @@ the full low-level trait hierarchy manually rather than using
 Because `data1` is already a contiguous R integer buffer, `Dataptr` is trivial:
 just return `DATAPTR_RO(data1)`.  No `data2` materialization step (no
 `materialize_altrep_data2` call) is needed.
-
----
-
-## Pointer Provenance: `addr_of_mut!`
-
-Do **not** write `&mut INSTANCE` directly.  Under Stacked Borrows (Miri /
-future Rust rules), creating a mutable reference to a static that might alias
-with an existing shared reference is UB, even for ZSTs.
-
-The safe pattern uses a raw pointer:
-
-```rust
-unsafe { std::ptr::addr_of_mut!(INSTANCE).as_mut().unwrap_unchecked() }
-```
-
-This:
-1. Produces a raw `*mut NativeSexpIntAltrep` without creating an intermediate
-   mutable reference.
-2. Reborrrows it as `&mut Self` via `as_mut()` — valid because the ZST
-   occupies no memory.
-3. `unwrap_unchecked()` avoids a branch on a provably non-null pointer.
 
 ---
 
@@ -157,14 +130,13 @@ use miniextendr_api::sys::DATAPTR_RO;
 use miniextendr_api::{R_xlen_t, impl_inferbase_integer};
 
 pub struct MyNativeSexpAltrep;
-static mut MY_INSTANCE: MyNativeSexpAltrep = MyNativeSexpAltrep;
 
 impl AltrepExtract for MyNativeSexpAltrep {
-    unsafe fn altrep_extract_ref(_x: SEXP) -> &'static Self {
-        unsafe { &*std::ptr::addr_of!(MY_INSTANCE) }
+    unsafe fn with_altrep_data<R>(_x: SEXP, read: impl FnOnce(&Self) -> R) -> R {
+        read(&MyNativeSexpAltrep)
     }
-    unsafe fn altrep_extract_mut(_x: SEXP) -> &'static mut Self {
-        unsafe { std::ptr::addr_of_mut!(MY_INSTANCE).as_mut().unwrap_unchecked() }
+    unsafe fn with_altrep_data_mut<R>(_x: SEXP, edit: impl FnOnce(&mut Self) -> R) -> R {
+        edit(&mut MyNativeSexpAltrep)
     }
 }
 

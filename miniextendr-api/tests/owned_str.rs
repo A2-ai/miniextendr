@@ -69,7 +69,9 @@ macro_rules! owned_str_tests {
                     assert!(x.get().is_altrep());
                     assert!(<Vec<Owner<str>> as AltVec>::dataptr_or_null(x.get()).is_null());
                     assert_eq!(
-                        <Vec<Owner<str>> as AltrepExtract>::altrep_extract_ref(x.get())[0].as_ptr(),
+                        <Vec<Owner<str>> as AltrepExtract>::with_altrep_data(x.get(), |data| data
+                            [0]
+                        .as_ptr()),
                         original
                     );
 

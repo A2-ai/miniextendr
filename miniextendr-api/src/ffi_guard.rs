@@ -21,7 +21,7 @@
 //!   through `crate::unwind_protect::with_r_unwind_protect_sourced`
 //!   (crate-private).
 //!
-//! The ALTREP-specific `Unsafe` mode (no protection at all) stays in
+//! The ALTREP-specific `Unsafe` fast path stays in
 //! `altrep_bridge.rs` since it has no general applicability.
 //!
 //! ## Tradeoffs vs raising R errors directly
@@ -90,21 +90,30 @@ where
         GuardMode::CatchUnwind => {
             let mark = crate::deferred_condition::mark();
             let boundary = crate::unwind_protect::Boundary::enter();
-            let outcome = catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
-                // An R exit carried out of an evaluation (#1835) continues in R.
-                // SAFETY: a callback boundary on R's main thread.
-                let payload =
-                    unsafe { crate::unwind_protect::resume_if_r_unwind(payload, mark, &boundary) };
-                crate::unwind_protect::panic_message_with_location(payload.as_ref())
-            });
-            drop(boundary);
-            match crate::deferred_condition::finish_guarded(mark, outcome) {
-                Ok(val) => val,
-                Err(msg) => {
-                    crate::panic_telemetry::fire(&msg, source);
-                    crate::error::r_stop(&msg)
+            let payload = match catch_unwind(AssertUnwindSafe(f)) {
+                Ok(value) => {
+                    drop(boundary);
+                    return crate::deferred_condition::finish_guarded(mark, value);
                 }
+                Err(payload) => payload,
+            };
+            // SAFETY: this is the current callback boundary on R's thread.
+            let payload =
+                unsafe { crate::unwind_protect::resume_if_r_unwind(payload, mark, &boundary) };
+            drop(boundary);
+            if payload.is::<crate::RCondition>() {
+                let payload = crate::deferred_condition::finish_guarded(mark, payload);
+                return crate::unwind_protect::with_r_unwind_protect_sourced(
+                    || std::panic::resume_unwind(payload),
+                    None,
+                    source,
+                );
             }
+            let message = crate::unwind_protect::panic_message_with_location(payload.as_ref());
+            drop(payload);
+            let message = crate::deferred_condition::finish_guarded(mark, message);
+            crate::panic_telemetry::fire(&message, source);
+            crate::error::r_stop(&message)
         }
         GuardMode::RUnwind => crate::unwind_protect::with_r_unwind_protect_sourced(f, None, source),
     }

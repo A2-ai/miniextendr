@@ -46,11 +46,11 @@ macro_rules! int_fixture {
 macro_rules! fixture_extract {
     ($name:ident) => {
         impl AltrepExtract for $name {
-            unsafe fn altrep_extract_ref(_x: SEXP) -> &'static Self {
+            unsafe fn with_altrep_data<R>(_x: SEXP, _read: impl FnOnce(&Self) -> R) -> R {
                 unreachable!("compile-time fixture — never dispatched")
             }
 
-            unsafe fn altrep_extract_mut(_x: SEXP) -> &'static mut Self {
+            unsafe fn with_altrep_data_mut<R>(_x: SEXP, _edit: impl FnOnce(&mut Self) -> R) -> R {
                 unreachable!("compile-time fixture — never dispatched")
             }
         }
@@ -169,11 +169,11 @@ impl<T> AltrepExtract for GenericIntFixture<T>
 where
     T: Copy + Into<i32> + 'static,
 {
-    unsafe fn altrep_extract_ref(_x: SEXP) -> &'static Self {
+    unsafe fn with_altrep_data<R>(_x: SEXP, _read: impl FnOnce(&Self) -> R) -> R {
         unreachable!("compile-time fixture — never dispatched")
     }
 
-    unsafe fn altrep_extract_mut(_x: SEXP) -> &'static mut Self {
+    unsafe fn with_altrep_data_mut<R>(_x: SEXP, _edit: impl FnOnce(&mut Self) -> R) -> R {
         unreachable!("compile-time fixture — never dispatched")
     }
 }

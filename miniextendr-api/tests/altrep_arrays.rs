@@ -27,16 +27,16 @@ fn class_cache_distinguishes_lengths_and_retains_the_array_owner() {
             <[i32; 2] as RegisterAltrep>::get_or_init_class().ptr
         );
         assert_eq!(
-            unsafe { <[i32; 3] as AltrepExtract>::altrep_extract_ref(three.get()) },
-            &[3, 4, 5]
+            unsafe { <[i32; 3] as AltrepExtract>::with_altrep_data(three.get(), |data| *data) },
+            [3, 4, 5]
         );
 
         let pointer = <[i32; 2] as AltVec>::dataptr(two.get(), true).cast::<i32>();
         unsafe { *pointer.add(1) = 9 };
         assert_eq!(<[i32; 2] as AltInteger>::elt(two.get(), 1), 9);
         assert_eq!(
-            unsafe { <[i32; 2] as AltrepExtract>::altrep_extract_ref(two.get()) },
-            &[1, 9]
+            unsafe { <[i32; 2] as AltrepExtract>::with_altrep_data(two.get(), |data| *data) },
+            [1, 9]
         );
         let mut region = [0];
         assert_eq!(
@@ -58,11 +58,10 @@ fn every_native_array_family_exposes_its_owned_buffer() {
             ($ty:ty, $values:expr) => {{
                 let x = unsafe { OwnedProtect::new(miniextendr_api::Altrep($values).into_sexp()) };
                 assert!(x.get().is_altrep());
-                let owner = unsafe { <[$ty; 2] as AltrepExtract>::altrep_extract_ref(x.get()) };
-                assert_eq!(
-                    <[$ty; 2] as AltVec>::dataptr_or_null(x.get()),
-                    owner.as_ptr().cast()
-                );
+                let ptr = unsafe {
+                    <[$ty; 2] as AltrepExtract>::with_altrep_data(x.get(), |data| data.as_ptr())
+                };
+                assert_eq!(<[$ty; 2] as AltVec>::dataptr_or_null(x.get()), ptr.cast());
             }};
         }
         check!(i32, [1_i32, 2]);
@@ -92,8 +91,8 @@ fn non_native_arrays_use_authoritative_materialized_storage() {
         assert_eq!(<[bool; 2] as AltLogical>::elt(logical.get(), 0), i32::MIN);
         assert_eq!(<[bool; 2] as AltLogical>::no_na(logical.get()), 0);
         assert_eq!(
-            unsafe { <[bool; 2] as AltrepExtract>::altrep_extract_ref(logical.get()) },
-            &[true, false]
+            unsafe { <[bool; 2] as AltrepExtract>::with_altrep_data(logical.get(), |data| *data) },
+            [true, false]
         );
 
         let strings = unsafe {

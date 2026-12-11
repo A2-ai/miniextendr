@@ -31,10 +31,12 @@ fn native_deque_classes_read_both_segments_and_serialize_pointer_writes() {
                 unsafe { *pointer = $replacement };
                 expected[0] = $replacement;
                 assert_eq!(<VecDeque<$elem> as $family>::elt(x.get(), 0), $replacement);
-                let owner =
-                    unsafe { <VecDeque<$elem> as AltrepExtract>::altrep_extract_ref(x.get()) };
-                assert_eq!(owner.as_slices().0, expected.as_slice());
-                assert!(owner.as_slices().1.is_empty());
+                unsafe {
+                    <VecDeque<$elem> as AltrepExtract>::with_altrep_data(x.get(), |owner| {
+                        assert_eq!(owner.as_slices().0, expected.as_slice());
+                        assert!(owner.as_slices().1.is_empty());
+                    })
+                };
                 let state = unsafe {
                     OwnedProtect::new(<VecDeque<$elem> as Altrep>::serialized_state(x.get()))
                 };

@@ -14,7 +14,7 @@ use crate::altrep_traits::{
     UNKNOWN_SORTEDNESS,
 };
 use crate::sys::{self};
-use crate::{IsNA, SEXP};
+use crate::{IsNA, SEXP, SexpExt};
 
 /// Helper for ALTREP `get_region` implementations.
 ///
@@ -375,76 +375,111 @@ pub trait AltrepExtractSubset {
 
 // region: AltrepExtract - how to get &Self from an ALTREP SEXP
 
-/// How to extract a reference to `Self` from an ALTREP SEXP's data1 slot.
-///
-/// The default implementation (for types that implement `TypedExternal`) extracts
-/// via `ExternalPtr<T>` downcast from data1. Power users who want native SEXP
-/// storage can implement this trait manually, including for an unsized view
-/// that projects through a sized owner (`[T]` through `Box<[T]>`, a custom
-/// DST through its `Box`). Only the default `ExternalPtr` storage needs a
-/// sized type.
-///
-/// # Safety
-///
-/// Implementations must ensure that the returned references are valid for the
-/// duration of the ALTREP callback (i.e., the SEXP is protected by R's GC).
-///
-/// # Panics
-///
-/// The blanket implementation panics if ExternalPtr extraction fails (type
-/// mismatch, null pointer, etc.). This is a programmer error, not a runtime
-/// condition. Callers must ensure the ALTREP SEXP was created with the correct
-/// data type. The panic is caught by the ALTREP guard (`RustUnwind` or `RUnwind`)
-/// and converted to an R error. Using `AltrepGuard::Unsafe` with a type that
-/// can fail extraction is unsound.
+/// Access the Rust data behind an ALTREP. Custom storage can project through
+/// a sized owner to an unsized slice or DST. References are scoped to the
+/// supplied operation, including when a callback re-enters R.
 pub trait AltrepExtract {
-    /// Extract a shared reference from the ALTREP data1 slot.
+    /// Read the stored data.
     ///
     /// # Safety
-    ///
-    /// - `x` must be a valid ALTREP SEXP whose data1 holds data of type `Self`
-    /// - Must be called from R's main thread
-    unsafe fn altrep_extract_ref(x: crate::SEXP) -> &'static Self;
+    /// `x` must be a live ALTREP of this class on R's main thread.
+    unsafe fn with_altrep_data<R>(x: crate::SEXP, read: impl FnOnce(&Self) -> R) -> R;
 
-    /// Extract a mutable reference from the ALTREP data1 slot.
+    /// Modify the stored data exclusively.
     ///
     /// # Safety
-    ///
-    /// - `x` must be a valid ALTREP SEXP whose data1 holds data of type `Self`
-    /// - Must be called from R's main thread
-    /// - The caller must ensure no other references to the data exist
-    unsafe fn altrep_extract_mut(x: crate::SEXP) -> &'static mut Self;
+    /// `x` must be a live ALTREP of this class on R's main thread.
+    unsafe fn with_altrep_data_mut<R>(x: crate::SEXP, edit: impl FnOnce(&mut Self) -> R) -> R;
 }
 
-/// Blanket implementation for types stored in ExternalPtr (the common case).
-///
-/// This is the default storage strategy: data1 is an EXTPTRSXP wrapping a
-/// `Box<Box<dyn Any>>` holding a `RefCell<T>`, read without a borrow.
-impl<T: crate::externalptr::TypedExternal> AltrepExtract for T {
-    unsafe fn altrep_extract_ref(x: crate::SEXP) -> &'static Self {
-        // SAFETY: ALTREP callbacks are always on R's main thread, so unchecked is safe.
-        // `ExternalPtr` is a non-owning wrapper around an R SEXP — dropping it does NOT
-        // deallocate the underlying data. The data lives in the ALTREP's data1 slot,
-        // which R's GC keeps alive for the duration of the callback. So the pointer
-        // derived from `ext.as_ref_unchecked()` remains valid after `ext` is dropped.
-        // The read takes no `RefCell` borrow until #2103 measures the checked one.
-        unsafe {
-            let ext = crate::altrep_data1_as_unchecked::<T>(x)
-                .expect("ALTREP data1 ExternalPtr extraction failed");
-            &*(ext.as_ref_unchecked() as *const T)
-        }
+/// Release the cell borrow even if a provider exits through R. R runs the
+/// cleanup before returning or continuing a jump. A Rust panic is resumed
+/// after R has removed its cleanup context.
+fn with_data_borrow<G, F, R>(guard: G, op: F) -> R
+where
+    F: FnOnce(&mut G) -> R,
+{
+    use core::ffi::c_void;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    struct Call<G, F, R> {
+        guard: Option<G>,
+        op: Option<F>,
+        result: Option<std::thread::Result<R>>,
     }
 
-    unsafe fn altrep_extract_mut(x: crate::SEXP) -> &'static mut Self {
-        // SAFETY: caller guarantees x is a valid ALTREP with ExternalPtr<T> in data1
-        // and that no other references exist. ALTREP callbacks are on R's main thread.
-        // `altrep_data1_mut_unchecked` reads the value's `RefCell` with no borrow
-        // and returns a 'static reference — sound because R's GC protects the
-        // ALTREP SEXP (and thus its data1) for the callback duration.
-        unsafe {
-            crate::altrep_data1_mut_unchecked::<T>(x)
-                .expect("ALTREP data1 mutable ExternalPtr extraction failed")
-        }
+    unsafe extern "C-unwind" fn run<G, F: FnOnce(&mut G) -> R, R>(data: *mut c_void) -> SEXP {
+        let call = unsafe { &mut *data.cast::<Call<G, F, R>>() };
+        let op = call.op.take().expect("ALTREP operation called twice");
+        let value = call.guard.as_mut().expect("ALTREP borrow already released");
+        call.result = Some(catch_unwind(AssertUnwindSafe(|| op(value))));
+        SEXP::nil()
+    }
+
+    unsafe extern "C-unwind" fn release<G, F, R>(data: *mut c_void) {
+        unsafe { &mut *data.cast::<Call<G, F, R>>() }.guard.take();
+    }
+
+    let mut call = Call {
+        guard: Some(guard),
+        op: Some(op),
+        result: None,
+    };
+    let data = (&raw mut call).cast();
+    // SAFETY: the two callbacks run synchronously on R's thread. Only the
+    // borrow guard and its owner drop in cleanup, in that order.
+    unsafe {
+        sys::R_ExecWithCleanup_unchecked(run::<G, F, R>, data, release::<G, F, R>, data);
+    }
+    call.result
+        .expect("ALTREP operation did not run")
+        .unwrap_or_else(|panic| resume_unwind(panic))
+}
+
+/// Read a typed ALTREP data1 slot when it contains a live owner of the expected type.
+/// A serializable list can reattach a saved pointer. Other callbacks require live storage.
+///
+/// # Safety
+/// `x` must be a live ALTREP on R's main thread.
+#[doc(hidden)]
+#[inline]
+pub unsafe fn with_altrep_data1<T: crate::externalptr::TypedExternal, R, const REATTACH: bool>(
+    x: SEXP,
+    read: impl FnOnce(&T) -> R,
+) -> Option<R> {
+    let slot = unsafe { x.altrep_data1_raw_unchecked() };
+    if !slot.is_external_ptr() {
+        return None;
+    }
+    let owner = unsafe { crate::externalptr::ErasedExternalPtr::from_sexp(slot) };
+    // A callback can replace data1 or return its own protect-stack guard.
+    let root = owner.same_object();
+    if REATTACH && unsafe { sys::R_ExternalPtrAddr_unchecked(slot) }.is_null() {
+        // Match the checked slot accessor used by serializable list elements.
+        unsafe { crate::externalptr::ExternalPtr::<T>::wrap_sexp(slot) }?;
+    }
+    let guard = owner.downcast_ref::<T>()?;
+    Some(with_data_borrow((guard, root), |(value, _)| read(value)))
+}
+
+impl<T: crate::externalptr::TypedExternal> AltrepExtract for T {
+    #[inline]
+    unsafe fn with_altrep_data<R>(x: crate::SEXP, read: impl FnOnce(&Self) -> R) -> R {
+        unsafe { with_altrep_data1::<T, _, false>(x, read) }
+            .expect("ALTREP data1 ExternalPtr extraction failed")
+    }
+
+    #[inline]
+    unsafe fn with_altrep_data_mut<R>(x: crate::SEXP, edit: impl FnOnce(&mut Self) -> R) -> R {
+        let slot = unsafe { x.altrep_data1_raw_unchecked() };
+        assert!(slot.is_external_ptr(), "ALTREP data1 is not an ExternalPtr");
+        let owner = unsafe { crate::externalptr::ErasedExternalPtr::from_sexp(slot) };
+        // A callback can replace data1 or return its own protect-stack guard.
+        let root = owner.same_object();
+        let guard = owner
+            .downcast_mut::<T>()
+            .expect("ALTREP data1 ExternalPtr extraction failed");
+        with_data_borrow((guard, root), |(value, _)| edit(value))
     }
 }
 // endregion

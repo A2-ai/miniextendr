@@ -1,6 +1,6 @@
 # Materialization stress tests for ALTREP dataptr path.
 #
-# These tests exercise the altrep_data1_mut -> AltrepDataptr::dataptr()
+# These tests exercise the with_altrep_data_mut -> AltrepDataptr::dataptr()
 # materialization path under various conditions to catch heap corruption
 # from pointer provenance or aliasing issues.
 

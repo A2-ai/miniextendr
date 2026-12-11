@@ -49,7 +49,7 @@ macro_rules! shared_owner_tests {
                     assert_eq!(<Owner<[i32]> as AltInteger>::elt(y.get(), 1), 20);
                     assert_eq!(external[1], 20);
                     assert_eq!(
-                        <Owner<[i32]> as AltrepExtract>::altrep_extract_ref(x.get())[1],
+                        <Owner<[i32]> as AltrepExtract>::with_altrep_data(x.get(), |data| data[1]),
                         77
                     );
                 });

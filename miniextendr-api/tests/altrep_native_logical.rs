@@ -78,10 +78,11 @@ fn borrowed_native_logicals_detach_only_for_writes_and_restore_owned() {
                 .cast_const(),
             SOURCE.as_ptr()
         );
-        assert!(matches!(
-            unsafe { <Data as AltrepExtract>::altrep_extract_ref(x.get()) },
-            Cow::Borrowed(_)
-        ));
+        assert!(unsafe {
+            <Data as AltrepExtract>::with_altrep_data(x.get(), |data| {
+                matches!(data, Cow::Borrowed(_))
+            })
+        });
         // Even serialization of a borrowed source must restore owned storage.
         let state = unsafe { OwnedProtect::new(<Data as Altrep>::serialized_state(x.get())) };
         let restored = <Data as AltrepSerialize>::unserialize(state.get()).unwrap();
@@ -95,10 +96,9 @@ fn borrowed_native_logicals_detach_only_for_writes_and_restore_owned() {
         unsafe { *pointer = i32::MIN };
         assert_eq!(<Data as AltLogical>::elt(x.get(), 0), i32::MIN);
         assert_eq!(SOURCE[0], RLogical::FALSE);
-        assert!(matches!(
-            unsafe { <Data as AltrepExtract>::altrep_extract_ref(x.get()) },
-            Cow::Owned(_)
-        ));
+        assert!(unsafe {
+            <Data as AltrepExtract>::with_altrep_data(x.get(), |data| matches!(data, Cow::Owned(_)))
+        });
     });
 }
 
@@ -111,7 +111,9 @@ fn native_logical_callbacks_follow_vec_reallocation() {
         let old = <Data as AltVec>::dataptr_or_null(x.get());
         // The old allocation remains live while this distinct buffer is allocated.
         let replacement = vec![RLogical::FALSE, RLogical::NA, RLogical::from_i32(9)];
-        unsafe { *<Data as AltrepExtract>::altrep_extract_mut(x.get()) = replacement };
+        unsafe {
+            <Data as AltrepExtract>::with_altrep_data_mut(x.get(), |data| *data = replacement)
+        };
         assert_ne!(<Data as AltVec>::dataptr_or_null(x.get()), old);
         assert_eq!(<Data as Altrep>::length(x.get()), 3);
         assert_eq!(<Data as AltLogical>::elt(x.get(), 2), 9);

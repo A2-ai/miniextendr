@@ -929,8 +929,11 @@ pub struct MutableStringData {
 
 impl LowLevelAltrep for MutableStringData {
     fn length(x: SEXP) -> R_xlen_t {
-        let data = unsafe { MutableStringData::altrep_extract_ref(x) };
-        data.strings.borrow().len() as R_xlen_t
+        unsafe {
+            MutableStringData::with_altrep_data(x, |data| {
+                data.strings.borrow().len() as R_xlen_t
+            })
+        }
     }
 }
 
@@ -938,27 +941,33 @@ impl AltVec for MutableStringData {}
 
 impl AltString for MutableStringData {
     fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
-        let data = unsafe { MutableStringData::altrep_extract_ref(x) };
-        match data.strings.borrow().get(i as usize).and_then(|s| s.as_deref()) {
-            Some(s) => SEXP::charsxp(s),
-            None => SEXP::na_string(),
+        unsafe {
+            MutableStringData::with_altrep_data(x, |data| {
+                match data.strings.borrow().get(i as usize).and_then(|s| s.as_deref()) {
+                    Some(s) => SEXP::charsxp(s),
+                    None => SEXP::na_string(),
+                }
+            })
         }
     }
 
     // Enable mutation
     const HAS_SET_ELT: bool = true;
     fn set_elt(x: SEXP, i: R_xlen_t, v: SEXP) {
-        let data = unsafe { MutableStringData::altrep_extract_mut(x) };
-        if let Some(slot) = data.strings.borrow_mut().get_mut(i as usize) {
-            *slot = if v.is_na_string() {
-                None
-            } else {
-                // `v` is itself the CHARSXP being assigned — read it with
-                // `R_CHAR`, not `SexpExt::string_elt_str` (which indexes a
-                // STRSXP vector; `v` isn't one).
-                let cstr = unsafe { CStr::from_ptr(miniextendr_api::sys::R_CHAR(v)) };
-                Some(cstr.to_string_lossy().into_owned())
-            };
+        unsafe {
+            MutableStringData::with_altrep_data_mut(x, |data| {
+                if let Some(slot) = data.strings.borrow_mut().get_mut(i as usize) {
+                    *slot = if v.is_na_string() {
+                        None
+                    } else {
+                        // `v` is itself the CHARSXP being assigned — read it with
+                        // `R_CHAR`, not `SexpExt::string_elt_str` (which indexes a
+                        // STRSXP vector; `v` isn't one).
+                        let cstr = CStr::from_ptr(miniextendr_api::sys::R_CHAR(v));
+                        Some(cstr.to_string_lossy().into_owned())
+                    };
+                }
+            })
         }
     }
 }
@@ -995,8 +1004,11 @@ pub struct MutableListData {
 
 impl LowLevelAltrep for MutableListData {
     fn length(x: SEXP) -> R_xlen_t {
-        let data = unsafe { MutableListData::altrep_extract_ref(x) };
-        data.elements.xlength()
+        unsafe {
+            MutableListData::with_altrep_data(x, |data| {
+                data.elements.xlength()
+            })
+        }
     }
 }
 
@@ -1004,15 +1016,21 @@ impl AltVec for MutableListData {}
 
 impl AltList for MutableListData {
     fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
-        let data = unsafe { MutableListData::altrep_extract_ref(x) };
-        data.elements.vector_elt(i)
+        unsafe {
+            MutableListData::with_altrep_data(x, |data| {
+                data.elements.vector_elt(i)
+            })
+        }
     }
 
     // Enable mutation
     const HAS_SET_ELT: bool = true;
     fn set_elt(x: SEXP, i: R_xlen_t, v: SEXP) {
-        let data = unsafe { MutableListData::altrep_extract_ref(x) };
-        data.elements.set_vector_elt(i, v);
+        unsafe {
+            MutableListData::with_altrep_data_mut(x, |data| {
+                data.elements.set_vector_elt(i, v);
+            })
+        }
     }
 }
 
@@ -1108,8 +1126,8 @@ the same class; once R has written to a `bool` or `String` vector, it is saved
 as an ordinary vector.
 
 The owner is only safe to share while R can't write through it. Don't clone or
-downgrade it through unsafe extraction (`altrep_extract_ref` /
-`altrep_extract_mut`) once R may hold its buffer: the Rust clone would see R's
+downgrade it through unsafe extraction (`with_altrep_data` /
+`with_altrep_data_mut`) once R may hold its buffer: the Rust clone would see R's
 writes, and `Duplicate`, finding a shared owner, would give the new R vector
 the same buffer, so a write to one vector changes the other. An `Arc` doesn't
 make writing to that buffer from another thread safe either.
@@ -1417,12 +1435,13 @@ When you need to pass an ALTREP back to Rust functions:
 
 #[miniextendr]
 pub fn inspect_constant_int(x: ConstantIntDataRef) -> String {
-    format!("value={}, len={}", x.value, x.len)
+    let data = x.borrow();
+    format!("value={}, len={}", data.value, data.len)
 }
 
 #[miniextendr]
-pub fn double_constant_int(mut x: ConstantIntDataMut) {
-    x.value *= 2;
+pub fn double_constant_int(x: ConstantIntDataMut) {
+    x.borrow_mut().value *= 2;
 }
 ```
 
