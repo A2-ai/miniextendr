@@ -48,6 +48,23 @@ For targeted testing, **call the fixture directly via `get(name, envir = getName
 rather than going through `test_dir`. Keep `test_dir` for the final whole-suite sweep,
 after you've loaded everything you need.
 
+## Testing a fixture with testthat
+
+Use `with_gc_torture()` from `rpkg/tests/testthat/helper-gc-stress.R` for the
+allocations a test exercises. Compare the returned values after the call.
+This includes helpers that call `expect_*()` internally. Keep related
+operations in one block if a value must survive a later allocation.
+
+```r
+result <- with_gc_torture(miniextendr:::gc_stress_altrep_checked_borrow())
+expect_identical(result, 37L)
+```
+
+The helper restores the previous GC interval on return or error. This matters
+during the manual full-suite sweep, where `test_dir()` and its reporter run
+at the requested interval (100 by default). A targeted fixture temporarily
+collects on every allocation, then hands control back at that interval.
+
 ## Recipe — per-function sweep
 
 The gctorture/gc_stress fixtures are deliberately **unexported** (`noexport` — see
@@ -57,18 +74,25 @@ only sees exports and silently returns zero matches for these fixtures):
 
 ```r
 library(miniextendr)
-gctorture(TRUE)
+source("rpkg/tests/testthat/helper-gc-stress.R")
 
 ns <- getNamespace("miniextendr")
-funs <- ls(ns, pattern = "^test_columnar_")  # or any prefix, e.g. "^gc_stress_"
+funs <- ls(ns, pattern = "^gc_stress_")
+funs <- Filter(function(name) length(formals(get(name, envir = ns))) == 0L, funs)
 ok <- 0L
 fail <- character(0)
-for (f in funs) {
-  res <- tryCatch({ get(f, envir = ns)(); "ok" }, error = function(e) conditionMessage(e))
-  if (identical(res, "ok")) ok <- ok + 1L
-  else fail <- c(fail, sprintf("%s: %s", f, res))
+for (name in funs) {
+  fixture <- get(name, envir = ns, inherits = FALSE)
+  error <- tryCatch({
+    with_gc_torture(fixture())
+    NULL
+  }, error = conditionMessage)
+  if (is.null(error)) {
+    ok <- ok + 1L
+  } else {
+    fail <- c(fail, sprintf("%s: %s", name, error))
+  }
 }
-gctorture(FALSE)
 cat(sprintf("%d/%d ok\n", ok, length(funs)))
 if (length(fail)) cat(fail, sep = "\n")
 ```

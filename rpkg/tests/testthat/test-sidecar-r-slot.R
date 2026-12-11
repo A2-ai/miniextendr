@@ -354,10 +354,9 @@ test_that("sidecar values stay rooted under GC churn", {
 
 test_that("sidecar values stay rooted under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
   for (i in seq_len(3)) {
-    expect_null(miniextendr:::gc_stress_sidecar_fields())
+    result <- with_gc_torture(miniextendr:::gc_stress_sidecar_fields())
+    expect_null(result)
   }
 })
 
@@ -387,9 +386,6 @@ test_that("a binding can construct a fresh field receiver during GC stress", {
     rdata_sidecar_env_new(3L, 3, TRUE, "from a fresh pointer")
   }, receiver)
 
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  name <- SidecarEnv_get_name(receiver)
-  gctorture(FALSE)
+  name <- with_gc_torture(SidecarEnv_get_name(receiver))
   expect_identical(name, "from a fresh pointer")
 })

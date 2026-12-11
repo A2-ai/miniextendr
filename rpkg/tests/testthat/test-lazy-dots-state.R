@@ -131,25 +131,7 @@ test_that("state() keeps each environment it reported after forcing, under gctor
   expect_identical(miniextendr:::gc_stress_lazy_dots_state(), expected)
 
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
-  fail <- character(0L)
   for (i in seq_len(5L)) {
-    res <- tryCatch(
-      {
-        stopifnot(identical(miniextendr:::gc_stress_lazy_dots_state(), expected))
-        "ok"
-      },
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "ok")) {
-      ok <- ok + 1L
-    } else {
-      fail <- c(fail, sprintf("iteration %d: %s", i, res))
-    }
+    expect_identical(with_gc_torture(miniextendr:::gc_stress_lazy_dots_state()), expected)
   }
-  gctorture(FALSE)
-  expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
