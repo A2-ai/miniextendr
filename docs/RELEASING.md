@@ -81,19 +81,12 @@ dependencies all live inside it (the exemplar's `satellite`) or that has none
 `[patch]` for the framework siblings, or cargo fetching the git URL).
 `cargo-revendor` is never involved.
 
-How the framework crates resolve (read from `configure.ac`):
-
-- configure detects the monorepo by a **filesystem probe** that walks up ≤5
-  levels looking for `miniextendr-api/Cargo.toml` (configure.ac:463–473),
-  *not* by a `.git` ancestor. The full-repo zipball satisfies this, so the
-  siblings are found and (in pure source mode) a
-  `[patch."https://github.com/A2-ai/miniextendr"]` block redirects the three
-  crates to those local, tag-state sources.
-- The framework **version is pinned by the committed `src/rust/Cargo.lock`**
-  (shipped via `Config/build/extra-sources`); its framework entries carry
-  `source = "git+…#<sha>"`, and the vendor/offline branch reproduces that sha.
-  The unpinned `git = …` in `Cargo.toml` only decides resolution when the lock
-  is regenerated (see "Known gap").
+In a full-repository source checkout, configure looks for
+`miniextendr-api/Cargo.toml` in the parent directories. When it finds the
+framework siblings, its Cargo patch selects their code at the checked-out
+revision. This also works in a full-repository archive without a `.git`
+directory. For a build from the package directory alone, see
+[Standalone source resolution](#standalone-source-resolution).
 
 **Prerequisites:** Rust toolchain (`SystemRequirements: Cargo, rustc >= 1.88`)
 and network access. `cargo-revendor` is not needed.
@@ -130,13 +123,22 @@ At install, `configure` detects `inst/vendor.tar.xz`, the **single latch**, and
 switches to tarball mode: offline build from `vendored-sources`, no network, no
 `cargo-revendor`.
 
-**Why prefer this over Mode A:** the tarball is **self-contained and offline**.
-Vendored sources are sealed inside, so the user needs no network and no
-`cargo-revendor`, and the framework code is frozen at build time (built inside
-the monorepo, `configure` writes a `[patch."git+url"]` override and
-`cargo-revendor` vendors the framework crates from the local checkout). Mode A
-is a from-source build that still depends, at the user's machine, on a Rust
-toolchain, network access, and the committed lock sha.
+To verify a release, compare the three framework sources in the **built
+tarball's** lockfile with the commit of the release tag. The vendor step
+copies the framework from the local checkout and stamps that commit in the
+lockfile it ships alongside the vendor archive. Run the build from a clean
+checkout of the tag so the recorded revision describes those sources.
+
+```bash
+archive=miniextendr_0.2.0.tar.gz
+git rev-parse 'v0.2.0^{commit}'
+tar -xOzf "$archive" miniextendr/src/rust/Cargo.lock |
+  awk '/^name = / { pkg = $3 }
+       /^source = / && pkg ~ /^"miniextendr-(api|lint|macros)"$/ { print pkg, $3 }'
+```
+
+Each of the three source URLs should end in the commit printed by Git.
+The tarball carries its dependency sources for offline installation.
 
 > **Building release artifacts on CI** (esp. macOS): the Rust toolchain ABI must
 > match CRAN's R, or the `.so` fails to load / trips `--as-cran`. configure bakes
@@ -146,14 +148,12 @@ toolchain, network access, and the committed lock sha.
 > `minirextendr::use_release_workflow(rpkg_subdir = "rpkg")` scaffolds a
 > known-good workflow for this exact subdir layout.
 
-## Known gap
+## Standalone source resolution
 
-The framework git dependencies in `rpkg/src/rust/Cargo.toml` (and the
-`tests/model_project` / `minirextendr` fixtures) are declared **unpinned**
-(`git = "…"`, no `tag`/`rev`). Reproducibility today rests entirely on the
-committed `Cargo.lock` sha, not the manifest. If anything regenerates the lock
-during a release build (a `cargo update`, or a cargo old enough to rewrite a v4
-lock; see configure.ac:920), the framework jumps to whatever `main` HEAD is at
-that moment, silently. Pinning `tag =`/`rev =` in the manifest would make the
-release self-describing instead of lock-dependent. Track as an issue rather than
-leave implicit.
+With the `rpkg` directory alone and no vendor archive or framework siblings,
+Cargo resolves the framework from Git. The repository's checked-in
+`rpkg/src/rust/Cargo.lock` pins a specific commit, which can predate the
+release tag. The manifest declares a bare Git URL. Regenerating the lock in
+this layout can therefore select a newer framework commit. Install the
+release tarball to reproduce the framework sources built for a release.
+The standalone manifest pin is tracked in [#1079](https://github.com/A2-ai/miniextendr/issues/1079).
