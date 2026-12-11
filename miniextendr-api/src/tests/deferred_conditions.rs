@@ -3,7 +3,7 @@
 //! Every test runs on the one recorded R thread, so each starts by clearing
 //! what an earlier test may have left queued.
 
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::condition::{ConditionCall, ConditionData, RCondition, RError};
 use miniextendr_api::deferred_condition::{capture, mark, take_pending};

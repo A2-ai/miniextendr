@@ -60,7 +60,7 @@ CLASS_TRAITS = {"TypedExternal"}
 # the type, see the `macro` column for where). Used only when the type has no
 # `TryFromSexp` / `TryFromRoot` impl of its own.
 MACRO_PARAM_TYPES = {
-    "LazyDots": "bound by `LazyDots::from_wrapper_arg` (R's `...` unforced)",
+    "LazyDots": "bound by `LazyDots::__mx_from_wrapper_arg` (R's `...` unforced)",
     "Dots": "`&Dots` binds R's `...`",
     "NArgs": "filled with `nargs()`, no R formal",
     "Call": "condition-call marker, no R formal",

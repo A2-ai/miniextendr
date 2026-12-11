@@ -98,14 +98,12 @@ pub(crate) fn generate_direct_altrep_registration(
         let reg_fn_name = crate::naming::altrep_reg_fn_ident(ident);
         let entry_ident = quote::format_ident!("__MX_ALTREP_REG_ENTRY_{}", ident);
         quote! {
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
-            pub extern "C-unwind" fn #reg_fn_name() {
+            extern "C-unwind" fn #reg_fn_name() {
                 <#ident as ::miniextendr_api::altrep_registration::RegisterAltrep>::get_or_init_class();
             }
 
             #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALTREP_REGISTRATIONS), linkme(crate = ::miniextendr_api::linkme))]
-            #[doc(hidden)]
             #[allow(non_upper_case_globals)]
             static #entry_ident: ::miniextendr_api::registry::AltrepRegistration =
                 ::miniextendr_api::registry::AltrepRegistration {

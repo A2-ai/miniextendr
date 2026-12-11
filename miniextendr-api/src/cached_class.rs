@@ -104,7 +104,6 @@ pub(crate) use cached_strsxp;
 ///
 /// Used by [`cached_strsxp!`] — `pub(crate)` so the macro can reference it
 /// from any module.
-#[doc(hidden)]
 #[inline]
 pub(crate) fn permanent_charsxp(name: &std::ffi::CStr) -> crate::SEXP {
     use crate::SexpExt;

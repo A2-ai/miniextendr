@@ -36,10 +36,6 @@ impl std::fmt::Debug for StrVec<'_> {
 }
 
 impl<'a> StrVec<'a> {
-    /// Strings do not retain a pointer to a native numeric vector.
-    #[doc(hidden)]
-    pub const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = None;
-
     /// Wrap an existing `STRSXP` without additional checks.
     ///
     /// # Safety

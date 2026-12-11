@@ -4,7 +4,7 @@ error[E0277]: `Shape` has several methods that could be its constructor, and non
 17 |     pub fn circle(radius: f64) -> Self {
    |            ^^^^^^ this method returns `Self` and takes no receiver, like another method of `Shape`
    |
-help: the trait `miniextendr_api::registry::ClassConstructor<_>` is not implemented for `Shape`
+help: the trait `ClassConstructor<_>` is not implemented for `Shape`
   --> tests/ui/impl_constructor_ambiguous.rs:11:1
    |
 11 | pub struct Shape {
@@ -22,7 +22,7 @@ error[E0277]: `Shape` has several methods that could be its constructor, and non
 23 |     pub fn square(side: f64) -> Self {
    |            ^^^^^^ this method returns `Self` and takes no receiver, like another method of `Shape`
    |
-help: the trait `miniextendr_api::registry::ClassConstructor<_>` is not implemented for `Shape`
+help: the trait `ClassConstructor<_>` is not implemented for `Shape`
   --> tests/ui/impl_constructor_ambiguous.rs:11:1
    |
 11 | pub struct Shape {

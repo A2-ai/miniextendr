@@ -1,5 +1,5 @@
 //! Trait ABI callers bypass the ordinary R wrappers, so shims need preflight too.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::abi::mx_meth;
 use miniextendr_api::condition::RCondition;

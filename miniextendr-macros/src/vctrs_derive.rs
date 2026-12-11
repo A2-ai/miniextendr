@@ -1275,7 +1275,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
         /// Generated R wrapper code for vctrs S3 methods (distributed slice).
         #[doc = #source_location_doc]
         #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-        #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals, non_snake_case)]
         static #r_wrappers_const_ident: ::miniextendr_api::registry::RWrapperEntry =

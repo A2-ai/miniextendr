@@ -1522,7 +1522,7 @@ fn method_param_marker_converts_the_inner_type() {
     );
     let c_wrapper = generate_method_c_wrapper(&parsed, method).to_string();
     assert!(
-        c_wrapper.contains("let seed = :: miniextendr_api :: Checked :: from_inner (seed) ;"),
+        c_wrapper.contains("let seed = :: miniextendr_api :: Checked :: __mx_from_inner (seed) ;"),
         "{c_wrapper}"
     );
     assert!(c_wrapper.contains("let seed : i32 ="), "{c_wrapper}");

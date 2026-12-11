@@ -12,12 +12,12 @@ help: the trait `IntoDataFrame` is conditionally implemented for `&[T]`
    | impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
    | ^^^^^^^^------------------^^^^^^^^^^^^^^^^^^^^^^^^
    |         |
-   |         unsatisfied requirement introduced here: `Row: miniextendr_api::dataframe::DataFrameRowBorrow`
-note: required for `Row` to implement `miniextendr_api::dataframe::DataFrameRowBorrow`
+   |         unsatisfied requirement introduced here: `Row: DataFrameRowBorrow`
+note: required for `Row` to implement `DataFrameRowBorrow`
   --> tests/ui/derive_dataframe_borrowed_rows_needs_clone.rs:20:8
    |
 19 | #[derive(DataFrameRow)]
-   |          ------------ type parameter would need to implement `miniextendr_api::dataframe::DataFrameRowBorrow`
+   |          ------------ type parameter would need to implement `DataFrameRowBorrow`
 20 | struct Row {
    |        ^^^
    = note: required for `&[Row]` to implement `IntoDataFrame`
@@ -31,15 +31,15 @@ error[E0599]: the method `into_dataframe` exists for reference `&[Row]`, but its
   --> tests/ui/derive_dataframe_borrowed_rows_needs_clone.rs:39:18
    |
 20 | struct Row {
-   | ---------- doesn't satisfy `_: DataFrameRowBorrow`
+   | ---------- doesn't satisfy `Row: DataFrameRowBorrow`
 ...
 39 |     let _ = rows.into_dataframe();
    |                  ^^^^^^^^^^^^^^ method cannot be called on `&[Row]` due to unsatisfied trait bounds
    |
    = note: the following trait bounds were not satisfied:
-           `Row: miniextendr_api::dataframe::DataFrameRowBorrow`
+           `Row: DataFrameRowBorrow`
            which is required by `&[Row]: IntoDataFrame`
-note: the trait `miniextendr_api::dataframe::DataFrameRowBorrow` must be implemented
+note: the trait `DataFrameRowBorrow` must be implemented
   --> $WORKSPACE/miniextendr-api/src/dataframe/borrowed.rs
    |
    | pub trait DataFrameRowBorrow: Sized {
@@ -63,11 +63,11 @@ help: the following other types implement trait `IntoDataFrame`
    |
    | impl<T: DataFrameRowBorrow> IntoDataFrame for &Vec<T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&Vec<T>`
-note: required for `Event` to implement `miniextendr_api::dataframe::DataFrameRowBorrow`
+note: required for `Event` to implement `DataFrameRowBorrow`
   --> tests/ui/derive_dataframe_borrowed_rows_needs_clone.rs:27:6
    |
 25 | #[derive(DataFrameRow)]
-   |          ------------ type parameter would need to implement `miniextendr_api::dataframe::DataFrameRowBorrow`
+   |          ------------ type parameter would need to implement `DataFrameRowBorrow`
 26 | #[dataframe(tag = "kind")]
 27 | enum Event {
    |      ^^^^^
@@ -86,9 +86,9 @@ error[E0277]: `i32` is not a `#[derive(DataFrameRow)]` row, so borrowed rows of 
    |             |
    |             required by a bound introduced by this call
    |
-   = help: the trait `miniextendr_api::dataframe::DataFrameRowBorrow` is not implemented for `i32`
+   = help: the trait `DataFrameRowBorrow` is not implemented for `i32`
    = note: derive `DataFrameRow` on `i32`
-help: the following other types implement trait `miniextendr_api::dataframe::DataFrameRowBorrow`
+help: the following other types implement trait `DataFrameRowBorrow`
   --> tests/ui/derive_dataframe_borrowed_rows_needs_clone.rs:14:10
    |
 14 | #[derive(DataFrameRow)]

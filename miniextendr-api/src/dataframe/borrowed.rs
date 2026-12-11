@@ -18,7 +18,7 @@ use crate::list::List;
 /// on the **row type**.
 ///
 /// The same orphan-rule bridge as [`DataFrameRowConvert`](super::DataFrameRowConvert):
-/// the derive implements this `#[doc(hidden)]` trait on the local row type, and
+/// the derive implements this trait on the local row type, and
 /// `miniextendr_api` carries the blanket [`IntoDataFrame`] impls for `&[T]` and
 /// `&Vec<T>` below. Users call `rows.as_slice().into_dataframe()?` or
 /// `(&rows).into_dataframe()?`.
@@ -28,8 +28,8 @@ use crate::list::List;
 /// impl simply does not apply when one fails. A row with a non-`Clone` field
 /// therefore still derives, and converts as an owned `Vec<Row>`; asking for
 /// its borrowed conversion names the field type that is not `Clone`. The
-/// message below is for a row type that does not derive `DataFrameRow`.
-#[doc(hidden)]
+/// message below is for a row type that does not derive `DataFrameRow`. It is
+/// not implemented by hand.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a `#[derive(DataFrameRow)]` row, so borrowed rows of it \
                have no data.frame conversion",

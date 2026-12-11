@@ -62,8 +62,10 @@ pub trait TryFromRoot<'a>: Sized {
     /// The error reported when the R representation is not accepted.
     type Error;
 
-    /// Native storage borrowed by this conversion, for wrapper alias checks.
-    #[doc(hidden)]
+    /// Native vector storage borrowed by this conversion, if any, as for
+    /// [`TryFromSexp::NATIVE_BORROW`]: generated wrappers read it before
+    /// converting to reject aliased mutable borrows. It defaults to none; a
+    /// conversion that keeps a reference into R's storage forwards its leaf's.
     const NATIVE_BORROW: Option<NativeBorrow> = None;
 
     /// Convert without allowing an R-backed borrow to outlive `root`.
@@ -170,8 +172,7 @@ impl<'a> TryFromRoot<'a> for Cow<'a, str> {
 /// the others read a list. One `Vec<E>` impl over this trait, rather than one
 /// impl per element shape, keeps a nested `Vec<Vec<..>>` from sending type
 /// inference into unbounded recursion when the element type is not yet known.
-#[doc(hidden)]
-pub trait RootedVecElement<'a>: Sized {
+pub(crate) trait RootedVecElement<'a>: Sized {
     /// Native storage the vector borrows, for wrapper alias checks.
     const NATIVE_BORROW: Option<NativeBorrow>;
 

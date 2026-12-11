@@ -1,5 +1,5 @@
 //! Re-enter the generated C boundaries while their receiver reference is live.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::condition::catch_condition;
 use miniextendr_api::externalptr::{ExternalPtrMut, ExternalPtrRef, RSidecar, Sidecar};

@@ -1,5 +1,5 @@
 //! Explicit owner receivers work for ordinary pointers and erased trait views.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::externalptr::{ErasedExternalPtr, Sidecar};
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope};

@@ -240,8 +240,7 @@ pub trait IntoRVecElement: Sized {
 /// with `Self` as the bound's self type.
 ///
 /// Plumbing for the `Vec<T>` blanket below: see the module docs (#1682).
-#[doc(hidden)]
-pub trait VecInner: Sized {
+pub(crate) trait VecInner: Sized {
     /// `<Vec<Self> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -286,8 +285,7 @@ where
 /// [`SexpError`], with `Self` as the bound's self type.
 ///
 /// Plumbing for the `Option<T>` blanket below: see the module docs (#1682).
-#[doc(hidden)]
-pub trait OptionInner: Sized {
+pub(crate) trait OptionInner: Sized {
     /// `<Option<Self> as TryFromSexp>::NATIVE_BORROW`.
     const OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Option<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -328,8 +326,7 @@ where
 ///
 /// Plumbing for the `Vec<Option<T>>` blanket below: see the module docs
 /// (#1682).
-#[doc(hidden)]
-pub trait VecOptionInner: Sized {
+pub(crate) trait VecOptionInner: Sized {
     /// `<Vec<Option<Self>> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Option<Self>> as TryFromSexp>::CHARACTER_ONLY`.

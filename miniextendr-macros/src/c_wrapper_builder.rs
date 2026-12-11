@@ -96,11 +96,12 @@ pub enum ReturnHandling {
     /// Distinct from returning `AsList<T>` explicitly only in that the wrapping is generated
     /// by the macro rather than written by the user.
     AsListOf,
-    /// Returns `T` where `T: IntoExternalPtr` -- wraps in `AsExternalPtr(result)` then converts it.
+    /// Returns `T` where `T: TypedExternal` -- wraps in `AsExternalPtr(result)` then converts it.
     ///
     /// Produced when `#[miniextendr(prefer = "externalptr")]` is used on a function returning
-    /// `T: IntoExternalPtr`. Distinct from the existing `ExternalPtr` variant (which boxes `Self`
-    /// via `ExternalPtr::new`): this variant calls `IntoExternalPtr::into_external_ptr()` on `T`.
+    /// `T: TypedExternal`, including a type whose default `IntoR` is another representation
+    /// (`#[externalptr(no_into_r)]`). Distinct from the existing `ExternalPtr` variant (which
+    /// boxes `Self`): this one wraps a value of another type.
     AsExternalPtrOf,
     /// Returns `T` where `T: RNativeType` -- wraps in `AsRNative(result)` then converts it.
     ///

@@ -171,7 +171,7 @@ impl MatchArgAlias {
 
 /// The words of a `match_arg` argument error, shared by the wrappers
 /// preamble's `.miniextendr_match_arg` / `.miniextendr_match_arg_several`
-/// ([`crate::registry::ARG_CHECK_HELPERS`], built with `concat!`) and
+/// (`registry::ARG_CHECK_HELPERS`, built with `concat!`) and
 /// [`MatchArgError::arg_error`], so R and Rust word these errors from one
 /// source (#1741). The generated conversion of a `match_arg` type words its
 /// error with `arg_error` too (#1767). `or` and `alias_for` are the words of

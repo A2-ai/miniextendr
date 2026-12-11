@@ -5872,7 +5872,7 @@ pub fn gc_stress_lazy_dots() -> Vec<String> {
     };
     let env = frame.get();
     // SAFETY: `env` is a closure frame with `...` bound, rooted by `frame`.
-    let rest = unsafe { LazyDots::from_wrapper_arg(&env) };
+    let rest = unsafe { LazyDots::__mx_from_wrapper_arg(&env) };
     let n = rest.len();
     // Read the expressions once, then allocate while only `rest` roots them.
     let _ = rest.expr(0);
@@ -5978,7 +5978,7 @@ pub fn gc_stress_lazy_dots_state() -> Vec<String> {
     };
     let env = frame.get();
     // SAFETY: `env` is a closure frame with `...` bound, rooted by `frame`.
-    let rest = unsafe { LazyDots::from_wrapper_arg(&env) };
+    let rest = unsafe { LazyDots::__mx_from_wrapper_arg(&env) };
     let given = [0, 1, 3];
     let state_name = |state: DotState<'_>| match state {
         DotState::Missing => "missing",

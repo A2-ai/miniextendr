@@ -6,7 +6,7 @@ error[E0119]: conflicting implementations of trait `AltrepLen` for type `Counts`
    |
    = note: conflicting implementation in crate `miniextendr_api`:
            - impl<T> AltrepLen for T
-             where T: miniextendr_api::altrep_data::AltrepSlice;
+             where T: AltrepSlice;
 
 error[E0119]: conflicting implementations of trait `AltIntegerData` for type `Counts`
   --> tests/ui/derive_altrep_hand_written_without_manual.rs:20:1
@@ -16,4 +16,4 @@ error[E0119]: conflicting implementations of trait `AltIntegerData` for type `Co
    |
    = note: conflicting implementation in crate `miniextendr_api`:
            - impl<T> AltIntegerData for T
-             where <<T as miniextendr_api::altrep_data::AltrepSlice>::Element as miniextendr_api::altrep_data::AltrepElement>::Family == miniextendr_api::altrep_data::family::Integer, T: miniextendr_api::altrep_data::AltrepSlice, <T as miniextendr_api::altrep_data::AltrepSlice>::Element: miniextendr_api::altrep_data::AltrepElement, <T as miniextendr_api::altrep_data::AltrepSlice>::Element: ?Sized;
+             where <<T as AltrepSlice>::Element as AltrepElement>::Family == miniextendr_api::altrep_data::family::Integer, T: AltrepSlice, <T as AltrepSlice>::Element: AltrepElement, <T as AltrepSlice>::Element: ?Sized;

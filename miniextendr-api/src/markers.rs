@@ -82,7 +82,7 @@ impl DataFrameDateTime for time::Date {}
 ///
 /// Automatically emitted by the `DataFrameRow` derive macro alongside `DataFrameRow`.
 /// The outer enum's codegen generates a `const _: ()` assertion that calls
-/// [`assert_no_payload_field_collision`] using these associated constants, producing
+/// `assert_no_payload_field_collision` using these associated constants, producing
 /// a clear compile error when an inner payload field name (after outer prefix expansion)
 /// would produce the same R column as the outer discriminant column.
 ///
@@ -94,8 +94,8 @@ impl DataFrameDateTime for time::Date {}
 /// - `TAG`: the value of `#[dataframe(tag = "...")]` on this type, or `""` if absent.
 ///   The outer macro uses this as the discriminant suffix for inner-enum nested fields.
 ///
-/// You should not implement this trait manually.
-#[doc(hidden)]
+/// You should not implement this trait manually. An error saying a type does
+/// not implement it means a nested field's type lacks `#[derive(DataFrameRow)]`.
 pub trait DataFramePayloadFields {
     /// Resolved column names contributed by this type (post-rename, pre-prefix).
     const FIELDS: &'static [&'static str];

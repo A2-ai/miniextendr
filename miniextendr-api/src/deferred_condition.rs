@@ -353,8 +353,7 @@ pub fn mark() -> usize {
 
 /// Remove and return everything queued since `mark`, oldest first. Entries
 /// below `mark` belong to enclosing calls and stay.
-#[doc(hidden)]
-pub fn take_pending(mark: usize) -> Vec<RCondition> {
+pub(crate) fn take_pending(mark: usize) -> Vec<RCondition> {
     // A nested guard inside a finalizer must not drain the enclosing call's
     // entries: they belong to its signal-capable boundary.
     if SUPPRESSED.get() != 0 {

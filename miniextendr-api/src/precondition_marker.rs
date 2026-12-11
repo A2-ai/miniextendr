@@ -63,7 +63,7 @@
 //! The guards are R text the macro writes before any type is resolved, so
 //! only the syntax `Checked<..>` / `Unchecked<..>` on the parameter selects
 //! them. The markers therefore implement neither `TryFromSexp` nor `IntoR`:
-//! the macro converts the inner `T` and wraps it (`from_inner`) before the
+//! the macro converts the inner `T` and wraps it (`__mx_from_inner`) before the
 //! call. A type alias (`type N = Checked<i32>`) or a rename is not seen as a
 //! marker, and fails to compile (E0277, no `TryFromSexp`) instead of silently
 //! following the crate default. The return-visibility markers
@@ -98,7 +98,7 @@ macro_rules! precondition_marker_impls {
             /// directly (`Checked(x)`).
             #[doc(hidden)]
             #[inline]
-            pub const fn from_inner(value: T) -> Self {
+            pub const fn __mx_from_inner(value: T) -> Self {
                 $name(value)
             }
 

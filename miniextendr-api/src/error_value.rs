@@ -309,7 +309,7 @@ pub unsafe fn result_err_condition_value(parts: ErrParts, call: Option<SEXP>) ->
 /// error itself ([`crate::__mx_conversion_arg_message!`]: a `match_arg`
 /// choice error, in the words of the R-side `match_arg` check, #1767), is
 /// the message instead of `<prefix>: <reason>`. See
-/// [`crate::condition::conversion_err_parts`] for how they combine.
+/// `condition::conversion_err_parts` for how they combine.
 ///
 /// The R-side argument checks raise the same condition from R
 /// (`.miniextendr_arg_error`, #1591), so a handler for the crate class, or
@@ -351,7 +351,7 @@ pub unsafe fn conversion_condition_value(
 /// The condition is the one `no_na`'s R guard raises
 /// (`.miniextendr_arg_error`): `kind = "conversion"`, `message` as given,
 /// the crate's `conversion_error_class` (`crate_class`) before `rust_error`,
-/// and `e$param`. See [`crate::condition::arg_check_parts`].
+/// and `e$param`. See `condition::arg_check_parts`.
 ///
 /// This is the generated code's form of the argument error: it returns the
 /// value from the conversion arm with the classes registered by the package. A function body raises

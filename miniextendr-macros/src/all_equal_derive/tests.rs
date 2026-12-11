@@ -246,7 +246,10 @@ fn derive_emits_the_entry_and_its_registration() {
     .unwrap()
     .to_string();
     let c_name = crate::naming::all_equal_c_name("Fit");
-    assert!(tokens.contains(&format!("pub unsafe extern \"C-unwind\" fn {c_name}")));
+    // Private: the wasm registry names it as an `extern` symbol, not a path.
+    let wrapper = format!("unsafe extern \"C-unwind\" fn {c_name}");
+    assert!(tokens.contains(&wrapper));
+    assert!(!tokens.contains(&format!("pub {wrapper}")));
     assert!(tokens.contains(
         "1i32 => { let __mx_owner = unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } ; let __mx_data = __mx_owner . borrow () ;"
     ));

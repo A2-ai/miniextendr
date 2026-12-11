@@ -1,5 +1,5 @@
 //! A class that declines an optimized subset gets R's default subsetting.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::IntoR;
 use miniextendr_api::altrep_traits::AltVec;

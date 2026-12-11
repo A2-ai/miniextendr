@@ -132,8 +132,7 @@ unsafe fn new_altstring_cache(n: crate::R_xlen_t) -> crate::SEXP {
 ///
 /// `data2` is a live ALTREP's data2, kept reachable by the caller, on R's
 /// main thread. The result is unprotected.
-#[doc(hidden)]
-pub unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
+pub(crate) unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
     use crate::SexpExt;
 
     if data2.type_of() != crate::SEXPTYPE::STRSXP {

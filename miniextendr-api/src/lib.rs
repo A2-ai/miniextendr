@@ -224,6 +224,8 @@
 pub use linkme;
 
 // Procedural macros (re-exported from miniextendr-macros)
+#[doc(hidden)]
+pub use miniextendr_macros::__mx_trait_impl_expand;
 #[doc(inline)]
 pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
@@ -244,8 +246,6 @@ pub use miniextendr_macros::reexport;
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
-#[doc(hidden)]
-pub use miniextendr_macros::{__MxNativeExternalPtr, __mx_trait_impl_expand};
 #[doc(inline)]
 pub use miniextendr_macros::{IsNA, RNativeType};
 // Note: RFactor derive macro is re-exported - it shares the name with the RFactor trait
@@ -393,11 +393,6 @@ impl AltrepPkgName {
     }
 }
 
-/// Opaque handle for ALTREP package name.
-/// Use `ALTREP_PKG_NAME.as_ptr()` to get the C string pointer.
-#[doc(hidden)]
-pub static ALTREP_PKG_NAME: AltrepPkgName = AltrepPkgName;
-
 /// Set the ALTREP package name. Called from C entrypoint.
 /// # Safety
 /// The provided pointer must point to a valid null-terminated C string
@@ -409,9 +404,8 @@ pub static ALTREP_PKG_NAME: AltrepPkgName = AltrepPkgName;
 /// remain valid across those calls. We keep the session-lifetime contract
 /// because we don't track which registrations are still pending; a string
 /// literal passed from C satisfies both.
-#[doc(hidden)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn miniextendr_set_altrep_pkg_name(name: *const std::ffi::c_char) {
+unsafe extern "C" fn miniextendr_set_altrep_pkg_name(name: *const std::ffi::c_char) {
     let name = if name.is_null() {
         c"unknown".as_ptr()
     } else {
@@ -432,8 +426,7 @@ pub fn altrep_dll_info() -> *mut sys::DllInfo {
 }
 
 /// Store the DllInfo pointer during package init.
-#[doc(hidden)]
-pub fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
+pub(crate) fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
     ALTREP_DLL_INFO.store(dll.cast(), Ordering::Release);
 }
 
@@ -541,9 +534,10 @@ macro_rules! report_growth {
 ///
 /// # Safety
 ///
-/// Expands to an `unsafe` block. Must be reached from the R
-/// main thread — the underlying FFI is `#[r_ffi_checked]`, so a call from
-/// another thread panics before it reaches R.
+/// `code` and `env` are evaluated first, outside the macro's `unsafe` block, so
+/// an unsafe operation in them still needs the caller's own `unsafe`. Must be
+/// reached from the R main thread — the underlying FFI is `#[r_ffi_checked]`,
+/// so a call from another thread panics before it reaches R.
 ///
 /// # Example
 ///
@@ -557,16 +551,23 @@ macro_rules! report_growth {
 #[macro_export]
 macro_rules! r_str {
     ($code:expr $(,)?) => {
-        unsafe {
-            $crate::expression::r_eval_str(
-                ::core::convert::AsRef::<str>::as_ref(&$code),
-                $crate::sys::R_GlobalEnv,
-            )
+        match $code {
+            // A caller's own `unsafe` block may already surround the macro.
+            #[allow(unused_unsafe)]
+            code => unsafe {
+                $crate::expression::r_eval_str(
+                    ::core::convert::AsRef::<str>::as_ref(&code),
+                    $crate::sys::R_GlobalEnv,
+                )
+            },
         }
     };
     ($code:expr, env = $env:expr $(,)?) => {
-        unsafe {
-            $crate::expression::r_eval_str(::core::convert::AsRef::<str>::as_ref(&$code), $env)
+        match ($code, $env) {
+            #[allow(unused_unsafe)]
+            (code, env) => unsafe {
+                $crate::expression::r_eval_str(::core::convert::AsRef::<str>::as_ref(&code), env)
+            },
         }
     };
 }
@@ -976,15 +977,13 @@ pub use adapter_traits::{
 
 /// This is used to ensure the macros of `miniextendr-macros` treat this crate as a "user crate"
 /// atleast in the `macro_coverage`
-#[doc(hidden)]
 extern crate self as miniextendr_api;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(feature = "macro-coverage")]
-#[doc(hidden)]
-pub mod macro_coverage;
+mod macro_coverage;
 
 /// The crate-root marker `miniextendr_init!` defines in a package crate, for
 /// the `#[miniextendr]` items of `macro_coverage`: under `serde` their `Err`

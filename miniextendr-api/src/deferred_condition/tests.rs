@@ -2,7 +2,7 @@
 //! a fresh thread, so it starts with an empty queue. `defer` sends from that
 //! thread (it is not R's main thread); the typed payloads, the `defer_*!`
 //! macros and the channel from other threads are covered on R's main thread
-//! by `tests/deferred_conditions.rs`.
+//! by `src/tests/deferred_conditions.rs`.
 
 use super::*;
 

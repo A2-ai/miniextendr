@@ -412,7 +412,7 @@ pub(crate) fn static_lifetime(ty: &syn::Type) -> Option<&syn::Lifetime> {
 ///
 /// The parameter is R's `...` at its position: the R wrapper passes
 /// `environment()` there (`RArgumentBuilder::build_call_args_vec`), and the C
-/// wrapper binds it with `LazyDots::from_wrapper_arg`.
+/// wrapper binds it with `LazyDots::__mx_from_wrapper_arg`.
 pub(crate) fn is_lazy_dots_marker(ty: &syn::Type) -> bool {
     let syn::Type::Path(p) = ty else {
         return false;
@@ -631,8 +631,8 @@ impl ParamMarker {
     /// holding an `NA` before converting it.
     pub(crate) fn wrap(self, value: &syn::Ident) -> proc_macro2::TokenStream {
         match self {
-            Self::Checked => quote::quote!(::miniextendr_api::Checked::from_inner(#value)),
-            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::from_inner(#value)),
+            Self::Checked => quote::quote!(::miniextendr_api::Checked::__mx_from_inner(#value)),
+            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::__mx_from_inner(#value)),
             // SAFETY (of the emitted `unsafe`): the C wrapper ran the
             // marker's `__mx_any_na` check on the argument before converting
             // it, and returned the argument error when it held an `NA`.

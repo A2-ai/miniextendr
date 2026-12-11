@@ -191,7 +191,7 @@ On a struct, `prefer = "..."` selects what `#[miniextendr]` generates:
 | `prefer = "list"` | Same as `#[miniextendr(list)]`: `IntoList` + `TryFromList` + `PreferList` |
 | `prefer = "dataframe"` | Same as `#[miniextendr(dataframe)]`: `DataFrameRow` |
 | `prefer = "externalptr"` | Same as the default: `ExternalPtr` |
-| `prefer = "native"` | `ExternalPtr` without its `IntoR`, plus `PreferRNativeType` |
+| `prefer = "native"` | `ExternalPtr` with `#[externalptr(no_into_r)]`, plus `PreferRNativeType` |
 
 `prefer = "native"` still needs `RNativeType`, so it only fits a
 `#[repr(transparent)]` newtype over a native type:
@@ -208,7 +208,7 @@ pub struct Config { pub name: String, pub value: f64 }
 #[repr(transparent)]
 #[derive(Clone, Copy, RNativeType)]
 pub struct Meters(f64);
-// Generates: ExternalPtr (no IntoR) + PreferRNativeType
+// Generates: ExternalPtr + #[externalptr(no_into_r)] + PreferRNativeType
 ```
 
 ## Conflicts
@@ -226,13 +226,19 @@ Alongside the conflicting-impl error, rustc reports a duplicate definition named
 `__miniextendr_conflicting_Prefer_derives__keep_ONE_or_use_call_site_As_wrappers`,
 which names the fix.
 
-Similarly, `#[derive(ExternalPtr)]` generates its own `IntoR` impl, so you cannot
-combine it with `PreferList`:
+Similarly, `#[derive(ExternalPtr)]` generates its own `IntoR` impl, so it
+conflicts with `PreferList` unless `#[externalptr(no_into_r)]` leaves that impl
+out:
 
 ```rust
 // ERROR: ExternalPtr already implements IntoR
 #[derive(ExternalPtr, PreferList)]
 pub struct AlsoBad { x: f64 }
+
+// OK: the list is the default return; `AsExternalPtr` still gives the pointer
+#[derive(ExternalPtr, IntoList, PreferList)]
+#[externalptr(no_into_r)]
+pub struct Fine { x: f64 }
 ```
 
 Use the function-level `prefer = "..."` override, or a call-site wrapper

@@ -6,7 +6,7 @@ error[E0277]: a `String` field can't share a column of `std::string::String`
    |             |
    |             `String` doesn't satisfy the trait bound
    |
-help: the trait `miniextendr_api::dataframe::SameColumn<std::string::String>` is not implemented for `String`
+help: the trait `SameColumn<std::string::String>` is not implemented for `String`
   --> tests/ui/derive_dataframe_enum_shadowed_std_name.rs:10:1
    |
 10 | pub struct String(std::string::String);
@@ -19,7 +19,7 @@ error[E0277]: a `String` field can't share a column of `std::string::String`
 16 |     Local { label: String },
    |                    ^^^^^^ the same-named fields of every variant share one column, typed as the first variant writes it
    |
-help: the trait `miniextendr_api::dataframe::SameColumn<std::string::String>` is not implemented for `String`
+help: the trait `SameColumn<std::string::String>` is not implemented for `String`
   --> tests/ui/derive_dataframe_enum_shadowed_std_name.rs:10:1
    |
 10 | pub struct String(std::string::String);

@@ -11,7 +11,7 @@
 //! evaluated in a fresh environment, so the comparison is against the text the
 //! wrappers file ships, not a copy of it.
 
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};

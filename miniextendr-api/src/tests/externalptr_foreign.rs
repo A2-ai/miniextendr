@@ -1,5 +1,5 @@
 //! Reject live foreign addresses before treating them as Rust-owned boxes.
-mod r_test_utils;
+use super::r_test_utils;
 
 use miniextendr_api::externalptr::{Sidecar, TypeMismatchError};
 use miniextendr_api::gc_protect::ProtectScope;

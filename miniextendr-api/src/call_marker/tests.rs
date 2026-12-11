@@ -8,10 +8,10 @@ fn markers_are_transparent_over_sexp() {
         std::mem::size_of::<SEXP>()
     );
     let raw = SEXP::null();
-    let call = Call::from_sexp(raw);
+    let call = Call::__mx_from_sexp(raw);
     assert_eq!(call.sexp(), raw);
     assert_eq!(SEXP::from(call), raw);
-    let caller = CallerCall::from_sexp(raw);
+    let caller = CallerCall::__mx_from_sexp(raw);
     assert_eq!(Call::from(caller), call);
     assert_eq!(*caller, raw);
 }

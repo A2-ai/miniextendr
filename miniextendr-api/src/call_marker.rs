@@ -83,7 +83,7 @@ macro_rules! call_marker_impls {
             /// reason to.
             #[doc(hidden)]
             #[inline]
-            pub const fn from_sexp(call: SEXP) -> Self {
+            pub const fn __mx_from_sexp(call: SEXP) -> Self {
                 $name(call)
             }
 

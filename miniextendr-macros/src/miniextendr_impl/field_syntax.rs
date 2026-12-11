@@ -1120,10 +1120,9 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
     let mut entries = quote! {
         #(#cfg_attrs)*
         #[doc = #doc]
-        #[doc(hidden)]
         #[unsafe(no_mangle)]
         #[allow(non_snake_case)]
-        pub unsafe extern "C-unwind" fn #c_ident(
+        unsafe extern "C-unwind" fn #c_ident(
             x: ::miniextendr_api::SEXP,
             name: ::miniextendr_api::SEXP,
             none: ::miniextendr_api::SEXP,
@@ -1156,7 +1155,6 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
         }
 
         #(#cfg_attrs)*
-        #[doc(hidden)]
         #registration
     };
 
@@ -1184,10 +1182,9 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
         entries.extend(quote! {
             #(#cfg_attrs)*
             #[doc = #doc]
-            #[doc(hidden)]
             #[unsafe(no_mangle)]
             #[allow(non_snake_case)]
-            pub unsafe extern "C-unwind" fn #c_ident(
+            unsafe extern "C-unwind" fn #c_ident(
                 x: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
                 let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
@@ -1215,7 +1212,6 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
             }
 
             #(#cfg_attrs)*
-            #[doc(hidden)]
             #registration
         });
     }

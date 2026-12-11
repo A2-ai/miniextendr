@@ -572,6 +572,23 @@ not make `ExternalPtr<ManuallyDrop<T>>` interchangeable with `ExternalPtr<T>`.
 
 The `IntoExternalPtr` marker trait triggers a blanket `IntoR` implementation that wraps the value in `ExternalPtr<T>` when returning from `#[miniextendr]` functions. `#[derive(ExternalPtr)]` implements both `TypedExternal` and `IntoExternalPtr`.
 
+`#[externalptr(no_into_r)]` leaves out `IntoExternalPtr` (and the `IntoR` of
+`Vec<T>` that comes with it), so the type can take another `IntoR`: a Prefer
+derive, or one written by hand. The type keeps everything else the derive
+generates, and `AsExternalPtr(value)` still returns it as an external pointer:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{ExternalPtr, PreferRNativeType, RNativeType};
+
+#[derive(ExternalPtr, PreferRNativeType, Clone, Copy, RNativeType)]
+#[externalptr(no_into_r)]
+#[repr(transparent)]
+pub struct Meters(f64);
+```
+
+`#[miniextendr(prefer = "native")]` on a struct expands to exactly this.
+
 ## Concrete Type Safety and Cross-Package Dispatch
 
 `ExternalPtr<T>` stores `Box<Box<dyn Any>>`. `wrap_sexp()` asks that `Any`
