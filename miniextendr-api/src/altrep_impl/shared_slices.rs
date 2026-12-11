@@ -83,7 +83,8 @@ macro_rules! impl_shared_slice {
         super::builtins::impl_register_altrep_builtin!($owner<[$elem]>, $class);
 
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
+        #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
+        #[cfg_attr(target_arch = "wasm32", allow(non_snake_case))]
         pub extern "C-unwind" fn $register() {
             <$owner<[$elem]> as RegisterAltrep>::get_or_init_class();
         }
@@ -94,7 +95,7 @@ macro_rules! impl_shared_slice {
                 )]
         static $entry: crate::registry::AltrepRegistration = crate::registry::AltrepRegistration {
             register: $register,
-            symbol: stringify!($register),
+            symbol: concat!("::", module_path!(), "::", stringify!($register)),
         };
     };
 }

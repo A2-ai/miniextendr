@@ -39,7 +39,8 @@ use std::fmt::Write as _;
 // 3: ALTREP registration function pointers use the C-unwind ABI.
 // 4: Trait vtable symbols preserve crate, trait and type spelling (#1778).
 // 5: Runtime receiver classes for package-defined no-handle conditions.
-const GENERATOR_VERSION: u32 = 5;
+// 6: Built-in ALTREP registrations use Rust paths instead of exported C symbols.
+const GENERATOR_VERSION: u32 = 6;
 
 /// Pre-extracted, host-side view of one `R_CallMethodDef`.
 ///
@@ -78,9 +79,9 @@ pub struct TraitDispatchRow {
 /// pub static MX_RECEIVER_CLASSES_WASM: &[(&str, &str)] = &[ ... ];
 /// ```
 ///
-/// Every fn / static referenced from a slice gets a matching `extern` decl —
-/// the WASM linker resolves them against the user crate's `#[no_mangle]`
-/// exports. `conversion_error_class` is the crate's `conversion_error_class`
+/// Package registrations get a matching `extern` declaration resolved against
+/// their C symbols. Built-in ALTREP registrations use an absolute Rust path
+/// into this package’s copy of the runtime. `conversion_error_class` is the crate's `conversion_error_class`
 /// (the `MX_CONVERSION_ERROR_CLASS` entry), which the raising guards resolve
 /// an `arg_error!`'s classes from (#1768).
 pub fn format_wasm_registry(
@@ -208,7 +209,9 @@ fn format_extern_registration_block(
     // direct assignment to `AltrepRegistration.register`. The dispatcher
     // calls them on R's main thread inside the package-init unwind boundary.
     for row in altrep_regs {
-        writeln!(out, "    pub safe fn {}();", row.symbol).unwrap();
+        if !row.symbol.starts_with("::") {
+            writeln!(out, "    pub safe fn {}();", row.symbol).unwrap();
+        }
     }
     // Vtable shape is opaque from wasm_registry.rs' perspective — we only
     // need the address. Declaring as `u8` is the convention used in the
