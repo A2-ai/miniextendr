@@ -17,5 +17,5 @@ trait_env_rec
 \description{
 An object for \code{value}, which must not be negative.
 
-A label for the class.
+\code{trait_env_rec$ClassEnvStatics$label()}: A label for the class.
 }
