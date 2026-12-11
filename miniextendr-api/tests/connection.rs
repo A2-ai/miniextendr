@@ -9,7 +9,7 @@ use miniextendr_api::connection::{
 };
 use miniextendr_api::expression::RCall;
 use miniextendr_api::sys::R_CONNECTIONS_VERSION;
-use miniextendr_api::{IntoR, OwnedProtect, TryFromSexp};
+use miniextendr_api::{IntoR, OwnedProtect, SexpExt, TryFromSexp};
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, Cursor, Read, Write};
 use std::rc::Rc;
@@ -96,6 +96,31 @@ fn boxed_read_stream_preserves_position_eof_and_drop() {
         assert_eq!(drops.get(), 1);
         RCall::new("gc").eval_base().unwrap();
         assert_eq!(drops.get(), 1);
+    });
+}
+
+/// Compare release builds with the same R and input. Timing is printed for a
+/// maintainer run; normal CI has no wall-clock threshold (#2045).
+#[test]
+#[ignore = "readLines throughput measurement"]
+fn read_lines_throughput() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let input = format!("{}\n", "a".repeat(79)).repeat(25_000).into_bytes();
+        let mut elapsed = Vec::new();
+        for _ in 0..9 {
+            let conn = OwnedProtect::new(
+                RConnectionIo::new(Cursor::new(input.clone()))
+                    .mode("r")
+                    .build_read(),
+            );
+            let start = std::time::Instant::now();
+            let lines =
+                OwnedProtect::new(RCall::new("readLines").arg(conn.get()).eval_base().unwrap());
+            elapsed.push(start.elapsed());
+            assert_eq!(lines.get().len(), 25_000);
+            RCall::new("close").arg(conn.get()).eval_base().unwrap();
+        }
+        eprintln!("readLines 2 MB: {elapsed:?}");
     });
 }
 
