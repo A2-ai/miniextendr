@@ -290,7 +290,7 @@ removed symbol (i.e. after the dep updates its minimum LLVM version).
 
 > **Note on `stub.c` purpose:** `stub.c` already exists in every miniextendr
 > scaffold to provide the `miniextendr_anchor` force-link symbol (see
-> [Entrypoint](ENTRYPOINT.md#the-stubc-file)). The abort stubs above are a
+> [Entrypoint](ENTRYPOINT.md#the-c-registration-stub)). The abort stubs above are a
 > *separate* use: satisfying linker references to removed/missing native
 > symbols. Both uses live in the same `stub.c`.
 

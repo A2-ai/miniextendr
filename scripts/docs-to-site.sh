@@ -140,7 +140,7 @@ find "$CONTENT_DIR" -maxdepth 1 -name '*.md' ! -name '_index.md' -delete
 for doc in "$DOCS_DIR"/*.md; do
   basename=$(basename "$doc" .md)
 
-  # Skip README — it's the repo readme, not a doc page
+  # docs/README.md is the documentation index, served by manual/_index.md.
   [ "$basename" = "README" ] && continue
 
   # Extract title from first # heading
@@ -163,16 +163,36 @@ for doc in "$DOCS_DIR"/*.md; do
     echo "+++"
     echo ""
     # Skip the first line (# Title) and any blank line immediately after.
-    # Also rewrite cross-doc links: FOO_BAR.md → ../foo-bar/ so they resolve
-    # correctly in Zola (which serves pages at /manual/foo-bar/, not /manual/FOO_BAR.md).
+    # Use Zola content links so its checker resolves both pages and fragments.
     tail -n +2 "$doc" | sed '1{
 /^$/d
-}' | perl -pe '
-  s{\(([A-Z][A-Z0-9_]+)\.md(#[^)]+)?\)}{
-    my ($name, $anchor) = ($1, $2 // "");
-    my $slug = lc($name) =~ s/_/-/gr;
-    "(../$slug/$anchor)"
-  }ge
+}' | DOCS_DIR="$DOCS_DIR" perl -MCwd=abs_path -MFile::Spec -pe '
+  if (/^ {0,3}(\x60{3,}|~{3,})/) {
+    if (!$fence) { $fence = $1 }
+    elsif (index($1, $fence) == 0 && /^\s*[\x60~]+\s*$/) { $fence = "" }
+    next;
+  }
+  next if $fence;
+  s{
+    (\x60+)[^\n]*?\1(*SKIP)(*F) |
+    ((?:\]\(|^[ ]{0,3}\[[^]]+\]:\s*)<?)
+    ((?![a-zA-Z][a-zA-Z0-9+.-]*:|/|@/)[^<>\s)#]+)
+    (\#[^>\s)]*)?(?=>?(?:[)\s]|$))
+  }{
+    my ($prefix, $path, $fragment) = ($2, $3, $4 // "");
+    $path =~ s{^\./}{};
+    if ($path =~ m{/} || $path !~ /\.md$/) {
+      my $file = "$ENV{DOCS_DIR}/$path";
+      die "Missing repository link target: $file\n" unless -e $file;
+      $path = File::Spec->abs2rel(abs_path($file), abs_path("$ENV{DOCS_DIR}/.."));
+      die "Link target outside repository: $file\n" if $path =~ m{^\.\.(?:/|$)};
+      my $view = -d $file ? "tree" : "blob";
+      "${prefix}https://github.com/A2-ai/miniextendr/$view/main/$path$fragment";
+    } else {
+      my $page = $path eq "README.md" ? "_index.md" : lc($path) =~ s/_/-/gr;
+      "$prefix\@/manual/$page$fragment";
+    }
+  }gex;
 '
   } > "$CONTENT_DIR/${slug}.md"
 done

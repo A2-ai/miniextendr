@@ -29,11 +29,10 @@ correct. You no longer need to `git add site/content/manual/`.
 (`cd site && zola serve`) do **not** call `docs-to-site.sh`. Run the
 script by hand when previewing doc edits locally.
 
-Inter-doc links in `docs/*.md` use bare `UPPERCASE.md` references
-(house style). `docs-to-site.sh` rewrites these to Zola-compatible
-`../kebab-case/` paths during conversion, so `[SAFETY.md](SAFETY.md)`
-in a doc becomes `[SAFETY.md](../safety/)` in the generated page.
-Anchor fragments (`GAPS.md#41-r-...`) are preserved.
+Write inter-doc links using the file name in `docs/`. The manual generator
+turns `SAFETY.md` and `./SAFETY.md` into `@/manual/safety.md` so Zola can
+check the page and its anchor. `README.md` points to the manual index.
+Links up to repository files or directories point to their GitHub locations.
 
 Verify links after editing:
 

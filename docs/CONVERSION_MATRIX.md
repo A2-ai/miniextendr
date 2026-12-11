@@ -466,7 +466,7 @@ implement `Into<RValue>` also give the tuple an owned unnamed-list conversion
 for condition data. Heterogeneous tuples have no single native atomic layout
 or missing-value sentinel, so they do not implement `RNativeType` or `IsNA`.
 
-#### `Vec<Option<C>>` for collection element types
+#### Optional collections as vector elements
 
 `Vec<Option<C>>` where `C` is a collection lands as a VECSXP list-column. `Some(c)` becomes the element's normal `IntoR` output; `None` becomes `R_NilValue` (NULL). The wrap is required by enum `DataFrameRow` align codegen, which represents every column as `Vec<Option<T>>` so non-payload variants can NA-fill.
 

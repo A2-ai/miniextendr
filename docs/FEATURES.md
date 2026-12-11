@@ -1184,8 +1184,8 @@ Feature implications (automatically enabled):
 
 ## Known Limitations
 
-- **`connections` is experimental.** R reserves the right to change the connection ABI without backward compatibility. Always check `R_CONNECTIONS_VERSION`. See [GAPS.md](GAPS.md#41-r-connections-api-experimental).
-- **Feature-gated modules** require path-based module switching with `#[cfg]` on `mod` declarations. See [GAPS.md](GAPS.md#13-feature-gated-module-entries).
+- **`connections` is experimental.** R reserves the right to change the connection ABI without backward compatibility. Always check `R_CONNECTIONS_VERSION`. See [GAPS.md, section 4.1](GAPS.md#4-incomplete-features).
+- **Feature-gated modules** require path-based module switching with `#[cfg]` on `mod` declarations. See [GAPS.md, section 1.3](GAPS.md#1-macro-limitations).
 
 See [GAPS.md](GAPS.md) for the full catalog of known limitations.
 

@@ -87,7 +87,7 @@ keyed by it, and under the `serde` feature every generated `Err` arm names it,
 so call the macro at the crate root (`lib.rs`), not inside a module. See
 [CONDITIONS.md](CONDITIONS.md#field-types-and-shared-shapes).
 
-## The `stub.c` File
+## The C registration stub
 
 R's build system requires at least one `.c` file in `src/` to invoke the
 linker. Since all entry points are now defined in Rust, we include a minimal

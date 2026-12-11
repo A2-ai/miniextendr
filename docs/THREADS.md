@@ -287,7 +287,7 @@ Source: `miniextendr-api/src/thread.rs` (init and shutdown),
 
 ## Known Limitations
 
-- **Async/await is not supported.** R's C API is single-threaded and synchronous; use blocking I/O or R-level parallelism (mirai, callr). See [GAPS.md](GAPS.md#43-asyncawait-support).
+- **Async/await is not supported.** R's C API is single-threaded and synchronous; use blocking I/O or R-level parallelism (mirai, callr). See [GAPS.md, section 4.3](GAPS.md#4-incomplete-features).
 - Hand-written `extern "C-unwind"` entry points own their panic boundary. A Rust-ABI export can return a joined panic through [`join_result`](#main-thread-invariant).
 - **Debug-only SEXP thread assertions** mean release builds may not detect SEXP access from wrong threads. Checked FFI wrappers provide runtime checks in all build modes.
 
