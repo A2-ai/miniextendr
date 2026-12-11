@@ -5388,6 +5388,7 @@ pub fn expand_impl(
             ::miniextendr_api::registry::ClassBlockEntry {
                 rust_type: ::core::stringify!(#type_ident),
                 type_path: || ::core::any::type_name::<#type_ident>(),
+                class_system: #class_system_str,
                 r_class_name: #r_class_name_str,
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,

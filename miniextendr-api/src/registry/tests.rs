@@ -176,6 +176,8 @@ fn class_name_index_preserves_case_distinct_r_class_names() {
 fn sidecar_accessors_follow_the_field_syntax() {
     let entry =
         |rust_type, exported, internal, internal_read_only, source_line| SidecarAccessorsEntry {
+            type_path: widget_path,
+            integration_system: None,
             rust_type,
             exported,
             internal,
@@ -220,7 +222,7 @@ fn sidecar_accessors_follow_the_field_syntax() {
         class("Frozen", false, false),
         class("Frozen", true, true),
     ];
-    let fragments = sidecar_accessor_fragments(&accessors, &classes);
+    let fragments = sidecar_accessor_fragments(&accessors, &classes, &[]).unwrap();
     let contents: Vec<&str> = fragments.iter().map(|f| f.content.as_ref()).collect();
     assert_eq!(
         contents,
@@ -233,9 +235,35 @@ fn sidecar_accessors_follow_the_field_syntax() {
     );
     // A type no impl block registers keeps its exported accessors.
     assert_eq!(
-        sidecar_accessor_fragments(&accessors, &[])[0].content,
+        sidecar_accessor_fragments(&accessors, &[], &[]).unwrap()[0].content,
         "exported Fields"
     );
+}
+
+/// Only the impl of this concrete type can conflict with its derive.
+#[test]
+fn sidecar_integration_matches_the_concrete_class_impl() {
+    let entry = SidecarAccessorsEntry {
+        rust_type: "Widget",
+        type_path: widget_path,
+        integration_system: Some("s7"),
+        exported: "accessors",
+        internal: "",
+        internal_read_only: "",
+        source_file: "fields.rs",
+        source_line: 8,
+    };
+    let mut matched = widget_block(10, "", "");
+    matched.class_system = "s7";
+    let mut other = widget_block(12, "", "");
+    other.type_path = other_widget_path;
+    for blocks in [&[][..], &[matched, other][..]] {
+        assert_eq!(
+            sidecar_accessor_fragments(std::slice::from_ref(&entry), &[], blocks).unwrap()[0]
+                .content,
+            "accessors"
+        );
+    }
 }
 
 /// The routines R registers keep every `MX_CALL_DEFS` entry and leave out
@@ -2537,6 +2565,7 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
     ClassBlockEntry {
         rust_type: "Widget",
         type_path: widget_path,
+        class_system: "env",
         r_class_name: "Widget",
         source_file: "lib.rs",
         source_line: line,
