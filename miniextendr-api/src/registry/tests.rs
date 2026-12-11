@@ -551,6 +551,7 @@ fn hand_written(name: &str, text: &str) -> HandWrittenFile {
     HandWrittenFile {
         name: name.to_string(),
         text: text.to_string(),
+        bindings: None,
     }
 }
 
@@ -618,7 +619,8 @@ fn hand_written_r_files_are_the_installed_code_files() {
     let root =
         std::env::temp_dir().join(format!("miniextendr-hand-written-{}", std::process::id()));
     let r_dir = root.join("R");
-    std::fs::create_dir_all(r_dir.join("unix")).unwrap();
+    std::fs::create_dir_all(r_dir.join(std::env::consts::FAMILY)).unwrap();
+    let os_file = format!("{}/os.R", std::env::consts::FAMILY);
     let written: [(&str, &[u8]); 9] = [
         ("zz.R", b"zz <- function() NULL\n"),
         ("pkg-wrappers.R", b"generated <- function() NULL\n"),
@@ -628,18 +630,21 @@ fn hand_written_r_files_are_the_installed_code_files() {
         ("_draft.R", b"draft <- function() NULL\n"),
         ("notes.txt", b"notes <- function() NULL\n"),
         ("pkg-wrappers.tmp", b"tmp <- function() NULL\n"),
-        ("unix/os.R", b"os <- function() NULL\n"),
+        (&os_file, b"os <- function() NULL\n"),
     ];
     for (name, text) in written {
         std::fs::write(r_dir.join(name), text).unwrap();
     }
     let elsewhere = root.join("tmp").join("pkg-wrappers.R");
 
-    let files = hand_written_r_files(&r_dir, &elsewhere);
+    let files = hand_written_r_files(&r_dir, &elsewhere, None);
     std::fs::remove_dir_all(&root).unwrap();
 
     let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
-    assert_eq!(names, ["R/a.r", "R/latin1.R", "R/zz.R"]);
+    assert_eq!(
+        names,
+        ["R/a.r", "R/latin1.R", &format!("R/{os_file}"), "R/zz.R"]
+    );
     assert_eq!(files[1].text, "caf\u{fffd} <- function() \"\u{fffd}\"\n");
 }
 

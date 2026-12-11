@@ -101,7 +101,7 @@ hand-maintained.
 Makevars
   → cargo build --lib                            (staticlib)
   → R links $(SHLIB) = <pkg>.so                  (stub.o + staticlib)
-  → Rscript ../tools/write-wrappers.R $(SHLIB)   (only when $(SHLIB) was relinked)
+  → Rscript ../tools/write-wrappers.R $(SHLIB)   (after a relink or a change to hand-written R files)
       → dyn.load + miniextendr_write_wrappers    (walks linkme #[distributed_slice] tables)
       → R/miniextendr-wrappers.R + src/rust/wasm_registry.rs (rewritten only on content change)
 ```

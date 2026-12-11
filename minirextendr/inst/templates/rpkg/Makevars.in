@@ -44,6 +44,7 @@ FEATURES_RECORD = $(ABS_TOP_SRCDIR)/tools/cargo-features
 # leaves the R code as it was (a Rust body edit), and each later install would
 # reload $(SHLIB) and regenerate again. The stamp records that the pass ran.
 WRAPPERS_STAMP = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-wrappers
+WRAPPERS_INPUTS = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-r-inputs
 ## ----------------------------------------------------------------------
 export CARGO_HOME
 
@@ -140,7 +141,22 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 	fi; \
 	test -f "$(CARGO_AR)"
 
-# R wrapper + wasm32 snapshot generation, run whenever $(SHLIB) was relinked.
+# The wrapper writer also reads the package's hand-written R files. Record
+# the filenames and checksums so adding, editing or removing one reruns the
+# writer without relinking, even when a checkout preserves its old mtime.
+$(WRAPPERS_INPUTS): FORCE_CARGO
+	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
+	@set -e; export LC_ALL=C; set --; \
+	for file in ../R/* ../R/unix/* ../R/windows/*; do \
+	  case "$$file" in ../R/@PACKAGE_NAME@-wrappers.R) continue ;; *.[RrSs]|*.q) ;; *) continue ;; esac; \
+	  if [ -f "$$file" ]; then set -- "$$@" "$$file"; fi; \
+	done; \
+	inputs=''; if [ "$$#" -gt 0 ]; then inputs=$$(cksum "$$@"); fi; \
+	if [ ! -f "$@" ] || [ "$$inputs" != "$$(cat "$@")" ]; then \
+	  printf '%s\n' "$$inputs" > "$@.tmp" && mv "$@.tmp" "$@"; \
+	fi
+
+# R wrapper + wasm32 snapshot generation after a relink or a hand-written R edit.
 # tools/write-wrappers.R loads $(SHLIB) and calls its registered writers, which
 # write R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs from the
 # linkme #[distributed_slice] tables that stub.c force-loads into $(SHLIB)
@@ -162,7 +178,7 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 # cannot dyn.load, so the build uses the files a host install generated. The
 # test is a shell `if`, not a make conditional, so this Makevars stays portable
 # POSIX make (no "SystemRequirements: GNU make").
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD)
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
 	@if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
 	  echo "wasm32 install: using the pre-generated R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs"; \
 	else \

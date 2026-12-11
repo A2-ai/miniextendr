@@ -1216,8 +1216,8 @@ fn reexport_sites(entries: &[&ReexportEntry]) -> String {
 /// imported one inside its namespace, so `export(name)` would export it
 /// instead; an export alone repeats the one the re-export writes.
 ///
-/// A hand-written file is read by [`wrapper_definitions`] too, so the scan sees
-/// what that sees in generated text; every name is the file's.
+/// Hand-written files contribute their parsed bindings and explicit roxygen
+/// exports. [`wrapper_definitions`] supplies the kind of familiar generated forms.
 #[cfg(not(target_arch = "wasm32"))]
 fn reexport_conflicts(
     content: &str,
@@ -1275,12 +1275,33 @@ fn reexport_conflicts(
         let producer: Rc<str> = Rc::from(file.name.as_str());
         // A `# Generated from` comment in the file doesn't change whose the
         // names are.
-        wrapper_definitions(&file.text)
+        let lines = wrapper_definitions(&file.text)
             .names
             .into_iter()
-            .map(move |name| {
-                let producer = producer.clone();
-                (WrapperName { producer, ..name }, true)
+            .filter(|name| {
+                matches!(name.kind, "export" | "guarded generic")
+                    || file
+                        .bindings
+                        .as_ref()
+                        .is_none_or(|names| names.iter().any(|n| n == name.name))
+            });
+        let parsed = file
+            .bindings
+            .iter()
+            .flatten()
+            .map(|name| (name.as_str(), "binding"));
+        lines
+            .map(|name| (name.name, name.kind))
+            .chain(parsed)
+            .map(move |(name, kind)| {
+                (
+                    WrapperName {
+                        name,
+                        kind,
+                        producer: producer.clone(),
+                    },
+                    true,
+                )
             })
     });
     for (
@@ -1375,6 +1396,8 @@ struct HandWrittenFile {
     /// The file as messages name it, `R/tidy.R`.
     name: String,
     text: String,
+    /// Names bound by the parsed package code, when supplied by the R writer.
+    bindings: Option<Vec<String>>,
 }
 
 /// The package's hand-written R files: the code files of `r_dir`, its `R/`
@@ -1382,35 +1405,54 @@ struct HandWrittenFile {
 /// a name starting with a letter or digit), in name order. The file named
 /// like `wrappers`, the file being written, is left out by name, since a
 /// release tarball's install writes into a temporary copy of it. The OS
-/// subdirectories `R/unix/` and `R/windows/` are not read. A file's text is
+/// subdirectory for this platform is included. File text is
 /// read lossily: R also accepts Latin-1 sources.
 #[cfg(not(target_arch = "wasm32"))]
 fn hand_written_r_files(
     r_dir: &std::path::Path,
     wrappers: &std::path::Path,
+    parsed: Option<&crate::list::NamedList>,
 ) -> Vec<HandWrittenFile> {
     let failed = |e: std::io::Error| -> ! { panic!("failed to read {}: {e}", r_dir.display()) };
-    let mut files: Vec<HandWrittenFile> = std::fs::read_dir(r_dir)
-        .unwrap_or_else(|e| failed(e))
-        .filter_map(|entry| {
+    let os_dir = r_dir.join(std::env::consts::FAMILY);
+    let mut files = Vec::new();
+    for dir in [Some(r_dir), os_dir.is_dir().then_some(os_dir.as_path())]
+        .into_iter()
+        .flatten()
+    {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| failed(e)) {
             let path = entry.unwrap_or_else(|e| failed(e)).path();
-            let name = path.file_name()?.to_str()?;
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
             let code = name.starts_with(|c: char| c.is_ascii_alphanumeric())
                 && name
                     .rsplit_once('.')
                     .is_some_and(|(_, ext)| ["R", "r", "S", "s", "q"].contains(&ext));
-            let written = wrappers.file_name() == Some(std::ffi::OsStr::new(name));
-            if !code || written || !path.is_file() {
-                return None;
+            if !code
+                || !path.is_file()
+                || (dir == r_dir && path.file_name() == wrappers.file_name())
+            {
+                continue;
             }
+            let relative = if dir == r_dir {
+                name.to_owned()
+            } else {
+                format!("{}/{name}", std::env::consts::FAMILY)
+            };
+            let bindings = parsed.map(|p| {
+                p.get::<Vec<String>>(&relative)
+                    .expect("parsed binding names")
+            });
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            Some(HandWrittenFile {
-                name: format!("R/{name}"),
+            files.push(HandWrittenFile {
+                name: format!("R/{relative}"),
                 text: String::from_utf8_lossy(&bytes).into_owned(),
-            })
-        })
-        .collect();
+                bindings,
+            });
+        }
+    }
     files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     files
 }
@@ -3735,6 +3777,15 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) -> bool {
+    write_r_wrappers_with_bindings(path, r_dir, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_r_wrappers_with_bindings(
+    path: &str,
+    r_dir: Option<&str>,
+    parsed: Option<&crate::list::NamedList>,
+) -> bool {
     // Build the new content in memory; `wrappers_file_content` prepends the
     // header (marker line + version/fingerprint line) once the body is final.
     let mut content = String::from(WRAPPERS_PREAMBLE_HEADER);
@@ -3904,7 +3955,11 @@ pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) -> bool {
     // re-exports or whose wrappers name a class no Rust type registers.
     let hand_written = match r_dir {
         Some(r_dir) if !MX_REEXPORTS.is_empty() || !unresolved_class_refs.is_empty() => {
-            hand_written_r_files(std::path::Path::new(r_dir), std::path::Path::new(path))
+            hand_written_r_files(
+                std::path::Path::new(r_dir),
+                std::path::Path::new(path),
+                parsed,
+            )
         }
         _ => Vec::new(),
     };
@@ -3915,9 +3970,14 @@ pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) -> bool {
     // otherwise the class may be in a crate that isn't linked, so say so.
     for name in &unresolved_class_refs {
         let bound = hand_written.iter().any(|file| {
-            file.text
-                .lines()
-                .any(|line| parse_top_level_assignment(line).is_some_and(|(n, _)| n == name))
+            file.bindings.as_ref().map_or_else(
+                || {
+                    file.text.lines().any(|line| {
+                        parse_top_level_assignment(line).is_some_and(|(n, _)| n == name)
+                    })
+                },
+                |bindings| bindings.contains(name),
+            )
         });
         if !bound {
             eprintln!(
@@ -4669,7 +4729,14 @@ pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> c
             .then(|| element(1))
             .filter(|dir| !dir.is_empty());
 
-            write_r_wrappers_to_file(path, r_dir).into_sexp()
+            use crate::TryFromSexp;
+            let bindings = path_sexp
+                .get_attr_opt(crate::sys::Rf_install(c"miniextendr_bindings".as_ptr()))
+                .map(|value| {
+                    crate::list::NamedList::try_from_sexp(value)
+                        .expect("named list of parsed R bindings")
+                });
+            write_r_wrappers_with_bindings(path, r_dir, bindings.as_ref()).into_sexp()
         },
         None,
     )

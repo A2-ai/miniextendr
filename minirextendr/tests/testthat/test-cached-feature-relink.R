@@ -147,25 +147,29 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
 
     # Edits outside src/rust leave the Rust build alone: Cargo is invoked (make
     # always asks it) but compiles nothing, so the archive, the DLL, the
-    # wrappers and the stamp keep their mtimes. Both entry points the dev loop
+    # wrappers keep their mtimes. Templates that check hand-written files refresh
+    # the wrapper stamp on the edit. Both entry points the dev loop
     # uses: an in-place R CMD INSTALL, and pkgbuild::compile_dll() (load_all(),
     # document()), which pkgbuild runs because Makevars and Cargo.toml are
     # always newer than the DLL.
-    untouched <- function(output, label) {
+    untouched <- function(output, label, check_inputs = FALSE) {
       expect_false(grepl(paste0("Compiling ", package, " "), output, fixed = TRUE),
                    info = paste(label, output, sep = "\n"))
-      expect_false(grepl("Generating R wrappers", output, fixed = TRUE), info = label)
+      expect_identical(grepl("Generating R wrappers", output, fixed = TRUE), check_inputs, info = label)
       expect_equal(file.info(archive)$mtime, archive_time, info = label)
       expect_equal(file.info(dll)$mtime, linked_time, info = label)
       expect_equal(file.info(wrappers)$mtime, wrappers_time, info = label)
-      expect_equal(file.info(stamp)$mtime, settled_time, info = label)
+      if (check_inputs) expect_gte(file.info(stamp)$mtime, settled_time) else
+        expect_equal(file.info(stamp)$mtime, settled_time, info = label)
     }
     archive_time <- file.info(archive)$mtime
     writeLines("extra_value <- function() 42L", file.path(pkg, "R", "extra.R"))
     description <- file.path(pkg, "DESCRIPTION")
     writeLines(sub("^Description: ", "Description: Edited. ", readLines(description)), description)
     writeLines("unrelated notes", file.path(pkg, "NOTES.md"))
-    untouched(install(FALSE, paste0(layout, "-r-only")), paste(layout, "R-only install"))
+    untouched(install(FALSE, paste0(layout, "-r-only")), paste(layout, "R-only install"),
+              check_inputs = layout %in% c("standalone", "monorepo", "rpkg"))
+    settled_time <- file.info(stamp)$mtime
     compile <- file.path(root, "compile.R")
     writeLines(sprintf("pkgbuild::compile_dll(%s, quiet = FALSE)", deparse(pkg)), compile)
     untouched(run(file.path(R.home("bin"), "Rscript"), shQuote(compile), root,
