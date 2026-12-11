@@ -139,20 +139,29 @@ has_zstd_pc <- function(target, host, version) {
   system2(pc, c("--atleast-version", version, "libzstd")) == 0L
 }
 
-native_response <- function(messages, target, mock, blas) {
+native_response <- function(messages, target, mock, r_linalg = NULL) {
   scripts <- grep('"reason":"build-script-executed"', messages, value = TRUE, fixed = TRUE)
-  # Build scripts may finish in a different order on a parallel cold build.
-  # Preserve directory order within each provider and keep cache hits stable.
-  scripts <- scripts[order(vapply(scripts, function(line) paste(json_strings(line, "package_id"), collapse = ""), ""))]
-  paths <- unlist(lapply(scripts, function(line) {
+  scripts <- Filter(function(line) {
     out <- json_strings(line, "out_dir")
-    # Cargo puts host-only build/proc-macro dependencies in the host profile.
-    if (!length(out)) return(NULL)
     # Cargo versions differ below <profile>/build (name-hash or name/hash).
     profile <- sub("/build/[^/]+(/[^/]+)?/out$", "", slashes(out))
-    if (basename(dirname(profile)) != target) return(NULL)
-    json_strings(line, "linked_paths", TRUE)
-  }), use.names = FALSE)
+    length(out) == 1L && basename(dirname(profile)) == target
+  }, scripts)
+  id <- function(line) paste(json_strings(line, "package_id"), collapse = "")
+  # Build scripts may finish in a different order on a parallel cold build.
+  scripts <- scripts[order(vapply(scripts, id, ""))]
+  replaced <- character()
+  if (!is.null(r_linalg)) {
+    # r-src queries R independently. Its FLIBS can even belong to a different
+    # Fortran installation than the one the package's Makevars selected.
+    artifacts <- grep('"name":"r_src"', messages, value = TRUE, fixed = TRUE)
+    ids <- vapply(artifacts, id, "")
+    provider <- vapply(scripts, id, "") %in% ids
+    libraries <- unlist(lapply(scripts[provider], json_strings, "linked_libs", TRUE), use.names = FALSE)
+    if (length(libraries)) replaced <- paste0("-l", sub("^dylib=", "", libraries))
+    scripts <- scripts[!provider]
+  }
+  paths <- unlist(lapply(scripts, json_strings, "linked_paths", TRUE), use.names = FALSE)
   paths <- unique(paths)
   search <- character()
   for (p in paths) {
@@ -168,11 +177,16 @@ native_response <- function(messages, target, mock, blas) {
   if (length(notes) != 1L) stop("Cargo did not report the root staticlib's native libraries", call. = FALSE)
   line <- sub("^native-static-libs:", "", json_strings(notes, "message"))
   # R's driver supplies libR (some installations export it from R.bin) and
-  # the macOS system runtime. R's BLAS macros follow the archive in Makevars.
+  # the macOS system runtime. R supplies its complete linear algebra link group.
   libs <- scan(text = line, what = "", quiet = TRUE)
-  omit <- c("-lR", if (endsWith(target, "-apple-darwin")) "-lSystem",
-            if (blas) c("-lRblas", "-lRlapack"))
-  c(quote_arg(search), quote_arg(libs[!libs %in% omit]))
+  omit <- c("-lR", replaced, if (endsWith(target, "-apple-darwin")) "-lSystem",
+            if (!is.null(r_linalg)) c("-lRblas", "-lRlapack", grep("^-l", r_linalg, value = TRUE)))
+  keep <- !libs %in% omit
+  r_frameworks <- r_linalg[which(r_linalg == "-framework") + 1L]
+  pairs <- which(libs == "-framework")
+  provided <- pairs[libs[pairs + 1L] %in% r_frameworks]
+  keep[c(provided, provided + 1L)] <- FALSE
+  c(quote_arg(search), quote_arg(libs[keep]))
 }
 
 main <- function(args) {
@@ -268,7 +282,13 @@ main <- function(args) {
   response <- normalizePath("../../rust-target", winslash = "/", mustWork = FALSE)
   dir.create(response, showWarnings = FALSE)
   blas <- any(grepl("(^|,)blas-lapack(,|$)", sub("^--features=", "", opts)))
-  publish(native_response(messages, target, mock, blas), file.path(response, "native-libs.rsp"))
+  # blas-src/r and lapack-src/r both select r-src. Its build script only
+  # emits individual -L/-l tokens and loses R's ordering and framework flags.
+  from_r <- have("r-src", "0.2.")
+  r_linalg <- if (blas || from_r) c(groups$LAPACK_LIBS, groups$BLAS_LIBS, groups$FLIBS)
+  lines <- native_response(messages, target, mock, r_linalg)
+  if (from_r && !blas) lines <- c(lines, quote_arg(r_linalg))
+  publish(lines, file.path(response, "native-libs.rsp"))
 }
 
 if (sys.nframe() == 0L) main(commandArgs(TRUE))
