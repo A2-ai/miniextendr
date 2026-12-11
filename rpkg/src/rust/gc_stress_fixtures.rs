@@ -6917,3 +6917,34 @@ pub fn gc_stress_trait_r_condition() -> SEXP {
         value.get().vector_elt(0)
     }
 }
+
+/// Materialise a failed row's tagged condition and its parent with their own calls.
+#[miniextendr(noexport)]
+pub fn gc_stress_batched_condition_call() {
+    use miniextendr_api::condition::into_r_err_parts;
+    use miniextendr_api::{OwnedProtect, RCallValue, SexpExt};
+    let error =
+        crate::given_call_condition_tests::given_call_batched(RCallValue::new("element"), 1)
+            .expect_err("the second field refuses");
+    // SAFETY: this fixture runs in R's main-thread .Call frame.
+    unsafe {
+        let tagged = OwnedProtect::new(miniextendr_api::error_value::result_err_condition_value(
+            into_r_err_parts(&error),
+            None,
+        ));
+        let element = tagged
+            .get()
+            .vector_elt(4)
+            .vector_elt(0)
+            .vector_elt(0)
+            .vector_elt(1);
+        assert!(element.vector_elt(3).is_language());
+        assert!(
+            element
+                .vector_elt(4)
+                .vector_elt(0)
+                .vector_elt(3)
+                .is_language()
+        );
+    }
+}
