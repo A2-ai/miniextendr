@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 7b05f7f1ff8692eb
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 372dd0d19f41e603
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -13,6 +13,22 @@
     .msg <- .v$error
     .call <- if (isFALSE(.v$call)) NULL else if (is.null(.v$call)) .call_default else .v$call
     if (is.environment(.call)) .call <- .miniextendr_frame_call(.call)
+    if (identical(.v$kind, "none_err") && is.call(.call) && isTRUE(attr(.v, ".mx_method_none", exact = TRUE))) {
+      .method <- sys.parent(2L)
+      if (.method > 0L && inherits(sys.function(.method), "S7_method") && identical(.call, sys.call(.method))) {
+        .generic <- sys.parents()[[.method]]
+        if (.generic > 0L && inherits(sys.function(.generic), "S7_generic")) .call <- sys.call(.generic)
+      }
+      .entry <- .call[[1L]]
+      if (identical(.entry, quote(`<-`)) && length(.call) == 3L && is.call(.call[[2L]]) && is.symbol(.call[[2L]][[1L]])) {
+        .entry <- paste0(as.character(.call[[2L]][[1L]]), "<-")
+      }
+      if (is.call(.entry) && length(.entry) == 3L && is.symbol(.entry[[1L]]) &&
+          as.character(.entry[[1L]]) %in% c("$", "::", ":::")) .entry <- .entry[[3L]]
+      if ((is.symbol(.entry) || is.character(.entry) && length(.entry) == 1L) && !identical(.entry, quote(.Call))) {
+        .msg <- paste0("`", as.character(.entry), "()` returned no value")
+      }
+    }
     .class <- .v$class
     .at <- match(".miniextendr_conversion_error_class", .class)
     if (!is.na(.at)) {
