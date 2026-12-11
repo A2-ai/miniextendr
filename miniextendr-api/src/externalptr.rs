@@ -2730,30 +2730,24 @@ impl<T: TypedExternal> ExternalPtr<MaybeUninit<T>>
 where
     MaybeUninit<T>: TypedExternal,
 {
-    /// Converts to `ExternalPtr<T>`.
+    /// Move an initialized value into a new external pointer with `T`'s
+    /// type metadata. The original R external pointer is cleared.
     ///
     /// # Safety
     ///
-    /// The value must have been initialized.
+    /// The slot must contain a fully initialized, valid `T`.
     ///
-    /// # Implementation Note
-    ///
-    /// This method creates a *new* SEXP with `T`'s type information, leaving
-    /// the original `MaybeUninit<T>` SEXP as an orphaned empty shell in R's heap.
-    /// This is necessary because the type ID stored in the prot slot must match
-    /// the actual type. The orphaned SEXP will be cleaned up by R's GC eventually.
-    ///
-    /// If you need to avoid this overhead, consider using `ExternalPtr<T>::new`
-    /// directly and initializing in place via `as_mut`.
-    ///
-    /// Equivalent to `Box::assume_init`.
+    /// ```compile_fail,E0133
+    /// use miniextendr_api::ExternalPtr;
+    /// use std::mem::MaybeUninit;
+    /// let slot = ExternalPtr::new(MaybeUninit::new(42_i32));
+    /// let value = slot.assume_init();
+    /// ```
     #[inline]
-    pub fn assume_init(self) -> ExternalPtr<T> {
-        // Get the raw pointer (this clears the original SEXP, making its finalizer a no-op)
-        let ptr = Self::into_raw(self).cast();
-
-        // Create a new ExternalPtr with T's type info
-        unsafe { ExternalPtr::from_raw(ptr) }
+    pub unsafe fn assume_init(self) -> ExternalPtr<T> {
+        let slot = Self::into_inner(self);
+        // SAFETY: the caller guarantees the slot contains a valid T.
+        ExternalPtr::new(unsafe { slot.assume_init() })
     }
 
     /// Writes a value and converts to initialized.
@@ -2762,10 +2756,10 @@ where
     /// `MaybeUninit<T>` SEXP becomes an orphaned shell, cleaned up by GC).
     #[inline]
     pub fn write(self, value: T) -> ExternalPtr<T> {
-        unsafe {
-            (*Self::as_mut_ptr(&self)).write(value);
-            self.assume_init()
-        }
+        // Consume the old slot before publishing the replacement. This checks
+        // outstanding borrows and clears the old R handle without reading T.
+        let _ = Self::into_inner(self);
+        ExternalPtr::new(value)
     }
 }
 /// Type-erased `ExternalPtr` for cases where the concrete `T` is not needed.
