@@ -1719,3 +1719,49 @@ fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
         }
     });
 }
+
+#[test]
+fn split_rejects_partial_unit_variant() {
+    struct BrokenUnit;
+
+    impl Serialize for BrokenUnit {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_unit_variant("Action", 0, "Done")?;
+            Err(serde::ser::Error::custom("unit refused"))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let result = vec_to_dataframe_split(&[BrokenUnit], SplitShape::PerVariantList);
+        assert!(matches!(result, Err(e) if e.to_string().contains("unit refused")));
+    });
+}
+
+#[test]
+fn flatten_rejects_partial_none() {
+    #[derive(Serialize)]
+    struct Row {
+        id: i32,
+        action: BrokenNone,
+    }
+
+    struct BrokenNone;
+
+    impl Serialize for BrokenNone {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_none()?;
+            Err(serde::ser::Error::custom("none refused"))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let result = vec_to_dataframe_flatten_enums(
+            &[Row {
+                id: 1,
+                action: BrokenNone,
+            }],
+            &["action"],
+        );
+        assert!(matches!(result, Err(e) if e.to_string().contains("none refused")));
+    });
+}
