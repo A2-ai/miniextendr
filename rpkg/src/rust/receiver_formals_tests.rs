@@ -229,7 +229,7 @@ impl FormalsS4 {
     }
 
     /// A generic no other package defines.
-    #[miniextendr(s4(generic = "formals_fresh_generic"))]
+    #[miniextendr(s4(generic = "formals_fresh_generic", receiver = "item", own))]
     pub fn fresh(&self) -> i32 {
         7
     }

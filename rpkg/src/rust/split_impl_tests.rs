@@ -237,6 +237,20 @@ impl SplitS4 {
     }
 }
 
+/// Report the value of a split S4 class through a shared S4 generic.
+#[miniextendr]
+pub trait OwnedS4Value {
+    fn owned_value(&self) -> i32;
+}
+
+#[miniextendr(s4)]
+impl OwnedS4Value for SplitS4 {
+    #[miniextendr(s4(generic = "formals_fresh_generic", receiver = "item", own))]
+    fn owned_value(&self) -> i32 {
+        self.value
+    }
+}
+
 /// Its second impl block adds a generic and a static method.
 #[miniextendr(s4)]
 impl SplitS4 {
