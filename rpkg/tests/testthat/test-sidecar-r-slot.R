@@ -360,3 +360,36 @@ test_that("sidecar values stay rooted under gctorture", {
     expect_null(miniextendr:::gc_stress_sidecar_fields())
   }
 })
+
+test_that("a setter validates and writes the pointer from the same binding read", {
+  first <- rdata_sidecar_env_new(1L, 1, TRUE, "first")
+  second <- rdata_sidecar_env_new(2L, 2, FALSE, "second")
+  SidecarEnv_set_raw_slot(first, "one")
+  SidecarEnv_set_raw_slot(second, "two")
+  state <- new.env()
+  state$reads <- 0L
+  receiver <- new.env(parent = emptyenv())
+  makeActiveBinding(".ptr", function() {
+    state$reads <- state$reads + 1L
+    if (state$reads == 1L) first else second
+  }, receiver)
+
+  SidecarEnv_set_raw_slot(receiver, "updated")
+  expect_identical(state$reads, 1L)
+  expect_identical(SidecarEnv_get_raw_slot(first), "updated")
+  expect_identical(SidecarEnv_get_raw_slot(second), "two")
+})
+
+test_that("a binding can construct a fresh field receiver during GC stress", {
+  skip_gc_stress_if_disabled()
+  receiver <- new.env(parent = emptyenv())
+  makeActiveBinding(".ptr", function() {
+    rdata_sidecar_env_new(3L, 3, TRUE, "from a fresh pointer")
+  }, receiver)
+
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE), add = TRUE)
+  name <- SidecarEnv_get_name(receiver)
+  gctorture(FALSE)
+  expect_identical(name, "from a fresh pointer")
+})

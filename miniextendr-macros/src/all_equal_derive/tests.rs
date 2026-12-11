@@ -233,13 +233,13 @@ fn derive_emits_the_entry_and_its_registration() {
     let c_name = crate::naming::all_equal_c_name("Fit");
     assert!(tokens.contains(&format!("pub unsafe extern \"C-unwind\" fn {c_name}")));
     assert!(tokens.contains(
-        "1i32 => { let __mx_data = unsafe { :: miniextendr_api :: externalptr :: sidecar_r_struct :: < Fit > (x) } ;"
+        "1i32 => { let __mx_owner = unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } ; let __mx_data = __mx_owner . borrow () ;"
     ));
     assert!(tokens.contains(
         ":: miniextendr_api :: into_r :: IntoR :: into_sexp (:: core :: clone :: Clone :: clone (& __mx_value . values) ,)"
     ));
     assert!(tokens.contains(
-        "2i32 => unsafe { :: miniextendr_api :: externalptr :: sidecar_r_get :: < Fit > (x , 0usize , true) } ,"
+        "2i32 => unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } . get (0usize , true) ,"
     ));
     assert!(tokens.contains("__MX_CALL_DEF_ALL_EQUAL_Fit"));
     assert!(tokens.contains("MX_ALL_EQUAL"));

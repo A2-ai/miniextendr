@@ -360,7 +360,7 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
     let name = syn::Ident::new("Engine", proc_macro2::Span::call_site());
     let getter = super::generate_getter_body(&name, &info.slots[0]).to_string();
     assert!(
-        getter.contains("sidecar_r_struct :: < Engine > (x)"),
+        getter.contains("SidecarReceiver :: < Engine > :: resolve (x)"),
         "{getter}"
     );
     // The getter's value goes through the `Result` probe (#2269), then the
@@ -1031,14 +1031,14 @@ fn sidecar_fields_number_their_own_positions() {
     // pointer is read or refused (#1891).
     assert!(
         getter.contains(
-            "sidecar_r_get :: < Engine > (x , 0usize , :: miniextendr_api :: externalptr :: sidecar_require_live (require_live) ,)"
+            "SidecarReceiver :: < Engine > :: resolve (x) . get (0usize , :: miniextendr_api :: externalptr :: sidecar_require_live (require_live) ,)"
         ),
         "{getter}"
     );
     assert!(!getter.contains("R_ExternalPtrAddr"), "{getter}");
     let setter = super::generate_setter_body(&name, keys).to_string();
     assert!(
-        setter.contains("sidecar_r_check :: < Engine > (x , require_live)"),
+        setter.contains("owner . check_write (require_live)"),
         "{setter}"
     );
     // The value is validated as the field's `T` and reported as it.
@@ -1049,7 +1049,7 @@ fn sidecar_fields_number_their_own_positions() {
     assert!(setter.contains("\"'keys' must be integer\""), "{setter}");
     assert!(setter.contains("Some (\"Vec<i32>\")"), "{setter}");
     assert!(
-        setter.contains("sidecar_r_set :: < Engine > (x , 0usize , value , require_live ,)"),
+        setter.contains("owner . set (0usize , value , require_live)"),
         "{setter}"
     );
 }
