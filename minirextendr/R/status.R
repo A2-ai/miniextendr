@@ -140,7 +140,7 @@ miniextendr_status <- function(path = ".") {
 #' @keywords internal
 #' @export
 miniextendr_validate <- function(path = ".") {
-  with_project(path)
+  if (!with_project(path, on_invalid = cli::cli_inform)) return(invisible(FALSE))
   cli::cli_h1("miniextendr check")
 
   issues <- character()

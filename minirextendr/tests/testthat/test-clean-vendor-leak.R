@@ -281,3 +281,47 @@ test_that("a package under a Rust workspace is resolved by DESCRIPTION, not the 
 })
 
 # endregion
+
+test_that("a package helper changes only the R package selected from a workspace", {
+  ws <- make_monorepo_leak()
+  on.exit(unlink(ws, recursive = TRUE), add = TRUE)
+  marker <- ".miniextendr-local"
+  root_marker <- file.path(ws, marker)
+  pkg_marker <- file.path(ws, "rpkg", marker)
+  writeLines("workspace input", root_marker)
+  writeLines("package input", pkg_marker)
+  capture_messages(removed <- unuse_local_miniextendr(ws))
+  expect_true(removed)
+  expect_true(file.exists(root_marker))
+  expect_false(file.exists(pkg_marker))
+})
+
+test_that("a configure marker alone cannot select a non-package directory", {
+  ws <- withr::local_tempdir()
+  child <- file.path(ws, "tools")
+  dir.create(child)
+  writeLines("CARGO_FEATURES=", file.path(child, "configure.ac"))
+  writeLines("keep", file.path(child, ".miniextendr-local"))
+  expect_error(unuse_local_miniextendr(ws), "not an R package")
+  expect_true(file.exists(file.path(child, ".miniextendr-local")))
+})
+
+test_that("a package helper names an active package outside the working directory", {
+  ws <- make_monorepo_leak()
+  on.exit(unlink(ws, recursive = TRUE), add = TRUE)
+  active <- normalizePath(file.path(ws, "rpkg"))
+  other <- withr::local_tempdir()
+  writeLines("Package: other", file.path(other, "DESCRIPTION"))
+  withr::local_dir(other)
+  usethis::local_project(active, force = TRUE, setwd = FALSE, quiet = TRUE)
+  nested <- function() {
+    with_project(".")
+    has_miniextendr()
+  }
+  msg <- capture_messages(nested())
+  expect_match(one_line(msg), active, fixed = TRUE)
+  expect_equal(sum(grepl("Using active project", msg, fixed = TRUE)), 1L)
+  expect_identical(normalizePath(usethis::proj_get()), active)
+  expect_null(getOption("minirextendr.scoped_project"))
+  expect_identical(normalizePath(getwd()), normalizePath(other))
+})

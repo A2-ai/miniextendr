@@ -37,7 +37,7 @@
 #'   [miniextendr_doctor()] to detect this and other configuration issues.
 #' @export
 miniextendr_clean_vendor_leak <- function(path = ".") {
-  with_project(resolve_package_dir(path, "miniextendr_clean_vendor_leak"))
+  with_project(path)
   root <- usethis::proj_get()
   restored <- restore_prefreeze_manifest(root)
   frozen <- frozen_manifest_entries(root)
@@ -170,65 +170,4 @@ report_frozen_manifest <- function(entries, snapshot = FALSE) {
     cli::cli_alert_info("Removing the tarball does not restore these source paths, and no pre-freeze snapshot ({.path src/rust/.Cargo.toml.prefreeze}) is present. Restore the original dependency paths and patch entries from before freezing (review {.code git diff -- src/rust/Cargo.toml} when tracked), then run {.code miniextendr_configure()}.")
   }
   invisible(entries)
-}
-
-#' Resolve the R package directory a package-level helper operates on
-#'
-#' `path` is returned as is when it holds a `DESCRIPTION`. A monorepo
-#' workspace root has none: when exactly one immediate subdirectory holds a
-#' miniextendr package ([rpkg_subdir_candidates()], the scan
-#' `upgrade_miniextendr_package()` uses), that package is used and a message
-#' names it in full. Anything else aborts and names the directory to pass, so
-#' a directory that is not an R package is never reported as clean.
-#'
-#' The test is `DESCRIPTION`, not the `configure.ac` marker `upgrade_layout()`
-#' keys on: the leak helpers must inspect any R package, including one under a
-#' Rust workspace whose `configure.ac` lacks the marker (hand-edited, or not
-#' yet scaffolded), which `upgrade_layout()` takes for a workspace root and
-#' rejects. The two agree on a standalone package, on a workspace root with
-#' one marked package, and on that package's own directory.
-#'
-#' @param path Path passed by the caller; `NULL` and `"."` mean the active
-#'   project, as in `with_project()`.
-#' @param caller Name of the exported function whose `path` is resolved; the
-#'   messages name it.
-#' @return Absolute path to the R package directory.
-#' @keywords internal
-resolve_package_dir <- function(path, caller) {
-  if (is.null(path) || identical(path, ".")) {
-    path <- tryCatch(usethis::proj_get(), error = function(e) ".")
-  }
-  path <- normalizePath(path, mustWork = FALSE)
-  if (file.exists(file.path(path, "DESCRIPTION"))) return(path)
-
-  found <- if (dir.exists(path)) rpkg_subdir_candidates(path) else character()
-  if (length(found) == 1L) {
-    pkg <- file.path(path, found)
-    cli::cli_alert_info(
-      "Monorepo layout detected: {.fn {caller}} runs on the package {.path {pkg}}."
-    )
-    return(pkg)
-  }
-
-  # Several marked packages, or none: name what to pass, as full paths so the
-  # example pastes from any working directory. Without a marked package, any
-  # immediate subdirectory with a DESCRIPTION is the candidate.
-  candidates <- found
-  if (!length(candidates) && dir.exists(path)) {
-    dirs <- list.dirs(path, full.names = FALSE, recursive = FALSE)
-    candidates <- dirs[file.exists(file.path(path, dirs, "DESCRIPTION"))]
-  }
-  if (!length(candidates)) candidates <- "<package directory>"
-  examples <- cli::cli_vec(
-    sprintf('%s("%s")', caller, file.path(path, candidates)),
-    list("vec-last" = " or ")
-  )
-  cli::cli_abort(c(
-    if (length(found)) {
-      "{.path {path}} holds {length(found)} miniextendr packages."
-    } else {
-      "{.path {path}} has no {.file DESCRIPTION}, so it is not an R package."
-    },
-    "i" = "Pass the package directory as {.arg path}, e.g. {.code {examples}}."
-  ))
 }

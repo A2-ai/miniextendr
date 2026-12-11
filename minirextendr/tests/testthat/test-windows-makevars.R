@@ -11,6 +11,9 @@ for (layout in c("rpkg", "monorepo")) {
     minirextendr:::set_template_type(layout)
     subdir <- if (layout == "monorepo") "rpkg" else NULL
 
+    expect_error(minirextendr:::use_miniextendr_makevars(subdir = subdir), "DESCRIPTION")
+    expect_false(dir.exists(file.path(tmp, "src")))
+    writeLines(c("Package: winpkg", "Version: 0.0.1"), file.path(tmp, "DESCRIPTION"))
     suppressMessages(minirextendr:::use_miniextendr_makevars(subdir = subdir))
     dest <- file.path(tmp, "src", "Makevars.win")
     expect_identical(readLines(dest), readLines(

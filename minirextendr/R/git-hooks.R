@@ -62,7 +62,7 @@ miniextendr_hook_marker <- "miniextendr_pre_commit\\(\\)|miniextendr_post_merge\
 #' @export
 use_miniextendr_git_hooks <- function(path = ".", hooks = miniextendr_hook_names,
                                       force = FALSE) {
-  with_project(path)
+  with_project(path, package = FALSE)
   changed <- FALSE
 
   proj_dir <- usethis::proj_get()
