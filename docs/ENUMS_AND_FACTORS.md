@@ -83,6 +83,29 @@ pub enum Priority {
 
 Supported `rename_all` values: `snake_case`, `kebab-case`, `lower`, `upper`.
 
+### Interaction factors
+
+Use `#[r_factor(interaction = [...])]` when each outer variant wraps the same
+inner factor in one tuple field. Give the inner levels in their declared order,
+including any renames. The derive checks the labels against the inner type
+at compile time. `sep` joins each outer and inner level and defaults to `"."`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::RFactor;
+
+#[derive(Clone, Copy, RFactor)]
+pub enum Dose { Low, High }
+
+#[derive(Clone, Copy, RFactor)]
+#[r_factor(interaction = ["Low", "High"], sep = "_")]
+pub enum Treatment { Control(Dose), Treated(Dose) }
+```
+
+The levels in R are `Control_Low`, `Control_High`, `Treated_Low` and
+`Treated_High`, in that order. `Treatment::Treated(Dose::Low)` maps to the
+third level.
+
 ### Factor Vectors
 
 The containers of an `RFactor` enum convert as the enum does: `Vec<T>`,

@@ -5,10 +5,11 @@
 //! re-exports, but this crate can be used directly when you only need macros.
 //!
 //! Primary macros and derives:
-//! - `#[miniextendr]` on functions, impl blocks, trait defs, and trait impls.
+//! - [`#[miniextendr]`](macro@miniextendr) exports functions and classes, defines trait
+//!   interfaces, and selects conversions for structs and fieldless enums.
 //! - `#[r_ffi_checked]` for main-thread routing of C-ABI wrappers.
 //! - Derives: `ExternalPtr`, `RNativeType`, ALTREP derives, `RFactor`.
-//! - Helpers: `typed_list` for typed list builders.
+//! - [`typed_list!`] describes the expected elements of a list or `...`.
 //!
 //! R wrapper generation is driven by Rust doc comments (roxygen tags are
 //! extracted). During package build, the wrapper-gen pass loads the installed
@@ -147,6 +148,7 @@
 //! | `s3` | `structure()` + generics | First argument |
 //! | `s4` | `setClass()` + `setMethod()` | First argument |
 //! | `s7` | `new_class()` | `self` property |
+//! | `vctrs` | `new_vctr()`, `new_rcrd()` or `new_list_of()` | Static methods take the vector explicitly. |
 
 // miniextendr-macros procedural macros
 
@@ -429,7 +431,11 @@ pub(crate) fn build_dots_validation_stmt(
 /// - `fn` items (generate C + R wrappers)
 /// - `impl` blocks (generate R class methods)
 /// - `trait` items (generate trait ABI metadata)
-/// - ALTREP wrapper structs (generate `RegisterAltrep` impls)
+/// - structs (external pointers, named lists, or data-frame rows)
+/// - fieldless enums (factors or character choices)
+///
+/// The [attribute reference](https://a2-ai.github.io/miniextendr/manual/miniextendr-attribute/)
+/// groups options by the item they annotate.
 ///
 /// # Functions
 ///
@@ -437,7 +443,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// use miniextendr_api::miniextendr;
 ///
 /// #[miniextendr]
-/// fn add(a: i32, b: i32) -> i32 { a + b }
+/// pub fn add(a: i32, b: i32) -> i32 { a + b }
 /// ```
 ///
 /// This produces a C wrapper `C_<crate>_add` and an R wrapper `add()`.
@@ -497,7 +503,8 @@ pub(crate) fn build_dots_validation_stmt(
 ///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
 ///   error
 /// - `#[miniextendr(convert)]` on a reference parameter — use its own conversion rather than
-///   an ExternalPtr borrow; on inherent/trait impl methods, write `#[miniextendr(convert(param))]`.
+///   an ExternalPtr borrow. On an inherent method or a method in a trait declaration, write
+///   `#[miniextendr(convert(param))]`. Trait implementations inherit the declaration's choice.
 /// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
 ///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
@@ -515,7 +522,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///   (requires the API `serde` feature); composes with return visibility markers
 /// - `#[miniextendr(strict)]` — reject lossy conversions for i64/u64/isize/usize
 /// - `#[miniextendr(unwrap_in_r)]` — return `Result<T, E>` to R without unwrapping
-/// - `#[miniextendr(serde_error(tag = "..", prefix = "..", skip(..), rename(a = ".."))]` —
+/// - `#[miniextendr(serde_error(tag = "kind", prefix = "pkg_", skip("detail"), rename(old = "new")))]` —
 ///   options for the serde-classed `Err` arm. The path itself is automatic under the
 ///   API crate's `serde` feature for every `Result<T, E>` with `E: Serialize + Display`.
 ///   `as_character("a", ..)`, `as_integer(..)`, `as_double(..)` and `as_logical(..)` give
@@ -535,8 +542,46 @@ pub(crate) fn build_dots_validation_stmt(
 /// - `#[miniextendr(dots = empty | empty(allow = [..]) | forward(allow = [..]) | data)]` —
 ///   what `...` takes; the R wrapper refuses the other arguments before
 ///   evaluating any, with a "did you mean" suggestion
-/// - `#[miniextendr(internal)]` — adds `@keywords internal` to R wrapper
-/// - `#[miniextendr(noexport)]` — suppresses `@export` from R wrapper
+/// - `#[miniextendr(internal)]` suppresses automatic export and marks the help page internal.
+///   `noexport` suppresses automatic export and adds `@noRd`. A `pub fn` requests an
+///   export by default. Use `export` to request one for a private function.
+///
+/// On a standalone function, boolean flags also accept an explicit value.
+/// For example, `coerce = false` and `no_coerce` both disable coercion.
+/// The following options customize the generated wrapper.
+///
+/// | Option inside `#[miniextendr(...)]` | Effect |
+/// |---|---|
+/// | `r_name = "is.fit"`, `postfix = "_impl"` | Set the R wrapper name or append a suffix to the Rust name. Choose one. |
+/// | `c_symbol = "C_pkg_fit"` | Set the registered C symbol verbatim. |
+/// | `s3(generic = "summary", class = "fit")` | Generate `summary.fit` as a standalone S3 method. A qualified generic such as `"generics::tidy"` requests delayed registration on export. |
+/// | `call = wrapper`, `call = caller`, `call = none` | Attribute conditions to the wrapper call (default), to its caller (requires `internal` or `noexport`), or omit the call. |
+/// | `call_arg` | Add a trailing `.call = NULL` to let an R helper supply the call to report. Use on a standalone function with wrapper attribution. |
+/// | `preconditions`, `no_preconditions` | Enable or disable the type-derived R argument checks for the function. Individual parameters can override this. |
+/// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
+/// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
+/// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
+/// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
+/// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
+/// | `doc = "..."` | Use these lines as the wrapper's roxygen text. |
+/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. |
+///
+/// ## Parameter attributes
+///
+/// Annotate a free-function parameter directly. For example,
+/// `#[miniextendr(default = "FALSE")] na_rm: bool` gives R the formal
+/// `na_rm = FALSE`. An inherent method takes `#[miniextendr(defaults(na_rm = "FALSE"))]`
+/// on the method itself. Other common parameter options are:
+///
+/// | On the free-function parameter | On the inherent method | Effect |
+/// |---|---|---|
+/// | `match_arg` | `match_arg(mode)` | Use the parameter type's choice names. |
+/// | `choices("fast", "safe")` | `choices(mode = "fast, safe")` | Declare literal choices. |
+/// | `match_arg, several_ok` | `match_arg_several_ok(mode)` | Accept multiple choices. For literal choices use `choices("fast", "safe"), several_ok` or `choices_several_ok(mode = "fast, safe")`. |
+/// | `no_default` | `no_default(mode)` | Give a choice parameter a required R formal. |
+/// | `inherits = "data.frame"`, `not_inherits = "factor"` | `inherits(x = "data.frame")`, `not_inherits(x = "factor")` | Require or refuse an R class. |
+/// | `no_na` | `no_na(x)` | Refuse missing values. |
+/// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type-derived R checks for this argument. |
 ///
 /// ## Declared R formals (`formal`)
 ///
@@ -574,11 +619,22 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// # Impl blocks (class systems)
 ///
-/// Apply `#[miniextendr(env|r6|s7|s3|s4)]` to an `impl Type` block.
-/// A type's methods can be split over several impl blocks: they are merged into
-/// one class. One block has the constructor and the class doc comment, and
-/// every block repeats the class options.
-/// Registration is automatic.
+/// Select `env`, `r6`, `s7`, `s3`, `s4` or `vctrs` on an `impl Type` block.
+/// For example, `#[miniextendr(r6, class = "Counter")]` sets the R class name.
+/// Several blocks for one type contribute methods and documentation to the same
+/// class. Each block repeats the class settings. If the class has a constructor,
+/// one block supplies it.
+/// On a method, `#[miniextendr(r6(constructor))]` selects it explicitly and
+/// `#[miniextendr(r6(ignore))]` leaves a helper callable only from Rust.
+///
+/// | Impl option | Effect |
+/// |---|---|
+/// | `r6(inherit = "Base", portable = true, cloneable = true, lock_objects = false, lock_class = false)` | Set options on the generated `R6Class`. On a method, `r6(private)`, `r6(finalize)` and `r6(deep_clone)` select the corresponding R6 roles. |
+/// | `s7(parent = "Base", abstract = true)` | Set the S7 parent and mark the class abstract. |
+/// | `s3(r_data_accessors)` | Expose public `#[r_data]` fields through `$` and `[[`. S4 uses `$`. The env, R6 and S7 systems also accept `r_data_accessors`. |
+/// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
+/// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
+/// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
 ///
 /// ## R6 Active Bindings
 ///
@@ -621,7 +677,9 @@ pub(crate) fn build_dots_validation_stmt(
 /// r$area        # 24
 /// ```
 ///
-/// Active bindings must be getter-only methods taking only `&self`.
+/// A getter takes `&self`. For a writable binding, give the getter
+/// `r6(active, prop = "width")` and a method taking `&mut self, value: f64`
+/// `r6(setter, prop = "width")`. Both methods then serve `obj$width`.
 ///
 /// ## S7 Properties
 ///
@@ -688,6 +746,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// Control how S7 generics are created:
 ///
+/// - `#[miniextendr(s7(no_shortcut))]` exposes the dispatched method and omits the direct `Class_method()` shortcut.
 /// - `#[miniextendr(s7(no_dots))]` - Create strict generic without `...`
 /// - `#[miniextendr(s7(dispatch = "x, other"))]` - Multi-dispatch: the receiver
 ///   (`x`), then the method's leading parameters (`other`), in order
@@ -758,14 +817,28 @@ pub(crate) fn build_dots_validation_stmt(
 /// # Traits (ABI)
 ///
 /// Apply `#[miniextendr]` to a trait to generate ABI metadata, then use
-/// `#[miniextendr] impl Trait for Type`. Registration is automatic.
+/// `#[miniextendr] impl Trait for Type`. If a blanket implementation already
+/// covers the type, `#[miniextendr(blanket)]` generates wrappers using the
+/// supplied signatures and dispatches to that implementation. On a trait method, `skip` leaves the
+/// method out of the ABI, `r_name = "..."` sets its R name, and `convert(p)`
+/// selects the reference conversion for parameter `p` in every implementation.
+///
+/// # Structs and enums
+///
+/// A bare struct derives [`ExternalPtr`](derive@ExternalPtr). `list` derives
+/// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
+/// [`PreferList`](derive@PreferList). `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// Put derive helpers such as `#[into_list(class = "fit")]` or
+/// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
+/// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
+/// `#[miniextendr(match_arg)]` for [`MatchArg`](derive@MatchArg) character choices.
 ///
 /// # ALTREP
 ///
 /// `#[miniextendr]` no longer generates ALTREP classes — `class`/`base`
-/// attributes on a one-field struct are a compile error. Use the per-family
-/// derives (`#[derive(AltrepInteger)]`, …) with `#[altrep(class = "...")]`
-/// instead; registration is automatic there.
+/// attributes on a one-field struct are a compile error. Use [`Altrep`](derive@Altrep)
+/// for automatic selection from a slice field or a family derive such as
+/// [`AltrepInteger`](derive@AltrepInteger). Both register the class automatically.
 #[proc_macro_attribute]
 pub fn miniextendr(
     attr: proc_macro::TokenStream,
@@ -2670,16 +2743,17 @@ pub fn derive_is_na(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// # Basic Usage
 ///
-/// ```ignore
-/// use miniextendr_api::TypedExternal;
+/// ```no_run
+/// use miniextendr_api::{ExternalPtr, externalptr::RSidecar};
 ///
 /// #[derive(ExternalPtr)]
-/// struct MyData {
-///     value: i32,
+/// #[externalptr(s3)]
+/// pub struct Measurement {
+///     #[r_data]
+///     _r: RSidecar,
+///     #[r_data(name = "reading", read_only)]
+///     pub value: i32,
 /// }
-///
-/// // Now you can use ExternalPtr<MyData>
-/// let ptr = ExternalPtr::new(MyData { value: 42 });
 /// ```
 ///
 /// # Another `IntoR`
@@ -2689,11 +2763,48 @@ pub fn derive_is_na(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// leaves that out, so the type can take another `IntoR`, such as a Prefer
 /// derive's; `AsExternalPtr` still returns it as a pointer:
 ///
-/// ```ignore
+/// ```no_run
+/// use miniextendr_api::{ExternalPtr, IntoList, PreferList};
+///
 /// #[derive(ExternalPtr, IntoList, PreferList)]
 /// #[externalptr(no_into_r)]
 /// struct Config { name: String }
 /// ```
+///
+/// # Container and field attributes
+///
+/// On the type, `#[externalptr(r6)]` selects the class system used for field
+/// accessors. The choices are `env` (default), `r6`, `s3`, `s4`, `s7` and
+/// `vctrs`. For example, combine `#[externalptr(r6)]` on the struct with
+/// `#[miniextendr(r6(r_data_accessors))]` on its impl for R6 active bindings.
+///
+/// Two type-level options customize the conditions R handlers receive:
+///
+/// - `#[externalptr(restored(class = "pkg_saved", message = "..."))]` customizes
+///   the error for a restored pointer. `no_handle = "..."` supplies the message
+///   for a receiver with no pointer. `refuse = "every_read"` extends the
+///   restored-pointer check to every S3 field read, including `names()`.
+/// - `#[externalptr(field_error(class = ["pkg_field", "pkg_error"]))]` adds
+///   classes to field access errors. `message = "..."` customizes the invalid
+///   receiver message. `no_field_hint` and `read_only_hint` take strings in
+///   which `%s` expands to the field name. Both `class` options accept a string
+///   or an ordered list of strings.
+///
+/// Mark the `RSidecar` selector and each exposed field with `#[r_data]`.
+/// Public named fields take the following options:
+///
+/// | Field attribute | Effect |
+/// |---|---|
+/// | `#[r_data(name = "row.names")]` | Use this name for the field in R. |
+/// | `#[r_data(read_only)]` | Make this field read-only from R. |
+/// | `#[r_data(get = "Self::total")]` | Read a `Computed` field by calling the getter on the Rust value. |
+/// | `#[r_data(null_if_none)]` | Read `None` from an `Option<T>` field as R's `NULL`. |
+/// | `#[r_data(prop_doc = "...")]` | Set the S7 property documentation. |
+/// | `#[r_data(setter = "visible")]` | Set the return visibility of a generated setter. Also accepts `"invisible"`. |
+///
+/// On a `Sidecar<T>` field, `#[r_data(ref)]` selects the Rust getter and
+/// `#[r_data(mut)]` selects the Rust setter. Bare `#[r_data]` generates both.
+/// See the [external pointer guide](https://a2-ai.github.io/miniextendr/manual/externalptr/).
 ///
 /// # Trait ABI
 ///
@@ -2844,17 +2955,26 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 ///
 /// # Attributes
 ///
+/// - `#[altrep(class = "Name")]` names the ALTREP class. The default is the struct name.
 /// - `#[altrep(field = "field_name")]` - Read length and elements from a slice field
 ///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`); only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
+/// - `#[altrep(elt_delegate = "data")]` reads element `i` by calling `self.data.elt(i)`.
 /// - `#[altrep(manual)]` - Write `AltrepLen` and `AltIntegerData` yourself
 /// - `#[altrep(dataptr)]` - Enable direct data-pointer access
 /// - `#[altrep(serialize)]` - Enable ALTREP serialization support (not on generic structs, #2364)
-/// - `#[altrep(subset)]` - Enable `Extract_subset` optimization
+/// - `#[altrep(subset)]` registers `Extract_subset`. Choose either `subset` or `dataptr`.
+/// - `#[altrep(duplicate = "clone")]` keeps a duplicate ALTREP by cloning its `Clone` owner
+///   and copying its R cache. This requires the generated low-level traits.
+/// - `#[altrep(r_unwind)]` (default) guards native reads against Rust panics and R longjmps.
+///   `rust_unwind` catches Rust panics only. `unsafe` requires reads that neither panic nor
+///   call a fallible R API. Allocating bridge callbacks always use `r_unwind`.
 /// - `#[altrep(no_lowlevel)]` - Skip the automatic low-level trait impls
 ///
-/// Field selectors take a field name or a tuple index (`"0"`).
+/// Field selectors take a field name or a tuple index (`"0"`). `field` selects the slice
+/// path and is exclusive with `len`, `elt`, `elt_delegate` and `manual`. A `Sidecar<T>`
+/// field can use `#[r_data(ref)]` or `#[r_data(mut)]` for Rust access from the owner handle.
 ///
 /// # Example (slice field)
 ///
@@ -2974,8 +3094,10 @@ pub fn derive_altrep_complex(input: proc_macro::TokenStream) -> proc_macro::Toke
 /// Derive macro for ALTREP list vector data types.
 ///
 /// Auto-implements `AltrepLen` and `AltListData` traits.
-/// Supports the same `#[altrep(...)]` attributes as [`AltrepInteger`](derive@AltrepInteger),
-/// except `dataptr` and `subset` which are not supported for list ALTREP.
+/// Use the [`AltrepInteger`](derive@AltrepInteger) options for class naming, duplication,
+/// serialization, callback guards and manual implementations.
+/// Use `len = "length"` and `elt = "items"` to read `self.items[i]` as a `SEXP`.
+/// `field`, `dataptr` and `subset` are unavailable on list ALTREP.
 ///
 /// The generated class accepts R's writes (`x[[i]] <- v`): the first one copies
 /// the elements into a plain list in data2, which element reads use from then on.
@@ -3185,20 +3307,25 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// assert_eq!(columns.gen, [7]);
 /// ```
 ///
-/// # Struct-level attributes
+/// # Container attributes
 ///
-/// - `#[dataframe(name = "CustomDf")]` — custom name for the generated DataFrame type
-/// - `#[dataframe(align)]` — pad shorter columns with NA to match longest
-/// - `#[dataframe(tag = "my_tag")]` — attach a tag attribute to the data.frame
-/// - `#[dataframe(conflicts = "string")]` — resolve conflicting column types as strings
+/// - `#[dataframe(name = "CustomDf")]` names the companion type, which defaults to `<Row>DataFrame`.
+/// - `#[dataframe(tag = "kind")]` adds a character column named `kind`. Each row contains
+///   its struct name or enum variant name.
+/// - `#[dataframe(align)]` spells out the default enum layout. Fields shared by variants
+///   occupy the same column, and rows of other variants get missing values.
+/// - `#[dataframe(conflicts = "string")]` converts conflicting value-column types across
+///   enum variants to strings.
 ///
 /// # Field-level attributes
 ///
 /// - `#[dataframe(skip)]` — omit this field from the DataFrame
 /// - `#[dataframe(rename = "col")]` — custom column name
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)
+/// - `#[dataframe(as_factor)]` — store a unit-enum field as one factor column. On a struct,
+///   an `Option<T>` field gives `NA` for `None`.
 /// - `#[dataframe(expand)]` / `#[dataframe(unnest)]` — expand collection into suffixed columns
-/// - `#[dataframe(width = N)]` — pin expansion width (shorter rows get NA)
+/// - `#[dataframe(width = N)]` — pin expansion width (pad shorter rows with NA and truncate longer ones)
 ///
 /// # Requirements
 ///
@@ -3283,6 +3410,24 @@ pub fn derive_dataframe_row(input: proc_macro::TokenStream) -> proc_macro::Token
 ///
 /// - `#[r_factor(rename = "name")]` - Rename a variant's level string
 /// - `#[r_factor(rename_all = "snake_case")]` - Rename all variants (snake_case, kebab-case, lower, upper)
+/// - `#[r_factor(interaction = ["Low", "High"], sep = "_")]` on an enum whose variants
+///   each wrap the same `RFactor` in one tuple field builds one level per outer/inner pair.
+///   List the inner factor's levels exactly in declaration order. The inner level varies
+///   fastest, and the separator defaults to `"."`.
+///
+/// ```
+/// use miniextendr_api::{MatchArg, RFactor};
+///
+/// #[derive(Clone, Copy, RFactor)]
+/// enum Level { Low, High }
+///
+/// #[derive(Clone, Copy, RFactor)]
+/// #[r_factor(interaction = ["Low", "High"], sep = "_")]
+/// enum Stage { Before(Level), After(Level) }
+///
+/// assert_eq!(Stage::CHOICES, &["Before_Low", "Before_High", "After_Low", "After_High"]);
+/// assert_eq!(Stage::After(Level::Low).to_level_index(), 3);
+/// ```
 ///
 /// # Requirements
 ///
@@ -3466,6 +3611,7 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// #[derive(Vctrs)]
 /// #[vctrs(class = "percent", base = "double")]
 /// pub struct Percent {
+///     #[vctrs(data)]
 ///     data: Vec<f64>,
 /// }
 /// ```
@@ -3473,9 +3619,22 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// # Attributes
 ///
 /// - `#[vctrs(class = "name")]` - R class name (required)
-/// - `#[vctrs(base = "type")]` - Base type: double, integer, logical, character, raw, list, record
+/// - `#[vctrs(base = "type")]` selects `double` (default, also `numeric`), `integer`,
+///   `logical`, `character`, `raw`, `list` or `record`.
 /// - `#[vctrs(abbr = "abbr")]` - Abbreviation for `vec_ptype_abbr`
-/// - `#[vctrs(inherit_base = true|false)]` - Whether to include base type in class vector
+/// - `#[vctrs(inherit_base = true)]` includes the base type in the class vector.
+///   It defaults to `true` for `list` and `record`, `false` otherwise.
+/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype expression.
+/// - `#[vctrs(coerce = "double")]` generates cast and common-type methods with `double`
+///   for a non-record class.
+/// - `#[vctrs(extends = "parent")]` adds a parent class with the same base type. For atomic
+///   vectors, the generated methods choose the parent as the common type. Both `coerce` and
+///   `extends` can be repeated.
+/// - `#[vctrs(proxy_equal, proxy_compare, proxy_order)]` generates the selected proxy methods.
+/// - `#[vctrs(arith, math)]` opts into `vec_arith` and `vec_math` independently.
+///
+/// On a field, `#[vctrs(data)]` selects the vector payload and enables `IntoVctrs`.
+/// A record includes each named field except those marked `#[vctrs(skip)]`.
 ///
 /// # Generated Implementations
 ///

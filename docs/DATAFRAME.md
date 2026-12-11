@@ -684,7 +684,8 @@ enum Mixed {
 
 #### Enum field attributes
 
-All field-level attributes (`skip`, `rename`, `as_list`, `width`) work in enum variants too:
+Enum variant fields can use `skip`, `rename`, `as_list`, `as_factor`, `expand`
+(also spelled `unnest`) and `width`. The field type determines which options apply.
 
 ```rust
 #[derive(Clone, DataFrameRow)]
@@ -727,16 +728,24 @@ Variants absent from the input still appear in the result as 0-row data frames c
 
 ### Container attributes
 
+<!-- docs-examples-check -->
 ```rust
+use miniextendr_api::DataFrameRow;
+
 #[derive(DataFrameRow)]
-#[dataframe(
-    name = "Measurements",     // Custom companion type name (default: {StructName}DataFrame)
-    tag = "_type",             // Add variant discriminator column (enums)
-    align,                     // Unified schema with NA fill (implicit for enums)
-    conflicts = "string",      // Coerce type conflicts to String (enums)
-)]
-struct Measurement { /* ... */ }
+#[dataframe(name = "Readings", tag = "kind", conflicts = "string")]
+pub enum Reading {
+    Count { value: i32 },
+    Label { value: String },
+}
 ```
+
+`name` sets the companion type, which defaults to `ReadingDataFrame` here.
+The `kind` column contains `"Count"` or `"Label"`. On a struct, `tag` fills
+the column with the struct name. The `value` column holds strings for both
+variants because of `conflicts = "string"`. Enum rows already align by field
+name and fill absent fields with missing values. `#[dataframe(align)]`
+explicitly requests that default layout.
 
 ### Requirements
 

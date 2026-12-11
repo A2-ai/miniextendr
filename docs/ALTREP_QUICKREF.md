@@ -125,8 +125,10 @@ In both cases, use `MyData { value: 42, len: 100 }.into_sexp()` to create the AL
 |---------|--------------|--------------|-------------|
 | **Bulk access** | `get_region()` | - | Faster than looping `elt()` (see [ALTREP_GET_REGION.md](ALTREP_GET_REGION.md)) |
 | **Dataptr** | `AltrepDataptr<T>` | `dataptr` | Data in contiguous memory |
-| **Serialization** | `AltrepSerialize` | `serialize` | Save/load support needed |
-| **Subsetting** | `AltrepExtractSubset::extract_subset()` | `subset` | O(1) subset possible (integer/complex only) |
+| **Serialization** | `AltrepSerialize` | `serialize` | Save/load support for a concrete class |
+| **Duplication** | `Clone` on the owner | `duplicate = "clone"` | Keep a duplicate ALTREP and copy its R cache. Requires generated low-level traits. |
+| **Native read callbacks** | `Altrep::GUARD` | `r_unwind` (default), `rust_unwind`, `unsafe` | Choose which unwinds native reads can handle. Allocating callbacks always use `r_unwind`. See [ALTREP guard modes](ALTREP_GUARDS.md). |
+| **Subsetting** | `AltrepExtractSubset::extract_subset()` | `subset` | Custom subset for any atomic ALTREP family. Choose `subset` or `dataptr`. |
 | **Mutation** | low-level `AltString`/`AltList::set_elt()` | none — `manual, no_lowlevel` + hand-written low-level traits | Mutable String/List (see [ALTREP.md § Mutable Vectors](ALTREP.md#mutable-vectors)) |
 | **NA hint** | `no_na()` | - | Enables optimizations; `Some(true)` promises no NA **and** no NaN (`anyNA()` trusts it) |
 | **Sorted hint** | `is_sorted()` | - | Enables optimizations |
