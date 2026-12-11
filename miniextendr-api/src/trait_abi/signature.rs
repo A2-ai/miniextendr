@@ -63,6 +63,20 @@ impl<A: ExternalArgument> Argument<Option<A>> {
     }
 }
 
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<crate::Nullable<A>> {
+    /// Read the optional handle before borrowing its value into a Nullable.
+    pub fn optional_external_handle(
+        &self,
+        input: SEXP,
+    ) -> Result<Option<ExternalPtr<A::Value>>, SexpError> {
+        crate::from_r::__mx_optional_external_arg(input)
+    }
+}
+
 /// An inferred method argument type, used only by generated wrappers.
 #[doc(hidden)]
 pub struct Argument<T>(PhantomData<fn() -> T>);

@@ -1,6 +1,6 @@
 //! Borrowed external arguments (#2106): `&T` / `&mut T` for a `TypedExternal`
 //! type, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, and an
-//! `Option` of either.
+//! `Option` or `Nullable` of either.
 //!
 //! The wrapper converts the argument to its `ExternalPtr<T>` handle with the
 //! other arguments (`from_r::__mx_external_arg`, which unwraps and roots a
@@ -15,6 +15,7 @@
 //! An `ExternalPtr<T>` parameter is a handle the body keeps or consumes: it
 //! takes no borrow, and reads through it are `borrow()` / `borrow_mut()`.
 
+use crate::type_inspect::OptionalSpelling;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
@@ -43,8 +44,8 @@ impl Mode {
 pub(crate) struct ExternalArg {
     /// `T`, as written (`Self` included).
     pub value: syn::Type,
-    /// Under `Option`: `NULL` is `None`.
-    pub optional: bool,
+    /// An optional borrow maps R NULL to the declared wrapper.
+    pub optional: Option<OptionalSpelling>,
     pub mode: Mode,
 }
 
@@ -78,7 +79,7 @@ const NOT_EXTERNAL: &[&str] = &[
 
 /// The reference selected by an explicit conversion, including Option.
 pub(crate) fn conversion_reference(ty: &syn::Type) -> Option<&syn::TypeReference> {
-    let ty = crate::type_inspect::option_inner_type(ty).unwrap_or(ty);
+    let ty = crate::type_inspect::optional_inner_type(ty).unwrap_or(ty);
     match ty {
         syn::Type::Reference(reference) => Some(reference),
         _ => None,
@@ -92,9 +93,9 @@ pub(crate) fn conversion_reference(ty: &syn::Type) -> Option<&syn::TypeReference
 /// Matched on the written type: a `&T` whose `T` isn't `TypedExternal` is a
 /// compile error at the type (`ExternalPtr<T>` requires it).
 pub(crate) fn external_arg(ty: &syn::Type) -> Option<ExternalArg> {
-    let (inner, optional) = match crate::type_inspect::option_inner_type(ty) {
-        Some(inner) => (inner, true),
-        None => (ty, false),
+    let (inner, optional) = match crate::type_inspect::optional_layer(ty) {
+        Some((inner, spelling)) => (inner, Some(spelling)),
+        None => (ty, None),
     };
     let (value, mode) = match inner {
         syn::Type::Reference(reference) if is_external_value(&reference.elem) => {
@@ -185,7 +186,7 @@ pub(crate) fn handle_conversion(
     let mutability = arg.mode.is_exclusive().then(|| quote! { mut });
     let conversion = match target {
         Some(target) => {
-            let convert = if arg.optional {
+            let convert = if arg.optional.is_some() {
                 quote_spanned! {span=> optional_external_handle }
             } else {
                 quote_spanned! {span=> external_handle }
@@ -193,7 +194,7 @@ pub(crate) fn handle_conversion(
             quote_spanned! {span=> #target.#convert(#sexp) }
         }
         None => {
-            let convert = if arg.optional {
+            let convert = if arg.optional.is_some() {
                 quote_spanned! {span=> __mx_optional_external_arg }
             } else {
                 quote_spanned! {span=> __mx_external_arg }
@@ -259,7 +260,7 @@ pub(crate) fn arg_borrow(
     let span = external.value.span();
     let api = quote_spanned! {span=> ::miniextendr_api::externalptr };
     let turbofish = value.map(|value| quote_spanned! {span=> ::<#value> });
-    match (external.mode, external.optional) {
+    let borrow = match (external.mode, external.optional.is_some()) {
         (Mode::Shared, false) => quote_spanned! {span=>
             let #guard = #api::__mx_borrow #turbofish(&#handle);
             let #name = #api::__mx_shared #turbofish(&#guard);
@@ -300,6 +301,11 @@ pub(crate) fn arg_borrow(
                 ::core::option::Option::as_mut(&mut #handle), #api::__mx_borrow_mut #turbofish,
             );
         },
+    };
+    if external.optional == Some(OptionalSpelling::Nullable) {
+        quote_spanned! {span=> #borrow let #name = ::miniextendr_api::Nullable(#name); }
+    } else {
+        borrow
     }
 }
 

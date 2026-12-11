@@ -134,6 +134,20 @@ where
 }
 // endregion
 
+/// Borrow through the same root and preserve the same alias metadata as an optional input.
+impl<'a, T> crate::TryFromRoot<'a> for Nullable<T>
+where
+    Option<T>: crate::TryFromRoot<'a>,
+{
+    type Error = <Option<T> as crate::TryFromRoot<'a>>::Error;
+    const NATIVE_BORROW: Option<NativeBorrow> =
+        <Option<T> as crate::TryFromRoot<'a>>::NATIVE_BORROW;
+
+    fn try_from_root(root: crate::Root<'a>) -> Result<Self, Self::Error> {
+        <Option<T> as crate::TryFromRoot<'a>>::try_from_root(root).map(Self)
+    }
+}
+
 // region: serde
 
 /// Serializes as `Option<T>` does.

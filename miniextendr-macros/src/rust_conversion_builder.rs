@@ -105,7 +105,7 @@ impl RustConversionBuilder {
             || self.external_arg(pat_type).is_some()
             || self.explicit_conversion(pat_type)
             || crate::type_inspect::is_rooted_view(ty)
-            || crate::type_inspect::is_rooted_reference(ty)
+            || crate::type_inspect::is_rooted_reference(ty, false)
             || (self.strict
                 && crate::return_type_analysis::strict_input_conversion_for_type(
                     ty,
@@ -454,7 +454,7 @@ impl RustConversionBuilder {
         Some(self.borrow_metadata_for(
             ty,
             &pat_ident.ident,
-            crate::type_inspect::is_rooted_reference(ty),
+            crate::type_inspect::is_rooted_reference(ty, false),
         ))
     }
 
@@ -681,10 +681,7 @@ impl RustConversionBuilder {
             .find(|(name, _)| *name == param_name)
             .map(|(_, leaf)| leaf);
         let explicit_conversion = self.explicit_conversion(pat_type);
-        let converted_shared = explicit_conversion
-            && crate::externalptr_args::conversion_reference(ty)
-                .is_some_and(|r| r.mutability.is_none());
-        let rooted_reference = (converted_shared || crate::type_inspect::is_rooted_reference(ty))
+        let rooted_reference = crate::type_inspect::is_rooted_reference(ty, explicit_conversion)
             && !self.match_arg_several_ok_params.contains(&param_name)
             && layered_choice.is_none();
         if crate::type_inspect::is_rooted_view(ty) || rooted_reference {
@@ -764,7 +761,7 @@ impl RustConversionBuilder {
         // `&str` normally returned above, borrowed in place. A `&str` with
         // choices decodes into owned storage and borrows that.
         let owned_ident = quote::format_ident!("__owned_{}", plain, span = binding_span);
-        if matches!(ty, syn::Type::Reference(_))
+        if (matches!(ty, syn::Type::Reference(_)) || layered_choice.is_some())
             && !self.match_arg_several_ok_params.contains(&param_name)
             && let Some((owned_ty, borrow_expr)) = owned_string_storage(ty, &owned_ident)
         {
@@ -1449,7 +1446,13 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
         _ => None,
     };
     let element = vector_element.unwrap_or(ty);
-    let optional_element = crate::type_inspect::option_inner_type(element);
+    let nullable_scalar =
+        vector_element.is_none() && crate::type_inspect::nullable_inner_type(element).is_some();
+    let optional_element = if vector_element.is_none() {
+        crate::type_inspect::optional_inner_type(element)
+    } else {
+        crate::type_inspect::option_inner_type(element)
+    };
     let syn::Type::Reference(reference) = optional_element.unwrap_or(element) else {
         return None;
     };
@@ -1466,7 +1469,11 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
             ),
             (false, true) => (
                 syn::parse_quote!(::core::option::Option<::std::string::String>),
-                quote!(::core::option::Option::as_deref(&#storage)),
+                if nullable_scalar {
+                    quote!(::miniextendr_api::Nullable(::core::option::Option::as_deref(&#storage)))
+                } else {
+                    quote!(::core::option::Option::as_deref(&#storage))
+                },
             ),
             (true, false) => (
                 syn::parse_quote!(::std::vec::Vec<::std::string::String>),
