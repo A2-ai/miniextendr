@@ -496,11 +496,6 @@ pub(crate) fn r_def_name(name: &str) -> String {
 /// them the way it quotes `@export <name>`. Syntactic names stay bare; a
 /// non-syntactic one (an S7 generic on `[[` or `%op%`) becomes a double-quoted
 /// string, the form roxygen2 itself writes, because `export([[)` does not parse.
-/// `miniextendr-api`'s generic-doc pass mirrors this rule
-/// (`registry::r_namespace_name`); the two must stay in step so roxygen2 sees
-/// one directive, not two spellings of it. Only `\` and `"` are escaped, as
-/// the mirror does ([`r_string_escape`] would also escape control and
-/// non-ASCII characters).
 pub(crate) fn r_namespace_name(name: &str) -> String {
     if is_syntactic_r_name(name) {
         name.to_string()

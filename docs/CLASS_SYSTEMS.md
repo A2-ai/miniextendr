@@ -743,28 +743,25 @@ The writer's other name checks cover every class system; see
 The generic is the method's R name (`r_name`, or the Rust name), unless
 `s7(generic = "...")` names another one. Three cases:
 
-- **The package's own generic**: any unqualified name, such as `area` or a new
+- **An unqualified name**, such as `area` or a new
   operator `%scale%`. If no usable generic of that name exists when the package
   loads, a package-local `S7::new_generic()` is defined (shadowing a plain,
   non-generic function of the same name); otherwise the existing S7, S3, S4 or
-  primitive generic is reused. The generic is exported and gets a standalone
-  help page listing the classes with methods for it.
+  primitive generic is reused. A package-owned generic is exported and gets a
+  help page listing the classes with methods for it. Call a reused generic
+  through its provider, for example `base::format(x)`.
 - **Another package's generic**: `s7(generic = "pkg::name")`, such as
-  `base::print` or `generics::tidy`. The generic is bound with
-  `S7::new_external_generic("pkg", "name", <dispatch args>)` and is neither
-  exported nor documented here. The package does not have to import `pkg`, or
-  even list more than `Suggests:` for it: when `pkg` is not loaded, S7 attaches
-  the method once it loads. That needs `S7::methods_register()` in the
-  package's `.onLoad()`, as S7 recommends for every package (see
-  "Registering methods when the package loads" below).
-- **A base operator** (`[`, `[[`, `$`, the `Ops` group, `%*%`): the method
-  attaches to base's operator directly. Nothing is defined, exported or
-  documented as a package generic. `` S7::method(`[[`, Bag) <- f `` is a
-  replacement call, so R binds `[[` in the package namespace; the generated
-  `base::rm(list = "[[")` on the next line removes that binding. With it, R
-  would take `[[` for a generic of the package's own and register the
-  package's S3 `[[` methods in the namespace's own table, where a user's
-  `x[[i]]` never finds them.
+  `base::print` or `generics::tidy`. S7 receives a descriptor carrying the
+  provider, name and dispatch arguments. The bare name remains available
+  for a local generic. The provider can be a suggested dependency. When it
+  loads later, S7 attaches the method through `S7::methods_register()` in
+  the package's `.onLoad()` (see "Registering methods when the package loads").
+- **A base operator** (`[`, `[[`, `$`, the `Ops` group, `%*%`) attaches
+  directly to base's operator.
+
+The wrappers call the S7 registration function directly. This keeps reused
+generics such as `format` in their original namespace, where R also registers
+and finds the package's S3 methods for them.
 
 ### Multiple dispatch
 

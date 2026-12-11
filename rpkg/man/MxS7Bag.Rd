@@ -2,6 +2,9 @@
 % Please edit documentation in R/miniextendr-wrappers.R
 \name{MxS7Bag}
 \alias{MxS7Bag}
+\alias{MxS7Bag-format}
+\alias{MxS7Bag$format}
+\alias{MxS7Bag_format_bag}
 \alias{MxS7Bag-[}
 \alias{MxS7Bag$[}
 \alias{MxS7Bag_subset}
@@ -22,6 +25,8 @@
 \usage{
 MxS7Bag(values, .ptr = NULL)
 
+MxS7Bag_format_bag(.mx_self, ...)
+
 MxS7Bag_subset(.mx_self, i, ...)
 
 MxS7Bag_concat(.mx_self, other, ...)
@@ -35,11 +40,11 @@ MxS7Bag_tidy(.mx_self, ...)
 
 \item{.ptr}{Internal pointer (used by static methods, not for direct use).}
 
-\item{i}{Integer positions to keep.}
+\item{.mx_self}{A \code{MxS7Bag} object.}
 
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
 
-\item{.mx_self}{A \code{MxS7Bag} object.}
+\item{i}{Integer positions to keep.}
 
 \item{other}{Numeric values to append.}
 
@@ -47,6 +52,14 @@ MxS7Bag_tidy(.mx_self, ...)
 }
 \description{
 S7 bag with \code{[}, \code{[[}, \code{\%*\%}, \verb{\%mx_scale\%}, \verb{\%mx_cat\%} and \code{tidy()} methods.
+
+Format the bag through the existing base generic.
+
+Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
+(the class walk + method-table lookup). Use in hot loops where the
+per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
+perform subclass dispatch: a method override defined on a child class
+will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 Values at 1-based positions, as \code{bag[i]}.
 

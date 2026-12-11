@@ -25,9 +25,9 @@ MxS7Money_equals(.mx_self, e2, ...)
 
 \item{.ptr}{Internal pointer (used by static methods, not for direct use).}
 
-\item{e2}{Another \code{MxS7Money}.}
-
 \item{.mx_self}{A \code{MxS7Money} object.}
+
+\item{e2}{Another \code{MxS7Money}.}
 
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
 }
