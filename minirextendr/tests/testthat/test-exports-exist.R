@@ -22,7 +22,7 @@ exported_funs <- c(
   "use_miniextendr_rust",
   "use_configure_feature_detection", "add_feature_rule",
   "remove_feature_rule", "list_feature_rules", "list_cargo_features",
-  "use_vendor_lib",
+  "r_system_libraries", "use_r_system_deps", "use_vendor_lib",
   "rust_source", "rust_function", "rust_source_clean",
   "vendor_crates_io"
 )

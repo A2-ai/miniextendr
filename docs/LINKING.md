@@ -39,31 +39,46 @@ unless the package enables the `blas-lapack` feature (see
 
 ### Using system libraries from Rust dependencies
 
-A scaffolded package can opt into `r-system-libs` to build its Rust dependencies
-with the development libraries available to R's package compiler and carry
-their native requirements through the final R link. For example, a core crate
-can use gzip through an ordinary Cargo dependency:
+Choose the library your R package uses. For example, from the package or its
+monorepo root:
 
-```toml
-[dependencies]
-flate2 = { version = "1", default-features = false, features = ["zlib"] }
+```r
+minirextendr::use_r_system_deps("zlib")
 ```
 
-The feature belongs to the R package's **root** crate. Current scaffolds
-declare `r-system-libs = []` under `[features]` in `src/rust/Cargo.toml`.
-For an older scaffold, upgrade its build files and add that declaration.
-Pass the feature alongside the package's other selected features:
+This adds `libz-sys` and the `r-system-zlib` selector to the package's Cargo.toml and records
+`Config/miniextendr/SystemLibs: zlib` in DESCRIPTION. Your Rust code can call
+`libz_sys` directly. A normal `R CMD INSTALL .` configures the zlib provider
+and carries the static archive's remaining native requirements to R's linker.
+New packages start with no system libraries selected.
 
-```sh
-CARGO_FEATURES=r-system-libs R CMD INSTALL .
+```r
+minirextendr::r_system_libraries()                       # library names and bindings
+minirextendr::use_r_system_deps(c("blas", "lapack"))     # add just these bindings
+minirextendr::use_r_system_deps("zstd", add_crates = FALSE)
 ```
 
-To ship this choice to users, set `CARGO_FEATURES` when running
-`minirextendr::miniextendr_build_tarball()`. The release tarball records the
-selection and reuses it on an ordinary `R CMD INSTALL`, including offline
-installs. Setting `CARGO_FEATURES` selects the entire explicit feature list.
-The opt-in adds zero Rust dependencies. Only activated target dependencies
-participate, including crates reached through another library.
+Use `add_crates = FALSE` when a Rust dependency already provides the bindings.
+For example, a core crate using `flate2` with its `zlib` feature can select
+`"zlib"` this way. The provider follows the activated dependency through the
+Cargo graph. Selecting zlib leaves the bzip2 and zstd build scripts to make
+their usual provider choices. The target's pkg-config search path is shared
+by build scripts that run in that Cargo invocation.
+
+Repeated calls add to the package selection. Commit DESCRIPTION, Cargo.toml
+and Cargo.lock. Source installs and vendored release tarballs use the recorded
+selection. On an older scaffold, run
+`minirextendr::upgrade_miniextendr_package()` first.
+
+For a one-off build, declare the desired root Cargo selectors (for example,
+`r-system-zlib = []` under `[features]`) and pass them through
+`CARGO_FEATURES=r-system-zlib R CMD INSTALL .`. Include any
+other features your package requires in that list. Package selections from
+DESCRIPTION also apply. The explicit umbrella `r-system-libs` configures
+providers for the entire active graph. To persist that mode, use
+`use_r_system_deps("all", add_crates = FALSE)`. With `add_crates = TRUE`
+(the default), `"all"` also adds every binding listed by `r_system_libraries()`;
+that package then needs the development prerequisites of those crates.
 
 #### R libraries and their Rust providers
 
@@ -97,7 +112,7 @@ with `otool -L` or `readelf -d`. R reports its library versions through
 | Zstandard | `zstd` → `zstd-safe` → `zstd-sys` 2.x | For stock pregenerated bindings, probe `zstd.h` and `-lzstd` against the version declared by the sys crate. Native builds can also discover a compatible `libzstd.pc` through the upstream build script, including with bindgen. That probe may bundle a system archive into the Rust archive. Explicit vendored, experimental and implementation-specific features retain upstream selection. |
 | xz, PCRE2, libcurl | `xz2` → `lzma-sys`, `pcre2` → `pcre2-sys`, `curl` → `curl-sys` | Their build scripts handle platform discovery, generated files, requested features and fallback. R's library search directories contribute pkg-config roots. Final native requirements are forwarded. |
 | Cairo/Pango, PNG, JPEG, TIFF, ICU | e.g. `cairo-sys-rs`, `libpng-sys`, `libtiff-sys`, `rust_icu_sys` | Use each crate's supported provider and its headers. Named implementations such as MozJPEG and versioned ICU bindings can require a particular ABI. |
-| BLAS/LAPACK and the Fortran runtime | `miniextendr-api/blas-lapack` | Enable the package's forwarding `blas-lapack` feature. R supplies its ordered link flags and miniextendr uses R's Fortran declarations, including hidden character lengths. The R providers of `blas-src` and `lapack-src` (via `r-src` 0.2) also select R’s complete link group. Check third-party Fortran bindings against R’s ABI before calling them. |
+| BLAS/LAPACK and the Fortran runtime | `blas-sys`, `lapack-sys`, or `miniextendr-api/blas-lapack` | `"blas"` links R's BLAS and Fortran runtime. `"lapack"` links R's LAPACK, BLAS and Fortran runtime in that order. The existing `blas-lapack` API uses R's Fortran declarations, including hidden character lengths. Check third-party Fortran bindings against R’s ABI before calling them. The R providers of `blas-src` and `lapack-src` (via `r-src` 0.2) also use R’s complete link group when selected. |
 | Tcl/Tk, Java, OpenMP | e.g. Tcl/Tk bindings, `jni-sys`, `openmp-sys` or custom C code | The package build script can consume the R settings below. Select the corresponding final R make variables when the package actually uses the facility. |
 
 The header probes compile and link a small C program without executing it.
@@ -296,7 +311,7 @@ without enabling the R package feature. Use the forwarding feature above.
 `-L/opt/gfortran/... -lgfortran`: installing such a package from source needs
 CRAN's gfortran, as for any package that follows the WRE recipe.
 
-The optional `r-system-libs` build preserves this R package recipe, including
+Named R system library selections and the optional umbrella preserve this R package recipe, including
 linker settings that Cargo cannot express as individual library names.
 
 ### Cargo-built tests and binaries
