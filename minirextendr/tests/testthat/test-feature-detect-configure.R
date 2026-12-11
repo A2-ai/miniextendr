@@ -223,7 +223,7 @@ test_that("rustc_at_least gate enables/disables a feature by toolchain version",
     minirextendr:::generate_empty_detect_script("mypkg", "CARGO_FEATURES"),
     script_path
   )
-  minirextendr:::append_feature_rule(script_path, "datafusion", 'rustc_at_least("1.82.0")')
+  minirextendr:::append_feature_rule(script_path, "datafusion", 'rustc_at_least("1.88.0")')
 
   fake_bin <- file.path(tmp, "fakebin")
   dir.create(fake_bin)
@@ -243,14 +243,13 @@ test_that("rustc_at_least gate enables/disables a feature by toolchain version",
     })
   }
 
-  # datafusion MSRV is 1.82: old toolchain drops it, new toolchain keeps it.
-  expect_equal(run_with_rustc("1.70.0"), "serde")
-  expect_equal(run_with_rustc("1.85.0"), "datafusion,serde")
+  expect_equal(run_with_rustc("1.87.0"), "serde")
+  expect_equal(run_with_rustc("1.88.0"), "datafusion,serde")
 })
 
 test_that("rpkg detect-features.R matches generator output (regenerable invariant)", {
   # The shipped rpkg/tools/detect-features.R must equal what the generator
-  # produces for ("miniextendr", "CARGO_FEATURES") plus the two canonical rules.
+  # produces for ("miniextendr", "CARGO_FEATURES") plus the canonical rules.
   tmp <- tempfile(fileext = ".R")
   on.exit(unlink(tmp), add = TRUE)
 
@@ -258,8 +257,8 @@ test_that("rpkg detect-features.R matches generator output (regenerable invarian
   writeLines(lines, tmp)
   minirextendr:::append_feature_rule(tmp, "vctrs", 'requireNamespace("vctrs", quietly = TRUE)')
   minirextendr:::append_feature_rule(tmp, "connections", 'getRversion() >= "4.3.0"')
-  minirextendr:::append_feature_rule(tmp, "arrow", 'rustc_at_least("1.81.0")')
-  minirextendr:::append_feature_rule(tmp, "datafusion", 'rustc_at_least("1.82.0")')
+  minirextendr:::append_feature_rule(tmp, "arrow", 'rustc_at_least("1.85.0")')
+  minirextendr:::append_feature_rule(tmp, "datafusion", 'rustc_at_least("1.88.0")')
 
   generated <- readLines(tmp, warn = FALSE)
   # Path to the shipped rpkg file (relative to the test file's package root)

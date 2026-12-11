@@ -168,8 +168,8 @@ rules <- list()
 ## BEGIN RULES (do not edit this line)
 rules[["vctrs"]] <- function() requireNamespace("vctrs", quietly = TRUE)
 rules[["connections"]] <- function() getRversion() >= "4.3.0"
-rules[["arrow"]] <- function() rustc_at_least("1.81.0")
-rules[["datafusion"]] <- function() rustc_at_least("1.82.0")
+rules[["arrow"]] <- function() rustc_at_least("1.85.0")
+rules[["datafusion"]] <- function() rustc_at_least("1.88.0")
 ## END RULES (do not edit this line)
 
 ok <- tryCatch({
