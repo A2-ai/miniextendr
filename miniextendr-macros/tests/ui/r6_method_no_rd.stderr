@@ -1,0 +1,5 @@
+error: `@noRd` on R6 method `value` suppresses the entire class help page. Remove the tag to keep the page, or put it on the impl block to hide the class.
+ --> tests/ui/r6_method_no_rd.rs:8:12
+  |
+8 |     pub fn value(&self) -> i32 {
+  |            ^^^^^
