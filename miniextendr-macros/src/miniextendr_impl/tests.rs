@@ -2195,8 +2195,8 @@ fn s7_wrapper_full_snapshot() {
     ));
 
     // Verify S7 method definitions
-    assert!(wrapper.contains("S7::method(get, Counter) <- function(x, ...)"));
-    assert!(wrapper.contains("S7::method(increment, Counter) <- function(x, ...)"));
+    assert!(wrapper.contains("S7::`method<-`(get, Counter, value = function(x, ...)"));
+    assert!(wrapper.contains("S7::`method<-`(increment, Counter, value = function(x, ...)"));
     assert!(
         wrapper.contains(".Call(C_miniextendr_macros_Counter__get, .call = sys.call(), x@.ptr)")
     );
@@ -2223,13 +2223,9 @@ fn s7_wrapper_generic_override() {
     let parsed = parse_impl(ClassSystem::S7, item_impl);
     let wrapper = generate_s7_r_wrapper(&parsed);
 
-    // A qualified generic is bound as an external generic under its bare name
-    // (with the dispatch arguments S7 0.2 requires), never exported, and gets
-    // no standalone generic page.
+    // The descriptor carries the dispatch arguments without occupying a local binding.
     for expected in [
-        "if (!base::inherits(base::get0(\"print\", inherits = FALSE), \"S7_external_generic\")) {",
-        "  print <- S7::new_external_generic(\"base\", \"print\", \"x\")",
-        "S7::method(print, Counter) <- function(x, ...)",
+        "S7::`method<-`(S7::new_external_generic(\"base\", \"print\", \"x\"), Counter, value = function(x, ...)",
         "#' @name Counter-print",
         "#' @aliases Counter$print",
     ] {
@@ -2238,14 +2234,14 @@ fn s7_wrapper_generic_override() {
             "missing `{expected}`:\n{wrapper}"
         );
     }
+    assert!(!wrapper.contains("print <- "), "{wrapper}");
     assert!(!wrapper.contains("export(print)"), "{wrapper}");
     assert!(!wrapper.contains("generic=\"print\""), "{wrapper}");
     assert!(!wrapper.contains("base::print"), "{wrapper}");
 }
 
 /// `s7(generic = "pkg::name")` for a package that is not loaded yet: the
-/// external generic carries the method's dispatch arguments, and two classes'
-/// methods on one generic share the guarded binding.
+/// external generic identifies the provider and carries the method's dispatch arguments.
 #[test]
 fn s7_external_generic_carries_dispatch_args() {
     let wrapper = generate_s7_r_wrapper(&parse_impl(
@@ -2261,11 +2257,8 @@ fn s7_external_generic_carries_dispatch_args() {
         },
     ));
     for expected in [
-        "if (!base::inherits(base::get0(\"tidy\", inherits = FALSE), \"S7_external_generic\")) {",
-        "  tidy <- S7::new_external_generic(\"generics\", \"tidy\", \"x\")",
-        "S7::method(tidy, Bag) <- function(x, ...) {",
-        "  compare <- S7::new_external_generic(\"pkgx\", \"compare\", c(\"x\", \"y\"))",
-        "S7::method(compare, list(Bag, S7::class_any)) <- function(x, y, ...) {",
+        "S7::`method<-`(S7::new_external_generic(\"generics\", \"tidy\", \"x\"), Bag, value = function(x, ...) {",
+        "S7::`method<-`(S7::new_external_generic(\"pkgx\", \"compare\", c(\"x\", \"y\")), list(Bag, S7::class_any), value = function(x, y, ...) {",
         // The Rust names keep their shortcuts.
         "Bag_tidy <- function(.mx_self, ...) {",
         "Bag_compare <- function(.mx_self, y, ...) {",
@@ -2275,7 +2268,7 @@ fn s7_external_generic_carries_dispatch_args() {
             "missing `{expected}`:\n{wrapper}"
         );
     }
-    assert!(!wrapper.contains("@rawNamespace"), "{wrapper}");
+    assert!(!wrapper.contains("@evalNamespace"), "{wrapper}");
     assert!(!wrapper.contains(".__MX_GENERIC_DOC__"), "{wrapper}");
 }
 
@@ -2294,10 +2287,10 @@ fn s7_unqualified_generic_override_defines_a_new_generic() {
     ));
     for expected in [
         ".__MX_GENERIC_DOC__(kind=\"S7\", generic=\"%mx_cat%\", class=\"Bag\", export=true, dispatch=\"x\", no_dots=false)",
-        "#' @rawNamespace export(\"%mx_cat%\")",
+        "#' @evalNamespace if (base::exists(\"%mx_cat%\", inherits = FALSE)) \"export(\\\"%mx_cat%\\\")\" else base::character()",
         "if (!base::exists(\"%mx_cat%\", mode = \"function\")) {",
         "  `%mx_cat%` <- S7::new_generic(\"%mx_cat%\", \"x\", function(x, ...) S7::S7_dispatch())",
-        "S7::method(`%mx_cat%`, Bag) <- function(x, other, ...) {",
+        "S7::`method<-`(`%mx_cat%`, Bag, value = function(x, other, ...) {",
         "Bag_concat <- function(.mx_self, other, ...) {",
     ] {
         assert!(
@@ -2338,7 +2331,7 @@ fn s7_no_shortcut_suppresses_shortcut() {
     );
     // The generic + method registration for `increment` must still exist.
     assert!(
-        wrapper.contains("S7::method(increment, Counter) <- function(x, ...)"),
+        wrapper.contains("S7::`method<-`(increment, Counter, value = function(x, ...)"),
         "no_shortcut must not remove the dispatched method, got:\n{}",
         wrapper
     );
@@ -2431,7 +2424,7 @@ fn s7_base_operator_methods_attach_to_the_base_generic() {
             // out of the `\usage` roxygen2 would derive from it.
             assert!(
                 wrapper.contains(&format!(
-                    "#' @usage NULL\nS7::method(`{generic}`, Foo) <- function(x, i, ...) {{"
+                    "#' @usage NULL\nS7::`method<-`(`{generic}`, Foo, value = function(x, i, ...) {{"
                 )),
                 "{wrapper}"
             );
@@ -2492,12 +2485,12 @@ fn s7_custom_operator_generics_are_quoted_and_exported() {
     ] {
         let wrapper = generate_s7_r_wrapper(&parse_s7_operator(attr));
         for expected in [
-            "#' @rawNamespace export(\"%custom%\")",
+            "#' @evalNamespace if (base::exists(\"%custom%\", inherits = FALSE)) \"export(\\\"%custom%\\\")\" else base::character()",
             "if (!base::exists(\"%custom%\", mode = \"function\")) {",
             "  `%custom%` <- S7::new_generic(\"%custom%\", \"x\", function(x, ...) S7::S7_dispatch())",
             "  `%custom%` <- local({",
             "    .mx_masked <- base::get(\"%custom%\", mode = \"function\")",
-            "S7::method(`%custom%`, Foo) <- function(x, i, ...) {",
+            "S7::`method<-`(`%custom%`, Foo, value = function(x, i, ...) {",
         ] {
             assert!(
                 wrapper.contains(expected),
@@ -2623,7 +2616,7 @@ fn s7_shortcut_docs_carry_the_method_param_tags() {
     let method_block = wrapper
         .split("#' @name Foo-[")
         .nth(1)
-        .and_then(|rest| rest.split("S7::method(`[`, Foo)").next())
+        .and_then(|rest| rest.split("S7::`method<-`(`[`, Foo,").next())
         .expect("method block");
     assert!(!method_block.contains("@param"), "{method_block}");
 }
@@ -2667,9 +2660,9 @@ fn s7_syntactic_names_stay_bare() {
         quote::quote!(#[miniextendr(r_name = "at")]),
     ));
     for expected in [
-        "#' @rawNamespace export(at)",
+        "#' @evalNamespace if (base::exists(\"at\", inherits = FALSE)) \"export(at)\" else base::character()",
         "  at <- S7::new_generic(\"at\", \"x\", function(x, ...) S7::S7_dispatch())",
-        "S7::method(at, Foo) <- function(x, i, ...) {",
+        "S7::`method<-`(at, Foo, value = function(x, i, ...) {",
         "Foo_at <- function(.mx_self, i, ...) {",
     ] {
         assert!(
@@ -2681,10 +2674,7 @@ fn s7_syntactic_names_stay_bare() {
     assert!(!wrapper.contains("base::rm("), "{wrapper}");
 }
 
-/// `S7::method(`[[`, Foo) <- f` binds base's `[[` in the package namespace,
-/// which would send every `S3method("[[", ...)` of the package to the
-/// namespace's own methods table, out of reach of a user's `x[[i]]`. The
-/// binding is removed right after the registration (#1853).
+/// A registration on a base operator leaves its S3 method table in base (#1853).
 #[test]
 fn s7_base_operator_method_leaves_no_namespace_binding() {
     for (attr, op) in [
@@ -2693,15 +2683,11 @@ fn s7_base_operator_method_leaves_no_namespace_binding() {
         (quote::quote!(#[miniextendr(s7(generic = "base::$"))]), "$"),
     ] {
         let wrapper = generate_s7_r_wrapper(&parse_s7_operator(attr));
-        let registration = format!("S7::method(`{op}`, Foo) <- function(");
-        let after = wrapper
-            .split(&registration)
-            .nth(1)
-            .unwrap_or_else(|| panic!("no `{registration}` in:\n{wrapper}"));
         assert!(
-            after.contains(&format!("\n}}\nbase::rm(list = \"{op}\")\n")),
+            wrapper.contains(&format!("S7::`method<-`(`{op}`, Foo, value = function(")),
             "{wrapper}"
         );
+        assert!(!wrapper.contains(&format!("`{op}` <-")), "{wrapper}");
     }
 }
 
@@ -2759,19 +2745,16 @@ fn s7_ops_operator_methods_dispatch_on_both_operands() {
             let symbol = format!("`{op}`");
             for expected in [
                 format!(
-                    "#' @usage NULL\nS7::method({symbol}, list(Money, S7::class_any)) <- function(e1, e2) {{"
+                    "#' @usage NULL\nS7::`method<-`({symbol}, list(Money, S7::class_any), value = function(e1, e2) {{"
                 ),
                 "e1@.ptr, e2)".to_string(),
-                // The registration binds the operator in the namespace;
-                // the next line removes it (#1853).
-                format!("}}\nbase::rm(list = \"{op}\")\n"),
             ] {
                 assert!(
                     wrapper.contains(&expected),
                     "missing `{expected}`:\n{wrapper}"
                 );
             }
-            for absent in ["@rawNamespace", ".__MX_GENERIC_DOC__", "S7::new_generic("] {
+            for absent in ["@evalNamespace", ".__MX_GENERIC_DOC__", "S7::new_generic("] {
                 assert!(
                     !wrapper.contains(absent),
                     "unexpected `{absent}`:\n{wrapper}"
@@ -2787,7 +2770,8 @@ fn s7_ops_operator_methods_dispatch_on_both_operands() {
     check_s7_dispatch(&parsed).expect("a `y` operand is accepted for `%*%`");
     let wrapper = generate_s7_r_wrapper(&parsed);
     assert!(
-        wrapper.contains("S7::method(`%*%`, list(Money, S7::class_any)) <- function(x, y) {"),
+        wrapper
+            .contains("S7::`method<-`(`%*%`, list(Money, S7::class_any), value = function(x, y) {"),
         "{wrapper}"
     );
     // The Rust name keeps its shortcut with a dotted receiver.
@@ -2812,9 +2796,9 @@ fn s7_dispatch_receiver_is_the_chain_value() {
     );
     let wrapper = generate_s7_r_wrapper(&parsed);
     let method = wrapper
-        .split("S7::method(`+`, list(Money, S7::class_any)) <- function(e1, e2) {")
+        .split("S7::`method<-`(`+`, list(Money, S7::class_any), value = function(e1, e2) {")
         .nth(1)
-        .and_then(|rest| rest.split("\n}\n").next())
+        .and_then(|rest| rest.split("\n})\n").next())
         .expect("method body");
     assert!(method.contains("e1"), "{method}");
     assert!(!method.contains("invisible(x)"), "{method}");
@@ -5208,7 +5192,7 @@ fn s7_generic_multi_dispatch() {
         ".__MX_GENERIC_DOC__(kind=\"S7\", generic=\"compare\", class=\"Dog\", export=true, dispatch=\"x,other\", no_dots=false)",
         "  compare <- S7::new_generic(\"compare\", c(\"x\", \"other\"), function(x, other, ...) S7::S7_dispatch())",
         "    S7::method(.mx_g, list(S7::class_any, S7::class_any)) <- function(x, other, ...) .mx_masked(x, other, ...)",
-        "S7::method(compare, list(Dog, S7::class_any)) <- function(x, other, scale, ...) {",
+        "S7::`method<-`(compare, list(Dog, S7::class_any), value = function(x, other, scale, ...) {",
         "x@.ptr, other, scale)",
         "Dog_compare <- function(.mx_self, other, scale, ...) {",
     ] {
@@ -5238,9 +5222,9 @@ fn s7_dispatch_renames_the_receiver() {
     let wrapper = generate_s7_r_wrapper(&parsed);
     for expected in [
         "  size <- S7::new_generic(\"size\", \"obj\", function(obj, ...) S7::S7_dispatch())",
-        "S7::method(size, Dog) <- function(obj, n, ...) {",
+        "S7::`method<-`(size, Dog, value = function(obj, n, ...) {",
         "obj@.ptr, n)",
-        "S7::method(any_size, S7::class_any) <- function(obj, ...) {",
+        "S7::`method<-`(any_size, S7::class_any, value = function(obj, ...) {",
         "if (inherits(obj, \"S7_object\")) obj@.ptr else .miniextendr_arg_error(\"obj\", paste0(\"must be an S7 object, got \", class(obj)[[1L]]))",
     ] {
         assert!(
@@ -5270,7 +5254,7 @@ fn s7_generic_multi_dispatch_no_dots() {
 
     for expected in [
         "S7::new_generic(\"multiply\", c(\"x\", \"other\"), function(x, other) S7::S7_dispatch())",
-        "S7::method(multiply, list(Matrix, S7::class_any)) <- function(x, other) {",
+        "S7::`method<-`(multiply, list(Matrix, S7::class_any), value = function(x, other) {",
         "dispatch=\"x,other\", no_dots=true)",
     ] {
         assert!(
@@ -5293,7 +5277,7 @@ fn s7_generic_fallback() {
 
     // Should register method for class_any instead of Printer
     assert!(
-        wrapper.contains("S7::method(describe, S7::class_any)"),
+        wrapper.contains("S7::`method<-`(describe, S7::class_any,"),
         "Expected fallback to class_any, got:\n{}",
         wrapper
     );
@@ -5335,7 +5319,9 @@ fn s7_generic_override_fallback() {
 
     // Generic-override + fallback should use class_any, not Printer
     assert!(
-        wrapper.contains("S7::method(print, S7::class_any)"),
+        wrapper.contains(
+            "S7::`method<-`(S7::new_external_generic(\"base\", \"print\", \"x\"), S7::class_any,"
+        ),
         "Expected generic-override fallback to class_any, got:\n{}",
         wrapper
     );
@@ -5365,10 +5351,12 @@ fn s7_convert_from() {
     let parsed = parse_impl(ClassSystem::S7, impl_code);
     let wrapper = generate_s7_r_wrapper(&parsed);
 
-    // Should generate S7::method(convert, list(.__MX_CLASS_REF_Point2D__, Point3D))
+    // Should generate S7::`method<-`(S7::convert, list(.__MX_CLASS_REF_Point2D__, Point3D), value
     // from_type is a cross-reference → placeholder; resolver replaces at wrapper write time.
     assert!(
-        wrapper.contains("S7::method(convert, list(.__MX_CLASS_REF_Point2D__, Point3D))"),
+        wrapper.contains(
+            "S7::`method<-`(S7::convert, list(.__MX_CLASS_REF_Point2D__, Point3D), value"
+        ),
         "Expected placeholder for cross-ref in convert method, got:\n{}",
         wrapper
     );
@@ -5395,10 +5383,12 @@ fn s7_convert_to() {
     let parsed = parse_impl(ClassSystem::S7, impl_code);
     let wrapper = generate_s7_r_wrapper(&parsed);
 
-    // Should generate S7::method(convert, list(Point3D, .__MX_CLASS_REF_Point2D__))
+    // Should generate S7::`method<-`(S7::convert, list(Point3D, .__MX_CLASS_REF_Point2D__), value
     // to_type is a cross-reference → placeholder; resolver replaces at wrapper write time.
     assert!(
-        wrapper.contains("S7::method(convert, list(Point3D, .__MX_CLASS_REF_Point2D__))"),
+        wrapper.contains(
+            "S7::`method<-`(S7::convert, list(Point3D, .__MX_CLASS_REF_Point2D__), value"
+        ),
         "Expected placeholder for cross-ref in convert method, got:\n{}",
         wrapper
     );
@@ -5429,12 +5419,16 @@ fn s7_convert_bidirectional() {
 
     // Both cross-references use placeholders; resolver replaces at wrapper write time.
     assert!(
-        wrapper.contains("S7::method(convert, list(.__MX_CLASS_REF_Fahrenheit__, Celsius))"),
+        wrapper.contains(
+            "S7::`method<-`(S7::convert, list(.__MX_CLASS_REF_Fahrenheit__, Celsius), value"
+        ),
         "Expected placeholder for Fahrenheit in convert_from, got:\n{}",
         wrapper
     );
     assert!(
-        wrapper.contains("S7::method(convert, list(Celsius, .__MX_CLASS_REF_Fahrenheit__))"),
+        wrapper.contains(
+            "S7::`method<-`(S7::convert, list(Celsius, .__MX_CLASS_REF_Fahrenheit__), value"
+        ),
         "Expected placeholder for Fahrenheit in convert_to, got:\n{}",
         wrapper
     );
@@ -8210,7 +8204,7 @@ fn s7_conversion_docs_do_not_claim_the_external_generic() {
             .split(&format!("#' @name {name}\n"))
             .nth(1)
             .unwrap()
-            .split("S7::method(convert,")
+            .split("S7::`method<-`(S7::convert,")
             .next()
             .unwrap();
         assert!(block.contains("#' @usage NULL"), "{block}");

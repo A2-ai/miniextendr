@@ -33,7 +33,7 @@ Counter <- S7::new_class("Counter",
 #' @name Counter-get
 #' @rdname Counter
 #' @aliases Counter$get
-#' @rawNamespace export(get)
+#' @evalNamespace if (base::exists("get", inherits = FALSE)) "export(get)" else base::character()
 if (!base::exists("get", mode = "function")) {
   # No existing binding; define a plain package-local S7 generic.
   get <- S7::new_generic("get", "x", function(x, ...) S7::S7_dispatch())
@@ -51,10 +51,10 @@ if (!base::exists("get", mode = "function")) {
   })
 }
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
-S7::method(get, Counter) <- function(x, ...) {
+S7::`method<-`(get, Counter, value = function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = sys.call(), x@.ptr)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
-}
+})
 
 #' Fast-path shortcut for the `get` S7 method on `Counter`.
 #'
@@ -78,7 +78,7 @@ Counter_get <- function(.mx_self, ...) {
 #' @name Counter-increment
 #' @rdname Counter
 #' @aliases Counter$increment
-#' @rawNamespace export(increment)
+#' @evalNamespace if (base::exists("increment", inherits = FALSE)) "export(increment)" else base::character()
 if (!base::exists("increment", mode = "function")) {
   # No existing binding; define a plain package-local S7 generic.
   increment <- S7::new_generic("increment", "x", function(x, ...) S7::S7_dispatch())
@@ -96,11 +96,11 @@ if (!base::exists("increment", mode = "function")) {
   })
 }
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
-S7::method(increment, Counter) <- function(x, ...) {
+S7::`method<-`(increment, Counter, value = function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__increment, .call = sys.call(), x@.ptr)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   x
-}
+})
 
 #' Fast-path shortcut for the `increment` S7 method on `Counter`.
 #'

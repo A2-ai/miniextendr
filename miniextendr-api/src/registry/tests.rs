@@ -370,8 +370,7 @@ fn all_equal_methods_follow_the_class() {
     );
     assert!(fragments[1].content.ends_with(
         "all.equal.Shape <- function(target, current, ...) TRUE\n\
-             S7::method(all.equal, Shape) <- all.equal.Shape\n\
-             base::rm(list = \"all.equal\")"
+             S7::`method<-`(base::all.equal, Shape, value = all.equal.Shape)"
     ));
 
     // A class name R can't read as a name is quoted.
@@ -1385,18 +1384,19 @@ fn test_resolve_generic_doc_markers_s4() {
 }
 
 #[test]
-fn test_resolve_generic_doc_markers_quotes_operator_exports() {
+fn s7_generic_pages_require_a_package_owned_binding() {
     for generic in ["[", "[[", "$", "%custom%"] {
         let input = format!(
             ".__MX_GENERIC_DOC__(kind=\"S7\", generic=\"{generic}\", class=\"Foo\", export=true, dispatch=\"x\", no_dots=false)\n"
         );
         let output = resolve_generic_doc_markers(input);
-        // Must match the method block's directive (`naming::r_namespace_name`
-        // in miniextendr-macros); `export([[)` would not parse.
         assert!(
-            output.contains(&format!("#' @rawNamespace export(\"{generic}\")")),
+            output.contains(&format!(
+                "#' @eval if (!base::exists(\"{generic}\", inherits = FALSE)) \"@noRd\""
+            )),
             "{output}"
         );
+        assert!(!output.contains("@rawNamespace"), "{output}");
         assert!(
             output.contains(&format!("#' @name {generic}\n")),
             "{output}"
@@ -1410,10 +1410,7 @@ fn test_resolve_generic_doc_markers_quotes_operator_exports() {
         r#".__MX_GENERIC_DOC__(kind="S7", generic="get", class="Foo", export=true, dispatch="x", no_dots=false)"#
             .to_string(),
     );
-    assert!(
-        output.contains("#' @rawNamespace export(get)\n"),
-        "{output}"
-    );
+    assert!(!output.contains("@rawNamespace"), "{output}");
     assert!(output.contains("#' The `get()` generic\n"), "{output}");
 }
 
@@ -2453,11 +2450,6 @@ fn guarded_generics_cannot_collide_with_plain_bindings() {
             "  probe <- S7::new_generic(\"probe\", \"x\", function(x, ...) S7::S7_dispatch())\n",
             "}\n",
         ),
-        concat!(
-            "if (!base::inherits(base::get0(\"probe\", inherits = FALSE), \"S7_external_generic\")) {\n",
-            "  probe <- S7::new_external_generic(\"pkg\", \"probe\", \"x\")\n",
-            "}\n",
-        ),
     ] {
         // The same generic may be emitted by many inherent/trait impls.
         let repeated = format!("{generic}{generic}");
@@ -2484,6 +2476,15 @@ fn guarded_generics_cannot_collide_with_plain_bindings() {
                 assert!(error.contains("`probe` (probe.rs:7:8)"), "{error}");
             }
         }
+    }
+}
+
+#[test]
+fn external_registration_and_a_local_generic_can_share_a_name() {
+    let local = "if (!base::exists(\"probe\", mode = \"function\")) {\n  probe <- S7::new_generic(\"probe\", \"x\", function(x, ...) S7::S7_dispatch())\n}\n";
+    let external = "S7::`method<-`(S7::new_external_generic(\"pkg\", \"probe\", \"x\"), Shape, value = function(x, ...) x)\n";
+    for content in [format!("{local}{external}"), format!("{external}{local}")] {
+        assert!(detect_duplicate_wrapper_defs(&content, &std::collections::HashMap::new()).is_ok());
     }
 }
 

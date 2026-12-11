@@ -119,9 +119,8 @@ pub(crate) enum S7GenericTarget {
     /// exists, so the method attaches to it directly: the package neither
     /// defines, exports nor documents the generic.
     BaseOperator(String),
-    /// `s7(generic = "pkg::name")`: another package's generic. It is bound as
-    /// `S7::new_external_generic()` under its bare name, which S7 resolves
-    /// whether or not `pkg` is loaded (registration waits for its `onLoad`).
+    /// Another package's generic. Its descriptor identifies the provider
+    /// even when the provider loads after this package.
     External { package: String, name: String },
     /// The package's own generic (`r_name`, the Rust name, or an unqualified
     /// `s7(generic = ...)`). Reused when a usable generic already exists,
@@ -146,21 +145,6 @@ impl S7GenericTarget {
             matches!(self, Self::BaseOperator(op) if s7_operator_dispatch_args(op).is_some());
         !method.method_attrs.s7.no_dots && !two_operand_operator
     }
-}
-
-/// The line that follows an `S7::method(<op>, ...) <-` registration on a base
-/// operator: `base::rm(list = "<op>")`.
-///
-/// `S7::method(`[[`, Class) <- f` is a replacement call, so R assigns its
-/// result, the base `[[` primitive, to `[[` in the package namespace. A
-/// generic the namespace binds counts as the package's own when R registers
-/// the package's S3 methods (`registerS3methods()`), so every `S3method("[[",
-/// ...)` of the package would land in the namespace's own methods table
-/// instead of base's: those methods would dispatch only from code inside the
-/// namespace, never from a user's `x[[i]]` or from `lapply()`. Removing the
-/// binding right after the registration keeps the S7 call itself unchanged.
-pub(crate) fn s7_base_operator_unbind(op: &str) -> String {
-    format!("base::rm(list = \"{op}\")")
 }
 
 /// Classify a method's generic name (`ctx.generic_name()`).
@@ -1048,8 +1032,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         let target = s7_generic_target(&ctx.generic_name());
         // The bare generic name (a `pkg::` qualifier only picks the target).
         let generic_name = target.name().to_string();
-        // The generic in R symbol position (assignment target, first argument
-        // of `S7::method`); string literals keep the bare name (#1475).
+        // Quote operator names when they appear as R symbols.
         let generic_symbol = crate::naming::r_def_name(&generic_name);
 
         // The first dispatch argument names the receiver; the others are the
@@ -1105,7 +1088,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // Use class-qualified @name to avoid duplicate \alias{generic} warnings
         // when multiple S7 classes share the same generic (e.g., get_value on both
         // S7TraitCounter and CounterTraitS7). The @export is replaced with
-        // @rawNamespace to explicitly export the bare generic name.
+        // a namespace directive for the package-owned generic.
         if !class_has_no_rd {
             let qualified_name = format!("{}-{}", class_name, generic_name);
             let method_doc =
@@ -1115,52 +1098,37 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     .with_r_name(qualified_name);
             let mut doc_lines = method_doc.build();
             doc_lines.push(format!("#' @aliases {}${}", class_name, generic_name));
-            // With no generic definition in between, roxygen2 would document the
-            // `S7::method(`[[`, Class) <-` right below as an S7 method and write a
-            // `\usage` (`x[[i, ...]]`) whose formals and operator alias this block
-            // does not provide. Keep base-operator methods usage-free, like every
-            // other S7 method block.
+            // Operator registrations share the class page and have no usage of their own.
             if matches!(target, S7GenericTarget::BaseOperator(_)) {
                 doc_lines.push("#' @usage NULL".to_string());
             }
             lines.extend(doc_lines);
         }
 
-        match &target {
-            // `[[`, `+`, ... always exist in base, and S7 resolves them itself
-            // (the `Ops` operators through its own two-argument generics).
-            S7GenericTarget::BaseOperator(_) => {}
-            S7GenericTarget::External { package, name } => {
-                // Bind the external generic under the generic's own name: when S7
-                // registers the method for an S3 generic of a package that is not
-                // loaded yet, it looks this binding up by name to find the package.
-                // Calls to `name()` elsewhere in the package are unaffected, since
-                // R's function lookup skips a non-function binding. The guard keeps
-                // the assignment out of roxygen2's view and lets a second class's
-                // method on the same generic reuse the binding.
-                lines.push(format!(
-                    "if (!base::inherits(base::get0(\"{name}\", inherits = FALSE), \"S7_external_generic\")) {{"
-                ));
-                lines.push(format!(
-                    "  {generic_symbol} <- S7::new_external_generic(\"{package}\", \"{name}\", {})",
-                    r_chr_vector(&dispatch_args)
-                ));
-                lines.push("}".to_string());
-            }
+        // A replacement assignment binds the generic in this namespace. R then
+        // registers its S3 methods here even when the generic belongs to base.
+        let registration_generic = match &target {
+            S7GenericTarget::BaseOperator(_) => generic_symbol,
+            S7GenericTarget::External { package, name } => format!(
+                "S7::new_external_generic(\"{package}\", \"{name}\", {})",
+                r_chr_vector(&dispatch_args)
+            ),
             S7GenericTarget::Local(_) => {
-                // Use @rawNamespace to explicitly export the bare generic name.
-                // Plain @export would export the qualified @name (e.g., "ClassName-method")
-                // instead of the bare generic. The raw directive is not quoted by
-                // roxygen2, so an operator generic is written `export("%op%")`.
+                // Only a package-owned generic belongs in its exports. The guard
+                // below decides ownership when R sources the package.
                 if should_export {
+                    let name = crate::naming::r_string_escape(&generic_name);
+                    let directive =
+                        format!("export({})", crate::naming::r_namespace_name(&generic_name));
                     lines.push(format!(
-                        "#' @rawNamespace export({})",
-                        crate::naming::r_namespace_name(&generic_name)
+                        "#' @evalNamespace if (base::exists(\"{name}\", inherits = FALSE)) \"{}\" else base::character()",
+                        crate::naming::r_string_escape(&directive)
                     ));
                 }
                 emit_s7_local_generic(&mut lines, &generic_name, &dispatch_args, include_dots);
+                generic_symbol
             }
-        }
+        };
 
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
         let body_lines = crate::MethodReturnBuilder::new(call)
@@ -1173,14 +1141,11 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         let what = format!("{}.{}", generic_name, class_name);
         lines.push(format!(
-            "S7::method({generic_symbol}, {signature}) <- function({method_formals}) {{"
+            "S7::`method<-`({registration_generic}, {signature}, value = function({method_formals}) {{"
         ));
         ctx.emit_method_prelude(&mut lines, "  ", &what, &method_formals);
         lines.extend(body_lines);
-        lines.push("}".to_string());
-        if let S7GenericTarget::BaseOperator(op) = &target {
-            lines.push(s7_base_operator_unbind(op));
-        }
+        lines.push("})".to_string());
         lines.push(String::new());
 
         // Per-class fast-path dispatch shortcut (#949).
@@ -1413,13 +1378,12 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 .with_return_class_from_method(method, &type_ident.to_string())
                 .build_s7_inline();
 
-            // Use imported `convert` - requires `@importFrom S7 convert` in package.
             // from_type is a cross-reference → placeholder so the resolver can look it up.
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
             let from_type_ref = class_ref_or_verbatim(from_type);
             lines.push(format!(
-                "S7::method(convert, list({}, {})) <- function(from, to, ...) {}",
+                "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 from_type_ref, class_name, return_expr
             ));
             lines.push(String::new());
@@ -1481,11 +1445,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 .with_return_class_from_method(method, &type_ident.to_string())
                 .build_s7_inline();
 
-            // Use imported `convert` - requires `@importFrom S7 convert` in package.
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
             lines.push(format!(
-                "S7::method(convert, list({}, {})) <- function(from, to, ...) {}",
+                "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 class_name, to_type_ref, return_expr
             ));
             lines.push(String::new());

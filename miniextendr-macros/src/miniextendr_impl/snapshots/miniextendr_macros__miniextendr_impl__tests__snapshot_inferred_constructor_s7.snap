@@ -33,7 +33,7 @@ Reading <- S7::new_class("Reading",
 #' @name Reading-value
 #' @rdname Reading
 #' @aliases Reading$value
-#' @rawNamespace export(value)
+#' @evalNamespace if (base::exists("value", inherits = FALSE)) "export(value)" else base::character()
 if (!base::exists("value", mode = "function")) {
   # No existing binding; define a plain package-local S7 generic.
   value <- S7::new_generic("value", "x", function(x, ...) S7::S7_dispatch())
@@ -51,10 +51,10 @@ if (!base::exists("value", mode = "function")) {
   })
 }
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
-S7::method(value, Reading) <- function(x, ...) {
+S7::`method<-`(value, Reading, value = function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Reading__value, .call = sys.call(), x@.ptr)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
-}
+})
 
 #' Fast-path shortcut for the `value` S7 method on `Reading`.
 #'

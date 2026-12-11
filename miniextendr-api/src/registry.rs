@@ -1053,9 +1053,7 @@ fn sidecar_accessor_fragments(
 /// dispatches on (S4 through R's S3 dispatch on the S4 class, which also
 /// reaches callers of `base::all.equal()` such as testthat, where an S4
 /// method would not). An S7 object's class attribute is `pkg::Class`, so an
-/// S7 class also registers the method with `S7::method(all.equal, Class)`,
-/// followed by the unbinding every such replacement call on a base generic
-/// needs (see `miniextendr_macros`'s `s7_base_operator_unbind`).
+/// S7 class also registers the method on the base generic through S7.
 ///
 /// The fragments are written with the trait impls, after every class
 /// definition, which the S7 registration names.
@@ -1132,7 +1130,7 @@ fn all_equal_method(entry: &AllEqualEntry, class: &ClassNameEntry) -> String {
     );
     if class.class_system == "s7" {
         out.push_str(&format!(
-            "\nS7::method(all.equal, {class_name}) <- {symbol}\nbase::rm(list = \"all.equal\")"
+            "\nS7::`method<-`(base::all.equal, {class_name}, value = {symbol})"
         ));
     }
     out
@@ -2712,11 +2710,7 @@ fn is_syntactic_r_name(name: &str) -> bool {
         && !RESERVED.contains(&name)
 }
 
-/// The argument of a raw `export(...)` NAMESPACE directive: bare for a
-/// syntactic name, a double-quoted string for an operator such as `[[`
-/// (`export([[)` does not parse). Must match `r_namespace_name` in
-/// `miniextendr-macros`' `naming` module, which writes the method blocks'
-/// directive for the same generic; roxygen2 only merges identical lines.
+/// A NAMESPACE argument is bare for a syntactic name and quoted for an operator.
 #[cfg(not(target_arch = "wasm32"))]
 fn r_namespace_name(name: &str) -> String {
     if is_syntactic_r_name(name) {
@@ -2800,15 +2794,17 @@ fn resolve_generic_doc_markers(content: String) -> String {
                     result.push_str("#' @param ... Passed on to methods.\n");
                 }
                 result.push_str(&format!("#' @name {generic}\n"));
-                if export {
-                    if kind == "S4" {
+                if kind == "S4" {
+                    if export {
                         result.push_str(&format!("#' @exportMethod {generic}\n"));
-                    } else {
-                        result.push_str(&format!(
-                            "#' @rawNamespace export({})\n",
-                            r_namespace_name(&generic)
-                        ));
                     }
+                } else {
+                    // A reused generic keeps its provider's help page. The method
+                    // block handles the namespace export, including for @noRd classes.
+                    result.push_str(&format!(
+                        "#' @eval if (!base::exists(\"{}\", inherits = FALSE)) \"@noRd\" else base::character()\n",
+                        crate::match_arg::escape_r_string(&generic)
+                    ));
                 }
                 result.push_str("NULL\n");
             }
@@ -4558,10 +4554,7 @@ fn unquote_r_name(name: &str) -> &str {
 /// and trait implementations still declare generics without generic-doc markers.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_guarded_generic<'a>(line: &'a str, mut following: std::str::Lines<'a>) -> Option<&'a str> {
-    if !(line.starts_with("if (!base::exists(\"")
-        || line.starts_with("if (!exists(\"")
-        || line.starts_with("if (!base::inherits(base::get0(\""))
-    {
+    if !(line.starts_with("if (!base::exists(\"") || line.starts_with("if (!exists(\"")) {
         return None;
     }
     // S4 emits its complete guard and setGeneric call on one line.
@@ -4583,8 +4576,7 @@ fn parse_guarded_generic<'a>(line: &'a str, mut following: std::str::Lines<'a>) 
     let s3 = rhs.strip_prefix("function(x, ...) ").is_some_and(|body| {
         body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
     });
-    (s3 || rhs.starts_with("S7::new_generic(") || rhs.starts_with("S7::new_external_generic("))
-        .then_some(name)
+    (s3 || rhs.starts_with("S7::new_generic(")).then_some(name)
 }
 
 /// Parse a top-level `name <- function(...)` definition. Used both by the

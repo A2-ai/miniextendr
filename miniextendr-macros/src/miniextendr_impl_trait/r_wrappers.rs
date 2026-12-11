@@ -786,7 +786,7 @@ fn generate_trait_s3_r_wrapper(
             let generic_symbol = crate::naming::r_def_name(generic_name);
             let method_symbol = crate::naming::r_def_name(&s3_method_name);
             lines.push(format!(
-                "  S7::method({generic_symbol}, S7::new_S3_class(\"{class_str}\")) <- {method_symbol}"
+                "  S7::`method<-`({generic_symbol}, S7::new_S3_class(\"{class_str}\"), value = {method_symbol})"
             ));
             lines.push("}".to_string());
         }
@@ -1172,7 +1172,7 @@ fn generate_trait_s7_r_wrapper(
 
         // S7 method definition
         lines.push(format!(
-            "S7::method({}, {}) <- function({}) {{",
+            "S7::`method<-`({}, {}, value = function({}) {{",
             generic_symbol, s7_class_var, full_params
         ));
         // S7 objects store the ExternalPtr in x@.ptr — extract it for .Call()
@@ -1181,7 +1181,7 @@ fn generate_trait_s7_r_wrapper(
         ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name());
         lines.extend(ctx.method_body_lines(&s7_call, ClassSystem::S7));
         finish_instance_body(&mut lines, method, "x");
-        lines.push("}".to_string());
+        lines.push("})".to_string());
         lines.push(String::new());
 
         // Per-class fast-path dispatch shortcut (#987).
