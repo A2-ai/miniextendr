@@ -333,6 +333,14 @@ Version 5 records the registered R class for each Rust receiver type, including
 class-name overrides. When the snapshot format changes, bump the writer and
 the readers in rpkg and both scaffold templates together.
 
+For a downstream
+build reporting a generator-version mismatch, use the same framework revision,
+Cargo lockfile and package features for both builds. Run a native
+`R CMD INSTALL` of the package, then rebuild the wasm tarball from that tree
+so it includes the regenerated `src/rust/wasm_registry.rs`. The header
+identifies the generator format. Two framework revisions can share a format
+number even when they register different functions.
+
 `Makevars.in` branches the `$(WRAPPERS_R)` recipe on `IS_WASM_INSTALL`: the
 native branch `dyn.load`s the freshly-built shared object and calls back into it
 to emit the wrappers, while the wasm32 branch is a no-op that reuses the
@@ -461,6 +469,26 @@ must `webR.close()` (terminates the worker) and call `process.exit()` in a
 top-level `.finally()`. Otherwise the worker keeps Node's event loop alive and
 the run hangs until the watchdog `timeout` kills it (exit 124, see
 `reviews/2026-05-29-tier3-webr-node-smoke-exit-hang.md`).
+
+### R expression limit in a smoke test
+
+A fresh Node session with webR 0.6.0 starts with
+`getOption("expressions")` equal to 400. R uses this option to limit nested
+expression evaluation. A deeply recursive call can reach it and report
+`evaluation nested too deeply`. Raising it also allows more recursion on the
+WebAssembly runtime's limited stack.
+
+If a downstream test needs a reproducible limit, set it in the test session
+after initialization and before loading the package.
+
+```js
+await webR.init();
+await webR.evalRVoid("options(expressions = 400)");
+await webR.evalRVoid("library(mypkg)");
+```
+
+A package's `.onLoad()` runs inside its caller's R session. Setting the limit
+there would change it for every other package in that session too.
 
 ## Dependencies and webR
 
