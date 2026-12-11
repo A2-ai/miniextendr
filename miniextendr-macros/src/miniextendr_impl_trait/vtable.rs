@@ -22,7 +22,7 @@ use crate::miniextendr_impl::{ClassSystem, ImplAttrs};
 /// - C wrapper functions and `R_CallMethodDef` entries for each method and const
 /// - R wrapper code string (class-system specific)
 /// - Two `const` items: `{TYPE}_{TRAIT}_CALL_DEFS` and `R_WRAPPERS_{TYPE}_{TRAIT}_IMPL`
-/// - A `TraitNamespaceEntry` when the R wrappers bind the `Class$Trait`
+/// - A `TraitImplEntry` recording the class system and whether the wrappers bind the `Class$Trait`
 ///   namespace ([`binds_trait_namespace`], #2264)
 ///
 /// # Arguments
@@ -159,28 +159,6 @@ pub(super) fn generate_vtable_static(
         Err(e) => return e.into_compile_error(),
     };
 
-    // A trait impl that binds `Class$Trait` tells the wrapper writer, which
-    // keeps the type's S3 or vctrs class environment for it (#2264, #2289):
-    // the type's own impl blocks are separate expansions and can't see this
-    // one.
-    let trait_namespace_entry = if binds_trait_namespace(
-        impl_attrs.class_system,
-        &methods_owned,
-        &consts,
-    ) {
-        quote::quote! {
-            const _: () = {
-                #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_TRAIT_NAMESPACES), linkme(crate = ::miniextendr_api::linkme))]
-                static TRAIT_NAMESPACE: ::miniextendr_api::registry::TraitNamespaceEntry =
-                    ::miniextendr_api::registry::TraitNamespaceEntry {
-                        type_path: || ::core::any::type_name::<#concrete_type>(),
-                    };
-            };
-        }
-    } else {
-        quote::quote! {}
-    };
-
     // Generate constant name for R wrapper registration
     let r_wrappers_const = crate::naming::trait_impl_wrappers_ident(&type_name_str, trait_name);
 
@@ -203,6 +181,14 @@ pub(super) fn generate_vtable_static(
     let source_line_lit = syn::LitInt::new(&source_start.line.to_string(), type_ident.span());
     let source_col_lit =
         syn::LitInt::new(&(source_start.column + 1).to_string(), type_ident.span());
+
+    let trait_impl = super::trait_impl_registration(
+        concrete_type,
+        trait_name,
+        impl_attrs.class_system,
+        binds_trait_namespace(impl_attrs.class_system, &methods_owned, &consts),
+        &source_line_lit,
+    );
 
     // Strip #[miniextendr(...)] attrs from methods before emitting,
     // so they don't trigger another macro expansion.
@@ -290,7 +276,7 @@ pub(super) fn generate_vtable_static(
                     #r_wrapper_str
                 ),
             };
-        #trait_namespace_entry
+        #trait_impl
 
         // Trait dispatch entry for universal_query
         #[doc = ::core::concat!(
