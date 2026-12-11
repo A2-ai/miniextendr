@@ -192,6 +192,22 @@ shape at any time.
   `just vendor-sync-check`, to guarantee the tarball is reproducible from
   workspace sources before merge.
 
+### Size of the full integration package
+
+CI checks `rpkg` with its full set of integrations so the same offline
+installation exercises Arrow, DataFusion and the other optional crates.
+The project accepts the size of that exemplar. Its vendored source tarball
+measured 24.6 MB against R’s 10 MB incoming threshold. On R 4.4 the installed
+package measured 150.0 MB, including 117.0 MB of compiled libraries.
+[Package size measurements and decision](https://github.com/A2-ai/miniextendr/issues/2371).
+
+The Linux package check sets `_R_CHECK_PKG_SIZES_=false` because R 4.4
+reports the installed size as a NOTE. The CRAN-like job sets
+`_R_CHECK_CRAN_INCOMING_=false`, which also skips incoming checks such as
+URL and spelling checks. Both switches apply to this repository’s exemplar.
+For a downstream CRAN submission, check the package’s own release tarball
+with incoming and installed-size checks enabled.
+
 ## inst/vendor.tar.xz is gitignored
 
 It used to be committed. That caused 22 MB/commit bloat, binary merge
