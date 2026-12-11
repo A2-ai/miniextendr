@@ -2,7 +2,8 @@
 
 use crate::Verbosity;
 use anyhow::{Context, Result};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 /// Configuration for what to strip from vendored crates
 #[derive(Clone, Debug)]
@@ -119,31 +120,30 @@ fn strip_crate_dir(crate_dir: &Path, config: &StripConfig, v: Verbosity) -> Resu
     // or a `#[path = "..."]` module attribute. Stripping those dirs breaks
     // `cargo build --offline` post-vendor (winnow ships
     // `include_str!("../examples/css/parser.rs")` in `src/lib.rs`). Scan the
-    // crate up front and skip stripping any top-level dir that's referenced
-    // this way.
-    let referenced_top_dirs = scan_referenced_top_dirs(crate_dir);
+    // surviving targets and follow references transitively.
+    let candidates: Vec<_> = config
+        .dirs_to_strip()
+        .into_iter()
+        .filter(|dir| crate_dir.join(dir).is_dir())
+        .collect();
+    let referenced = scan_referenced_top_dirs(crate_dir, &candidates, config)?;
 
-    // Remove configured directories
-    for dir_name in config.dirs_to_strip() {
-        if referenced_top_dirs.iter().any(|d| d == dir_name) {
+    for dir_name in candidates {
+        let dir_path = crate_dir.join(dir_name);
+        if referenced.contains(dir_name) {
             if v.debug() {
                 eprintln!(
-                    "  Preserving {}/{} — referenced by include_str!/include_bytes!/include!/#[path]",
-                    crate_name, dir_name
+                    "  Preserving {crate_name}/{dir_name} — reachable from surviving sources"
                 );
             }
             continue;
         }
-        let dir_path = crate_dir.join(dir_name);
-        if dir_path.exists() {
-            std::fs::remove_dir_all(&dir_path).with_context(|| {
-                format!("failed to remove {}/{}", crate_dir.display(), dir_name)
-            })?;
-            if v.debug() {
-                eprintln!("  Stripped {}/{}", crate_name, dir_name);
-            }
-            stripped.push(format!("{}/{}", crate_name, dir_name));
+        std::fs::remove_dir_all(&dir_path)
+            .with_context(|| format!("failed to remove {}", dir_path.display()))?;
+        if v.debug() {
+            eprintln!("  Stripped {crate_name}/{dir_name}");
         }
+        stripped.push(format!("{crate_name}/{dir_name}"));
     }
 
     // Remove hidden files/dirs (except .cargo-checksum.json)
@@ -346,45 +346,124 @@ const STRIPABLE_TOP_DIRS: &[&str] = &["tests", "benches", "examples", "bin"];
 ///    base directory differs from the file's.
 ///
 /// Paths escaping the crate root or referencing files outside it are ignored.
-fn scan_referenced_top_dirs(crate_dir: &Path) -> Vec<String> {
-    let crate_root = match crate_dir.canonicalize() {
-        Ok(p) => p,
-        Err(_) => return Vec::new(),
+fn scan_referenced_top_dirs(
+    crate_dir: &Path,
+    candidates: &[&str],
+    config: &StripConfig,
+) -> Result<BTreeSet<String>> {
+    let mut reachable = BTreeSet::new();
+    if candidates.is_empty() {
+        return Ok(reachable);
+    }
+    let crate_root = crate_dir.canonicalize()?;
+    let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
+
+    // Keep the named path as well as its destination. Cargo and rustc must
+    // still be able to traverse a symlink or a component followed by "..".
+    let record_path = |path: &Path, refs: &mut BTreeSet<String>| {
+        let Ok(destination) = path.canonicalize() else {
+            return false;
+        };
+        let Ok(destination) = destination.strip_prefix(&crate_root) else {
+            return false;
+        };
+        if let Some(top) = destination.iter().next().and_then(|part| part.to_str())
+            && candidates.contains(&top)
+        {
+            refs.insert(top.to_owned());
+        }
+        if let Ok(relative) = path.strip_prefix(crate_dir) {
+            let mut prefix = PathBuf::new();
+            for component in relative.components() {
+                match component {
+                    Component::Normal(name) => {
+                        if prefix.as_os_str().is_empty()
+                            && let Some(top) = name.to_str()
+                            && candidates.contains(&top)
+                        {
+                            refs.insert(top.to_owned());
+                        }
+                        prefix.push(name);
+                    }
+                    Component::ParentDir if !prefix.pop() => break,
+                    _ => {}
+                }
+            }
+        }
+        true
     };
-    let mut top_dirs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    // Cargo targets can live outside their conventional directories. Seed
+    // the graph with explicit paths of targets retained in the manifest.
+    let manifest = crate_dir.join("Cargo.toml");
+    if manifest.is_file() {
+        let doc = std::fs::read_to_string(&manifest)?
+            .parse::<toml_edit::DocumentMut>()
+            .with_context(|| format!("failed to parse {}", manifest.display()))?;
+        let mut keep_target = |item: Option<&toml_edit::Item>| {
+            if let Some(path) = item.and_then(toml_edit::Item::as_str) {
+                record_path(&crate_dir.join(path), &mut reachable);
+            }
+        };
+        keep_target(doc.get("package").and_then(|t| t.get("build")));
+        keep_target(doc.get("lib").and_then(|t| t.get("path")));
+        for (kind, strip) in [
+            ("test", config.tests),
+            ("bench", config.benches),
+            ("example", config.examples),
+            ("bin", config.bins),
+        ] {
+            if !strip
+                && let Some(targets) = doc.get(kind).and_then(toml_edit::Item::as_array_of_tables)
+            {
+                for target in targets {
+                    keep_target(target.get("path"));
+                }
+            }
+        }
+    }
 
     for entry in walkdir::WalkDir::new(crate_dir)
         .follow_links(false)
         .into_iter()
         .filter_map(Result::ok)
     {
-        if !entry.file_type().is_file() {
-            continue;
-        }
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+        let link = entry.file_type().is_symlink();
+        if !link && (!entry.file_type().is_file() || path.extension().is_none_or(|ext| ext != "rs"))
+        {
             continue;
         }
-        let content = match std::fs::read_to_string(path) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let Some(parent) = path.parent() else {
+            continue;
         };
-        let parent = match path.parent() {
-            Some(p) => p,
-            None => continue,
+        // References from an unselected source directory are roots. Those
+        // inside a candidate count only if that candidate itself survives.
+        let top = path
+            .strip_prefix(crate_dir)?
+            .iter()
+            .next()
+            .and_then(|p| p.to_str());
+        if top.is_some_and(|name| name.starts_with('.')) {
+            continue; // Hidden checkout files are always stripped below.
+        }
+        let refs = match top.filter(|name| candidates.contains(name)) {
+            Some(name) => edges.entry(name.to_owned()).or_default(),
+            None => &mut reachable,
+        };
+        if link {
+            record_path(&parent.join(std::fs::read_link(path)?), refs);
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
         };
         let literals = extract_include_arg_literals(&content)
             .into_iter()
             .chain(extract_path_attr_literals(&content));
         for literal in literals {
             // (1) Literal-path resolution: works for `include_str!("...")`.
-            let resolved = parent.join(&literal);
-            if let Ok(canon) = resolved.canonicalize()
-                && let Ok(rel) = canon.strip_prefix(&crate_root)
-                && let Some(first) = rel.components().next()
-                && let Some(s) = first.as_os_str().to_str()
-            {
-                top_dirs.insert(s.to_string());
+            if record_path(&parent.join(&literal), refs) {
                 continue;
             }
             // (2) Substring sniff: catches `concat!("../benches/...", x, ".rs")`
@@ -392,12 +471,22 @@ fn scan_referenced_top_dirs(crate_dir: &Path) -> Vec<String> {
             for dir in STRIPABLE_TOP_DIRS {
                 let needle = format!("/{}/", dir);
                 if literal.contains(&needle) || literal.starts_with(&format!("{}/", dir)) {
-                    top_dirs.insert((*dir).to_string());
+                    refs.insert((*dir).to_string());
                 }
             }
         }
     }
-    top_dirs.into_iter().collect()
+    let mut pending: Vec<_> = reachable.iter().cloned().collect();
+    while let Some(dir) = pending.pop() {
+        if let Some(targets) = edges.remove(&dir) {
+            for target in targets {
+                if reachable.insert(target.clone()) {
+                    pending.push(target);
+                }
+            }
+        }
+    }
+    Ok(reachable)
 }
 
 /// Collect the absolute, canonicalized paths of every `.md` file under
