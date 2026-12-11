@@ -8,6 +8,12 @@
 \alias{SidecarS7_set_prop_flag}
 \alias{SidecarS7_get_prop_name}
 \alias{SidecarS7_set_prop_name}
+\alias{SidecarS7_get_for}
+\alias{SidecarS7_set_for}
+\alias{SidecarS7_get_tiny}
+\alias{SidecarS7_set_tiny}
+\alias{SidecarS7_get_fraction}
+\alias{SidecarS7_set_fraction}
 \alias{SidecarS7_get_scores}
 \alias{SidecarS7_set_scores}
 \alias{SidecarS7-score_total}
@@ -29,6 +35,18 @@ SidecarS7_set_prop_flag(x, value)
 SidecarS7_get_prop_name(x)
 
 SidecarS7_set_prop_name(x, value)
+
+SidecarS7_get_for(x)
+
+SidecarS7_set_for(x, value)
+
+SidecarS7_get_tiny(x)
+
+SidecarS7_set_tiny(x, value)
+
+SidecarS7_get_fraction(x)
+
+SidecarS7_set_fraction(x, value)
 
 SidecarS7_get_scores(x)
 
@@ -72,6 +90,18 @@ The value of the \code{prop_name} field
 
 The SidecarS7 pointer (invisibly)
 
+The value of the \code{for} field
+
+The SidecarS7 pointer (invisibly)
+
+The value of the \code{tiny} field
+
+The SidecarS7 pointer (invisibly)
+
+The value of the \code{fraction} field
+
+The SidecarS7 pointer (invisibly)
+
 The value of the \code{scores} field
 
 The SidecarS7 pointer (invisibly)
@@ -100,6 +130,12 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 \section{Additional properties}{
 
 \describe{
+\item{\code{@for}}{A narrow integer with a reserved R name.}
+
+\item{\code{@tiny}}{A signed byte sidecar property.}
+
+\item{\code{@fraction}}{A single-precision sidecar property.}
+
 \item{\code{@prop_int}}{An integer sidecar property.}
 
 \item{\code{@scores}}{Scores kept in the pointer's protection list.}

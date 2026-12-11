@@ -195,6 +195,22 @@ test_that("SidecarS7 properties work via S7 class", {
 
   obj@prop_name <- "updated"
   expect_equal(obj@prop_name, "updated")
+
+  expect_identical(obj@`for`, -2L)
+  obj@`for` <- 32767L
+  expect_identical(obj@`for`, 32767L)
+  expect_error(obj@`for` <- 40000L)
+  expect_identical(obj@`for`, 32767L)
+
+  expect_identical(obj@tiny, -1L)
+  obj@tiny <- -128L
+  expect_identical(obj@tiny, -128L)
+  expect_error(obj@tiny <- -129L)
+  expect_identical(obj@tiny, -128L)
+
+  expect_identical(obj@fraction, 1.5)
+  obj@fraction <- 2.25
+  expect_identical(obj@fraction, 2.25)
 })
 
 # =============================================================================
