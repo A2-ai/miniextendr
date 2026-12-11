@@ -131,7 +131,7 @@ pub fn lazy_dots_missing(rest: LazyDots) -> Vec<bool> {
 #[miniextendr(noexport)]
 pub fn lazy_dots_exprs(rest: LazyDots) -> List {
     // The expressions are rooted by `rest` until the list holds them.
-    List::from_raw_values((0..rest.len()).map(|i| rest.expr(i)).collect())
+    List::from_values((0..rest.len()).map(|i| rest.expr(i)))
 }
 
 /// `"<name>:empty"` / `"<name>:given"` per element, forcing nothing.
@@ -152,7 +152,7 @@ pub fn lazy_dots_describe(rest: LazyDots) -> Vec<String> {
 pub fn lazy_dots_force(rest: LazyDots) -> List {
     let _sentinel = DropSentinel;
     // Each value is rooted by the frame (its promise, or the `...` binding).
-    List::from_raw_values((0..rest.len()).map(|i| rest.force(i)).collect())
+    List::from_values((0..rest.len()).map(|i| rest.force(i)))
 }
 
 /// Force every element that is not empty; `NULL` for an empty one.
@@ -160,17 +160,13 @@ pub fn lazy_dots_force(rest: LazyDots) -> List {
 #[miniextendr(noexport)]
 pub fn lazy_dots_force_present(rest: LazyDots) -> List {
     let _sentinel = DropSentinel;
-    List::from_raw_values(
-        (0..rest.len())
-            .map(|i| {
-                if rest.is_missing_arg(i) {
-                    SEXP::nil()
-                } else {
-                    rest.force(i)
-                }
-            })
-            .collect(),
-    )
+    List::from_values((0..rest.len()).map(|i| {
+        if rest.is_missing_arg(i) {
+            SEXP::nil()
+        } else {
+            rest.force(i)
+        }
+    }))
 }
 
 /// Force element `i` (0-based) and return its value.
@@ -188,7 +184,7 @@ pub fn lazy_dots_force_at(i: i32, rest: LazyDots) -> SEXP {
 pub fn lazy_dots_force_twice(rest: LazyDots) -> List {
     let first = rest.force(0);
     let second = rest.force(0);
-    List::from_raw_values(vec![first, second])
+    List::from_values([first, second])
 }
 
 /// `try_force` every element: the value, or the R error condition.
@@ -344,14 +340,10 @@ pub fn lazy_dots_force_states(rest: LazyDots) -> Vec<String> {
 #[miniextendr(noexport)]
 pub fn lazy_dots_envs(rest: LazyDots) -> List {
     // Each environment is rooted by `rest` until the list holds it.
-    List::from_raw_values(
-        (0..rest.len())
-            .map(|i| match rest.state(i) {
-                DotState::Delayed { env } => *env,
-                _ => SEXP::nil(),
-            })
-            .collect(),
-    )
+    List::from_values((0..rest.len()).map(|i| match rest.state(i) {
+        DotState::Delayed { env } => *env,
+        _ => SEXP::nil(),
+    }))
 }
 
 /// Evaluate the first element's expression with `data` as a data mask
@@ -764,7 +756,7 @@ pub fn lazy_dots_iter_describe(rest: LazyDots) -> Vec<String> {
 #[miniextendr(noexport)]
 pub fn lazy_dots_iter_exprs(rest: LazyDots) -> List {
     // The expressions are rooted by `rest` until the list holds them.
-    List::from_raw_values(rest.iter().map(|dot| dot.expr()).collect())
+    List::from_values(rest.iter().map(|dot| dot.expr()))
 }
 
 /// Every element that is not empty forced through the iterator; `NULL` for
@@ -773,17 +765,13 @@ pub fn lazy_dots_iter_exprs(rest: LazyDots) -> List {
 #[miniextendr(noexport)]
 pub fn lazy_dots_iter_force(rest: LazyDots) -> List {
     // Each value is rooted by the frame (its promise, or the `...` binding).
-    List::from_raw_values(
-        rest.iter()
-            .map(|dot| {
-                if dot.is_missing_arg() {
-                    SEXP::nil()
-                } else {
-                    dot.force()
-                }
-            })
-            .collect(),
-    )
+    List::from_values(rest.iter().map(|dot| {
+        if dot.is_missing_arg() {
+            SEXP::nil()
+        } else {
+            dot.force()
+        }
+    }))
 }
 
 /// `"<index>:<name>:<empty|given>"` for the element `get(key)` finds, `NA`

@@ -229,7 +229,8 @@ pub fn gc_stress_s3_replacement() -> Result<(), String> {
     let col = unsafe { scope.protect_raw(vec![1.0, 2.0, 3.0].into_sexp()) };
     let f = unsafe { scope.protect_raw(List::from_raw_pairs(vec![("col", col)]).as_sexp()) };
     let g = unsafe { scope.protect_raw("a".into_sexp()) };
-    let thing = List::from_raw_pairs(vec![("f", f), ("g", g)]);
+    // SAFETY: scope holds both f and g.
+    let thing = unsafe { List::from_raw_pairs(vec![("f", f), ("g", g)]) };
     unsafe { scope.protect_raw(thing.as_sexp()) };
     let thing = thing.set_class_str(&["mx_thing"]);
 

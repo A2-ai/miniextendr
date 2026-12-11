@@ -606,7 +606,8 @@ let cells: Vec<SEXP> = rows
     .iter()
     .map(|row| scope.protect_raw(row_object(row)))
     .collect();
-List::from_raw_values(cells)
+// SAFETY: the scope roots every cell through list construction.
+unsafe { List::from_raw_values(cells) }
 ```
 
 takes 64 stack entries for any number of rows (before the scope was bounded it

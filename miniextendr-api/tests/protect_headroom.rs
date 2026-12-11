@@ -295,11 +295,13 @@ fn list_from_raw_values_and_pairs() {
             .map(|(i, value)| (format!("n{i}"), *value))
             .collect();
         assert_eq!(
-            under_headroom(|| List::from_raw_values(values).len()),
+            // SAFETY: source keeps every input rooted across the call.
+            under_headroom(|| unsafe { List::from_raw_values(values) }.len()),
             N as isize
         );
         assert_eq!(
-            under_headroom(|| List::from_raw_pairs(pairs).len()),
+            // SAFETY: source keeps every input rooted across the call.
+            under_headroom(|| unsafe { List::from_raw_pairs(pairs) }.len()),
             N as isize
         );
     });

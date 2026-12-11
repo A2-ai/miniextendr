@@ -1126,18 +1126,21 @@ pub mod vctrs_support {
             })
         };
 
-        let list = List::from_raw_values(vec![
-            g_years.get(),
-            g_months.get(),
-            g_weeks.get(),
-            g_days.get(),
-            g_hours.get(),
-            g_minutes.get(),
-            g_seconds.get(),
-            g_milliseconds.get(),
-            g_microseconds.get(),
-            g_nanoseconds.get(),
-        ])
+        // SAFETY: the column guards keep all ten fields rooted.
+        let list = unsafe {
+            List::from_raw_values(vec![
+                g_years.get(),
+                g_months.get(),
+                g_weeks.get(),
+                g_days.get(),
+                g_hours.get(),
+                g_minutes.get(),
+                g_seconds.get(),
+                g_milliseconds.get(),
+                g_microseconds.get(),
+                g_nanoseconds.get(),
+            ])
+        }
         .set_names_str(&[
             "years",
             "months",
@@ -1181,7 +1184,9 @@ pub mod vctrs_support {
         // The column guards stay alive through `new_rcrd`. The field list is
         // rooted on entry by `set_names_str` and by `new_rcrd`, with no
         // allocation in between (see span_vec_to_rcrd).
-        let list = List::from_raw_values(vec![ts_col, tz_col]).set_names_str(&["timestamp", "tz"]);
+        // SAFETY: the timestamp and timezone guards root both columns.
+        let list = unsafe { List::from_raw_values(vec![ts_col, tz_col]) }
+            .set_names_str(&["timestamp", "tz"]);
 
         new_rcrd(list, &["jiff_zoned"], &[])
             .expect("new_rcrd should not fail for well-formed zoned fields")
@@ -1202,15 +1207,18 @@ pub mod vctrs_support {
         let g_second = unsafe { alloc_int_col(n, |i| i32::from(dts[i].second())) };
         let g_nanosecond = unsafe { alloc_int_col(n, |i| dts[i].subsec_nanosecond()) };
 
-        let list = List::from_raw_values(vec![
-            g_year.get(),
-            g_month.get(),
-            g_day.get(),
-            g_hour.get(),
-            g_minute.get(),
-            g_second.get(),
-            g_nanosecond.get(),
-        ])
+        // SAFETY: the column guards keep all seven fields rooted.
+        let list = unsafe {
+            List::from_raw_values(vec![
+                g_year.get(),
+                g_month.get(),
+                g_day.get(),
+                g_hour.get(),
+                g_minute.get(),
+                g_second.get(),
+                g_nanosecond.get(),
+            ])
+        }
         .set_names_str(&[
             "year",
             "month",
@@ -1237,12 +1245,15 @@ pub mod vctrs_support {
         let g_second = unsafe { alloc_int_col(n, |i| i32::from(times[i].second())) };
         let g_nanosecond = unsafe { alloc_int_col(n, |i| times[i].subsec_nanosecond()) };
 
-        let list = List::from_raw_values(vec![
-            g_hour.get(),
-            g_minute.get(),
-            g_second.get(),
-            g_nanosecond.get(),
-        ])
+        // SAFETY: the column guards keep all four fields rooted.
+        let list = unsafe {
+            List::from_raw_values(vec![
+                g_hour.get(),
+                g_minute.get(),
+                g_second.get(),
+                g_nanosecond.get(),
+            ])
+        }
         .set_names_str(&["hour", "minute", "second", "nanosecond"]);
 
         new_rcrd(list, &["jiff_time"], &[])

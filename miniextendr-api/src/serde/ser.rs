@@ -305,7 +305,8 @@ impl ser::SerializeSeq for SeqSerializer {
         if self.has_object {
             return Ok(self.list.into_sexp());
         }
-        Ok(crate::list::List::from_scalars_or_list(&self.elements).as_sexp())
+        // SAFETY: self.list roots every element through the coalescing call.
+        Ok(unsafe { crate::list::List::from_scalars_or_list(&self.elements) }.as_sexp())
     }
 }
 
