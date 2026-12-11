@@ -17,6 +17,31 @@ test_that("error_in_r panic raises rust_error condition", {
   expect_match(err$message, "test panic from error_in_r")
 })
 
+test_that("a Rust panic under piped stdout and stderr returns control to R", {
+  # Exercise the Rterm pipe handles used by R CMD check on Windows (#104).
+  # A child abort must fail the test even if its output contains the panic.
+  child <- if (.Platform$OS.type == "windows") {
+    file.path(R.home("bin"), "Rterm.exe")
+  } else {
+    file.path(R.home("bin"), "R")
+  }
+  script <- withr::local_tempfile(fileext = ".R")
+  writeLines(c(
+    ".libPaths(commandArgs(trailingOnly = TRUE))",
+    "library(miniextendr)",
+    "err <- tryCatch(error_in_r_panic(), error = identity)",
+    'stopifnot(inherits(err, "rust_error"), identical(err$kind, "panic"),',
+    '          grepl("test panic from error_in_r", conditionMessage(err), fixed = TRUE))',
+    'stopifnot(identical(error_in_r_i32_ok(), 42L))',
+    'cat("panic caught and next call returned\\n")'
+  ), script)
+  output <- system2(child, c("--vanilla", "--slave", "-f", shQuote(script),
+                             "--args", shQuote(.libPaths())),
+                    stdout = TRUE, stderr = TRUE, timeout = 30)
+  expect_null(attr(output, "status"), info = paste(output, collapse = "\n"))
+  expect_true("panic caught and next call returned" %in% output)
+})
+
 test_that("error_in_r Result::Err raises rust_error condition", {
   err <- tryCatch(
     error_in_r_result_err(),
