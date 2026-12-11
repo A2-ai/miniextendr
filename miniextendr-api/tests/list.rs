@@ -473,6 +473,25 @@ fn into_list_sets_exactly_the_given_classes() {
 }
 
 #[test]
+fn rejected_attribute_without_a_wrapper_leaves_r_usable() {
+    r_test_utils::with_r_thread(|| {
+        let panic = std::panic::catch_unwind(|| {
+            miniextendr_api::NamedListBuilder::new()
+                .into_list()
+                .set_class(&["factor"]);
+        })
+        .unwrap_err();
+        let message = miniextendr_api::unwind_protect::panic_payload_to_string(&*panic);
+        assert!(message.contains("factor"), "{message}");
+
+        let list = miniextendr_api::NamedListBuilder::new()
+            .into_list()
+            .set_class(&["mx_after_error"]);
+        assert_eq!(strings(list.as_sexp().get_class()), ["mx_after_error"]);
+    });
+}
+
+#[test]
 fn try_from_list_ignores_the_class() {
     r_test_utils::with_r_thread(|| {
         let fit = Fit {
