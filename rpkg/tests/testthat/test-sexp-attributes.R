@@ -14,6 +14,8 @@ attribute_cases <- list(
   false_with_attribute = structure(FALSE, foo = 1),
   pairlist_untagged = pairlist(1),
   pairlist_tagged = pairlist(a = 1),
+  pairlist_late_tag = pairlist(1, b = 2),
+  call_with_tagged_argument = quote(f(a = 1)),
   call = quote(undefined_fn(undefined_arg)),
   call_with_attribute = structure(quote(undefined_fn(undefined_arg)), foo = 1),
   symbol = quote(undefined_symbol),

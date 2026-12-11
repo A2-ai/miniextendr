@@ -50,7 +50,7 @@ These functions are NOT in the non-API list and are safe:
 | `R_CHAR` | API (safe) |
 | `TYPEOF` | API (safe) |
 | `R_getVarEx` | API (safe, R >= 4.5.0) — single-frame/inherited variable lookup with an `ifnotfound` default; replaces the now-removed `Rf_findVarInFrame` |
-| `ANY_ATTRIB` | API (safe, R >= 4.5.0) — whether `ATTRIB(x)` is non-empty. R 4.4's libR does not export it, so `SexpExt::has_attributes()` evaluates `attributes(quote(x))` instead, which works on every supported R |
+| `ANY_ATTRIB` | API (safe, R >= 4.5.0) — used by `SexpExt::has_attributes()` to check whether `ATTRIB(x)` is non-empty. On R 4.4 the wrapper uses `attributes(quote(x))` |
 | `R_compute_identical` | API (safe) — R's `identical()`; `SexpExt::is_identical()` passes `identical()`'s default flags (16) |
 | `DUPLICATE_ATTRIB` / `SHALLOW_DUPLICATE_ATTRIB` | API (safe) — copy every attribute (and the object bit) from one object to another |
 
@@ -60,21 +60,16 @@ cannot load there.
 
 ### Choosing between `ANY_ATTRIB` and `attributes()`
 
-Writing R Extensions recommends `ANY_ATTRIB` (added in R 4.5.0) in place of
-`ATTRIB` for testing whether an object has attributes. miniextendr supports
-R 4.4, whose libR does not export `ANY_ATTRIB`, and R loads a package's shared
-object with every symbol resolved up front. A safe wrapper that called
-`ANY_ATTRIB` would make every package built with it fail to load on R 4.4,
-whether or not the wrapper ever ran. So `SexpExt::has_attributes()` evaluates
-`attributes(quote(x))` on every R version. That allocates a call and, when
-attributes exist, the list `attributes()` returns.
+On R 4.5 and newer, `SexpExt::has_attributes()` calls the public
+`ANY_ATTRIB` API to check the attribute slot. If a pairlist has an empty
+slot, the wrapper also checks its names. R reports the tags in
+`pairlist(a = 1)` as a names attribute. A tagged argument in a call, such as
+`quote(f(a = 1))`, contributes no attribute. The wrapper returns false for
+a `CHARSXP` because its attribute slot holds the string-cache chain.
 
-The two answers differ in two cases. `attributes()` reports the tag names of
-a pairlist as a `names` attribute, while `ANY_ATTRIB` ignores them;
-`has_attributes()` follows `attributes()`, so `pairlist(a = 1)` has
-attributes. A `CHARSXP` keeps R's string-cache chain in its attribute slot, so
-`ANY_ATTRIB` can be non-zero for one; `has_attributes()` returns `false`, as
-`identical()` skips that slot too.
+On R 4.4, the wrapper evaluates `attributes(quote(x))` in the base
+environment. The compile-time `r_4_5` check keeps references to
+`ANY_ATTRIB` out of a package built against R 4.4.
 
 To reproduce `identical(x, FALSE)`, call
 `x.is_identical(SEXP::scalar_logical(false))` rather than combining a value

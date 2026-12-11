@@ -34,6 +34,8 @@ const ATTRIBUTE_CASES: &[(&str, bool)] = &[
     // A pairlist's tag names count, as `attributes()` reports them.
     ("pairlist(1)", false),
     ("pairlist(a = 1)", true),
+    ("pairlist(1, b = 2)", true),
+    ("quote(f(a = 1))", false),
     // Calls and symbols are passed through `quote()`, not evaluated.
     ("quote(undefined_fn(undefined_arg))", false),
     (
