@@ -2171,7 +2171,10 @@ object has none, e.g. `"this engine was saved by an older release, which
 kept no engine; build a new one with engine()"`. Without it that receiver
 gets the restored message. It is a static string too, and the package's own
 R or Rust code that refuses such an object can word it the same way from
-`TypedExternal::NO_HANDLE_MESSAGE`.
+`TypedExternal::NO_HANDLE_MESSAGE`. An instance method whose list or
+environment receiver inherits the registered R class raises the same
+no-handle condition as its field readers. An ordinary argument with a
+missing handle still reports a conversion error naming the parameter.
 
 A class whose contract is that a reloaded object is refused on every use adds
 `refuse = "every_read"` to `restored(...)`. Then every S3 reader (`$`, `[[`,

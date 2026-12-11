@@ -38,7 +38,8 @@ use std::fmt::Write as _;
 //    `install_wasm_runtime_slices` (#1768).
 // 3: ALTREP registration function pointers use the C-unwind ABI.
 // 4: Trait vtable symbols preserve crate, trait and type spelling (#1778).
-const GENERATOR_VERSION: u32 = 4;
+// 5: Runtime receiver classes for package-defined no-handle conditions.
+const GENERATOR_VERSION: u32 = 5;
 
 /// Pre-extracted, host-side view of one `R_CallMethodDef`.
 ///
@@ -74,6 +75,7 @@ pub struct TraitDispatchRow {
 /// pub static MX_ALTREP_REGISTRATIONS_WASM: &[AltrepRegistration] = &[ ... ];
 /// pub static MX_TRAIT_DISPATCH_WASM: &[TraitDispatchEntry] = &[ ... ];
 /// pub static MX_CONVERSION_ERROR_CLASS_WASM: &[&str] = &[ ... ];
+/// pub static MX_RECEIVER_CLASSES_WASM: &[(&str, &str)] = &[ ... ];
 /// ```
 ///
 /// Every fn / static referenced from a slice gets a matching `extern` decl —
@@ -86,6 +88,7 @@ pub fn format_wasm_registry(
     altrep_regs: &[AltrepRegRow],
     trait_dispatches: &[TraitDispatchRow],
     conversion_error_class: &[&str],
+    receiver_classes: &[(&str, &str)],
 ) -> String {
     // Linkme does not promise a stable order across linking configurations.
     // Sort borrowed rows without cloning their owned symbol names. Condition
@@ -110,6 +113,7 @@ pub fn format_wasm_registry(
         &altrep_regs,
         &trait_dispatches,
         conversion_error_class,
+        receiver_classes,
     );
     let content_hash = fnv1a_64(body.as_bytes());
 
@@ -139,6 +143,7 @@ fn format_body(
     altrep_regs: &[&AltrepRegRow],
     trait_dispatches: &[&TraitDispatchRow],
     conversion_error_class: &[&str],
+    receiver_classes: &[(&str, &str)],
 ) -> String {
     let mut out = String::new();
 
@@ -164,6 +169,20 @@ fn format_body(
     format_altrep_regs_slice(&mut out, altrep_regs);
     format_trait_dispatch_slice(&mut out, trait_dispatches);
     format_conversion_error_class_slice(&mut out, conversion_error_class);
+    writeln!(
+        out,
+        "pub static MX_RECEIVER_CLASSES_WASM: &[(&str, &str)] = &["
+    )
+    .unwrap();
+    // Several impl blocks can register the same class. The snapshot must be
+    // independent of their link order.
+    let mut classes = receiver_classes.to_vec();
+    classes.sort_unstable();
+    classes.dedup();
+    for (ty, class) in classes {
+        writeln!(out, "    ({ty:?}, {class:?}),").unwrap();
+    }
+    writeln!(out, "];").unwrap();
 
     out
 }
@@ -380,11 +399,16 @@ fn read_runtime_slices() -> (Vec<CallDefRow>, Vec<AltrepRegRow>, Vec<TraitDispat
 /// to `path`. No-op when content is unchanged (matches `write_r_wrappers_to_file`).
 pub fn write_wasm_registry_to_file(path: &str) {
     let (call_defs, altrep_regs, trait_dispatches) = read_runtime_slices();
+    let classes: Vec<_> = crate::registry::MX_CLASS_BLOCKS
+        .iter()
+        .map(|block| ((block.type_path)(), block.r_class_name))
+        .collect();
     let content = format_wasm_registry(
         &call_defs,
         &altrep_regs,
         &trait_dispatches,
         crate::registry::conversion_error_class(),
+        &classes,
     );
 
     let existing = std::fs::read_to_string(path).unwrap_or_default();
