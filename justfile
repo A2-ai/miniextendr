@@ -1139,6 +1139,7 @@ minirextendr-rcmdcheck:
 # — including the #757/#775 standalone build → wrapper-gen → library() round-trip
 # — plus test-scaffold-smoke.R and test-monorepo-existing.R, by flipping the
 # MINIEXTENDR_RUN_E2E bypass so their skips do NOT skip_on_ci().
+# test-use-native.R exercises real C and C++ headers with bindgen and Countr.
 # MINIEXTENDR_LOCAL_PATH points the scaffolder at this checkout.
 #
 # Cold-compiles a Rust crate, runs autoconf, and (for the standalone test)
@@ -1153,7 +1154,7 @@ minirextendr-rcmdcheck:
 minirextendr-roundtrip:
     export MINIEXTENDR_LOCAL_PATH="$(pwd)"
     export MINIEXTENDR_RUN_E2E=1
-    Rscript scripts/r-test.R minirextendr 'templates|scaffold-smoke|monorepo-existing'
+    Rscript scripts/r-test.R minirextendr 'templates|scaffold-smoke|monorepo-existing|use-native'
 
 # Full development cycle for minirextendr: document, test, check
 minirextendr-dev: minirextendr-document minirextendr-test minirextendr-check
