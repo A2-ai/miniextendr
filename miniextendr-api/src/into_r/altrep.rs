@@ -38,7 +38,7 @@ use crate::into_r::IntoR;
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```no_run
 /// use miniextendr_api::{miniextendr, Altrep};
 ///
 /// // Returns an ALTREP-backed integer vector (data stays in Rust)
@@ -70,34 +70,20 @@ use crate::into_r::IntoR;
 /// - `Range<i32>`, `Range<i64>`, `Range<f64>`
 /// - `Vec<RLogical>`, `Box<[RLogical]>`, `Cow<'static, [RLogical]>`
 /// - `Vec<Box<str>>` / `Vec<Rc<str>>` / `Vec<Arc<str>>`, also with optional elements
-///
-/// Opt-in lazy materialization via ALTREP.
-///
-/// Wrapping a return type in `Lazy<T>` causes it to be returned as an
-/// ALTREP vector backed by Rust-owned memory. R reads elements on demand;
-/// full materialization only happens if R needs a contiguous pointer.
-///
-/// # When to use
-/// - Large vectors (>1000 elements)
-/// - Data R may only partially read
-/// - Computed/external data (Arrow, ndarray, nalgebra)
-///
-/// # When NOT to use
-/// - Small vectors (<100 elements, ALTREP overhead dominates)
-/// - Data R will immediately modify (triggers instant materialization)
-///
-/// # Example
-/// ```rust,ignore
-/// #[miniextendr]
-/// fn big_result() -> Lazy<Vec<f64>> {
-///     Lazy(vec![0.0; 1_000_000])
-/// }
-/// ```
-pub type Lazy<T> = Altrep<T>;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct Altrep<T: ?Sized>(pub T);
+
+/// An alternative name for [`struct@Altrep`] when a return type should emphasize
+/// that R can read the elements on demand.
+///
+/// ```
+/// use miniextendr_api::Lazy;
+///
+/// let result: Lazy<Vec<f64>> = Lazy::new(vec![2.0, 3.0]);
+/// assert_eq!(result.into_inner(), [2.0, 3.0]);
+/// ```
+pub type Lazy<T> = Altrep<T>;
 
 impl<T> Altrep<T> {
     /// Create a new ALTREP marker wrapper.
