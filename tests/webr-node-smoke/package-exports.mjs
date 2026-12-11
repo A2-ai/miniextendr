@@ -31,11 +31,17 @@ export async function checkPackageExports(library, packages, reportPath) {
   if (registrations.length) {
     throw new Error("Exported built-in ALTREP registrations:\n" + registrations.sort().join("\n"));
   }
-  const collisions = shared.filter(([name]) => /^_?C_/.test(name));
+  // The C stub references an empty Rust function to extract the package's
+  // archive member. Neither linker anchor carries package runtime state.
+  const anchors = new Set(["miniextendr_anchor", "miniextendr_force_link"]);
+  const collisions = shared.filter(([name]) => {
+    const symbol = name.replace(/^_/, "");
+    return /^(C_|mx_|miniextendr_)/.test(symbol) && !anchors.has(symbol);
+  });
   if (collisions.length) {
     const details = collisions.map(([name, definitions]) =>
       `${name}: ${definitions.map((entry) => entry.package).join(", ")}`
     );
-    throw new Error("Duplicate package routine exports:\n" + details.join("\n"));
+    throw new Error("Duplicate package routine or runtime exports:\n" + details.join("\n"));
   }
 }

@@ -905,7 +905,7 @@ pub unsafe extern "C" fn universal_query(ptr: *mut mx_erased, trait_tag: mx_tag)
 ///
 /// Must be called from R's main thread during `R_init_*`.
 /// `dll` must be a valid pointer provided by R.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo) {
     // 1. Register ALTREP classes (skip during wrapper generation)
     //
