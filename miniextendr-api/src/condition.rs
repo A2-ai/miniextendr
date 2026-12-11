@@ -229,10 +229,15 @@ impl From<crate::RCallValue> for ConditionCall {
 /// value ([`crate::error_value::kind`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConditionKind {
-    /// An R error (`kind = "error"`): raised by `error!(...)`, and by the
-    /// `Result<T, E>` Err arm once reconstructed across a package boundary.
+    /// An R error raised by `error!(...)`.
     #[default]
     Error,
+    /// A Rust panic caught by the producer's boundary.
+    Panic,
+    /// A failed result or return-value conversion.
+    ResultErr,
+    /// A required return value was absent.
+    NoneErr,
     /// An R warning (`kind = "warning"`): raised by `warning!(...)`.
     Warning,
     /// An R message (`kind = "message"`): raised by `message!(...)`, and
@@ -256,6 +261,9 @@ impl ConditionKind {
         use crate::error_value::kind;
         match self {
             ConditionKind::Error => kind::ERROR,
+            ConditionKind::Panic => kind::PANIC,
+            ConditionKind::ResultErr => kind::RESULT_ERR,
+            ConditionKind::NoneErr => kind::NONE_ERR,
             ConditionKind::Warning => kind::WARNING,
             ConditionKind::Message => kind::MESSAGE,
             ConditionKind::Condition => kind::CONDITION,
@@ -3787,14 +3795,9 @@ impl RCondition {
     ///
     /// Reconstructs the matching [`ConditionKind`] for each kind, with class,
     /// message, data and a [`ConditionCall::None`] or [`ConditionCall::Given`]
-    /// choice kept: `"error"`/`"panic"`/`"result_err"`/`"none_err"`/
-    /// `"other_rust_error"` → [`ConditionKind::Error`] (the tagged kind
-    /// itself is not kept); `"conversion"` → [`ConditionKind::Conversion`],
-    /// so an argument error keeps `kind = "conversion"` across a package
-    /// boundary (and an [`crate::arg_error!`] its class marker, which the
-    /// consumer's wrapper resolves); `"warning"`, `"message"` and
-    /// `"condition"` → the kind of that name. Unknown kinds degrade to
-    /// [`ConditionKind::Error`] with the kind string prefixed to the message.
+    /// choice kept. An argument error keeps its conversion marker, which the
+    /// consumer's wrapper resolves. Unknown kinds degrade to [`ConditionKind::Error`]
+    /// with the kind string prefixed to the message.
     ///
     /// A message slot holding the condition object R raised (an
     /// [`REvalError`](crate::expression::REvalError) as a trait method's
@@ -3998,11 +4001,10 @@ impl RCondition {
         };
 
         let (kind, message) = match kind {
-            kind_const::ERROR
-            | kind_const::PANIC
-            | kind_const::RESULT_ERR
-            | kind_const::NONE_ERR
-            | kind_const::OTHER_RUST_ERROR => (ConditionKind::Error, msg),
+            kind_const::ERROR | kind_const::OTHER_RUST_ERROR => (ConditionKind::Error, msg),
+            kind_const::PANIC => (ConditionKind::Panic, msg),
+            kind_const::RESULT_ERR => (ConditionKind::ResultErr, msg),
+            kind_const::NONE_ERR => (ConditionKind::NoneErr, msg),
             kind_const::CONVERSION => (ConditionKind::Conversion, msg),
             kind_const::WARNING => (ConditionKind::Warning, msg),
             kind_const::MESSAGE => (ConditionKind::Message, msg),

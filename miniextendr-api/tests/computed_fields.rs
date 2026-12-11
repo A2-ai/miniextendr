@@ -167,7 +167,7 @@ fn result_getters_raise_or_read_null() {
         let x = owner.as_sexp();
         match read(x, "checked") {
             Err(RCondition {
-                kind: ConditionKind::Error,
+                kind: ConditionKind::ResultErr,
                 message,
                 class,
                 data,
