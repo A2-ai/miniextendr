@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT.
 //
-// generator-version: 5
+// generator-version: 6
 // content-hash:      0000000000000000
 //
 // THIS IS A STUB. The cross-package test crates (consumer.pkg / producer.pkg)

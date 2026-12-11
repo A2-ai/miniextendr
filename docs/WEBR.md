@@ -658,6 +658,8 @@ Before loading the packages, the smoke compares the exports in their linked
 side modules. A repeated `C_` routine fails the check. The hosted job saves
 the export count for each package and every shared export with its owners
 and WebAssembly kinds in the `webr-export-inventory` JSON artifact (#1310).
+Built-in ALTREP registrations must be absent from the export tables. Each
+package’s snapshot refers to those functions by their Rust module paths.
 
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage
