@@ -543,7 +543,6 @@ test_that("a byte-compiled caller iterates and looks up the same way", {
 
 test_that("the iterator and get() fixtures hold their values under gctorture", {
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
   run <- function() {
     y <- 2
     stopifnot(
@@ -557,26 +556,10 @@ test_that("the iterator and get() fixtures hold their values under gctorture", {
       identical(miniextendr:::lazy_dots_get_force(a = stop("no"), b = paste0("b", y), key = "b"), "b2")
     )
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
-  fail <- character(0L)
   for (i in seq_len(5L)) {
-    res <- tryCatch(
-      {
-        run()
-        "ok"
-      },
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "ok")) {
-      ok <- ok + 1L
-    } else {
-      fail <- c(fail, sprintf("iteration %d: %s", i, res))
-    }
+    with_gc_torture(run())
   }
-  gctorture(FALSE)
-  expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
+  succeed()
 })
 
 # endregion
@@ -585,7 +568,6 @@ test_that("the iterator and get() fixtures hold their values under gctorture", {
 
 test_that("the LazyDots fixtures hold their values under gctorture", {
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
   run <- function() {
     y <- 2
     stopifnot(
@@ -614,26 +596,10 @@ test_that("the LazyDots fixtures hold their values under gctorture", {
       identical(format(structure(pi, class = "mx_lazy_next"), digits = 3), "<3.14>")
     )
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
-  fail <- character(0L)
   for (i in seq_len(5L)) {
-    res <- tryCatch(
-      {
-        run()
-        "ok"
-      },
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "ok")) {
-      ok <- ok + 1L
-    } else {
-      fail <- c(fail, sprintf("iteration %d: %s", i, res))
-    }
+    with_gc_torture(run())
   }
-  gctorture(FALSE)
-  expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
+  succeed()
 })
 
 # endregion

@@ -205,14 +205,13 @@ test_that("the generated argument checks run before the Rust method", {
 test_that("the replacement methods keep their copy rooted under gctorture", {
   skip_gc_stress_if_disabled()
   x <- mx_thing()
-  result <- tryCatch({
-    gctorture(TRUE)
+  result <- with_gc_torture({
     x$f$col[2] <- 9
     x[[2]] <- "b"
     x["g"] <- list("c")
     names(x)[2] <- "h"
     miniextendr:::gc_stress_s3_replacement()
-  }, finally = gctorture(FALSE))
+  })
   expect_null(result)
   expect_identical(fields(x), list(f = list(col = c(1, 9, 3)), h = "c"))
   expect_identical(attr(x, "mx_via"), "names<-")

@@ -23,10 +23,7 @@ test_that("gc_stress_dataframe_to_vec — survives gctorture(TRUE)", {
     exists("gc_stress_dataframe_to_vec", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_dataframe_to_vec not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
-
-  n <- miniextendr:::gc_stress_dataframe_to_vec()
+  n <- with_gc_torture(miniextendr:::gc_stress_dataframe_to_vec())
   expect_equal(n, 10L)
 })
 
@@ -49,10 +46,7 @@ test_that("gc_stress_dataframe_to_vec_nested — survives gctorture(TRUE)", {
     exists("gc_stress_dataframe_to_vec_nested", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_dataframe_to_vec_nested not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
-
-  n <- miniextendr:::gc_stress_dataframe_to_vec_nested()
+  n <- with_gc_torture(miniextendr:::gc_stress_dataframe_to_vec_nested())
   expect_equal(n, 10L)
 })
 
@@ -76,10 +70,7 @@ test_that("gc_stress_with_dataframe_rows — survives gctorture(TRUE)", {
     exists("gc_stress_with_dataframe_rows", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_with_dataframe_rows not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
-
-  total <- miniextendr:::gc_stress_with_dataframe_rows()
+  total <- with_gc_torture(miniextendr:::gc_stress_with_dataframe_rows())
   expect_equal(total, 90.0)
 })
 
@@ -104,10 +95,7 @@ test_that("gc_stress_factor_labels — survives gctorture(TRUE)", {
     exists("gc_stress_factor_labels", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_factor_labels not compiled (serde feature missing)"
   )
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
-
-  n <- miniextendr:::gc_stress_factor_labels()
+  n <- with_gc_torture(miniextendr:::gc_stress_factor_labels())
   expect_equal(n, 30L)
 })
 

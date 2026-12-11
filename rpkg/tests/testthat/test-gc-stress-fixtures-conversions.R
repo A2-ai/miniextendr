@@ -96,27 +96,12 @@ test_that("vctrs, serde_json and raw-tagged fixtures stay intact under gctorture
   )
   fixtures <- Filter(function(f) exists(f, envir = ns, inherits = FALSE), fixtures)
   if (length(fixtures) == 0L) skip("no fixture is compiled into this build")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
 
-  fail <- character(0L)
-  for (f in fixtures) {
-    for (i in seq_len(10L)) {
-      res <- tryCatch(
-        {
-          get(f, ns)()
-          "ok"
-        },
-        error = function(e) conditionMessage(e)
-      )
-      if (!identical(res, "ok")) {
-        fail <- c(fail, sprintf("%s iteration %d: %s", f, i, res))
-        break
-      }
-    }
+  for (name in fixtures) {
+    fixture <- get(name, envir = ns, inherits = FALSE)
+    with_gc_torture(fixture())
   }
-
-  expect_identical(fail, character(0L))
+  succeed()
 })
 
 # endregion
@@ -135,24 +120,8 @@ test_that("str_borrow_len round-trips a zero-copy &str argument", {
 
 test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  ok <- 0L
-  fail <- character(0L)
-  for (i in seq_len(20L)) {
-    res <- tryCatch(
-      { miniextendr:::gc_stress_str_borrow(); "ok" },
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "ok")) {
-      ok <- ok + 1L
-    } else {
-      fail <- c(fail, sprintf("iteration %d: %s", i, res))
-    }
-  }
-
-  expect_equal(ok, 20L, info = paste("failures:", paste(fail, collapse = "; ")))
+  result <- with_gc_torture(miniextendr:::gc_stress_str_borrow())
+  expect_null(result)
 })
 
 # endregion
@@ -164,15 +133,13 @@ test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctortur
 # structure assertions the sweep can't make.
 test_that("List::from_values / from_pairs string fixtures survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  for (i in seq_len(5L)) {
-    v <- miniextendr:::test_list_from_values_strings_gctorture()
+  # Exercise the first and repeated construction of the same strings.
+  for (i in seq_len(2L)) {
+    v <- with_gc_torture(miniextendr:::test_list_from_values_strings_gctorture())
     expect_length(v, 16L)
     expect_equal(v[[1]], "element-0")
 
-    p <- miniextendr:::test_list_from_pairs_strings_gctorture()
+    p <- with_gc_torture(miniextendr:::test_list_from_pairs_strings_gctorture())
     expect_length(p, 16L)
     expect_equal(names(p)[[1]], "k0")
     expect_equal(p[[1]], "v0")

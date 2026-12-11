@@ -82,17 +82,14 @@ test_that("no condition: the guard returns the value", {
 
 test_that("the guard's conditions survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
   for (i in seq_len(5L)) {
-    e <- both_transports("error")
-    r <- both_transports("reserved")
-    if (identical(e$guard, e$wrapper) && identical(e$guard$step, 1L) &&
-        identical(r$guard, r$wrapper) && identical(r$guard$kind, "user kind")) {
-      ok <- ok + 1L
-    }
+    with_gc_torture({
+      e <- both_transports("error")
+      r <- both_transports("reserved")
+    })
+    expect_identical(e$guard, e$wrapper)
+    expect_identical(e$guard$step, 1L)
+    expect_identical(r$guard, r$wrapper)
+    expect_identical(r$guard$kind, "user kind")
   }
-  gctorture(FALSE)
-  expect_identical(ok, 5L)
 })

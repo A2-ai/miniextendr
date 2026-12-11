@@ -204,38 +204,34 @@ test_that("expr_call_builder propagates R evaluation errors", {
 
 test_that("RCall keeps freshly allocated inline arguments reachable", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  ok <- 0L
-  for (i in seq_len(20L)) {
-    if (identical(miniextendr:::expr_call_inline_arguments(), 1:8)) {
-      ok <- ok + 1L
+  with_gc_torture({
+    ok <- 0L
+    for (i in seq_len(20L)) {
+      if (identical(miniextendr:::expr_call_inline_arguments(), 1:8)) {
+        ok <- ok + 1L
+      }
     }
-  }
-  gctorture(FALSE)
+  })
   expect_equal(ok, 20L)
 })
 
 test_that("a returned REvalError keeps R's condition reachable under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  ok <- 0L
-  for (i in seq_len(5L)) {
-    e <- tryCatch(
-      expr_eval_str('stop(errorCondition("gc", class = "mx_gc", data = 1:3))'),
-      error = identity
-    )
-    cond <- miniextendr:::gc_stress_reval_error_object()
-    if (identical(class(e), c("mx_gc", "error", "condition")) && identical(e$data, 1:3) &&
-        is.null(conditionCall(e)) && identical(conditionMessage(cond), "gc") &&
-        is.null(conditionCall(cond))) {
-      ok <- ok + 1L
+  with_gc_torture({
+    ok <- 0L
+    for (i in seq_len(5L)) {
+      e <- tryCatch(
+        expr_eval_str('stop(errorCondition("gc", class = "mx_gc", data = 1:3))'),
+        error = identity
+      )
+      cond <- miniextendr:::gc_stress_reval_error_object()
+      if (identical(class(e), c("mx_gc", "error", "condition")) && identical(e$data, 1:3) &&
+          is.null(conditionCall(e)) && identical(conditionMessage(cond), "gc") &&
+          is.null(conditionCall(cond))) {
+        ok <- ok + 1L
+      }
     }
-  }
-  gctorture(FALSE)
+  })
   expect_equal(ok, 5L)
 })
 

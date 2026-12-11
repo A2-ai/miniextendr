@@ -7,9 +7,8 @@ is_altrep <- function(x) miniextendr:::unsafe_C_altrep_sexp_is_altrep(x)
 
 test_that("a generated ALTREP handle roots data1 under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  expect_identical(miniextendr:::gc_stress_altrep_checked_borrow(), 37L)
+  result <- with_gc_torture(miniextendr:::gc_stress_altrep_checked_borrow())
+  expect_identical(result, 37L)
 })
 
 test_that("ALTREP callbacks release checked data1 borrows on every exit", {
@@ -86,13 +85,12 @@ test_that("gc_stress_altrep_clone_cache returns the copied written values", {
 
 test_that("gc_stress_altrep_clone_cache keeps cached strings under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  x <- miniextendr:::gc_stress_altrep_clone_cache()
-  y <- x
-  y[3] <- "assigned"
-  z <- y[c(1:4, 11L)]
-  gctorture(FALSE)
+  with_gc_torture({
+    x <- miniextendr:::gc_stress_altrep_clone_cache()
+    y <- x
+    y[3] <- "assigned"
+    z <- y[c(1:4, 11L)]
+  })
   expect_identical(z, c("written", NA, "assigned", "cache-3", NA))
   expect_identical(x[3], "cache-2")
 })
@@ -185,16 +183,15 @@ test_that("gc_stress_altrep_guarded_bridges returns the bridged values", {
 
 test_that("allocating bridges stay protected under a non-default guard", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  res <- miniextendr:::gc_stress_altrep_guarded_bridges()
-  x <- miniextendr:::altrep_rust_unwind_ints(16L, 2L)
-  y <- x + 1L
-  s <- miniextendr:::altrep_unsafe_strings(sprintf("v%d", 1:16))
-  t <- s
-  t[3L] <- "w"
-  u <- paste0(t, "")
-  gctorture(FALSE)
+  with_gc_torture({
+    res <- miniextendr:::gc_stress_altrep_guarded_bridges()
+    x <- miniextendr:::altrep_rust_unwind_ints(16L, 2L)
+    y <- x + 1L
+    s <- miniextendr:::altrep_unsafe_strings(sprintf("v%d", 1:16))
+    t <- s
+    t[3L] <- "w"
+    u <- paste0(t, "")
+  })
   expect_identical(res$ints, rep(7L, 64L))
   expect_identical(y, rep(3L, 16L))
   expect_identical(u[1:4], c("v1", "v2", "w", "v4"))

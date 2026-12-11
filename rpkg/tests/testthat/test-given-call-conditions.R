@@ -154,14 +154,13 @@ test_that("RCallValue refuses what is not a call it can read", {
 
 test_that("given-call fixtures are clean under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  gc_stress_given_call()
-  gc_stress_condition_data()
-  e <- tryCatch(given_call_error(assign_call), error = function(e) e)
-  w <- tryCatch(given_call_warning(assign_call), warning = function(w) w)
-  r <- given_call_roundtrip(quote(pkg::f(x[1, ], n = 2L, g(TRUE))))
-  gctorture(FALSE)
+  with_gc_torture({
+    gc_stress_given_call()
+    gc_stress_condition_data()
+    e <- tryCatch(given_call_error(assign_call), error = function(e) e)
+    w <- tryCatch(given_call_warning(assign_call), warning = function(w) w)
+    r <- given_call_roundtrip(quote(pkg::f(x[1, ], n = 2L, g(TRUE))))
+  })
   expect_identical(conditionCall(e), assign_call)
   expect_identical(conditionCall(w), assign_call)
   expect_identical(r, quote(pkg::f(x[1, ], n = 2L, g(TRUE))))

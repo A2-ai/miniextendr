@@ -896,42 +896,44 @@ test_that("unevaluated arguments and R exits survive gctorture", {
   skip_gc_stress_if_disabled()
   t <- structure(tbl, class = c("mx_quoted_tbl", "data.frame"))
   limit <- 5
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
   for (i in seq_len(5L)) {
-    rows <- miniextendr:::quoted_rows(tbl, b > limit)
-    sub <- subset(t, b > limit)
-    e <- tryCatch(miniextendr:::quoted_eval(stop("gc")), error = identity)
-    w <- tryCatch(miniextendr:::quoted_eval(warning("gc")), warning = identity)
-    n <- miniextendr:::quoted_name("x")
-    # A restart's value through an on.exit() frame, an abandoned exit, and an
-    # exit resumed after its call returned.
-    via <- function(v) {
-      on.exit(force(list(v)))
-      miniextendr:::quoted_eval(invokeRestart("mx_gc", list(v)))
-    }
-    r <- withRestarts(via(i), mx_gc = function(v) v[[1L]] * 2L)
-    abandoned <- tryCatch(
-      miniextendr:::quoted_eval_abandoned(stop("gc")),
-      error = function(e) FALSE
-    )
-    elsewhere <- tryCatch(
-      miniextendr:::quoted_eval_abandoned_elsewhere(stop("gc")),
-      error = function(e) FALSE
-    )
-    stashed <- tryCatch(miniextendr:::quoted_eval_stash(stop("gc")), error = function(e) FALSE)
-    stray <- tryCatch(miniextendr:::quoted_resume_stashed(), error = conditionMessage)
-    if (identical(rows, 3:5) && identical(sub$a, 3:5) &&
-        identical(conditionMessage(e), "gc") && inherits(w, "warning") &&
-        identical(n, "x") && identical(miniextendr:::gc_stress_quoted(), 66L) &&
-        identical(r, i * 2L) && isTRUE(abandoned) && isTRUE(elsewhere) &&
-        isTRUE(stashed) && grepl("resumed outside the call", stray, fixed = TRUE)) {
-      ok <- ok + 1L
-    }
+    with_gc_torture({
+      rows <- miniextendr:::quoted_rows(tbl, b > limit)
+      sub <- subset(t, b > limit)
+      e <- tryCatch(miniextendr:::quoted_eval(stop("gc")), error = identity)
+      w <- tryCatch(miniextendr:::quoted_eval(warning("gc")), warning = identity)
+      n <- miniextendr:::quoted_name("x")
+      # A restart's value through an on.exit() frame, an abandoned exit, and an
+      # exit resumed after its call returned.
+      via <- function(v) {
+        on.exit(force(list(v)))
+        miniextendr:::quoted_eval(invokeRestart("mx_gc", list(v)))
+      }
+      r <- withRestarts(via(i), mx_gc = function(v) v[[1L]] * 2L)
+      abandoned <- tryCatch(
+        miniextendr:::quoted_eval_abandoned(stop("gc")),
+        error = function(e) FALSE
+      )
+      elsewhere <- tryCatch(
+        miniextendr:::quoted_eval_abandoned_elsewhere(stop("gc")),
+        error = function(e) FALSE
+      )
+      stashed <- tryCatch(miniextendr:::quoted_eval_stash(stop("gc")), error = function(e) FALSE)
+      stray <- tryCatch(miniextendr:::quoted_resume_stashed(), error = conditionMessage)
+      value <- miniextendr:::gc_stress_quoted()
+    })
+    expect_identical(rows, 3:5)
+    expect_identical(sub$a, 3:5)
+    expect_identical(conditionMessage(e), "gc")
+    expect_s3_class(w, "warning")
+    expect_identical(n, "x")
+    expect_identical(value, 66L)
+    expect_identical(r, i * 2L)
+    expect_true(abandoned)
+    expect_true(elsewhere)
+    expect_true(stashed)
+    expect_match(stray, "resumed outside the call", fixed = TRUE)
   }
-  gctorture(FALSE)
-  expect_identical(ok, 5L)
 })
 
 test_that("try_eval_with_handlers survives gctorture", {
@@ -940,67 +942,56 @@ test_that("try_eval_with_handlers survives gctorture", {
     warning("muffled")
     "value"
   }
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
   for (i in seq_len(5L)) {
-    e <- miniextendr:::quoted_try_call(function() stop(errorCondition("gc", class = "mx_gc")))
-    w <- tryCatch(miniextendr:::quoted_try_call(muffled), warning = identity)
-    v <- withCallingHandlers(
-      miniextendr:::quoted_try_call(muffled),
-      warning = function(w) invokeRestart("muffleWarning")
-    )
-    r <- tryCatch(miniextendr:::quoted_try_call_raise_own(function() stop("gc")), error = identity)
-    top <- miniextendr:::quoted_try_eval(stop("top"))
-    again <- tryCatch(
-      miniextendr:::quoted_try_call_reraise_as_is(function() stop(errorCondition("gc", class = "mx_gc"))),
-      error = identity
-    )
-    masked <- miniextendr:::quoted_try_rows(data.frame(a = 1:3), zz > 1)
-    if (identical(e$message, "gc") && identical(e$classes, c("mx_gc", "error", "condition")) &&
-        inherits(w, "warning") && identical(v, list(value = "value")) &&
-        inherits(r, "mx_reraised") && identical(conditionMessage(r), "gc") &&
-        identical(top$message, "top") && is.null(top$call) &&
-        identical(class(again), c("mx_gc", "error", "condition")) &&
-        grepl("zz", masked$message)) {
-      ok <- ok + 1L
-    }
+    with_gc_torture({
+      e <- miniextendr:::quoted_try_call(function() stop(errorCondition("gc", class = "mx_gc")))
+      w <- tryCatch(miniextendr:::quoted_try_call(muffled), warning = identity)
+      v <- withCallingHandlers(
+        miniextendr:::quoted_try_call(muffled),
+        warning = function(w) invokeRestart("muffleWarning")
+      )
+      r <- tryCatch(miniextendr:::quoted_try_call_raise_own(function() stop("gc")), error = identity)
+      top <- miniextendr:::quoted_try_eval(stop("top"))
+      again <- tryCatch(
+        miniextendr:::quoted_try_call_reraise_as_is(function() stop(errorCondition("gc", class = "mx_gc"))),
+        error = identity
+      )
+      masked <- miniextendr:::quoted_try_rows(data.frame(a = 1:3), zz > 1)
+    })
+    expect_identical(e$message, "gc")
+    expect_identical(e$classes, c("mx_gc", "error", "condition"))
+    expect_s3_class(w, "warning")
+    expect_identical(v, list(value = "value"))
+    expect_s3_class(r, "mx_reraised")
+    expect_identical(conditionMessage(r), "gc")
+    expect_identical(top$message, "top")
+    expect_null(top$call)
+    expect_identical(class(again), c("mx_gc", "error", "condition"))
+    expect_match(masked$message, "zz")
   }
-  gctorture(FALSE)
-  expect_identical(ok, 5L)
 })
 
 test_that("Quosure evaluation survives gctorture", {
   skip_gc_stress_if_disabled()
   skip_if_not_installed("rlang")
   a <- 100
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
   for (i in seq_len(3L)) {
-    out <- miniextendr:::quosure_eval_tidy(tbl, a * 2)
-    e <- tryCatch(miniextendr:::quosure_eval_tidy(tbl, stop("gc")), error = identity)
-    if (identical(out, c(2, 4, 6, 8, 10)) && identical(conditionMessage(e), "gc")) {
-      ok <- ok + 1L
-    }
+    with_gc_torture({
+      out <- miniextendr:::quosure_eval_tidy(tbl, a * 2)
+      e <- tryCatch(miniextendr:::quosure_eval_tidy(tbl, stop("gc")), error = identity)
+    })
+    expect_identical(out, c(2, 4, 6, 8, 10))
+    expect_identical(conditionMessage(e), "gc")
   }
-  gctorture(FALSE)
-  expect_identical(ok, 3L)
 })
 
 test_that("Quosure::args() holds its quosures under gctorture", {
   skip_gc_stress_if_disabled()
   skip_if_not_installed("rlang")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
   for (i in seq_len(3L)) {
-    if (identical(miniextendr:::gc_stress_quosure_args(), 4L)) {
-      ok <- ok + 1L
-    }
+    result <- with_gc_torture(miniextendr:::gc_stress_quosure_args())
+    expect_identical(result, 4L)
   }
-  gctorture(FALSE)
-  expect_identical(ok, 3L)
 })
 
 # endregion

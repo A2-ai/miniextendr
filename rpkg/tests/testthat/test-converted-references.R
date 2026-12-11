@@ -41,7 +41,6 @@ test_that("inherent and trait method wrappers honor convert", {
 
 test_that("explicit borrowed conversions survive GC torture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  expect_null(miniextendr:::gc_stress_converted_references())
+  result <- with_gc_torture(miniextendr:::gc_stress_converted_references())
+  expect_null(result)
 })
