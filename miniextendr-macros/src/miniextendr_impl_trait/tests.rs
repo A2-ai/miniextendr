@@ -166,6 +166,7 @@ fn make_test_method(name: &str, has_self: bool) -> TraitMethod {
         generic: None,
         receiver: None,
         no_dispatch_dots: false,
+        owns_s4_generic: false,
         per_param: Default::default(),
         preconditions: None,
     }
