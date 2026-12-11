@@ -5581,6 +5581,20 @@ fn s7_wrapper_defaults_no_parent_no_abstract() {
 // region: ImplAttrs parsing tests
 
 #[test]
+fn class_overrides_are_valid_r_bindings_in_every_system() {
+    for system in ["env", "r6", "s3", "s4", "s7", "vctrs"] {
+        for name in ["my-rec", "2d_point", "if", "", "...", "..1"] {
+            let input = format!("{system}, class = {name:?}");
+            let err = syn::parse_str::<ImplAttrs>(&input).expect_err(&input);
+            assert!(err.to_string().contains("R class binding"), "{err}");
+        }
+        let attrs: ImplAttrs =
+            syn::parse_str(&format!(r#"{system}, class = "Model.v2_a""#)).unwrap();
+        assert_eq!(attrs.class_name.as_deref(), Some("Model.v2_a"));
+    }
+}
+
+#[test]
 fn parse_r6_with_options() {
     let attrs: ImplAttrs =
         syn::parse_str("r6(inherit = \"ParentClass\", cloneable, lock_class = true)").unwrap();

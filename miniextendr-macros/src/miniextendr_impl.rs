@@ -1151,7 +1151,22 @@ impl syn::parse::Parse for ImplAttrs {
                 match ident_str.as_str() {
                     "class" => {
                         let value: syn::LitStr = input.parse()?;
-                        class_name = Some(value.value());
+                        let name = value.value();
+                        let dots_element = name.strip_prefix("..").is_some_and(|index| {
+                            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+                        });
+                        if !crate::naming::is_syntactic_r_name(&name)
+                            || name == "..."
+                            || dots_element
+                        {
+                            return Err(syn::Error::new_spanned(
+                                value,
+                                format!(
+                                    "invalid R class binding `{name}`: use a syntactic R name such as `MyClass` or `my_class`"
+                                ),
+                            ));
+                        }
+                        class_name = Some(name);
                     }
                     _ => {
                         return Err(syn::Error::new(
