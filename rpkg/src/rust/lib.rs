@@ -596,7 +596,7 @@ impl AltRealData for ArithSeqData {
         self.start + (i as f64) * self.step
     }
     fn no_na(&self) -> Option<bool> {
-        Some(true)
+        Some(self.len == 0 || self.step.is_finite())
     }
 }
 
@@ -608,6 +608,7 @@ impl AltRealData for ArithSeqData {
 /// @export
 #[miniextendr]
 pub fn arith_seq(from: f64, step: f64, length_out: i32) -> SEXP {
+    assert!(from.is_finite(), "from must be finite");
     let len = usize::try_from(length_out).expect("length_out must be non-negative");
     let data = ArithSeqData {
         start: from,
@@ -2119,7 +2120,8 @@ impl miniextendr_api::altrep_data::AltRealData for SparseRealIterData {
 /// @export
 #[miniextendr]
 pub fn sparse_iter_real(from: f64, step: f64, length_out: i32) -> SEXP {
-    let len = length_out.max(0) as usize;
+    assert!(from.is_finite(), "from must be finite");
+    let len = usize::try_from(length_out).expect("length_out must be non-negative");
     let iter: BoxedRealIter = Box::new((0..len).map(move |i| from + (i as f64) * step));
     let data = SparseRealIterData {
         inner: SparseIterRealData::from_iter(iter, len),
