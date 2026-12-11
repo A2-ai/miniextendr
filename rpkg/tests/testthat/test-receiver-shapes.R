@@ -34,16 +34,16 @@ test_that("S3 methods accept a `.ptr` attribute and an environment binding", {
   expect_equal(get_value(e), 4L)
 })
 
-test_that("a receiver without a recoverable handle raises a rust_error naming the class", {
+test_that("classed receivers without a pointer report the no-handle condition", {
   bare <- structure(list(state = 1), class = "CounterTraitS3")
-  e <- tryCatch(get_value(bare), error = function(e) e)
-  expect_s3_class(e, "rust_error")
-  expect_match(conditionMessage(e), "expected a `CounterTraitS3` object", fixed = TRUE)
-  expect_match(conditionMessage(e), "VECSXP", fixed = TRUE)
-  # A `.ptr` element that is not a pointer counts as no handle.
+  # A non-pointer in the handle slot also counts as missing.
   wrong <- structure(list(.ptr = 1L), class = "CounterTraitS3")
-  e <- tryCatch(get_value(wrong), error = function(e) e)
-  expect_match(conditionMessage(e), "expected a `CounterTraitS3` object", fixed = TRUE)
+  for (call in alist(get_value(bare), get_value(wrong))) {
+    e <- expect_error(eval(call), class = "miniextendr_no_handle")
+    expect_s3_class(e, "rust_error")
+    expect_identical(conditionMessage(e), "this `CounterTraitS3` object holds no pointer")
+    expect_equal(conditionCall(e), call)
+  }
 })
 
 test_that("a handle of another Rust type inside `.ptr` still fails the type check", {

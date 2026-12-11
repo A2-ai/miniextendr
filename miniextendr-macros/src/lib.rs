@@ -4016,6 +4016,7 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
                         __miniextendr_wasm_registry::MX_ALTREP_REGISTRATIONS_WASM,
                         __miniextendr_wasm_registry::MX_TRAIT_DISPATCH_WASM,
                         __miniextendr_wasm_registry::MX_CONVERSION_ERROR_CLASS_WASM,
+                        __miniextendr_wasm_registry::MX_RECEIVER_CLASSES_WASM,
                     );
 
                     unsafe {

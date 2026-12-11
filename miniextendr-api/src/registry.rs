@@ -269,11 +269,33 @@ pub fn conversion_error_class() -> &'static [&'static str] {
     }
 }
 
+/// The R class registered for this concrete Rust type, including a package's
+/// `class = "..."` override. Only the missing-receiver error path reads it.
+pub(crate) fn receiver_r_class<T: 'static>() -> Option<&'static str> {
+    let path = core::any::type_name::<T>();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        MX_CLASS_BLOCKS
+            .iter()
+            .find(|block| (block.type_path)() == path)
+            .map(|block| block.r_class_name)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        wasm_runtime::RECEIVER_CLASSES
+            .get()?
+            .iter()
+            .find_map(|&(ty, class)| (ty == path).then_some(class))
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm_runtime {
     use super::{AltrepRegistration, R_CallMethodDef, TraitDispatchEntry};
     use std::sync::OnceLock;
 
+    pub(super) static RECEIVER_CLASSES: OnceLock<&'static [(&'static str, &'static str)]> =
+        OnceLock::new();
     static CALL_DEFS: OnceLock<&'static [R_CallMethodDef]> = OnceLock::new();
     static ALTREP_REGS: OnceLock<&'static [AltrepRegistration]> = OnceLock::new();
     static TRAIT_DISPATCH: OnceLock<&'static [TraitDispatchEntry]> = OnceLock::new();
@@ -284,6 +306,7 @@ mod wasm_runtime {
         a: &'static [AltrepRegistration],
         t: &'static [TraitDispatchEntry],
         k: &'static [&'static str],
+        receiver_classes: &'static [(&'static str, &'static str)],
     ) {
         // Double-install is a programmer error but not memory-unsafe — silently
         // ignore so a second `R_init_*` (e.g. dyn.unload + dyn.load) doesn't
@@ -292,6 +315,7 @@ mod wasm_runtime {
         let _ = ALTREP_REGS.set(a);
         let _ = TRAIT_DISPATCH.set(t);
         let _ = CONVERSION_ERROR_CLASS.set(k);
+        let _ = RECEIVER_CLASSES.set(receiver_classes);
     }
 
     pub(super) fn call_defs() -> &'static [R_CallMethodDef] {
@@ -326,12 +350,14 @@ pub fn install_wasm_runtime_slices(
     altrep_regs: &'static [AltrepRegistration],
     trait_dispatch: &'static [TraitDispatchEntry],
     conversion_error_class: &'static [&'static str],
+    receiver_classes: &'static [(&'static str, &'static str)],
 ) {
     wasm_runtime::install(
         call_defs,
         altrep_regs,
         trait_dispatch,
         conversion_error_class,
+        receiver_classes,
     );
 }
 

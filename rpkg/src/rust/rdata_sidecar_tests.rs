@@ -594,6 +594,12 @@ pub struct SidecarStrict {
 /// The readers of `strict_rec`.
 #[miniextendr(s3(r_data_accessors = "get"), class = "strict_rec")]
 impl SidecarStrict {
+    /// Return the stored id as an integer.
+    #[miniextendr(s3(generic = "as.integer"))]
+    pub fn record_id(&self) -> i32 {
+        self.id
+    }
+
     /// Create a `strict_rec` whose `steps` are `1:id`.
     /// @param id The id.
     pub fn new(id: i32) -> Self {

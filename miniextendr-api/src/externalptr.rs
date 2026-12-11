@@ -1051,7 +1051,9 @@ unsafe fn list_element(sexp: SEXP, name: &str) -> Option<SEXP> {
 /// methods unchanged (#1469).
 ///
 /// Panics (the framework converts it to an R error) when no pointer can be
-/// recovered, naming `T` and the receiver's `SEXPTYPE`. Type safety is still
+/// recovered. A list or environment of the registered R class gets the same
+/// no-handle condition as its field readers. Other inputs get a diagnostic
+/// naming `T` and the receiver's `SEXPTYPE`. Type safety is still
 /// decided by the `Any::downcast` that follows; this only widens the accepted
 /// R-side shape.
 ///
@@ -1101,6 +1103,13 @@ pub fn wrap_receiver<T: TypedExternal>(sexp: SEXP) -> ExternalPtr<T> {
 
 #[cold]
 fn receiver_not_a_handle<T: TypedExternal>(sexp: SEXP) -> ! {
+    if matches!(sexp.type_of(), SEXPTYPE::VECSXP | SEXPTYPE::ENVSXP)
+        && let Some(expected) = crate::registry::receiver_r_class::<T>()
+        && let Ok(class) = std::ffi::CString::new(expected)
+        && sexp.inherits_class(&class)
+    {
+        sidecar::refuse_no_handle::<T>(sexp);
+    }
     panic!(
         "expected a `{}` object (an external pointer, or an R6/S4/S7 handle, \
          environment, or list carrying one in `.ptr`), got {:?}",
