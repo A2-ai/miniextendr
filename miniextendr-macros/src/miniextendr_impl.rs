@@ -3920,36 +3920,26 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     // conversion would skip the borrow's release and leave the object borrowed.
     let (pre_call, post_conversion) = if method.env.is_instance() {
         let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
-        let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
         let resolve = quote! {
             let #owner =
                 ::miniextendr_api::externalptr::ReceiverOwner::resolve::<#type_ident>(#self_sexp);
         };
-        // The receiver's RefCell; `handle_downcast_failed` refuses a consumed
-        // value, a pointer restored from a saved session, or another type.
-        let cell_lookup = quote! {
-            #resolve
-            let #self_ptr = unsafe {
-                ::miniextendr_api::externalptr::ErasedExternalPtr::from_sexp(#owner.get())
-            };
-            let #cell = match #self_ptr.downcast_cell::<#type_ident>() {
-                ::core::option::Option::Some(cell) => cell,
-                ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed::<#type_ident>(&#self_ptr),
-            };
+        let typed_receiver = quote! {
+            let #self_ptr = ::miniextendr_api::externalptr::wrap_receiver::<#type_ident>(#self_sexp);
         };
         let (lookup, borrow) = match method.env {
             ReceiverKind::RefMut => (
-                cell_lookup,
+                typed_receiver,
                 quote! {
-                    let mut #guard = ::miniextendr_api::externalptr::borrow_value_mut(#cell);
+                    let mut #guard = #self_ptr.borrow_mut();
                     let #self_ref = &mut *#guard;
                 },
             ),
             ReceiverKind::Ref => (
-                cell_lookup,
+                typed_receiver,
                 quote! {
-                    let #guard = ::miniextendr_api::externalptr::borrow_value(#cell);
+                    let #guard = #self_ptr.borrow();
                     let #self_ref = &*#guard;
                 },
             ),
@@ -3958,9 +3948,9 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                 // value; the call runs on a clone and the slot is overwritten
                 // only on success (`T: Clone`, see `ConsumingFallible`).
                 ValueMode::Fallible => (
-                    cell_lookup,
+                    typed_receiver,
                     quote! {
-                        let mut #self_slot = ::miniextendr_api::externalptr::borrow_value_mut(#cell);
+                        let mut #self_slot = #self_ptr.borrow_mut();
                     },
                 ),
                 // `self -> Self` and terminal `self -> T`: move the value out,
@@ -3985,34 +3975,23 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
             // A view receiver holds the borrow itself, with the R object
             // the receiver resolved to (rooted by `#owner` for the call).
             ReceiverKind::ExternalPtrRef => (
-                cell_lookup,
+                typed_receiver,
                 quote! {
-                    let #self_ref = unsafe {
-                        ::miniextendr_api::ExternalPtrRef::<#type_ident>::from_raw_parts(
-                            #owner.owner(),
-                            #cell,
-                        )
-                    };
+                    let #self_ref = #self_ptr.borrow();
                 },
             ),
             ReceiverKind::ExternalPtrMut => (
-                cell_lookup,
+                typed_receiver,
                 quote! {
-                    let #self_ref = unsafe {
-                        ::miniextendr_api::ExternalPtrMut::<#type_ident>::from_raw_parts(
-                            #owner.owner(),
-                            #cell,
-                        )
-                    };
+                    let #self_ref = #self_ptr.borrow_mut();
                 },
             ),
             // The handle receiver takes no borrow: the body reads through
             // `borrow()` / `borrow_mut()`, or consumes the handle.
             ReceiverKind::ExternalPtrValue => (
                 quote! {
-                    #resolve
                     let #external_ptr =
-                        ::miniextendr_api::externalptr::wrap_receiver::<#type_ident>(#owner.get());
+                        ::miniextendr_api::externalptr::wrap_receiver::<#type_ident>(#self_sexp);
                 },
                 TokenStream::new(),
             ),

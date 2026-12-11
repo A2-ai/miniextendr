@@ -316,6 +316,33 @@ fn into_inner_refuses_a_borrowed_value() {
 }
 
 #[test]
+fn owning_aliases_keep_the_r_object_reachable_independently() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use miniextendr_api::Rboolean;
+        use miniextendr_api::sys::{R_MakeWeakRef, R_WeakRefKey, R_gc};
+        let owner = ExternalPtr::new(host());
+        let sibling = owner.same_object();
+        let weak = OwnedProtect::new(R_MakeWeakRef(
+            owner.as_sexp(),
+            SEXP::nil(),
+            SEXP::nil(),
+            Rboolean::FALSE,
+        ));
+        assert!(ExternalPtr::ptr_eq(&owner, &sibling));
+        drop(owner);
+        R_gc();
+        assert_eq!(R_WeakRefKey(weak.get()), sibling.as_sexp());
+        let argument = ExternalPtr::<Reentrant>::try_from_sexp(sibling.as_sexp()).unwrap();
+        drop(sibling);
+        R_gc();
+        assert_eq!(R_WeakRefKey(weak.get()), argument.as_sexp());
+        assert_eq!(ExternalPtr::into_inner(argument).value, 7);
+        R_gc();
+        assert!(R_WeakRefKey(weak.get()).is_nil());
+    });
+}
+
+#[test]
 fn generated_receivers_resolve_active_bindings_once() {
     r_test_utils::with_r_thread(|| unsafe {
         use miniextendr_api::expression::r_eval_str_global;

@@ -21,10 +21,61 @@ help: the trait `TypedExternal` is not implemented for `NotAStruct`
              (A, B, C, D, E)
              (A, B, C, D, E, F)
            and $N others
-note: required by a bound in `miniextendr_api::externalptr::ReceiverOwner::resolve`
+note: required by a bound in `wrap_receiver`
   --> $WORKSPACE/miniextendr-api/src/externalptr.rs
    |
-   | impl ReceiverOwner {
+   | pub fn wrap_receiver<T: TypedExternal>(sexp: SEXP) -> ExternalPtr<T> {
+   |                         ^^^^^^^^^^^^^ required by this bound in `wrap_receiver`
+
+error[E0277]: `NotAStruct` is not a type an `ExternalPtr` stores
+  --> tests/ui/impl_on_non_struct.rs:10:1
+   |
+10 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ `NotAStruct` does not implement `TypedExternal`
+   |
+help: the trait `TypedExternal` is not implemented for `NotAStruct`
+  --> tests/ui/impl_on_non_struct.rs:5:1
+   |
+ 5 | enum NotAStruct {
+   | ^^^^^^^^^^^^^^^
+   = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `NotAStruct` through an external pointer, as the object of a `#[miniextendr]` impl or a `&NotAStruct` / `&mut NotAStruct` parameter
+   = note: a parameter whose `&NotAStruct` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl or trait method)
+   = help: the following other types implement trait `TypedExternal`:
+             &'static [T]
+             &'static mut [T]
+             ()
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+           and $N others
+note: required by a bound in `ExternalPtr`
+  --> $WORKSPACE/miniextendr-api/src/externalptr.rs
+   |
+   | pub struct ExternalPtr<T: TypedExternal> {
+   |                           ^^^^^^^^^^^^^ required by this bound in `ExternalPtr`
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `borrow` exists for struct `ExternalPtr<NotAStruct>`, but its trait bounds were not satisfied
+  --> tests/ui/impl_on_non_struct.rs:10:1
+   |
+ 5 | enum NotAStruct {
+   | --------------- doesn't satisfy `NotAStruct: TypedExternal`
 ...
-   |     pub fn resolve<T: TypedExternal>(sexp: SEXP) -> Self {
-   |                       ^^^^^^^^^^^^^ required by this bound in `ReceiverOwner::resolve`
+10 | #[miniextendr]
+   | ^^^^^^^^^^^^^^
+   |
+   = note: the following trait bounds were not satisfied:
+           `NotAStruct: TypedExternal`
+note: the trait `TypedExternal` must be implemented
+  --> $WORKSPACE/miniextendr-api/src/externalptr.rs
+   |
+   | pub trait TypedExternal: 'static {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: items from traits can only be used if the trait is in scope
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: trait `Borrow` which provides `borrow` is implemented but not in scope; perhaps you want to import it
+   |
+ 3 + use std::borrow::Borrow;
+   |

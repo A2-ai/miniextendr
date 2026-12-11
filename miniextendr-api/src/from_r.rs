@@ -2855,26 +2855,22 @@ fn not_a_handle_error(actual: SEXPTYPE) -> SexpError {
     ))
 }
 
-/// An `ExternalPtr<T>` from a bare `EXTPTRSXP`, or from a class handle
-/// carrying one (R6 `private$.ptr`, S4 `ptr` slot, S7 `.ptr` attribute, a
-/// list or environment with `.ptr`; generated Env/S3 handles are already bare
-/// `EXTPTRSXP`s). A pointer unwrapped from a class handle is rooted for the
-/// handle's lifetime: R code can drop the class handle's reference while Rust
-/// holds the pointer, and the finalizer would then free the value.
+/// Convert a bare EXTPTRSXP or a class handle carrying one. The Rust handle
+/// may outlive the R call or container that supplied it, so it takes a root.
 fn external_ptr_from_sexp<T: TypedExternal>(sexp: SEXP) -> Result<ExternalPtr<T>, SexpError> {
     let actual = sexp.type_of();
-    if actual != SEXPTYPE::EXTPTRSXP {
-        return match unsafe { crate::externalptr::unwrap_class_handle(sexp) } {
-            // SAFETY: on R's main thread, like every conversion from R.
-            Some(inner) => unsafe { ExternalPtr::wrap_sexp_with_error(inner) }
-                .map(|ptr| unsafe { ptr.rooted() })
-                .map_err(type_mismatch_to_sexp_error),
-            None => Err(not_a_handle_error(actual)),
-        };
-    }
-
-    // Use ExternalPtr's type-checked constructor
-    unsafe { ExternalPtr::wrap_sexp_with_error(sexp) }.map_err(type_mismatch_to_sexp_error)
+    let ptr = if actual == SEXPTYPE::EXTPTRSXP {
+        sexp
+    } else {
+        unsafe { crate::externalptr::unwrap_class_handle(sexp) }
+            .ok_or_else(|| not_a_handle_error(actual))?
+    };
+    // A class binding can return a fresh pointer. Restoring its saved value
+    // can allocate before the new handle takes its own pool root.
+    let _root = (ptr != sexp).then(|| unsafe { crate::OwnedProtect::new(ptr) });
+    unsafe { ExternalPtr::wrap_sexp_with_error(ptr) }
+        .map(|handle| unsafe { handle.rooted() })
+        .map_err(type_mismatch_to_sexp_error)
 }
 
 /// The handle a generated wrapper borrows for a `&T` / `&mut T` /
@@ -2926,27 +2922,19 @@ impl<T: TypedExternal> TryFromSexp for ExternalPtr<T> {
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
-        if actual != SEXPTYPE::EXTPTRSXP {
-            return match unsafe { crate::externalptr::unwrap_class_handle(sexp) } {
-                Some(inner) => unsafe { ExternalPtr::wrap_sexp_unchecked(inner) }
-                    // SAFETY: on R's main thread (caller contract).
-                    .map(|ptr| unsafe { ptr.rooted() })
-                    .ok_or_else(|| {
-                        SexpError::InvalidValue(
-                            "failed to convert external pointer: type mismatch or null pointer"
-                                .to_string(),
-                        )
-                    }),
-                None => Err(not_a_handle_error(actual)),
-            };
-        }
-
-        // Use ExternalPtr's type-checked constructor (unchecked variant)
-        unsafe { ExternalPtr::wrap_sexp_unchecked(sexp) }.ok_or_else(|| {
-            SexpError::InvalidValue(
-                "failed to convert external pointer: type mismatch or null pointer".to_string(),
-            )
-        })
+        let ptr = if actual == SEXPTYPE::EXTPTRSXP {
+            sexp
+        } else {
+            unsafe { crate::externalptr::unwrap_class_handle(sexp) }
+                .ok_or_else(|| not_a_handle_error(actual))?
+        };
+        unsafe { ExternalPtr::wrap_sexp_unchecked(ptr) }
+            .map(|handle| unsafe { handle.rooted() })
+            .ok_or_else(|| {
+                SexpError::InvalidValue(
+                    "failed to convert external pointer: type mismatch or null pointer".to_string(),
+                )
+            })
     }
 }
 
