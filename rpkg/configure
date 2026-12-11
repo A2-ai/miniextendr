@@ -2035,7 +2035,9 @@ while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 SOURCE_IS_BUILT=false

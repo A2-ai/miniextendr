@@ -52,12 +52,15 @@ dnl SOURCE_IS_GIT exists solely for the leaked-tarball guard; SOURCE_IS_BUILT
 dnl also gates the post-link cleanup in src/Makevars.in.
 SOURCE_IS_GIT=false
 _walk_dir="$abs_top_srcdir"
+dnl Rtools dirname returns the drive itself at the root (e.g. D:).
 while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
   if test -e "$_walk_dir/.git"; then
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 dnl Distinguish a checked-out source tree from a package produced by

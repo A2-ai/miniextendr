@@ -71,9 +71,21 @@ test_that("monorepo configure rejects leaked tarballs without blocking builds", 
       system2("autoconf", stdout = log, stderr = log)
     })
     expect_identical(generated, 0L, info = paste(readLines(log), collapse = "\n"))
+    if (git == "none") {
+      # Reproduce Rtools dirname at a drive root in the POSIX test suite.
+      bin <- file.path(root, "bin")
+      dir.create(bin)
+      file.create(file.path(workspace, "drive-root"))
+      shim <- file.path(bin, "dirname")
+      writeLines(c("#!/bin/sh",
+                   'if test -f "$1/drive-root"; then echo "$1"; exit 0; fi',
+                   sprintf('exec %s "$@"', shQuote(Sys.which("dirname")))), shim)
+      Sys.chmod(shim, "0755")
+      withr::local_path(bin)
+    }
     log <- file.path(root, "configure.log")
     configured <- withr::with_dir(pkg, {
-      system2("bash", "./configure", stdout = log, stderr = log)
+      system2("bash", "./configure", stdout = log, stderr = log, timeout = 60)
     })
     output <- paste(readLines(log), collapse = "\n")
     expect_identical(configured, if (reject) 1L else 0L,
