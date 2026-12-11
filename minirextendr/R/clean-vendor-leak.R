@@ -129,7 +129,8 @@ frozen_manifest_entries <- function(path) {
   manifest <- file.path(path, "src", "rust", "Cargo.toml")
   if (!file.exists(manifest)) return(list())
   lines <- readLines(manifest, warn = FALSE)
-  vendor <- paste0(fs::path_norm(fs::path_abs(file.path(path, "vendor"))), "/")
+  root <- normalizePath(path, winslash = "/", mustWork = TRUE)
+  vendor <- paste0(file.path(root, "vendor"), "/")
   result <- list()
   for (section in c("dependencies", "build-dependencies", "patch.crates-io")) {
     selected <- vapply(lines, function(line) {
@@ -145,7 +146,19 @@ frozen_manifest_entries <- function(path) {
     }, character(1))
     entries <- parse_relative_path_deps(selected)
     for (entry in entries) {
-      resolved <- fs::path_norm(fs::path_abs(entry$path, start = dirname(manifest)))
+      # Vendor entries may already have been deleted. Resolve their components
+      # lexically, using base R so just clean can run before rv sync.
+      resolved <- file.path(root, "src", "rust")
+      relative <- entry$path
+      if (.Platform$OS.type == "windows") relative <- chartr("\\", "/", relative)
+      parts <- strsplit(relative, "/", fixed = TRUE)[[1L]]
+      for (part in parts) {
+        if (part == "..") {
+          resolved <- dirname(resolved)
+        } else if (nzchar(part) && part != ".") {
+          resolved <- file.path(sub("/$", "", resolved), part)
+        }
+      }
       if (startsWith(resolved, vendor)) {
         entry$section <- section
         result <- c(result, list(entry))

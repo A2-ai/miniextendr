@@ -96,6 +96,7 @@ default:
     @just --list
 
 clean:
+    Rscript scripts/check-clean-manifest.R
     just configure
     just cargo-clean
     cd rpkg && ./cleanup
