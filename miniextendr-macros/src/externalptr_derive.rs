@@ -1701,7 +1701,7 @@ fn generate_class_integration_r_code(
             for (i, slot) in pub_slots.iter().enumerate() {
                 // The property takes the R name; the C symbols keep the Rust
                 // identifier (#1891).
-                let field = &slot.r_name;
+                let field = crate::naming::r_def_name(&slot.r_name);
                 let rust_field = crate::naming::ident_name(&slot.name);
                 // Must match the sidecar accessor's actual C symbol exactly (#1273
                 // crate-prefixing) — routed through the shared naming.rs helpers.

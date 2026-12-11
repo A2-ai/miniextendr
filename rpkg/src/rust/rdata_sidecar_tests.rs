@@ -698,6 +698,15 @@ pub struct SidecarS7 {
     #[r_data(prop_doc = "A character sidecar property.", setter = "invisible")]
     pub prop_name: String,
 
+    #[r_data(prop_doc = "A narrow integer with a reserved R name.")]
+    pub r#for: i16,
+
+    #[r_data(prop_doc = "A signed byte sidecar property.")]
+    pub tiny: i8,
+
+    #[r_data(prop_doc = "A single-precision sidecar property.")]
+    pub fraction: f32,
+
     /// Scores kept in the pointer's protection list. The S7 property is
     /// `scores` (`name = "scores"`); Rust reads `Self::r_scores(&ptr)`.
     #[r_data(
@@ -720,6 +729,9 @@ impl SidecarS7 {
             prop_int,
             prop_flag,
             prop_name,
+            r#for: -2,
+            tiny: -1,
+            fraction: 1.5,
             r_scores: Sidecar::new(vec![]),
         }
     }
