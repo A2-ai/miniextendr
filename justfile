@@ -1205,7 +1205,7 @@ cross-dev:
 local_root  := "minirextendr/inst/templates"
 patch_file  := "patches/templates.patch"
 
-# Configure your upstream locations here.
+# Configure the upstream locations in miniextendr-cli/template-sources.tsv.
 #
 # Use TAB-separated pairs: <relative/path/in/templates>\t<source/path>
 # - For a directory source, end BOTH sides with a trailing slash.
@@ -1217,62 +1217,7 @@ patch_file  := "patches/templates.patch"
 
 [script("bash")]
 templates-sources:
-    set -euo pipefail
-
-    # Two template types exist:
-    #   - rpkg/          : Standalone R package template
-    #   - monorepo/      : Rust workspace with embedded R package
-    #
-    # Only include files where rpkg is the source of truth.
-    cat <<'EOF'
-    # rel	src
-    # === R Package Template (rpkg/) ===
-    rpkg/bootstrap.R	rpkg/bootstrap.R
-    rpkg/build.rs	rpkg/src/rust/build.rs
-    rpkg/cleanup	rpkg/cleanup
-    rpkg/cleanup.ucrt	rpkg/cleanup.ucrt
-    rpkg/cleanup.win	rpkg/cleanup.win
-    rpkg/configure.ac	rpkg/configure.ac
-    rpkg/configure.ucrt	rpkg/configure.ucrt
-    rpkg/configure.win	rpkg/configure.win
-    rpkg/gitignore	rpkg/.gitignore
-    rpkg/gitattributes	rpkg/.gitattributes
-    rpkg/Makevars.in	rpkg/src/Makevars.in
-    rpkg/Makevars.win	rpkg/src/Makevars.win
-    rpkg/Rbuildignore	rpkg/.Rbuildignore
-    rpkg/stub.c	rpkg/src/stub.c
-    rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
-    rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
-    rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
-    rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
-    rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
-    rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
-    rpkg/win.def.in	rpkg/src/win.def.in
-    # === Monorepo Template (monorepo/) ===
-    monorepo/gitattributes	rpkg/.gitattributes
-    # The embedded R package uses same sources as rpkg/ template
-    monorepo/rpkg/bootstrap.R	rpkg/bootstrap.R
-    monorepo/rpkg/build.rs	rpkg/src/rust/build.rs
-    monorepo/rpkg/cleanup	rpkg/cleanup
-    monorepo/rpkg/cleanup.ucrt	rpkg/cleanup.ucrt
-    monorepo/rpkg/cleanup.win	rpkg/cleanup.win
-    monorepo/rpkg/configure.ac	rpkg/configure.ac
-    monorepo/rpkg/configure.ucrt	rpkg/configure.ucrt
-    monorepo/rpkg/configure.win	rpkg/configure.win
-    monorepo/rpkg/gitignore	rpkg/.gitignore
-    monorepo/rpkg/gitattributes	rpkg/.gitattributes
-    monorepo/rpkg/Makevars.in	rpkg/src/Makevars.in
-    monorepo/rpkg/Makevars.win	rpkg/src/Makevars.win
-    monorepo/rpkg/Rbuildignore	rpkg/.Rbuildignore
-    monorepo/rpkg/stub.c	rpkg/src/stub.c
-    monorepo/rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
-    monorepo/rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
-    monorepo/rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
-    monorepo/rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
-    monorepo/rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
-    monorepo/rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
-    monorepo/rpkg/win.def.in	rpkg/src/win.def.in
-    EOF
+    cat miniextendr-cli/template-sources.tsv
 
 # Internal helper: populate an upstream snapshot into DEST.
 # The snapshot is a tree laid out to match inst/templates.

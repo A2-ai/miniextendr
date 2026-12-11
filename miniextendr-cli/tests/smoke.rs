@@ -2,9 +2,9 @@
 //! exits 0, error paths produce a diagnostic (not a panic), and `init
 //! package` scaffolds the canonical build system end to end.
 //!
-//! Runs the default-features binary via `CARGO_BIN_EXE_miniextendr`, so the
-//! assertions here match what `cargo test --workspace --locked` builds in CI
-//! (the `dev` feature and its subcommands are intentionally not exercised).
+//! Runs the binary via `CARGO_BIN_EXE_miniextendr`. CI's
+//! `cargo test --workspace --locked` builds default features; the maintainer
+//! template workflow test runs only with `--features dev`.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -64,9 +64,11 @@ fn missing_path_is_a_clean_diagnostic() {
 struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("miniextendr-cli-smoke-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "miniextendr-cli-smoke-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         Scratch(dir)
@@ -83,7 +85,7 @@ impl Drop for Scratch {
 /// binary produces the canonical two-mode build system.
 #[test]
 fn init_package_scaffolds_canonical_build_system() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("init");
     let pkg_dir = scratch.0.join("smoke.pkg");
     let out = run(&["init", "package", &pkg_dir.to_string_lossy()]);
     assert!(out.status.success(), "init package failed: {out:?}");
@@ -149,4 +151,72 @@ fn init_package_scaffolds_canonical_build_system() {
     // Re-running against the same directory refuses politely.
     let again = run(&["init", "package", &pkg_dir.to_string_lossy()]);
     assert!(!again.status.success());
+}
+
+/// `dev templates` runs the framework checkout's `just` recipes on the
+/// checkout's own source list (#2487). Needs `just`, `diff` and `patch`.
+#[cfg(all(unix, feature = "dev"))]
+#[test]
+fn template_approval_round_trips_and_rejects_a_stale_patch() {
+    use std::fs;
+
+    let scratch = Scratch::new("templates");
+    let root = &scratch.0;
+    let write = |path: &str, data: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, data).unwrap();
+    };
+    let templates = |action: &str| {
+        let mut cmd = bin();
+        cmd.current_dir(root).args(["dev", "templates", action]);
+        cmd
+    };
+
+    // Outside a checkout, `sources` prints the built-in list and `check` says
+    // why it cannot run.
+    let sources = templates("sources").output().unwrap();
+    assert!(sources.status.success(), "{sources:?}");
+    assert_eq!(sources.stdout, include_bytes!("../template-sources.tsv"));
+    let outside = templates("check").output().unwrap();
+    assert!(!outside.status.success());
+    let stderr = String::from_utf8_lossy(&outside.stderr);
+    assert!(stderr.contains("framework checkout"), "{stderr}");
+
+    write("Cargo.toml", "[workspace]\n");
+    write("justfile", include_str!("../../justfile"));
+    let manifest = "rpkg/bootstrap.R\trpkg/bootstrap.R\n";
+    write("miniextendr-cli/template-sources.tsv", manifest);
+    write("rpkg/bootstrap.R", "upstream\n");
+    let template = "minirextendr/inst/templates/rpkg/bootstrap.R";
+    write(template, "template\n");
+
+    // Without `just` on PATH, `approve` names the missing tool.
+    let no_just = templates("approve")
+        .env("PATH", root.join("no-such-dir"))
+        .output()
+        .unwrap();
+    assert!(!no_just.status.success());
+    let stderr = String::from_utf8_lossy(&no_just.stderr);
+    assert!(stderr.contains("just not found"), "{stderr}");
+
+    let sources = templates("sources").output().unwrap();
+    assert!(sources.status.success(), "{sources:?}");
+    assert_eq!(sources.stdout, manifest.as_bytes());
+
+    let approve = templates("approve").output().unwrap();
+    assert!(approve.status.success(), "{approve:?}");
+    let patch = root.join("patches/templates.patch");
+    let approved = fs::read_to_string(&patch).unwrap();
+    assert!(approved.contains("--- a/rpkg/bootstrap.R"));
+    let check = templates("check").output().unwrap();
+    assert!(check.status.success(), "{check:?}");
+
+    // Equal snapshots cannot excuse a patch that fails to apply.
+    write(template, "upstream\n");
+    fs::write(&patch, approved.replace("-upstream", "-absent")).unwrap();
+    assert!(!templates("check").status().unwrap().success());
+    let approve = templates("approve").output().unwrap();
+    assert!(approve.status.success(), "{approve:?}");
+    assert_eq!(fs::metadata(patch).unwrap().len(), 0);
 }

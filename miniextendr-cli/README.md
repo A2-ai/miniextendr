@@ -255,6 +255,11 @@ miniextendr dev cross clean                 # Clean both
 
 ### `dev templates` — Template drift checking
 
+`check` and `approve` run the framework checkout's `just templates-check` and
+`just templates-approve`, so they need a checkout and `just`. `sources` prints
+`miniextendr-cli/template-sources.tsv`, the list those recipes read, and works
+outside a checkout too.
+
 ```bash
 miniextendr dev templates check             # Verify templates match approved delta
 miniextendr dev templates approve           # Accept current delta
