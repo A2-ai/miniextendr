@@ -41,6 +41,12 @@ NdIntVec
 \description{
 NdIntVec methods: 1D integer array operations, slicing, and conversion.
 
+Create a one-dimensional integer array.
+
+\describe{
+\item{\code{data}}{Integer vector in element order.}
+}
+
 Get the element at the given 1-based index.
 
 \describe{

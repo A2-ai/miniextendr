@@ -47,6 +47,14 @@ NdArrayDyn
 \description{
 NdArrayDyn methods: N-dimensional array operations, indexing, and reshaping.
 
+Create a numeric array with the given dimensions.
+
+\describe{
+\item{\code{shape}}{Integer vector of dimension sizes.}
+\item{\code{data}}{Numeric vector in row-major order, with the last dimension
+varying fastest. Its length must equal the product of \code{shape}.}
+}
+
 Get the element at the given n-dimensional 1-based index.
 
 \describe{

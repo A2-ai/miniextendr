@@ -24,15 +24,22 @@ pub struct NdVec(Array1<f64>);
 ///   unless `1 <= start <= end <= length`.
 #[miniextendr(env)]
 impl NdVec {
+    /// Create a one-dimensional numeric array.
+    /// @param data Numeric vector in element order.
     fn new(data: Vec<f64>) -> Self {
         NdVec(Array1::from_vec(data))
     }
 
+    /// Create an increasing sequence with an exclusive upper bound.
+    /// @param start Finite first value.
+    /// @param end Finite upper bound. An empty range returns an empty array.
+    /// @param step Positive finite increment that advances each value.
     fn from_range(start: f64, end: f64, step: f64) -> Self {
         assert!(
             start.is_finite() && end.is_finite() && step.is_finite(),
             "range start, end and step must be finite"
         );
+        assert!(step > 0.0, "range step must advance towards the end");
         let mut data = Vec::new();
         let mut val = start;
         while val < end {
@@ -162,6 +169,8 @@ pub struct NdMatrix(Array2<f64>);
 ///   non-positive index.
 #[miniextendr(env)]
 impl NdMatrix {
+    /// Create a two-dimensional numeric array.
+    /// @param data Numeric R matrix.
     fn new(data: Array2<f64>) -> Self {
         NdMatrix(data)
     }
@@ -306,6 +315,10 @@ pub struct NdArrayDyn(ArrayD<f64>);
 ///   instead of silently yielding no value.
 #[miniextendr(env)]
 impl NdArrayDyn {
+    /// Create a numeric array with the given dimensions.
+    /// @param shape Integer vector of dimension sizes.
+    /// @param data Numeric vector in row-major order, with the last dimension
+    ///   varying fastest. Its length must equal the product of `shape`.
     fn new(shape: Vec<i32>, data: Vec<f64>) -> Self {
         let shape_usize: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
         let arr =
@@ -476,6 +489,8 @@ pub struct NdIntVec(Array1<i32>);
 ///   convention) and errors unless `1 <= start <= end <= length`.
 #[miniextendr(env)]
 impl NdIntVec {
+    /// Create a one-dimensional integer array.
+    /// @param data Integer vector in element order.
     fn new(data: Vec<i32>) -> Self {
         NdIntVec(Array1::from_vec(data))
     }

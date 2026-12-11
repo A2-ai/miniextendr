@@ -45,6 +45,12 @@ NdVec
 \description{
 NdVec methods: 1D numeric array operations, slicing, and conversion.
 
+Create a one-dimensional numeric array.
+
+\describe{
+\item{\code{data}}{Numeric vector in element order.}
+}
+
 Get the element at the given 1-based index.
 
 \describe{
@@ -66,6 +72,14 @@ Get elements at the given 1-based indices.
 }
 
 Check if the given 1-based index is valid.
+
+Create an increasing sequence with an exclusive upper bound.
+
+\describe{
+\item{\code{start}}{Finite first value.}
+\item{\code{end}}{Finite upper bound. An empty range returns an empty array.}
+\item{\code{step}}{Positive finite increment that advances each value.}
+}
 }
 \details{
 \code{get}, \code{get_many}, \code{is_valid_index}, and \code{slice_1d} take 1-based
