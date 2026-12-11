@@ -252,7 +252,13 @@ test_that("close() flushes a buffered writer before dropping it (#2043)", {
 test_that("a failed final flush warns and returns a negative close status (#2043)", {
   skip_if_no_custom_connections()
   con <- failing_io_connection()
-  expect_warning(status <- close(con), "Problem closing connection")
+  expect_warning(status <- close(con), "^Problem closing connection$")
+  expect_identical(status, -1L)
+
+  # POSIX ENOSPC and Win32 ERROR_DISK_FULL have different numbers.
+  code <- if (.Platform$OS.type == "windows") 112L else 28L
+  con <- failing_io_connection(code)
+  expect_warning(status <- close(con), "No space left on device", fixed = TRUE)
   expect_identical(status, -1L)
 })
 
