@@ -70,10 +70,10 @@ pub struct SplitR6 {
 }
 
 /// R6 class with methods in two impl blocks.
+/// @param by Amount to add.
 #[miniextendr(r6)]
 impl SplitR6 {
     /// Create an object holding `value`.
-    /// @param value Starting value.
     pub fn new(value: i32) -> Self {
         Self { value }
     }
@@ -86,10 +86,10 @@ impl SplitR6 {
 
 /// Its second impl block adds an active binding, a private method, a
 /// finalizer and a static method.
+/// @param value Starting value.
 #[miniextendr(r6)]
 impl SplitR6 {
     /// Add `by` to the value.
-    /// @param by Amount to add.
     pub fn add(&mut self, by: i32) {
         self.value += by;
     }

@@ -2565,6 +2565,39 @@ fn merged(blocks: &[ClassBlockEntry]) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn r6_parameter_fallbacks_use_their_own_class_and_parent_method_docs() {
+    let source = r#"#' @param value,by Shared between blocks.
+#' @name SharedTopic
+Counter <- R6::R6Class("Counter",
+    #' .__MX_INHERITED_PARAM__(class="Counter", parent="", method="initialize", param="value")
+    initialize = function(value) {}
+)
+#' @param step Method-specific.
+Counter$set("public", "move", function(step) {})
+Child <- R6::R6Class("Child", inherit = Counter)
+#' .__MX_INHERITED_PARAM__(class="Child", parent="Counter", method="move", param="step")
+Child$set("public", "move", function(step) {})
+#' .__MX_INHERITED_PARAM__(class="Counter", parent="", method="add", param="by")
+Counter$set("public", "add", function(by) {})
+#' .__MX_INHERITED_PARAM__(class="Child", parent="Counter", method="other", param="step")
+Child$set("public", "other", function(step) {})
+    #' .__MX_INHERITED_PARAM__(class="Foreign", parent="other::Parent", method="initialize", param="value")
+"#;
+    let resolved = resolve_inherited_param_markers(source.to_owned());
+    assert!(!resolved.contains(".__MX_INHERITED_PARAM__"), "{resolved}");
+    assert_eq!(
+        resolved
+            .lines()
+            .filter(|line| line.contains("(no documentation available)"))
+            .collect::<Vec<_>>(),
+        [
+            "#' @param step (no documentation available)",
+            "    #' @param value (no documentation available)"
+        ]
+    );
+}
+
 /// The defining block's topic governs defaults from every block, while
 /// an explicit method page (including the original class page) wins.
 #[test]
