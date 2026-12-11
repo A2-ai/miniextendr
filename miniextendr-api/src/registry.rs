@@ -424,13 +424,9 @@ pub struct MatchArgParamDocEntry {
     /// one (#1473), an omission note for `Missing<T>` (#1551). Composed by
     /// the macro from the parameter type.
     pub suffix: &'static str,
-    /// Function that returns the choices as a comma-separated quoted string,
-    /// e.g. `"\"Fast\", \"Safe\", \"Debug\""`.
-    pub choices_str: fn() -> String,
+    /// The same choices and preferred default used for this parameter's formal.
+    pub choices_entry: &'static MatchArgChoicesEntry,
 }
-
-// SAFETY: function pointer, bools, and &'static str are Send+Sync.
-unsafe impl Sync for MatchArgParamDocEntry {}
 
 /// Entry mapping a Rust type name to its R-visible class name and class system.
 ///
@@ -2433,6 +2429,14 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn match_arg_formal(choices: &[&str], preferred: &str, placeholder: &str) -> String {
+    format!(
+        "c({})",
+        quoted_match_arg_choices(choices, preferred, placeholder)
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn quoted_match_arg_choices(choices: &[&str], preferred: &str, placeholder: &str) -> String {
     use crate::match_arg::{default_first, escape_r_string};
     let formal = if preferred.is_empty() {
         choices.to_vec()
@@ -2448,7 +2452,7 @@ pub fn match_arg_formal(choices: &[&str], preferred: &str, placeholder: &str) ->
         .iter()
         .map(|choice| format!("\"{}\"", escape_r_string(choice)))
         .collect();
-    format!("c({})", quoted.join(", "))
+    quoted.join(", ")
 }
 
 /// The trailing arguments a `match_arg` parameter's check passes to
@@ -3774,7 +3778,25 @@ pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) -> bool {
 
     // Replace match_arg @param doc placeholders with human-readable choice descriptions
     for entry in MX_MATCH_ARG_PARAM_DOCS.iter() {
-        let choices = (entry.choices_str)();
+        let source = entry.choices_entry;
+        let mut choices =
+            quoted_match_arg_choices(source.choices, source.preferred_default, source.placeholder);
+        // Rd and roxygen Markdown interpret punctuation in prose. Preserve
+        // special choices verbatim, including the escapes in their R literals.
+        if source.choices.iter().any(|c| {
+            !c.chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '.'))
+        }) {
+            let mut verb = String::from(r"\verb{");
+            for ch in choices.chars() {
+                if matches!(ch, '\\' | '{' | '}' | '%') {
+                    verb.push('\\');
+                }
+                verb.push(ch);
+            }
+            verb.push('}');
+            choices = verb;
+        }
         let prefix = if entry.several_ok {
             "One or more of"
         } else {

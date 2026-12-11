@@ -65,6 +65,18 @@ test_that("match_arg with explicit default", {
   expect_equal(match_arg_with_default("Debug"), "Debug")
 })
 
+test_that("generated argument help lists the default choice first", {
+  topic <- "match_arg_with_default.Rd"
+  path <- file.path(getNamespaceInfo("miniextendr", "path"), "man", topic)
+  page <- if (file.exists(path)) tools::parse_Rd(path) else tools::Rd_db("miniextendr")[[topic]]
+  args <- Filter(function(node) identical(attr(node, "Rd_tag"), "\\arguments"), page)[[1L]]
+  mode <- Filter(function(node) identical(attr(node, "Rd_tag"), "\\item") &&
+                   identical(as.character(node[[1L]]), "mode"), args)[[1L]]
+  choices <- eval(formals(match_arg_with_default)$mode, baseenv())
+  expect_identical(paste(unlist(mode[[2L]]), collapse = ""),
+                   paste0("One of ", paste(encodeString(choices, quote = '"'), collapse = ", "), "."))
+})
+
 test_that("match_arg choices accessors", {
   expect_equal(match_arg_mode_choices(), c("Fast", "Safe", "Debug"))
   expect_equal(match_arg_status_choices(), c("in_progress", "completed", "not_started"))

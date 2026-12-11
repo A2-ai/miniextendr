@@ -2057,25 +2057,17 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 
     let original_item = original_item;
 
-    // Generate MX_MATCH_ARG_CHOICES entries for placeholder → choices replacement
-    // Resolve the `MatchArg`-bound type used in the choices_str closure: for
-    // `several_ok` params that's the inner element of the container, otherwise
-    // it's the param type directly.
-    let choices_ty_for = |rust_param: &str| -> Option<&syn::Type> {
-        let (_, _, param_ty) = match_arg_param_info
-            .iter()
-            .find(|(_, rn, _)| rn == rust_param)?;
-        Some(match_arg_choices_ty(
-            param_ty,
-            parsed.has_several_ok(rust_param),
-        ))
-    };
-
-    let match_arg_choices_entries: Vec<proc_macro2::TokenStream> = match_arg_placeholders
+    // Register the choices for the formal and reference the same entry in its
+    // generated parameter documentation.
+    let match_arg_entries: Vec<_> = match_arg_placeholders
         .iter()
         .filter_map(
             |(placeholder, aliases_placeholder, rust_param, preferred_default)| {
-                let choices_ty = choices_ty_for(rust_param)?;
+                let (_, _, param_ty) = match_arg_param_info
+                    .iter()
+                    .find(|(_, rn, _)| rn == rust_param)?;
+                let attrs = parsed.param_attrs(rust_param)?;
+                let choices_ty = match_arg_choices_ty(param_ty, attrs.several_ok);
                 let entry_ident = syn::Ident::new(
                     &format!(
                         "match_arg_choices_entry_{}",
@@ -2083,42 +2075,38 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     ),
                     proc_macro2::Span::call_site(),
                 );
-                Some(crate::match_arg_keys::choices_entry_tokens(
+                let choices = crate::match_arg_keys::choices_entry_tokens(
                     &cfg_attrs,
                     &entry_ident,
                     placeholder,
                     aliases_placeholder,
                     choices_ty,
                     preferred_default,
-                ))
+                );
+                let doc = match_arg_param_doc_placeholders
+                    .iter()
+                    .find(|(_, name)| name == rust_param)
+                    .map(|(doc_placeholder, _)| {
+                        let doc_ident = syn::Ident::new(
+                            &format!(
+                                "match_arg_param_doc_entry_{}",
+                                crate::match_arg_keys::placeholder_ident_suffix(doc_placeholder)
+                            ),
+                            proc_macro2::Span::call_site(),
+                        );
+                        crate::match_arg_keys::param_doc_entry_tokens(
+                            &cfg_attrs,
+                            &doc_ident,
+                            doc_placeholder,
+                            attrs.several_ok,
+                            &attrs.choice_doc_suffix(),
+                            &entry_ident,
+                        )
+                    });
+                Some(quote::quote! { #choices #doc })
             },
         )
         .collect();
-
-    // Generate MX_MATCH_ARG_PARAM_DOCS entries for @param doc placeholder → choice description
-    let match_arg_param_doc_entries: Vec<proc_macro2::TokenStream> =
-        match_arg_param_doc_placeholders
-            .iter()
-            .filter_map(|(doc_placeholder, rust_param)| {
-                let choices_ty = choices_ty_for(rust_param)?;
-                let attrs = parsed.param_attrs(rust_param)?;
-                let entry_ident = syn::Ident::new(
-                    &format!(
-                        "match_arg_param_doc_entry_{}",
-                        crate::match_arg_keys::placeholder_ident_suffix(doc_placeholder)
-                    ),
-                    proc_macro2::Span::call_site(),
-                );
-                Some(crate::match_arg_keys::param_doc_entry_tokens(
-                    &cfg_attrs,
-                    &entry_ident,
-                    doc_placeholder,
-                    attrs.several_ok,
-                    &attrs.choice_doc_suffix(),
-                    choices_ty,
-                ))
-            })
-            .collect();
 
     // Generate doc comment linking to C wrapper and R wrapper constant
     let fn_r_wrapper_doc = format!(
@@ -2163,11 +2151,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 ),
             };
 
-        // match_arg choices entries for R wrapper default replacement
-        #(#match_arg_choices_entries)*
-
-        // match_arg @param doc entries for R wrapper roxygen doc replacement
-        #(#match_arg_param_doc_entries)*
+        #(#match_arg_entries)*
 
         // doc-lint warnings (if any)
         #doc_lint_warnings

@@ -4129,7 +4129,7 @@ fn generate_method_match_arg_entries(
             &doc_placeholder,
             several_ok,
             &attrs.choice_doc_suffix(),
-            &choices_ty,
+            &entry_ident,
         );
 
         out.extend(quote! {
