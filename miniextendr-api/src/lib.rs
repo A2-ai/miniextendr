@@ -978,6 +978,9 @@ pub use adapter_traits::{
 #[doc(hidden)]
 extern crate self as miniextendr_api;
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(feature = "macro-coverage")]
 #[doc(hidden)]
 pub mod macro_coverage;
