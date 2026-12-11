@@ -96,7 +96,7 @@ test_that("C→C++ fallback works for packages with C++ includes in .h files", {
   # Countr has .h files that #include <cmath> — detected as C initially,
   # falls back to C++ mode
   result <- check_native_package("Countr")
-  expect_true(result$success)
+  expect_true(result$success, info = result$error)
   expect_equal(result$mode, "cpp")
 })
 
