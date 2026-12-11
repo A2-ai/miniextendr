@@ -1,13 +1,14 @@
 # load_all() registers the source directory as the namespace path; it has
-# generated man pages but no installed help database. Exercise both modes.
-shared_pages_rd_db <- function() {
+# generated man pages but no installed help database. Read the database once
+# for all expectations in this file, including under gctorture2.
+shared_pages_rd_db <- local({
   pkg_path <- getNamespaceInfo("miniextendr", "path")
   if (dir.exists(file.path(pkg_path, "man"))) {
     tools::Rd_db(dir = pkg_path)
   } else {
     tools::Rd_db("miniextendr")
   }
-}
+})
 
 # The `\arguments` items of a parsed Rd page as a named character vector
 # (item name -> description text), in page order.
@@ -26,7 +27,7 @@ rd_argument_items <- function(rd) {
 }
 
 test_that("describeIn functions share the named help page in source order", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   aliases <- unlist(lapply(db, function(page) {
     nodes <- page[vapply(page, function(x) identical(attr(x, "Rd_tag"), "\\alias"), logical(1))]
     unique(unlist(nodes))
@@ -78,7 +79,7 @@ rd_aliases <- function(rd) {
 }
 
 test_that("a shared R topic keeps its argument docs when Rust functions join it (#1590)", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   expect_true("range_summaries.Rd" %in% names(db))
   rd <- db[["range_summaries.Rd"]]
   args <- rd_argument_items(rd)
@@ -112,7 +113,7 @@ test_that("a shared R topic keeps its argument docs when Rust functions join it 
 })
 
 test_that("method-level @describeIn lists S3 methods on the destination page (#1590)", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   rd <- db[["range_summaries.Rd"]]
   functions <- rd_section_text(rd, "\\section")
   # roxygen2 names an S3 method entry `generic(Class)` and a function `name()`.
@@ -130,7 +131,7 @@ test_that("method-level @describeIn lists S3 methods on the destination page (#1
 })
 
 test_that("trait-impl methods take the same page tags as inherent methods (#1590)", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   rd <- db[["range_summaries.Rd"]]
   # `@describeIn` lists the trait method's S3 method; its (wrapped)
   # description is the entry.
@@ -164,14 +165,14 @@ test_that("trait-impl methods take the same page tags as inherent methods (#1590
 })
 
 test_that("a method split onto its own page documents the S3 method arguments itself (#1590)", {
-  args <- rd_argument_items(shared_pages_rd_db()[["greeting_build.Rd"]])
+  args <- rd_argument_items(shared_pages_rd_db[["greeting_build.Rd"]])
   expect_identical(args[["x"]], "A GreetingBuilder.")
   expect_identical(args[["..."]], "Unused; accepted for S3 method compatibility.")
   expect_length(args, 2L)
 })
 
 test_that("an opt-in file-stem page keeps generated @param lines only where no function documents the argument (#1590)", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   expect_true("stem_page_docs.Rd" %in% names(db))
   rd <- db[["stem_page_docs.Rd"]]
   expect_identical(rd_section_text(rd, "\\name"), "stem_page_docs")
@@ -230,7 +231,7 @@ test_that("the file-stem page functions behave as documented", {
 })
 
 test_that("free functions of one file document a page each, so @inheritSection names another page (#1289)", {
-  db <- shared_pages_rd_db()
+  db <- shared_pages_rd_db
   expect_null(db[["own_page_docs.Rd"]])
   expect_true(all(c("own_page_round.Rd", "own_page_truncate.Rd") %in% names(db)))
   round_rd <- db[["own_page_round.Rd"]]

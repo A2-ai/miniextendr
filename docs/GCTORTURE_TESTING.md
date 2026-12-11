@@ -64,6 +64,8 @@ The helper restores the previous GC interval on return or error. This matters
 during the manual full-suite sweep, where `test_dir()` and its reporter run
 at the requested interval (100 by default). A targeted fixture temporarily
 collects on every allocation, then hands control back at that interval.
+The full-suite harness checks that the requested interval is still active
+after the last test file.
 
 ## Recipe — per-function sweep
 
@@ -225,19 +227,21 @@ The manually dispatched `gctorture nightly` workflow invokes the full-suite
 recipe at `step = 100` on the Linux R-release runner. It is
 **wired up** at `.github/workflows/gctorture-nightly.yml` (#1024):
 
-- The 04:00 UTC daily schedule is disabled pending #1751;
-  `workflow_dispatch` remains available for on-demand runs. It is
-  deliberately **not** on the `pull_request` / `push` matrix — the full sweep needs
-  ~11 hours of runner time, far too expensive for a PR gate, so it fans out over a
-  six-shard matrix (`MINIEXTENDR_GCTORTURE_SHARD=k/n` partitions the test files).
-- `timeout-minutes: 300` per shard; the historical two-hour estimate no longer
-  holds for every shard, and timeouts are tracked in #1751. The harness also
-  calls `setTimeLimit(Inf)` /
-  `options(timeout = Inf)` so R's own wall-clock limits never abort the
-  (deliberately slow) run.
+- Run the workflow manually to exercise all six shards. The daily schedule
+  is disabled pending #1751. The R harness places the slowest files on the least-loaded
+  shard first. Each file belongs to one shard. The weight table records
+  step-100 times for files that took at least five minutes and whose tests
+  still use the measured implementation. Unlisted files get a one-minute
+  estimate. [Hosted timing run](https://github.com/A2-ai/miniextendr/actions/runs/48463045249).
+- In tests of installed help text, `rd_text <- installed_rd_lookup()` indexes
+  the aliases once. Each `rd_text(topic)` checks that exactly one page owns
+  the alias and renders just that page. Repeatedly rendering the full manual
+  made a single test file take over three hours at step 100.
+- Each job has a 300-minute limit including setup. R's own wall-clock
+  limit is disabled in the sweep.
 - The torture logic lives in `just gctorture-full` (→ `scripts/gctorture-full-sweep.R`),
   so it is testable locally: `just gctorture-full` runs the same sweep, and
-  `just gctorture-full 10` is the faster bisect mode (`STEP` is positional). On failure
+  a larger positional `STEP` collects less often for a shorter local run. On failure
   the workflow surfaces the offending test file(s) in the GitHub job summary.
 - The recipe sets `MINIEXTENDR_STRESS=true` (the workflow sets it too), so the sweep
   includes the opt-in gctorture blocks, and `NOT_CRAN=true`, which `test_dir()` does not

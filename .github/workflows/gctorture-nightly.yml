@@ -9,13 +9,8 @@ name: gctorture nightly
 # full-suite torture pass on the R-release Linux runner is the only thing that
 # reliably catches this class before a release. See docs/GCTORTURE_TESTING.md.
 #
-# Deliberately NOT on the pull_request / push matrix: the full sweep needs
-# ~11 hours of runner time at step=100 over the current 137-file suite
-# (measured: 24 files in the 120-minute run 32053834466), far too expensive
-# for a PR gate — and too long for any single hosted job, so the sweep fans
-# out over a shard matrix (MINIEXTENDR_GCTORTURE_SHARD=k/n partitions test
-# files round-robin in scripts/gctorture-full-sweep.R). Scheduled nightly
-# plus a manual workflow_dispatch trigger for on-demand verification.
+# The manual sweep partitions the full suite by recorded file timings (#1751).
+# MINIEXTENDR_GCTORTURE_SHARD=k/n selects one partition in the R harness.
 
 on:
   # The nightly schedule is DISABLED (#1751: shards hit the
@@ -53,11 +48,7 @@ jobs:
   gctorture-full:
     name: gctorture2 full-suite sweep / shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # Each shard sweeps ~23 of 137 test files. Measured pace from run
-    # 32053834466 (~24 files in 110 minutes of sweeping after a ~10-minute
-    # build): ~2 hours per shard. 300 minutes leaves headroom for the
-    # build plus uneven file weights (the
-    # heaviest single file measured 932s).
+    # The longest recorded file alone took over 2.5 hours (#1751).
     timeout-minutes: 300
     strategy:
       fail-fast: false
