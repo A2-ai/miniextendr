@@ -9,7 +9,7 @@ use crate::SEXP;
 
 // region: Construction helpers (Phase A)
 
-use crate::gc_protect::{OwnedProtect, ProtectScope};
+use crate::gc_protect::{OwnedProtect, ProtectScope, Root};
 use crate::list::List;
 use crate::sys::Rf_allocVector;
 use crate::{R_xlen_t, SEXPTYPE, SexpExt};
@@ -169,36 +169,6 @@ unsafe fn build_class_vector(classes: &[&str]) -> OwnedProtect {
     class_sexp
 }
 
-/// Protect a constructor's inputs for the rest of the call: the object being
-/// decorated, the optional `list_of` prototype, and every attribute value.
-///
-/// The constructors allocate (the class vector, repaired names, attribute
-/// symbols, the `size` scalar) while they decorate `object`, and callers hand
-/// them freshly converted, unrooted values. A caller cannot close a window that
-/// is internal to the callee, so each constructor roots its inputs on entry
-/// (#1759), as `List::set_class_str` does.
-///
-/// # Safety
-///
-/// Must be called from R's main thread.
-unsafe fn protect_inputs(
-    object: SEXP,
-    ptype: Option<SEXP>,
-    attrs: &[(&str, SEXP)],
-) -> ProtectScope {
-    let scope = unsafe { ProtectScope::new() };
-    unsafe {
-        scope.protect_raw(object);
-        if let Some(ptype) = ptype {
-            scope.protect_raw(ptype);
-        }
-        for &(_, value) in attrs {
-            scope.protect_raw(value);
-        }
-    }
-    scope
-}
-
 /// Create an R symbol from a Rust string.
 fn install_symbol(name: &str) -> SEXP {
     SEXP::symbol(name)
@@ -287,11 +257,19 @@ unsafe fn repair_na_names(names: SEXP) -> (SEXP, Option<OwnedProtect>) {
 ///
 /// # GC protection
 ///
-/// `data` and the `attrs` values may be unrooted: this function protects
-/// them for the whole call. Nothing else may allocate between creating them and
-/// this call (root them yourself if something does, e.g. when you build several
-/// fresh values before calling). The returned object is unrooted; protect it
-/// before the next allocation.
+/// This function roots `data` on entry. Pass attribute values as [`Root`]s
+/// obtained as each value is created. Protect the returned object before
+/// the next allocation.
+///
+/// A raw attribute value can be collected while another attribute or the
+/// payload is being built:
+///
+/// ```compile_fail,E0308
+/// use miniextendr_api::{SEXP, vctrs::new_vctr};
+///
+/// let attrs = [("units", SEXP::scalar_string_from_str("m"))];
+/// let result = new_vctr(SEXP::scalar_real(1.0), &["length"], &attrs, None);
+/// ```
 ///
 /// # Example
 ///
@@ -304,11 +282,11 @@ unsafe fn repair_na_names(names: SEXP) -> (SEXP, Option<OwnedProtect>) {
 pub fn new_vctr(
     data: SEXP,
     class: &[&str],
-    attrs: &[(&str, SEXP)],
+    attrs: &[(&str, Root<'_>)],
     inherit_base_type: Option<bool>,
 ) -> Result<SEXP, VctrsBuildError> {
     // SAFETY: vctrs objects are built on R's main thread.
-    let _inputs = unsafe { protect_inputs(data, None, attrs) };
+    let _data = unsafe { OwnedProtect::new(data) };
 
     // Validate: data must be a vector type
     let data_type = data.type_of();
@@ -356,7 +334,7 @@ pub fn new_vctr(
     // Set additional attributes
     for (name, value) in attrs {
         let name_sym = install_symbol(name);
-        data.set_attr(name_sym, *value);
+        data.set_attr(name_sym, value.get());
     }
 
     Ok(data)
@@ -389,11 +367,8 @@ pub fn new_vctr(
 ///
 /// # GC protection
 ///
-/// `fields` and the `attrs` values may be unrooted: this function protects
-/// them for the whole call. Nothing else may allocate between creating them and
-/// this call (root them yourself if something does, e.g. when you build several
-/// fresh values before calling). The returned object is unrooted; protect it
-/// before the next allocation.
+/// This function roots `fields` on entry. Root each attribute in its producer,
+/// as for [`new_vctr`]. Protect the returned object before the next allocation.
 ///
 /// # Example
 ///
@@ -406,10 +381,10 @@ pub fn new_vctr(
 pub fn new_rcrd(
     fields: List,
     class: &[&str],
-    attrs: &[(&str, SEXP)],
+    attrs: &[(&str, Root<'_>)],
 ) -> Result<SEXP, VctrsBuildError> {
     // SAFETY: vctrs objects are built on R's main thread.
-    let _inputs = unsafe { protect_inputs(fields.as_sexp(), None, attrs) };
+    let _fields = unsafe { OwnedProtect::new(fields.as_sexp()) };
 
     let n_fields = fields.len();
 
@@ -470,7 +445,7 @@ pub fn new_rcrd(
     // Set additional attributes
     for (name, value) in attrs {
         let name_sym = install_symbol(name);
-        data.set_attr(name_sym, *value);
+        data.set_attr(name_sym, value.get());
     }
 
     Ok(data)
@@ -504,19 +479,18 @@ pub fn new_rcrd(
 ///
 /// # GC protection
 ///
-/// `x`, `ptype` and the `attrs` values may be unrooted: this function protects
-/// them for the whole call. Nothing else may allocate between creating them and
-/// this call (root them yourself if something does, e.g. when you build several
-/// fresh values before calling). The returned object is unrooted; protect it
-/// before the next allocation.
+/// This function roots `x` and `ptype` on entry. When building both, root the
+/// first before allocating the second. Root each attribute in its producer, as
+/// for [`new_vctr`]. Protect the returned object before the next allocation.
 ///
 /// # Example
 ///
 /// ```ignore
 /// // Create a list_of<integer>
+/// let scope = unsafe { ProtectScope::new() };
+/// let ptype = unsafe { scope.protect(Vec::<i32>::new().into_sexp()) };
 /// let x = list!(vec![1, 2], vec![3, 4, 5]);
-/// let ptype = integer(0).into_sexp();
-/// let obj = new_list_of(x, Some(ptype), None, &[], &[])?;
+/// let obj = new_list_of(x, Some(ptype.get()), None, &[], &[])?;
 /// // class(obj) == c("vctrs_list_of", "vctrs_vctr", "list")
 /// ```
 pub fn new_list_of(
@@ -524,10 +498,11 @@ pub fn new_list_of(
     ptype: Option<SEXP>,
     size: Option<i32>,
     class: &[&str],
-    attrs: &[(&str, SEXP)],
+    attrs: &[(&str, Root<'_>)],
 ) -> Result<SEXP, VctrsBuildError> {
     // SAFETY: vctrs objects are built on R's main thread.
-    let _inputs = unsafe { protect_inputs(x.as_sexp(), ptype, attrs) };
+    let _x = unsafe { OwnedProtect::new(x.as_sexp()) };
+    let ptype = ptype.map(|p| unsafe { OwnedProtect::new(p) });
 
     // Validate: at least one of ptype or size
     if ptype.is_none() && size.is_none() {
@@ -552,8 +527,8 @@ pub fn new_list_of(
     data.set_class(class_sexp.get());
 
     // Set ptype attribute if provided
-    if let Some(p) = ptype {
-        data.set_attr(crate::cached_class::ptype_symbol(), p);
+    if let Some(p) = &ptype {
+        data.set_attr(crate::cached_class::ptype_symbol(), p.get());
     }
 
     // Set size attribute if provided. Install the symbol first: on first use
@@ -566,7 +541,7 @@ pub fn new_list_of(
     // Set additional attributes
     for (name, value) in attrs {
         let name_sym = install_symbol(name);
-        data.set_attr(name_sym, *value);
+        data.set_attr(name_sym, value.get());
     }
 
     Ok(data)
@@ -677,16 +652,10 @@ pub trait VctrsClass {
 
     /// Additional attributes to set on the object.
     ///
-    /// Override this to add custom attributes like "digits", "units", etc.
-    /// The default implementation returns an empty slice.
-    ///
-    /// The values are not rooted. [`new_vctr`], [`new_rcrd`] and
-    /// [`new_list_of`] protect them during the call, but a freshly allocated
-    /// value is unrooted until then: if this returns one, keep it protected
-    /// (e.g. with a [`ProtectScope`] in
-    /// `into_vctrs`) across anything else that allocates, including the
-    /// conversion of the data.
-    fn attrs(&self) -> Vec<(&'static str, SEXP)> {
+    /// Root each attribute in `scope` as it is created, before constructing the
+    /// next one. Its root keeps it available while the payload is built and
+    /// the constructor attaches the attributes. The default has no attributes.
+    fn attrs<'scope>(&self, _scope: &'scope ProtectScope) -> Vec<(&'static str, Root<'scope>)> {
         Vec::new()
     }
 }
@@ -716,9 +685,9 @@ pub trait VctrsClass {
 /// impl IntoVctrs for Percent {
 ///     fn into_vctrs(self) -> Result<SEXP, VctrsBuildError> {
 ///         use miniextendr_api::IntoR;
-///         // The default `attrs()` holds no R objects. If yours allocates,
-///         // keep its values protected across the conversion below.
-///         let attrs = self.attrs();
+///         // SAFETY: this conversion runs on R's main thread.
+///         let scope = unsafe { ProtectScope::new() };
+///         let attrs = self.attrs(&scope);
 ///         // `new_vctr` roots `data` on entry; nothing allocates in between.
 ///         let data = self.0.into_sexp();
 ///         new_vctr(
