@@ -69,17 +69,7 @@ test_that("R6 method and R6 trait method with a Missing<f64> default", {
 })
 
 test_that("the usage line shows the default and the @param line the omission note", {
-  rd_db <- tryCatch(tools::Rd_db("miniextendr"), error = function(e) NULL)
-  skip_if(is.null(rd_db), "tools::Rd_db('miniextendr') unavailable — package not installed")
-  # The Rd page that documents `topic`.
-  rd_text <- function(topic) {
-    pages <- vapply(rd_db, function(rd) {
-      gsub("\\s+", " ", paste(utils::capture.output(print(rd)), collapse = " "))
-    }, character(1))
-    page <- pages[grepl(paste0("\\alias{", topic, "}"), pages, fixed = TRUE)]
-    expect_length(page, 1L)
-    page[[1L]]
-  }
+  rd_text <- installed_rd_lookup()
   note <- "Omitting the argument means the function's own handling."
 
   tol_page <- rd_text("missing_default_tol")

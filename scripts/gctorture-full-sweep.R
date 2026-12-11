@@ -18,10 +18,8 @@
 #   4. testthat::test_dir(...) over rpkg/tests/testthat, in the package
 #      namespace.
 #
-# Intended to run on a scheduled CI job (.github/workflows/gctorture-nightly.yml)
-# and locally for bisects. The FULL suite at step=100 needs ~11 hours (measured
-# in CI, 2026-08); CI shards it via MINIEXTENDR_GCTORTURE_SHARD, and local
-# bisects should either set a shard, pass a bigger step, or budget accordingly.
+# The manual CI workflow runs one shard per job. For local bisects,
+# select a shard or pass a larger step to collect less often.
 #
 # Usage:
 #   Rscript scripts/gctorture-full-sweep.R [tests_dir] [step]
@@ -48,23 +46,47 @@ if (nzchar(sweep_lib)) {
   .libPaths(c(sweep_lib, .libPaths()))
 }
 
-# Optional file-level sharding: MINIEXTENDR_GCTORTURE_SHARD="k/n" runs only
-# every n-th test file (round-robin by sorted index, offset k). The full
-# step=100 sweep over the current suite needs ~11 hours of runner time
-# (measured: 24 of 137 files in the 120-minute run 32053834466), which no
-# single hosted job can hold — the nightly workflow fans the sweep out over
-# a shard matrix instead. Unset (the local default) runs everything.
+# Step=100 timings from run 48463045249. Keep weights for unchanged files
+# taking at least five minutes and use a one-minute estimate for the rest.
 sweep_filter <- NULL
 shard_spec <- Sys.getenv("MINIEXTENDR_GCTORTURE_SHARD", "")
 if (nzchar(shard_spec)) {
-  parts <- strsplit(shard_spec, "/", fixed = TRUE)[[1L]]
-  k <- suppressWarnings(as.integer(parts[[1L]]))
-  n <- suppressWarnings(as.integer(parts[[2L]]))
-  if (length(parts) != 2L || is.na(k) || is.na(n) || n < 1L || k < 1L || k > n) {
+  parts <- suppressWarnings(as.integer(strsplit(shard_spec, "/", fixed = TRUE)[[1L]]))
+  if (!grepl("^[1-9][0-9]*/[1-9][0-9]*$", shard_spec) ||
+      anyNA(parts) || parts[[1L]] > parts[[2L]]) {
     stop(sprintf("malformed MINIEXTENDR_GCTORTURE_SHARD: %s (want k/n)", shard_spec))
   }
-  files <- sort(list.files(tests_dir, pattern = "^test-.*\\.R$"))
-  mine <- files[seq_along(files) %% n == (k %% n)]
+  k <- parts[[1L]]
+  n <- parts[[2L]]
+
+  files <- sort(list.files(tests_dir, pattern = "^test-.*\\.R$"), method = "radix")
+  measured <- c(
+    # The former gc-stress-fixtures timing predates its split across files.
+    "vctrs-export-control" = 1657L,
+    "shadowed-formals" = 891L,
+    "roxygen-carry" = 787L,
+    "export-control" = 777L,
+    "trait-abi" = 646L,
+    "constructor-inference" = 557L,
+    "trait-class-env" = 542L,
+    "dots-position" = 474L,
+    "sidecar-null-if-none" = 446L,
+    "feature-adapters" = 404L,
+    "dataframe-enum-payload-matrix" = 363L,
+    "split-impl-blocks" = 341L,
+    "match-arg" = 327L,
+    "param-checks" = 322L
+  )
+  weights <- measured[sub("^test-(.*)\\.R$", "\\1", files)]
+  weights[is.na(weights)] <- 60L
+  loads <- numeric(min(n, length(files)))
+  shard <- integer(length(files))
+  for (i in order(weights, decreasing = TRUE, method = "radix")) {
+    bin <- which.min(loads)
+    shard[[i]] <- bin
+    loads[[bin]] <- loads[[bin]] + weights[[i]]
+  }
+  mine <- files[shard == k]
   if (length(mine) == 0L) {
     cat(sprintf("gctorture-full-sweep: shard %s selects no files — nothing to do.\n", shard_spec))
     quit(status = 0L, save = "no")
@@ -123,8 +145,8 @@ res <- tryCatch(
   error = function(e) e
 )
 
-# Disable torture before we do any reporting allocations.
-gctorture2(step = 0L)
+# Disable torture before reporting and check the interval the tests left in effect.
+final_step <- gctorture2(step = 0L)
 
 if (inherits(res, "condition")) {
   cat("gctorture-full-sweep: test_dir() itself errored:\n")
@@ -140,8 +162,8 @@ n_error <- sum(df$error)
 
 cat("\n========================================\n")
 cat(sprintf(
-  "gctorture-full-sweep summary: %d files, %d failed assertions, %d errored files\n",
-  nrow(df), n_failed, sum(df$error)
+  "gctorture-full-sweep summary: files=%d, failed assertions=%d, errored tests=%d\n",
+  length(unique(df$file)), n_failed, n_error
 ))
 cat("========================================\n")
 
@@ -156,7 +178,11 @@ if (nrow(failed) > 0L) {
   }
 }
 
-if (n_failed > 0L || n_error > 0L) {
+if (final_step != step) {
+  cat(sprintf("gctorture-full-sweep: tests changed the GC interval from %d to %d\n", step, final_step))
+}
+
+if (n_failed > 0L || n_error > 0L || final_step != step) {
   quit(status = 1L, save = "no")
 }
 
