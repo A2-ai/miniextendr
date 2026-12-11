@@ -321,11 +321,7 @@ impl REnv {
     ///
     /// Panics if `name` contains a null byte.
     pub unsafe fn exists(&self, name: &str) -> bool {
-        assert!(
-            !name.contains('\0'),
-            "a binding name must not contain null bytes"
-        );
-        unsafe { self.exists_symbol(SEXP::symbol(name), false) }
+        unsafe { self.exists_named(name, false) }
     }
 
     /// Whether this environment or an enclosing one binds `name`, as R's
@@ -346,11 +342,19 @@ impl REnv {
     ///
     /// Panics if `name` contains a null byte.
     pub unsafe fn exists_inherits(&self, name: &str) -> bool {
+        unsafe { self.exists_named(name, true) }
+    }
+
+    unsafe fn exists_named(&self, name: &str, inherits: bool) -> bool {
         assert!(
             !name.contains('\0'),
             "a binding name must not contain null bytes"
         );
-        unsafe { self.exists_symbol(SEXP::symbol(name), true) }
+        unsafe {
+            // Interning a new name can collect a freshly created environment.
+            let _env = OwnedProtect::new(self.sexp);
+            self.exists_symbol(SEXP::symbol(name), inherits)
+        }
     }
 
     /// The enclosing environment, R's `parent.env(env)`, or `None` for the
@@ -376,10 +380,13 @@ impl REnv {
             #[cfg(r_4_5)]
             let sexp = sys::R_ParentEnv(self.sexp);
             #[cfg(not(r_4_5))]
-            let sexp = RCall::new("parent.env")
-                .arg(self.sexp)
-                .eval(R_BaseEnv)
-                .unwrap_or_else(|e| panic!("parent.env() of an environment failed: {e}"));
+            let sexp = {
+                let env = OwnedProtect::new(self.sexp);
+                RCall::new("parent.env")
+                    .arg(env.get())
+                    .eval(R_BaseEnv)
+                    .unwrap_or_else(|e| panic!("parent.env() of an environment failed: {e}"))
+            };
             Some(REnv { sexp })
         }
     }
@@ -830,10 +837,7 @@ impl RCall {
     /// - `Ok(SEXP)` with the result (unprotected — caller should protect if needed)
     /// - `Err(REvalError)` with R's error condition on failure
     pub unsafe fn eval(&self, env: SEXP) -> Result<SEXP, REvalError> {
-        unsafe {
-            let call = OwnedProtect::new(self.build());
-            try_eval(call.get(), env)
-        }
+        unsafe { self.eval_using(env, try_eval) }
     }
 
     /// Evaluate in `R_BaseEnv`.
@@ -922,10 +926,7 @@ impl RCall {
     /// As [`eval_with_handlers`]: R's main thread, inside a miniextendr
     /// boundary, `env` an environment. The result is unprotected.
     pub unsafe fn eval_with_handlers(&self, env: SEXP) -> SEXP {
-        unsafe {
-            let call = OwnedProtect::new(self.build());
-            eval_with_handlers(call.get(), env)
-        }
+        unsafe { self.eval_using(env, eval_with_handlers) }
     }
 
     /// Evaluate the call in `env` in the caller's R context, keeping R's
@@ -960,9 +961,15 @@ impl RCall {
     /// As [`try_eval_with_handlers`]: R's main thread, inside a miniextendr
     /// boundary, `env` an environment. The value is unprotected.
     pub unsafe fn try_eval_with_handlers(&self, env: SEXP) -> Result<SEXP, REvalError> {
+        unsafe { self.eval_using(env, try_eval_with_handlers) }
+    }
+
+    /// Root the environment before allocating the call's pairlist.
+    unsafe fn eval_using<R>(&self, env: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
         unsafe {
+            let env = OwnedProtect::new(env);
             let call = OwnedProtect::new(self.build());
-            try_eval_with_handlers(call.get(), env)
+            eval(call.get(), env.get())
         }
     }
 
@@ -1052,8 +1059,12 @@ unsafe fn dots_symbol() -> SEXP {
 /// - `Err(REvalError)` with R's error if `$` extraction fails.
 pub unsafe fn dollar_extract(target: SEXP, name: &str) -> Result<SEXP, REvalError> {
     unsafe {
+        let target = OwnedProtect::new(target);
         let name_sexp = OwnedProtect::new(SEXP::scalar_string_from_str(name));
-        RCall::new("$").arg(target).arg(name_sexp.get()).eval_base()
+        RCall::new("$")
+            .arg(target.get())
+            .arg(name_sexp.get())
+            .eval_base()
     }
 }
 // endregion
@@ -1249,6 +1260,7 @@ pub unsafe fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REva
 /// ```
 pub unsafe fn r_eval_str(code: &str, env: SEXP) -> Result<SEXP, REvalError> {
     unsafe {
+        let env = OwnedProtect::new(env);
         // 1. Wrap the source in a length-1 STRSXP. scalar_string_from_str
         //    allocates a CHARSXP + STRSXP; protect it across the parse, which
         //    allocates again.
@@ -1286,7 +1298,7 @@ pub unsafe fn r_eval_str(code: &str, env: SEXP) -> Result<SEXP, REvalError> {
             // VECTOR_ELT borrows from `parsed` (still protected). The element
             // is part of the protected EXPRSXP, so it stays reachable.
             let expr = parsed.get().vector_elt(i);
-            result = try_eval(expr, env)?;
+            result = try_eval(expr, env.get())?;
         }
 
         Ok(result)

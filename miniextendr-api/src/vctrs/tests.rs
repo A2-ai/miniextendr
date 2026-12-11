@@ -105,8 +105,6 @@ fn test_vctrs_class_constants() {
 fn test_vctrs_class_default_methods() {
     // Test default implementations
     assert!(TestPercent::additional_classes().is_empty());
-    let instance = TestPercent;
-    assert!(instance.attrs().is_empty());
 }
 
 // Test struct implementing VctrsRecord

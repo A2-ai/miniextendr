@@ -5087,6 +5087,121 @@ pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> 
     }
 }
 
+/// Exercise lookups and all call evaluation modes with a fresh environment.
+#[miniextendr(noexport)]
+pub fn gc_stress_fresh_eval_inputs() -> Result<(), miniextendr_api::REvalError> {
+    use miniextendr_api::expression::{RCall, REnv, dollar_extract, r_eval_str};
+    use miniextendr_api::{Preserved, ProtectScope, Rboolean, sys};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
+
+    // Every invocation hands a different, unrooted environment to the helper.
+    let fresh_env = || unsafe {
+        let scope = ProtectScope::new();
+        let env = scope.new_env(sys::R_BaseEnv, false, 0);
+        sys::Rf_defineVar(SEXP::symbol("x"), 12345_i32.into_sexp(), env.get());
+        env.get()
+    };
+    unsafe {
+        for inherits in [false, true] {
+            let name = format!(
+                "mx_gc_missing_{}",
+                NEXT_NAME.fetch_add(1, Ordering::Relaxed)
+            );
+            let key = Preserved::new(fresh_env());
+            let weak = Preserved::new(sys::R_MakeWeakRef(
+                *key,
+                SEXP::nil(),
+                SEXP::nil(),
+                Rboolean::FALSE,
+            ));
+            let env = REnv::from_sexp(*key);
+            drop(key);
+            let found = if inherits {
+                env.exists_inherits(&name)
+            } else {
+                env.exists(&name)
+            };
+            assert!(!found);
+            assert_eq!(sys::R_WeakRefKey(*weak), env.as_sexp());
+        }
+        let env = REnv::from_sexp(fresh_env());
+        assert_eq!(env.parent().unwrap().as_sexp(), sys::R_BaseEnv);
+        let call = RCall::new("identity").arg(SEXP::symbol("x"));
+        assert_eq!(call.eval(fresh_env())?.as_slice::<i32>(), &[12345]);
+        assert_eq!(
+            call.eval_with_handlers(fresh_env()).as_slice::<i32>(),
+            &[12345]
+        );
+        assert_eq!(
+            call.try_eval_with_handlers(fresh_env())?.as_slice::<i32>(),
+            &[12345]
+        );
+        assert_eq!(
+            r_eval_str("x + 1L", fresh_env())?.as_slice::<i32>(),
+            &[12346]
+        );
+        assert_eq!(
+            dollar_extract(fresh_env(), "x")?.as_slice::<i32>(),
+            &[12345]
+        );
+    }
+    Ok(())
+}
+
+/// Read and replace slots on objects that only the S4 helpers can keep alive.
+#[miniextendr(noexport)]
+pub fn gc_stress_fresh_s4_slots() -> Result<(), miniextendr_api::REvalError> {
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::s4_helpers::{s4_get_slot, s4_has_slot, s4_with_slot};
+
+    unsafe {
+        let object =
+            || r_eval_str_global("methods::new('classRepresentation', package = 'original')");
+        assert!(s4_has_slot(object()?, "package"));
+        assert_eq!(
+            s4_get_slot(object()?, "package")?.string_elt_str(0),
+            Some("original")
+        );
+        // Keep the object alive while producing the replacement. Both are fresh
+        // when handed to the slot setter.
+        let (obj, value) = {
+            let obj = OwnedProtect::new(object()?);
+            (obj.get(), "updated".into_sexp())
+        };
+        let updated = s4_with_slot(obj, "package", value)?;
+        assert_eq!(
+            s4_get_slot(updated, "package")?.string_elt_str(0),
+            Some("updated")
+        );
+    }
+    Ok(())
+}
+
+/// Evaluate the supplied symbol in freshly allocated lists and environments.
+#[miniextendr(noexport)]
+pub fn gc_stress_fresh_masks(
+    quoted: miniextendr_api::Quoted,
+    quo: miniextendr_api::Quosure,
+) -> Result<(), miniextendr_api::REvalError> {
+    use miniextendr_api::expression::r_eval_str_global;
+
+    unsafe {
+        for source in [
+            "list(x = 12345L)",
+            "rlang::new_data_mask(list2env(list(x = 12345L), parent = emptyenv()))",
+        ] {
+            let mask = || r_eval_str_global(source);
+            assert_eq!(quoted.eval_in(mask()?).as_slice::<i32>(), &[12345]);
+            assert_eq!(quoted.try_eval_in(mask()?)?.as_slice::<i32>(), &[12345]);
+            assert_eq!(quo.eval_tidy(mask()?).as_slice::<i32>(), &[12345]);
+            assert_eq!(quo.try_eval_tidy(mask()?)?.as_slice::<i32>(), &[12345]);
+        }
+    }
+    Ok(())
+}
+
 /// Hold an `REvalError` (#1861) across allocations under GC pressure, then
 /// read every part of it.
 ///

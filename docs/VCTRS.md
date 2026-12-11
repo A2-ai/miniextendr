@@ -575,10 +575,24 @@ if let Err(e) = init_vctrs() {
 | Function | Description |
 |----------|-------------|
 | `new_vctr(data, class, attrs, inherit_base)` | Create a vctrs vctr |
-| `new_rcrd(fields, class)` | Create a vctrs record |
-| `new_list_of(data, ptype_or_size, class)` | Create a vctrs list_of |
+| `new_rcrd(fields, class, attrs)` | Create a vctrs record |
+| `new_list_of(data, ptype, size, class, attrs)` | Create a vctrs list_of |
 
-These helpers are used internally by the derive macro but can also be called directly for custom implementations.
+The derive macro uses these helpers. In a custom `VctrsClass::attrs`
+implementation, use the supplied `ProtectScope` to root each attribute value
+as you create it. The roots keep the values alive while you build the payload
+and the constructor attaches them.
+
+```rust
+fn attrs<'scope>(&self, scope: &'scope ProtectScope) -> Vec<(&'static str, Root<'scope>)> {
+    // SAFETY: vctrs construction runs on R's main thread.
+    vec![("units", unsafe { scope.scalar_string("m") })]
+}
+```
+
+With a direct call, root the attribute values in a local scope in the same way.
+For `new_list_of` with a prototype, root the first of the payload and prototype
+before allocating the other. The constructor keeps both alive for the call.
 
 ---
 

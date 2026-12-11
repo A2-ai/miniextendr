@@ -1089,6 +1089,11 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     // Generate IntoVctrs implementation if data field is marked
     let into_vctrs_impl = if let Some(data_field) = data_field {
         let data_ident = &data_field.ident;
+        let rooted_attrs = quote! {
+            // SAFETY: into_vctrs runs on R's main thread.
+            let __scope = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
+            let attrs = <Self as ::miniextendr_api::vctrs::VctrsClass>::attrs(&self, &__scope);
+        };
 
         match base {
             "record" => {
@@ -1105,8 +1110,7 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
                             use ::miniextendr_api::IntoR;
 
-                            // Get attrs before moving fields out of self
-                            let attrs = <Self as ::miniextendr_api::vctrs::VctrsClass>::attrs(&self);
+                            #rooted_attrs
                             #class_slice_binding
 
                             // Build the fields list from pairs.
@@ -1120,7 +1124,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                             // (#1759).
                             // SAFETY: into_vctrs runs on the R main thread.
                             unsafe {
-                                let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
                                 let pairs: ::std::vec::Vec<(&str, ::miniextendr_api::SEXP)> = ::std::vec![
                                     #( (#field_names, __scope.protect_raw(self.#field_idents.into_sexp())), )*
                                 ];
@@ -1137,20 +1140,17 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             "list" => {
                 // For list_of types
                 // The ptype is optional and passed via #[vctrs(ptype = "...")]
-                // new_list_of requires: List, Option<SEXP> ptype, Option<i32> size, &[&str] class, &[(&str, SEXP)] attrs
                 quote! {
                     impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
                             use ::miniextendr_api::IntoR;
                             use ::miniextendr_api::list::List;
 
-                            // Get attrs before moving data out of self
-                            let attrs = <Self as ::miniextendr_api::vctrs::VctrsClass>::attrs(&self);
+                            #rooted_attrs
                             #class_slice_binding
-                            // Convert data to List type - safe because into_sexp() for Vec<Vec<T>> produces VECSXP.
-                            // `new_list_of` roots the list on entry; nothing allocates in between (#1759).
-                            let data_sexp = self.#data_ident.into_sexp();
-                            let list = unsafe { List::from_raw(data_sexp) };
+                            // Hold the list across its length query and construction.
+                            let data = unsafe { __scope.protect(self.#data_ident.into_sexp()) };
+                            let list = unsafe { List::from_raw(data.get()) };
                             // For list_of, we pass size = list length, ptype = None (handled in R wrapper)
                             let size = ::core::option::Option::Some(
                                 i32::try_from(list.len()).expect("list_of length exceeds i32::MAX"),
@@ -1173,8 +1173,7 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
                             use ::miniextendr_api::IntoR;
 
-                            // Get attrs before moving data out of self
-                            let attrs = <Self as ::miniextendr_api::vctrs::VctrsClass>::attrs(&self);
+                            #rooted_attrs
                             #class_slice_binding
                             // `new_vctr` roots `data` on entry; nothing allocates in between (#1759).
                             let data = self.#data_ident.into_sexp();
