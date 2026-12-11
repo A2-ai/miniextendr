@@ -100,11 +100,35 @@ fn main() {
 }
 ```
 
-`miniextendr-bench/build.rs` does exactly this. Without it, a dependent's
-Linux binary needs `LD_LIBRARY_PATH=$R_HOME/lib` (macOS R.framework
-libraries carry absolute install names, so there it works either way).
-`rustc-link-search` / `rustc-link-lib` do propagate, so linking itself needs
-nothing extra.
+`miniextendr-bench/build.rs` uses this metadata. Cargo gives `DEP_R_LIBDIR`
+to direct dependents only. If your CLI depends on a library that depends on
+`miniextendr-engine`, the CLI's build script receives no such variable.
+Native link search paths and libraries still reach the final link.
+
+On Linux, set the runtime path when launching a binary that lacks an rpath.
+Use the same R installation that built it. If R uses an external BLAS or
+LAPACK, these commands show which library directories R uses.
+
+```sh
+R CMD config BLAS_LIBS
+R CMD config LAPACK_LIBS
+```
+
+For example, the following command launches a CLI when the flags include
+`-L/opt/openblas/lib`.
+
+```sh
+r_home="$(R RHOME)"
+blas_dir=/opt/openblas/lib
+R_HOME="$r_home" \
+LD_LIBRARY_PATH="$r_home/lib${R_ARCH:-}:$blas_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  ./target/release/my-cli
+```
+
+Include each required non-system directory once. With system BLAS and
+LAPACK, omit `:$blas_dir`. The assignment applies to this process and
+preserves any existing loader path. On macOS, the standard R.framework
+libraries carry absolute install names.
 
 ## BLAS and LAPACK (`blas-lapack`)
 
@@ -175,7 +199,8 @@ Two runtime requirements:
   these routines, then call them on R's main thread.
 - **Find the libraries.** R's own libRblas / libRlapack sit in R's library
   directory, so the `DEP_R_LIBDIR` rpath above covers them. An external BLAS
-  in a non-system directory needs its own runtime path.
+  in a non-system directory needs its own runtime path. See the Linux
+  launch example under [rpath Behavior](#rpath-behavior).
 
 ### webR
 
@@ -217,9 +242,9 @@ The build script skips rpath emission on Windows.
 ### "libR.so: cannot open shared object file"
 
 The binary can't find `libR` at runtime. Solutions:
-1. Set `LD_LIBRARY_PATH=$R_HOME/lib` (temporary)
-2. Rebuild with correct `R_HOME` to embed proper rpath
-3. Install R to a standard system location
+1. Set the loader path for this invocation as shown under [rpath Behavior](#rpath-behavior).
+2. Add the rpath in the build script of the crate that produces the executable.
+3. Install R to a directory on the system loader's search path.
 
 ### "R RHOME failed"
 
