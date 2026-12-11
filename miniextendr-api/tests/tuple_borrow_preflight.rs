@@ -7,7 +7,7 @@ use miniextendr_api::from_r::{NativeBorrow, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::ListBuilder;
 use miniextendr_api::unwind_protect::with_r_unwind_protect;
-use miniextendr_api::{IntoR, SEXP};
+use miniextendr_api::{IntoR, SEXP, SexpExt};
 
 type Pair = (&'static mut i32, &'static i32);
 
@@ -223,6 +223,48 @@ fn tuple_preflight_preserves_owned_shared_empty_and_invalid_shape_cases() {
         assert!(!rejects(
             [(mixed, "mixed")],
             [<(&mut i32, &f64, &f64)>::NATIVE_BORROW]
+        ));
+    });
+}
+
+/// Exercise the guard alone. It never creates Rust references into either vector.
+#[test]
+fn preflight_checks_storage_shared_with_an_altrep_cache() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        // Install the same R vector as the view's materialized cache. R may
+        // copy the buffer when it creates its own attribute wrappers.
+        let x = scope.protect(vec![1i32, 2, 3].into_sexp()).get();
+        let data1 = miniextendr_api::ExternalPtr::new(vec![1i32, 2, 3]);
+        let data1 = scope.protect(data1.as_sexp()).get();
+        let class = miniextendr_api::altrep::generic_altrep_class::<Vec<i32>>(|| {
+            "BorrowPreflightIntegers".into()
+        });
+        let y = scope.protect(class.new_altrep(data1, x)).get();
+        assert_ne!(x, y);
+        assert!(y.is_altrep());
+        assert_eq!(
+            miniextendr_api::sys::DATAPTR_RO(x),
+            miniextendr_api::sys::DATAPTR_RO(y)
+        );
+        let borrows = [<&mut [i32]>::NATIVE_BORROW, <&[i32]>::NATIVE_BORROW];
+        assert_pair(
+            alias_error([(x, "data"), (y, "view")], borrows),
+            "data",
+            "view",
+        );
+        let nested = list(&scope, &[x]);
+        assert_pair(
+            alias_error(
+                [(nested, "nested"), (y, "view")],
+                [<Vec<&mut [i32]>>::NATIVE_BORROW, <&[i32]>::NATIVE_BORROW],
+            ),
+            "nested",
+            "view",
+        );
+        assert!(!rejects(
+            [(x, "data"), (y, "view")],
+            [<&[i32]>::NATIVE_BORROW; 2]
         ));
     });
 }

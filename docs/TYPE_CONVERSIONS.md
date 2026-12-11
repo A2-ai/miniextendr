@@ -1163,7 +1163,9 @@ which can refuse a call whose arms would not alias; the message says so
 `TryFromSexp` for a type that wraps a borrowing `Either` is checked against both
 arms unless it forwards the hidden `__mx_prepare` / `__mx_materialize` hooks.
 
-The wrapper guard compares R object identities. Mutable list conversions
+The wrapper checks object identity first. When a distinct ALTREP vector is
+involved, it compares the byte ranges the native conversions will borrow.
+Overlapping storage is allowed only for shared borrows. Mutable list conversions
 (`Vec<&mut T>`, `Vec<&mut [T]>`, and their optional-element forms) also collect
 and check every raw buffer range before constructing references. This rejects
 distinct ALTREP objects exposing identical or partially overlapping storage.
