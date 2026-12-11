@@ -866,7 +866,7 @@ e$value; e$max
   the family class. `Result<T, String>` and `Result<T, &str>` therefore raise
   `c("mypkg_error", "rust_error", …)` with the text as the message, no data.
 - Values follow the `RValue` mapping (`RValue::from_serde`, see
-  [SERDE_R.md](SERDE_R.md#owned-values-rvaluefrom_serde)): scalars,
+  [SERDE_R.md](SERDE_R.md#owned-serde-values)): scalars,
   non-empty homogeneous `Vec<T>` as atomic vectors, nested structs as named
   lists, `None` as `NULL`. An empty `Vec<T>` arrives as `list()`, since serde
   gives no element type for an empty sequence, so `e$columns` is `list()` when
