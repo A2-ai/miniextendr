@@ -1,0 +1,5 @@
+error: invalid R class binding `my-rec`: use a syntactic R name such as `MyClass` or `my_class`
+ --> tests/ui/impl_invalid_r_class_name.rs:5:28
+  |
+5 | #[miniextendr(env, class = "my-rec")]
+  |                            ^^^^^^^^
