@@ -401,8 +401,40 @@ test_that("an install stops on a reexport!() name a hand-written R file defines"
   wrappers <- file.path(pkg_path, "R", "reexcheck-wrappers.R")
   expect_true("stats::median" %in% readLines(wrappers))
 
-  writeLines("median <- function(x, ...) x", hand_written)
   shlib <- file.path(pkg_path, "src", paste0("reexcheck", .Platform$dynlib.ext))
+  linked <- file.info(shlib)$mtime
+  writeLines("median <- function(x, ...) x", hand_written)
+  err <- tryCatch(suppressWarnings(install_to_templib(pkg_path, tmp)),
+                  error = conditionMessage)
+  expect_match(err, "and the package also binds `median` (a function in R/stats.R)",
+               fixed = TRUE)
+  expect_identical(file.info(shlib)$mtime, linked)
+
+  # Check the other source forms with the installed package's actual writer.
+  # Local names inside functions and local() do not bind the package namespace.
+  write_check <- function() suppressWarnings(system2(file.path(R.home("bin"), "Rscript"),
+    c(shQuote(file.path(pkg_path, "tools", "write-wrappers.R")), shQuote(shlib), "false"),
+    env = "MINIEXTENDR_WRAPPER_GEN=1", stdout = TRUE, stderr = TRUE))
+  for (definition in c("median = function(x) x", "{ median <- stats::median }",
+                       "assign('median', stats::median)", "methods::setGeneric('median')",
+                       "local({ median <- stats::median }, envir = environment())")) {
+    writeLines(definition, hand_written)
+    out <- write_check()
+    expect_true(!is.null(attr(out, "status")), info = definition)
+    expect_true(any(grepl("also binds `median`", out, fixed = TRUE)), info = definition)
+  }
+  writeLines(c("outside <- function() {", "median <- function() 1", "}",
+               "local({ median <- stats::median })", "quote(median <- 1)",
+               "assign('median', 1, envir = new.env())",
+               "local <- function(custom) NULL", "local(custom = 1)"), hand_written)
+  os_dir <- file.path(pkg_path, "R", .Platform$OS.type)
+  dir.create(os_dir)
+  writeLines("median = stats::median", file.path(os_dir, "os.R"))
+  out <- write_check()
+  expect_true(any(grepl(paste0("in R/", .Platform$OS.type, "/os.R"), out, fixed = TRUE)))
+  writeLines("local_median = stats::median", file.path(os_dir, "os.R"))
+  expect_null(attr(write_check(), "status"))
+  writeLines("median <- function(x) x", hand_written)
   out <- system2(
     file.path(R.home("bin"), "Rscript"),
     c("-e", shQuote(sprintf(

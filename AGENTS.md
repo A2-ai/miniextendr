@@ -167,7 +167,7 @@ Enable once per clone: `git config core.hooksPath .githooks`.
 2. Module must be reachable via `mod` from `lib.rs` (`#[cfg(feature = "foo")]` on `mod` declaration is sufficient for feature-gated modules)
 3. `just configure && just rcmdinstall && just devtools-document`
 
-Build sequence: `Makevars` → `cargo build --lib` (staticlib) → R links `$(SHLIB)` → `Rscript ../tools/write-wrappers.R $(SHLIB)` (only when `$(SHLIB)` was relinked) → `dyn.load` + `miniextendr_write_wrappers` → `R/miniextendr-wrappers.R` + `src/rust/wasm_registry.rs` (rewritten only on content change; the stamp `rust-target/.miniextendr-wrappers` records the pass).
+Build sequence: `Makevars` → `cargo build --lib` (staticlib) → R links `$(SHLIB)` → `Rscript ../tools/write-wrappers.R $(SHLIB)` (after a relink or a change to the package’s hand-written R files) → `dyn.load` + `miniextendr_write_wrappers` → `R/miniextendr-wrappers.R` + `src/rust/wasm_registry.rs` (rewritten only on content change; the stamp `rust-target/.miniextendr-wrappers` records the pass).
 
 ### Stress-test GC discipline
 

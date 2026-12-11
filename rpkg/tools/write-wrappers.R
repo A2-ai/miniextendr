@@ -46,9 +46,60 @@ if (release_tarball && file.exists(wrappers)) {
   invisible(file.copy(wrappers, destination))
 }
 
+# Inspect assignments that execute in the namespace. Never evaluate package
+# code during wrapper generation or descend into a function or quoted code.
+namespace_bindings <- function(expr) {
+  if (!is.call(expr)) return(character())
+  op <- expr[[1L]]
+  if (identical(op, quote(base::assign))) op <- quote(assign)
+  if (identical(op, quote(methods::setGeneric))) op <- quote(setGeneric)
+  if (identical(op, quote(base::local))) op <- quote(local)
+  if (!is.symbol(op)) return(character())
+  op <- as.character(op)
+  if (op %in% c("<-", "=")) {
+    target <- expr[[2L]]
+    name <- if (is.symbol(target) || is.character(target)) as.character(target)
+    return(c(name, namespace_bindings(expr[[3L]])))
+  }
+  if (op %in% c("{", "(")) {
+    return(unlist(lapply(as.list(expr)[-1L], namespace_bindings), use.names = FALSE))
+  }
+  if (op == "if" && is.logical(expr[[2L]]) && length(expr[[2L]]) == 1L) {
+    if (isTRUE(expr[[2L]])) return(namespace_bindings(expr[[3L]]))
+    if (identical(expr[[2L]], FALSE) && length(expr) == 4L) return(namespace_bindings(expr[[4L]]))
+  }
+  if (op == "local") {
+    args <- tryCatch(match.call(base::local, expr), error = function(e) NULL)
+    if (identical(args$envir, quote(environment()))) return(namespace_bindings(args$expr))
+  }
+  if (op == "assign") {
+    args <- tryCatch(match.call(base::assign, expr), error = function(e) NULL)
+    if ((!is.null(args$envir) && !identical(args$envir, quote(environment()))) ||
+        (!is.null(args$pos) && !identical(args$pos, -1)) ||
+        (!is.null(args$inherits) && !identical(args$inherits, FALSE))) return(character())
+    if (is.character(args$x)) return(args$x)
+  }
+  if (op == "setGeneric") {
+    args <- tryCatch(match.call(methods::setGeneric, expr), error = function(e) NULL)
+    if ((is.null(args$where) || identical(args$where, quote(topenv())) ||
+         identical(args$where, quote(environment()))) && is.character(args$name)) return(args$name)
+  }
+  character()
+}
+
+r_dir <- file.path(root, "R")
+files <- tools::list_files_with_type(r_dir, "code", full.names = FALSE)
+files <- files[files != basename(wrappers)]
+encoding <- read.dcf(file.path(root, "DESCRIPTION"), fields = "Encoding")[[1L]]
+if (is.na(encoding)) encoding <- "unknown"
+paths <- c(destination, r_dir)
+attr(paths, "miniextendr_bindings") <- setNames(lapply(files, function(name) {
+  code <- parse(file = file.path(r_dir, name), encoding = encoding, keep.source = FALSE)
+  as.character(unique(unlist(lapply(code, namespace_bindings), use.names = FALSE)))
+}), files)
+
 lib <- dyn.load(shlib)
-changed <- .Call(getNativeSymbolInfo("miniextendr_write_wrappers", lib),
-                 c(destination, file.path(root, "R")))
+changed <- .Call(getNativeSymbolInfo("miniextendr_write_wrappers", lib), paths)
 if (!identical(destination, wrappers) &&
     !identical(readLines(wrappers), readLines(destination))) {
   recorded <- ""

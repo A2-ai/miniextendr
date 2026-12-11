@@ -981,11 +981,11 @@ itself (`@export tidy`, `@rawNamespace export(tidy)`, the workaround before
 `reexport!`), in a Rust doc comment or a hand-written file. `reexport!` writes
 the export; drop the other one.
 
-The hand-written files are the code files directly in `R/`, read line by line
-as the generated ones are, so `tidy = function(...)`, `assign("tidy", ...)`,
-a definition inside `local()`, a binding to something other than a function or
-class (`tidy <- other::tidy`), `setGeneric("tidy", ...)` and the files in
-`R/unix/` and `R/windows/` are not refused.
+The writer checks code in `R/` and its active platform directory on each
+change to the R sources. A conflicting binding can also be an alias
+(`tidy = other::tidy`), a literal `assign("tidy", ...)` in the namespace, or a
+`setGeneric("tidy", ...)`. Names local to a function or a private environment
+can be reused. For a computed name, inspect the package code that creates it.
 
 ### "`rng(seed = sed)` names no parameter of this function"
 

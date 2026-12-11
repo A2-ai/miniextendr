@@ -919,13 +919,12 @@ has the `@importFrom` (above); `reexport!` adds the export.
   exports, in the generated wrappers or a hand-written file in `R/`: a
   function, a class, the S3 generic of an `s3` impl method without
   `generic = "..."`, or an `@export <name>` / `@rawNamespace export(...)`
-  tag. The hand-written files are read line by line, the way the generated
-  ones are: a top-level `name <- function(...)` (or `R6::R6Class(` /
-  `S7::new_class(` / `new.env(`) at the start of a line, and the roxygen tags
-  above. A definition written as `name = function(...)`, with `assign()`,
-  inside `local()`, a binding to anything else (`tidy <- other::tidy`), a
-  `setGeneric("tidy", ...)`, and the files in `R/unix/` and `R/windows/` are
-  not seen.
+  tag. The writer parses hand-written files in `R/` and its active platform
+  directory (`unix/` or `windows/`). It recognizes namespace assignments with
+  `<-` or `=`, literal names in `assign()` and `setGeneric()`, and assignments
+  inside braces or `local(..., envir = environment())`. It also reads explicit
+  roxygen exports. Computed names and branches selected at run time require
+  checking the package's own code.
 - A package that isn't an R package name, a name that isn't one (see above),
   and one name from two packages in one invocation are compile errors, all
   reported at once. See [MACRO_ERRORS.md](MACRO_ERRORS.md).
