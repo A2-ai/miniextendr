@@ -1,22 +1,21 @@
 //! Safe API for R's `R_UnwindProtect`
 //!
-//! This module provides [`with_r_unwind_protect`] for handling R errors with Rust cleanup.
-//! It automatically runs Rust destructors when R errors occur.
-//!
-//! **Important**: R uses `longjmp` for error handling, which normally bypasses Rust destructors.
-//! Use this API to ensure cleanup happens even when R errors occur.
+//! A miniextendr boundary translates Rust panics and resumes R exits.
+//! To run Rust destructors on an R exit, catch the jump at the individual
+//! operation that can raise it. [`call_unwinding`], the handler-preserving
+//! evaluators and the checked binding lookup use this pattern.
+//! A raw R call can longjmp over every Rust local between it and the outer
+//! boundary. The outer cleanup only runs after those frames have been skipped.
 //!
 //! ## When to reach for this
 //!
-//! - **Calling R APIs that can error from a body you wrote yourself**
-//!   (custom ALTREP, custom connection trampoline, hand-rolled FFI shim).
-//!   Wrap the R-calling section in [`with_r_unwind_protect`] so Rust
-//!   destructors run if R longjmps.
-//! - **Inside a [`with_r_unwind_protect`] body it is safe to use `*_unchecked`
-//!   variants of the R FFI** — see the [`crate::sys`] module doc. The lint
-//!   **MXL301** recognises this as one of the three contexts where bypassing
-//!   the main-thread assertion is valid (the other two being ALTREP callbacks
-//!   and [`crate::with_r_thread`] bodies).
+//! - **Calling R from a Rust body that owns resources**: use
+//!   [`crate::expression::eval_with_handlers`] or [`call_unwinding`]. The
+//!   callback passed to `call_unwinding` must have nothing to drop across
+//!   the R call.
+//! - A [`with_r_unwind_protect`] body runs on the main thread, so a
+//!   `*_unchecked` FFI call may skip the thread check there (MXL301).
+//!   The caller still has to handle longjmps at a fallible operation.
 //!
 //! ## You probably don't need this from a `#[miniextendr]` body
 //!
@@ -24,9 +23,8 @@
 //! converts panics into the tagged-condition transport ([`crate::error_value`]).
 //! Returning `Result::Err`, `Option::None`, or calling `panic!()` /
 //! [`crate::error!`] / [`crate::warning!`] / [`crate::message!`] is the
-//! idiomatic path. Direct [`with_r_unwind_protect`] use inside that body is
-//! almost always wrong — you'd be nesting an `R_UnwindProtect` inside another
-//! `R_UnwindProtect`, paying the longjmp-leak cost twice (see "Leaks" below).
+//! idiomatic path. Another outer guard would still let a raw R exit skip
+//! the locals between the operation and that guard.
 //!
 //! ## Don't use `Rf_error`
 //!
@@ -37,12 +35,9 @@
 //!
 //! ## Leaks
 //!
-//! On the R longjmp path (when R unwinds out of the protected body),
-//! `with_r_unwind_protect` leaks ~8 bytes (an `RErrorMarker` + `Box` header)
-//! because the cleanup handler can't reclaim them via
-//! `Box::from_raw`. Regular Rust panics from inside the body don't leak.
-//! This is the cost MXL300 is buying off: every direct `Rf_error()` would
-//! incur the same leak with no observability.
+//! A direct longjmp out of a raw FFI call can skip the body's destructors;
+//! the size of the skipped resources depends on what that body owns.
+//! The cleanup marker accounts only for the outer guard's own bookkeeping.
 //!
 //! ## Log drain
 //!
@@ -882,8 +877,8 @@ where
 /// error a generated wrapper would raise for it.
 ///
 /// If the closure panics, the panic is caught and converted to an R error
-/// (longjmp) with `rust_*` class layering. If R raises an error (longjmp), all
-/// Rust RAII resources are properly dropped before R continues unwinding.
+/// (longjmp) with `rust_*` class layering. An R exit carried by [`call_unwinding`] runs Rust
+/// destructors up to this boundary. A direct raw longjmp skips its Rust callers.
 ///
 /// **This is NOT the user-facing path for `#[miniextendr]` functions.** That
 /// path is [`with_r_unwind_protect`], which returns a tagged SEXP instead of

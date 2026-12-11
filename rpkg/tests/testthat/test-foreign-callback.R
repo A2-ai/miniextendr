@@ -74,3 +74,41 @@ test_that("each path crosses the foreign frame under gctorture", {
   out <- with_gc_torture(foreign_callback_outcomes())
   check_foreign_callback_outcomes(out)
 })
+
+test_that("a binding error drops prior arguments, converter locals and callback captures", {
+  env <- new.env(parent = baseenv())
+  cond <- solver_condition()
+  makeActiveBinding("input", function() stop(cond), env)
+  counts <- miniextendr:::checked_drop_counts
+  counts()
+  for (call in list(function(e) miniextendr:::checked_binding_drops(NULL, e),
+                    miniextendr:::checked_callback_drops)) {
+    for (i in seq_len(3L)) {
+      caught <- tryCatch(call(env), mx_solver_failed = identity)
+      expect_identical(caught, cond)
+      expect_identical(counts(), c(2L, 2L, 0L))
+    }
+    call(list2env(list(input = 1L)))
+    expect_identical(counts(), c(2L, 2L, 1L))
+  }
+})
+
+test_that("a nested callback returns before the outer binding resumes its error", {
+  inner <- list2env(list(input = 1L))
+  outer <- new.env(parent = baseenv())
+  cond <- solver_condition()
+  makeActiveBinding("input", function() {
+    miniextendr:::checked_callback_drops(inner)
+    stop(cond)
+  }, outer)
+  probe <- function() {
+    caught <- tryCatch(miniextendr:::checked_binding_drops(NULL, outer),
+                       mx_solver_failed = identity)
+    list(caught, miniextendr:::checked_drop_counts())
+  }
+  miniextendr:::checked_drop_counts()
+  expect_identical(probe(), list(cond, c(4L, 4L, 1L)))
+  skip_gc_stress_if_disabled()
+  result <- with_gc_torture(probe())
+  expect_identical(result, list(cond, c(4L, 4L, 1L)))
+})

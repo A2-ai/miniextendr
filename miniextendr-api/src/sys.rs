@@ -934,16 +934,11 @@ unsafe extern "C-unwind" {
     pub(crate) fn Rf_GetColNames(dimnames: SEXP) -> SEXP;
 
     // Environment operations
-    /// Single-frame (`inherits = FALSE`) or inherited variable lookup with an
-    /// `ifnotfound` default — the API-blessed replacement for
-    /// `Rf_findVarInFrame`. R 4.5.0 added it, so it is declared only when
-    /// building against R >= 4.5 (`r_4_5`, #1905); for R 4.4, evaluate
-    /// `base::get0()` instead.
-    /// **Longjmps** if `rho` is not an environment or
-    /// the binding is `R_MissingArg`; forces promises.
+    /// Raw binding lookup. The caller must handle R exits from active bindings.
     #[cfg(r_4_5)]
-    #[doc(alias = "getVarEx")]
-    pub fn R_getVarEx(sym: SEXP, rho: SEXP, inherits: Rboolean, ifnotfound: SEXP) -> SEXP;
+    #[link_name = "R_getVarEx"]
+    pub fn R_getVarEx_unchecked(sym: SEXP, rho: SEXP, inherits: Rboolean, ifnotfound: SEXP)
+    -> SEXP;
     #[doc(alias = "defineVar")]
     pub fn Rf_defineVar(symbol: SEXP, value: SEXP, rho: SEXP);
     #[doc(alias = "setVar")]
@@ -1283,6 +1278,44 @@ pub mod nonapi_encoding {
 // endregion
 
 // region: Inline Helper Functions (Rust implementations of R's inline functions)
+
+/// Read a binding, forcing promises and active bindings. Within a miniextendr
+/// boundary an R exit unwinds Rust locals before R resumes. R 4.5 and later.
+///
+/// # Safety
+/// Valid R objects on R's main thread. The result is unprotected.
+/// An R exit outside a miniextendr boundary longjmps directly. Use
+/// [`R_getVarEx_unchecked`] in a foreign callback that needs a raw R exit.
+#[cfg(r_4_5)]
+#[allow(non_snake_case)]
+#[doc(alias = "getVarEx")]
+pub unsafe fn R_getVarEx(sym: SEXP, rho: SEXP, inherits: Rboolean, ifnotfound: SEXP) -> SEXP {
+    struct Lookup {
+        symbol: SEXP,
+        env: SEXP,
+        inherits: Rboolean,
+        default: SEXP,
+    }
+    unsafe extern "C-unwind" fn lookup(data: *mut std::ffi::c_void) -> SEXP {
+        let args = unsafe { &*data.cast::<Lookup>() };
+        unsafe { R_getVarEx_unchecked(args.symbol, args.env, args.inherits, args.default) }
+    }
+
+    crate::with_r_thread(|| unsafe {
+        if !crate::unwind_protect::Boundary::active() {
+            return R_getVarEx_unchecked(sym, rho, inherits, ifnotfound);
+        }
+        // Acquiring the private continuation can allocate.
+        let _inputs = [sym, rho, ifnotfound].map(|input| crate::OwnedProtect::new(input));
+        let mut args = Lookup {
+            symbol: sym,
+            env: rho,
+            inherits,
+            default: ifnotfound,
+        };
+        crate::unwind_protect::call_unwinding(lookup, (&raw mut args).cast())
+    })
+}
 
 /// Create a length-1 string vector from a C string.
 ///
