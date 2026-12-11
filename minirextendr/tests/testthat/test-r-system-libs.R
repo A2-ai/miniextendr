@@ -24,6 +24,10 @@ test_that("native link flags keep target paths, frameworks and library order", {
                    '"linked_libs":["dylib=obsolete_fortran"]}'), target))
   expect_equal(helper$native_response(messages, target, "", c("-framework", "Accelerate", "-ly")),
                sprintf('"%s"', c("-L/package libs", "-F/SDK", "-lz", "-lx", "-lx")))
+  # A separate dependency may request LAPACK while our package selects only BLAS.
+  note <- '{"message":"native-static-libs: -lRblas -lRlapack -lm"}'
+  expect_identical(helper$native_response(note, target, "", "-lRblas", supplies_lapack = FALSE),
+                   c('"-lRlapack"', '"-lm"'))
 })
 
 test_that("the help choices match the catalogue and fresh scaffolds opt in explicitly", {

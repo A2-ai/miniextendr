@@ -165,7 +165,7 @@ has_zstd_pc <- function(target, host, version) {
   system2(pc, c("--atleast-version", version, "libzstd")) == 0L
 }
 
-native_response <- function(messages, target, mock, r_linalg = NULL) {
+native_response <- function(messages, target, mock, r_linalg = NULL, supplies_lapack = TRUE) {
   scripts <- grep('"reason":"build-script-executed"', messages, value = TRUE, fixed = TRUE)
   scripts <- Filter(function(line) {
     out <- json_strings(line, "out_dir")
@@ -206,7 +206,7 @@ native_response <- function(messages, target, mock, r_linalg = NULL) {
   # the macOS system runtime. R supplies its complete linear algebra link group.
   libs <- scan(text = line, what = "", quiet = TRUE)
   omit <- c("-lR", replaced, if (endsWith(target, "-apple-darwin")) "-lSystem",
-            if (!is.null(r_linalg)) c("-lRblas", "-lRlapack", grep("^-l", r_linalg, value = TRUE)))
+            if (!is.null(r_linalg)) c("-lRblas", if (supplies_lapack) "-lRlapack", grep("^-l", r_linalg, value = TRUE)))
   keep <- !libs %in% omit
   r_frameworks <- r_linalg[which(r_linalg == "-framework") + 1L]
   pairs <- which(libs == "-framework")
@@ -248,19 +248,21 @@ main <- function(args) {
   }
   graph <- tree("normal,no-proc-macro")
   have <- function(crate, version) any(startsWith(graph, paste0(crate, " v", version)))
+  enabled <- unlist(strsplit(sub("^--features=", "", grep("^--features=", opts, value = TRUE)),
+                             ",", fixed = TRUE), use.names = FALSE)
+  umbrella <- "r-system-libs" %in% enabled
+  named <- sub("^r-system-", "", enabled[startsWith(enabled, "r-system-")])
+  selected <- if (umbrella) names(system_crates) else named
   # On a native build a target.links override also matches host build tools.
   # Respect their implementation features even when the target requests stock C.
-  all <- if (target == host && any(sub(" .*", "", graph) %in%
-             c("libz-sys", "bzip2-sys", "libdeflate-sys", "zstd-sys"))) tree("normal,build") else graph
+  audited <- intersect(selected, c("zlib", "bzip2", "libdeflate", "zstd"))
+  crates <- sub("@.*", "", system_crates[audited])
+  all <- if (target == host && any(sub(" .*", "", graph) %in% crates)) tree("normal,build") else graph
   features <- function(crate) {
     rows <- all[startsWith(all, paste0(crate, " v"))]
     unique(unlist(strsplit(sub("^.*\t", "", rows), ",", fixed = TRUE)))
   }
   config <- character()
-  enabled <- unlist(strsplit(sub("^--features=", "", grep("^--features=", opts, value = TRUE)),
-                             ",", fixed = TRUE), use.names = FALSE)
-  umbrella <- "r-system-libs" %in% enabled
-  selected <- if (umbrella) names(system_crates) else sub("^r-system-", "", enabled[startsWith(enabled, "r-system-")])
   if (any(selected %in% c("zstd", "xz", "pcre2", "curl", "cairo", "pango", "png", "tiff")))
     pkg_environment(target, host, soft, ldflags)
   if ("zlib" %in% selected && have("libz-sys", "1.") && !any(c("static", "zlib-ng", "zlib-ng-no-cmake-experimental-community-maintained") %in% features("libz-sys")) &&
@@ -316,11 +318,10 @@ main <- function(args) {
   # blas-src/r and lapack-src/r both select r-src. Its build script only
   # emits individual -L/-l tokens and loses R's ordering and framework flags.
   from_r <- any(c("blas", "lapack") %in% selected) && have("r-src", "0.2.")
-  lapack <- "lapack" %in% selected && (!umbrella || have("lapack-sys", ""))
-  blas <- "blas" %in% selected && (!umbrella || have("blas-sys", ""))
-  r_linalg <- if (make_linalg || from_r || lapack || blas)
-    c(if (make_linalg || from_r || lapack) groups$LAPACK_LIBS, groups$BLAS_LIBS, groups$FLIBS)
-  lines <- native_response(messages, target, mock, r_linalg)
+  lapack <- make_linalg || from_r || "lapack" %in% named || (umbrella && have("lapack-sys", ""))
+  blas <- lapack || "blas" %in% named || (umbrella && have("blas-sys", ""))
+  r_linalg <- if (blas) c(if (lapack) groups$LAPACK_LIBS, groups$BLAS_LIBS, groups$FLIBS)
+  lines <- native_response(messages, target, mock, r_linalg, supplies_lapack = lapack)
   if (length(r_linalg) && !make_linalg) lines <- c(lines, quote_arg(r_linalg))
   publish(lines, file.path(response, "native-libs.rsp"))
 }
