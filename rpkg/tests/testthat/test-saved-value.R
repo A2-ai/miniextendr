@@ -426,27 +426,18 @@ test_that("a decoder can still invoke its caller's restart", {
 
 test_that("the saved-value round trip survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  gc_stress_saved_value()
-  gctorture(FALSE)
+  with_gc_torture(gc_stress_saved_value())
   succeed()
 })
 
 test_that("the exact save survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  gc_stress_saved_shapes()
-  gctorture(FALSE)
+  with_gc_torture(gc_stress_saved_shapes())
   succeed()
 })
 
 test_that("R objects in a save survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  gc_stress_saved_robject()
-  gctorture(FALSE)
+  with_gc_torture(gc_stress_saved_robject())
   succeed()
 })

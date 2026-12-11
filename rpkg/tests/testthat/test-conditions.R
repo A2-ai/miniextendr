@@ -451,21 +451,19 @@ test_that("a cause given its own call reports it", {
 
 test_that("a cause chain stays intact under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  ok <- 0L
-  for (i in seq_len(5L)) {
-    e <- tryCatch(miniextendr:::test_condition_with_r_parent(), error = identity)
-    cond <- miniextendr:::gc_stress_condition_parent()
-    if (identical(class(e$parent), c("pkg_r_cause", "error", "condition")) &&
-        identical(e$parent$row, 3L) &&
-        identical(class(cond), c("mx_gc_cause", "error", "condition")) &&
-        identical(cond$row, 3L)) {
-      ok <- ok + 1L
+  with_gc_torture({
+    ok <- 0L
+    for (i in seq_len(5L)) {
+      e <- tryCatch(miniextendr:::test_condition_with_r_parent(), error = identity)
+      cond <- miniextendr:::gc_stress_condition_parent()
+      if (identical(class(e$parent), c("pkg_r_cause", "error", "condition")) &&
+          identical(e$parent$row, 3L) &&
+          identical(class(cond), c("mx_gc_cause", "error", "condition")) &&
+          identical(cond$row, 3L)) {
+        ok <- ok + 1L
+      }
     }
-  }
-  gctorture(FALSE)
+  })
   expect_equal(ok, 5L)
 })
 

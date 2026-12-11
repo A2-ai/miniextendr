@@ -51,12 +51,8 @@ test_that("serializer errors stay classed Rust errors", {
 test_that("the serialized return boundary survives GC stress", {
   skip_if_missing_feature("serde")
   skip_on_cran()
-  # Torture only the code under test: the expectations run with gctorture off,
-  # because testthat under gctorture(TRUE) takes minutes on Windows (#1800).
-  gctorture(TRUE)
-  res <- tryCatch(
-    list(miniextendr:::gc_stress_serialized_return(), serialized_trait_view(41L)),
-    finally = gctorture(FALSE)
+  res <- with_gc_torture(
+    list(miniextendr:::gc_stress_serialized_return(), serialized_trait_view(41L))
   )
   expect_identical(res[[1]], list(value = 41L, label = "value-41"))
   expect_identical(res[[2]], c(41L, 42L))

@@ -74,18 +74,15 @@ test_that("a list argument reads back whole under gctorture, and a pairlist is r
   read_option <- miniextendr:::option_list_read_after_alloc
   read_named <- miniextendr:::named_list_read_after_alloc
   fixture <- miniextendr:::gc_stress_list_pairlist
-  # Load the package first, then enable gctorture: see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  out <- list(
-    list = read_list(x),
-    option = read_option(x),
-    named = read_named(x),
-    refused = tryCatch(read_list(pl), error = conditionMessage)
-  )
-  fixture()
-  gctorture(FALSE)
+  with_gc_torture({
+    out <- list(
+      list = read_list(x),
+      option = read_option(x),
+      named = read_named(x),
+      refused = tryCatch(read_list(pl), error = conditionMessage)
+    )
+    fixture()
+  })
 
   expect_identical(out$list, 1:3)
   expect_identical(out$option, 1:3)

@@ -22,10 +22,11 @@ test_that("View arguments stay rooted across a cross-package vtable call under g
   }
   expect_identical(signal(0L), "view arg message")
 
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  results <- vapply(seq_len(5L), signal, character(1L))
-  gctorture(FALSE)
+  previous_step <- gctorture2(1L)
+  results <- tryCatch(
+    vapply(seq_len(5L), signal, character(1L)),
+    finally = gctorture2(previous_step)
+  )
 
   expect_identical(results, rep("view arg message", 5L))
 })

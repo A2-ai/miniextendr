@@ -293,11 +293,10 @@ test_that("A warning turned into an error is the conversion error", {
 test_that("The handler path keeps its values rooted under gctorture", {
   skip_gc_stress_if_disabled()
   x <- structure(1:3, class = "mx_test_warn")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  out <- suppressWarnings(as_chr_vec(x))
-  caught <- tryCatch(as_chr_vec(x), warning = function(w) "caught")
-  gctorture(FALSE)
+  with_gc_torture({
+    out <- suppressWarnings(as_chr_vec(x))
+    caught <- tryCatch(as_chr_vec(x), warning = function(w) "caught")
+  })
   expect_identical(out, c("W", "W", "W"))
   expect_identical(caught, "caught")
 })

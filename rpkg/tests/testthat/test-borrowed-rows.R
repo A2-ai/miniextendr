@@ -19,9 +19,6 @@ test_that("gc_stress_borrowed_rows survives gctorture(TRUE)", {
     exists("gc_stress_borrowed_rows", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
     "gc_stress_borrowed_rows not compiled (serde feature missing)"
   )
-  # Torture only the fixture: the expectation runs with gctorture off, because
-  # testthat under gctorture(TRUE) takes minutes on Windows (#1800).
-  old <- gctorture(TRUE)
-  n <- tryCatch(miniextendr:::gc_stress_borrowed_rows(), finally = gctorture(old))
+  n <- with_gc_torture(miniextendr:::gc_stress_borrowed_rows())
   expect_equal(n, 10L)
 })

@@ -2,16 +2,13 @@
 
 test_that("gc_stress_expression_call survives gctorture and returns the right value", {
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(20L)) {
     res <- tryCatch(
       {
-        stopifnot(identical(miniextendr:::gc_stress_expression_call(), "alpha-beta"))
+        out <- with_gc_torture(miniextendr:::gc_stress_expression_call())
+        stopifnot(identical(out, "alpha-beta"))
         "ok"
       },
       error = function(e) conditionMessage(e)
@@ -31,16 +28,13 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
   expect_identical(miniextendr:::gc_stress_eval_error(), expected)
 
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(10L)) {
     res <- tryCatch(
       {
-        stopifnot(identical(miniextendr:::gc_stress_eval_error(), expected))
+        out <- with_gc_torture(miniextendr:::gc_stress_eval_error())
+        stopifnot(identical(out, expected))
         "ok"
       },
       error = function(e) conditionMessage(e)
@@ -51,7 +45,6 @@ test_that("gc_stress_eval_error keeps the caught condition rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -61,16 +54,13 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
   expect_identical(miniextendr:::gc_stress_try_eval_with_handlers(), expected)
 
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(10L)) {
     res <- tryCatch(
       {
-        stopifnot(identical(miniextendr:::gc_stress_try_eval_with_handlers(), expected))
+        out <- with_gc_torture(miniextendr:::gc_stress_try_eval_with_handlers())
+        stopifnot(identical(out, expected))
         "ok"
       },
       error = function(e) conditionMessage(e)
@@ -81,7 +71,6 @@ test_that("gc_stress_try_eval_with_handlers keeps the caught condition rooted un
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
@@ -99,16 +88,13 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
   expect_identical(miniextendr:::gc_stress_lazy_dots(), expected)
 
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   ok <- 0L
   fail <- character(0L)
   for (i in seq_len(10L)) {
     res <- tryCatch(
       {
-        stopifnot(identical(miniextendr:::gc_stress_lazy_dots(), expected))
+        out <- with_gc_torture(miniextendr:::gc_stress_lazy_dots())
+        stopifnot(identical(out, expected))
         "ok"
       },
       error = function(e) conditionMessage(e)
@@ -119,7 +105,6 @@ test_that("gc_stress_lazy_dots keeps the dots' expressions rooted under gctortur
       fail <- c(fail, sprintf("iteration %d: %s", i, res))
     }
   }
-  gctorture(FALSE)
 
   expect_equal(ok, 10L, info = paste("failures:", paste(fail, collapse = "; ")))
 })

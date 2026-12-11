@@ -44,14 +44,13 @@ test_that("gc_stress_altrep_sidecar runs", {
 
 test_that("ALTREP owner sidecars survive allocation-triggered collection", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  miniextendr:::gc_stress_altrep_sidecar()
-  x <- miniextendr:::altrep_cloned_sidecar_ints(1:8, list("a", 1:3))
-  y <- x
-  y[2L] <- 0L
-  tag <- miniextendr:::altrep_cloned_sidecar_tag(y)
-  gctorture(FALSE)
+  with_gc_torture({
+    miniextendr:::gc_stress_altrep_sidecar()
+    x <- miniextendr:::altrep_cloned_sidecar_ints(1:8, list("a", 1:3))
+    y <- x
+    y[2L] <- 0L
+    tag <- miniextendr:::altrep_cloned_sidecar_tag(y)
+  })
   expect_identical(tag, list("a", 1:3))
   expect_identical(y, c(1L, 0L, 3:8))
 })

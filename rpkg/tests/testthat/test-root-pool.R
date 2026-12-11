@@ -41,13 +41,11 @@ test_that("gc_stress_root_pool returns every column", {
 
 test_that("root pools hold their columns across allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture: see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  columns <- miniextendr:::root_pool_columns()
-  out_of_order <- miniextendr:::root_pool_drop_out_of_order()
-  result <- miniextendr:::gc_stress_root_pool()
-  gctorture(FALSE)
+  with_gc_torture({
+    columns <- miniextendr:::root_pool_columns()
+    out_of_order <- miniextendr:::root_pool_drop_out_of_order()
+    result <- miniextendr:::gc_stress_root_pool()
+  })
   expect_identical(columns, root_pool_columns_expected)
   expect_identical(out_of_order, root_pool_out_of_order_expected)
   check_root_pool_stress(result)

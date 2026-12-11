@@ -316,23 +316,20 @@ test_that("a call-less error drops the raising guard's call argument", {
 
 test_that("call-less conditions survive gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  ok <- 0L
-  for (i in seq_len(10L)) {
-    w <- tryCatch(callless_warning(TRUE), warning = function(w) w)
-    e <- tryCatch(callless_result(TRUE), error = function(e) e)
+  with_gc_torture({
+    w <- tryCatch(callless_warning(TRUE), warning = identity)
+    e <- tryCatch(callless_result(TRUE), error = identity)
     out <- collect_callless(callless_deferred(3L))
-    if (is.null(conditionCall(w)) && identical(w$profile, 3L) &&
-        is.null(conditionCall(e)) && identical(e$profile, 3L) &&
-        identical(out$value, 3L) && length(out$conditions) == 5L &&
-        is.null(conditionCall(out$conditions[[2]]))) {
-      ok <- ok + 1L
-    }
-  }
-  expect_null(miniextendr:::gc_stress_condition_data())
-  gctorture(FALSE)
-  expect_identical(ok, 10L)
+    data <- miniextendr:::gc_stress_condition_data()
+  })
+  expect_null(conditionCall(w))
+  expect_identical(w$profile, 3L)
+  expect_null(conditionCall(e))
+  expect_identical(e$profile, 3L)
+  expect_identical(out$value, 3L)
+  expect_length(out$conditions, 5L)
+  expect_null(conditionCall(out$conditions[[2L]]))
+  expect_null(data)
 })
 
 # endregion

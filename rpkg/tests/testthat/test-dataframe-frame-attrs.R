@@ -344,10 +344,7 @@ test_that("frame-attribute copy and ungrouping survive gctorture", {
     )
   }
   ref <- run()
-  old <- gctorture(TRUE)
-  on.exit(gctorture(old), add = TRUE)
-  out <- run()
-  gctorture(old)
+  out <- with_gc_torture(run())
   expect_identical(out, ref)
 })
 

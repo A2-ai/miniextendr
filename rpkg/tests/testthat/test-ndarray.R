@@ -655,27 +655,10 @@ test_that("transposed (non-standard layout) matrix converts correctly", {
 test_that("gc_stress_ndarray_string survives gctorture", {
   skip_if_ndarray_disabled()
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
-  ok <- 0L
-  fail <- character(0L)
   for (i in seq_len(5L)) {
-    res <- tryCatch(
-      {
-        miniextendr:::gc_stress_ndarray_string()
-        "ok"
-      },
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "ok")) {
-      ok <- ok + 1L
-    } else {
-      fail <- c(fail, sprintf("iteration %d: %s", i, res))
-    }
+    result <- with_gc_torture(miniextendr:::gc_stress_ndarray_string())
+    expect_identical(dim(result), c(4L, 3L))
   }
-  expect_equal(ok, 5L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
 
 test_that("gc_stress_ndarray_string returns the expected matrix shape", {

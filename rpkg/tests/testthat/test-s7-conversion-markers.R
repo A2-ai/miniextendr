@@ -35,15 +35,9 @@ test_that("S7 conversion checks Result errors before class construction", {
 test_that("S7 conversion markers remain safe under GC stress", {
   skip_on_cran()
   input <- ConvertInput(14L)
-  # Torture only the conversions: the expectation runs with gctorture off,
-  # because testthat under gctorture(TRUE) takes minutes on Windows (#1800).
-  gctorture(TRUE)
-  value <- tryCatch(
-    {
-      converted <- S7::convert(input, TypedConversion)
-      conversion_value(S7::convert(converted, ConvertInput))
-    },
-    finally = gctorture(FALSE)
-  )
+  value <- with_gc_torture({
+    converted <- S7::convert(input, TypedConversion)
+    conversion_value(S7::convert(converted, ConvertInput))
+  })
   expect_identical(value, 14L)
 })

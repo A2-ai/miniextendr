@@ -1,109 +1,42 @@
 //! Tests for protect stack limit (`--max-ppsize`) behavior.
 //!
-//! This test initializes R with a small protect stack (10000 entries) to verify that:
-//! 1. `ReprotectSlot` doesn't grow the protect stack on repeated `set()` calls
-//! 2. Safe container insertion methods work correctly under constrained stack
-//! 3. A `ProtectScope` and the framework's own list, call and serde builders
-//!    hold a bounded number of entries however many elements they root
-//!
-//! **Important**: This test has its own R initialization with `--max-ppsize=10000`,
-//! so it cannot share the `r_test_utils` module used by other tests.
+//! Each test leaves 1,000 free PROTECT entries. Building a container of
+//! 2,000 elements exposes one-entry-per-element protection while keeping the
+//! workload small. An independent headroom test exercises an actual overflow.
 //!
 //! Run with:
 //! ```sh
 //! cargo test --manifest-path=miniextendr-api/Cargo.toml --features serde --test ppsize_limit
 //! ```
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{OnceLock, mpsc};
+mod r_test_utils;
 
 use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::expression::RCall;
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::{List, ListBuilder};
 use miniextendr_api::prelude::SexpExt;
+use miniextendr_api::protect_headroom::with_protect_headroom;
 use miniextendr_api::strvec::StrVecBuilder;
 use miniextendr_api::sys::Rf_allocVector;
-use miniextendr_api::thread::RThreadBuilder;
 use miniextendr_api::{IntoR, RValue, SEXP, SEXPTYPE};
 
-// region: R initialization with small ppsize
+const FREE_ENTRIES: usize = 1_000;
+const PAST_LIMIT: usize = 2 * FREE_ENTRIES;
+const PAST_LIMIT_ISIZE: isize = PAST_LIMIT.cast_signed();
 
-/// Small protect stack size for testing.
-/// R's default is 50000. We use 10000 to verify bounded patterns while
-/// staying above R's minimum threshold.
-const MAX_PPSIZE: &str = "--max-ppsize=10000";
-
-/// Twice `MAX_PPSIZE`: a construction that takes one protect entry per element
-/// overflows the stack at this length.
-const PAST_LIMIT: usize = 20_000;
-const PAST_LIMIT_ISIZE: isize = 20_000;
-
-type Job = Box<dyn FnOnce() + Send + 'static>;
-
-static R_THREAD: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
-
-fn initialize_r_with_small_ppsize() {
-    unsafe {
-        let _engine = miniextendr_engine::REngine::build()
-            .with_args(&["R", "--quiet", "--vanilla", MAX_PPSIZE])
-            .init()
-            .expect("Failed to initialize R with small ppsize");
-
-        miniextendr_api::backtrace::miniextendr_panic_hook();
-        miniextendr_api::miniextendr_runtime_init();
-
-        assert!(
-            miniextendr_engine::r_initialized_sentinel(),
-            "Rf_initialize_R did not set C stack sentinels"
-        );
-    }
-}
-
-fn with_r_thread<T, F>(f: F) -> T
-where
-    T: Send + 'static,
-    F: FnOnce() -> T + Send + 'static,
-{
-    let sender = R_THREAD.get_or_init(|| {
-        let (tx, rx) = mpsc::sync_channel(16);
-        RThreadBuilder::new()
-            .name("r-ppsize-test".to_string())
-            .stack_size(16 * 1024 * 1024)
-            .spawn(move || {
-                initialize_r_with_small_ppsize();
-                rx.into_iter().for_each(|job: Job| job());
-            })
-            .expect("Failed to spawn R test thread");
-        tx
+fn with_limited_stack(f: impl FnOnce() + Send + 'static) {
+    r_test_utils::with_r_thread_args(&["--max-ppsize=10000"], move || {
+        with_protect_headroom(FREE_ENTRIES, f);
     });
-
-    let (result_tx, result_rx) = mpsc::sync_channel(1);
-    let job: Job = Box::new(move || {
-        let result = catch_unwind(AssertUnwindSafe(f));
-        let _ = result_tx.send(result);
-    });
-
-    sender.send(job).expect("R test thread stopped");
-    match result_rx
-        .recv()
-        .expect("R test thread dropped the response")
-    {
-        Ok(value) => value,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
 }
-// endregion
 
 // region: Tests
 
-/// Test that ReprotectSlot can handle many iterations without growing the stack.
-///
-/// With `--max-ppsize=10000`, naively protecting 20000 values without unprotecting
-/// would overflow. ReprotectSlot reuses a single slot, so this should work.
+/// Replacing a single indexed root more times than there are free entries.
 #[test]
 fn reprotect_slot_no_overflow() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let initial_count = scope.count();
 
@@ -113,10 +46,8 @@ fn reprotect_slot_no_overflow() {
         // Count should be 1 (the slot itself)
         assert_eq!(scope.count(), initial_count + 1);
 
-        // Now do 20000 iterations - more than the 10000-slot stack
-        // If ReprotectSlot were growing the stack, this would overflow
-        for i in 0..20000 {
-            let new_vec = Rf_allocVector(SEXPTYPE::INTSXP, (i % 100 + 1) as isize);
+        for i in 0..PAST_LIMIT_ISIZE {
+            let new_vec = Rf_allocVector(SEXPTYPE::INTSXP, i % 100 + 1);
             slot.set(new_vec);
         }
 
@@ -129,17 +60,21 @@ fn reprotect_slot_no_overflow() {
 
         // Verify the slot contains a valid vector
         let len = slot.get().xlength();
-        assert_eq!(len, 100, "slot should contain final vector");
+        assert_eq!(
+            len,
+            (PAST_LIMIT_ISIZE - 1) % 100 + 1,
+            "slot should contain final vector"
+        );
     });
 }
 
-/// One scope protects twice the stack's worth of values: it takes
+/// One scope protects twice the available headroom in values: it takes
 /// `STACK_ROOTS` entries, the first of which ends up holding a list of the
 /// first value and the rest, and every value survives the collections in
 /// between.
 #[test]
 fn protect_scope_is_bounded() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let values: Vec<SEXP> = (0..PAST_LIMIT)
             .map(|i| {
@@ -162,7 +97,7 @@ fn protect_scope_is_bounded() {
 /// through a scope, then assemble the list from the rooted values.
 #[test]
 fn per_row_scope_protect_past_limit() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let rows: Vec<SEXP> = (0..PAST_LIMIT)
             .map(|i| scope.protect_raw(vec![i32::try_from(i).unwrap(), 0].into_sexp()))
@@ -171,7 +106,7 @@ fn per_row_scope_protect_past_limit() {
         assert_eq!(list.xlength(), PAST_LIMIT_ISIZE);
         assert_eq!(
             list.vector_elt(PAST_LIMIT_ISIZE - 1).as_slice::<i32>()[0],
-            19_999
+            i32::try_from(PAST_LIMIT - 1).unwrap()
         );
     });
 }
@@ -180,7 +115,7 @@ fn per_row_scope_protect_past_limit() {
 /// from several allocations and goes into the list as it is made.
 #[test]
 fn from_iterator_past_limit() {
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let rows = List::from_values((0..PAST_LIMIT).map(|i| {
             let i = i32::try_from(i).unwrap();
             List::from_pairs([("id", vec![i]), ("twice", vec![2 * i])])
@@ -188,7 +123,10 @@ fn from_iterator_past_limit() {
         let rows = miniextendr_api::Preserved::new(rows);
         assert_eq!(rows.xlength(), PAST_LIMIT_ISIZE);
         let last = rows.vector_elt(PAST_LIMIT_ISIZE - 1);
-        assert_eq!(unsafe { last.vector_elt(1).as_slice::<i32>() }, [39_998]);
+        assert_eq!(
+            unsafe { last.vector_elt(1).as_slice::<i32>() },
+            [i32::try_from(2 * (PAST_LIMIT - 1)).unwrap()]
+        );
 
         let named =
             List::from_pairs((0..PAST_LIMIT).map(|i| (format!("k{i}"), i32::try_from(i).unwrap())));
@@ -203,7 +141,7 @@ fn from_iterator_past_limit() {
 /// entry however many children there are.
 #[test]
 fn list_builder_bounded_stack() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let initial_count = scope.count();
 
@@ -229,7 +167,7 @@ fn list_builder_bounded_stack() {
 /// keeping stack usage constant (1 for the vector itself).
 #[test]
 fn strvec_builder_constant_stack() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let initial_count = scope.count();
 
@@ -258,7 +196,7 @@ fn strvec_builder_constant_stack() {
 /// keeping stack usage constant.
 #[test]
 fn list_set_elt_constant_stack() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
         let initial_count = scope.count();
 
@@ -286,11 +224,10 @@ fn list_set_elt_constant_stack() {
 /// using the bounded patterns: a `ReprotectSlot` reused for every inner list.
 #[test]
 fn nested_list_under_constraint() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let scope = ProtectScope::new();
 
-        // A list of 20000 lists of 10 elements each, twice the 10000-entry
-        // stack: one slot per inner list would overflow it.
+        // One slot per inner list would exceed the available headroom.
         let outer = ListBuilder::new(&scope, PAST_LIMIT);
         // One slot holds whichever inner list is being filled.
         let slot = scope.protect_with_index(SEXP::nil());
@@ -324,14 +261,14 @@ fn nested_list_under_constraint() {
 // region: Conversions past the stack limit
 //
 // Each conversion below builds a container of `PAST_LIMIT` elements, twice the
-// stack. One protect entry per element overflows it (R raises "protect():
+// free headroom. One protect entry per element overflows it (R raises "protect():
 // protection stack overflow"); the conversions allocate the container first and
 // insert each element as it is made, root the elements off the stack, or
 // protect them through a scope, which holds at most 64 entries.
 
 #[test]
 fn as_named_list_vec_past_limit() {
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let pairs: Vec<(String, i32)> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect();
@@ -342,7 +279,7 @@ fn as_named_list_vec_past_limit() {
 
 #[test]
 fn as_named_list_array_past_limit() {
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let pairs: Box<[(String, i32); PAST_LIMIT]> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect::<Vec<_>>()
@@ -355,7 +292,7 @@ fn as_named_list_array_past_limit() {
 
 #[test]
 fn as_named_list_slice_past_limit() {
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let pairs: Vec<(String, i32)> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect();
@@ -366,7 +303,7 @@ fn as_named_list_slice_past_limit() {
 
 #[test]
 fn rvalue_list_past_limit() {
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let unnamed = RValue::List(
             (0..PAST_LIMIT)
                 .map(|i| (None, RValue::Integer(vec![Some(i32::try_from(i).unwrap())])))
@@ -390,7 +327,7 @@ fn rvalue_list_past_limit() {
 
 #[test]
 fn rcall_build_past_limit() {
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let call = (0..PAST_LIMIT).fold(RCall::new("c"), |call, i| {
             call.arg_value(i32::try_from(i).unwrap())
         });
@@ -421,7 +358,7 @@ enum WideEvent {
 #[test]
 fn dataframe_row_auto_expand_past_limit() {
     use miniextendr_api::dataframe::IntoDataFrame;
-    with_r_thread(|| {
+    with_limited_stack(|| {
         let wide: Vec<i32> = (0..PAST_LIMIT).map(|i| i32::try_from(i).unwrap()).collect();
         let frame = vec![WideRow {
             id: 1,
@@ -445,7 +382,7 @@ fn dataframe_row_auto_expand_past_limit() {
 #[test]
 fn dataframe_builder_past_limit() {
     use miniextendr_api::dataframe::DataFrame;
-    with_r_thread(|| unsafe {
+    with_limited_stack(|| unsafe {
         let frame = (0..PAST_LIMIT)
             .fold(DataFrame::builder(2), |builder, j| {
                 if j % 2 == 0 {
@@ -478,7 +415,7 @@ mod serde_past_limit {
     /// A sequence whose elements are not scalars becomes a list.
     #[test]
     fn sequence_past_limit() {
-        with_r_thread(|| {
+        with_limited_stack(|| {
             let rows: Vec<Vec<i32>> = (0..PAST_LIMIT)
                 .map(|i| vec![i32::try_from(i).unwrap(), 0])
                 .collect();
@@ -492,7 +429,7 @@ mod serde_past_limit {
     /// into an atomic vector.
     #[test]
     fn scalar_sequence_past_limit() {
-        with_r_thread(|| {
+        with_limited_stack(|| {
             let values: Vec<i32> = (0..PAST_LIMIT).map(|i| i32::try_from(i).unwrap()).collect();
             let sexp = RSerializer::to_sexp(&values).unwrap();
             assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
@@ -502,7 +439,7 @@ mod serde_past_limit {
 
     #[test]
     fn map_past_limit() {
-        with_r_thread(|| {
+        with_limited_stack(|| {
             let map: BTreeMap<String, Vec<i32>> = (0..PAST_LIMIT)
                 .map(|i| (format!("k{i:05}"), vec![i32::try_from(i).unwrap(), 0]))
                 .collect();
@@ -520,7 +457,7 @@ mod serde_past_limit {
     /// `values` is a list column: one R object per row.
     #[test]
     fn dataframe_list_column_past_limit() {
-        with_r_thread(|| {
+        with_limited_stack(|| {
             let rows: Vec<Row> = (0..PAST_LIMIT)
                 .map(|i| Row {
                     id: i32::try_from(i).unwrap(),
@@ -537,7 +474,7 @@ mod serde_past_limit {
     /// The streaming builder holds the list column's cells between pushes.
     #[test]
     fn row_builder_list_column_past_limit() {
-        with_r_thread(|| {
+        with_limited_stack(|| {
             let mut builder = SerdeRowBuilder::<Row>::new(Some(PAST_LIMIT));
             for i in 0..PAST_LIMIT {
                 let i = i32::try_from(i).unwrap();

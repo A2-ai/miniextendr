@@ -54,15 +54,13 @@ test_that("DataFrameRow split and as_list fixtures stay intact under gctorture",
     "gc_stress_dataframe_struct_as_list"
   )
   ns <- getNamespace("miniextendr")
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   fail <- character(0L)
   for (f in fixtures) {
     for (i in seq_len(10L)) {
       res <- tryCatch(
         {
-          out <- get(f, ns)()
+          fixture <- get(f, envir = ns, inherits = FALSE)
+          out <- with_gc_torture(fixture())
           parts <- if (is.data.frame(out)) list(out) else out
           if (!all(vapply(parts, is.data.frame, logical(1L)))) {
             stop("a partition is not a data.frame")
@@ -103,16 +101,12 @@ test_that("gc_stress_dataframe_split_held returns the held splits and the other 
 
 test_that("a held into_dataframe_split result survives the caller's allocations under gctorture", {
   skip_gc_stress_if_disabled()
-  # Load the package first, then enable gctorture — see docs/GCTORTURE_TESTING.md.
   f <- miniextendr:::gc_stress_dataframe_split_held
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-
   fail <- character(0L)
   for (i in seq_len(10L)) {
     res <- tryCatch(
       {
-        out <- f()
+        out <- with_gc_torture(f())
         if (!all(vapply(c(out$split, list(out$single, out$other)), is.data.frame, logical(1L)))) {
           stop("a partition is not a data.frame")
         }

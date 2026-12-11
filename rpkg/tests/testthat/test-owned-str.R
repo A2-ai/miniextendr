@@ -40,15 +40,14 @@ test_that("an unwritten vector is saved as its class, a written one as a plain v
 
 test_that("owned str vectors survive writes and copies under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  x <- miniextendr:::owned_str_arc_altrep()
-  first <- x[1]
-  y <- x
-  y[2] <- "two"
-  v <- miniextendr:::owned_str_rc_vec(c("a", NA))
-  miniextendr:::gc_stress_owned_str()
-  gctorture(FALSE)
+  with_gc_torture({
+    x <- miniextendr:::owned_str_arc_altrep()
+    first <- x[1]
+    y <- x
+    y[2] <- "two"
+    v <- miniextendr:::owned_str_rc_vec(c("a", NA))
+    miniextendr:::gc_stress_owned_str()
+  })
   expect_identical(first, "one")
   expect_identical(x, c("one", NA, "three"))
   expect_identical(y, c("one", "two", "three"))

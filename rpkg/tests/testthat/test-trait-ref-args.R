@@ -65,15 +65,14 @@ test_that("trait Views with external arguments survive GC torture", {
   skip_gc_stress_if_disabled()
   host <- miniextendr:::RefArgHost$new(10L)
   other <- miniextendr:::RefArgOther$new(5L)
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  for (i in 1:3) {
-    view <- miniextendr:::trait_ref_args_through_view()
-    defaults <- miniextendr:::trait_ref_args_defaults_through_view()
-    peeked <- host$RefArgs$peek(other)
-    counted <- host$RefArgs$count(1, 2)
-  }
-  gctorture(FALSE)
+  with_gc_torture({
+    for (i in 1:3) {
+      view <- miniextendr:::trait_ref_args_through_view()
+      defaults <- miniextendr:::trait_ref_args_defaults_through_view()
+      peeked <- host$RefArgs$peek(other)
+      counted <- host$RefArgs$count(1, 2)
+    }
+  })
   expect_identical(view, c(15L, 17L, 17L, -1L, 3L, 0L))
   expect_identical(defaults, c(15L, 3L, 16L, 21L))
   expect_identical(peeked, 15L)
