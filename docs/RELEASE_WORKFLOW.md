@@ -273,9 +273,8 @@ steps, etc.).
 ## Monorepo layouts (`rpkg_subdir`)
 
 If the R package lives in a subdirectory of a Cargo workspace (the layout this
-repo uses — `rpkg/` under the workspace root), `bash ./configure` and `R CMD
-build` must run from inside that subdirectory. Pass `rpkg_subdir` to inject
-`working-directory:` on every relevant step:
+repo uses), pass the package directory to the scaffold. Both release jobs use
+it for R dependency installation and for building and checking the package.
 
 ```r
 minirextendr::use_release_workflow(rpkg_subdir = "rpkg")
@@ -285,12 +284,8 @@ When `rpkg_subdir = NULL` (default) the call attempts auto-detection via
 `detect_project_type()`; pass `auto_detect_subdir = FALSE` to force standalone
 mode on a confirmed single-package layout.
 
-**Why the `working-directory:` key precedes `run:`** — the build step uses a
-`run: |` block scalar (`R CMD build .` + `R CMD check ...`). YAML resolves the
-scalar's content by the indent of its first line, so any same-indent line that
-follows `run: |` is absorbed into the scalar text instead of becoming a sibling
-mapping key. `release_workflow_insert_workdir()` inserts `working-directory:`
-*before* the matched `run:` line so it stays a peer of `run:`. The structural
-test in `minirextendr/tests/testthat/test-monorepo-gaps.R` parses the patched
-workflow with `yaml::read_yaml()` and asserts every configure and build step
-exposes `working-directory: <subdir>` as a real key.
+The generated workflow stores the directory in `R_PACKAGE_DIR` (default
+`"."`). Each job installs `cargo-revendor` and the R package `minirextendr`,
+then calls `minirextendr_build_tarball()`. The release builder generates the
+wrappers, vendors the Rust dependencies, and stages sibling path crates for
+the archive. The job checks the tarball returned by that call.

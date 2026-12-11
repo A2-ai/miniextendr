@@ -28,6 +28,7 @@ on:
 # Safe on Linux and macOS; has no effect on platforms without git deps.
 env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  R_PACKAGE_DIR: "."
 
 jobs:
   # ── AlmaLinux 8 (RHEL 8 family) ──────────────────────────────────────────
@@ -63,19 +64,26 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          working-directory: ${{ env.R_PACKAGE_DIR }}
+          extra-packages: |
+            A2-ai/miniextendr/minirextendr
+            any::devtools
+            any::rcmdcheck
           needs: check
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Configure package (generate Makevars)
-        run: bash ./configure
+      - name: Install cargo-revendor
+        run: cargo install --locked --git https://github.com/A2-ai/miniextendr cargo-revendor
 
       - name: Build and check
+        working-directory: ${{ env.R_PACKAGE_DIR }}
+        shell: Rscript {0}
         run: |
-          R CMD build .
-          R CMD check --as-cran --no-manual ./*.tar.gz
+          tarball <- minirextendr::miniextendr_build_tarball(dest_path = ".", args = "--no-manual")
+          rcmdcheck::rcmdcheck(tarball, args = c("--as-cran", "--no-manual"),
+                               check_dir = ".", error_on = "error")
 
   # ── macOS (arm64 + Intel) ────────────────────────────────────────────────
   build-macos:
@@ -154,16 +162,23 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          working-directory: ${{ env.R_PACKAGE_DIR }}
+          extra-packages: |
+            A2-ai/miniextendr/minirextendr
+            any::devtools
+            any::rcmdcheck
           needs: check
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Configure package (generate Makevars)
-        run: bash ./configure
+      - name: Install cargo-revendor
+        run: cargo install --locked --git https://github.com/A2-ai/miniextendr cargo-revendor
 
       - name: Build and check
+        working-directory: ${{ env.R_PACKAGE_DIR }}
+        shell: Rscript {0}
         run: |
-          R CMD build .
-          R CMD check --as-cran --no-manual ./*.tar.gz
+          tarball <- minirextendr::miniextendr_build_tarball(dest_path = ".", args = "--no-manual")
+          rcmdcheck::rcmdcheck(tarball, args = c("--as-cran", "--no-manual"),
+                               check_dir = ".", error_on = "error")

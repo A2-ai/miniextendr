@@ -18,9 +18,9 @@
 #' for the full platform rationale and the explanation of the UTF-8 check.
 #'
 #' For **monorepo layouts** (where the R package lives in a subdirectory such as
-#' `rpkg/`), the `bash ./configure` and `R CMD build` steps must run from inside
-#' that subdirectory. Pass `rpkg_subdir` to activate this; the generated workflow
-#' will add `working-directory: <rpkg_subdir>` to those steps. When `rpkg_subdir`
+#' `rpkg/`), set `rpkg_subdir` so dependency setup and the release build both
+#' run in that directory. The workflow builds the offline source tarball with
+#' [miniextendr_build_tarball()] and checks that archive. When `rpkg_subdir`
 #' is `NULL` (default) and `auto_detect_subdir` is `TRUE` (default),
 #' auto-detection via `detect_project_type()` is attempted.
 #' For a confirmed standalone package, set `auto_detect_subdir = FALSE` to skip
@@ -83,10 +83,11 @@ use_release_workflow <- function(path = ".", rpkg_subdir = NULL,
     # Standalone: copy template unchanged.
     fs::file_copy(src, dest_file, overwrite = TRUE)
   } else {
-    # Monorepo: insert `working-directory: <subdir>` after configure and build steps.
-    cli::cli_alert_info("Adding {.code working-directory: {resolved_subdir}} to configure/build steps")
+    # The dependency action and release build both read this workflow setting.
     lines <- readLines(src, warn = FALSE)
-    lines <- release_workflow_insert_workdir(lines, resolved_subdir)
+    lines[lines == '  R_PACKAGE_DIR: "."'] <- paste0(
+      "  R_PACKAGE_DIR: ", encodeString(resolved_subdir, quote = '"')
+    )
     writeLines(lines, dest_file)
   }
 
@@ -97,41 +98,4 @@ use_release_workflow <- function(path = ".", rpkg_subdir = NULL,
   ))
 
   invisible(dest_file)
-}
-
-#' Insert working-directory lines into r-release.yml lines
-#'
-#' Post-processes the r-release.yml template lines to add
-#' `working-directory: <subdir>` after each `run: bash ./configure` and
-#' `run: |` line that begins a `R CMD build` block.
-#'
-#' The template has two instances of each step (one per job). Both are patched.
-#'
-#' @param lines Character vector of template lines.
-#' @param subdir Subdirectory name (e.g. `"rpkg"`).
-#' @return Modified character vector.
-#' @keywords internal
-release_workflow_insert_workdir <- function(lines, subdir) {
-  # Insert `working-directory:` *before* the matched `run:` line. Inserting
-  # after breaks the build step: `run: |` starts a block scalar that would
-  # absorb a following same-indent line as text, leaving the step with no
-  # actual `run` value. Same-level sibling keys must precede the block scalar.
-  wd_line <- paste0("        working-directory: ", subdir)
-  result <- character(0)
-  i <- 1L
-  while (i <= length(lines)) {
-    line <- lines[[i]]
-    # Match the two configure/build `run:` patterns used in the template.
-    # Pattern 1: `        run: bash ./configure`  (single-line run)
-    # Pattern 2: `        run: |`                 (multi-line run starting R CMD build)
-    is_configure_step <- grepl("^        run: bash \\./configure\\s*$", line)
-    is_build_step <- grepl("^        run: \\|\\s*$", line) &&
-      i < length(lines) && grepl("R CMD build", lines[[i + 1L]])
-    if (is_configure_step || is_build_step) {
-      result <- c(result, wd_line)
-    }
-    result <- c(result, line)
-    i <- i + 1L
-  }
-  result
 }
