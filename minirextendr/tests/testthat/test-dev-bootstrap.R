@@ -170,7 +170,7 @@ test_that("every pkgbuild frontend stages nested path siblings and never vendors
   skip_on_cran()
   skip_on_os("windows")
   skip_if_no_local_repo()
-  for (command in c("autoconf", "bash", "cargo")) {
+  for (command in c("autoconf", "bash", "cargo", "git")) {
     skip_if_not(nzchar(Sys.which(command)), paste(command, "not available"))
   }
   revendor_called <- local_recording_cargo_revendor()
@@ -204,6 +204,7 @@ test_that("every pkgbuild frontend stages nested path siblings and never vendors
     'pub fn value() -> i32 { engine::value() }'), file.path(pkg, "src/rust/lib.rs"))
   writeLines('useDynLib(fallbackprobe, .registration = TRUE)', file.path(pkg, "NAMESPACE"))
   manifest <- file.path(pkg, "src/rust/Cargo.toml")
+  pin_bootstrap_framework(manifest)
   before <- tools::md5sum(manifest)
   run <- function(command, args, name) {
     log <- file.path(root, paste0(name, ".log"))

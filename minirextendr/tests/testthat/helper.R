@@ -30,6 +30,28 @@ skip_if_no_local_repo <- function() {
   )
 }
 
+# The bootstrap probes run outside the checkout, including from a tarball.
+# Keep the framework a git dependency through staging and install, pinned to
+# the tested commit even when the checkout is a detached CI merge commit.
+pin_bootstrap_framework <- function(manifest) {
+  repo <- normalizePath(find_miniextendr_repo(), winslash = "/", mustWork = TRUE)
+  revision <- system2("git", c("-C", shQuote(repo), "rev-parse", "HEAD"), stdout = TRUE)
+  stopifnot(length(revision) == 1L, grepl("^[0-9a-f]{40,64}$", revision))
+  encoded <- utils::URLencode(repo, reserved = TRUE, repeated = TRUE)
+  url <- paste0("file://", gsub("%2F", "/", encoded, fixed = TRUE))
+  source <- 'git = "https://github.com/A2-ai/miniextendr"'
+  lines <- readLines(manifest)
+  stopifnot(any(grepl(source, lines, fixed = TRUE)))
+  writeLines(gsub(source, sprintf('git = "%s", rev = "%s"', url, revision),
+                  lines, fixed = TRUE), manifest)
+
+  status <- system2("cargo", c("generate-lockfile", "--quiet", "--manifest-path", shQuote(manifest)))
+  expect_identical(status, 0L)
+  lock <- readLines(file.path(dirname(manifest), "Cargo.lock"))
+  expect_true(any(endsWith(lock[startsWith(lock, 'source = "git+file://')], paste0("#", revision, '"'))))
+  expect_false(any(startsWith(lock, 'source = "git+https://github.com/A2-ai/miniextendr')))
+}
+
 # Standard e2e skip guards (test-templates.R, test-scaffold-smoke.R).
 #
 # These tests cold-compile a Rust crate, run autoconf, and (for the standalone
