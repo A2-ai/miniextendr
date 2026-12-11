@@ -299,6 +299,7 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
   suppressWarnings(suppressMessages({
     usethis::create_package(pkg_path, open = FALSE)
     use_miniextendr(path = pkg_path, local_path = miniextendr_path)
+    use_local_miniextendr(miniextendr_path, path = pkg_path)
     miniextendr_autoconf(path = pkg_path)
     miniextendr_configure(path = pkg_path)
   }))
@@ -323,6 +324,7 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
   generated <- readLines(wrappers)
   out <- write_wrappers("true")
   expect_null(attr(out, "status"))
+  expect_false(any(grepl("devtools::document()", out, fixed = TRUE)))
   expect_identical(readLines(wrappers), generated)
   expect_identical(readLines(record), installed)
 
@@ -337,12 +339,26 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
     out, fixed = TRUE)))
   expect_identical(readLines(record), installed)
   expect_identical(readLines(wrappers), shipped)
+  expect_false(any(grepl("devtools::document()", out, fixed = TRUE)))
 
   out <- write_wrappers("false")
   expect_null(attr(out, "status"))
   expect_identical(readLines(wrappers), generated)
   expect_identical(utils::tail(readLines(record), 1L), "extra")
   expect_identical(sum(!startsWith(readLines(record), "#")), 1L)
+  expect_true(any(grepl("Run devtools::document() to update NAMESPACE", out, fixed = TRUE)))
+
+  out <- write_wrappers("false")
+  expect_null(attr(out, "status"))
+  expect_false(any(grepl("devtools::document()", out, fixed = TRUE)))
+
+  cat("Packaged: 2026-01-01; maintainer\n", file = file.path(pkg_path, "DESCRIPTION"),
+      append = TRUE)
+  writeLines(shipped, wrappers)
+  out <- write_wrappers("false")
+  expect_null(attr(out, "status"))
+  expect_true(any(grepl("NAMESPACE in the source package may be stale", out, fixed = TRUE)))
+  expect_identical(readLines(wrappers), generated)
 })
 
 # write-wrappers.R passes the package's R/ directory to the wrapper writer, so

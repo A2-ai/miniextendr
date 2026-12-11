@@ -3722,7 +3722,8 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
     }
 }
 
-/// Write all R wrapper entries to a file.
+/// Write all R wrapper entries to a file. Returns true when the new wrappers
+/// replace a nonempty file with different wrapper code or documentation.
 ///
 /// Called from [`miniextendr_write_wrappers`] (via `dyn.load`/`.Call` of the
 /// installed shared object). All distributed_slice entries from `#[miniextendr]`
@@ -3737,7 +3738,7 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
 ///
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) {
+pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) -> bool {
     // Build the new content in memory; `wrappers_file_content` prepends the
     // header (marker line + version/fingerprint line) once the body is final.
     let mut content = String::from(WRAPPERS_PREAMBLE_HEADER);
@@ -3948,7 +3949,7 @@ pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) {
     // something else, and can lag behind the Rust source until the next one.
     let existing = std::fs::read_to_string(path).unwrap_or_default();
     if wrappers_semantically_equal(&existing, &content) {
-        return;
+        return false;
     }
 
     // Write via a sibling temp file then rename for atomicity.
@@ -3974,15 +3975,7 @@ pub fn write_r_wrappers_to_file(path: &str, r_dir: Option<&str>) {
         )
     });
 
-    if !existing.is_empty() {
-        let filename = dest
-            .file_name()
-            .and_then(|f| f.to_str())
-            .unwrap_or("wrappers.R");
-        eprintln!();
-        eprintln!("NOTE: {filename} changed — run devtools::document() to update NAMESPACE.");
-        eprintln!();
-    }
+    !existing.is_empty()
 }
 
 /// First line of the generated wrappers file.
@@ -4591,7 +4584,8 @@ fn parse_top_level_assignment(line: &str) -> Option<(&str, &str)> {
 /// Called from Makevars via Rscript: loads the installed shared object with
 /// `dyn.load()`, then `.Call("miniextendr_write_wrappers", c(path, r_dir))` to
 /// write `R/miniextendr-wrappers.R`. NAMESPACE generation is left to roxygen2
-/// (`devtools::document()`).
+/// (`devtools::document()`). Returns an R logical indicating whether an existing,
+/// nonempty wrappers file changed.
 ///
 /// The second element, the package's `R/` directory, is optional: without it,
 /// or when it is `NA` or empty, the hand-written R files are not checked
@@ -4612,7 +4606,7 @@ fn parse_top_level_assignment(line: &str) -> Option<(&str, &str)> {
 pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> crate::SEXP {
     crate::unwind_protect::with_r_unwind_protect_or_raise(
         || unsafe {
-            use crate::{SEXP, SexpExt};
+            use crate::{IntoR, SexpExt};
 
             let element = |i: isize| {
                 let char_sexp = path_sexp.string_elt_unchecked(i);
@@ -4625,9 +4619,7 @@ pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> c
             .then(|| element(1))
             .filter(|dir| !dir.is_empty());
 
-            write_r_wrappers_to_file(path, r_dir);
-
-            SEXP::nil()
+            write_r_wrappers_to_file(path, r_dir).into_sexp()
         },
         None,
     )
