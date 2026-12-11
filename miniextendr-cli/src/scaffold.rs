@@ -74,6 +74,7 @@ pub const EMBEDDED: &[(&str, &str)] = &[
     tpl!("templates/rpkg/tools/lock-shape-check.R"),
     tpl!("templates/rpkg/tools/vendor-cache.R"),
     tpl!("templates/rpkg/tools/dev-bootstrap.R"),
+    tpl!("templates/rpkg/tools/cargo-native.R"),
     tpl!("templates/rpkg/tools/write-wrappers.R"),
     tpl!("templates/rpkg/win.def.in"),
     // Monorepo template: workspace root + core crate.
@@ -108,6 +109,7 @@ pub const EMBEDDED: &[(&str, &str)] = &[
     tpl!("templates/monorepo/rpkg/tools/lock-shape-check.R"),
     tpl!("templates/monorepo/rpkg/tools/vendor-cache.R"),
     tpl!("templates/monorepo/rpkg/tools/dev-bootstrap.R"),
+    tpl!("templates/monorepo/rpkg/tools/cargo-native.R"),
     tpl!("templates/monorepo/rpkg/tools/write-wrappers.R"),
     tpl!("templates/monorepo/rpkg/win.def.in"),
 ];
@@ -516,6 +518,12 @@ pub const RPKG_PLAN: &[PlanEntry] = &[
     PlanEntry {
         template: "tools/vendor-cache.R",
         dest: Dest::Path("tools/vendor-cache.R"),
+        render: Render::Verbatim,
+        exec: false,
+    },
+    PlanEntry {
+        template: "tools/cargo-native.R",
+        dest: Dest::Path("tools/cargo-native.R"),
         render: Render::Verbatim,
         exec: false,
     },

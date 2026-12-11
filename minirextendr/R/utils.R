@@ -318,7 +318,7 @@ mx_ignore_patterns <- function(template, subdir = NULL) {
 #' @keywords internal
 copy_config_scripts <- function(dest_dir, display_prefix = dest_dir,
                                 tools_subdir = "tools") {
-  for (script in c("vendor-cache.R", "dev-bootstrap.R", "write-wrappers.R")) {
+  for (script in c("vendor-cache.R", "dev-bootstrap.R", "cargo-native.R", "write-wrappers.R")) {
     fs::file_copy(template_path(script, subdir = tools_subdir),
                   file.path(dest_dir, script), overwrite = TRUE)
   }

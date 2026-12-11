@@ -258,6 +258,7 @@ upgrade_owned_files <- function(layout) {
     "tools/config.sub",
     "tools/vendor-cache.R",
     "tools/dev-bootstrap.R",
+    "tools/cargo-native.R",
     "tools/write-wrappers.R",
     "tools/lock-shape-check.R",
     "tools/build-html-reference.R",

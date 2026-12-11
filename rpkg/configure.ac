@@ -420,6 +420,22 @@ if test -z "$CARGO_BUILD_TARGET"; then
     esac
   fi
 fi
+dnl The explicit target separates target build-script outputs from host-only
+dnl tools even for native builds. Make expands R's compiler and linker flags.
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-libs,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || AC_MSG_ERROR([cannot determine the Rust target])
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+AC_SUBST([NATIVE_LINK_ARG])
+AC_SUBST([NATIVE_LINK_DEP])
 AC_SUBST([CARGO_BUILD_TARGET])
 
 if test -n "$CARGO_BUILD_TARGET"; then
