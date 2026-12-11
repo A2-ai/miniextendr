@@ -433,6 +433,21 @@ per-class-system accessor table are in `CLASS_SYSTEMS.md`, "Direct Field
 Access via Sidecar". The sidecar is the supported answer for state the
 package owns; the shape below is for interop.
 
+On a list carrying the pointer, `[<-` and `names<-` edit the list itself.
+An element can therefore have the same name as a Rust field. Field lookup
+takes precedence for `$` and a named `[[`. To update the field, assign with
+`$<-` or `[[<-`. To inspect the list element, use its numeric position or
+read the unclassed list.
+
+```r
+wrapped <- structure(list(.ptr = e), class = "Engine")
+wrapped["keys"] <- list("list entry")
+wrapped[["keys"]]       # the sidecar field, also available as e$keys
+wrapped[[2L]]           # "list entry"
+wrapped$keys <- "field value"
+unclass(wrapped)$keys   # still "list entry"
+```
+
 ### Interop: an existing list shape carrying the handle
 
 Some R code already keeps its state in a list, or the class is defined in R (or
