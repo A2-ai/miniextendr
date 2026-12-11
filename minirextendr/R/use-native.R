@@ -871,6 +871,24 @@ invoke_bindgen <- function(wrapper_path, ffi_out, static_out, args) {
   # Clang args
   if (args$mode == "cpp" && !is.null(args$cxx_std)) {
     cli_args <- c(cli_args, "-x", "c++", paste0("-std=", args$cxx_std))
+    if (.Platform$OS.type == "windows") {
+      # R CMD puts the active Rtools toolchain on PATH. Let its compiler
+      # report the include directories for this R version and architecture.
+      r <- file.path(R.home("bin"), "R")
+      cxx <- system2(r, c("CMD", "config", "CXX"), stdout = TRUE)
+      if (!is.null(attr(cxx, "status")) || length(cxx) != 1L) {
+        return(list(success = FALSE, error = "R CMD config CXX failed"))
+      }
+      search <- system2(r, c("CMD", cxx, "-E", "-x", "c++", "-v", "-"),
+                        input = "", stdout = TRUE, stderr = TRUE)
+      dirs <- trimws(search[startsWith(search, " ")])
+      dirs <- dirs[dir.exists(dirs)]
+      if (!is.null(attr(search, "status")) || !length(dirs)) {
+        return(list(success = FALSE, error = "Could not read the Rtools C++ include path"))
+      }
+      cli_args <- c(cli_args, paste0("--target=", R.version$platform),
+                    "-nostdinc++", paste0("-idirafter", dirs))
+    }
   }
   if (!is.null(args$isysroot)) {
     cli_args <- c(cli_args, "-isysroot", args$isysroot)
