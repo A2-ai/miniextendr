@@ -851,16 +851,16 @@ pub struct TraitDispatchEntry {
 unsafe impl Sync for TraitDispatchEntry {}
 unsafe impl Send for TraitDispatchEntry {}
 
-/// ALTREP class registration entry: fn pointer + `#[no_mangle]` symbol name.
+/// ALTREP registration function and its reference in the wasm32 snapshot.
 ///
 /// See [`static@MX_ALTREP_REGISTRATIONS`] for context.
 #[repr(C)]
 pub struct AltrepRegistration {
     /// Registration function called inside the package-init unwind boundary.
     pub register: extern "C-unwind" fn(),
-    /// Symbol name of `register` (e.g. `"__mx_altrep_reg_MyType"`). Consumed by
-    /// the host-time WASM snapshot writer to emit `extern "C-unwind" { fn <symbol>(); }`
-    /// declarations in `wasm_registry.rs`.
+    /// Absolute Rust path for a framework built-in, or the bare C symbol for a
+    /// package registration whose Rust module may be private. The host writes
+    /// this reference into the wasm registry.
     pub symbol: &'static str,
 }
 
@@ -905,7 +905,7 @@ pub unsafe extern "C" fn universal_query(ptr: *mut mx_erased, trait_tag: mx_tag)
 ///
 /// Must be called from R's main thread during `R_init_*`.
 /// `dll` must be a valid pointer provided by R.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo) {
     // 1. Register ALTREP classes (skip during wrapper generation)
     //
