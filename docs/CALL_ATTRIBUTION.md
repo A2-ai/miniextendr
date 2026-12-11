@@ -171,8 +171,7 @@ call_attr_caller_impl <- function(x, .call = NULL) {
   if (!isTRUE(is.integer(x))) .miniextendr_arg_error("x", "must be integer", .mx_call)
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", .mx_call)
   .val <- .Call(C_mypkg_call_attr_caller_impl, .call = .mx_call, x)
-  if (inherits(.val, "rust_condition_value") && ...) return(.miniextendr_raise_condition(.val, .mx_call))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 ```
 
@@ -499,8 +498,7 @@ no_call_verb <- function(x, mode = c("Fast", "Safe", "Debug")) {
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1", NULL)
   mode <- .miniextendr_match_arg(mode, c("Fast", "Safe", "Debug"), "mode", NULL)
   .val <- .Call(C_mypkg_no_call_verb, .call = FALSE, x, mode)
-  if (inherits(.val, "rust_condition_value") && ...) return(.miniextendr_raise_condition(.val, NULL))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, NULL) else .val
 }
 ```
 

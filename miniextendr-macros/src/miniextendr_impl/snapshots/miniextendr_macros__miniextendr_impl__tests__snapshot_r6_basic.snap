@@ -39,8 +39,7 @@ Counter <- R6::R6Class("Counter",
 #' @description Get the current value
 Counter$set("public", "get", function() {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 
 # Counter::increment (<unspecified>:1:1)

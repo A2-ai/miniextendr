@@ -50,22 +50,16 @@ fn sidecar_accessors_reraise_tagged_conditions() {
 
     for cs in ALL_CLASS_SYSTEMS {
         let out = generate_r_wrapper_for_slot(cs, "T", "f", getter_c, Some(setter_c), true, true);
-        assert_eq!(
-            out.matches(".miniextendr_raise_condition(.val, sys.call())")
-                .count(),
-            2,
-            "{cs:?} getter+setter should each carry the condition guard:\n{out}"
+        assert!(out.contains(".miniextendr_value(.val, sys.call()) else .val"));
+        assert!(
+            out.contains("return(.miniextendr_raise_condition(.val, sys.call()))"),
+            "{out}"
         );
         // A computed field gets the getter only (#1883).
         let out = generate_r_wrapper_for_slot(cs, "T", "f", getter_c, None, true, true);
         assert!(out.contains("T_get_f <- function(x)"), "{out}");
         assert!(!out.contains("T_set_f"), "{out}");
-        assert_eq!(
-            out.matches(".miniextendr_raise_condition(.val, sys.call())")
-                .count(),
-            1,
-            "{cs:?} computed getter should carry the condition guard:\n{out}"
-        );
+        assert!(out.contains(".miniextendr_value(.val, sys.call()) else .val"));
     }
 }
 
@@ -190,11 +184,13 @@ fn sidecar_class_integration_reraises_tagged_conditions() {
 
     for cs in [ClassSystem::R6, ClassSystem::S7] {
         let out = generate_class_integration_r_code(cs, "T", &slots, &Default::default());
-        assert_eq!(
-            out.matches(".miniextendr_raise_condition(.val, sys.call())")
-                .count(),
-            2,
-            "{cs:?} integration getter+setter should each carry the condition guard:\n{out}"
+        assert!(
+            out.contains(".miniextendr_value(.val, sys.call()) else .val"),
+            "{out}"
+        );
+        assert!(
+            out.contains("return(.miniextendr_raise_condition(.val, sys.call()))"),
+            "{out}"
         );
         assert!(
             !out.contains(".call ="),
@@ -1455,7 +1451,7 @@ fn read_only_fields_get_refusing_bindings_and_setterless_properties() {
         )),
         "{s7}"
     );
-    assert!(s7.contains("          .val\n        }\n    ),\n"), "{s7}");
+    assert!(s7.contains(" else .val\n        }\n    ),\n"), "{s7}");
 
     // The S7 `@prop` entries say which properties have no setter, so the
     // wrapper writer takes no `Engine_set_level` name for them.

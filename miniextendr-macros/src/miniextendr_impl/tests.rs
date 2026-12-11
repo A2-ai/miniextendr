@@ -3105,8 +3105,7 @@ fn r6_deep_clone_is_not_a_public_method() {
         wrapper.contains(
             "Counter$set(\"private\", \"deep_clone\", function(name, value) { .val <- \
              .Call(C_miniextendr_macros_Counter__clone_field, .call = NULL, private$.ptr, name, value); \
-             if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) \
-             return(.miniextendr_raise_condition(.val, NULL)); .val })"
+             if (inherits(.val, \"rust_condition_value\")) .miniextendr_value(.val, NULL) else .val })"
         ),
         "{wrapper}"
     );
@@ -4287,7 +4286,10 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     assert_eq!(last("add"), "invisible(self)");
     assert_eq!(last("peek"), "invisible(.val)");
     assert_eq!(last("snapshot"), "invisible(Counter$new(.ptr = .val))");
-    assert_eq!(last("loud_unit"), ".val");
+    assert_eq!(
+        last("loud_unit"),
+        crate::method_return_builder::plain_return("", "sys.call()")
+    );
     assert_eq!(last("agreeing"), "invisible(.val)");
 
     // The C wrapper unwraps the newtype before conversion (`.0`).
@@ -5099,8 +5101,7 @@ fn s7_property_validator() {
         wrapper.contains(
             "validator = function(value) { .val <- \
              .Call(C_miniextendr_macros_Score__validate_score, .call = NULL, value); \
-             if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) \
-             return(.miniextendr_raise_condition(.val, NULL)); .val }"
+             if (inherits(.val, \"rust_condition_value\")) .miniextendr_value(.val, NULL) else .val }"
         ),
         "{wrapper}"
     );
@@ -9027,7 +9028,14 @@ fn s3_field_methods() {
         wrapper
             .matches(".miniextendr_raise_condition(.val, environment())")
             .count(),
-        10,
+        7,
+        "{wrapper}"
+    );
+    assert_eq!(
+        wrapper
+            .matches(".miniextendr_value(.val, environment())")
+            .count(),
+        3,
         "{wrapper}"
     );
     assert!(

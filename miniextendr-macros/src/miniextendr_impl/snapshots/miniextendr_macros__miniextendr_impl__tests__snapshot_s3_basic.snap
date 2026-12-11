@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 5198
 expression: generate_s3_r_wrapper(&parsed)
 ---
 # Counter::new (<unspecified>:1:1)
@@ -53,8 +52,7 @@ if (!base::exists("get", mode = "function")) {
 #' @export
 get.Counter <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__get, .call = environment(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 # Counter::increment (<unspecified>:1:1)

@@ -34,8 +34,7 @@ Child <- R6::R6Class("Child", inherit = .__MX_CLASS_REF_ParentClass__,
 #' @description Method `greet`.
 Child$set("public", "greet", function() {
   .val <- .Call(C_miniextendr_macros_Child__greet, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 
 Child$lock()

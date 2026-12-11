@@ -484,14 +484,10 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             .build();
         // The clone's field is the returned value, so a tagged condition is
         // raised, never stored (#1675).
-        let raise = crate::method_return_builder::condition_check_lines_with_default(
-            "",
-            crate::r_wrapper_builder::CallAttribution::NoCall.raise_default(),
-        )
-        .concat();
+        let value = crate::method_return_builder::plain_return("", "NULL");
         lines.push(String::new());
         lines.push(format!(
-            "{class_name}$set(\"private\", \"deep_clone\", function(name, value) {{ .val <- {deep_clone_call}; {raise}; .val }})"
+            "{class_name}$set(\"private\", \"deep_clone\", function(name, value) {{ .val <- {deep_clone_call}; {value} }})"
         ));
     }
 

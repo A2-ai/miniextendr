@@ -705,7 +705,10 @@ fn test_s7_trait_impl_void_shortcut_returns_self() {
         result
     );
     assert!(
-        result.contains("invisible(.val)"),
+        result.contains(&format!(
+            "invisible({})",
+            crate::method_return_builder::plain_return("", "sys.call()")
+        )),
         "marked value method should return invisible(.val), got:\n{}",
         result
     );

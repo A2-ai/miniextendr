@@ -43,27 +43,25 @@ pub fn condition_check_lines_with_default(indent: &str, raise_default: &str) -> 
     )]
 }
 
-/// Generate an inline R error-check block for single-expression contexts (S7, S4).
-///
-/// Returns a multi-line block string: `{ .val <- <call_expr>; if (...) return(...); <inner> }`.
-/// Used where the class system requires a single expression rather than separate lines
-/// (e.g., S7 property definitions, S4 method bodies).
-///
-/// - `call_expr`: The `.Call()` expression to evaluate
-/// - `inner`: The final expression to return after the error check passes
-/// - `indent`: Leading whitespace for the inner lines (e.g., `"    "` for 4-space)
-pub fn condition_check_inline_block(call_expr: &str, inner: &str, indent: &str) -> String {
+/// A visible return that needs no wrapping. Only a value with the transport
+/// class enters the helper, where its marker distinguishes conditions from
+/// user values carrying the same class. The fallback stays in the wrapper.
+pub(crate) fn plain_return(indent: &str, call_default: &str) -> String {
     format!(
-        "{{\n{indent}.val <- {call_expr}\n\
-         {indent}if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, sys.call()))\n\
-         {indent}{inner}\n  \
-         }}"
+        "{indent}if (inherits(.val, \"rust_condition_value\")) .miniextendr_value(.val, {call_default}) else .val"
     )
+}
+
+/// Generate an inline R error-check block for single-expression contexts (S7, S4).
+pub fn condition_check_inline_block(call_expr: &str, inner: &str, indent: &str) -> String {
+    let body = standalone_body(call_expr, inner, indent);
+    format!("{{\n{indent}{body}\n  }}")
 }
 
 /// Generate a standalone-function R wrapper body.
 ///
-/// Returns the full body string: `.val <- <call_expr>; if (...) return(...); <final_return>`.
+/// The body assigns the native result once. A plain return checks for a condition
+/// in its final expression. Other return expressions run after an early-exit guard.
 /// Used for top-level `#[miniextendr]` functions (not class methods).
 ///
 /// - `call_expr`: The `.Call()` expression to evaluate
@@ -83,11 +81,15 @@ pub fn standalone_body_with_call_default(
     indent: &str,
     call_default: &str,
 ) -> String {
-    format!(
-        ".val <- {call_expr}\n\
-         {indent}if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, {call_default}))\n\
-         {indent}{final_return}"
-    )
+    let tail = if final_return == ".val" {
+        plain_return(indent, call_default)
+    } else {
+        format!(
+            "{}\n{indent}{final_return}",
+            condition_check_lines_with_default(indent, call_default).join("\n")
+        )
+    };
+    format!(".val <- {call_expr}\n{tail}")
 }
 // endregion
 
@@ -189,17 +191,13 @@ impl ReturnStrategy {
     }
 }
 
-/// Class-specific tail closures, one per [`ReturnStrategy`] variant.
+/// The two return strategies whose tails depend on the class system.
 ///
 /// Each closure receives `(indent, class_name)` and produces the tail lines that
 /// run after `.val <- <call_expr>` and the condition check (both emitted by
 /// [`MethodReturnBuilder::build_with_tails`]). The tail therefore always
 /// references `.val` directly.
 ///
-/// `class_name` is `""` for [`ReturnStrategy::ChainableMutation`],
-/// [`ReturnStrategy::ReturnOtherClass`],
-/// [`ReturnStrategy::ReturnOtherClassList`], and [`ReturnStrategy::Direct`] —
-/// those tails should not use it.
 #[allow(clippy::type_complexity)]
 struct ReturnTails<'a> {
     /// Tail for [`ReturnStrategy::ReturnSelf`].
@@ -210,10 +208,6 @@ struct ReturnTails<'a> {
     ///
     /// Parameters: `(indent) -> lines`
     chain_tail: Box<dyn Fn(&str) -> Vec<String> + 'a>,
-    /// Tail for [`ReturnStrategy::Direct`].
-    ///
-    /// Parameters: `(indent) -> lines`
-    direct_tail: Box<dyn Fn(&str) -> Vec<String> + 'a>,
 }
 
 /// Builder for generating R method body lines with appropriate return handling.
@@ -453,6 +447,13 @@ impl MethodReturnBuilder {
         let call_expr = &self.call_expr;
 
         let mut lines = vec![format!("{}.val <- {}", indent, call_expr)];
+        if self.strategy == ReturnStrategy::Direct
+            && self.explicit_wrap.is_none()
+            && !self.invisible
+        {
+            lines.push(plain_return(&indent, &self.raise_default));
+            return lines;
+        }
         lines.extend(condition_check_lines_with_default(
             &indent,
             &self.raise_default,
@@ -488,7 +489,7 @@ impl MethodReturnBuilder {
                 lines.push(format!("{}{}", indent, self.return_other_class_list_expr()));
             }
             ReturnStrategy::Direct => {
-                lines.extend((tails.direct_tail)(&indent));
+                lines.push(format!("{indent}.val"));
             }
         }
         self.apply_visibility(lines)
@@ -513,7 +514,6 @@ impl MethodReturnBuilder {
                 ]
             }),
             chain_tail: Box::new(move |indent| vec![format!("{}{}", indent, chain_var)]),
-            direct_tail: Box::new(|indent| vec![format!("{}.val", indent)]),
         })
     }
 }
@@ -532,7 +532,6 @@ impl MethodReturnBuilder {
                 vec![format!("{}{}$new(.ptr = .val)", indent, class_name)]
             }),
             chain_tail: Box::new(|indent| vec![format!("{}self", indent)]),
-            direct_tail: Box::new(|indent| vec![format!("{}.val", indent)]),
         })
     }
 
@@ -551,7 +550,6 @@ impl MethodReturnBuilder {
                 )]
             }),
             chain_tail: Box::new(move |indent| vec![format!("{}{}", indent, chain_var)]),
-            direct_tail: Box::new(|indent| vec![format!("{}.val", indent)]),
         })
     }
 
@@ -575,7 +573,6 @@ impl MethodReturnBuilder {
                 vec![format!("{}{}(.ptr = .val)", indent, class_name)]
             }),
             chain_tail: Box::new(move |indent| vec![format!("{}{}", indent, chain_var)]),
-            direct_tail: Box::new(|indent| vec![format!("{}.val", indent)]),
         })
     }
 
@@ -597,7 +594,6 @@ impl MethodReturnBuilder {
                 )]
             }),
             chain_tail: Box::new(|indent| vec![format!("{indent}{chain_var}")]),
-            direct_tail: Box::new(|indent| vec![format!("{}.val", indent)]),
         })
     }
 

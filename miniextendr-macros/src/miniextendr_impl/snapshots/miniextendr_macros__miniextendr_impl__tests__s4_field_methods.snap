@@ -38,8 +38,7 @@ methods::setMethod("$", "Engine", function(x, name) {
     .rdata_no_field_Engine(name, environment(), "Engine")
   }
   .val <- .rdata_get_Engine(x@ptr, name)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 })
 
 #' @rdname Engine
@@ -71,6 +70,5 @@ if (!exists("s4_size", where = topenv(environment()), inherits = FALSE)) methods
 #' @exportMethod s4_size
 methods::setMethod("s4_size", "Engine", function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Engine__size, .call = sys.call(), x@ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })

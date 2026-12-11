@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 8928
 expression: "generate_s3_r_wrapper(&inferred_reading(ClassSystem::S3))"
 ---
 # Reading::from_value (<unspecified>:1:1)
@@ -54,8 +53,7 @@ if (!base::exists("value", mode = "function")) {
 #' @export
 value.Reading <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Reading__value, .call = environment(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
 }
 
 # Reading::from_value (<unspecified>:1:1)

@@ -10,7 +10,7 @@
 //! silent 3-of-6-step prelude omission (missing `precondition_checks` /
 //! `match_arg_prelude`) relative to inherent methods.
 
-use super::{TraitMethod, trait_method_body_lines};
+use super::TraitMethod;
 use crate::miniextendr_impl::ClassSystem;
 
 /// How the trait wrappers of `class_system` name the class of `type_ident`:
@@ -292,7 +292,22 @@ impl<'a> TraitMethodContext<'a> {
                 .build();
         }
         if !self.returns_self() {
-            return trait_method_body_lines(call, "  ", raise_default);
+            let mut lines = vec![format!("  .val <- {call}")];
+            if self.method.has_self && self.method.returns_unit() {
+                // finish_instance_body appends the receiver for chaining.
+                lines.extend(
+                    crate::method_return_builder::condition_check_lines_with_default(
+                        "  ",
+                        raise_default,
+                    ),
+                );
+            } else {
+                lines.push(crate::method_return_builder::plain_return(
+                    "  ",
+                    raise_default,
+                ));
+            }
+            return lines;
         }
         let builder = crate::MethodReturnBuilder::new(call.to_string())
             .with_raise_default(raise_default)

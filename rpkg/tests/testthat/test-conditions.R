@@ -1,5 +1,24 @@
 # Tests for the condition macro system and AsRError
 
+test_that("a plain wrapper returns lookalikes and signals only a marked condition", {
+  for (value in list(NULL, structure(1L, class = "ordinary"),
+                     structure(list(), class = "rust_condition_value"),
+                     structure(list(), `__rust_condition__` = TRUE))) {
+    expect_identical(withVisible(conv_sexp_arg(value)), list(value = value, visible = TRUE))
+  }
+
+  value <- structure(list(error = "test warning", kind = "warning"),
+                     class = "rust_condition_value", `__rust_condition__` = TRUE)
+  seen <- NULL
+  result <- withCallingHandlers(withVisible(conv_sexp_arg(value)), warning = function(w) {
+    seen <<- w
+    invokeRestart("muffleWarning")
+  })
+  expect_s3_class(seen, "rust_warning")
+  expect_identical(conditionCall(seen), quote(conv_sexp_arg(value)))
+  expect_identical(result, list(value = NULL, visible = FALSE))
+})
+
 # region: AsRError structured error adapter (legacy path)
 
 test_that("AsRError propagates parse error", {
