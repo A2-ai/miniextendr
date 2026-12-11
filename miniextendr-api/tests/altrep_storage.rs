@@ -237,3 +237,32 @@ fn materialized_length_tracks_the_r_buffer() {
         assert_eq!(<Vec<bool> as Altrep>::length(x.get()), 2);
     });
 }
+
+#[test]
+fn integer_range_sort_keeps_missing_values_at_the_requested_end() {
+    use miniextendr_api::{SexpExt, expression::RCall};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let start = i64::from(i32::MIN);
+        let x = OwnedProtect::new((start..start + 3).into_sexp_altrep());
+        let ordinary = OwnedProtect::new(vec![i32::MIN, i32::MIN + 1, i32::MIN + 2].into_sexp());
+        for na_last in [true, false] {
+            let flag = OwnedProtect::new(na_last.into_sexp());
+            let sort = |input| {
+                OwnedProtect::new(
+                    RCall::new("sort")
+                        .arg(input)
+                        .named_arg("na.last", flag.get())
+                        .eval_base()
+                        .unwrap(),
+                )
+            };
+            let expected = sort(ordinary.get());
+            let actual = sort(x.get());
+            assert!(
+                actual.get().is_identical(expected.get()),
+                "na.last={na_last}"
+            );
+        }
+    });
+}
