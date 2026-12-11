@@ -625,8 +625,11 @@ reserved name from `data()` raises a `rust_error` describing the clash.
 The same trait classes argument-conversion failures: when a parameter type's
 `TryFromSexp::Error` implements `RConditionData`, a failed conversion raises
 its classes and fields with `kind = "conversion"`, the parameter's name as
-`e$param` and its Rust type as `e$rust_type`. The R-side argument checks raise
-the same condition (#1591). See
+`e$param` and its Rust type as `e$rust_type`. The generated `rust_type` is a
+display label. For example, `Vec<i32>` and `::std::vec::Vec<i32>` keep their
+respective spellings even though they name the same type. A handler can catch
+the condition class and inspect `e$param` to identify the argument. R-side
+argument checks use the same condition classes (#1591). See
 [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors).
 
 It classes failed return conversions too: every `IntoR::Error` implements
