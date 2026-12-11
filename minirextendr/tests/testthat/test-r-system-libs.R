@@ -1,6 +1,8 @@
 test_that("native link flags keep target paths, frameworks and library order", {
   helper <- new.env(parent = globalenv())
   sys.source(system.file("templates/rpkg/tools/cargo-native.R", package = "minirextendr"), helper)
+  expect_equal(helper$library_dirs(c("-L", "/first provider", "-L/second", "-lm", "-L/first provider")),
+               c("/first provider", "/second"))
   script <- function(out, paths) sprintf(
     '{"reason":"build-script-executed","out_dir":"%s","linked_paths":[%s]}',
     out, paste(sprintf('"%s"', paths), collapse = ","))

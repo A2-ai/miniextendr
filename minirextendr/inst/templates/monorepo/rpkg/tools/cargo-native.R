@@ -57,8 +57,11 @@ set_target_env <- function(key, target, value) {
 }
 
 library_dirs <- function(flags) {
-  following <- which(flags == "-L") + 1L
-  unique(c(sub("^-L", "", grep("^-L.", flags, value = TRUE)), flags[following[following <= length(flags)]]))
+  indexes <- which(startsWith(flags, "-L"))
+  dirs <- sub("^-L", "", flags[indexes])
+  separate <- !nzchar(dirs)
+  dirs[separate] <- flags[indexes[separate] + 1L]
+  unique(dirs[!is.na(dirs) & nzchar(dirs)])
 }
 
 # Provide the same search roots to existing pkg-config/system-deps build
@@ -67,7 +70,7 @@ library_dirs <- function(flags) {
 pkg_environment <- function(target, host, soft, ldflags) {
   cross <- target != host
   dirs <- library_dirs(ldflags)
-  dirs <- unique(c(if (nzchar(soft)) file.path(soft, "lib"), dirs))
+  dirs <- unique(c(dirs, if (nzchar(soft)) file.path(soft, "lib")))
   pcdirs <- file.path(dirs, "pkgconfig")
   relative <- !grepl("^(/|[A-Za-z]:)", slashes(pcdirs))
   pcdirs[relative] <- file.path("..", pcdirs[relative])
