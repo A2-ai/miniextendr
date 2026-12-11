@@ -180,6 +180,7 @@ lives in `tools/detect-features.R`; configure passes the result to cargo via
 |---|---|
 | Build fails, function missing in R, segfault, GC bug, lint error | `miniextendr-debugging` |
 | R ↔ Rust type mapping, NA handling, Option, vectors | `miniextendr-conversions` |
+| Expose an external Rust value through Serde remote derive and public getters | `miniextendr-serde-remote` |
 | Expose a Rust struct as an R6/S3/S4/S7/vctrs class | `miniextendr-classes` |
 | data.frame ↔ Vec<Row>, DataFrameRow derive, builders | `miniextendr-dataframe` |
 | Rayon, spawned threads, `!Send` R handles, thread control | `miniextendr-parallel` |
