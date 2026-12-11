@@ -48,6 +48,13 @@ mod impl_gates {
     impl Host {
         pub fn new() -> Self { Host }
 
+        #[cfg_attr(any(), miniextendr(no_na(hidden)))]
+        pub fn read(
+            &self,
+            #[cfg(any())] hidden: MissingType,
+            #[cfg_attr(all(), cfg(all()))] value: i32,
+        ) -> i32 { value }
+
         #[cfg(any())]
         pub fn hidden(&self, _x: MissingType) -> MissingType { unreachable!() }
 
@@ -67,7 +74,7 @@ mod trait_gates {
 
     #[miniextendr]
     pub trait Shape {
-        fn area(&self) -> f64;
+        fn area(&self, #[cfg(any())] hidden: MissingType, #[cfg(all())] scale: f64) -> f64;
 
         #[cfg(any())]
         fn hidden(&self) -> MissingType;
@@ -90,7 +97,7 @@ mod trait_gates {
     #[miniextendr(env)]
     impl Shape for Square {
         #[cfg(all())]
-        fn area(&self) -> f64 { 1.0 }
+        fn area(&self, #[cfg(any())] hidden: MissingType, #[cfg(all())] scale: f64) -> f64 { scale }
 
         #[cfg(any())]
         fn area(&self) -> f64 { 2.0 }

@@ -26,7 +26,11 @@ macro_rules! gated_class {
             pub fn new(_value: MissingType) -> Self { unreachable!() }
 
             #[cfg(all())]
-            pub fn cfg_value(&self) -> i32 { self.value }
+            pub fn cfg_value(
+                &self,
+                #[cfg(any())] _removed: MissingType,
+                #[cfg_attr(all(), cfg(any()))] _nested: MissingType,
+            ) -> i32 { self.value }
 
             #[cfg(any())]
             #[miniextendr($system(check_interrupt))]
@@ -83,7 +87,7 @@ mod vctrs {
         }
 
         #[cfg(all())]
-        pub fn cfg_value(values: Vec<f64>) -> f64 {
+        pub fn cfg_value(#[cfg(any())] _removed: MissingType, values: Vec<f64>) -> f64 {
             values[0]
         }
 
@@ -156,7 +160,7 @@ pub fn cfg_gate_mode(#[miniextendr(match_arg)] mode: CfgGateMode) -> String {
 #[miniextendr]
 pub trait CfgGateShape {
     /// The shape's area.
-    fn area(&self) -> f64;
+    fn area(&self, #[cfg(any())] _removed: MissingType, #[cfg(all())] scale: f64) -> f64;
 
     /// Gated off.
     #[cfg(any())]
@@ -180,8 +184,8 @@ impl CfgGateSquare {
 #[miniextendr(env, noexport)]
 impl CfgGateShape for CfgGateSquare {
     #[cfg(all())]
-    fn area(&self) -> f64 {
-        self.side * self.side
+    fn area(&self, #[cfg(any())] _removed: MissingType, #[cfg(all())] scale: f64) -> f64 {
+        scale * self.side * self.side
     }
 
     #[cfg(any())]

@@ -18,7 +18,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Attribute, Item, Meta, Token, punctuated::Punctuated};
+use syn::{Attribute, FnArg, Item, Meta, Signature, Token, punctuated::Punctuated};
 
 /// Re-enter `#[miniextendr(attr)]` on both resolutions of the item's first
 /// member gate, or return `None` when no member carries one.
@@ -27,19 +27,34 @@ pub(crate) fn select(attr: &TokenStream, item: &Item) -> syn::Result<Option<Toke
         let Some(attrs) = member_attrs(item, member) else {
             continue;
         };
-        let Some(position) = attrs
-            .iter()
-            .position(|gate| gate.path().is_ident("cfg") || gate.path().is_ident("cfg_attr"))
-        else {
+        // Resolve the containing method first: its own gate may remove the
+        // method or supply an option that names one of its parameters.
+        let gate = first_gate(attrs).map(|gate| (None, gate)).or_else(|| {
+            let sig = match item {
+                Item::Impl(item) => match &item.items[member] {
+                    syn::ImplItem::Fn(method) => &method.sig,
+                    _ => return None,
+                },
+                Item::Trait(item) => match &item.items[member] {
+                    syn::TraitItem::Fn(method) => &method.sig,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            sig.inputs
+                .iter()
+                .enumerate()
+                .find_map(|(index, arg)| first_gate(arg_attrs(arg)).map(|gate| (Some(index), gate)))
+        });
+        let Some((parameter, (position, gate))) = gate else {
             continue;
         };
-        let gate = &attrs[position];
         let mut enabled = item.clone();
         let mut disabled = item.clone();
-        let enabled_attrs = member_attrs_mut(&mut enabled, member);
+        let enabled_attrs = member_attrs_mut(&mut enabled, member, parameter);
         enabled_attrs.remove(position);
         let predicate = if gate.path().is_ident("cfg") {
-            remove_member(&mut disabled, member);
+            remove_member(&mut disabled, member, parameter);
             gate.parse_args::<Meta>()?
         } else {
             let mut args = gate
@@ -52,7 +67,7 @@ pub(crate) fn select(attr: &TokenStream, item: &Item) -> syn::Result<Option<Toke
                 position..position,
                 args.map(|meta| -> Attribute { syn::parse_quote!(#[#meta]) }),
             );
-            member_attrs_mut(&mut disabled, member).remove(position);
+            member_attrs_mut(&mut disabled, member, parameter).remove(position);
             predicate
         };
         return Ok(Some(quote! {
@@ -68,7 +83,42 @@ pub(crate) fn select(attr: &TokenStream, item: &Item) -> syn::Result<Option<Toke
     Ok(None)
 }
 
-/// Number of gateable members: function parameters, impl and trait items, enum
+fn first_gate(attrs: &[Attribute]) -> Option<(usize, &Attribute)> {
+    attrs
+        .iter()
+        .enumerate()
+        .find(|(_, gate)| gate.path().is_ident("cfg") || gate.path().is_ident("cfg_attr"))
+}
+
+fn arg_attrs(arg: &FnArg) -> &[Attribute] {
+    match arg {
+        FnArg::Receiver(receiver) => &receiver.attrs,
+        FnArg::Typed(typed) => &typed.attrs,
+    }
+}
+
+fn arg_attrs_mut(arg: &mut FnArg) -> &mut Vec<Attribute> {
+    match arg {
+        FnArg::Receiver(receiver) => &mut receiver.attrs,
+        FnArg::Typed(typed) => &mut typed.attrs,
+    }
+}
+
+fn method_sig_mut(item: &mut Item, member: usize) -> &mut Signature {
+    match item {
+        Item::Impl(item) => match &mut item.items[member] {
+            syn::ImplItem::Fn(method) => &mut method.sig,
+            _ => unreachable!(),
+        },
+        Item::Trait(item) => match &mut item.items[member] {
+            syn::TraitItem::Fn(method) => &mut method.sig,
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    }
+}
+
+/// Number of top-level gateable members: function parameters, impl and trait items, enum
 /// variants, struct fields.
 fn member_count(item: &Item) -> usize {
     match item {
@@ -81,12 +131,9 @@ fn member_count(item: &Item) -> usize {
     }
 }
 
-fn member_attrs(item: &Item, member: usize) -> Option<&Vec<Attribute>> {
+fn member_attrs(item: &Item, member: usize) -> Option<&[Attribute]> {
     match item {
-        Item::Fn(item) => Some(match &item.sig.inputs[member] {
-            syn::FnArg::Receiver(receiver) => &receiver.attrs,
-            syn::FnArg::Typed(typed) => &typed.attrs,
-        }),
+        Item::Fn(item) => Some(arg_attrs(&item.sig.inputs[member])),
         Item::Impl(item) => match &item.items[member] {
             syn::ImplItem::Fn(member) => Some(&member.attrs),
             syn::ImplItem::Const(member) => Some(&member.attrs),
@@ -102,18 +149,26 @@ fn member_attrs(item: &Item, member: usize) -> Option<&Vec<Attribute>> {
             _ => None,
         },
         Item::Enum(item) => Some(&item.variants[member].attrs),
-        Item::Struct(item) => item.fields.iter().nth(member).map(|field| &field.attrs),
+        Item::Struct(item) => item
+            .fields
+            .iter()
+            .nth(member)
+            .map(|field| field.attrs.as_slice()),
         _ => None,
     }
 }
 
 /// Only called for a member `member_attrs` returned.
-fn member_attrs_mut(item: &mut Item, member: usize) -> &mut Vec<Attribute> {
+fn member_attrs_mut(
+    item: &mut Item,
+    member: usize,
+    parameter: Option<usize>,
+) -> &mut Vec<Attribute> {
+    if let Some(index) = parameter {
+        return arg_attrs_mut(&mut method_sig_mut(item, member).inputs[index]);
+    }
     match item {
-        Item::Fn(item) => match &mut item.sig.inputs[member] {
-            syn::FnArg::Receiver(receiver) => &mut receiver.attrs,
-            syn::FnArg::Typed(typed) => &mut typed.attrs,
-        },
+        Item::Fn(item) => arg_attrs_mut(&mut item.sig.inputs[member]),
         Item::Impl(item) => match &mut item.items[member] {
             syn::ImplItem::Fn(member) => &mut member.attrs,
             syn::ImplItem::Const(member) => &mut member.attrs,
@@ -134,7 +189,11 @@ fn member_attrs_mut(item: &mut Item, member: usize) -> &mut Vec<Attribute> {
     }
 }
 
-fn remove_member(item: &mut Item, member: usize) {
+fn remove_member(item: &mut Item, member: usize, parameter: Option<usize>) {
+    if let Some(index) = parameter {
+        remove_at(&mut method_sig_mut(item, member).inputs, index);
+        return;
+    }
     match item {
         Item::Fn(item) => remove_at(&mut item.sig.inputs, member),
         Item::Impl(item) => {
