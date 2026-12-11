@@ -174,11 +174,12 @@ where
     if !cached.is_null_ptr() {
         return cached;
     }
-    let data = unsafe { T::altrep_extract_ref(x) };
     let index = usize::try_from(i).expect("ALTREP element index is non-negative");
-    let value = match data.elt(index) {
-        Some(s) => unsafe { checked_mkchar(s) },
-        None => crate::SEXP::na_string(),
+    let value = unsafe {
+        T::with_altrep_data(x, |data| match data.elt(index) {
+            Some(s) => checked_mkchar(s),
+            None => crate::SEXP::na_string(),
+        })
     };
     cache.set_string_elt(i, value);
     value

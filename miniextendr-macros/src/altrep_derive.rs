@@ -280,7 +280,7 @@ struct AltrepFamilyConfig<'a> {
 /// | `serialize` | Flag | Enable `Serialized_state` and `Unserialize` method registration for ALTREP serialization support. Not on generic structs (#2364). |
 /// | `duplicate = "clone"` | String | Keep ALTREP on duplication: clone the owner (requires `Clone`) and copy the R cache. Omission retains R's default, which materializes an ordinary vector. |
 /// | `subset` | Flag | Enable `Extract_subset` method registration. Mutually exclusive with `dataptr`. Supported on all atomic families. Not supported for List. |
-/// | `unsafe` | Flag | Set native-read guard to `Unsafe` -- no panic protection. Allocating bridges stay protected. |
+/// | `unsafe` | Flag | Set native-read guard to `Unsafe` for trivial native reads. Allocating bridges stay protected. |
 /// | `rust_unwind` | Flag | Set native-read guard to `RustUnwind` -- `catch_unwind` only; reads must not call fallible R APIs. |
 /// | `r_unwind` | Flag | Set guard mode to `RUnwind` (default) -- uses `with_r_unwind_protect` for safe R API calls. |
 /// | `class = "name"` | `String` | Override the ALTREP class name (default: struct name). |
@@ -305,7 +305,7 @@ struct AltrepAttrs {
     /// Collected option flags (`dataptr`, `serialize`, `subset`) passed to the runtime macro.
     lowlevel_options: Vec<syn::Ident>,
     /// Guard mode override for ALTREP trampoline callbacks. Maps to `AltrepGuard` variants:
-    /// - `Unsafe` -- no protection
+    /// - `Unsafe` -- trivial native reads with no deferred conditions
     /// - `RustUnwind` -- `catch_unwind` only
     /// - `RUnwind` -- `with_r_unwind_protect` (default)
     guard: Option<syn::Ident>,
@@ -1168,13 +1168,8 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
     let lowlevel_impl = if !attrs.generate_lowlevel {
         quote! {}
     } else {
-        // Direct emit (#933). The non-serialize arm inlines the body of the
-        // retired `impl_altlist_from_data!` delegation: `__impl_altrep_base!`
-        // with an explicit guard is token-identical to that macro's
-        // hand-written `Altrep` impl, and the `elt` body matches its
-        // `altrep_extract_ref` path. The serialize arm keeps its historical
-        // `altrep_data1_as` elt body — switching it to `AltrepExtract` would
-        // change behaviour for types that override extraction.
+        // A serializable list reads the typed data1 slot and returns nil when
+        // the owner is unavailable. Other lists use their class's extraction.
         let target = shape::brace_target(name, generics);
         let guard = attrs
             .guard
@@ -1196,20 +1191,16 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
-                    // No `RefCell` borrow for the ALTREP data1 read, until #2103.
-                    unsafe { ::miniextendr_api::altrep_data1_as::<#name #ty_generics>(x) }
-                        .map(|d| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(unsafe { d.as_ref_unchecked() }, i.max(0) as usize))
-                        .unwrap_or(::miniextendr_api::SEXP::nil())
+                    unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<#name #ty_generics, _, true>(x, |data|
+                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, i.max(0) as usize)
+                    ) }.unwrap_or_else(::miniextendr_api::SEXP::nil)
                 }
             }
         } else {
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
-                    let data = unsafe {
-                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::altrep_extract_ref(x)
-                    };
-                    <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, i.max(0) as usize)
+                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data(x, |data| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, i.max(0) as usize)) }
                 }
             }
         };

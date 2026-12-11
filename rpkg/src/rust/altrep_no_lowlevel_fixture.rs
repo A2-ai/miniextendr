@@ -72,11 +72,17 @@ pub struct ElementOnlyInts {
 
 impl miniextendr_api::altrep_traits::Altrep for ElementOnlyInts {
     fn length(x: SEXP) -> miniextendr_api::R_xlen_t {
-        let data = unsafe { Self::altrep_extract_ref(x) };
-        if data.fail_length {
-            miniextendr_api::error!(class = "scalar_length_error", "length callback failed");
+        unsafe {
+            Self::with_altrep_data(x, |data| {
+                if data.fail_length {
+                    miniextendr_api::error!(
+                        class = "scalar_length_error",
+                        "length callback failed"
+                    );
+                }
+                miniextendr_api::R_xlen_t::try_from(data.values.len()).unwrap()
+            })
         }
-        miniextendr_api::R_xlen_t::try_from(data.values.len()).unwrap()
     }
 }
 
@@ -86,8 +92,7 @@ impl miniextendr_api::altrep_traits::AltInteger for ElementOnlyInts {
     const HAS_ELT: bool = true;
 
     fn elt(x: SEXP, i: miniextendr_api::R_xlen_t) -> i32 {
-        let data = unsafe { Self::altrep_extract_ref(x) };
-        data.values[usize::try_from(i).unwrap()]
+        unsafe { Self::with_altrep_data(x, |data| data.values[usize::try_from(i).unwrap()]) }
     }
 }
 

@@ -15,8 +15,7 @@ use crate::SEXP;
 ///
 /// Only data2 (cache) accessors are exposed here; data1 (storage) is
 /// accessed via the `AltrepExtract` trait or the standalone free functions
-/// `altrep_data1_as` / `altrep_data1_as_unchecked` / `altrep_data1_mut` /
-/// `altrep_data1_mut_unchecked`.
+/// `altrep_data1_as` and `altrep_data1_as_unchecked`.
 pub trait AltrepSexpExt {
     /// Get the raw SEXP in the ALTREP data2 slot.
     ///

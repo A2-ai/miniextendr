@@ -1900,35 +1900,6 @@ impl<T: TypedExternal> ExternalPtr<T> {
         ExternalPtrMut::from_guard(&self.sexp, borrow_value_mut(self.value_cell()))
     }
 
-    /// The value, with no `RefCell` borrow: only the ALTREP `data1` paths,
-    /// whose per-element callbacks read without one until #2103 measures the
-    /// checked read.
-    ///
-    /// # Safety
-    ///
-    /// The handle must be typed, and the slot must retain the same live value
-    /// with no mutable borrow for the lifetime of the reference.
-    #[doc(hidden)]
-    #[inline]
-    pub unsafe fn as_ref_unchecked(&self) -> &T {
-        // SAFETY: the caller keeps the typed slot live and excludes mutation.
-        unsafe { &*self.value_ptr() }
-    }
-
-    /// The value mutably, with no `RefCell` borrow, like
-    /// [`as_ref_unchecked`](Self::as_ref_unchecked).
-    ///
-    /// # Safety
-    ///
-    /// The handle must be typed, and the slot must retain the same live value
-    /// with no other borrows for the lifetime of the reference.
-    #[doc(hidden)]
-    #[inline]
-    pub unsafe fn as_mut_unchecked(&mut self) -> &mut T {
-        // SAFETY: as in `as_ref_unchecked`.
-        unsafe { &mut *self.value_ptr() }
-    }
-
     /// The value's `RefCell`, which a type-erased handle doesn't point at.
     #[inline]
     fn value_cell(&self) -> &RefCell<T> {

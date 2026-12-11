@@ -58,8 +58,8 @@ the entry point, through `borrow_value` / `borrow_value_mut`, for receivers and
 for `&T` / `&mut T` / view arguments (exclusive for `&mut T` / `ExternalPtrMut`,
 shared otherwise), and hand the body plain references. An `ExternalPtr<T>`
 argument takes no borrow: it's a handle the body keeps, consumes or reads with
-`borrow()`. Only the ALTREP data1 paths read unchecked, through the hidden
-`as_ref_unchecked` / `as_mut_unchecked` (#2103).
+`borrow()`. ALTREP reads and writes take the same checked borrows for the duration of
+the callback (#2103).
 
 Writes go through the `RefCell`'s `UnsafeCell`, so a `cached_ptr` derived from
 `&RefCell<T>` (`downcast_ref`, `NonNull::from`) may be written through. Never

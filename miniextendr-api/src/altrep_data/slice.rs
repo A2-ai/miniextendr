@@ -172,14 +172,15 @@ where
             if !writable {
                 // R reads only: the shared borrow serves an owned and a
                 // borrowed slice alike.
-                return T::altrep_extract_ref(x)
-                    .altrep_slice()
-                    .as_ptr()
-                    .cast_mut()
-                    .cast();
+                return T::with_altrep_data(x, |data| {
+                    data.altrep_slice().as_ptr().cast_mut().cast()
+                });
             }
-            if let Some(values) = T::altrep_extract_mut(x).altrep_slice_mut() {
-                return values.as_mut_ptr().cast();
+            if let Some(ptr) = T::with_altrep_data_mut(x, |data| {
+                data.altrep_slice_mut()
+                    .map(|values| values.as_mut_ptr().cast())
+            }) {
+                return ptr;
             }
         }
         crate::altrep_data::materialize_altrep_data2::<S>(x)
@@ -200,7 +201,7 @@ where
             return crate::sys::DATAPTR_RO(data2);
         }
         if <T::Element as AltrepElement>::NATIVE {
-            return T::altrep_extract_ref(x).altrep_slice().as_ptr().cast();
+            return T::with_altrep_data(x, |data| data.altrep_slice().as_ptr().cast());
         }
         core::ptr::null()
     }

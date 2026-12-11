@@ -662,15 +662,13 @@ fn length(x: SEXP) -> R_xlen_t {
 | `altrep_data1_as_unchecked::<T>(x)` | Same, skips thread safety assertions |
 | `altrep_data2_as::<T>(x)` | Extract data2 as `ExternalPtr<T>` with type check |
 | `altrep_data2_as_unchecked::<T>(x)` | Same, skips thread safety assertions |
-| `altrep_data1_mut::<T>(x)` | Mutable `&'static mut T` reference from data1 |
-| `altrep_data1_mut_unchecked::<T>(x)` | Same, skips thread safety assertions |
 
 The `_unchecked` variants are for performance-critical ALTREP callbacks where you are guaranteed to be on the main thread.
 
-`altrep_data1_mut` and the ALTREP derives' data extraction read the value
-without borrowing its `RefCell`, so a class method or argument holding the
-same object exclusively doesn't stop them (#2103). A handle from
-`altrep_data1_as` / `altrep_data2_as` is read with `borrow()`, like any other.
+The typed handles root the selected slot. Use `borrow()` to read it and
+`borrow_mut()` to edit it. Generated ALTREP callbacks share those borrow
+checks with class methods and arguments. Conflicting access raises
+`miniextendr_borrow_conflict`.
 
 ## RSidecar (R Data Fields)
 

@@ -93,7 +93,7 @@ The default across all families is `r_unwind` (i.e., `AltrepGuard::RUnwind`).
 Declared in `miniextendr-api/src/altrep_traits.rs`:
 
 ```
-AltrepGuard::Unsafe      — no protection
+AltrepGuard::Unsafe      — trivial native reads without deferred conditions
 AltrepGuard::RustUnwind  — catch_unwind
 AltrepGuard::RUnwind     — with_r_unwind_protect (default)
 ```
@@ -271,7 +271,7 @@ Never enable `dataptr` and `subset` together — they are mutually exclusive by 
 
 - **ALTREP callback calls R API but guard is `rust_unwind`**: if R's allocator longjmps inside your callback (e.g., out-of-memory), `catch_unwind` does not catch longjmps, and Rust destructors do not run. Use `r_unwind` for any callback that calls R API.
 
-- **Forgetting `AltrepExtract` for custom storage**: the trampolines call `altrep_extract_ref(x)` and `altrep_extract_mut(x)` to get `&T` and `&mut T` from the SEXP. If your type is not backed by `TypedExternal`, the blanket impl does not apply; you must implement `AltrepExtract` yourself.
+- **Forgetting `AltrepExtract` for custom storage**: the trampolines call `with_altrep_data(x, read)` and `with_altrep_data_mut(x, edit)` to borrow storage for one operation. If your type is not backed by `TypedExternal`, the blanket impl does not apply; you must implement `AltrepExtract` yourself.
 
 - **GC discipline in `elt` callbacks**: the `elt` callback for string ALTREP allocates a fresh CHARSXP with `Rf_mkCharLenCE`. If you then store that CHARSXP in a temporary before returning, it must be protected across any subsequent R API call that could trigger GC. Use `OwnedProtect` or pass directly to the return. See `miniextendr-ffi` for the protection model.
 

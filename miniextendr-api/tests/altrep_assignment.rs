@@ -58,7 +58,11 @@ impl miniextendr_api::altrep_data::AltrepDataptr<i32> for CowVec {
 }
 impl Altrep for LiveVec {
     fn length(x: SEXP) -> miniextendr_api::R_xlen_t {
-        unsafe { Self::altrep_extract_ref(x).0.len().try_into().unwrap() }
+        unsafe {
+            Self::with_altrep_data(x, |data| data.0.len())
+                .try_into()
+                .unwrap()
+        }
     }
     const HAS_DUPLICATE: bool = true;
     fn duplicate(x: SEXP, _: bool) -> SEXP {
@@ -72,20 +76,19 @@ impl Altrep for LiveVec {
 // ordinary vector's header as ALTREP data1.
 unsafe extern "C-unwind" fn grow_live_vec(x: SEXP, size: SEXP) -> SEXP {
     let size = usize::try_from_sexp(size).unwrap();
-    let Ok(mut view) = LiveVecMut::try_from_sexp(x) else {
+    let Ok(view) = LiveVecMut::try_from_sexp(x) else {
         return SEXP::nil();
     };
-    let data = &mut (*view).0;
-    data.edit(|values| values.resize(size, 99));
+    view.borrow_mut().0.edit(|values| values.resize(size, 99));
     x
 }
 
 unsafe extern "C-unwind" fn grow_cow_value(x: SEXP, size: SEXP) -> SEXP {
     let size = usize::try_from_sexp(size).unwrap();
-    let Ok(mut view) = CowVecMut::try_from_sexp(x) else {
+    let Ok(view) = CowVecMut::try_from_sexp(x) else {
         return SEXP::nil();
     };
-    (*view).0.to_mut().resize(size, 99);
+    view.borrow_mut().0.to_mut().resize(size, 99);
     x
 }
 
@@ -126,9 +129,8 @@ unsafe fn assignment_env(
 fn replacement_function_refreshes_a_live_vec_after_capacity_growth() {
     r_test_utils::with_r_thread(|| unsafe {
         let x = OwnedProtect::new(LiveVec(vec![10i32, 20].into()).into_sexp());
-        let old_capacity = <LiveVec as AltrepExtract>::altrep_extract_ref(x.get())
-            .0
-            .capacity();
+        let old_capacity =
+            <LiveVec as AltrepExtract>::with_altrep_data(x.get(), |data| data.0.capacity());
         let old_ptr = <LiveVec as AltVec>::dataptr(x.get(), false);
         let env = assignment_env(x.get(), grow_live_vec);
         r_eval_str(
@@ -143,9 +145,10 @@ fn replacement_function_refreshes_a_live_vec_after_capacity_growth() {
         .unwrap();
         let current_ptr = <LiveVec as AltVec>::dataptr(x.get(), false);
         assert_eq!(<LiveVec as Altrep>::length(x.get()), 4096);
-        let data = <LiveVec as AltrepExtract>::altrep_extract_ref(x.get());
-        assert!(data.0.capacity() > old_capacity);
-        assert_eq!(data.0.as_slice().as_ptr().cast(), current_ptr.cast_const());
+        <LiveVec as AltrepExtract>::with_altrep_data(x.get(), |data| {
+            assert!(data.0.capacity() > old_capacity);
+            assert_eq!(data.0.as_slice().as_ptr().cast(), current_ptr.cast_const());
+        });
         // The old allocation survives the shared owner's edit boundary.
         assert_ne!(old_ptr, current_ptr);
         assert_eq!(*old_ptr.cast::<i32>(), 10);
@@ -170,10 +173,11 @@ fn replacement_function_can_detach_cow_and_preserve_the_old_alias() {
         )
         .unwrap();
         let replacement = OwnedProtect::new(r_eval_str("x", env.get()).unwrap());
-        let data = <CowVec as AltrepExtract>::altrep_extract_ref(replacement.get());
-        assert!(replacement.get().is_altrep());
-        assert!(matches!(data.0, Cow::Owned(_)));
-        assert_eq!(data.0.len(), 4096);
+        <CowVec as AltrepExtract>::with_altrep_data(replacement.get(), |data| {
+            assert!(replacement.get().is_altrep());
+            assert!(matches!(data.0, Cow::Owned(_)));
+            assert_eq!(data.0.len(), 4096);
+        });
         assert_ne!(
             old_ptr,
             <CowVec as AltVec>::dataptr(replacement.get(), false)
@@ -203,9 +207,10 @@ fn ordinary_element_replacement_preserves_cow_altrep_and_the_old_pointer() {
         let replacement = OwnedProtect::new(r_eval_str("x", env.get()).unwrap());
         assert!(replacement.get().is_altrep());
         assert_ne!(replacement.get(), x.get());
-        let data = <CowVec as AltrepExtract>::altrep_extract_ref(replacement.get());
-        assert!(matches!(data.0, Cow::Owned(_)));
-        assert_eq!(&*data.0, &[77, 20]);
+        <CowVec as AltrepExtract>::with_altrep_data(replacement.get(), |data| {
+            assert!(matches!(data.0, Cow::Owned(_)));
+            assert_eq!(&*data.0, &[77, 20]);
+        });
         // Unlike the live-view policy, CoW preserves already exposed storage
         // on the old object: it can still be read after the replacement call.
         assert_eq!(*old_ptr.cast::<i32>(), 10);

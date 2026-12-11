@@ -16,12 +16,12 @@ impl AltrepLen for Tagged<[i32]> {
 
 // Custom storage can extract a DST without erasing its slice metadata.
 impl AltrepExtract for Tagged<[i32]> {
-    unsafe fn altrep_extract_ref(x: SEXP) -> &'static Self {
-        unsafe { <Box<Tagged<[i32]>> as AltrepExtract>::altrep_extract_ref(x) }
+    unsafe fn with_altrep_data<R>(x: SEXP, read: impl FnOnce(&Self) -> R) -> R {
+        unsafe { <Box<Self> as AltrepExtract>::with_altrep_data(x, |owner| read(owner)) }
     }
 
-    unsafe fn altrep_extract_mut(x: SEXP) -> &'static mut Self {
-        unsafe { <Box<Tagged<[i32]>> as AltrepExtract>::altrep_extract_mut(x) }
+    unsafe fn with_altrep_data_mut<R>(x: SEXP, edit: impl FnOnce(&mut Self) -> R) -> R {
+        unsafe { <Box<Self> as AltrepExtract>::with_altrep_data_mut(x, |owner| edit(owner)) }
     }
 }
 
@@ -143,11 +143,12 @@ fn custom_dst_owner_reaches_r_and_extracts_a_view_with_metadata() {
         let original = marker.values.as_ptr();
         let x = OwnedProtect::new(marker.into_sexp());
         assert!(x.get().is_altrep());
-        let view = Tagged::<[i32]>::altrep_extract_ref(x.get());
-        assert_eq!(view.tag, 11);
-        assert_eq!(view.values.as_ptr(), original);
-        assert_eq!(view.values.len(), 3);
-        Tagged::<[i32]>::altrep_extract_mut(x.get()).values[1] = 77;
+        Tagged::<[i32]>::with_altrep_data(x.get(), |view| {
+            assert_eq!(view.tag, 11);
+            assert_eq!(view.values.as_ptr(), original);
+            assert_eq!(view.values.len(), 3);
+        });
+        Tagged::<[i32]>::with_altrep_data_mut(x.get(), |view| view.values[1] = 77);
         assert_eq!(<Box<Tagged<[i32]>> as AltInteger>::elt(x.get(), 1), 77);
         assert_eq!(Vec::<i32>::try_from_sexp(x.get()).unwrap(), [10, 77, 30]);
     });
