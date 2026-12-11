@@ -62,6 +62,14 @@ export the build just added. The workflow unloads it after \code{document()};
 \code{load_all()} reads the current \code{NAMESPACE}).
 }
 
+\section{Build profiles}{
+
+pkgbuild's "debug build" message describes its C/C++ compiler flags.
+Cargo uses the Rust profile selected by configure. The scaffold defaults to
+\code{release}. Set \code{CARGO_PROFILE=dev} in the environment before calling
+\code{miniextendr_build()} to use the Rust development profile for the build.
+}
+
 \section{Vendoring}{
 
 Nothing here vendors. Every step works on the source tree in place, where

@@ -102,6 +102,20 @@ new_state <- function(dev_loaded = TRUE) {
   state
 }
 
+test_that("the compile step distinguishes the configured Rust profile from native flags", {
+  skip_if_not_installed("pkgbuild")
+  pkg <- make_build_pkg_root()
+  on.exit(unlink(pkg, recursive = TRUE), add = TRUE)
+  dir.create(file.path(pkg, "src"))
+  local_mocked_bindings(compile_dll = function(...) invisible(), .package = "pkgbuild")
+  for (profile in c("release", "dev", "profiling")) {
+    writeLines(paste("CARGO_PROFILE         =", profile), file.path(pkg, "src", "Makevars"))
+    output <- capture_messages(minirextendr:::compile_and_generate_wrappers(pkg))
+    expect_match(paste(output, collapse = " "), profile, fixed = TRUE)
+    expect_match(paste(output, collapse = " "), "C/C++ compiler flags", fixed = TRUE)
+  }
+})
+
 test_that("miniextendr_build(): compiles + regenerates wrappers, documents, then installs exactly once, in that order", {
   skip_if_not_installed("pkgbuild")
   skip_if_not_installed("devtools")

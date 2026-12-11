@@ -125,6 +125,12 @@ miniextendr_configure <- function(path = ".") {
 #' `library()` then loads the installed package (or, with `install = FALSE`,
 #' `load_all()` reads the current `NAMESPACE`).
 #'
+#' @section Build profiles:
+#' pkgbuild's "debug build" message describes its C/C++ compiler flags.
+#' Cargo uses the Rust profile selected by configure. The scaffold defaults to
+#' `release`. Set `CARGO_PROFILE=dev` in the environment before calling
+#' `miniextendr_build()` to use the Rust development profile for the build.
+#'
 #' @section Vendoring:
 #' Nothing here vendors. Every step works on the source tree in place, where
 #' path dependencies resolve as written; registry and Git dependencies resolve
@@ -223,6 +229,18 @@ unload_dev_namespace <- function(pkg_path) {
 #'   `R/*-wrappers.R` behind.
 #' @keywords internal
 compile_and_generate_wrappers <- function(pkg_path) {
+  makevars <- file.path(pkg_path, "src", "Makevars")
+  if (file.exists(makevars)) {
+    profile <- grep("^CARGO_PROFILE[[:blank:]]*=", readLines(makevars, warn = FALSE),
+                    value = TRUE)
+    if (length(profile) == 1L) {
+      profile <- trimws(sub("^[^=]*=", "", profile))
+      cli::cli_alert_info(paste(
+        "Rust uses the {.val {profile}} Cargo profile.",
+        "pkgbuild's {.val debug build} message describes the C/C++ compiler flags."
+      ))
+    }
+  }
   tryCatch(
     pkgbuild::compile_dll(pkg_path, force = TRUE, quiet = FALSE),
     error = function(e) {
