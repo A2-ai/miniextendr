@@ -2955,7 +2955,7 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
                     if export {
                         result.push_str(&format!("#' @exportMethod {generic}\n"));
                     }
-                } else {
+                } else if kind == "S7" {
                     // A reused generic keeps its provider's help page. The method
                     // block handles the namespace export, including for @noRd classes.
                     result.push_str(&format!(
