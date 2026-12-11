@@ -3579,7 +3579,7 @@ IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
  R_HOME="$R_HOME"
 CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG" SED="$SED"
-ABS_RPKG_SRC="$abs_rpkg_src" CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"
+CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"
 
 _ACEOF
 
@@ -4176,8 +4176,6 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
   if test ! -f "src/rust/Cargo.lock"; then
     $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
   fi
-
-      touch "$ABS_RPKG_SRC/rust/Cargo.toml"
  ;;
 
   esac
