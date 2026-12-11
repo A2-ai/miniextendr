@@ -188,8 +188,8 @@ macro_rules! impl_write {
             flush_writer(&mut self.inner)
         }
 
-        fn close(&mut self) {
-            flush_writer(&mut self.inner);
+        fn close(&mut self) -> std::io::Result<()> {
+            retry(|| self.inner.flush())
         }
     };
 }
