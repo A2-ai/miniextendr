@@ -2127,10 +2127,10 @@ fn validate_convert_param(ty: &syn::Type, conflicting: bool) -> syn::Result<()> 
     let reference = crate::externalptr_args::conversion_reference(ty).ok_or_else(|| {
         syn::Error::new_spanned(
             ty,
-            "`convert` requires `&T`, `&mut T`, or an Option of either",
+            "`convert` requires `&T`, `&mut T`, or an Option or Nullable of either",
         )
     })?;
-    if is_dots_type(crate::type_inspect::option_inner_type(ty).unwrap_or(ty))
+    if is_dots_type(crate::type_inspect::optional_inner_type(ty).unwrap_or(ty))
         || matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self"))
     {
         return Err(syn::Error::new_spanned(

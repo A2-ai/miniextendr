@@ -1002,7 +1002,7 @@ fn computed_getter_path(get: &syn::LitStr, struct_name: &Ident) -> syn::Result<s
 /// known views and containers: aliases and user-defined wrappers are opaque to
 /// a derive, and a generic argument alone need not be stored (PhantomData).
 fn contains_unrooted_r_view(ty: &syn::Type) -> bool {
-    if crate::type_inspect::is_rooted_reference(ty) {
+    if crate::type_inspect::is_rooted_reference(ty, false) {
         return true;
     }
     match ty {

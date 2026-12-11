@@ -66,8 +66,8 @@ pub(crate) fn native_borrow_checks<'a>(
         let input = quote! { unsafe { *#argv.add(#index) } };
         values.push(quote! { (*#argv.add(#index), #name) });
         guarded_values.push(quote! { (#input, #name) });
-        let rooted =
-            crate::type_inspect::is_rooted_view(ty) || crate::type_inspect::is_rooted_reference(ty);
+        let rooted = crate::type_inspect::is_rooted_view(ty)
+            || crate::type_inspect::is_rooted_reference(ty, convert);
         let target = targets.map(|targets| &targets[index]);
         if !rooted {
             let prepare = match target {
@@ -207,7 +207,7 @@ pub(crate) fn argument(
             false,
         )
     } else if crate::type_inspect::is_rooted_view(ty)
-        || crate::type_inspect::is_rooted_reference(ty)
+        || crate::type_inspect::is_rooted_reference(ty, convert)
     {
         if let Some(stmt) = crate::type_inspect::static_rooted_view_binding(name, ty) {
             return stmt;

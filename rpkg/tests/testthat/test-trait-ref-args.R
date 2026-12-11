@@ -18,6 +18,8 @@ test_that("inherited defaults borrow an external argument, take dots and convert
   host <- miniextendr:::RefArgDefaultHost$new(10L)
   other <- miniextendr:::RefArgOther$new(5L)
   expect_identical(host$DefaultRefArgs$default_peek(other), 15L)
+  expect_identical(host$DefaultRefArgs$default_nullable(other, 1:3), 21L)
+  expect_identical(host$DefaultRefArgs$default_nullable(NULL, NULL), 10L)
   expect_identical(host$DefaultRefArgs$default_count(1, 2), 2L)
   expect_identical(host$DefaultRefArgs$default_total(c(1L, 2L, 3L)), 16L)
   expect_identical(host$GenericDefaultRefArgs$generic_default_peek(other), 5L)
@@ -56,7 +58,7 @@ test_that("trait Views pass the external value as its object and the dots as the
     miniextendr:::trait_ref_args_through_view(),
     c(15L, 17L, 17L, -1L, 3L, 0L)
   )
-  expect_identical(miniextendr:::trait_ref_args_defaults_through_view(), c(15L, 3L, 16L))
+  expect_identical(miniextendr:::trait_ref_args_defaults_through_view(), c(15L, 3L, 16L, 21L))
 })
 
 test_that("trait Views with external arguments survive GC torture", {
@@ -73,7 +75,7 @@ test_that("trait Views with external arguments survive GC torture", {
   }
   gctorture(FALSE)
   expect_identical(view, c(15L, 17L, 17L, -1L, 3L, 0L))
-  expect_identical(defaults, c(15L, 3L, 16L))
+  expect_identical(defaults, c(15L, 3L, 16L, 21L))
   expect_identical(peeked, 15L)
   expect_identical(counted, 2L)
 })

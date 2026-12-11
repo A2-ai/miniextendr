@@ -3,7 +3,7 @@ use super::*;
 fn arg(ty: syn::Type) -> Option<(String, bool, Mode)> {
     external_arg(&ty).map(|arg| {
         let value = &arg.value;
-        (quote!(#value).to_string(), arg.optional, arg.mode)
+        (quote!(#value).to_string(), arg.optional.is_some(), arg.mode)
     })
 }
 

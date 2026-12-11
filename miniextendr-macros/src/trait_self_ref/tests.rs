@@ -97,10 +97,9 @@ fn shim_arguments_by_kind() {
     let own = read(syn::parse_quote!(&Self), None, false);
     assert!(own.contains("ExternalPtr < Host >"), "{own}");
     let converted = read(syn::parse_quote!(&Values), None, true);
-    assert!(
-        converted.contains("prepared :: convert :: < & Values >"),
-        "{converted}"
-    );
+    assert!(converted.contains("try_from_root"), "{converted}");
+    let nullable = read(syn::parse_quote!(Nullable<&Values>), Some(&target), true);
+    assert!(nullable.contains("__mx_type_x . rooted ("), "{nullable}");
 }
 
 /// The borrow names `T` unless a witness inferred the handle's type.
