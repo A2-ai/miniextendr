@@ -1983,9 +1983,54 @@ impl_option_set_try_from_sexp!(
 
 // region: Nested vector conversions (list of vectors)
 
+/// Conversion methods for a vector whose rows are separate R objects.
+macro_rules! list_element_conversions {
+    ($elem:ty, $nullable:literal, $position:literal) => {
+        fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
+            Self::__mx_try_from_sexp_with_check(sexp, &$crate::from_r::no_element_check)
+        }
+
+        unsafe fn try_from_sexp_unchecked(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
+            unsafe {
+                Self::__mx_try_from_sexp_unchecked_with_check(
+                    sexp,
+                    &$crate::from_r::no_element_check,
+                )
+            }
+        }
+
+        fn __mx_try_from_sexp_with_check(
+            sexp: $crate::SEXP,
+            check: &$crate::from_r::ElementCheck<'_>,
+        ) -> Result<Self, $crate::from_r::SexpError> {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+                if !$nullable || !elem.is_nil() {
+                    check(elem)?;
+                }
+                <$elem as $crate::from_r::TryFromSexp>::try_from_sexp(elem).map_err(Into::into)
+            })
+        }
+
+        unsafe fn __mx_try_from_sexp_unchecked_with_check(
+            sexp: $crate::SEXP,
+            check: &$crate::from_r::ElementCheck<'_>,
+        ) -> Result<Self, $crate::from_r::SexpError> {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+                if !$nullable || !elem.is_nil() {
+                    check(elem)?;
+                }
+                unsafe { <$elem as $crate::from_r::TryFromSexp>::try_from_sexp_unchecked(elem) }
+                    .map_err(Into::into)
+            })
+        }
+    };
+}
+pub(crate) use list_element_conversions;
+
 /// Convert R list (VECSXP) to `Vec<Vec<T>>`.
 ///
-/// Each element of the R list must be convertible to `Vec<T>`.
+/// Each row must be convertible to `Vec<T>`. Failures identify the rows and
+/// retain any element positions from the row conversion.
 impl<T> TryFromSexp for Vec<Vec<T>>
 where
     Vec<T>: TryFromSexp,
@@ -1996,19 +2041,7 @@ where
 
     type Error = SexpError;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        map_vecsxp_with(sexp, |_i, elem| {
-            Vec::<T>::try_from_sexp(elem).map_err(Into::into)
-        })
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe {
-            map_vecsxp_with_unchecked(sexp, |_i, elem| {
-                Vec::<T>::try_from_sexp_unchecked(elem).map_err(Into::into)
-            })
-        }
-    }
+    list_element_conversions!(Vec<T>, false, "row");
 }
 // endregion
 
@@ -2509,7 +2542,7 @@ pub(crate) fn map_strsxp_with<U>(
             Err(e) => errors.push(i, e),
         }
     }
-    errors.into_result(result)
+    errors.into_result(result, "element")
 }
 
 /// Shared scalar-STRSXP prologue: type-check + `len == 1` + `string_elt(0)`.
@@ -2597,36 +2630,6 @@ pub(crate) fn map_vecsxp_with<U>(
     let mut result = Vec::with_capacity(len);
     for i in 0..len {
         let elem = sexp.vector_elt(i as crate::R_xlen_t);
-        result.push(map(i, elem)?);
-    }
-    Ok(result)
-}
-
-/// Unchecked-FFI variant of [`map_vecsxp_with`] — uses `len_unchecked` /
-/// `vector_elt_unchecked` for the type-check and walk.
-///
-/// # Safety
-///
-/// Must be called from R's main thread (same contract as
-/// [`TryFromSexp::try_from_sexp_unchecked`]).
-#[inline]
-pub(crate) unsafe fn map_vecsxp_with_unchecked<U>(
-    sexp: SEXP,
-    mut map: impl FnMut(usize, SEXP) -> Result<U, SexpError>,
-) -> Result<Vec<U>, SexpError> {
-    let actual = sexp.type_of();
-    if actual != SEXPTYPE::VECSXP {
-        return Err(SexpTypeError {
-            expected: SEXPTYPE::VECSXP,
-            actual,
-        }
-        .into());
-    }
-
-    let len = unsafe { sexp.len_unchecked() };
-    let mut result = Vec::with_capacity(len);
-    for i in 0..len {
-        let elem = unsafe { sexp.vector_elt_unchecked(i as crate::R_xlen_t) };
         result.push(map(i, elem)?);
     }
     Ok(result)
@@ -2970,19 +2973,7 @@ impl<T: TypedExternal> TryFromSexp for Option<ExternalPtr<T>> {
 impl<T: TypedExternal> TryFromSexp for Vec<ExternalPtr<T>> {
     type Error = SexpError;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        map_vecsxp_with(sexp, |_i, elem| {
-            <ExternalPtr<T> as TryFromSexp>::try_from_sexp(elem)
-        })
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe {
-            map_vecsxp_with_unchecked(sexp, |_i, elem| {
-                <ExternalPtr<T> as TryFromSexp>::try_from_sexp_unchecked(elem)
-            })
-        }
-    }
+    list_element_conversions!(ExternalPtr<T>, false, "element");
 }
 
 /// Convert an R list (VECSXP) of external pointers / `NULL`s to
@@ -2991,19 +2982,7 @@ impl<T: TypedExternal> TryFromSexp for Vec<ExternalPtr<T>> {
 impl<T: TypedExternal> TryFromSexp for Vec<Option<ExternalPtr<T>>> {
     type Error = SexpError;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        map_vecsxp_with(sexp, |_i, elem| {
-            <Option<ExternalPtr<T>> as TryFromSexp>::try_from_sexp(elem)
-        })
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe {
-            map_vecsxp_with_unchecked(sexp, |_i, elem| {
-                <Option<ExternalPtr<T>> as TryFromSexp>::try_from_sexp_unchecked(elem)
-            })
-        }
-    }
+    list_element_conversions!(Option<ExternalPtr<T>>, true, "element");
 }
 // endregion
 
@@ -3206,51 +3185,7 @@ macro_rules! impl_vec_try_from_sexp_list {
 
             type Error = $crate::from_r::SexpError;
 
-            fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
-                use $crate::from_r::SexpTypeError;
-                use $crate::{SEXPTYPE, SexpExt};
-
-                let actual = sexp.type_of();
-                if actual != SEXPTYPE::VECSXP {
-                    return Err(SexpTypeError {
-                        expected: SEXPTYPE::VECSXP,
-                        actual,
-                    }
-                    .into());
-                }
-
-                let len = sexp.len();
-                let mut result = Vec::with_capacity(len);
-                for i in 0..len {
-                    let elem = sexp.vector_elt(i as $crate::R_xlen_t);
-                    result.push(<$t as $crate::from_r::TryFromSexp>::try_from_sexp(elem)?);
-                }
-                Ok(result)
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
-                use $crate::from_r::SexpTypeError;
-                use $crate::{SEXPTYPE, SexpExt};
-
-                let actual = sexp.type_of();
-                if actual != SEXPTYPE::VECSXP {
-                    return Err(SexpTypeError {
-                        expected: SEXPTYPE::VECSXP,
-                        actual,
-                    }
-                    .into());
-                }
-
-                let len = unsafe { sexp.len_unchecked() };
-                let mut result = Vec::with_capacity(len);
-                for i in 0..len {
-                    let elem = unsafe { sexp.vector_elt_unchecked(i as $crate::R_xlen_t) };
-                    result.push(unsafe {
-                        <$t as $crate::from_r::TryFromSexp>::try_from_sexp_unchecked(elem)?
-                    });
-                }
-                Ok(result)
-            }
+            $crate::from_r::list_element_conversions!($t, false, "element");
         }
     };
 }
@@ -3273,61 +3208,7 @@ macro_rules! impl_vec_option_try_from_sexp_list {
 
             type Error = $crate::from_r::SexpError;
 
-            fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
-                use $crate::from_r::SexpTypeError;
-                use $crate::{SEXPTYPE, SexpExt};
-
-                let actual = sexp.type_of();
-                if actual != SEXPTYPE::VECSXP {
-                    return Err(SexpTypeError {
-                        expected: SEXPTYPE::VECSXP,
-                        actual,
-                    }
-                    .into());
-                }
-
-                let len = sexp.len();
-                let mut result = Vec::with_capacity(len);
-                for i in 0..len {
-                    let elem = sexp.vector_elt(i as $crate::R_xlen_t);
-                    if elem == $crate::SEXP::nil() {
-                        result.push(None);
-                    } else {
-                        result.push(Some(<$t as $crate::from_r::TryFromSexp>::try_from_sexp(
-                            elem,
-                        )?));
-                    }
-                }
-                Ok(result)
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
-                use $crate::from_r::SexpTypeError;
-                use $crate::{SEXPTYPE, SexpExt};
-
-                let actual = sexp.type_of();
-                if actual != SEXPTYPE::VECSXP {
-                    return Err(SexpTypeError {
-                        expected: SEXPTYPE::VECSXP,
-                        actual,
-                    }
-                    .into());
-                }
-
-                let len = unsafe { sexp.len_unchecked() };
-                let mut result = Vec::with_capacity(len);
-                for i in 0..len {
-                    let elem = unsafe { sexp.vector_elt_unchecked(i as $crate::R_xlen_t) };
-                    if elem == $crate::SEXP::nil() {
-                        result.push(None);
-                    } else {
-                        result.push(Some(unsafe {
-                            <$t as $crate::from_r::TryFromSexp>::try_from_sexp_unchecked(elem)?
-                        }));
-                    }
-                }
-                Ok(result)
-            }
+            $crate::from_r::list_element_conversions!(Option<$t>, true, "element");
         }
     };
 }
@@ -3421,6 +3302,10 @@ impl BatchedErrors {
     ///
     /// `NA is not allowed (elements 2, 4); value out of range (element 3)`
     pub fn element_message(&self) -> String {
+        self.position_message("element")
+    }
+
+    fn position_message(&self, position: &str) -> String {
         debug_assert!(self.total > 0, "batching zero conversion errors");
         let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
         for (index, reason) in &self.listed {
@@ -3435,7 +3320,7 @@ impl BatchedErrors {
                 msg.push_str("; ");
             }
             msg.push_str(reason);
-            push_element_positions(&mut msg, indices.iter().copied());
+            push_positions(&mut msg, position, indices.iter().copied());
         }
         self.write_more_tail(&mut msg);
         msg
@@ -3464,7 +3349,11 @@ impl BatchedErrors {
             }
             let _ = write!(msg, "{value:?}");
         }
-        push_element_positions(&mut msg, self.listed.iter().map(|(index, _)| *index));
+        push_positions(
+            &mut msg,
+            "element",
+            self.listed.iter().map(|(index, _)| *index),
+        );
         self.write_more_tail(&mut msg);
         msg
     }
@@ -3473,16 +3362,11 @@ impl BatchedErrors {
 /// Append ` (element 2)` / ` (elements 2, 5)` for the given 0-based indices,
 /// numbered as R counts them. The one spelling of an element position in a
 /// conversion message.
-pub(crate) fn push_element_positions(
-    msg: &mut String,
-    indices: impl ExactSizeIterator<Item = usize>,
-) {
+fn push_positions(msg: &mut String, position: &str, indices: impl ExactSizeIterator<Item = usize>) {
     use std::fmt::Write;
-    msg.push_str(if indices.len() == 1 {
-        " (element "
-    } else {
-        " (elements "
-    });
+    msg.push_str(" (");
+    msg.push_str(position);
+    msg.push_str(if indices.len() == 1 { " " } else { "s " });
     for (k, index) in indices.enumerate() {
         if k > 0 {
             msg.push_str(", ");
@@ -3543,15 +3427,17 @@ impl ElementErrors {
     }
 
     /// The values read, or the one error for every failure recorded.
-    pub(crate) fn into_result<T>(self, values: T) -> Result<T, SexpError> {
+    pub(crate) fn into_result<T>(self, values: T, position: &str) -> Result<T, SexpError> {
         if self.batch.is_empty() {
             return Ok(values);
         }
         if !self.refused {
-            return Err(self.batch.into_element_error());
+            return Err(SexpError::InvalidValue(
+                self.batch.position_message(position),
+            ));
         }
         let mut error =
-            crate::condition::RError::new(self.batch.element_message()).class(self.class);
+            crate::condition::RError::new(self.batch.position_message(position)).class(self.class);
         for (name, value) in self.data {
             error = error.data(name, value);
         }
@@ -3565,6 +3451,15 @@ impl ElementErrors {
 /// `VECSXP` is a type error, and no element is read.
 pub(crate) fn map_vecsxp_batched<U>(
     sexp: SEXP,
+    read: impl FnMut(SEXP) -> Result<U, SexpError>,
+) -> Result<Vec<U>, SexpError> {
+    map_vecsxp_batched_as(sexp, "element", read)
+}
+
+/// Name the outer positions as rows when the elements have positions of their own.
+pub(crate) fn map_vecsxp_batched_as<U>(
+    sexp: SEXP,
+    position: &str,
     mut read: impl FnMut(SEXP) -> Result<U, SexpError>,
 ) -> Result<Vec<U>, SexpError> {
     let actual = sexp.type_of();
@@ -3585,14 +3480,14 @@ pub(crate) fn map_vecsxp_batched<U>(
             Err(e) => errors.push(i, e),
         }
     }
-    errors.into_result(values)
+    errors.into_result(values, position)
 }
 
 /// ` (element <k>)` for one 0-based `index`: the position suffix of a single
 /// per-element failure, as [`BatchedErrors`] writes it.
 pub(crate) fn element_position(index: usize) -> String {
     let mut s = String::new();
-    push_element_positions(&mut s, std::iter::once(index));
+    push_positions(&mut s, "element", std::iter::once(index));
     s
 }
 
