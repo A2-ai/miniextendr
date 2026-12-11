@@ -1398,7 +1398,6 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
     // from the same type table as an argument's, else from the error at run
     // time, else `invalid '<field>' argument`
     // (`rust_conversion_builder::conversion_value_tokens`).
-    let crate_class = crate::crate_config::conversion_error_class();
     // A `Sidecar<T>` slot converts and reports its `T`.
     let value_ty = sidecar_inner_type(&slot.ty).unwrap_or(&slot.ty);
     let rust_type = crate::type_inspect::type_display(value_ty);
@@ -1424,7 +1423,6 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                 nullable: crate::type_inspect::is_optional_type(ty),
                 rust_type: &rust_type,
             },
-            &crate::rust_conversion_builder::class_slice(&crate_class),
             &quote::quote!(::core::option::Option::None),
             syn::spanned::Spanned::span(ty),
         )

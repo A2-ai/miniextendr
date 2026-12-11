@@ -43,9 +43,6 @@ pub struct RustConversionBuilder {
     /// type converts, then the value is wrapped (see
     /// [`Self::with_param_markers`]).
     param_markers: Vec<(String, Vec<crate::type_inspect::ParamMarker>)>,
-    /// The crate's `conversion_error_class` (`[package.metadata.miniextendr]`),
-    /// appended to every conversion condition's class vector.
-    conversion_error_class: Vec<String>,
     /// Whether `Quoted` / `Quosure` parameters are bound (a standalone fn,
     /// whose R wrapper passes them unevaluated, #1835). Elsewhere they are a
     /// compile error.
@@ -62,8 +59,7 @@ pub struct RustConversionBuilder {
 }
 
 impl RustConversionBuilder {
-    /// Create a new conversion builder, carrying the crate-level
-    /// `conversion_error_class` from the manifest (empty when unset).
+    /// Create a conversion builder with the default argument settings.
     pub fn new() -> Self {
         Self {
             inferred_types: false,
@@ -76,7 +72,6 @@ impl RustConversionBuilder {
             no_na_params: Vec::new(),
             param_markers: Vec::new(),
             formals: crate::r_wrapper_builder::Formals::default(),
-            conversion_error_class: crate::crate_config::conversion_error_class(),
             unevaluated_args: false,
             self_type: None,
             prepared_params: Vec::new(),
@@ -196,14 +191,6 @@ impl RustConversionBuilder {
     /// it such a parameter is a compile error.
     pub fn with_unevaluated_args(mut self) -> Self {
         self.unevaluated_args = true;
-        self
-    }
-
-    /// Override the crate-level conversion-error classes (the manifest's
-    /// `conversion_error_class` is read by [`Self::new`]).
-    #[cfg(test)]
-    pub fn with_conversion_error_class(mut self, classes: Vec<String>) -> Self {
-        self.conversion_error_class = classes;
         self
     }
 
@@ -357,13 +344,7 @@ impl RustConversionBuilder {
         let message = crate::r_preconditions::no_na_message(&r_name, &pat_type.ty, custom);
         let span = pat_type.ty.span();
         let has_na = quote_spanned! {span=> ::miniextendr_api::from_r::__mx_any_na(#sexp_ident) };
-        Some(na_refusal_stmt(
-            has_na,
-            &r_name,
-            &message,
-            &self.conversion_error_class,
-            span,
-        ))
+        Some(na_refusal_stmt(has_na, &r_name, &message, span))
     }
 
     /// Select the reference's conversion, including its native-borrow metadata.
@@ -546,7 +527,6 @@ impl RustConversionBuilder {
             };
         }
         let message = format!("argument \"{r_name}\" is missing, with no default");
-        let crate_class = &self.conversion_error_class;
         let call = crate::naming::call_slot_ident();
         // SAFETY (of the emitted `unsafe`): as above; the `None` arm returns
         // the tagged condition from inside the wrapper's closure, like a
@@ -559,7 +539,7 @@ impl RustConversionBuilder {
                         ::miniextendr_api::error_value::arg_check_condition_value(
                             #message,
                             #r_name,
-                            &[#(#crate_class),*],
+                            ::miniextendr_api::registry::conversion_error_class(),
                             ::core::option::Option::Some(#call),
                         )
                     };
@@ -582,14 +562,13 @@ impl RustConversionBuilder {
     ///   ([`conversion_err_arm`]), which needs that type known at that point.
     /// - `span`: Source span for error reporting
     fn conversion_stmt(
-        &self,
         try_expr: TokenStream,
         ctx: &ArgContext,
         ident: &syn::Ident,
         ty: &syn::Type,
         span: proc_macro2::Span,
     ) -> TokenStream {
-        let err_arm = conversion_err_arm(ctx, &self.conversion_error_class, span);
+        let err_arm = conversion_err_arm(ctx, span);
         quote_spanned! {span=>
             let #ident: #ty = match #try_expr {
                 ::core::result::Result::Ok(v) => v,
@@ -682,7 +661,7 @@ impl RustConversionBuilder {
         // the C wrapper borrows it after every conversion
         // (`externalptr_args::arg_borrows`).
         if let Some(external) = self.external_arg(pat_type) {
-            let err_arm = conversion_err_arm(&ctx, &self.conversion_error_class, ty.span());
+            let err_arm = conversion_err_arm(&ctx, ty.span());
             let stmt = crate::externalptr_args::handle_conversion(
                 ident,
                 sexp_ident,
@@ -732,7 +711,7 @@ impl RustConversionBuilder {
                     )
                 }
             };
-            let stmt = self.conversion_stmt(try_expr, &ctx, ident, &bound_ty, span);
+            let stmt = Self::conversion_stmt(try_expr, &ctx, ident, &bound_ty, span);
             return vec![quote! {
                 let #roots = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
                 #stmt
@@ -778,7 +757,7 @@ impl RustConversionBuilder {
                     )
                 }
             };
-            let stmt = self.conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
+            let stmt = Self::conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
             return vec![quote! { #declared #stmt }];
         }
 
@@ -803,7 +782,7 @@ impl RustConversionBuilder {
                     ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
                 }
             };
-            let owned_stmt = self.conversion_stmt(try_expr, &ctx, &owned_ident, &owned_ty, span);
+            let owned_stmt = Self::conversion_stmt(try_expr, &ctx, &owned_ident, &owned_ty, span);
             let bound_ty = crate::type_inspect::erase_lifetimes(ty);
             let borrow_stmt = quote_spanned! {span=>
                 let #ident: #bound_ty = #borrow_expr;
@@ -878,7 +857,7 @@ impl RustConversionBuilder {
                     // For &mut [T] the storage binding needs `mut`.
                     let owned_stmt = if is_mut {
                         // Need `let mut storage_ident: vec_ty = ...`; inline the mut variant.
-                        let err_arm = conversion_err_arm(&ctx, &self.conversion_error_class, span);
+                        let err_arm = conversion_err_arm(&ctx, span);
                         quote_spanned! {span=>
                             let mut #storage_ident: #vec_ty = match #try_expr {
                                 ::core::result::Result::Ok(v) => v,
@@ -886,7 +865,7 @@ impl RustConversionBuilder {
                             };
                         }
                     } else {
-                        self.conversion_stmt(try_expr, &ctx, &storage_ident, &vec_ty, span)
+                        Self::conversion_stmt(try_expr, &ctx, &storage_ident, &vec_ty, span)
                     };
                     let borrow_stmt = if is_mut {
                         quote_spanned! {span=>
@@ -922,14 +901,14 @@ impl RustConversionBuilder {
                         crate::type_inspect::erase_lifetimes(ty),
                         span,
                     );
-                    let stmt = self.conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
+                    let stmt = Self::conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
                     vec![stmt]
                 } else {
                     // &T for other types: use TryFromSexp for the reference type.
                     let span = ty.span();
                     let (try_expr, binding_ty) =
                         try_from_sexp(target.as_ref(), sexp_ident, ty.clone(), span);
-                    let stmt = self.conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
+                    let stmt = Self::conversion_stmt(try_expr, &ctx, ident, &binding_ty, span);
                     vec![stmt]
                 }
             }
@@ -950,7 +929,7 @@ impl RustConversionBuilder {
                 {
                     let span = ty.span();
                     let strict_ctx = ArgContext::strict(&r_name, ty);
-                    let stmt = self.conversion_stmt(strict_expr, &strict_ctx, ident, ty, span);
+                    let stmt = Self::conversion_stmt(strict_expr, &strict_ctx, ident, ty, span);
                     return vec![stmt];
                 }
 
@@ -967,7 +946,7 @@ impl RustConversionBuilder {
                     let span = ty.span();
                     let try_expr = layered_choice_expr(ty, leaf.clone(), sexp_ident, span);
                     let choice_ctx = ArgContext::either_choice(&r_name, ty, leaf);
-                    let stmt = self.conversion_stmt(
+                    let stmt = Self::conversion_stmt(
                         try_expr,
                         choice_ctx.as_ref().unwrap_or(&ctx),
                         ident,
@@ -991,7 +970,7 @@ impl RustConversionBuilder {
                             let try_expr = quote_spanned! {span=>
                                 ::miniextendr_api::match_arg_vec_from_sexp::<#inner_ty>(#sexp_ident)
                             };
-                            let stmt = self.conversion_stmt(try_expr, &ctx, ident, ty, span);
+                            let stmt = Self::conversion_stmt(try_expr, &ctx, ident, ty, span);
                             return vec![stmt];
                         }
                         crate::SeveralOkContainer::BoxedSlice => {
@@ -999,7 +978,7 @@ impl RustConversionBuilder {
                                 ::miniextendr_api::match_arg_vec_from_sexp::<#inner_ty>(#sexp_ident)
                                     .map(|v| v.into_boxed_slice())
                             };
-                            let stmt = self.conversion_stmt(try_expr, &ctx, ident, ty, span);
+                            let stmt = Self::conversion_stmt(try_expr, &ctx, ident, ty, span);
                             return vec![stmt];
                         }
                         crate::SeveralOkContainer::Array(n) => {
@@ -1015,14 +994,13 @@ impl RustConversionBuilder {
                                 ::miniextendr_api::match_arg_vec_from_sexp::<#inner_ty>(#sexp_ident)
                             };
                             let vec_stmt =
-                                self.conversion_stmt(try_expr, &ctx, &vec_ident, &vec_ty, span);
+                                Self::conversion_stmt(try_expr, &ctx, &vec_ident, &vec_ty, span);
                             let len_ctx = ArgContext {
                                 prefix: format!("'{r_name}' must be of length {n}"),
                                 expected_known: true,
                                 ..ctx.clone()
                             };
-                            let len_arm =
-                                conversion_err_arm(&len_ctx, &self.conversion_error_class, span);
+                            let len_arm = conversion_err_arm(&len_ctx, span);
                             let arr_stmt = quote_spanned! {span=>
                                 let #ident: #ty = match <[#inner_ty; #n]>::try_from(#vec_ident)
                                     .map_err(|v| ::std::format!("got length {}", v.len()))
@@ -1040,8 +1018,13 @@ impl RustConversionBuilder {
                             let try_expr = quote_spanned! {span=>
                                 ::miniextendr_api::match_arg_vec_from_sexp::<#inner_ty>(#sexp_ident)
                             };
-                            let owned_stmt =
-                                self.conversion_stmt(try_expr, &ctx, &storage_ident, &vec_ty, span);
+                            let owned_stmt = Self::conversion_stmt(
+                                try_expr,
+                                &ctx,
+                                &storage_ident,
+                                &vec_ty,
+                                span,
+                            );
                             let borrow_stmt = quote_spanned! {span=>
                                 let #ident: #ty = &#storage_ident;
                             };
@@ -1107,7 +1090,7 @@ impl RustConversionBuilder {
                                 }
                             }
                         };
-                        self.conversion_stmt(try_expr, &ctx, ident, ty, span)
+                        Self::conversion_stmt(try_expr, &ctx, ident, ty, span)
                     }
                     None => {
                         let (try_expr, binding_ty) = if self.prepared_params.contains(&param_name) {
@@ -1129,7 +1112,7 @@ impl RustConversionBuilder {
                             None => ctx.with_declared(ty),
                         };
                         let stmt =
-                            self.conversion_stmt(try_expr, &declared, ident, &binding_ty, span);
+                            Self::conversion_stmt(try_expr, &declared, ident, &binding_ty, span);
                         // `ty: TryFromSexp` is proven here, so a `no_na`
                         // parameter's value can be asked after the binding.
                         if let Some((_, message)) = self
@@ -1155,24 +1138,11 @@ impl RustConversionBuilder {
                                 let bind = quote_spanned! {span=>
                                     let #input = #sexp_ident;
                                 };
-                                let check = no_na_value_stmt(
-                                    ident,
-                                    Some(&input),
-                                    &r_name,
-                                    &message,
-                                    &self.conversion_error_class,
-                                    span,
-                                );
+                                let check =
+                                    no_na_value_stmt(ident, Some(&input), &r_name, &message, span);
                                 return vec![bind, stmt, check];
                             }
-                            let check = no_na_value_stmt(
-                                ident,
-                                None,
-                                &r_name,
-                                &message,
-                                &self.conversion_error_class,
-                                span,
-                            );
+                            let check = no_na_value_stmt(ident, None, &r_name, &message, span);
                             return vec![stmt, check];
                         }
                         stmt
@@ -1821,24 +1791,9 @@ impl ArgContext {
 /// otherwise; `conversion_condition_value` puts the context's prefix before
 /// it, appends the crate's `conversion_error_class` and adds `e$param` and
 /// `e$rust_type`.
-fn conversion_err_arm(
-    ctx: &ArgContext,
-    crate_class: &[String],
-    span: proc_macro2::Span,
-) -> TokenStream {
+fn conversion_err_arm(ctx: &ArgContext, span: proc_macro2::Span) -> TokenStream {
     let call = crate::naming::call_slot_ident();
-    conversion_err_arm_with_call(
-        ctx,
-        &class_slice(crate_class),
-        &quote! { ::core::option::Option::Some(#call) },
-        span,
-    )
-}
-
-/// The `&[&str]` expression for classes the macro knows: the crate's
-/// `conversion_error_class`, read where it expands.
-pub(crate) fn class_slice(classes: &[String]) -> TokenStream {
-    quote! { &[#(#classes),*] }
+    conversion_err_arm_with_call(ctx, &quote! { ::core::option::Option::Some(#call) }, span)
 }
 
 /// Trait shims have no R call slot. They return the same structured argument
@@ -1847,7 +1802,7 @@ pub(crate) fn class_slice(classes: &[String]) -> TokenStream {
 /// trait; rooted views instead derive their expectation from the error.
 ///
 /// The class is the implementing package's, read when the conversion fails
-/// (`trait_abi::conversion_error_class`): a declaration's shims expand in the
+/// (`registry::conversion_error_class`): a declaration's shims expand in the
 /// declaring crate, but run in the package that implements the trait, and
 /// raise what that package's own wrapper for the method raises.
 pub(crate) fn shim_conversion_err_arm(
@@ -1862,18 +1817,11 @@ pub(crate) fn shim_conversion_err_arm(
     } else if let Some(read_ty) = read_ty {
         ctx = ctx.with_declared(read_ty);
     }
-    conversion_err_arm_with_call(
-        &ctx,
-        &quote! { ::miniextendr_api::trait_abi::conversion_error_class() },
-        &quote! { ::core::option::Option::None },
-        ty.span(),
-    )
+    conversion_err_arm_with_call(&ctx, &quote! { ::core::option::Option::None }, ty.span())
 }
 
-/// `crate_class` is an `&[&str]` expression ([`conversion_value_tokens`]).
 fn conversion_err_arm_with_call(
     ctx: &ArgContext,
-    crate_class: &TokenStream,
     call: &TokenStream,
     span: proc_macro2::Span,
 ) -> TokenStream {
@@ -1899,7 +1847,6 @@ fn conversion_err_arm_with_call(
             nullable: *nullable,
             rust_type,
         },
-        crate_class,
         call,
         span,
     );
@@ -1927,7 +1874,6 @@ fn no_na_value_stmt(
     input: Option<&syn::Ident>,
     r_name: &str,
     message: &str,
-    crate_class: &[String],
     span: proc_macro2::Span,
 ) -> TokenStream {
     let has_na = match input {
@@ -1938,7 +1884,7 @@ fn no_na_value_stmt(
             ::miniextendr_api::TryFromSexp::__mx_has_na(&#ident)
         },
     };
-    na_refusal_stmt(has_na, r_name, message, crate_class, span)
+    na_refusal_stmt(has_na, r_name, message, span)
 }
 
 /// `if <has_na> { return <the no_na argument error>; }`: the tagged
@@ -1949,7 +1895,6 @@ fn na_refusal_stmt(
     has_na: TokenStream,
     r_name: &str,
     message: &str,
-    crate_class: &[String],
     span: proc_macro2::Span,
 ) -> TokenStream {
     let call = crate::naming::call_slot_ident();
@@ -1962,7 +1907,7 @@ fn na_refusal_stmt(
                 ::miniextendr_api::error_value::arg_check_condition_value(
                     #message,
                     #r_name,
-                    &[#(#crate_class),*],
+                    ::miniextendr_api::registry::conversion_error_class(),
                     ::core::option::Option::Some(#call),
                 )
             };
@@ -2001,9 +1946,8 @@ pub(crate) struct ConversionSubject<'a> {
 }
 
 /// The `conversion_condition_value(...)` expression for the error bound as
-/// `e` on `subject`, with the crate class and `call`. `crate_class` is an
-/// expression of type `&[&str]`, evaluated only on the failure path: the
-/// literal classes ([`class_slice`]), or a shim's run-time read.
+/// `e` on `subject`, with `call` and the package's registered classes.
+/// The registry is read only in the error arm.
 ///
 /// With [`Expected::Literal`] (the macro knows the R-facing expectation,
 /// `'<p>' must be <expected>`) the prefix is that literal; with
@@ -2021,7 +1965,6 @@ pub(crate) struct ConversionSubject<'a> {
 /// Shared by the argument conversions and the sidecar setters.
 pub(crate) fn conversion_value_tokens(
     subject: &ConversionSubject,
-    crate_class: &TokenStream,
     call: &TokenStream,
     span: proc_macro2::Span,
 ) -> TokenStream {
@@ -2044,7 +1987,7 @@ pub(crate) fn conversion_value_tokens(
                 #prefix,
                 #param,
                 #rust_type,
-                #crate_class,
+                ::miniextendr_api::registry::conversion_error_class(),
                 ::miniextendr_api::__mx_conversion_err_parts!(#e, true),
                 ::core::option::Option::None,
                 #call,
@@ -2055,7 +1998,7 @@ pub(crate) fn conversion_value_tokens(
                 &::std::format!("'{}' must be {}", #quoted, #expr),
                 #param,
                 #rust_type,
-                #crate_class,
+                ::miniextendr_api::registry::conversion_error_class(),
                 ::miniextendr_api::__mx_conversion_err_parts!(#e, true),
                 #arg_message,
                 #call,
@@ -2077,7 +2020,7 @@ pub(crate) fn conversion_value_tokens(
                     ),
                     #param,
                     #rust_type,
-                    #crate_class,
+                    ::miniextendr_api::registry::conversion_error_class(),
                     ::miniextendr_api::__mx_conversion_err_parts!(#e, __mx_expected.is_some()),
                     #arg_message,
                     #call,

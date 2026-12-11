@@ -302,8 +302,8 @@ pub unsafe fn result_err_condition_value(parts: ErrParts, call: Option<SEXP>) ->
 /// reason for a built-in conversion error, else the `Display` text), with
 /// `prefix` before the message (`'x' must be a single integer`, or
 /// `invalid 'x' argument` when the macro has no R-facing expectation for the
-/// type), the crate's `conversion_error_class` (`crate_class`, emitted by the
-/// macro from `[package.metadata.miniextendr]`) after the error's own
+/// type), the crate's `conversion_error_class` (`crate_class`, supplied by the
+/// package registry) after the error's own
 /// classes, the parameter's R name as `e$param` and the Rust type as
 /// `e$rust_type`. `arg_message`, when the error words the whole argument
 /// error itself ([`crate::__mx_conversion_arg_message!`]: a `match_arg`
@@ -354,8 +354,7 @@ pub unsafe fn conversion_condition_value(
 /// and `e$param`. See [`crate::condition::arg_check_parts`].
 ///
 /// This is the generated code's form of the argument error: it returns the
-/// value from the conversion arm and takes the classes the macro read from
-/// `[package.metadata.miniextendr]` at expansion time. A function body raises
+/// value from the conversion arm with the classes registered by the package. A function body raises
 /// the same condition with the safe [`crate::arg_error!`] instead, whose
 /// classes the generated R wrapper fills in (#1740).
 ///

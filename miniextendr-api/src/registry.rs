@@ -254,8 +254,9 @@ pub(crate) fn trait_dispatch() -> &'static [TraitDispatchEntry] {
 /// Native: the [`static@MX_CONVERSION_ERROR_CLASS`] entry `miniextendr_init!`
 /// registers (a package has one). wasm32: the copy the `wasm_registry.rs`
 /// snapshot carries, installed by `install_wasm_runtime_slices`.
+#[doc(hidden)]
 #[inline]
-pub(crate) fn conversion_error_class() -> &'static [&'static str] {
+pub fn conversion_error_class() -> &'static [&'static str] {
     #[cfg(not(target_arch = "wasm32"))]
     {
         MX_CONVERSION_ERROR_CLASS

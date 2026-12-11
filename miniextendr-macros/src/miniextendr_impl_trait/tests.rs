@@ -3698,7 +3698,7 @@ fn generic_impl_shims_take_the_implementers_class_at_run_time() {
     )
     .unwrap()
     .to_string();
-    let read = ":: miniextendr_api :: trait_abi :: conversion_error_class ()";
+    let read = ":: miniextendr_api :: registry :: conversion_error_class ()";
     assert_eq!(output.matches(read).count(), 1, "{output}");
 }
 
