@@ -2111,6 +2111,11 @@ printf '%s\n' "$as_me: Auto-detected features: $CARGO_FEATURES" >&6;}
   fi
 fi
 
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    as_fn_error $? "invalid Config/miniextendr/SystemLibs in DESCRIPTION" "$LINENO" 5
+fi
+
 if test -n "$CARGO_FEATURES"; then
   CARGO_FEATURES_FLAG="--features=$CARGO_FEATURES"
 else
@@ -2604,7 +2609,7 @@ fi
 NATIVE_LINK_ARG=
 NATIVE_LINK_DEP=
 case ",$CARGO_FEATURES," in
-  *,r-system-libs,*)
+  *,r-system-*,*)
     if test -z "$CARGO_BUILD_TARGET"; then
       CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
       test -n "$CARGO_BUILD_TARGET" || as_fn_error $? "cannot determine the Rust target" "$LINENO" 5

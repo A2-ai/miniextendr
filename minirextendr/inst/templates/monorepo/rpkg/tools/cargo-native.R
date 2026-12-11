@@ -1,4 +1,27 @@
-# Run from src/rust by Makevars only for an r-system-libs build.
+# R package native providers and the bindings offered by the R scaffolder.
+system_crates <- c(
+  zlib = "libz-sys@1", bzip2 = "bzip2-sys@0.1", libdeflate = "libdeflate-sys@1",
+  zstd = "zstd-sys@2", xz = "lzma-sys@0.1", pcre2 = "pcre2-sys@0.2",
+  curl = "curl-sys@0.4", cairo = "cairo-sys-rs@0.21", pango = "pango-sys@0.21",
+  png = "libpng-sys@1", tiff = "libtiff-sys@0.2", blas = "blas-sys@0.9",
+  lapack = "lapack-sys@0.15"
+)
+
+system_features <- function(libraries) {
+  if (!length(libraries)) return(character())
+  unknown <- setdiff(libraries, c(names(system_crates), "all"))
+  if (length(unknown))
+    stop("Unknown R system libraries: ", paste(unknown, collapse = ", "),
+         ". Choose from ", paste(c(names(system_crates), "all"), collapse = ", "), call. = FALSE)
+  if ("all" %in% libraries) "r-system-libs" else paste0("r-system-", libraries)
+}
+
+package_features <- function(features) {
+  field <- read.dcf("DESCRIPTION", fields = "Config/miniextendr/SystemLibs")[1L, 1L]
+  libraries <- trimws(strsplit(field, ",", fixed = TRUE)[[1L]])
+  paste(unique(c(strsplit(features, ",", fixed = TRUE)[[1L]], system_features(libraries))), collapse = ",")
+}
+
 # Inputs after each marker have already been tokenized by R's make recipe.
 run <- function(command, args) {
   output <- suppressWarnings(system2(command, shQuote(args), stdout = TRUE))
@@ -234,19 +257,24 @@ main <- function(args) {
     unique(unlist(strsplit(sub("^.*\t", "", rows), ",", fixed = TRUE)))
   }
   config <- character()
-  pkg_environment(target, host, soft, ldflags)
-  if (have("libz-sys", "1.") && !any(c("static", "zlib-ng", "zlib-ng-no-cmake-experimental-community-maintained") %in% features("libz-sys")) &&
+  enabled <- unlist(strsplit(sub("^--features=", "", grep("^--features=", opts, value = TRUE)),
+                             ",", fixed = TRUE), use.names = FALSE)
+  umbrella <- "r-system-libs" %in% enabled
+  selected <- if (umbrella) names(system_crates) else sub("^r-system-", "", enabled[startsWith(enabled, "r-system-")])
+  if (any(selected %in% c("zstd", "xz", "pcre2", "curl", "cairo", "pango", "png", "tiff")))
+    pkg_environment(target, host, soft, ldflags)
+  if ("zlib" %in% selected && have("libz-sys", "1.") && !any(c("static", "zlib-ng", "zlib-ng-no-cmake-experimental-community-maintained") %in% features("libz-sys")) &&
       Sys.getenv("LIBZ_SYS_STATIC") != "1")
     config <- header_provider("z", "z", "zlib.h", "zlibVersion()[0]", cc, cppflags, ldflags, target, scratch)
-  if (have("bzip2-sys", "0.1.") && !any(c("static", "__disabled") %in% features("bzip2-sys")))
+  if ("bzip2" %in% selected && have("bzip2-sys", "0.1.") && !any(c("static", "__disabled") %in% features("bzip2-sys")))
     config <- c(config, header_provider("bzip2", "bz2", "bzlib.h", "BZ2_bzlibVersion()[0]",
                                         cc, cppflags, ldflags, target, scratch))
-  if (have("libdeflate-sys", "1.") && !"freestanding" %in% features("libdeflate-sys"))
+  if ("libdeflate" %in% selected && have("libdeflate-sys", "1.") && !"freestanding" %in% features("libdeflate-sys"))
     config <- c(config, header_provider("libdeflate", "deflate", "libdeflate.h",
       "libdeflate_alloc_compressor(1) == 0", cc, cppflags, ldflags, target, scratch,
       c("#if LIBDEFLATE_VERSION_MAJOR != 1 || LIBDEFLATE_VERSION_MINOR < 23",
         "#error libdeflate 1.23 or later required", "#endif")))
-  if (have("zstd-sys", "2.") &&
+  if ("zstd" %in% selected && have("zstd-sys", "2.") &&
       !any(c("experimental", "seekable", "vendored", "rust-backend", "non-cargo", "pkg-config",
              "zstdmt") %in% features("zstd-sys")) &&
       is.na(Sys.getenv("ZSTD_SYS_USE_PKG_CONFIG", unset = NA)) &&
@@ -284,14 +312,20 @@ main <- function(args) {
                            rustc[seq_len(dash)], "--print=native-static-libs", rustc[seq_along(rustc) > dash]))
   response <- normalizePath("../../rust-target", winslash = "/", mustWork = FALSE)
   dir.create(response, showWarnings = FALSE)
-  blas <- any(grepl("(^|,)blas-lapack(,|$)", sub("^--features=", "", opts)))
+  make_linalg <- "blas-lapack" %in% enabled
   # blas-src/r and lapack-src/r both select r-src. Its build script only
   # emits individual -L/-l tokens and loses R's ordering and framework flags.
-  from_r <- have("r-src", "0.2.")
-  r_linalg <- if (blas || from_r) c(groups$LAPACK_LIBS, groups$BLAS_LIBS, groups$FLIBS)
+  from_r <- any(c("blas", "lapack") %in% selected) && have("r-src", "0.2.")
+  lapack <- "lapack" %in% selected && (!umbrella || have("lapack-sys", ""))
+  blas <- "blas" %in% selected && (!umbrella || have("blas-sys", ""))
+  r_linalg <- if (make_linalg || from_r || lapack || blas)
+    c(if (make_linalg || from_r || lapack) groups$LAPACK_LIBS, groups$BLAS_LIBS, groups$FLIBS)
   lines <- native_response(messages, target, mock, r_linalg)
-  if (from_r && !blas) lines <- c(lines, quote_arg(r_linalg))
+  if (length(r_linalg) && !make_linalg) lines <- c(lines, quote_arg(r_linalg))
   publish(lines, file.path(response, "native-libs.rsp"))
 }
 
-if (sys.nframe() == 0L) main(commandArgs(TRUE))
+if (sys.nframe() == 0L) {
+  args <- commandArgs(TRUE)
+  if (identical(args[1L], "--package-features")) cat(package_features(args[2L])) else main(args)
+}

@@ -1395,7 +1395,7 @@ jobs:
         working-directory: rpkg
         run: |
           features=$(Rscript --vanilla tools/detect-features.R)
-          echo "CARGO_FEATURES=${features:+$features,}r-system-libs" >> "$GITHUB_ENV"
+          echo "CARGO_FEATURES=${features:+$features,}r-system-zstd" >> "$GITHUB_ENV"
 
       - name: Configure and vendor
         run: |

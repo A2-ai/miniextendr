@@ -26,6 +26,68 @@ test_that("native link flags keep target paths, frameworks and library order", {
                sprintf('"%s"', c("-L/package libs", "-F/SDK", "-lz", "-lx", "-lx")))
 })
 
+test_that("the help choices match the catalogue and fresh scaffolds opt in explicitly", {
+  catalogue <- r_system_libraries()
+  expect_equal(catalogue[c("zlib", "blas", "lapack")],
+               c(zlib = "libz-sys@1", blas = "blas-sys@0.9", lapack = "lapack-sys@0.15"))
+  expect_identical(eval(formals(use_r_system_deps)$libraries), c(names(catalogue), "all"))
+  expect_error(use_r_system_deps(), "Select one or more.*zlib.*lapack.*all")
+  expect_error(use_r_system_deps(c("zlib", "z", "bad")), "z, bad")
+  root <- system.file("templates", package = "minirextendr")
+  for (layout in c("rpkg", "monorepo/rpkg")) {
+    manifest <- readLines(file.path(root, layout, "Cargo.toml.tmpl"))
+    expect_identical(grep("^r-system-", manifest, value = TRUE), "r-system-libs = []")
+    expect_false(any(grepl("r-system-", grep("^default =", manifest, value = TRUE))))
+  }
+})
+
+test_that("the R scaffolder preserves existing bindings and an author's other fields", {
+  skip_if_not(nzchar(Sys.which("cargo")))
+  skip_if_not_installed("jsonlite")
+  root <- withr::local_tempdir()
+  pkg <- file.path(root, "rpkg")
+  rust <- file.path(pkg, "src/rust")
+  dir.create(rust, recursive = TRUE)
+  desc <- file.path(pkg, "DESCRIPTION")
+  writeLines(c("Package: selectlibs", "Version: 0.1.0", "Title: Select libraries"), desc)
+  file.create(file.path(pkg, "NAMESPACE"))
+  writeLines("dnl CARGO_FEATURES Config/miniextendr/SystemLibs", file.path(pkg, "configure.ac"))
+  writeLines("pub fn test() {}", file.path(rust, "lib.rs"))
+  manifest <- file.path(rust, "Cargo.toml")
+  writeLines(c("[package]", 'name="selectlibs"', 'version="0.1.0"', 'edition="2024"',
+               "[workspace]", "[lib]", 'path="lib.rs"', "[features]", 'default = ["mine"]',
+               "mine = []", "[dependencies]",
+               'compression = { package="libz-sys", version="=1.1.22", features=["static"] }'), manifest)
+  before <- readLines(manifest)
+  expect_error(use_r_system_deps(c("unknown1", "unknown2"), path = root), "unknown1, unknown2")
+  expect_identical(readLines(manifest), before)
+  expect_identical(use_r_system_deps("zlib", path = root), "zlib")
+  after <- readLines(manifest)
+  expect_true(all(before %in% after))
+  expect_true('r-system-zlib = []' %in% after)
+  expect_identical(use_r_system_deps("zlib", path = root), "zlib")
+  expect_identical(readLines(manifest), after)
+  expect_identical(mx_desc_get_field("Title", desc)[[1L]], "Select libraries")
+  expect_identical(use_r_system_deps("pcr", path = pkg, add_crates = FALSE), c("zlib", "pcre2"))
+  expect_identical(unname(mx_desc_get_field("Config/miniextendr/SystemLibs", desc)), "zlib, pcre2")
+  expect_false(any(grepl("pcre2-sys", readLines(manifest), fixed = TRUE)))
+
+  # A failed cargo add may already have written the manifest and lock.
+  lock <- file.path(rust, "Cargo.lock")
+  original_manifest <- readLines(manifest)
+  local_mocked_bindings(cargo_add = function(...) {
+    writeLines("unfinished", manifest)
+    writeLines("unfinished", lock)
+    stop("cargo resolution failed")
+  })
+  expect_error(use_r_system_deps("zstd", path = pkg), "cargo resolution failed")
+  expect_identical(readLines(manifest), original_manifest)
+  expect_false(file.exists(lock))
+  expect_identical(unname(mx_desc_get_field("Config/miniextendr/SystemLibs", desc)), "zlib, pcre2")
+  expect_identical(use_r_system_deps("all", path = pkg, add_crates = FALSE), "all")
+  expect_identical(unname(mx_desc_get_field("Config/miniextendr/SystemLibs", desc)), "all")
+})
+
 test_that("a downstream build script and R link the selected native providers", {
   skip_on_cran()
   skip_if_no_local_repo()
@@ -52,7 +114,7 @@ test_that("a downstream build script and R link the selected native providers", 
                "#[miniextendr_api::miniextendr]", "pub fn checksum() -> String { codec::checksum() }"),
              file.path(crate, "lib.rs"))
   writeLines(c("[package]", 'name = "codec"', 'version = "0.1.0"', 'edition = "2024"',
-               "[lib]", 'path = "lib.rs"', "[dependencies]", 'libz-sys = "1"',
+               "[lib]", 'path = "lib.rs"', "[dependencies]", 'libz-sys = "1"', 'bzip2-sys = "0.1"',
                "[build-dependencies]", 'cc = "1"'), file.path(codec, "Cargo.toml"))
   writeLines(c('#include <zlib.h>', "int mx_version(void) { return ZLIB_VERNUM; }"),
              file.path(codec, "version.c"))
@@ -78,12 +140,13 @@ test_that("a downstream build script and R link the selected native providers", 
   withr::local_envvar(c(CARGO_PROFILE = "dev", CARGO_TARGET_DIR = file.path(root, "target"),
                         CARGO_BUILD_TARGET = NA, RUST_TOOLCHAIN = NA,
                         R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)))
-  install <- function(features) {
+  install <- function(features = NA_character_) {
     withr::local_envvar(CARGO_FEATURES = features)
     log <- tempfile(tmpdir = root)
     status <- system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "--no-byte-compile",
                       "-l", shQuote(lib), shQuote(pkg)), stdout = log, stderr = log)
     if (status != 0L) stop(paste(readLines(log, warn = FALSE), collapse = "\n"))
+    readLines(log, warn = FALSE)
   }
   expect_equal(withr::with_dir(pkg, system2("autoconf")), 0L)
   rsp <- file.path(pkg, "rust-target/native-libs.rsp")
@@ -91,12 +154,23 @@ test_that("a downstream build script and R link the selected native providers", 
   expect_false(file.exists(rsp))
   install("r-system-libs")
   expect_false('"-lz"' %in% readLines(rsp))
-  install("r-system-libs,codec")
+  # Both C libraries are in the same transitive graph. Select only zlib.
+  use_r_system_deps("zlib", path = pkg, add_crates = FALSE)
+  install()
+  expect_true(any(grepl("r-system-zlib", readLines(file.path(pkg, "tools/cargo-features")), fixed = TRUE)))
+  single <- install("codec")
+  expect_true(any(grepl("r-system-libs: z from", single, fixed = TRUE)))
+  expect_false(any(grepl("r-system-libs: bzip2 from", single, fixed = TRUE)))
+  # Add bzip2 directly through the public helper. The package remembers both.
+  use_r_system_deps("bzip2", path = pkg)
+  expect_true(any(grepl("^bzip2-sys =", readLines(file.path(crate, "Cargo.toml")))))
+  combined <- install("codec")
+  expect_true(any(grepl("r-system-libs: bzip2 from", combined, fixed = TRUE)))
   flags <- readLines(rsp)
   expect_true(all(c('"-lz"', '"-lmxversion"') %in% flags))
   expect_true(any(endsWith(flags, 'private libs"')))
   timestamp <- file.mtime(rsp)
-  install("r-system-libs,codec")
+  install("codec")
   expect_identical(readLines(rsp), flags)
   expect_equal(file.mtime(rsp), timestamp)
   package <- basename(pkg)

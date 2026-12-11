@@ -182,6 +182,13 @@ if test -z "${CARGO_FEATURES+x}"; then
   fi
 fi
 
+dnl Package authors select providers once with minirextendr::use_r_system_deps().
+dnl The selection also applies to release tarballs and explicit feature lists.
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    AC_MSG_ERROR([invalid Config/miniextendr/SystemLibs in DESCRIPTION])
+fi
+
 if test -n "$CARGO_FEATURES"; then
   CARGO_FEATURES_FLAG="--features=$CARGO_FEATURES"
 else
@@ -401,7 +408,7 @@ dnl tools even for native builds. Make expands R's compiler and linker flags.
 NATIVE_LINK_ARG=
 NATIVE_LINK_DEP=
 case ",$CARGO_FEATURES," in
-  *,r-system-libs,*)
+  *,r-system-*,*)
     if test -z "$CARGO_BUILD_TARGET"; then
       CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
       test -n "$CARGO_BUILD_TARGET" || AC_MSG_ERROR([cannot determine the Rust target])

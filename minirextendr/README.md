@@ -48,6 +48,19 @@ library(minirextendr)
 use_miniextendr()
 ```
 
+## Use an R system library from Rust
+
+```r
+minirextendr::use_r_system_deps("zlib")                 # adds libz-sys
+minirextendr::use_r_system_deps(c("blas", "lapack"))    # adds both bindings
+minirextendr::use_r_system_deps("zstd", add_crates = FALSE)
+```
+
+The selection is saved in DESCRIPTION and used by ordinary package installs.
+Use `r_system_libraries()` to list the supported names and bindings.
+`use_r_system_deps("all", add_crates = FALSE)` opts into all providers for
+the package's existing Rust dependency graph.
+
 ## Workflow helpers
 
 Generate build files and run the standard package workflow:
