@@ -357,11 +357,9 @@ fn enum_columns_refuse_fields_of_another_kind() {
     );
 }
 
-/// An auto-expanded field keeps one container kind; its element joins the
-/// column like a scalar field, except that `conflicts = "string"` can't store
-/// it as text and says so (#2141).
+/// Auto-expanded fields keep one container kind; element conflicts can become text.
 #[test]
-fn enum_auto_expand_elements_merge_but_not_as_text() {
+fn enum_auto_expand_elements_merge_with_optional_string_coercion() {
     let input: DeriveInput = syn::parse_quote! {
         enum Row {
             A { #[dataframe(expand)] values: Vec<i32> },
@@ -377,16 +375,7 @@ fn enum_auto_expand_elements_merge_but_not_as_text() {
             B { #[dataframe(expand)] values: Vec<f64> },
         }
     };
-    let error = derive_dataframe_row(input).unwrap_err().to_string();
-    assert!(
-        error.contains("can't store auto-expand field `values` as text"),
-        "{error}"
-    );
-    assert!(
-        error.contains("variant `B` has element type `f64`, variant `A` has `i32`"),
-        "{error}"
-    );
-    assert!(error.contains(SPELL_TYPES_ALIKE), "{error}");
+    derive_dataframe_row(input).unwrap();
 
     let input: DeriveInput = syn::parse_quote! {
         enum Row {
@@ -396,6 +385,38 @@ fn enum_auto_expand_elements_merge_but_not_as_text() {
     };
     let error = derive_dataframe_row(input).unwrap_err().to_string();
     assert!(error.contains("container type mismatch"), "{error}");
+}
+
+#[test]
+fn string_conflicts_name_incompatible_list_and_flattened_columns() {
+    for (input, message) in [
+        (
+            syn::parse_quote! {
+                #[dataframe(conflicts = "string")]
+                enum Row { A { v: BTreeMap<String, i32> }, B { v: BTreeMap<String, f64> } }
+            },
+            "list column 'v_values'",
+        ),
+        (
+            syn::parse_quote! {
+                #[dataframe(conflicts = "string")]
+                enum Row { A { v: HashMap<i32, String> }, B { v: HashMap<String, String> } }
+            },
+            "list column 'v_keys'",
+        ),
+        (
+            syn::parse_quote! {
+                #[dataframe(conflicts = "string")]
+                enum Row { A { v: Position }, B { v: Velocity } }
+            },
+            "nested struct column 'v'",
+        ),
+    ] {
+        let error = derive_dataframe_row(input).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+        assert!(error.contains("variants 'A' and 'B'"), "{error}");
+        assert!(error.contains("rename"), "{error}");
+    }
 }
 
 /// `Option<scalar>` struct fields are a single NA-able column (#1437): the

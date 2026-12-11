@@ -112,6 +112,65 @@ pub enum Expanded {
     },
 }
 
+#[derive(Clone, DataFrameRow)]
+#[dataframe(align, tag = "kind", conflicts = "string")]
+pub enum ExpandedConflict {
+    Integer {
+        fixed: [i32; 2],
+        #[dataframe(width = 2)]
+        pinned: Vec<i32>,
+        #[dataframe(expand)]
+        dynamic: Box<[i32]>,
+    },
+    Double {
+        fixed: [f64; 2],
+        #[dataframe(width = 2)]
+        pinned: Vec<f64>,
+        #[dataframe(expand)]
+        dynamic: Box<[f64]>,
+    },
+    Absent,
+}
+
+#[test]
+fn expanded_conflicts_keep_each_cell_and_padding_across_row_paths() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![
+            ExpandedConflict::Integer {
+                fixed: [1, 2],
+                pinned: vec![3],
+                dynamic: vec![4, 5].into_boxed_slice(),
+            },
+            ExpandedConflict::Double {
+                fixed: [1.5, 2.5],
+                pinned: vec![3.5, 4.5],
+                dynamic: vec![5.5].into_boxed_slice(),
+            },
+            ExpandedConflict::Absent,
+        ];
+        let check = |frame: miniextendr_api::dataframe::BuiltDataFrame| {
+            for (name, first, second) in [
+                ("fixed_1", Some("1"), Some("1.5")),
+                ("fixed_2", Some("2"), Some("2.5")),
+                ("pinned_1", Some("3"), Some("3.5")),
+                ("pinned_2", None, Some("4.5")),
+                ("dynamic_1", Some("4"), Some("5.5")),
+                ("dynamic_2", Some("5"), None),
+            ] {
+                assert_eq!(
+                    frame.column::<Vec<Option<String>>>(name).unwrap(),
+                    [first, second, None].map(|cell| cell.map(str::to_owned)),
+                    "{name}",
+                );
+            }
+        };
+        check(rows.as_slice().into_dataframe().unwrap());
+        check(rows.clone().into_dataframe().unwrap());
+        #[cfg(feature = "rayon")]
+        check(rows.into_dataframe_par().unwrap());
+    });
+}
+
 // A `$t:ty` fragment reaches the derive inside an invisible group.
 macro_rules! from_macro {
     ($t:ty, $optional:ty, $series:ty) => {
