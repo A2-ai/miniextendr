@@ -7,9 +7,8 @@ is_altrep <- function(x) miniextendr:::unsafe_C_altrep_sexp_is_altrep(x)
 
 test_that("a generated ALTREP handle roots data1 under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  expect_identical(miniextendr:::gc_stress_altrep_checked_borrow(), 37L)
+  result <- with_gc_torture(miniextendr:::gc_stress_altrep_checked_borrow())
+  expect_identical(result, 37L)
 })
 
 test_that("ALTREP callbacks release checked data1 borrows on every exit", {

@@ -8,15 +8,6 @@
 # region: dynamic sweep — every no-arg gc_stress_* fixture --------------------
 
 # Every compiled no-arg fixture runs once and then again with caches warm.
-# Keep forced collection around each fixture call. Restore the caller's
-# interval for the next lookup, error reporting and testthat assertions.
-call_under_gc_torture <- function(fixture) {
-  previous_step <- gctorture2(1L)
-  on.exit(gctorture2(previous_step))
-  fixture()
-  invisible(NULL)
-}
-
 test_that("every no-arg gc_stress_* fixture survives gctorture", {
   skip_gc_stress_if_disabled()
   ns <- getNamespace("miniextendr")
@@ -37,7 +28,10 @@ test_that("every no-arg gc_stress_* fixture survives gctorture", {
   for (name in fixtures) {
     fixture <- get(name, envir = ns, inherits = FALSE)
     for (i in seq_len(2L)) {
-      error <- tryCatch(call_under_gc_torture(fixture), error = conditionMessage)
+      error <- tryCatch({
+        with_gc_torture(fixture())
+        NULL
+      }, error = conditionMessage)
       if (!is.null(error)) {
         fail <- c(fail, sprintf("%s iteration %d: %s", name, i, error))
         break

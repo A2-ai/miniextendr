@@ -24,6 +24,14 @@ skip_gc_stress_if_disabled <- function() {
   }
 }
 
+# Collect on every allocation in the expression under test. Restore the
+# caller's interval before testthat inspects the result, even on an R error.
+with_gc_torture <- function(code) {
+  previous_step <- gctorture2(1L)
+  on.exit(gctorture2(previous_step))
+  force(code)
+}
+
 # Parse MINIEXTENDR_STRESS_SHARD="k/n" into c(k, n), or NULL when unset.
 # Used by the dynamic fixture sweep to split its fixture list across the
 # parallel r-stress-tests shards. Malformed values error loudly rather than
