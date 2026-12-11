@@ -40,9 +40,9 @@
 //!   (`ParsedMethod::inner_class_ident`), so `T`, `ExternalPtr<T>`,
 //!   `Option<ExternalPtr<T>>` and a `Vec` of `T` or `ExternalPtr<T>` are
 //!   wrapped (`Option<T>` of a class `T` is not `IntoR`, so it does not
-//!   compile); a `T` that is not a class is left as it is. A getter's type (`with`, `Computed`) is
-//!   not known to the derive, so a getter returning a pointer gives a bare
-//!   pointer (#2191).
+//!   compile). A getter returning `ExternalPtr<T>` can name its local type
+//!   with `#[all_equal(class = "T")]`. A remaining unclassed pointer in a
+//!   field or plain list raises an error naming the field (#2191).
 //! - A `registry::AllEqualEntry` with the method's R source and its page.
 //!   The class system and R class name are on the type's impl block, a
 //!   separate expansion, so the wrapper writer names and registers the
@@ -222,7 +222,7 @@ fn parse_struct_settings(input: &DeriveInput) -> syn::Result<Settings> {
                 return push_setting(&mut settings, setting, &meta);
             }
             let key = path_name(&meta.path);
-            if ["skip", "label", "with"].contains(&key.as_str()) {
+            if ["skip", "label", "with", "class"].contains(&key.as_str()) {
                 Err(meta.error(format!(
                     "`{key}` applies to a field; the struct's `#[all_equal(...)]` takes \
                      `tolerance`, `scale`, `check_attributes` and `check_names`"
@@ -255,6 +255,8 @@ struct FieldOptions {
     label: Option<LitStr>,
     /// `with = "Self::f"`: the getter whose value is compared.
     with: Option<LitStr>,
+    /// The local pointer type returned by a getter.
+    class: Option<syn::Ident>,
     /// The settings that field fixes.
     settings: Settings,
 }
@@ -292,12 +294,19 @@ fn parse_field_options(field: &syn::Field) -> syn::Result<FieldOptions> {
                     }
                     options.with = Some(meta.value()?.parse()?);
                 }
+                "class" => {
+                    if options.class.is_some() {
+                        return Err(twice());
+                    }
+                    let name: LitStr = meta.value()?.parse()?;
+                    options.class = Some(name.parse()?);
+                }
                 _ => match Setting::from_path(&meta.path) {
                     Some(setting) => push_setting(&mut options.settings, setting, &meta)?,
                     None => {
                         return Err(meta.error(format!(
                             "unknown `all_equal` option `{key}`; a field takes `skip`, \
-                             `label = \"...\"`, `with = \"Self::f\"`, `tolerance`, `scale`, \
+                             `label = \"...\"`, `with = \"Self::f\"`, `class = \"Type\"`, `tolerance`, `scale`, \
                              `check_attributes` and `check_names`"
                         )));
                     }
@@ -333,7 +342,7 @@ enum FieldValue {
 /// type `class`, on the value (`list`: on each element of the list), unless
 /// the value is `NULL` (`optional`: an `Option` field's `None`).
 struct ClassWrap {
-    class: String,
+    class: syn::Ident,
     list: bool,
     optional: bool,
 }
@@ -398,7 +407,7 @@ fn class_wrap(ty: &syn::Type) -> Option<ClassWrap> {
         None => (ParsedMethod::inner_class_ident(inner)?, false),
     };
     Some(ClassWrap {
-        class: class.to_string(),
+        class,
         list,
         optional,
     })
@@ -498,6 +507,20 @@ fn compared_fields(input: &DeriveInput) -> syn::Result<Vec<ComparedField>> {
             };
             (value, wrap)
         };
+        let wrap = match options.class {
+            Some(class) if matches!(value, FieldValue::Getter(..)) => Some(ClassWrap {
+                class,
+                list: false,
+                optional: false,
+            }),
+            Some(class) => {
+                return Err(syn::Error::new_spanned(
+                    class,
+                    "`class` names the pointer type returned by a `with` or `Computed` getter",
+                ));
+            }
+            None => wrap,
+        };
         fields.push(ComparedField {
             member,
             ty: field.ty.clone(),
@@ -553,6 +576,12 @@ fn r_method(c_name: &str, struct_settings: &Settings, fields: &[ComparedField]) 
          data.class(current), domain = \"R-base\"))"
             .to_owned(),
         "  }".to_owned(),
+        "  .bare_pointer <- function(x) {".to_owned(),
+        "    if (is.object(x)) return(FALSE)".to_owned(),
+        "    if (typeof(x) != \"list\") return(typeof(x) == \"externalptr\")".to_owned(),
+        "    for (element in x) if (.bare_pointer(element)) return(TRUE)".to_owned(),
+        "    FALSE".to_owned(),
+        "  }".to_owned(),
         "  .settings <- list()".to_owned(),
     ];
     for setting in Setting::ALL {
@@ -575,6 +604,10 @@ fn r_method(c_name: &str, struct_settings: &Settings, fields: &[ComparedField]) 
             let value = field.wrap.as_ref().map(ClassWrap::r_expression);
             lines.push(format!("  {var} <- {}", value.as_deref().unwrap_or(".val")));
         }
+        lines.push(format!(
+            "  if (.bare_pointer(.target) || .bare_pointer(.current)) stop(\"field `{}` contains an unclassed external pointer\")",
+            crate::naming::r_string_escape(&field.name)
+        ));
         let args = if field.settings.is_empty() {
             ".settings"
         } else {
@@ -699,8 +732,17 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
                 quote! {{ #borrow #convert }}
             }
             FieldValue::Getter(path, span) => {
-                let convert = quote_spanned! {*span=>
-                    ::miniextendr_api::into_r::IntoR::into_sexp(#path(__mx_value))
+                let convert = match &field.wrap {
+                    Some(wrap) => {
+                        let class = &wrap.class;
+                        quote_spanned! {*span=>
+                            <::miniextendr_api::externalptr::ExternalPtr<#class> as
+                                ::miniextendr_api::into_r::IntoR>::into_sexp(#path(__mx_value))
+                        }
+                    }
+                    None => quote_spanned! {*span=>
+                        ::miniextendr_api::into_r::IntoR::into_sexp(#path(__mx_value))
+                    },
                 };
                 quote! {{ #borrow #convert }}
             }
