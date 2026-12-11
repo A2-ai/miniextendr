@@ -318,9 +318,15 @@ mx_ignore_patterns <- function(template, subdir = NULL) {
 #' @keywords internal
 copy_config_scripts <- function(dest_dir, display_prefix = dest_dir,
                                 tools_subdir = "tools") {
-  for (script in c("vendor-cache.R", "dev-bootstrap.R", "cargo-native.R", "write-wrappers.R")) {
-    fs::file_copy(template_path(script, subdir = tools_subdir),
-                  file.path(dest_dir, script), overwrite = TRUE)
+  tools <- template_path(tools_subdir)
+  # Feature detection is opt-in. The HTML reference and lock checker have
+  # their own installation paths in a full package scaffold.
+  scripts <- setdiff(list.files(tools, pattern = "[.]R$", recursive = TRUE),
+                     c("detect-features.R", "build-html-reference.R", "lock-shape-check.R"))
+  for (script in scripts) {
+    dest <- file.path(dest_dir, script)
+    fs::dir_create(dirname(dest))
+    fs::file_copy(template_path(script, subdir = tools_subdir), dest, overwrite = TRUE)
   }
   for (script in c("config.guess", "config.sub")) {
     src <- script_path(script)

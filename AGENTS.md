@@ -368,8 +368,8 @@ snapshot by hand.
 `minirextendr/inst/templates/` are **derived from rpkg** (master source).
 
 1. Apply changes to `rpkg/` first
-2. Port to `minirextendr/inst/templates/`
-3. `just templates-approve` locks the delta
+2. Run `just templates-sync` to update both layouts with their approved differences. New R helpers under `rpkg/tools/` are discovered automatically.
+3. For an intentional layout-specific change, edit the template and run `just templates-approve` to record the delta
 
 `just templates-check` verifies no unexpected drift. Approved delta is recorded in `patches/templates.patch` — templates may have extra standalone-project logic (checking for miniextendr-api before using path overrides, running `cargo vendor` for transitive deps).
 

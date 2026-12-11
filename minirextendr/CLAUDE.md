@@ -15,8 +15,8 @@ just minirextendr-check
 ## Templates pipeline
 `inst/templates/` is **derived from `rpkg/`** (master source). Workflow:
 1. Edit `rpkg/` first.
-2. Port changes into `inst/templates/`.
-3. `just templates-approve` locks the delta into `patches/templates.patch`.
+2. Run `just templates-sync` to apply the approved differences to both layouts. It discovers new R helpers under `rpkg/tools/` automatically.
+3. For intentional template-specific edits, `just templates-approve` locks the delta into `patches/templates.patch`.
 4. `just templates-check` verifies no unexpected drift in CI.
 
 Templates may have extra standalone-project logic (e.g., checking for miniextendr-api before applying path overrides, running `cargo vendor` for transitive deps). That delta is what `patches/templates.patch` records.

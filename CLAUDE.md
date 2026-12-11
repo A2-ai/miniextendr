@@ -542,8 +542,10 @@ snapshot by hand.
 ### Template sync (rpkg → templates)
 
 `minirextendr/inst/templates/` is **derived from `rpkg/`** (master source).
-Edit `rpkg/` first, port to templates, then `just templates-approve` locks the
-delta into `patches/templates.patch`. `just templates-check` verifies no
+Edit `rpkg/` first, then run `just templates-sync` to update both layouts.
+New R helpers under `rpkg/tools/` are discovered automatically. For intentional
+layout-specific differences, `just templates-approve` records the delta in
+`patches/templates.patch`. `just templates-check` verifies no
 unexpected drift. See `minirextendr/CLAUDE.md` for templates-specific quirks.
 
 ### Site / docs sync

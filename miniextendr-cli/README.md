@@ -257,8 +257,8 @@ miniextendr dev cross clean                 # Clean both
 
 `check` and `approve` run the framework checkout's `just templates-check` and
 `just templates-approve`, so they need a checkout and `just`. `sources` prints
-`miniextendr-cli/template-sources.tsv`, the list those recipes read, and works
-outside a checkout too.
+the mappings discovered from the checkout. Outside a checkout it prints the
+snapshot generated when the templates were synced.
 
 ```bash
 miniextendr dev templates check             # Verify templates match approved delta
