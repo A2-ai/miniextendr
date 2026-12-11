@@ -24,45 +24,20 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use serde::{Serialize, Deserialize};
-//! use miniextendr_api::serde_impl::{RSerialize, RDeserialize};
-//!
-//! #[derive(Serialize, Deserialize, Clone, ExternalPtr)]
-//! struct Config {
-//!     name: String,
-//!     value: i32,
-//!     enabled: bool,
-//! }
-//!
-//! #[miniextendr]
-//! impl RSerialize for Config {}
-//!
-//! #[miniextendr]
-//! impl RDeserialize for Config {}
 //! ```
+//! use miniextendr_api::serde_impl::{RDeserialize, RSerialize};
+//! use serde::{Deserialize, Serialize};
 //!
-//! In R:
-//! ```r
-//! cfg <- Config$new("test", 42L, TRUE)
-//! json <- cfg$r_to_json()
-//! # '{"name":"test","value":42,"enabled":true}'
+//! #[derive(Serialize, Deserialize)]
+//! struct Config { name: String, enabled: bool }
 //!
-//! cfg2 <- Config$from_json(json)
-//! cfg2$name  # "test"
-//!
-//! # Pretty-printed JSON
-//! cfg$r_to_json_pretty()
-//! # '{
-//! #   "name": "test",
-//! #   "value": 42,
-//! #   "enabled": true
-//! # }'
+//! let config = Config::from_json_result(r#"{"name":"test","enabled":true}"#).unwrap();
+//! assert!(config.enabled);
+//! assert_eq!(config.to_json().unwrap(), r#"{"name":"test","enabled":true}"#);
 //! ```
-//!
 //! # Error Handling
 //!
-//! - `r_to_json()` returns `Result<String, String>` - errors include serialization failures
+//! - `to_json()` returns `Result<String, String>` - errors include serialization failures
 //! - `from_json()` returns `Option<Self>` - returns None on parse failure
 //! - For more detailed error information, use `from_json_result()`
 
@@ -196,20 +171,12 @@ use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 /// Provides JSON serialization for R, allowing Rust types to be converted
 /// to JSON strings for storage, transmission, or interop with other tools.
 ///
-/// # Methods
-///
-/// - `r_to_json()` - Serialize to compact JSON string
-/// - `r_to_json_pretty()` - Serialize to pretty-printed JSON
-/// - `r_to_json_value()` - Serialize to a JSON value (for inspection)
-///
 /// # Example
 ///
-/// ```rust,ignore
-/// #[derive(Serialize, ExternalPtr)]
-/// struct Point { x: f64, y: f64 }
+/// ```
+/// use miniextendr_api::serde_impl::RSerialize;
 ///
-/// #[miniextendr]
-/// impl RSerialize for Point {}
+/// assert_eq!([2, 3].to_json().unwrap(), "[2,3]");
 /// ```
 pub trait RSerialize {
     /// Serialize to a compact JSON string.
@@ -245,17 +212,10 @@ impl<T: Serialize> RSerialize for T {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// #[derive(Deserialize, ExternalPtr)]
-/// struct Config { name: String, value: i32 }
-///
-/// #[miniextendr]
-/// impl RDeserialize for Config {}
 /// ```
+/// use miniextendr_api::serde_impl::RDeserialize;
 ///
-/// In R:
-/// ```r
-/// cfg <- Config$from_json('{"name":"test","value":42}')
+/// assert_eq!(Vec::<i32>::from_json("[2,3]"), Some(vec![2, 3]));
 /// ```
 pub trait RDeserialize: Sized {
     /// Parse a JSON string into this type.
@@ -883,10 +843,7 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
 
 /// Adapter trait for JSON value inspection.
 ///
-/// # Registration
-///
-/// Registration is automatic when you annotate `impl RJsonValueOps for JsonValue`
-/// with `#[miniextendr]`.
+/// Import the trait to call these methods on a [`JsonValue`].
 pub trait RJsonValueOps {
     /// Check if this is a null value.
     fn is_null(&self) -> bool;

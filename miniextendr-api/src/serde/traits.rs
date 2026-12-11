@@ -32,29 +32,18 @@ use crate::SEXP;
 /// | `HashMap<String, T>` | named list |
 /// | `struct` | named list |
 ///
-/// # Registration
+/// # Example
 ///
-/// ```rust,ignore
-/// use miniextendr_api::serde::RSerializeNative;
+/// ```no_run
+/// use miniextendr_api::{serde::RSerializeNative, SEXP};
 /// use serde::Serialize;
 ///
-/// #[derive(Serialize, ExternalPtr)]
+/// #[derive(Serialize)]
 /// struct Config { name: String, value: i32 }
 ///
-/// #[miniextendr]
-/// impl RSerializeNative for Config {}
-/// ```
-///
-/// # R Usage
-///
-/// ```r
-/// cfg <- Config$new("test", 42L)
-/// data <- cfg$to_r()
-/// # Returns: list(name = "test", value = 42L)
-///
-/// # Access fields directly
-/// data$name   # "test"
-/// data$value  # 42L
+/// fn encode(name: String, value: i32) -> Result<SEXP, String> {
+///     Config { name, value }.to_r()
+/// }
 /// ```
 pub trait RSerializeNative {
     /// Serialize this value to a native R object.
@@ -100,29 +89,18 @@ impl<T: serde::Serialize> RSerializeNative for T {
 /// | named lists | struct or `HashMap<String, T>` |
 /// | NULL | `()` or `Option<T>::None` |
 ///
-/// # Registration
+/// # Example
 ///
-/// ```rust,ignore
-/// use miniextendr_api::serde::RDeserializeNative;
+/// ```no_run
+/// use miniextendr_api::{serde::RDeserializeNative, SEXP};
 /// use serde::Deserialize;
 ///
-/// #[derive(Deserialize, ExternalPtr)]
+/// #[derive(Deserialize)]
 /// struct Config { name: String, value: i32 }
 ///
-/// #[miniextendr]
-/// impl RDeserializeNative for Config {}
-/// ```
-///
-/// # R Usage
-///
-/// ```r
-/// # Create from R list
-/// data <- list(name = "test", value = 42L)
-/// cfg <- Config$from_r(data)
-///
-/// # Now cfg is a Config external pointer
-/// cfg$name   # "test"
-/// cfg$value  # 42L
+/// fn read_value(list: SEXP) -> Result<i32, String> {
+///     Ok(Config::from_r(list)?.value)
+/// }
 /// ```
 pub trait RDeserializeNative: Sized {
     /// Deserialize from an R object.

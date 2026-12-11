@@ -59,29 +59,17 @@ into_r_infallible!(Vec<Option<Uuid>>, |this| this
 
 /// Adapter trait for [`Uuid`] operations.
 ///
-/// Provides UUID inspection and generation methods from R.
+/// Provides UUID inspection and generation methods.
 /// Automatically implemented for `uuid::Uuid`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use uuid::Uuid;
-/// use miniextendr_api::uuid_impl::RUuidOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyUuid(Uuid);
-///
-/// #[miniextendr]
-/// impl RUuidOps for MyUuid {}
 /// ```
+/// use miniextendr_api::uuid_impl::{Uuid, RUuidOps};
 ///
-/// In R:
-/// ```r
-/// id <- MyUuid$new_v4()
-/// id$version()       # 4
-/// id$is_nil()        # FALSE
-/// id$as_bytes()      # raw(16)
-/// id$to_hyphenated() # "550e8400-e29b-41d4-a716-446655440000"
+/// assert!(RUuidOps::is_nil(&Uuid::nil()));
+/// let id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
+/// assert_eq!(id.version(), 4);
 /// ```
 pub trait RUuidOps {
     /// Get the UUID version number (1-8, or 0 for nil).

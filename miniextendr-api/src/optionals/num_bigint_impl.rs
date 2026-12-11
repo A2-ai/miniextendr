@@ -211,29 +211,16 @@ use num_bigint::Sign;
 
 /// Adapter trait for [`BigInt`] operations.
 ///
-/// Provides arbitrary-precision integer arithmetic from R.
+/// Provides arbitrary-precision integer arithmetic.
 /// Automatically implemented for `num_bigint::BigInt`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use num_bigint::BigInt;
-/// use miniextendr_api::num_bigint_impl::RBigIntOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyBigInt(BigInt);
-///
-/// #[miniextendr]
-/// impl RBigIntOps for MyBigInt {}
 /// ```
+/// use miniextendr_api::num_bigint_impl::{BigInt, RBigIntOps};
 ///
-/// In R:
-/// ```r
-/// x <- MyBigInt$from_str("12345678901234567890")
-/// y <- MyBigInt$from_str("98765432109876543210")
-/// x$add(y)$as_string()  # "111111111011111111100"
-/// x$is_positive()       # TRUE
-/// x$bit_length()        # 64
+/// let number = BigInt::from(1_u8) << 80_u32;
+/// assert_eq!(number.as_string(), "1208925819614629174706176");
 /// ```
 pub trait RBigIntOps {
     /// Convert to string representation.
@@ -385,8 +372,15 @@ impl RBigIntOps for BigInt {
 
 /// Adapter trait for [`BigUint`] operations.
 ///
-/// Provides arbitrary-precision unsigned integer arithmetic from R.
+/// Provides arbitrary-precision unsigned integer arithmetic.
 /// Automatically implemented for `num_bigint::BigUint`.
+///
+/// ```
+/// use miniextendr_api::num_bigint_impl::{BigUint, RBigUintOps};
+///
+/// let n = BigUint::from(1_u8) << 80_u32;
+/// assert_eq!(n.as_string(), "1208925819614629174706176");
+/// ```
 pub trait RBigUintOps {
     /// Convert to string representation.
     fn as_string(&self) -> String;
@@ -506,28 +500,16 @@ impl RBigUintOps for BigUint {
 
 /// Adapter trait for [`BigInt`] bitwise operations.
 ///
-/// Provides bitwise operations on arbitrary-precision integers from R.
+/// Provides bitwise operations on arbitrary-precision integers.
 /// Note: Bitwise operations on negative BigInt use two's complement representation.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use num_bigint::BigInt;
-/// use miniextendr_api::num_bigint_impl::RBigIntBitOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyBigInt(BigInt);
-///
-/// #[miniextendr]
-/// impl RBigIntBitOps for MyBigInt {}
 /// ```
+/// use miniextendr_api::num_bigint_impl::{BigInt, RBigIntBitOps};
 ///
-/// In R:
-/// ```r
-/// x <- MyBigInt$from_str("255")
-/// x$bit_and_str("15")$as_string()  # "15"
-/// x$shl(4)$as_string()             # "4080"
-/// x$count_ones()                   # 8
+/// let number = BigInt::from(255);
+/// assert_eq!(number.bit_and_str("15").unwrap(), BigInt::from(15));
 /// ```
 pub trait RBigIntBitOps {
     /// Bitwise AND with another BigInt (passed as string).
@@ -616,7 +598,14 @@ impl RBigIntBitOps for BigInt {
 
 /// Adapter trait for [`BigUint`] bitwise operations.
 ///
-/// Provides bitwise operations on arbitrary-precision unsigned integers from R.
+/// Provides bitwise operations on arbitrary-precision unsigned integers.
+///
+/// ```
+/// use miniextendr_api::num_bigint_impl::{BigUint, RBigUintBitOps};
+///
+/// let n = BigUint::from(12_u32);
+/// assert_eq!(n.bit_and_str("6").unwrap(), BigUint::from(4_u32));
+/// ```
 pub trait RBigUintBitOps {
     /// Bitwise AND with another BigUint (passed as string).
     fn bit_and_str(&self, other: &str) -> Result<BigUint, String>;

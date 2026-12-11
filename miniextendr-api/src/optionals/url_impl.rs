@@ -69,32 +69,16 @@ into_r_infallible!(Vec<Option<Url>>, |this| this
 
 /// Adapter trait for [`Url`] operations.
 ///
-/// Provides URL inspection and manipulation methods for R.
+/// Provides URL inspection and manipulation methods.
 /// Automatically implemented for `Url`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use url::Url;
-/// use miniextendr_api::url_impl::RUrlOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyUrl(Url);
-///
-/// #[miniextendr]
-/// impl RUrlOps for MyUrl {}
 /// ```
+/// use miniextendr_api::url_impl::{Url, RUrlOps};
 ///
-/// In R:
-/// ```r
-/// u <- MyUrl$new("https://example.com:8080/path?query=1#frag")
-/// u$scheme()     # "https"
-/// u$host()       # "example.com"
-/// u$port()       # 8080 (NA if not specified)
-/// u$path()       # "/path"
-/// u$query()      # "query=1" (NA if none)
-/// u$fragment()   # "frag" (NA if none)
-/// u$as_str()     # full URL string
+/// let url = Url::parse("https://example.com/data").unwrap();
+/// assert_eq!(RUrlOps::host(&url).as_deref(), Some("example.com"));
 /// ```
 pub trait RUrlOps {
     /// Get the URL scheme (e.g., "https", "http", "ftp").

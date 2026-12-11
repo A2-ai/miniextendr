@@ -155,29 +155,16 @@ where
 
 /// Adapter trait for [`IndexMap`] operations.
 ///
-/// Provides ordered dictionary operations from R.
+/// Provides ordered dictionary operations.
 /// Requires `T: Clone + IntoR` for some methods that return values.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use indexmap::IndexMap;
-/// use miniextendr_api::indexmap_impl::RIndexMapOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyMap(IndexMap<String, i32>);
-///
-/// #[miniextendr]
-/// impl RIndexMapOps for MyMap {}
 /// ```
+/// use miniextendr_api::indexmap_impl::{IndexMap, RIndexMapOps};
 ///
-/// In R:
-/// ```r
-/// m <- MyMap$new()
-/// m$insert("foo", 1L)
-/// m$get("foo")        # 1L
-/// m$keys()            # c("foo")
-/// m$len()             # 1L
+/// let scores = IndexMap::from([(String::from("red"), 3), (String::from("blue"), 5)]);
+/// assert_eq!(RIndexMapOps::keys(&scores), ["red", "blue"]);
 /// ```
 pub trait RIndexMapOps<T> {
     /// Get the number of entries.

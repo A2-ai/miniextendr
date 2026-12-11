@@ -12,41 +12,9 @@
 //! miniextendr-api = { version = "...", features = ["bytes"] }
 //! ```
 //!
-//! Then implement the adapter traits on your types:
-//!
-//! ```ignore
-//! use miniextendr_api::RBuf;
-//! use bytes::Bytes;
-//! use std::cell::RefCell;
-//!
-//! struct MyBuffer {
-//!     inner: RefCell<Bytes>,
-//! }
-//!
-//! impl RBuf for MyBuffer {
-//!     fn remaining(&self) -> i32 {
-//!         self.inner.borrow().remaining() as i32
-//!     }
-//!
-//!     fn get_u8(&self) -> Option<i32> {
-//!         let mut buf = self.inner.borrow_mut();
-//!         if buf.has_remaining() {
-//!             Some(buf.get_u8() as i32)
-//!         } else {
-//!             None
-//!         }
-//!     }
-//!
-//!     // ... implement other required methods ...
-//! }
-//! ```
-//!
-//! # Interior Mutability
-//!
-//! Since the `bytes::Buf` trait requires `&mut self` for reading operations,
-//! but [`ExternalPtr`](struct@crate::ExternalPtr) only provides `&self`, implementations
-//! must use interior mutability (e.g., `RefCell` or `Mutex`) to wrap the underlying
-//! buffer. This is why there is no blanket implementation for `RBuf`.
+//! Implement [`RBuf`] or [`RBufMut`] on your buffer and call its methods
+//! from the functions you export to R. Both traits use `&self`. A buffer
+//! that advances a cursor or writes bytes can use a [`std::cell::RefCell`].
 //!
 //! # Re-exports
 //!
@@ -66,9 +34,9 @@ pub use bytes::{Buf, BufMut, Bytes, BytesMut};
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use miniextendr_api::RBuf;
-/// use bytes::Bytes;
+/// use bytes::{Buf, Bytes};
 /// use std::cell::RefCell;
 ///
 /// struct ReadableBuffer {
@@ -77,13 +45,13 @@ pub use bytes::{Buf, BufMut, Bytes, BytesMut};
 ///
 /// impl RBuf for ReadableBuffer {
 ///     fn remaining(&self) -> i32 {
-///         self.data.borrow().remaining() as i32
+///         i32::try_from(self.data.borrow().remaining()).unwrap_or(i32::MAX)
 ///     }
 ///
 ///     fn get_u8(&self) -> Option<i32> {
 ///         let mut buf = self.data.borrow_mut();
 ///         if buf.has_remaining() {
-///             Some(buf.get_u8() as i32)
+///             Some(i32::from(buf.get_u8()))
 ///         } else {
 ///             None
 ///         }
@@ -95,19 +63,23 @@ pub use bytes::{Buf, BufMut, Bytes, BytesMut};
 ///
 ///     fn copy_to_vec(&self, len: i32) -> Vec<u8> {
 ///         let mut buf = self.data.borrow_mut();
-///         let len = (len as usize).min(buf.remaining());
+///         let len = usize::try_from(len).unwrap_or(0).min(buf.remaining());
 ///         let mut dst = vec![0u8; len];
 ///         buf.copy_to_slice(&mut dst);
 ///         dst
 ///     }
+///
+///     fn advance(&self, count: i32) {
+///         let mut buf = self.data.borrow_mut();
+///         let count = usize::try_from(count).unwrap_or(0).min(buf.remaining());
+///         buf.advance(count);
+///     }
 /// }
+///
+/// let buffer = ReadableBuffer { data: RefCell::new(Bytes::from_static(b"ab")) };
+/// assert_eq!(buffer.get_u8(), Some(97));
+/// assert_eq!(buffer.to_vec(), b"b");
 /// ```
-///
-/// # Note
-///
-/// Methods return `Option` or check bounds because R cannot handle Rust panics
-/// gracefully. The `r_get_*` methods return `None` when no bytes remain rather
-/// than panicking.
 pub trait RBuf {
     /// Returns the number of bytes remaining in the buffer.
     fn remaining(&self) -> i32;
@@ -238,9 +210,9 @@ pub trait RBuf {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use miniextendr_api::RBufMut;
-/// use bytes::BytesMut;
+/// use bytes::{BufMut, BytesMut};
 /// use std::cell::RefCell;
 ///
 /// struct WritableBuffer {
@@ -253,13 +225,17 @@ pub trait RBuf {
 ///     }
 ///
 ///     fn put_u8(&self, val: i32) {
-///         self.data.borrow_mut().put_u8(val as u8);
+///         self.data.borrow_mut().put_u8(u8::try_from(val).expect("byte in 0..=255"));
 ///     }
 ///
 ///     fn put_slice(&self, src: Vec<u8>) {
 ///         self.data.borrow_mut().put_slice(&src);
 ///     }
 /// }
+///
+/// let buffer = WritableBuffer { data: RefCell::new(BytesMut::new()) };
+/// buffer.put_slice(vec![1, 2]);
+/// assert_eq!(&buffer.data.borrow()[..], &[1, 2]);
 /// ```
 pub trait RBufMut {
     /// Returns the number of bytes that can be written without reallocation.
