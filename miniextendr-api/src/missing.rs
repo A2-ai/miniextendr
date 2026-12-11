@@ -280,7 +280,7 @@ pub fn is_missing_arg(sexp: SEXP) -> bool {
 /// is `Missing::Absent`, any other value `read`'s result as
 /// `Missing::Present`. For generated code that converts a `Missing<T>`
 /// parameter with its own reader instead of `T`'s `TryFromSexp`: a `coerce`
-/// parameter's coerced helper (#2274), a choice parameter's decoder
+/// parameter's coerced conversion (#2274), a choice parameter's decoder
 /// ([`match_arg_missing_or`](crate::match_arg_missing_or)).
 #[doc(hidden)]
 #[inline]

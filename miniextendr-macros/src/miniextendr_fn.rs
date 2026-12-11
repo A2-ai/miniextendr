@@ -99,25 +99,36 @@ impl CoercionMapping {
         }
     }
 
-    /// The `miniextendr_api::from_r` helper this mapping converts through,
-    /// or `None` for [`Self::Numeric`], whose `TryFromSexp` impls already read
-    /// every source.
-    pub(crate) fn converter(&self) -> Option<&'static str> {
-        Some(match self {
+    /// The type whose `miniextendr_api::from_r::TryFromSexpCoerced` impl
+    /// this mapping converts through, or `None` for [`Self::Numeric`], whose
+    /// `TryFromSexp` impls already read every source. It is spelled from the
+    /// mapping, not the parameter, so an alias, a qualified path or a
+    /// `Nullable<T>` (read as `Option<T>`) all name the same impl.
+    pub(crate) fn coerced_type(&self) -> Option<proc_macro2::TokenStream> {
+        let (element, vec, option) = match self {
             Self::Numeric => return None,
-            Self::Bool => "try_from_sexp_coerced_bool",
-            Self::BoolVec => "try_from_sexp_coerced_bool_vec",
-            Self::NativeInt => "try_from_sexp_coerced_i32",
-            Self::NativeIntVec => "try_from_sexp_coerced_i32_vec",
-            Self::NativeReal => "try_from_sexp_coerced_f64",
-            Self::NativeRealVec => "try_from_sexp_coerced_f64_vec",
-            Self::OptionBool => "try_from_sexp_coerced_option_bool",
-            Self::OptionBoolVec => "try_from_sexp_coerced_option_bool_vec",
-            Self::OptionNativeInt => "try_from_sexp_coerced_option_i32",
-            Self::OptionNativeIntVec => "try_from_sexp_coerced_option_i32_vec",
-            Self::OptionNativeReal => "try_from_sexp_coerced_option_f64",
-            Self::OptionNativeRealVec => "try_from_sexp_coerced_option_f64_vec",
-        })
+            Self::Bool => ("bool", false, false),
+            Self::BoolVec => ("bool", true, false),
+            Self::NativeInt => ("i32", false, false),
+            Self::NativeIntVec => ("i32", true, false),
+            Self::NativeReal => ("f64", false, false),
+            Self::NativeRealVec => ("f64", true, false),
+            Self::OptionBool => ("bool", false, true),
+            Self::OptionBoolVec => ("bool", true, true),
+            Self::OptionNativeInt => ("i32", false, true),
+            Self::OptionNativeIntVec => ("i32", true, true),
+            Self::OptionNativeReal => ("f64", false, true),
+            Self::OptionNativeRealVec => ("f64", true, true),
+        };
+        let element = quote::format_ident!("{element}");
+        let mut ty = quote::quote!(::core::primitive::#element);
+        if option {
+            ty = quote::quote!(::core::option::Option<#ty>);
+        }
+        if vec {
+            ty = quote::quote!(::std::vec::Vec<#ty>);
+        }
+        Some(ty)
     }
 }
 

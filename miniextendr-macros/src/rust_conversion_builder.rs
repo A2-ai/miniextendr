@@ -1040,15 +1040,14 @@ impl RustConversionBuilder {
                 let span = ty.span();
                 let stmt = match coercion_mapping {
                     Some(mapping) => {
-                        let try_expr = match mapping.converter() {
+                        let try_expr = match mapping.coerced_type() {
                             // `Missing<T>` included: its own impl reads the sentinel.
                             None => quote_spanned! {span=>
                                 ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
                             },
-                            Some(converter) => {
-                                let converter = syn::Ident::new(converter, span);
+                            Some(coerced) => {
                                 let read = quote_spanned! {span=>
-                                    ::miniextendr_api::from_r::#converter
+                                    <#coerced as ::miniextendr_api::from_r::TryFromSexpCoerced>::try_from_sexp_coerced
                                 };
                                 let present = crate::miniextendr_fn::get_missing_inner_type(ty);
                                 // A `Nullable<T>` reads through the `Option<T>`

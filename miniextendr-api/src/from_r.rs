@@ -2089,26 +2089,40 @@ where
 }
 // endregion
 
+/// The conversion `#[miniextendr(coerce)]` gives a parameter of a native
+/// type (`bool`, `i32`, `f64`) whose plain [`TryFromSexp`] reads one R type,
+/// in each shape the macro maps: `T`, `Vec<T>`, `Option<T>` and
+/// `Vec<Option<T>>` (a `Nullable<T>` reads as `Option<T>`, a `Missing<..>`
+/// as its inner type). The other numeric types already read every numeric
+/// source through `TryFromSexp`, so `coerce` keeps that for them.
+#[doc(hidden)]
+pub trait TryFromSexpCoerced: Sized {
+    /// Convert `sexp`, widening the R types `coerce` accepts.
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError>;
+}
+
 /// Convert a `coerce` boolean parameter from a logical or integer zero/one.
 /// Numeric parameters already have multi-source `TryFromSexp` implementations;
 /// bool needs this extension while its ordinary conversion stays logical-only.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_bool(sexp: SEXP) -> Result<bool, SexpError> {
-    if sexp.type_of() == SEXPTYPE::INTSXP {
-        Coerced::<bool, i32>::try_from_sexp(sexp).map(Coerced::into_inner)
-    } else {
-        bool::try_from_sexp(sexp)
+impl TryFromSexpCoerced for bool {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            Coerced::<bool, i32>::try_from_sexp(sexp).map(Coerced::into_inner)
+        } else {
+            bool::try_from_sexp(sexp)
+        }
     }
 }
 
 /// Convert a `coerce` boolean vector, retaining indexed, batched diagnostics.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_bool_vec(sexp: SEXP) -> Result<Vec<bool>, SexpError> {
-    if sexp.type_of() == SEXPTYPE::INTSXP {
-        let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
-        coerce_slice_to_vec(slice)
-    } else {
-        Vec::<bool>::try_from_sexp(sexp)
+impl TryFromSexpCoerced for Vec<bool> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+            coerce_slice_to_vec(slice)
+        } else {
+            Vec::<bool>::try_from_sexp(sexp)
+        }
     }
 }
 
@@ -2118,12 +2132,13 @@ pub fn try_from_sexp_coerced_bool_vec(sexp: SEXP) -> Result<Vec<bool>, SexpError
 /// scalar `i32`). Whole-valued doubles, logicals, and raws go through the
 /// checked multi-source path the non-native integers use, so `3` reaches an
 /// `i32` parameter as `3L` while `3.5`, `NA`, and out-of-range values are errors.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_i32(sexp: SEXP) -> Result<i32, SexpError> {
-    if sexp.type_of() == SEXPTYPE::INTSXP {
-        i32::try_from_sexp(sexp)
-    } else {
-        coerced_scalars::try_from_sexp_numeric_scalar(sexp)
+impl TryFromSexpCoerced for i32 {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            i32::try_from_sexp(sexp)
+        } else {
+            coerced_scalars::try_from_sexp_numeric_scalar(sexp)
+        }
     }
 }
 
@@ -2133,26 +2148,27 @@ pub fn try_from_sexp_coerced_i32(sexp: SEXP) -> Result<i32, SexpError> {
 /// Integers, logicals, and raws widen losslessly, and an integer or logical NA
 /// becomes `NA_real_` as `as.numeric()` would produce it: the declared type can
 /// carry NA, so coercion propagates it rather than inventing an error.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_f64(sexp: SEXP) -> Result<f64, SexpError> {
-    match sexp.type_of() {
-        SEXPTYPE::INTSXP => {
-            let v: Option<i32> = TryFromSexp::try_from_sexp(sexp)?;
-            Ok(v.map_or(NA_REAL, f64::from))
+impl TryFromSexpCoerced for f64 {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        match sexp.type_of() {
+            SEXPTYPE::INTSXP => {
+                let v: Option<i32> = TryFromSexp::try_from_sexp(sexp)?;
+                Ok(v.map_or(NA_REAL, f64::from))
+            }
+            SEXPTYPE::LGLSXP => {
+                let v: RLogical = TryFromSexp::try_from_sexp(sexp)?;
+                Ok(if v.is_na() {
+                    NA_REAL
+                } else {
+                    f64::from(v.to_i32())
+                })
+            }
+            SEXPTYPE::RAWSXP => {
+                let v: u8 = TryFromSexp::try_from_sexp(sexp)?;
+                Ok(f64::from(v))
+            }
+            _ => f64::try_from_sexp(sexp),
         }
-        SEXPTYPE::LGLSXP => {
-            let v: RLogical = TryFromSexp::try_from_sexp(sexp)?;
-            Ok(if v.is_na() {
-                NA_REAL
-            } else {
-                f64::from(v.to_i32())
-            })
-        }
-        SEXPTYPE::RAWSXP => {
-            let v: u8 = TryFromSexp::try_from_sexp(sexp)?;
-            Ok(f64::from(v))
-        }
-        _ => f64::try_from_sexp(sexp),
     }
 }
 
@@ -2162,49 +2178,51 @@ pub fn try_from_sexp_coerced_f64(sexp: SEXP) -> Result<f64, SexpError> {
 /// widen element-wise with indexed, batched diagnostics. `NA_real_` and a
 /// logical NA become `NA_integer_` (the vector can carry NA, unlike the scalar);
 /// any other NaN, fractional, or out-of-range double is an error.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_i32_vec(sexp: SEXP) -> Result<Vec<i32>, SexpError> {
-    if sexp.type_of() == SEXPTYPE::INTSXP {
-        return Vec::<i32>::try_from_sexp(sexp);
+impl TryFromSexpCoerced for Vec<i32> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            return Vec::<i32>::try_from_sexp(sexp);
+        }
+        from_numeric_vec_with(
+            sexp,
+            Ok,
+            |v: f64| {
+                if v.is_na() {
+                    Ok(crate::altrep_traits::NA_INTEGER)
+                } else {
+                    coerced_scalars::coerce_value(v)
+                }
+            },
+            |v: u8| Ok(i32::from(v)),
+            // `NA_LOGICAL` and `NA_INTEGER` share the `i32::MIN` sentinel.
+            |v: RLogical| Ok(v.to_i32()),
+        )
     }
-    from_numeric_vec_with(
-        sexp,
-        Ok,
-        |v: f64| {
-            if v.is_na() {
-                Ok(crate::altrep_traits::NA_INTEGER)
-            } else {
-                coerced_scalars::coerce_value(v)
-            }
-        },
-        |v: u8| Ok(i32::from(v)),
-        // `NA_LOGICAL` and `NA_INTEGER` share the `i32::MIN` sentinel.
-        |v: RLogical| Ok(v.to_i32()),
-    )
 }
 
 /// Convert a `coerce` `Vec<f64>` parameter.
 ///
 /// `REALSXP` takes the bare conversion. Integers, logicals, and raws widen
 /// element-wise; an integer or logical NA becomes `NA_real_`.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_f64_vec(sexp: SEXP) -> Result<Vec<f64>, SexpError> {
-    if sexp.type_of() == SEXPTYPE::REALSXP {
-        return Vec::<f64>::try_from_sexp(sexp);
+impl TryFromSexpCoerced for Vec<f64> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::REALSXP {
+            return Vec::<f64>::try_from_sexp(sexp);
+        }
+        from_numeric_vec_with(
+            sexp,
+            |v: i32| Ok(if v.is_na() { NA_REAL } else { f64::from(v) }),
+            Ok,
+            |v: u8| Ok(f64::from(v)),
+            |v: RLogical| {
+                Ok(if v.is_na() {
+                    NA_REAL
+                } else {
+                    f64::from(v.to_i32())
+                })
+            },
+        )
     }
-    from_numeric_vec_with(
-        sexp,
-        |v: i32| Ok(if v.is_na() { NA_REAL } else { f64::from(v) }),
-        Ok,
-        |v: u8| Ok(f64::from(v)),
-        |v: RLogical| {
-            Ok(if v.is_na() {
-                NA_REAL
-            } else {
-                f64::from(v.to_i32())
-            })
-        },
-    )
 }
 
 // region: Optional scalars: `NULL` or a plain `NA` (#2305)
@@ -2277,32 +2295,36 @@ fn coerced_option<T>(
 /// Convert a `coerce` `Option<bool>` parameter.
 ///
 /// `NULL` and a logical or integer `NA` read `None`. Any other input converts
-/// as [`try_from_sexp_coerced_bool`] does: a logical, or integer `0` / `1`.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_bool(sexp: SEXP) -> Result<Option<bool>, SexpError> {
-    coerced_option(sexp, try_from_sexp_coerced_bool)
+/// as the `bool` conversion does: a logical, or integer `0` / `1`.
+impl TryFromSexpCoerced for Option<bool> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        coerced_option(sexp, <bool as TryFromSexpCoerced>::try_from_sexp_coerced)
+    }
 }
 
 /// Convert a `coerce` `Option<i32>` parameter.
 ///
 /// `NULL` and an integer, double, or logical `NA` read `None`. Any other input
-/// converts as [`try_from_sexp_coerced_i32`] does: whole-valued doubles,
+/// converts as the `i32` conversion does: whole-valued doubles,
 /// logicals, and raws widen, while `NaN`, `3.5`, and out-of-range values are
 /// errors.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_i32(sexp: SEXP) -> Result<Option<i32>, SexpError> {
-    coerced_option(sexp, try_from_sexp_coerced_i32)
+impl TryFromSexpCoerced for Option<i32> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        coerced_option(sexp, <i32 as TryFromSexpCoerced>::try_from_sexp_coerced)
+    }
 }
 
 /// Convert a `coerce` `Option<f64>` parameter.
 ///
 /// `NULL` reads `None`. Any other input converts as
-/// [`try_from_sexp_coerced_f64`] does, and the `NA_real_` it gives for an
+/// the `f64` conversion does, and the `NA_real_` it gives for an
 /// integer, double, or logical `NA` reads `None`. `NaN` stays a value, as for
 /// the bare `Option<f64>`.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_f64(sexp: SEXP) -> Result<Option<f64>, SexpError> {
-    coerced_option(sexp, try_from_sexp_coerced_f64).map(|v| v.filter(|x| !x.is_na()))
+impl TryFromSexpCoerced for Option<f64> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        coerced_option(sexp, <f64 as TryFromSexpCoerced>::try_from_sexp_coerced)
+            .map(|v| v.filter(|x| !x.is_na()))
+    }
 }
 
 /// Convert a `coerce` `Vec<Option<bool>>` parameter.
@@ -2310,22 +2332,23 @@ pub fn try_from_sexp_coerced_option_f64(sexp: SEXP) -> Result<Option<f64>, SexpE
 /// A logical vector takes the bare conversion. An integer vector reads
 /// `NA_integer_` as `None` and `0` / `1` as booleans; every other element is
 /// an error, all of them reported in one diagnostic by reason and position.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_bool_vec(sexp: SEXP) -> Result<Vec<Option<bool>>, SexpError> {
-    if sexp.type_of() != SEXPTYPE::INTSXP {
-        return Vec::<Option<bool>>::try_from_sexp(sexp);
+impl TryFromSexpCoerced for Vec<Option<bool>> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() != SEXPTYPE::INTSXP {
+            return Vec::<Option<bool>>::try_from_sexp(sexp);
+        }
+        let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+        collect_coerced(
+            slice.len(),
+            slice.iter().map(|&v| {
+                if v.is_na() {
+                    Ok(None)
+                } else {
+                    coerced_scalars::coerce_value(v).map(Some)
+                }
+            }),
+        )
     }
-    let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
-    collect_coerced(
-        slice.len(),
-        slice.iter().map(|&v| {
-            if v.is_na() {
-                Ok(None)
-            } else {
-                coerced_scalars::coerce_value(v).map(Some)
-            }
-        }),
-    )
 }
 
 /// Convert a `coerce` `Vec<Option<i32>>` parameter.
@@ -2334,24 +2357,25 @@ pub fn try_from_sexp_coerced_option_bool_vec(sexp: SEXP) -> Result<Vec<Option<bo
 /// Whole-valued doubles, logicals, and raws widen element-wise; `NA_real_` and
 /// a logical `NA` read `None`, and every `NaN`, fractional, or out-of-range
 /// double is reported in one batched diagnostic.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_i32_vec(sexp: SEXP) -> Result<Vec<Option<i32>>, SexpError> {
-    if sexp.type_of() == SEXPTYPE::INTSXP {
-        return Vec::<Option<i32>>::try_from_sexp(sexp);
+impl TryFromSexpCoerced for Vec<Option<i32>> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            return Vec::<Option<i32>>::try_from_sexp(sexp);
+        }
+        from_numeric_vec_with(
+            sexp,
+            |v: i32| Ok(if v.is_na() { None } else { Some(v) }),
+            |v: f64| {
+                if v.is_na() {
+                    Ok(None)
+                } else {
+                    coerced_scalars::coerce_value(v).map(Some)
+                }
+            },
+            |v: u8| Ok(Some(i32::from(v))),
+            |v: RLogical| Ok(if v.is_na() { None } else { Some(v.to_i32()) }),
+        )
     }
-    from_numeric_vec_with(
-        sexp,
-        |v: i32| Ok(if v.is_na() { None } else { Some(v) }),
-        |v: f64| {
-            if v.is_na() {
-                Ok(None)
-            } else {
-                coerced_scalars::coerce_value(v).map(Some)
-            }
-        },
-        |v: u8| Ok(Some(i32::from(v))),
-        |v: RLogical| Ok(if v.is_na() { None } else { Some(v.to_i32()) }),
-    )
 }
 
 /// Convert a `coerce` `Vec<Option<f64>>` parameter.
@@ -2359,24 +2383,25 @@ pub fn try_from_sexp_coerced_option_i32_vec(sexp: SEXP) -> Result<Vec<Option<i32
 /// A double vector takes the bare conversion (`NA_real_` reads `None`).
 /// Integers, logicals, and raws widen element-wise; an integer or logical `NA`
 /// reads `None`.
-#[doc(hidden)]
-pub fn try_from_sexp_coerced_option_f64_vec(sexp: SEXP) -> Result<Vec<Option<f64>>, SexpError> {
-    if sexp.type_of() == SEXPTYPE::REALSXP {
-        return Vec::<Option<f64>>::try_from_sexp(sexp);
+impl TryFromSexpCoerced for Vec<Option<f64>> {
+    fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::REALSXP {
+            return Vec::<Option<f64>>::try_from_sexp(sexp);
+        }
+        from_numeric_vec_with(
+            sexp,
+            |v: i32| Ok(if v.is_na() { None } else { Some(f64::from(v)) }),
+            |v: f64| Ok(if v.is_na() { None } else { Some(v) }),
+            |v: u8| Ok(Some(f64::from(v))),
+            |v: RLogical| {
+                Ok(if v.is_na() {
+                    None
+                } else {
+                    Some(f64::from(v.to_i32()))
+                })
+            },
+        )
     }
-    from_numeric_vec_with(
-        sexp,
-        |v: i32| Ok(if v.is_na() { None } else { Some(f64::from(v)) }),
-        |v: f64| Ok(if v.is_na() { None } else { Some(v) }),
-        |v: u8| Ok(Some(f64::from(v))),
-        |v: RLogical| {
-            Ok(if v.is_na() {
-                None
-            } else {
-                Some(f64::from(v.to_i32()))
-            })
-        },
-    )
 }
 
 // endregion
