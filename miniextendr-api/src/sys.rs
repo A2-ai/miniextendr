@@ -570,6 +570,12 @@ unsafe extern "C-unwind" {
     pub fn COMPLEX_OR_NULL(x: SEXP) -> *const Rcomplex;
     pub fn RAW_OR_NULL(x: SEXP) -> *const Rbyte;
 
+    // A true answer certifies the absence of missing values; false is unknown.
+    pub fn LOGICAL_NO_NA(x: SEXP) -> ::std::os::raw::c_int;
+    pub fn INTEGER_NO_NA(x: SEXP) -> ::std::os::raw::c_int;
+    pub fn REAL_NO_NA(x: SEXP) -> ::std::os::raw::c_int;
+    pub fn STRING_NO_NA(x: SEXP) -> ::std::os::raw::c_int;
+
     // Element-wise accessors (ALTREP-aware) — encapsulated by SexpExt methods
     pub fn INTEGER_ELT(x: SEXP, i: R_xlen_t) -> ::std::os::raw::c_int;
     pub fn REAL_ELT(x: SEXP, i: R_xlen_t) -> f64;
