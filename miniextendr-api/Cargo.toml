@@ -24,7 +24,7 @@ nonapi = []
 rayon = ["dep:rayon"]
 ## Enable custom R connection framework. WARNING: R's connection API is explicitly
 ## marked as unstable and may change between R versions without notice.
-connections = []
+connections = ["dep:errno", "dep:libc"]
 ## Declare R's own BLAS/LAPACK routines (`sys::dgemm_`, `sys::dgesv_`) and the
 ## safe `linalg` adapters. The routines live in libraries a crate must link
 ## itself: an R package adds `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` to
@@ -250,6 +250,12 @@ blake3 = { version = "1.8", optional = true, default-features = false }
 md5 = { version = "0.8", optional = true }
 globset = { version = "0.4", optional = true }
 zstd = { version = "0.13", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+errno = { version = "0.3", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 miniextendr-engine = { workspace = true }
