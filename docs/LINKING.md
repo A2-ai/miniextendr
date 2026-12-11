@@ -79,6 +79,16 @@ inside R can have a different version from that development library.
 [Internet module](https://github.com/r-devel/r-svn/blob/main/src/modules/internet/Makefile.in) ·
 [Cairo device](https://github.com/r-devel/r-svn/blob/main/src/library/grDevices/src/cairo/Makefile.in)
 
+Two arm64 builds illustrate the difference. CRAN R 4.6.1 on macOS imports
+zlib, bzip2, icucore and libRblas. Its libR contains defined zstd, libdeflate,
+liblzma, PCRE2, readline and TRE symbols. Ubuntu 26.04 R-devel r90865 has
+direct ELF dependencies on zstd, libdeflate, liblzma, PCRE2, readline,
+zlib, bzip2, libtirpc, ICU, libgomp and BLAS. The internet module in both
+builds links libcurl separately. Inspect the installation used for a package
+with `otool -L` or `readelf -d`. R reports its library versions through
+`extSoftVersion()`. On Windows, R also builds against Rtools' target library prefix.
+[R Windows makefile](https://github.com/r-devel/r-svn/blob/main/src/gnuwin32/Makefile)
+
 | Facility | Rust consumer | How the package selects a provider |
 |---|---|---|
 | zlib | `flate2` with `zlib` → `libz-sys` 1.x | Probe R's C compiler for `zlib.h` and `-lz`. Export the header location to dependents as `DEP_Z_INCLUDE`. |
