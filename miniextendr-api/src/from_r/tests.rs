@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn lossy_character_conversion_accepts_null_and_nil() {
+    crate::tests::with_r_thread(|| {
+        // SAFETY: this conversion explicitly accepts C null and R's nil singleton.
+        unsafe {
+            assert_eq!(charsxp_to_string_lossy(SEXP::null()), None);
+            assert_eq!(charsxp_to_string_lossy(SEXP::nil()), None);
+            assert_eq!(
+                charsxp_to_string_lossy(SEXP::charsxp("abc")).as_deref(),
+                Some("abc")
+            );
+        }
+    });
+}
+
+#[test]
 fn real_na_follows_r_is_na() {
     assert!(NA_REAL.is_na());
     // `NA_real_ * 1` in R: the same payload with the quiet bit set.
