@@ -298,11 +298,7 @@ fn derive_simple_factor(
             type Error = ::core::convert::Infallible;
 
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(self.into_sexp())
-            }
-
-            unsafe fn try_into_sexp_unchecked(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                self.try_into_sexp()
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
             }
 
             fn into_sexp(self) -> ::miniextendr_api::SEXP {
@@ -499,7 +495,9 @@ fn derive_interaction_factor(
             const CHOICES: &'static [&'static str] = &[#(#combined_level_strs),*];
 
             fn from_choice(choice: &str) -> ::core::option::Option<Self> {
-                let idx_1 = <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES.iter().position(|&l| l == choice).map(|i| i as i32 + 1)?;
+                let __mx_choices = <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES;
+                let __mx_index = ::core::iter::Iterator::position(&mut __mx_choices.iter(), |&l| l == choice)?;
+                let idx_1 = __mx_index as i32 + 1;
                 <Self as ::miniextendr_api::RFactor>::from_level_index(idx_1)
             }
 
@@ -529,11 +527,7 @@ fn derive_interaction_factor(
             type Error = ::core::convert::Infallible;
 
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(self.into_sexp())
-            }
-
-            unsafe fn try_into_sexp_unchecked(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                self.try_into_sexp()
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
             }
 
             fn into_sexp(self) -> ::miniextendr_api::SEXP {
