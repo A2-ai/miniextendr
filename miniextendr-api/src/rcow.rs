@@ -166,8 +166,7 @@ impl<T> From<Vec<T>> for RCow<'_, T> {
 
 impl<'a, T: RNativeType> RCow<'a, T> {
     /// Native storage retained by a borrowed wrapper argument.
-    #[doc(hidden)]
-    pub const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
+    pub(crate) const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <&[T] as TryFromSexp>::NATIVE_BORROW;
 
     /// Borrow an entire native vector for the lifetime of its root.

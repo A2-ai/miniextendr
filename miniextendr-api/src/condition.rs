@@ -249,7 +249,7 @@ pub enum ConditionKind {
     Condition,
     /// An argument error (`kind = "conversion"`): raised by
     /// [`crate::arg_error!`] / [`ArgError::raise`] (built by
-    /// [`RCondition::arg_error`]), and a failed argument conversion once
+    /// [`RCondition::__mx_arg_error`]), and a failed argument conversion once
     /// reconstructed across a package boundary.
     Conversion,
 }
@@ -545,7 +545,7 @@ impl RCondition {
     /// the crate's `conversion_error_class`: the condition the wrapper's own
     /// argument checks raise (`.miniextendr_arg_error`).
     #[doc(hidden)]
-    pub fn arg_error(param: impl Into<String>, message: String, call: ConditionCall) -> Self {
+    pub fn __mx_arg_error(param: impl Into<String>, message: String, call: ConditionCall) -> Self {
         RCondition {
             kind: ConditionKind::Conversion,
             message,
@@ -630,7 +630,7 @@ pub(crate) fn crate_conversion_error_class() -> &'static [&'static str] {
 /// and call choice: [`error!`](crate::error!) / [`rust_error!`](crate::rust_error!),
 /// [`warning!`](crate::warning!), [`message!`](crate::message!),
 /// [`condition!`](crate::condition!), [`RCondition::raise`], the argument and
-/// conversion errors ([`RCondition::arg_error`]) and the `ExternalPtr` type
+/// conversion errors ([`RCondition::__mx_arg_error`]) and the `ExternalPtr` type
 /// errors. An `Err` can be raised again with [`RCondition::raise`] or queued
 /// with [`RCondition::defer`].
 ///
@@ -1489,7 +1489,7 @@ macro_rules! arg_error {
         $crate::arg_error!(@no_class_or_data)
     };
     (@param $call:expr; param = $param:expr, $($arg:tt)+) => {
-        ::std::panic::panic_any($crate::condition::RCondition::arg_error(
+        ::std::panic::panic_any($crate::condition::RCondition::__mx_arg_error(
             $param,
             ::std::format!($($arg)+),
             $call,
@@ -2229,7 +2229,7 @@ impl ArgError {
     /// condition is the one the generated wrapper raises for that parameter;
     /// see [`crate::arg_error!`].
     pub fn raise(self) -> ! {
-        std::panic::panic_any(RCondition::arg_error(
+        std::panic::panic_any(RCondition::__mx_arg_error(
             self.param,
             self.message,
             ConditionCall::Inherit,

@@ -600,7 +600,7 @@ fn generate_concrete_vtable_shims(
             let handle = kind.type_path();
             quote::quote! {
                 let #self_ref = unsafe {
-                    #handle::<#concrete_type>::from_raw_parts(
+                    #handle::<#concrete_type>::__mx_from_raw_parts(
                         &#owner,
                         #cell,
                     )

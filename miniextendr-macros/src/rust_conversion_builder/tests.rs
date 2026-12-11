@@ -1217,7 +1217,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
 
     let s = conversion_text(&builder, "_cond: Quoted<'a>");
     assert!(
-        s.contains("let _cond : Quoted < '_ > = match unsafe { :: miniextendr_api :: Quoted :: from_wrapper_arg (& arg_0) }"),
+        s.contains("let _cond : Quoted < '_ > = match unsafe { :: miniextendr_api :: Quoted :: __mx_from_wrapper_arg (& arg_0) }"),
         "{s}"
     );
     assert!(
@@ -1229,7 +1229,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
     let s = conversion_text(&builder, "cols: Missing<Quosure>");
     assert_eq!(
         s,
-        "let cols : Missing < Quosure > = unsafe { :: miniextendr_api :: Quosure :: missing_from_wrapper_arg (& arg_0) } ;"
+        "let cols : Missing < Quosure > = unsafe { :: miniextendr_api :: Quosure :: __mx_missing_from_wrapper_arg (& arg_0) } ;"
     );
 
     for src in ["cond: Quoted", "cols: Missing<Quosure<'_>>"] {
@@ -1271,12 +1271,12 @@ fn test_lazy_dots_binds_from_the_wrapper_frame_in_every_context() {
         let s = conversion_text(&builder, "rest: LazyDots<'a>");
         assert_eq!(
             s,
-            "let rest : LazyDots < '_ > = unsafe { :: miniextendr_api :: LazyDots :: from_wrapper_arg (& arg_0) } ;"
+            "let rest : LazyDots < '_ > = unsafe { :: miniextendr_api :: LazyDots :: __mx_from_wrapper_arg (& arg_0) } ;"
         );
         let s = conversion_text(&builder, "_rest: miniextendr_api::LazyDots");
         assert_eq!(
             s,
-            "let _rest : miniextendr_api :: LazyDots = unsafe { :: miniextendr_api :: LazyDots :: from_wrapper_arg (& arg_0) } ;"
+            "let _rest : miniextendr_api :: LazyDots = unsafe { :: miniextendr_api :: LazyDots :: __mx_from_wrapper_arg (& arg_0) } ;"
         );
         let syn::FnArg::Typed(pat_type) = parse_param("rest: LazyDots") else {
             unreachable!()

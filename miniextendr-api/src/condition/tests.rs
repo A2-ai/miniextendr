@@ -52,7 +52,8 @@ fn catch_condition_returns_each_kind() {
         catch_condition::<()>(|| crate::message!("m")),
         catch_condition::<()>(|| crate::condition!("c")),
         catch_condition::<()>(|| {
-            RCondition::arg_error("x", "bad".to_string(), super::ConditionCall::Inherit).raise()
+            RCondition::__mx_arg_error("x", "bad".to_string(), super::ConditionCall::Inherit)
+                .raise()
         }),
     ]
     .map(|caught| caught.unwrap_err().into_parts().0);

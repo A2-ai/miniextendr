@@ -279,7 +279,7 @@ impl RustConversionBuilder {
     /// sees holds the inner type, so the conversion and its failure context
     /// (`e$rust_type`) are the inner type's; after the parameter's last
     /// statement (the conversion or its `no_na` check) the value is rebound
-    /// through each marker's `from_inner`, innermost first, so the call
+    /// through each marker's `__mx_from_inner`, innermost first, so the call
     /// receives the declared type.
     pub fn with_param_markers(
         mut self,
@@ -504,10 +504,10 @@ impl RustConversionBuilder {
             // The binding keeps the method's own use of the parameter from
             // adding a follow-on "cannot find value" to the diagnostic.
             let binding = if param.optional {
-                quote_spanned! {span=> unsafe { #marker::missing_from_wrapper_arg(&#sexp_ident) } }
+                quote_spanned! {span=> unsafe { #marker::__mx_missing_from_wrapper_arg(&#sexp_ident) } }
             } else {
                 quote_spanned! {span=>
-                    match unsafe { #marker::from_wrapper_arg(&#sexp_ident) } {
+                    match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
                         ::core::option::Option::Some(v) => v,
                         ::core::option::Option::None => ::core::panic!(),
                     }
@@ -523,7 +523,7 @@ impl RustConversionBuilder {
             // wrapper's with_r_unwind_protect closure; `.Call()` roots the
             // argument for the call.
             return quote_spanned! {span=>
-                let #ident: #bound_ty = unsafe { #marker::missing_from_wrapper_arg(&#sexp_ident) };
+                let #ident: #bound_ty = unsafe { #marker::__mx_missing_from_wrapper_arg(&#sexp_ident) };
             };
         }
         let message = format!("argument \"{r_name}\" is missing, with no default");
@@ -532,7 +532,7 @@ impl RustConversionBuilder {
         // the tagged condition from inside the wrapper's closure, like a
         // conversion `Err` arm.
         quote_spanned! {span=>
-            let #ident: #bound_ty = match unsafe { #marker::from_wrapper_arg(&#sexp_ident) } {
+            let #ident: #bound_ty = match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
                 ::core::option::Option::Some(v) => v,
                 ::core::option::Option::None => {
                     return unsafe {
@@ -645,7 +645,7 @@ impl RustConversionBuilder {
                     "`Call` / `CallerCall` parameters are supported on standalone `#[miniextendr]` \
                      functions only; class and trait methods attribute conditions to the wrapper's own call"
                 );
-                let #ident: #ty = <#ty>::from_sexp(#call);
+                let #ident: #ty = <#ty>::__mx_from_sexp(#call);
             };
             return vec![stmt];
         }
@@ -800,7 +800,7 @@ impl RustConversionBuilder {
             // frame for the call, and the marker borrows the argument.
             let stmt = quote_spanned! {span=>
                 let #ident: #bound_ty =
-                    unsafe { ::miniextendr_api::LazyDots::from_wrapper_arg(&#sexp_ident) };
+                    unsafe { ::miniextendr_api::LazyDots::__mx_from_wrapper_arg(&#sexp_ident) };
             };
             return vec![stmt];
         }

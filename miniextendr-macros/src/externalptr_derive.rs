@@ -127,7 +127,7 @@
 //! the Rust accessors keep the Rust identifier. The name must be a syntactic
 //! R name, unique in the type, and not `.ptr`. A `Sidecar` field's R name is
 //! also the save format (#2215): a save names the field's slot after it
-//! (`SIDECAR_NAMES`), and a reload finds the slot by it. So
+//! (`__MX_SIDECAR_NAMES`), and a reload finds the slot by it. So
 //! renaming the Rust field keeps earlier saves readable (give it the old
 //! ident as its `name` if it had none), while renaming the R name orphans
 //! the slot in every earlier save.
@@ -921,7 +921,7 @@ pub(crate) struct SidecarSlot {
     /// identifier (#1891). Every R-facing string uses it: `.rdata_fields_T`,
     /// the `$` switch labels, the R6 binding / S7 property, the standalone
     /// `T_get_<name>()` / `T_set_<name>()` and the setter's message. A
-    /// `Sidecar` field's save slot is named by it too (`SIDECAR_NAMES`, the
+    /// `Sidecar` field's save slot is named by it too (`__MX_SIDECAR_NAMES`, the
     /// name the accessors and `__mx_visit_sidecars` pass, #2215).
     pub(crate) r_name: String,
     /// Rust type of the field, used in conversion-based getter/setter codegen.
@@ -2510,7 +2510,7 @@ fn generate_typed_external(
         });
         quote::quote! {
             const R_SLOT_COUNT: usize = #count;
-            const SIDECAR_NAMES: &'static [&'static str] = &[#(#names),*];
+            const __MX_SIDECAR_NAMES: &'static [&'static str] = &[#(#names),*];
 
             fn __mx_visit_sidecars(
                 &self,

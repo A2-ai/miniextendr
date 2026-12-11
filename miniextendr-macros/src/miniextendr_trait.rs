@@ -1016,7 +1016,7 @@ fn generate_method_shim(
         (
             quote::quote! {
                 let #self_ref = unsafe {
-                    #handle::<#impl_t>::from_raw_parts(
+                    #handle::<#impl_t>::__mx_from_raw_parts(
                         &#owner,
                         #cell,
                     )

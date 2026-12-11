@@ -649,7 +649,7 @@ fn sidecar_slots_are_named_by_the_r_name() {
     let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains(
-            "const SIDECAR_NAMES : & 'static [& 'static str] = & [\"keys\" , \"n.rows\"] ;"
+            "const __MX_SIDECAR_NAMES : & 'static [& 'static str] = & [\"keys\" , \"n.rows\"] ;"
         ),
         "{out}"
     );

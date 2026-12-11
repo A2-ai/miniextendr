@@ -792,7 +792,7 @@ pub trait TypedExternal: 'static {
     /// the Rust field name), in slot order: the names the protection list
     /// carries, so a save is read back by field name (#2187, #2215).
     #[doc(hidden)]
-    const SIDECAR_NAMES: &'static [&'static str] = &[];
+    const __MX_SIDECAR_NAMES: &'static [&'static str] = &[];
 
     /// The package's condition classes for a pointer of this type restored
     /// from a saved session, in front of the `miniextendr_restored*` classes

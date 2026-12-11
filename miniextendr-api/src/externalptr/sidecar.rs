@@ -572,7 +572,7 @@ pub(crate) unsafe fn name_slots<T: TypedExternal>(prot: SEXP) {
         let names =
             unsafe { crate::sys::Rf_allocVector(SEXPTYPE::STRSXP, super::prot_vec_len::<T>()) };
         unsafe { crate::sys::R_PreserveObject(names) };
-        for (index, name) in T::SIDECAR_NAMES.iter().enumerate() {
+        for (index, name) in T::__MX_SIDECAR_NAMES.iter().enumerate() {
             names.set_string_elt(prot_index(index), SEXP::charsxp(name));
         }
         SLOT_NAMES.with_borrow_mut(|cache| cache.insert(TypeId::of::<T>(), names));
@@ -898,7 +898,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
         let (prot, live) = self.checked_prot(require_live);
         let Some(cell) = live else {
             // A restored pointer: the slot of the field's name (#2187).
-            let name = T::SIDECAR_NAMES[index];
+            let name = T::__MX_SIDECAR_NAMES[index];
             return match saved_slot(prot, index, name) {
                 Some(at) => prot.vector_elt(at),
                 None => missing_slot::<T>(name),
@@ -923,7 +923,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
         let (prot, live) = self.checked_prot(require_live);
         let Some(cell) = live else {
             // A restored pointer: the slot of the field's name (#2187).
-            let name = T::SIDECAR_NAMES[index];
+            let name = T::__MX_SIDECAR_NAMES[index];
             match saved_slot(prot, index, name) {
                 Some(at) => prot.set_vector_elt(at, value),
                 None => missing_slot::<T>(name),

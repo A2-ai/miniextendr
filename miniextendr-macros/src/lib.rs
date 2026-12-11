@@ -1193,10 +1193,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 }
                 return Some(match crate::type_inspect::call_marker(&pt.ty) {
                     Some(r_wrapper_builder::CallAttribution::Caller) => quote::quote! {
-                        ::miniextendr_api::CallerCall::from_sexp(__miniextendr_call)
+                        ::miniextendr_api::CallerCall::__mx_from_sexp(__miniextendr_call)
                     },
                     Some(_) => quote::quote! {
-                        ::miniextendr_api::Call::from_sexp(__miniextendr_call)
+                        ::miniextendr_api::Call::__mx_from_sexp(__miniextendr_call)
                     },
                     None => quote::quote! { #ident },
                 });

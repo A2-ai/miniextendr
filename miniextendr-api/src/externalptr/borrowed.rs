@@ -160,7 +160,7 @@ impl<'a, T: TypedExternal> ExternalPtrRef<'a, T> {
     /// stay rooted for `'a`; the slot reference alone does not root it. The cell
     /// must remain valid for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
+    pub unsafe fn __mx_from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
         Self::from_guard(owner, borrow_value(unsafe { &*cell }))
     }
 }
@@ -218,7 +218,7 @@ impl<'a, T: TypedExternal> ExternalPtrMut<'a, T> {
     /// stay rooted for `'a`; the slot reference alone does not root it. The cell
     /// must remain valid for `'a`.
     #[doc(hidden)]
-    pub unsafe fn from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
+    pub unsafe fn __mx_from_raw_parts(owner: &'a SEXP, cell: *const RefCell<T>) -> Self {
         Self::from_guard(owner, borrow_value_mut(unsafe { &*cell }))
     }
 }
