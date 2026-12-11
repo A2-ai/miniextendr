@@ -66,7 +66,8 @@ test_that("gated-off enum variants are neither levels nor choices", {
 test_that("trait gates select methods and implementations", {
   ns <- asNamespace("miniextendr")
   square <- ns$CfgGateSquare$new(3)
-  expect_identical(square$CfgGateShape$area(), 9)
+  expect_identical(names(formals(ns$CfgGateSquare$CfgGateShape$area)), c(".mx_self", "scale"))
+  expect_identical(square$CfgGateShape$area(scale = 2), 18)
   expect_null(square$CfgGateShape$hidden)
   native <- names(getDLLRegisteredRoutines("miniextendr")$.Call)
   expect_true(any(grepl("CfgGateShape.*area", native)))
