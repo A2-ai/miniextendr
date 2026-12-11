@@ -1191,7 +1191,8 @@ pub unsafe fn eval_with_handlers(expr: SEXP, env: SEXP) -> SEXP {
 ///   allocation.
 /// - `Err(REvalError)` with R's error condition.
 pub unsafe fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REvalError> {
-    unsafe { into_result(try_eval_unwinding(expr, env)) }
+    let mut args = EvalArgs { expr, env };
+    unsafe { try_call_with_handlers(eval_body, (&raw mut args).cast()) }
 }
 
 // endregion
@@ -1863,7 +1864,7 @@ pub(crate) unsafe fn try_call(body: TryBody, body_data: *mut c_void) -> Result<S
     unsafe { into_result(try_call_raw(body, body_data)) }
 }
 
-/// Evaluate `expr` in `env` in the caller's R context, with `error`
+/// Run a callback in the caller's R context, with `error`
 /// conditions caught ([`catch_error`]): the caller's handlers and restarts
 /// stay in place, and any other R exit leaves as a Rust unwind
 /// ([`call_unwinding`](crate::unwind_protect::call_unwinding)). Never
@@ -1876,14 +1877,19 @@ pub(crate) unsafe fn try_call(body: TryBody, body_data: *mut c_void) -> Result<S
 ///
 /// # Safety
 ///
-/// As [`try_eval_with_handlers`].
-unsafe fn try_eval_unwinding(expr: SEXP, env: SEXP) -> Caught {
+/// On R's main thread inside a boundary. The callback data and any R
+/// inputs must remain live and rooted across the call. A callback running
+/// Rust code must establish its own boundary to resume R exits after Rust
+/// unwinds. The caller must root a successful result before allocating.
+pub(crate) unsafe fn try_call_with_handlers(
+    body: TryBody,
+    body_data: *mut c_void,
+) -> Result<SEXP, REvalError> {
     unsafe {
         let slot = OwnedProtect::new(SEXP::alloc_list(1));
-        let mut args = EvalArgs { expr, env };
-        let mut data = TryEvalData::new(eval_body, (&raw mut args).cast(), slot.get());
+        let mut data = TryEvalData::new(body, body_data, slot.get());
         crate::unwind_protect::call_unwinding(catch_error, (&raw mut data).cast());
-        data.outcome()
+        into_result(data.outcome())
     }
 }
 
