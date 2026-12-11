@@ -507,7 +507,8 @@ impl MethodReturnBuilder {
                     !class_name.is_empty(),
                     "class_name required for ReturnSelf strategy"
                 );
-                vec![format!("{}{}$new(.ptr = .val)", indent, class_name)]
+                let class = crate::r_class_formatter::constructor_ref(class_name);
+                vec![format!("{indent}{class}$new(.ptr = .val)")]
             }),
             chain_tail: Box::new(|indent| vec![format!("{}self", indent)]),
         })
@@ -548,7 +549,8 @@ impl MethodReturnBuilder {
                     !class_name.is_empty(),
                     "class_name required for ReturnSelf strategy"
                 );
-                vec![format!("{}{}(.ptr = .val)", indent, class_name)]
+                let class = crate::r_class_formatter::constructor_ref(class_name);
+                vec![format!("{indent}{class}(.ptr = .val)")]
             }),
             chain_tail: Box::new(move |indent| vec![format!("{}{}", indent, chain_var)]),
         })
@@ -590,7 +592,8 @@ impl MethodReturnBuilder {
                         .class_name
                         .as_ref()
                         .expect("class_name required for ReturnSelf strategy");
-                    self.null_passes(format!("{}(.ptr = .val)", class_name))
+                    let class = crate::r_class_formatter::constructor_ref(class_name);
+                    self.null_passes(format!("{class}(.ptr = .val)"))
                 }
                 ReturnStrategy::ChainableMutation => self.null_passes("x".to_string()),
                 ReturnStrategy::ReturnOtherClass => self.return_other_class_expr(),

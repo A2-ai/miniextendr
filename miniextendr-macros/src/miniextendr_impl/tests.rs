@@ -4296,7 +4296,10 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     assert_eq!(last("tick_attr_top"), "invisible(self)");
     assert_eq!(last("add"), "invisible(self)");
     assert_eq!(last("peek"), "invisible(.val)");
-    assert_eq!(last("snapshot"), "invisible(Counter$new(.ptr = .val))");
+    assert_eq!(
+        last("snapshot"),
+        "invisible(.miniextendr_namespace$Counter$new(.ptr = .val))"
+    );
     assert_eq!(
         last("loud_unit"),
         crate::method_return_builder::plain_return("", "sys.call()")
@@ -5479,7 +5482,7 @@ fn s7_wrapper_parent() {
     );
 
     for expected in [
-        ".mx_class <- .__MX_CLASS_REF_Shape__",
+        ".mx_class <- .__MX_CLASS_REF_CTOR.Shape__",
         "function(.ptr) .mx_class@constructor()",
         "S7::new_object(.mx_parent_part(.ptr = .ptr), .ptr = .ptr)",
         "S7::new_object(.mx_parent_part(.ptr = .val), .ptr = .val)",
@@ -5510,6 +5513,14 @@ fn s7_wrapper_parent() {
             pub fn new(radius: f64) -> Self { unimplemented!() }
         }
     };
+    let mut attrs = default_impl_attrs(ClassSystem::S7);
+    attrs.s7_parent = Some("other.Base".to_string());
+    let parsed = ParsedImpl::parse(attrs, item_impl.clone()).unwrap();
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    assert!(
+        wrapper.contains(r#".mx_class <- base::get("other.Base", envir = .miniextendr_namespace)"#)
+    );
+
     let mut attrs = default_impl_attrs(ClassSystem::S7);
     attrs.s7_parent = Some("otherpkg::Base".to_string());
     let parsed = ParsedImpl::parse(attrs, item_impl).unwrap();
@@ -8081,7 +8092,7 @@ fn explicit_return_wrap_overrides_the_enclosing_class_system() {
             let plan = method.return_wrap.as_ref().unwrap();
             assert!(
                 plan.r_expression(".val", Some("Factory"))
-                    .contains(".__MX_CLASS_REF_Board__$new(.ptr =")
+                    .contains(".__MX_CLASS_REF_CTOR.Board__$new(.ptr =")
             );
             assert!(!method.returns_self());
         }
@@ -8095,12 +8106,12 @@ fn explicit_return_wrap_overrides_the_enclosing_class_system() {
             ClassSystem::Vctrs => generate_vctrs_r_wrapper(&parsed),
         };
         assert!(
-            wrapper.contains(".__MX_CLASS_REF_Board__$new(.ptr = .val)"),
+            wrapper.contains(".__MX_CLASS_REF_CTOR.Board__$new(.ptr = .val)"),
             "{system:?}: {wrapper}"
         );
         assert!(
             wrapper.contains(
-                "lapply(.val, function(.item) .__MX_CLASS_REF_Board__$new(.ptr = .item))"
+                "lapply(.val, function(.item) .__MX_CLASS_REF_CTOR.Board__$new(.ptr = .item))"
             ),
             "{system:?}: {wrapper}"
         );
@@ -8139,7 +8150,7 @@ fn s7_conversion_marker_and_attribute_spellings_emit_identical_r_wrappers() {
         );
         // An `Option` converts as a function's: `None` is NULL, which the
         // constructor lets through.
-        let construct = ".__MX_CLASS_REF_Source__(.ptr = .val)";
+        let construct = ".__MX_CLASS_REF_CTOR.Source__(.ptr = .val)";
         let expected = if container.starts_with("Option") {
             format!("invisible(if (is.null(.val)) NULL else {construct})")
         } else {

@@ -2282,6 +2282,7 @@ fn trait_wrappers_name_the_class_through_the_registry() {
     };
     const QUIET: &str = ".__MX_CLASS_REF_OR_BARE_Foo__";
     const LOUD: &str = ".__MX_CLASS_REF_Foo__";
+    const CTOR: &str = ".__MX_CLASS_REF_CTOR.Foo__";
 
     for cs in [ClassSystem::S3, ClassSystem::Vctrs] {
         has(
@@ -2313,7 +2314,7 @@ fn trait_wrappers_name_the_class_through_the_registry() {
         &[
             &format!("{LOUD}$Bar <- new.env(parent = emptyenv())"),
             &format!("{LOUD}$Bar$dup <- function(.mx_self) {{"),
-            &format!("{LOUD}$new(.ptr = .val)"),
+            &format!("{CTOR}$new(.ptr = .val)"),
         ],
     );
     let s4 = emit(ClassSystem::S4);
@@ -2329,7 +2330,7 @@ fn trait_wrappers_name_the_class_through_the_registry() {
         &emit(ClassSystem::S7),
         &[
             &format!(".s7_class_{QUIET} <- {LOUD}"),
-            &format!("{LOUD}(.ptr = .val)"),
+            &format!("{CTOR}(.ptr = .val)"),
             &format!("attr({LOUD}, \"Bar\") <- .{QUIET}__Bar"),
             &format!("#' @name attr({LOUD}, \"Bar\")$make"),
             &format!(".{QUIET}__Bar$make <- function() {{"),

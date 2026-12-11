@@ -1,8 +1,10 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: b7aadee304e8fd38
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 2ca758f38fb7dc5b
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
+
+.miniextendr_namespace <- base::environment()
 
 # Internal helper for signalling a tagged Rust condition in R.
 .miniextendr_raise_condition <- function(.val, .call_default) {

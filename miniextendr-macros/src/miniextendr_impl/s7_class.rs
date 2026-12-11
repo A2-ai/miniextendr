@@ -995,10 +995,15 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // Its call must stay inside new_object(): S7 permits an abstract parent
         // constructor to run while it is building its child's parent part.
         lines.push("  constructor = local({".to_string());
-        lines.push(format!(
-            "    .mx_class <- {}",
-            class_ref_or_verbatim(parent)
-        ));
+        let parent_ref = if is_bare_identifier(parent) {
+            crate::r_class_formatter::constructor_ref(&class_ref_or_verbatim(parent))
+        } else if crate::naming::is_syntactic_r_name(parent) {
+            // A dotted R name can be imported from the parent namespace.
+            format!(r#"base::get("{parent}", envir = .miniextendr_namespace)"#)
+        } else {
+            parent.clone()
+        };
+        lines.push(format!("    .mx_class <- {parent_ref}"));
         lines.extend([
             "    .mx_props <- S7::prop_info(.mx_class)",
             "    .mx_parent_part <- if (.mx_class@abstract && !any(.mx_props$name != \".ptr\" & (!.mx_props$getter | .mx_props$setter))) {",
