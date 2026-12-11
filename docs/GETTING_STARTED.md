@@ -121,6 +121,10 @@ R wrappers from the library it just linked, but only roxygen2 updates
 roxygen2 → install cycle, so prefer it after adding or renaming a
 `#[miniextendr]` item; `devtools::document()` alone does not install.
 
+Porting an extendr package? Compare the regenerated `NAMESPACE` with the original.
+An ordinary `#[miniextendr] pub fn` is exported by default.
+See [Porting from extendr](VISIBILITY.md#porting-from-extendr).
+
 ### Step 4: Use from R
 
 ```r

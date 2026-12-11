@@ -2458,7 +2458,11 @@ undocumented but dispatchable.)
 pub fn private_helper(x: i32) -> i32 { x * 2 }
 ```
 
-### Comparison
+### Class impl blocks
+
+For free functions, including standalone S3 methods, see
+[Function exports and help](VISIBILITY.md#function-exports-and-help).
+The table below describes class impl blocks.
 
 | Attribute | `@export` | `@keywords internal` | Man page / alias |
 |-----------|-----------|---------------------|------------------|
