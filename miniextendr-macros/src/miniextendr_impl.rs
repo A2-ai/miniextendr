@@ -3259,6 +3259,23 @@ impl ParsedImpl {
             class_param_names,
         };
         parsed.check_constructor_markers()?;
+        // Roxygen folds initialize and public $set blocks into the class page.
+        if parsed.class_system == ClassSystem::R6
+            && class_page == crate::roxygen::RdPage::Rendered
+            && let Some(method) = parsed
+                .public_instance_methods()
+                .chain(parsed.constructor())
+                .find(|method| crate::roxygen::has_roxygen_tag(&method.doc_tags, "noRd"))
+        {
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "`@noRd` on R6 method `{}` suppresses the entire class help page. \
+                     Remove the tag to keep the page, or put it on the impl block to hide the class.",
+                    method.ident,
+                ),
+            ));
+        }
         parsed.reject_unsupported_describe_in()?;
         field_syntax::check_collisions(&parsed)?;
         Ok(parsed)
