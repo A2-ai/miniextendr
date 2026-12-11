@@ -1603,8 +1603,8 @@ impl crate::condition::RConditionData for REvalError {
         self.message.clone()
     }
 
-    fn __mx_r_condition(&self) -> Option<SEXP> {
-        self.raised_by_r.then(|| self.condition())
+    fn __mx_r_condition(&self) -> Option<crate::condition::RConditionObject> {
+        self.raised_by_r.then(|| self.into())
     }
 
     /// The condition itself: an error converted from this one (with `?` into

@@ -151,6 +151,35 @@ pub fn given_call_derived(call: RCallValue, replaced: bool) -> Result<(), TableE
 
 // endregion
 
+/// Each row's second field refuses conversion and names its own call and cause.
+#[miniextendr(noexport)]
+pub fn given_call_batched(
+    call: RCallValue,
+    rows: u16,
+) -> Result<(), miniextendr_api::into_r_error::IntoRError> {
+    use miniextendr_api::{IntoR, SEXP};
+
+    struct Refused(RCallValue);
+    impl IntoR for Refused {
+        type Error = RError;
+        fn try_into_sexp(self) -> Result<SEXP, RError> {
+            Err(RError::new("element refused")
+                .with_call(self.0)
+                .with_parent(RCondition {
+                    message: "cause".into(),
+                    call: RCallValue::new("source").into(),
+                    ..Default::default()
+                }))
+        }
+    }
+
+    (0..rows)
+        .map(|row| (i32::from(row), Refused(call.clone())))
+        .collect::<Vec<_>>()
+        .try_into_sexp()
+        .map(|_| ())
+}
+
 // region: The call type itself
 
 /// `call`, read into an `RCallValue` and built again.

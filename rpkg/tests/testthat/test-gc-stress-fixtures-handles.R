@@ -33,6 +33,12 @@ test_that("gc_stress_trait_view_args keeps View arguments rooted under gctorture
   expect_equal(ok, 20L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
 
+test_that("gc_stress_trait_r_condition keeps R's object through a trait View", {
+  cond <- miniextendr:::gc_stress_trait_r_condition()
+  expect_s3_class(cond, "mx_gc_trait")
+  expect_identical(cond$row, 3L)
+})
+
 # endregion
 
 # region: Preserved (#1999) and REnv bindings (#1997) -------------------------

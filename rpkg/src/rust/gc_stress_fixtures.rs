@@ -6893,3 +6893,58 @@ pub fn gc_stress_condition_parent() -> SEXP {
         rust_cause.vector_elt(4).vector_elt(0).vector_elt(0)
     }
 }
+
+/// Keep the original R error through a trait View and the next tagged value.
+#[miniextendr(noexport)]
+pub fn gc_stress_trait_r_condition() -> SEXP {
+    use miniextendr_api::condition::catch_condition;
+    use miniextendr_api::error_value::rust_condition_value;
+    use miniextendr_api::expression::r_eval_str_global;
+
+    // SAFETY: R's main thread inside a guarded call. Protect the function
+    // through the View call, then the rebuilt tag through the element read.
+    unsafe {
+        let f = OwnedProtect::new(
+            r_eval_str_global(
+                "function() stop(errorCondition('gc trait', class = 'mx_gc_trait', row = 3L))",
+            )
+            .expect("function expression"),
+        );
+        let condition =
+            catch_condition(|| crate::trait_r_condition_tests::trait_view_calls_r(f.get(), false))
+                .expect_err("the trait method's return conversion failed");
+        let value = OwnedProtect::new(rust_condition_value(condition, None));
+        value.get().vector_elt(0)
+    }
+}
+
+/// Materialise a failed row's tagged condition and its parent with their own calls.
+#[miniextendr(noexport)]
+pub fn gc_stress_batched_condition_call() {
+    use miniextendr_api::condition::into_r_err_parts;
+    use miniextendr_api::{OwnedProtect, RCallValue, SexpExt};
+    let error =
+        crate::given_call_condition_tests::given_call_batched(RCallValue::new("element"), 1)
+            .expect_err("the second field refuses");
+    // SAFETY: this fixture runs in R's main-thread .Call frame.
+    unsafe {
+        let tagged = OwnedProtect::new(miniextendr_api::error_value::result_err_condition_value(
+            into_r_err_parts(&error),
+            None,
+        ));
+        let element = tagged
+            .get()
+            .vector_elt(4)
+            .vector_elt(0)
+            .vector_elt(0)
+            .vector_elt(1);
+        assert!(element.vector_elt(3).is_language());
+        assert!(
+            element
+                .vector_elt(4)
+                .vector_elt(0)
+                .vector_elt(3)
+                .is_language()
+        );
+    }
+}

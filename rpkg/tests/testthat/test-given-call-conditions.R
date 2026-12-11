@@ -156,6 +156,7 @@ test_that("given-call fixtures are clean under gctorture", {
   skip_gc_stress_if_disabled()
   with_gc_torture({
     gc_stress_given_call()
+    gc_stress_batched_condition_call()
     gc_stress_condition_data()
     e <- tryCatch(given_call_error(assign_call), error = function(e) e)
     w <- tryCatch(given_call_warning(assign_call), warning = function(w) w)
@@ -164,4 +165,23 @@ test_that("given-call fixtures are clean under gctorture", {
   expect_identical(conditionCall(e), assign_call)
   expect_identical(conditionCall(w), assign_call)
   expect_identical(r, quote(pkg::f(x[1, ], n = 2L, g(TRUE))))
+})
+
+test_that("a batched conversion preserves each element's call and its cause's call", {
+  e <- tryCatch(given_call_batched(assign_call, 2L), error = identity)
+  expect_length(e$errors, 2L)
+  for (i in seq_along(e$errors)) {
+    expect_identical(e$errors[[i]]$index, c(i, 2L))
+    condition <- e$errors[[i]]$condition
+    expect_identical(conditionCall(condition), assign_call)
+    expect_identical(conditionCall(condition$parent), quote(source()))
+  }
+})
+
+test_that("failed element calls fit under limited protect-stack headroom", {
+  e <- tryCatch(miniextendr:::protect_headroom_call(
+    1000L, function() given_call_batched(assign_call, 5000L)
+  ), error = identity)
+  expect_length(e$errors, 5000L)
+  expect_identical(conditionCall(e$errors[[5000L]]$condition), assign_call)
 })
