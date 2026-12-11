@@ -4,9 +4,8 @@ use crate::bridge::{has_program, run_command};
 use crate::cli::TemplatesCmd;
 use crate::project::{ProjectContext, find_workspace_root};
 
-/// The template source list, relative to a framework checkout. The checkout's
-/// `just templates-sources` prints this file, and its template recipes read it.
-const SOURCES: &str = "miniextendr-cli/template-sources.tsv";
+/// The checkout discovers sources from the package and template directories.
+const SOURCES: &str = "scripts/template-sources.py";
 
 pub fn dispatch(cmd: &TemplatesCmd, ctx: &ProjectContext, quiet: bool) -> Result<()> {
     // A framework checkout holds the source list and the justfile that reads it.
@@ -17,7 +16,9 @@ pub fn dispatch(cmd: &TemplatesCmd, ctx: &ProjectContext, quiet: bool) -> Result
         TemplatesCmd::Approve => ("approve", "templates-approve"),
         TemplatesCmd::Sources => {
             match &checkout {
-                Some(ws) => print!("{}", std::fs::read_to_string(ws.join(SOURCES))?),
+                Some(ws) => {
+                    run_command("python3", &[SOURCES], ws, false)?;
+                }
                 None => print!("{}", include_str!("../../template-sources.tsv")),
             }
             return Ok(());

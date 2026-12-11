@@ -306,7 +306,8 @@ jobs:
               - '.github/actions/setup-vendor/**'
               - 'rpkg/**'
               - 'minirextendr/**'
-              # The template source list `just templates-check` reads.
+              # Template discovery and the generated offline source listing.
+              - 'scripts/template-sources.py'
               - 'miniextendr-cli/template-sources.tsv'
               - 'tests/cross-package/**'
               # The webR smoke's Rosetta rerun helper is tested in Sync Checks.

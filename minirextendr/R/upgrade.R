@@ -238,6 +238,9 @@ upgrade_miniextendr_package <- function(path = ".",
 #'   the workspace root for a monorepo.
 #' @keywords internal
 upgrade_owned_files <- function(layout) {
+  tools <- if (is.null(layout$root)) "rpkg/tools" else "monorepo/rpkg/tools"
+  scripts <- list.files(system.file("templates", tools, package = "minirextendr", mustWork = TRUE),
+                        pattern = "[.]R$", recursive = TRUE)
   pkg_files <- c(
     "src/stub.c",
     "src/r_shim.h",
@@ -256,12 +259,7 @@ upgrade_owned_files <- function(layout) {
     "configure.ucrt",
     "tools/config.guess",
     "tools/config.sub",
-    "tools/vendor-cache.R",
-    "tools/dev-bootstrap.R",
-    "tools/cargo-native.R",
-    "tools/write-wrappers.R",
-    "tools/lock-shape-check.R",
-    "tools/build-html-reference.R",
+    file.path("tools", setdiff(scripts, "detect-features.R")),
     "DESCRIPTION",
     "LICENSE",
     ".Rbuildignore",

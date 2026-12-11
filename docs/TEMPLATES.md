@@ -17,7 +17,7 @@ Templates are stored in `minirextendr/inst/templates/` and come in two flavors:
 
 - The example package (`rpkg/`) is the **master source** where changes should be tested first
 - Templates are **copies** of the example package files with additional logic for standalone use
-- Changes flow: `rpkg/` → test → apply to templates → approve delta
+- Test changes in `rpkg/`, then run `just templates-sync` to apply them to both layouts.
 
 ## Template Sync System
 
@@ -32,6 +32,13 @@ Templates are not exact copies of the example package (`rpkg/`) - they have legi
 The approved differences are tracked in `patches/templates.patch`.
 
 ### Justfile Commands
+
+Add a shared R helper under `rpkg/tools/` and run `just templates-sync`. The
+recipe discovers new scripts recursively and materializes both template trees
+with their approved differences. New R packages and upgrades copy the helpers
+from the chosen layout. `detect-features.R` keeps its existing opt-in behavior.
+Use `just templates-sources` to inspect the discovered paths. The TSV shipped
+with the CLI is a generated snapshot for use outside a checkout.
 
 ```bash
 # Check if templates match rpkg (with approved delta)
@@ -55,14 +62,8 @@ vim rpkg/configure.ac
 just configure
 just devtools-test
 
-# 3. Apply the same change to templates
-vim minirextendr/inst/templates/rpkg/configure.ac
-vim minirextendr/inst/templates/monorepo/rpkg/configure.ac
-
-# 4. Approve the updated delta
-just templates-approve
-
-# 5. Verify sync
+# Apply approved differences to both layouts, then verify
+just templates-sync
 just templates-check  # Should pass
 ```
 
@@ -94,7 +95,7 @@ just templates-check  # Shows diff output
 just templates-approve
 
 # B) The drift is accidental - revert template changes
-git restore minirextendr/inst/templates/
+just templates-sync
 ```
 
 ### 3. Common Scenarios
@@ -106,12 +107,8 @@ git restore minirextendr/inst/templates/
 vim rpkg/configure.ac
 cd rpkg && autoconf && bash ./configure
 
-# Copy changes to templates
-vim minirextendr/inst/templates/rpkg/configure.ac
-vim minirextendr/inst/templates/monorepo/rpkg/configure.ac
-
-# Approve
-just templates-approve
+just templates-sync
+just templates-check
 ```
 
 **Scenario: Updated .Rbuildignore patterns**
@@ -120,12 +117,8 @@ just templates-approve
 # Edit master
 vim rpkg/.Rbuildignore
 
-# Copy to templates
-vim minirextendr/inst/templates/rpkg/Rbuildignore
-vim minirextendr/inst/templates/monorepo/rpkg/Rbuildignore
-
-# Approve
-just templates-approve
+just templates-sync
+just templates-check
 ```
 
 **Scenario: Updated bootstrap.R**
@@ -135,12 +128,8 @@ just templates-approve
 vim rpkg/bootstrap.R
 bash tests/bootstrap-never-vendors.sh
 
-# Copy to templates
-vim minirextendr/inst/templates/rpkg/bootstrap.R
-vim minirextendr/inst/templates/monorepo/rpkg/bootstrap.R
-
-# Approve
-just templates-approve
+just templates-sync
+just templates-check
 ```
 
 ## Template Files
@@ -187,7 +176,7 @@ These `rpkg/` files are specific to the example package and don't have template 
 The check recipe:
 
 1. Copies rpkg files to a temp directory
-2. Applies `patches/templates.patch` to reverse approved differences
+2. Applies `patches/templates.patch` to produce the approved template versions
 3. Compares with actual templates
 4. Fails if any unexpected differences found
 
@@ -214,8 +203,8 @@ The approve recipe:
 
 1. ✅ Make change in rpkg/
 2. ✅ Test thoroughly (just devtools-test)
-3. ✅ Apply to templates
-4. ✅ Approve delta
+3. Run `just templates-sync` to apply changes to both layouts
+4. Use `just templates-approve` for intentional differences between the templates and the example package
 5. ❌ Don't change templates without testing in rpkg first
 
 ### Keep Templates Simple
@@ -254,8 +243,8 @@ just templates-check  # Must pass before commit
 
 **Solution:**
 ```bash
-# Apply changes to templates, then approve
-just templates-approve
+# Apply the approved differences
+just templates-sync
 ```
 
 ### templates-check fails but I didn't change anything
@@ -287,11 +276,8 @@ vim rpkg/configure.ac
 # 2. Test in rpkg
 just devtools-test
 
-# 3. Update templates
-vim minirextendr/inst/templates/rpkg/configure.ac
-
-# 4. Approve
-just templates-approve
+just templates-sync
+just templates-check
 ```
 
 ## Examples
@@ -306,12 +292,7 @@ echo "^new-pattern$" >> rpkg/.Rbuildignore
 R CMD build rpkg
 R CMD check rpkg_*.tar.gz
 
-# 3. Add to templates
-echo "^new-pattern$" >> minirextendr/inst/templates/rpkg/Rbuildignore
-echo "^new-pattern$" >> minirextendr/inst/templates/monorepo/rpkg/Rbuildignore
-
-# 4. Approve and verify
-just templates-approve
+just templates-sync
 just templates-check
 ```
 
@@ -326,12 +307,7 @@ cd rpkg && autoconf  # Regenerate configure
 just configure
 just devtools-test
 
-# 3. Apply to templates
-vim minirextendr/inst/templates/rpkg/configure.ac
-vim minirextendr/inst/templates/monorepo/rpkg/configure.ac
-
-# 4. Approve
-just templates-approve
+just templates-sync
 
 # 5. Verify everything
 just templates-check
@@ -348,12 +324,8 @@ vim rpkg/bootstrap.R
 (cd rpkg && Rscript bootstrap.R)
 bash tests/bootstrap-never-vendors.sh
 
-# 3. Copy to templates
-cp rpkg/bootstrap.R minirextendr/inst/templates/rpkg/bootstrap.R
-cp rpkg/bootstrap.R minirextendr/inst/templates/monorepo/rpkg/bootstrap.R
-
-# 4. Approve
-just templates-approve
+just templates-sync
+just templates-check
 ```
 
 ## CI Integration
