@@ -28,15 +28,12 @@
 //!
 //! [`ConditionCall::Given`]: crate::condition::ConditionCall::Given
 
+use crate::expression::MAX_NAME_BYTES;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::sexp_ext::PairListExt;
 use crate::sexp_types::SEXPTYPE;
 use crate::{RValue, SEXP, SexpExt};
-
-/// R refuses a symbol or argument name longer than this many bytes
-/// (`MAXIDSIZE` in R's `Defn.h`).
-const MAX_NAME_BYTES: usize = 10_000;
 
 /// An R call as an owned, `Send` value: a function and its arguments. See the
 /// [module docs](self).

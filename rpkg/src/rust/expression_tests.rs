@@ -157,6 +157,7 @@ pub fn expr_env_parent(env: SEXP) -> SEXP {
 /// @param name Character scalar name.
 #[miniextendr(noexport)]
 pub fn expr_symbol(name: &str) -> SEXP {
+    let _sentinel = crate::quoted_tests::DropSentinel;
     // SAFETY: R's main thread, in this call's boundary.
     unsafe { RSymbol::new(name) }.as_sexp()
 }
