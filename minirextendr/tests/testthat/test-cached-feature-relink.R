@@ -94,7 +94,11 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
       ), probe)
       run(file.path(R.home("bin"), "Rscript"), shQuote(probe), root, label)
     }
+    manifest <- file.path(pkg, "src", "rust", "Cargo.toml")
+    manifest_time <- file.mtime(manifest)
     install(FALSE, paste0(layout, "-default"))
+    expect_identical(file.mtime(manifest), manifest_time)
+    expect_true(pkgbuild::needs_compile(pkg))
     verify(FALSE, paste0(layout, "-verify-default"))
     archive <- file.path(target, "debug", paste0("lib", package, ".a"))
     original_archive_time <- file.info(archive)$mtime

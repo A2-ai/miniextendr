@@ -45,10 +45,10 @@ WRAPPERS_STAMP = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-wrappers
 # $(WRAPPERS_STAMP) then loads that same $(SHLIB) to emit the R wrappers (the
 # .so carries every linkme entry via stub.c).
 all: $(SHLIB) $(WRAPPERS_STAMP)
-	@# Source install: touch Cargo.toml so pkgbuild always thinks sources changed
-	@# (dev iteration with devtools::load_all() / install() relies on this).
+	@# Keep pkgbuild checking for Rust changes on source installs. It watches
+	@# Makevars, and the link rule compares its contents to detect real changes.
 	@if [ "$(IS_TARBALL_INSTALL)" != "true" ]; then \
-	  touch "$(CARGO_TOML)"; \
+	  touch "$(ABS_RPKG_SRCDIR)/Makevars"; \
 	fi
 	@# A vendored install, and any install of a built package (DESCRIPTION has
 	@# 'Packaged:' or 'Built:', so the tree is a throwaway unpack): scrub vendor
