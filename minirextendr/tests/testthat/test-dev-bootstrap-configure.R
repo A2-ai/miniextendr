@@ -290,9 +290,7 @@ test_that("R CMD INSTALL of a monorepo package fails in configure from a copy an
                                                rpkg_name = "rpkg", open = FALSE))
   expect_true('core_library = { package = "core", path = "../../../core" }' %in%
               readLines(file.path(mono, "rpkg/src/rust/Cargo.toml")))
-  status <- system2("cargo", c("generate-lockfile", "--quiet", "--manifest-path",
-                               shQuote(file.path(mono, "rpkg/src/rust/Cargo.toml"))))
-  skip_if(status != 0L, "cannot resolve the scaffold's dependencies")
+  pin_bootstrap_framework(file.path(mono, "rpkg/src/rust/Cargo.toml"))
   git_in(mono, "add", "-A")
   git_in(mono, "commit", "-q", "-m", "scaffold")
   # rv installs from its own clean checkout, which has no configure output.
