@@ -156,6 +156,7 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
             is_top_level: true,
             pending_key: None,
             roots: &mut roots,
+            row_roots: None,
             strict: false,
         };
         row.serialize(filler)?;
@@ -1008,6 +1009,8 @@ pub struct SerdeRowBuilder<T: Serialize> {
     /// them: one per row, off the protect stack. Created with the first such
     /// cell.
     roots: Option<crate::ProtectPool>,
+    /// Pool keys inserted by the current push, reusable across rows.
+    row_roots: Vec<crate::ProtectKey>,
     /// When true, each push runs a Union-mode discovery pass and adds any
     /// previously-unseen fields (back-filling NA on existing rows).
     grow: bool,
@@ -1026,6 +1029,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             nrow: 0,
             nrow_hint,
             roots: None,
+            row_roots: Vec::new(),
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1103,6 +1107,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             nrow: 0,
             nrow_hint,
             roots: None,
+            row_roots: Vec::new(),
             grow: false,
             _marker: core::marker::PhantomData,
         }
@@ -1157,9 +1162,10 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     /// [`with_schema`](Self::with_schema) mode the schema is fixed at
     /// construction. In [`grow_schema`](Self::grow_schema) mode each push
     /// also runs a discovery pass and absorbs any new fields, back-filling
-    /// NA on prior rows.
+    /// NA on prior rows. If serialization fails, the builder keeps only the
+    /// previously accepted rows and their schema. A later push can retry.
     pub fn push(&mut self, row: T) -> Result<(), RSerdeError> {
-        if self.schema.is_none() {
+        let previous = if self.schema.is_none() {
             let mut acc = SchemaAccumulator::new(SchemaMode::SingleRow);
             acc.feed(&row)?;
             let schema = acc.finalize()?;
@@ -1171,10 +1177,16 @@ impl<T: Serialize> SerdeRowBuilder<T> {
                 .map(|f| ColumnBuffer::new(f.col_type, cap))
                 .collect();
             self.filled = vec![false; ncol];
-            self.schema = Some(schema);
+            Some(PreviousLayout {
+                schema: self.schema.replace(schema),
+                columns: Vec::new(),
+                moves: Vec::new(),
+            })
         } else if self.grow {
-            self.absorb_new_fields(&row);
-        }
+            self.absorb_new_fields(&row)?
+        } else {
+            None
+        };
 
         let schema = self.schema.as_ref().expect("schema set above");
         let ncol = schema.fields.len();
@@ -1188,13 +1200,34 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             is_top_level: true,
             pending_key: None,
             roots: &mut self.roots,
+            row_roots: Some(&mut self.row_roots),
             strict: true,
         };
         // ColumnFiller::SerializeStruct::end calls pad_unfilled, which
         // NA-pads any column the row didn't touch and resets `filled` for
         // the next push — same flow as vec_to_dataframe.
-        row.serialize(filler)?;
+        if let Err(error) = row.serialize(filler) {
+            if let Some(mut previous) = previous {
+                for (from, to) in previous.moves {
+                    std::mem::swap(&mut previous.columns[from], &mut self.columns[to]);
+                }
+                self.columns = previous.columns;
+                self.schema = previous.schema;
+                self.filled.resize(self.columns.len(), false);
+            }
+            self.filled.fill(false);
+            for column in &mut self.columns {
+                column.truncate(self.nrow);
+            }
+            if let Some(pool) = &mut self.roots {
+                for key in self.row_roots.drain(..) {
+                    pool.release(key);
+                }
+            }
+            return Err(error);
+        }
 
+        self.row_roots.clear();
         self.nrow += 1;
         Ok(())
     }
@@ -1205,16 +1238,12 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     /// and each new one gets a fresh [`ColumnBuffer`] back-filled with
     /// `self.nrow` NA values, so the per-column length invariant holds going
     /// into the fill step.
-    fn absorb_new_fields(&mut self, row: &T) {
-        // A row that fails the probe (e.g. top-level None) adds nothing; the
-        // fill step reports it.
+    fn absorb_new_fields(&mut self, row: &T) -> Result<Option<PreviousLayout>, RSerdeError> {
         let mut discoverer = SchemaDiscoverer::default();
-        if row.serialize(&mut discoverer).is_err() {
-            return;
-        }
+        row.serialize(&mut discoverer)?;
         let schema = self.schema.as_mut().expect("schema set by push gating");
         if !schema.field_map.lacks_any(&discoverer.shape) {
-            return;
+            return Ok(None);
         }
 
         let mut shape = ShapeUnion::from_layout(&schema.field_map, &schema.fields);
@@ -1225,10 +1254,11 @@ impl<T: Serialize> SerdeRowBuilder<T> {
         // Existing columns move to their new positions; the rest are new.
         let mut moves = Vec::new();
         schema.field_map.column_moves(&field_map, &mut moves);
-        let mut old: Vec<Option<ColumnBuffer>> = self.columns.drain(..).map(Some).collect();
+        let mut old = std::mem::take(&mut self.columns);
         let mut columns: Vec<Option<ColumnBuffer>> = fields.iter().map(|_| None).collect();
-        for (from, to) in moves {
-            columns[to] = old[from].take();
+        for &(from, to) in &moves {
+            let empty = ColumnBuffer::new(schema.fields[from].col_type, 0);
+            columns[to] = Some(std::mem::replace(&mut old[from], empty));
         }
         let cap = self.nrow_hint.unwrap_or(0);
         self.columns = columns
@@ -1245,7 +1275,11 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             })
             .collect();
         self.filled = vec![false; fields.len()];
-        *schema = Schema { fields, field_map };
+        Ok(Some(PreviousLayout {
+            schema: Some(std::mem::replace(schema, Schema { fields, field_map })),
+            columns: old,
+            moves,
+        }))
     }
 
     /// Number of rows pushed so far.
@@ -1352,6 +1386,13 @@ enum ColumnType {
 struct FieldInfo {
     name: String,
     col_type: ColumnType,
+}
+
+/// Only needed when a push discovers or extends the layout.
+struct PreviousLayout {
+    schema: Option<Schema>,
+    columns: Vec<ColumnBuffer>,
+    moves: Vec<(usize, usize)>,
 }
 
 struct Schema {
@@ -1868,6 +1909,15 @@ impl ColumnBuffer {
         }
     }
 
+    fn truncate(&mut self, len: usize) {
+        match self {
+            Self::Logical(v) | Self::Integer(v) => v.truncate(len),
+            Self::Real(v) => v.truncate(len),
+            Self::Character(v) => v.truncate(len),
+            Self::Generic(v) => v.truncate(len),
+        }
+    }
+
     fn push_na(&mut self) {
         match self {
             ColumnBuffer::Logical(v) => v.push(i32::MIN),
@@ -1882,6 +1932,7 @@ impl ColumnBuffer {
         &mut self,
         value: &T,
         roots: &mut Option<crate::ProtectPool>,
+        row_roots: Option<&mut Vec<crate::ProtectKey>>,
     ) -> Result<(), RSerdeError> {
         match self {
             ColumnBuffer::Logical(v) => {
@@ -1932,7 +1983,11 @@ impl ColumnBuffer {
                     crate::ProtectPool::new(crate::ProtectPool::DEFAULT_CAPACITY)
                 });
                 let sexp = super::ser::RSerializer::to_sexp(value)?;
-                v.push(Some(roots.root(sexp)));
+                let key = roots.insert(sexp);
+                if let Some(keys) = row_roots {
+                    keys.push(key);
+                }
+                v.push(Some(sexp));
             }
         }
         Ok(())
@@ -2245,6 +2300,7 @@ struct ColumnFiller<'a> {
     is_top_level: bool,
     pending_key: Option<String>,
     roots: &'a mut Option<crate::ProtectPool>,
+    row_roots: Option<&'a mut Vec<crate::ProtectKey>>,
     /// When true, fields not in the schema produce an error instead of being
     /// silently ignored. `SerdeRowBuilder` sets this to enforce first-row
     /// schema; `vec_to_dataframe` leaves it false because its
@@ -2260,7 +2316,11 @@ impl ColumnFiller<'_> {
     ) -> Result<(), RSerdeError> {
         match self.field_map.map.get(key) {
             Some(FieldMapping::Scalar { col_idx }) => {
-                self.columns[*col_idx].push_value(value, self.roots)?;
+                self.columns[*col_idx].push_value(
+                    value,
+                    self.roots,
+                    self.row_roots.as_deref_mut(),
+                )?;
                 self.filled[*col_idx] = true;
             }
             Some(FieldMapping::Compound {
@@ -2278,6 +2338,7 @@ impl ColumnFiller<'_> {
                     is_top_level: false,
                     pending_key: None,
                     roots: self.roots,
+                    row_roots: self.row_roots.as_deref_mut(),
                     strict: self.strict,
                 };
                 value.serialize(sub)?;

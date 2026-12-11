@@ -607,6 +607,7 @@ fn seq_union_columns<T: Serialize>(rows: &[T]) -> (Vec<String>, Vec<ColumnBuffer
             is_top_level: true,
             pending_key: None,
             roots: &mut roots,
+            row_roots: None,
             strict: false,
         };
         row.serialize(filler).expect("sequential fill");
