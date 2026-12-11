@@ -441,11 +441,33 @@ test_that("no_na on an Either refuses what anyNA() sees, for the arm taken", {
   expect_identical(f(list(a = c(1, NA))), "list:1")
   expect_identical(f(data.frame(v = c(1, 2))), "list:1")
   expect_identical(caught_msg(f(data.frame(v = c(1, NA)))), "'x' must not contain NA")
-  # ALTREP input is read element by element: a compact sequence, and Rust
-  # ALTREP vectors holding NA or NaN.
+  # Compact input and Rust ALTREP vectors holding NA or NaN.
   expect_identical(f(1:10), "integer:10")
   for (x in list(into_sexp_altrep(c(1L, NA)), into_sexp_altrep(c(1, NaN)))) {
     expect_identical(caught_msg(f(x)), "'x' must not contain NA")
+  }
+})
+
+test_that("no_na accepts large compact sequences through both native Either arms", {
+  skip_if_not(miniextendr_has_feature("either"), "either feature off")
+  n <- 10000000L
+  expect_identical(miniextendr:::pcb_either_i32_nona(seq_len(n)), n)
+  expect_identical(miniextendr:::pcb_either_f64_nona(as.double(seq_len(n))), n)
+  x <- seq_len(n)
+  x[n] <- NA_integer_
+  expect_identical(caught_msg(miniextendr:::pcb_either_i32_nona(x)), "'x' must not contain NA")
+})
+
+test_that("the Rust no_na scan keeps compact sequences compact", {
+  scan <- miniextendr:::unsafe_C_pcb_na_framework
+  compact <- function(x) any(grepl("(compact)", capture.output(.Internal(inspect(x))), fixed = TRUE))
+  for (x in list(1:10000000, as.double(1:10000000))) {
+    expect_true(compact(x))
+    expect_false(scan(x))
+    expect_true(compact(x))
+  }
+  for (x in list(as.character(c(1:1000, NA_integer_)), c(0, NaN), c(0i, NaN * 1i))) {
+    expect_true(scan(x))
   }
 })
 

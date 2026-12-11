@@ -82,8 +82,8 @@ pub fn __mx_any_na(sexp: SEXP) -> bool {
 /// ...) holds no `NA`. A classed value is read by its type. The one gap is a
 /// class with its own `is.na()` method, such as `POSIXlt`.
 ///
-/// An ALTREP vector is read element by element (`*_ELT`), as R does: a data
-/// pointer would expand a compact sequence, and some classes have none.
+/// Ask ALTREP classes for their no-NA hint before reading their values.
+/// Native vectors without an exposed buffer are scanned in bounded regions.
 pub(crate) fn any_na(sexp: SEXP) -> bool {
     if !sexp.is_vector() {
         return false;
@@ -92,27 +92,33 @@ pub(crate) fn any_na(sexp: SEXP) -> bool {
     if sexp.is_data_frame() {
         return (0..n).any(|i| any_na(sexp.vector_elt(i)));
     }
-    let altrep = sexp.is_altrep();
-    // SAFETY: `sexp` is a live wrapper argument (or an element of one) for
-    // the whole check, and each slice is read at the SEXP's own type.
-    match sexp.type_of() {
-        SEXPTYPE::LGLSXP if altrep => {
-            (0..n).any(|i| RLogical::from_i32(sexp.logical_elt(i)).is_na())
+    if n == 0 {
+        return false;
+    }
+    let ty = sexp.type_of();
+    if sexp.is_altrep() {
+        // SAFETY: each accessor matches the rooted argument's storage type.
+        let no_na = unsafe {
+            match ty {
+                SEXPTYPE::LGLSXP => crate::sys::LOGICAL_NO_NA(sexp),
+                SEXPTYPE::INTSXP => crate::sys::INTEGER_NO_NA(sexp),
+                SEXPTYPE::REALSXP => crate::sys::REAL_NO_NA(sexp),
+                SEXPTYPE::STRSXP => crate::sys::STRING_NO_NA(sexp),
+                _ => 0,
+            }
+        };
+        if no_na == 1 {
+            return false;
         }
-        SEXPTYPE::INTSXP if altrep => (0..n).any(|i| sexp.integer_elt(i).is_na()),
-        SEXPTYPE::REALSXP if altrep => (0..n).any(|i| sexp.real_elt(i).is_nan()),
-        SEXPTYPE::CPLXSXP if altrep => (0..n).any(|i| {
-            let v = sexp.complex_elt(i);
-            v.r.is_nan() || v.i.is_nan()
-        }),
-        SEXPTYPE::LGLSXP => unsafe { sexp.as_slice::<RLogical>() }
-            .iter()
-            .any(|v| v.is_na()),
-        SEXPTYPE::INTSXP => unsafe { sexp.as_slice::<i32>() }.iter().any(IsNA::is_na),
-        SEXPTYPE::REALSXP => unsafe { sexp.as_slice::<f64>() }.iter().any(|v| v.is_nan()),
-        SEXPTYPE::CPLXSXP => unsafe { sexp.as_slice::<crate::Rcomplex>() }
-            .iter()
-            .any(|v| v.r.is_nan() || v.i.is_nan()),
+    }
+    // SAFETY: the positive length and element types match this live argument.
+    match ty {
+        SEXPTYPE::LGLSXP => unsafe { native_any::<RLogical>(sexp, n, |v| v.is_na()) },
+        SEXPTYPE::INTSXP => unsafe { native_any(sexp, n, i32::is_na) },
+        SEXPTYPE::REALSXP => unsafe { native_any::<f64>(sexp, n, |v| v.is_nan()) },
+        SEXPTYPE::CPLXSXP => unsafe {
+            native_any::<crate::Rcomplex>(sexp, n, |v| v.r.is_nan() || v.i.is_nan())
+        },
         SEXPTYPE::STRSXP => (0..n).any(|i| sexp.string_elt(i).is_na_string()),
         SEXPTYPE::VECSXP => (0..n).any(|i| {
             let elt = sexp.vector_elt(i);
@@ -120,6 +126,35 @@ pub(crate) fn any_na(sexp: SEXP) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Scan a nonempty rooted vector of type `T` without forcing materialization.
+/// The predicate only inspects its argument and must not call R.
+unsafe fn native_any<T: crate::RNativeType>(
+    sexp: SEXP,
+    n: isize,
+    matches: impl Fn(&T) -> bool,
+) -> bool {
+    let ptr = unsafe { T::dataptr_or_null(sexp) };
+    if !ptr.is_null() {
+        let values = unsafe { std::slice::from_raw_parts(ptr, n.unsigned_abs()) };
+        return values.iter().any(matches);
+    }
+    let mut buffer = [T::R_NA; 256];
+    let mut start = 0;
+    while start < n {
+        let wanted = (n - start).min(256);
+        let got = unsafe { T::get_region(sexp, start, wanted, buffer.as_mut_ptr()) };
+        if !(1..=wanted).contains(&got) {
+            // A class that supplies no usable region can still implement Elt.
+            return (start..n).any(|i| matches(&T::elt(sexp, i)));
+        }
+        if buffer[..got.unsigned_abs()].iter().any(&matches) {
+            return true;
+        }
+        start += got;
+    }
+    false
 }
 
 // region: CHARSXP to string conversion

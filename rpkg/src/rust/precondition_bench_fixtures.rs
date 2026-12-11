@@ -349,23 +349,13 @@ pub extern "C-unwind" fn C_pcb_na_slice(x: SEXP) -> SEXP {
     r.into_sexp()
 }
 
-/// Raw: NA scan as `from_r::any_na` does it today (`*_ELT` per element on
-/// ALTREP, the data pointer otherwise, no `*_NO_NA` shortcut).
-/// @param x Double or integer vector.
+/// Raw: run the framework's no_na argument scan without a later conversion.
+/// @param x Vector to check.
 #[miniextendr(noexport)]
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C-unwind" fn C_pcb_na_framework(x: SEXP) -> SEXP {
-    let n = x.xlength();
-    let altrep = x.is_altrep();
-    let r = match x.type_of() {
-        SEXPTYPE::REALSXP if altrep => (0..n).any(|i| x.real_elt(i).is_nan()),
-        SEXPTYPE::INTSXP if altrep => (0..n).any(|i| x.integer_elt(i) == NA_INT),
-        SEXPTYPE::REALSXP => unsafe { x.as_slice::<f64>() }.iter().any(|v| v.is_nan()),
-        SEXPTYPE::INTSXP => unsafe { x.as_slice::<i32>() }.contains(&NA_INT),
-        _ => false,
-    };
-    r.into_sexp()
+    miniextendr_api::from_r::__mx_any_na(x).into_sexp()
 }
 
 /// ALTREP-aware NA scan through R's C API, as `anyNA()` does it: `*_NO_NA`
