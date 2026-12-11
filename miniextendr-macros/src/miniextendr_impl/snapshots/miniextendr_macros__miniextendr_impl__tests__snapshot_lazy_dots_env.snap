@@ -21,7 +21,7 @@ Bag$new <- function(values) {
 }
 
 # Bag::extra (<unspecified>:1:1)
-#' @description Count the extra arguments.
+#' @description \code{Bag$extra()}: Count the extra arguments.
 #' @name Bag$extra
 #' @rdname Bag
 Bag$extra <- function(n, ...) {

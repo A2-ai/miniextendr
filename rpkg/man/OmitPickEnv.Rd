@@ -28,7 +28,7 @@ OmitPickEnv
 \description{
 OmitPickEnv inherent methods: constructor.
 
-Pick one grade, or none.
+\code{OmitPickEnv$OmitGrade$omit_grade()}: Pick one grade, or none.
 
 \describe{
 \item{\code{grade}}{One of "low", "mid", "high", or NULL; omitting the argument or passing the whole list means no choice.}
@@ -40,7 +40,7 @@ Arguments of \code{OmitPickEnv$OmitGrade$omit_grades()}:
 \item{\code{grades}}{The grades to pick; all of them for NULL.}
 }
 
-Pick the default grade, or none.
+\code{OmitPickEnv$GradeDefaults$default_grade()}: Pick the default grade, or none.
 
 \describe{
 \item{\code{grade}}{One of "low", "mid", "high", or NULL; omitting the argument or passing the whole list means no choice.}

@@ -27,13 +27,13 @@ SplitInferEnv
 \description{
 Env class with an inferred constructor in its second impl block.
 
-Create an object holding \code{value}.
+\code{SplitInferEnv$new()}: Create an object holding \code{value}.
 
 \describe{
 \item{\code{value}}{Starting value.}
 }
 
-The current value.
+\code{SplitInferEnv$value()}: The current value.
 
-\code{SplitInferEnv$from_value()} is another name for the constructor \code{SplitInferEnv$new()}.
+\code{SplitInferEnv$from_value()}: \code{SplitInferEnv$from_value()} is another name for the constructor \code{SplitInferEnv$new()}.
 }

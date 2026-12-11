@@ -27,13 +27,13 @@ Bell
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-A bell that has not rung yet.
+\code{Bell$new()}: A bell that has not rung yet.
 
-Rings so far.
+\code{Bell$rings()}: Rings so far.
 
-Ring: an unmarked void trait method returns the receiver visibly.
+\code{Bell$QuietBell$ring()}: Ring: an unmarked void trait method returns the receiver visibly.
 
-Ring silently: \verb{Invisible<()>}.
+\code{Bell$QuietBell$ring_quietly()}: Ring silently: \verb{Invisible<()>}.
 
-Rings so far, returned invisibly.
+\code{Bell$QuietBell$rings_quietly()}: Rings so far, returned invisibly.
 }

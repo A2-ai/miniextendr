@@ -44,7 +44,7 @@ fn env_method_drops_bare_export() {
         "{docs}"
     );
     for line in [
-        "#' @description Make one.",
+        "#' @description \\code{Example$new()}: Make one.",
         "#' @export example_helper",
         "#' @name Example$new",
     ] {
@@ -382,7 +382,7 @@ fn env_params_share_one_describe_list() {
     for (last, sep) in [
         (
             "@description Plan it.",
-            "#' @description Plan it.\n#'\n#' \\describe{".to_string(),
+            "#' @description \\code{Example$new()}: Plan it.\n#'\n#' \\describe{".to_string(),
         ),
         (
             "@details More.",
@@ -413,10 +413,21 @@ fn env_params_share_one_describe_list() {
     .join("\n");
     assert!(
         joined.starts_with(&format!(
-            "#' @description Plan it.\n#' @return A value.\n{lead_in}"
+            "#' @description \\code{{Example$new()}}: Plan it.\n#' @return A value.\n{lead_in}"
         )),
         "{joined}"
     );
+
+    let separate = env_docs(
+        &[
+            "@rdname separate_topic",
+            "@description Plan it.\n\nMore prose.",
+        ],
+        params,
+        &docs,
+    )
+    .join("\n");
+    assert!(separate.contains("#' @description Plan it.\n#'\n#' More prose."));
 
     // An author `@param` on the choice parameter replaces its choice item.
     let joined = env_docs(&["@param mode Mine."], params, &docs).join("\n");

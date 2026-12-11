@@ -32,33 +32,33 @@ ParamCheckHolder
 Env class whose \code{add()} method checks its arguments with
 \code{inherits(...)} / \code{no_na(...)}.
 
-Add \code{y} if \code{x} is an \code{mx_obj}.
+\code{ParamCheckHolder$add()}: Add \code{y} if \code{x} is an \code{mx_obj}.
 
 \describe{
 \item{\code{x}}{An object of class \code{mx_obj} or \code{mx_other}.}
 \item{\code{y}}{A non-NA double.}
 }
 
-\code{add()} with the method-level messages.
+\code{ParamCheckHolder$add_checked()}: \code{add()} with the method-level messages.
 
 \describe{
 \item{\code{x}}{An object of class \code{mx_obj} or \code{mx_other}.}
 \item{\code{y}}{A non-NA double.}
 }
 
-Add a dose read like \code{as.numeric()}; \code{" NA "} is refused as \code{NA} is.
+\code{ParamCheckHolder$add_dose()}: Add a dose read like \code{as.numeric()}; \code{" NA "} is refused as \code{NA} is.
 
 \describe{
 \item{\code{dose}}{A number, string or factor label that is not missing.}
 }
 
-Add several doses, with a method-level message for a missing one.
+\code{ParamCheckHolder$add_doses()}: Add several doses, with a method-level message for a missing one.
 
 \describe{
 \item{\code{doses}}{Numbers, strings or factor labels, none of them missing.}
 }
 
-Add a duration given as a plain number; \code{NULL} adds nothing. A
+\code{ParamCheckHolder$add_duration()}: Add a duration given as a plain number; \code{NULL} adds nothing. A
 \code{difftime}, \code{Date} or date-time is refused with the method-level
 \code{not_inherits} message.
 
@@ -66,7 +66,7 @@ Add a duration given as a plain number; \code{NULL} adds nothing. A
 \item{\code{tau}}{\code{NULL}, or a number in the time unit of the data.}
 }
 
-Count one more \code{mx_model}. A data frame or a fit is refused with the
+\code{ParamCheckHolder$add_model()}: Count one more \code{mx_model}. A data frame or a fit is refused with the
 method-level \code{when(...)} hint for its class.
 
 \describe{

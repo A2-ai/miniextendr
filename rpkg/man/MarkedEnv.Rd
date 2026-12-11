@@ -28,15 +28,15 @@ MarkedEnv
 \description{
 Env class with a marked constructor.
 
-Create an object holding \code{value}.
+\code{MarkedEnv$new()}: Create an object holding \code{value}.
 
 \describe{
 \item{\code{value}}{Starting value.}
 }
 
-The current value.
+\code{MarkedEnv$value()}: The current value.
 
-\code{MarkedEnv$with_value()} is another name for the constructor \code{MarkedEnv$new()}.
+\code{MarkedEnv$with_value()}: \code{MarkedEnv$with_value()} is another name for the constructor \code{MarkedEnv$new()}.
 
-An object holding zero.
+\code{MarkedEnv$zero()}: An object holding zero.
 }

@@ -132,11 +132,11 @@ Members from secondary Rust impl blocks belong to this topic too.
 
 An env class on an author topic.
 
-Read the value.
+\code{TopicENV$topic_env_value()}: Read the value.
 
-Coerce to an integer.
+\code{TopicENV$topic_as_integer()}: Coerce to an integer.
 
-Start from an offset.
+\code{TopicENV$origin()}: Start from an offset.
 
 Coerce to an integer.
 

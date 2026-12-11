@@ -28,13 +28,13 @@ OptsTarget
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Basic method — no special options.
+\code{OptsTarget$OptionsDemo$basic_value()}: Basic method — no special options.
 
-Method that will use r_entry in impl.
+\code{OptsTarget$OptionsDemo$with_entry()}: Method that will use r_entry in impl.
 
-Method that will use r_on_exit in impl.
+\code{OptsTarget$OptionsDemo$with_exit()}: Method that will use r_on_exit in impl.
 
-Method that will use r_post_checks in impl.
+\code{OptsTarget$OptionsDemo$with_checks()}: Method that will use r_post_checks in impl.
 
-Method that will use lifecycle in impl.
+\code{OptsTarget$OptionsDemo$deprecated_method()}: Method that will use lifecycle in impl.
 }

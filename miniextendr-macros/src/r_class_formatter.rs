@@ -810,12 +810,16 @@ fn push_param_filler(
 }
 
 /// The documentation body of a method block that has no `\usage` (env
-/// methods): the author tags `forward` accepts, verbatim, then one
+/// methods): the author tags `forward` accepts, then one
 /// `\describe{}` list with the author's `@param` items followed by the
 /// choice items of [`generated_params`]. A formal without choice text gets no
 /// item (nothing in `\usage` asks for one), and no `@param` line is emitted:
 /// with no usage entry to match, roxygen2 would write an `\arguments` entry
 /// that `R CMD check` reports as "Documented arguments not in \usage".
+///
+/// On the class page, name the member at the start of its description: the
+/// class and all its members share one Rd description. A method explicitly
+/// routed to a different topic keeps its authored description.
 ///
 /// After a forwarded `@description` / `@details`, the list continues that
 /// section after a blank line; after `@examples` / `@examplesIf`, whose code
@@ -857,8 +861,21 @@ pub(crate) fn describe_params_lines(
             .filter_map(|(name, choice)| Some(item(name, choice?))),
     );
 
+    // '%' and '\' have meaning even inside an Rd \code{}.
+    let label = label.replace('\\', "\\\\").replace('%', "\\%");
+    let class_page = !crate::roxygen::joins_author_topic(doc_tags, Some(page));
     let mut lines = Vec::new();
-    crate::roxygen::push_roxygen_tags_str(&mut lines, &other_tags);
+    for tag in &other_tags {
+        if class_page && crate::roxygen::roxygen_tag_name(tag) == Some("description") {
+            let text = tag.trim_start().strip_prefix("@description").unwrap();
+            crate::roxygen::push_roxygen_tags_str(
+                &mut lines,
+                &[&format!("@description \\code{{{label}()}}:{text}")],
+            );
+        } else {
+            crate::roxygen::push_roxygen_tags_str(&mut lines, &[tag]);
+        }
+    }
     if items.is_empty() {
         return lines;
     }
@@ -869,8 +886,6 @@ pub(crate) fn describe_params_lines(
         Some("description" | "details") => lines.push("#'".to_string()),
         Some("examples" | "examplesIf") => lines.push("#' @details".to_string()),
         _ => {
-            // `%` starts an Rd comment and `\` an escape, also inside `\code{}`.
-            let label = label.replace('\\', "\\\\").replace('%', "\\%");
             lines.push(format!("#' @description Arguments of \\code{{{label}()}}:"));
             lines.push("#'".to_string());
         }

@@ -10,8 +10,8 @@
 ExportControlTraitPoint
 }
 \description{
-Get a compact debug string representation.
+\code{ExportControlTraitPoint$RDebug$debug_str()}: Get a compact debug string representation.
 
-Get a pretty-printed debug string with indentation.
+\code{ExportControlTraitPoint$RDebug$debug_str_pretty()}: Get a pretty-printed debug string with indentation.
 }
 \keyword{internal}

@@ -24,7 +24,7 @@ EitherRoutesEnv
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Route names or a data frame of doses, and omittable tier names or a
+\code{EitherRoutesEnv$plan()}: Route names or a data frame of doses, and omittable tier names or a
 number.
 
 \describe{

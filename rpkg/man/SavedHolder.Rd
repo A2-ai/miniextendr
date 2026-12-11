@@ -38,15 +38,15 @@ Arguments of \code{SavedHolder$new()}:
 \item{\code{inner}}{Another R object.}
 }
 
-The data frame.
+\code{SavedHolder$data()}: The data frame.
 
-The other object.
+\code{SavedHolder$inner()}: The other object.
 
-The object step \code{i} (from 0) holds, or \code{NULL}.
+\code{SavedHolder$step_object()}: The object step \code{i} (from 0) holds, or \code{NULL}.
 
 \describe{
 \item{\code{i}}{The step's index, from 0.}
 }
 
-The object the source holds, or \code{NULL} for a file.
+\code{SavedHolder$source_object()}: The object the source holds, or \code{NULL} for a file.
 }

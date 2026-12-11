@@ -24,7 +24,7 @@ MxNargsProbe
 \item{exact}{Ignored: names match exactly.}
 }
 \description{
-Create a probe.
+\code{MxNargsProbe$new()}: Create a probe.
 
-The \code{nargs()} of the method's call; \code{a} is ignored.
+\code{MxNargsProbe$ArgCount$count_args()}: The \code{nargs()} of the method's call; \code{a} is ignored.
 }

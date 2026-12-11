@@ -32,5 +32,5 @@ Arguments of \code{SavedPositive$new()}:
 \item{\code{n}}{The count.}
 }
 
-The count.
+\code{SavedPositive$value()}: The count.
 }

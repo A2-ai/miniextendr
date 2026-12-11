@@ -42,13 +42,13 @@ EnvPoint
 \description{
 A 2D point using the default Env-style class system.
 
-Create a new point
+\code{EnvPoint$new()}: Create a new point
 
-Get x coordinate
+\code{EnvPoint$x()}: Get x coordinate
 
-Get y coordinate
+\code{EnvPoint$y()}: Get y coordinate
 
-Calculate distance from origin
+\code{EnvPoint$distance_from_origin()}: Calculate distance from origin
 
-Add another point's coordinates
+\code{EnvPoint$add()}: Add another point's coordinates
 }

@@ -29,17 +29,17 @@ ReceiverCounter
 \description{
 Env-style counter class with constructor, accessor, and mutation methods.
 
-Creates a new counter with the given initial value.
+\code{ReceiverCounter$new()}: Creates a new counter with the given initial value.
 
 \describe{
 \item{\code{initial}}{Integer initial counter value.}
 }
 
-Returns the current value.
+\code{ReceiverCounter$value()}: Returns the current value.
 
-Increments the counter by 1 and returns the new value.
+\code{ReceiverCounter$inc()}: Increments the counter by 1 and returns the new value.
 
-Adds the given amount to the counter and returns the new value.
+\code{ReceiverCounter$add()}: Adds the given amount to the counter and returns the new value.
 
-A static method that returns a default counter (value = 0).
+\code{ReceiverCounter$default_counter()}: A static method that returns a default counter (value = 0).
 }

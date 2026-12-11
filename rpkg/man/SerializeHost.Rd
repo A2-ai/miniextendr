@@ -30,7 +30,7 @@ SerializeHost
 \description{
 A class with ordinary and serialized return methods.
 
-Construct a class instance for serialization examples.
+\code{SerializeHost$new()}: Construct a class instance for serialization examples.
 }
 \details{
 \describe{

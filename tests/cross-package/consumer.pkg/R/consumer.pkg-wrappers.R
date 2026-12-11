@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 2ca758f38fb7dc5b
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 7b05f7f1ff8692eb
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -223,7 +223,7 @@ DoubleCounter$new <- function(initial) {
 }
 
 # DoubleCounter::get_value (lib.rs:91:8)
-#' @description Get the current value (inherent method)
+#' @description \code{DoubleCounter$get_value()}: Get the current value (inherent method)
 #' @name DoubleCounter$get_value
 #' @rdname DoubleCounter
 DoubleCounter$get_value <- function() {
@@ -232,7 +232,7 @@ DoubleCounter$get_value <- function() {
 }
 
 # DoubleCounter::create (lib.rs:86:8)
-#' @description `DoubleCounter$create()` is another name for the constructor `DoubleCounter$new()`.
+#' @description \code{DoubleCounter$create()}: `DoubleCounter$create()` is another name for the constructor `DoubleCounter$new()`.
 #' @name DoubleCounter$create
 #' @rdname DoubleCounter
 DoubleCounter$create <- function(initial) {
@@ -830,7 +830,7 @@ inherited_values <- function(object, values) {
 
 DoubleCounter$Counter <- new.env(parent = emptyenv())
 
-#' @description Get the current counter value.
+#' @description \code{DoubleCounter$Counter$value()}: Get the current counter value.
 #' @name DoubleCounter$Counter$value
 #' @rdname DoubleCounter
 DoubleCounter$Counter$value <- function(.mx_self) {
@@ -839,7 +839,7 @@ DoubleCounter$Counter$value <- function(.mx_self) {
 }
 attr(DoubleCounter$Counter$value, ".__mx_instance__") <- TRUE
 
-#' @description Increment the counter by its default step.
+#' @description \code{DoubleCounter$Counter$increment()}: Increment the counter by its default step.
 #' @name DoubleCounter$Counter$increment
 #' @rdname DoubleCounter
 DoubleCounter$Counter$increment <- function(.mx_self) {
@@ -865,7 +865,7 @@ DoubleCounter$Counter$add <- function(.mx_self, n) {
 }
 attr(DoubleCounter$Counter$add, ".__mx_instance__") <- TRUE
 
-#' @description Panic with a plain message — used by spike tests to verify rust_error class.
+#' @description \code{DoubleCounter$Counter$panic_plain()}: Panic with a plain message — used by spike tests to verify rust_error class.
 #' @name DoubleCounter$Counter$panic_plain
 #' @rdname DoubleCounter
 DoubleCounter$Counter$panic_plain <- function(.mx_self) {
@@ -875,7 +875,7 @@ DoubleCounter$Counter$panic_plain <- function(.mx_self) {
 }
 attr(DoubleCounter$Counter$panic_plain, ".__mx_instance__") <- TRUE
 
-#' @description Panic with a custom class via error!() — used to verify user-class layering.
+#' @description \code{DoubleCounter$Counter$error_with_class()}: Panic with a custom class via error!() — used to verify user-class layering.
 #' @name DoubleCounter$Counter$error_with_class
 #' @rdname DoubleCounter
 DoubleCounter$Counter$error_with_class <- function(.mx_self, class_name) {
@@ -887,7 +887,7 @@ DoubleCounter$Counter$error_with_class <- function(.mx_self, class_name) {
 }
 attr(DoubleCounter$Counter$error_with_class, ".__mx_instance__") <- TRUE
 
-#' @description Raise a bare `error!()` (no user class) — verifies `rust_error` layering
+#' @description \code{DoubleCounter$Counter$raise_error()}: Raise a bare `error!()` (no user class) — verifies `rust_error` layering
 #' and `e$kind == "error"` across the trait-ABI boundary.
 #' @name DoubleCounter$Counter$raise_error
 #' @rdname DoubleCounter
@@ -900,7 +900,7 @@ DoubleCounter$Counter$raise_error <- function(.mx_self, msg) {
 }
 attr(DoubleCounter$Counter$raise_error, ".__mx_instance__") <- TRUE
 
-#' @description Raise a `warning!()` — verifies `rust_warning` layering and
+#' @description \code{DoubleCounter$Counter$raise_warning()}: Raise a `warning!()` — verifies `rust_warning` layering and
 #' `e$kind == "warning"` across the trait-ABI boundary.
 #' @name DoubleCounter$Counter$raise_warning
 #' @rdname DoubleCounter
@@ -913,7 +913,7 @@ DoubleCounter$Counter$raise_warning <- function(.mx_self, msg) {
 }
 attr(DoubleCounter$Counter$raise_warning, ".__mx_instance__") <- TRUE
 
-#' @description Raise a `warning!(call = none, ...)` — verifies that the "no call"
+#' @description \code{DoubleCounter$Counter$raise_warning_without_call()}: Raise a `warning!(call = none, ...)` — verifies that the "no call"
 #' marker survives the trait-ABI re-panic, so the consumer's warning has
 #' `conditionCall() = NULL` (#1725).
 #' @name DoubleCounter$Counter$raise_warning_without_call
@@ -927,7 +927,7 @@ DoubleCounter$Counter$raise_warning_without_call <- function(.mx_self, msg) {
 }
 attr(DoubleCounter$Counter$raise_warning_without_call, ".__mx_instance__") <- TRUE
 
-#' @description Raise a `warning!(call = <expr>, ...)` with the call
+#' @description \code{DoubleCounter$Counter$raise_warning_with_call()}: Raise a `warning!(call = <expr>, ...)` with the call
 #' `x$table <- value` — verifies that a given call survives the
 #' trait-ABI re-panic, so the consumer's warning reports it instead of
 #' the consumer's own call (#1852).
@@ -942,7 +942,7 @@ DoubleCounter$Counter$raise_warning_with_call <- function(.mx_self, msg) {
 }
 attr(DoubleCounter$Counter$raise_warning_with_call, ".__mx_instance__") <- TRUE
 
-#' @description Raise a `message!()` — verifies `rust_message` layering and
+#' @description \code{DoubleCounter$Counter$raise_message()}: Raise a `message!()` — verifies `rust_message` layering and
 #' `e$kind == "message"` across the trait-ABI boundary.
 #' @name DoubleCounter$Counter$raise_message
 #' @rdname DoubleCounter
@@ -955,7 +955,7 @@ DoubleCounter$Counter$raise_message <- function(.mx_self, msg) {
 }
 attr(DoubleCounter$Counter$raise_message, ".__mx_instance__") <- TRUE
 
-#' @description Raise a classed `condition!()` — verifies the custom class is catchable
+#' @description \code{DoubleCounter$Counter$raise_condition_classed()}: Raise a classed `condition!()` — verifies the custom class is catchable
 #' and `e$kind == "condition"` across the trait-ABI boundary.
 #' @name DoubleCounter$Counter$raise_condition_classed
 #' @rdname DoubleCounter
@@ -970,7 +970,7 @@ DoubleCounter$Counter$raise_condition_classed <- function(.mx_self, class_name, 
 }
 attr(DoubleCounter$Counter$raise_condition_classed, ".__mx_instance__") <- TRUE
 
-#' @description Raise an `error!()` with structured `data =` fields — verifies that
+#' @description \code{DoubleCounter$Counter$raise_error_with_data()}: Raise an `error!()` with structured `data =` fields — verifies that
 #' `ConditionData` survives the trait-ABI vtable re-panic path
 #' (`from_tagged_sexp` slot 4 round-trip, issue #996 path-1).
 #' @name DoubleCounter$Counter$raise_error_with_data
@@ -982,7 +982,7 @@ DoubleCounter$Counter$raise_error_with_data <- function(.mx_self) {
 }
 attr(DoubleCounter$Counter$raise_error_with_data, ".__mx_instance__") <- TRUE
 
-#' @description Raise an `arg_error!()` for argument `mode` — verifies that the
+#' @description \code{DoubleCounter$Counter$raise_arg_error()}: Raise an `arg_error!()` for argument `mode` — verifies that the
 #' argument error keeps `e$kind == "conversion"` and `e$param` across the
 #' trait-ABI boundary and takes the implementing package's
 #' `conversion_error_class`, whichever package calls it.
@@ -997,7 +997,7 @@ DoubleCounter$Counter$raise_arg_error <- function(.mx_self, mode) {
 }
 attr(DoubleCounter$Counter$raise_arg_error, ".__mx_instance__") <- TRUE
 
-#' @description Raise an error whose cause is a Rust condition with its own call,
+#' @description \code{DoubleCounter$Counter$raise_error_with_parents()}: Raise an error whose cause is a Rust condition with its own call,
 #' whose own cause is the condition R raised: verifies that both kinds of
 #' cause (`e$parent`, #1874) survive the trait-ABI re-panic, the given
 #' call included.

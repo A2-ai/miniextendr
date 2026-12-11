@@ -35,5 +35,5 @@ Arguments of \code{SavedRecord$new()}:
 \item{\code{weight}}{The weight; zero is not saved.}
 }
 
-The count, note and weight, as a string.
+\code{SavedRecord$summary()}: The count, note and weight, as a string.
 }

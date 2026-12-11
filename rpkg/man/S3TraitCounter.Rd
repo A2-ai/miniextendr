@@ -50,5 +50,5 @@ S3 generic for \code{increment}
 
 S3 generic for \code{checked_add}
 
-Static method: Returns the default initial value for this counter type.
+\code{S3TraitCounter$Counter$default_initial()}: Static method: Returns the default initial value for this counter type.
 }

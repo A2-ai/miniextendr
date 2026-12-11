@@ -36,5 +36,5 @@ vctrs class with a trait namespace.
 
 Amounts as a \code{TraitEnvVctrs} vector.
 
-A label for the class.
+\code{TraitEnvVctrs$ClassEnvStatics$label()}: A label for the class.
 }

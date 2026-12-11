@@ -30,7 +30,7 @@ Arguments of \code{AliasPalette$new()}:
 \item{\code{color}}{One of "red", "gray", "blue".}
 }
 
-Replace the colour and return it.
+\code{AliasPalette$paint()}: Replace the colour and return it.
 
 \describe{
 \item{\code{color}}{One of "red", "gray", "blue".}

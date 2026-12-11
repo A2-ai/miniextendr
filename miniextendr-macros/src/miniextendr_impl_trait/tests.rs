@@ -1712,7 +1712,7 @@ fn env_trait_method_documents_prose_params_and_choices() {
     assert_eq!(
         block_above(&r, "Foo$Bar$pick <- "),
         [
-            "#' @description Pick a level.",
+            "#' @description \\code{Foo$Bar$pick()}: Pick a level.",
             "#'",
             "#' \\describe{",
             "#'   \\item{\\code{n}}{How many.}",
@@ -1821,7 +1821,7 @@ fn env_trait_method_forwards_other_tags_but_title() {
     ]);
     let r = page_tag_wrapper(ClassSystem::Env, &[method]).unwrap();
     for tag in [
-        "#' @description D.\n",
+        "#' @description \\code{Foo$Bar$pick()}: D.\n",
         "#' @export pick_helper\n",
         "#' @return R.\n",
         "#' @examples x <- 1\n",

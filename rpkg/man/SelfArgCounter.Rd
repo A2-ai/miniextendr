@@ -31,15 +31,15 @@ SelfArgCounter
 \description{
 SelfArgCounter inherent methods (constructor and getter).
 
-Create a counter holding \code{value}.
+\code{SelfArgCounter$new()}: Create a counter holding \code{value}.
 
 \describe{
 \item{\code{value}}{The initial value.}
 }
 
-The counter's value.
+\code{SelfArgCounter$get_value()}: The counter's value.
 
-\code{SelfArgCounter$new_self_arg()} is another name for the constructor \code{SelfArgCounter$new()}.
+\code{SelfArgCounter$new_self_arg()}: \code{SelfArgCounter$new_self_arg()} is another name for the constructor \code{SelfArgCounter$new()}.
 
 Arguments of \code{SelfArgCounter$SelfArgs$copy_to()}:
 

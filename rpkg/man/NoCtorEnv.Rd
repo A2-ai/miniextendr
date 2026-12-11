@@ -27,15 +27,15 @@ NoCtorEnv
 \description{
 Env class whose objects come from its factories.
 
-The current value.
+\code{NoCtorEnv$value()}: The current value.
 
-An object holding \code{value}, which must not be negative.
+\code{NoCtorEnv$of()}: An object holding \code{value}, which must not be negative.
 
 \describe{
 \item{\code{value}}{The value.}
 }
 
-An object parsed from \code{text}; an error when it is no integer.
+\code{NoCtorEnv$parse()}: An object parsed from \code{text}; an error when it is no integer.
 
 \describe{
 \item{\code{text}}{An integer, as text.}
