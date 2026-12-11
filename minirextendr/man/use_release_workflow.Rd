@@ -50,9 +50,9 @@ See the \href{https://a2-ai.github.io/miniextendr/manual/release-workflow/}{rele
 for the full platform rationale and the explanation of the UTF-8 check.
 
 For \strong{monorepo layouts} (where the R package lives in a subdirectory such as
-\verb{rpkg/}), the \verb{bash ./configure} and \verb{R CMD build} steps must run from inside
-that subdirectory. Pass \code{rpkg_subdir} to activate this; the generated workflow
-will add \verb{working-directory: <rpkg_subdir>} to those steps. When \code{rpkg_subdir}
+\verb{rpkg/}), set \code{rpkg_subdir} so dependency setup and the release build both
+run in that directory. The workflow builds the offline source tarball with
+\code{\link[=miniextendr_build_tarball]{miniextendr_build_tarball()}} and checks that archive. When \code{rpkg_subdir}
 is \code{NULL} (default) and \code{auto_detect_subdir} is \code{TRUE} (default),
 auto-detection via \code{detect_project_type()} is attempted.
 For a confirmed standalone package, set \code{auto_detect_subdir = FALSE} to skip

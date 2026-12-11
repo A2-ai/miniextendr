@@ -230,164 +230,45 @@ test_that("B2: upgrade_miniextendr_package() respects explicit rpkg_subdir=", {
 
 # endregion ---------------------------------------------------------------
 
-# region: B3 — use_release_workflow() monorepo working-directory --------
+# region: B3 — release workflow package directory
 
-test_that("B3: release_workflow_insert_workdir() adds working-directory to configure step", {
-  lines <- c(
-    "      - name: Configure package",
-    "        run: bash ./configure",
-    "      - name: Build",
-    "        run: |",
-    "          R CMD build .",
-    "          R CMD check ./*.tar.gz"
-  )
-  result <- minirextendr:::release_workflow_insert_workdir(lines, "rpkg")
-
-  # working-directory is inserted *before* the matched `run:` line. Same-level
-  # sibling keys must precede a `run: |` block scalar — see the comment on
-  # release_workflow_insert_workdir() for the rationale.
-  cfg_idx <- which(grepl("run: bash ./configure", result, fixed = TRUE))
-  expect_true(length(cfg_idx) > 0)
-  expect_match(result[[cfg_idx - 1L]], "working-directory: rpkg")
-
-  build_idx <- which(grepl("run: |", result, fixed = TRUE))
-  expect_true(length(build_idx) > 0)
-  expect_match(result[[build_idx - 1L]], "working-directory: rpkg")
-})
-
-test_that("B3: use_release_workflow() with rpkg_subdir inserts working-directory", {
-  tmp <- withr::local_tempdir()
-
-  use_release_workflow(path = tmp, rpkg_subdir = "rpkg")
-
-  dest <- file.path(tmp, ".github", "workflows", "r-release.yml")
-  expect_true(file.exists(dest))
-
-  lines <- readLines(dest, warn = FALSE)
-  # Both configure and build steps should have working-directory: rpkg
-  wd_lines <- grep("working-directory: rpkg", lines, value = TRUE)
-  # There are two jobs in the template (linux + macos), each with configure + build
-  expect_true(length(wd_lines) >= 2,
-              info = paste("Expected at least 2 working-directory lines, got:",
-                           length(wd_lines)))
-})
-
-test_that("B3: use_release_workflow() standalone produces no working-directory lines", {
-  tmp <- withr::local_tempdir()
-
-  use_release_workflow(path = tmp, auto_detect_subdir = FALSE)
-
-  dest <- file.path(tmp, ".github", "workflows", "r-release.yml")
-  expect_true(file.exists(dest))
-
-  lines <- readLines(dest, warn = FALSE)
-  wd_lines <- grep("working-directory:", lines, value = TRUE)
-  expect_equal(length(wd_lines), 0L,
-               info = "Standalone workflow should have no working-directory lines")
-})
-
-test_that("B3: use_release_workflow() standalone content matches bundled template", {
-  tmp <- withr::local_tempdir()
-
-  use_release_workflow(path = tmp, auto_detect_subdir = FALSE)
-
-  written <- readLines(file.path(tmp, ".github", "workflows", "r-release.yml"),
-                       warn = FALSE)
-  template <- readLines(
-    system.file("templates", "r-release.yml", package = "minirextendr"),
-    warn = FALSE
-  )
-  expect_identical(written, template)
-})
-
-test_that("B3: use_release_workflow() auto_detect_subdir=FALSE on monorepo root produces no working-directory lines", {
-  tmp <- withr::local_tempdir()
-  make_minimal_monorepo(tmp, rpkg_subdir = "rpkg")
-
-  # Even with a detectable monorepo, auto_detect_subdir = FALSE forces standalone.
-  use_release_workflow(path = tmp, auto_detect_subdir = FALSE)
-
-  dest <- file.path(tmp, ".github", "workflows", "r-release.yml")
-  lines <- readLines(dest, warn = FALSE)
-  wd_lines <- grep("working-directory:", lines, value = TRUE)
-  expect_equal(length(wd_lines), 0L,
-               info = "auto_detect_subdir=FALSE should suppress monorepo detection")
-})
-
-test_that("B3: use_release_workflow() auto-detects monorepo and inserts working-directory", {
-  tmp <- withr::local_tempdir()
-  dirs <- make_minimal_monorepo(tmp, rpkg_subdir = "rpkg")
-
-  # path = monorepo root (has Cargo.toml, no configure.ac at root)
-  use_release_workflow(path = dirs$root)
-
-  dest <- file.path(dirs$root, ".github", "workflows", "r-release.yml")
-  expect_true(file.exists(dest))
-
-  lines <- readLines(dest, warn = FALSE)
-  wd_lines <- grep("working-directory: rpkg", lines, value = TRUE)
-  expect_true(length(wd_lines) >= 2)
-})
-
-test_that("B3: use_release_workflow() standalone auto-detect (no Cargo.toml) is unchanged", {
-  tmp <- withr::local_tempdir()
-  # No Cargo.toml → auto-detect returns NULL / non-monorepo → standalone copy
-
-  use_release_workflow(path = tmp)
-
-  dest <- file.path(tmp, ".github", "workflows", "r-release.yml")
-  lines <- readLines(dest, warn = FALSE)
-  wd_lines <- grep("working-directory:", lines, value = TRUE)
-  expect_equal(length(wd_lines), 0L)
-})
-
-# B3-yaml: structural YAML verification — guards against template drift that
-# would silently break release_workflow_insert_workdir()'s line-string matcher.
-# We use yaml::read_yaml() for *verification only* (no round-trip write — that
-# would lose the 50+ inline comments in the template). If this test fails, the
-# template's job/step structure has shifted; update either the matcher or this
-# assertion accordingly. See #524.
-test_that("B3: patched workflow parses as YAML with working-directory on each configure + build step", {
+test_that("the release jobs build and check the package in the chosen directory", {
   skip_if_not_installed("yaml")
-  tmp <- withr::local_tempdir()
-
-  use_release_workflow(path = tmp, rpkg_subdir = "rpkg")
-  dest <- file.path(tmp, ".github", "workflows", "r-release.yml")
-
-  parsed <- yaml::read_yaml(dest)
-  expect_true("jobs" %in% names(parsed),
-              info = "Top-level `jobs:` key missing — template structure changed")
-
-  # Collect every step across all jobs. Each step is a list; we look for steps
-  # whose `run` value mentions `bash ./configure` or `R CMD build`, and assert
-  # they have `working-directory: rpkg` set.
-  configure_steps <- list()
-  build_steps <- list()
-  for (job_name in names(parsed$jobs)) {
-    steps <- parsed$jobs[[job_name]]$steps %||% list()
-    for (step in steps) {
-      run_val <- step$run %||% ""
-      if (grepl("bash \\./configure", run_val)) {
-        configure_steps[[length(configure_steps) + 1L]] <- step
-      }
-      if (grepl("R CMD build", run_val)) {
-        build_steps[[length(build_steps) + 1L]] <- step
-      }
+  for (subdir in c(".", "rpkg", "my packages/pkg")) {
+    root <- withr::local_tempdir()
+    use_release_workflow(
+      path = root, rpkg_subdir = if (subdir != ".") subdir,
+      auto_detect_subdir = FALSE
+    )
+    workflow <- yaml::read_yaml(file.path(root, ".github/workflows/r-release.yml"))
+    expect_identical(workflow$env$R_PACKAGE_DIR, subdir)
+    expect_setequal(names(workflow$jobs), c("build-linux", "build-macos"))
+    for (job in workflow$jobs) {
+      deps <- Filter(function(s) startsWith(s$uses %||% "", "r-lib/actions/setup-r-dependencies@"),
+                     job$steps)
+      build <- Filter(function(s) identical(s$name, "Build and check"), job$steps)
+      expect_length(deps, 1L)
+      expect_length(build, 1L)
+      expect_identical(deps[[1]]$with[["working-directory"]], "${{ env.R_PACKAGE_DIR }}")
+      expect_identical(build[[1]][["working-directory"]], "${{ env.R_PACKAGE_DIR }}")
+      expect_match(build[[1]]$run, "minirextendr::miniextendr_build_tarball(", fixed = TRUE)
+      expect_match(build[[1]]$run, "rcmdcheck::rcmdcheck(tarball,", fixed = TRUE)
+      expect_true(any(vapply(job$steps, function(s) {
+        startsWith(s$run %||% "", "cargo install --locked") &&
+          grepl("cargo-revendor", s$run, fixed = TRUE)
+      }, logical(1))))
     }
   }
+})
 
-  expect_true(length(configure_steps) > 0,
-              info = "No `bash ./configure` step found in any job")
-  expect_true(length(build_steps) > 0,
-              info = "No `R CMD build` step found in any job")
-
-  for (step in configure_steps) {
-    expect_identical(step[["working-directory"]], "rpkg",
-                     info = "configure step missing or has wrong working-directory")
-  }
-  for (step in build_steps) {
-    expect_identical(step[["working-directory"]], "rpkg",
-                     info = "build step missing or has wrong working-directory")
+test_that("the release workflow detects a monorepo and supports opting out", {
+  root <- withr::local_tempdir()
+  make_minimal_monorepo(root, rpkg_subdir = "rpkg")
+  for (detect in c(TRUE, FALSE)) {
+    use_release_workflow(path = root, auto_detect_subdir = detect, overwrite = TRUE)
+    lines <- readLines(file.path(root, ".github/workflows/r-release.yml"), warn = FALSE)
+    expected <- if (detect) "rpkg" else "."
+    expect_true(sprintf('  R_PACKAGE_DIR: "%s"', expected) %in% lines)
   }
 })
 
