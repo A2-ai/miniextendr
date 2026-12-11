@@ -105,6 +105,7 @@ pub struct AllEqFit {
     estimates: Vec<f64>,
     #[all_equal(tolerance = 0)]
     iterations: f64,
+    #[all_equal(with = "Self::model_value", class = "AllEqModel")]
     model: ExternalPtr<AllEqModel>,
     #[all_equal(with = "Self::folded_name")]
     name: String,
@@ -113,6 +114,10 @@ pub struct AllEqFit {
 }
 
 impl AllEqFit {
+    fn model_value(&self) -> ExternalPtr<AllEqModel> {
+        ExternalPtr::same_object(&self.model)
+    }
+
     /// The name compared, without case.
     fn folded_name(&self) -> String {
         self.name.to_lowercase()
@@ -190,6 +195,41 @@ impl AllEqHolder {
 }
 
 // endregion
+
+/// A getter whose return value contains an external pointer with no R class.
+#[derive(miniextendr_api::ExternalPtr, miniextendr_api::AllEqual)]
+pub struct AllEqOpaque {
+    #[all_equal(with = "Self::model_value")]
+    weight: f64,
+    #[all_equal(skip)]
+    as_list: Option<bool>,
+}
+
+impl AllEqOpaque {
+    fn model_value(&self) -> miniextendr_api::SEXP {
+        use miniextendr_api::IntoR;
+        let Some(as_list) = self.as_list else {
+            return self.weight.into_sexp();
+        };
+        let model = ExternalPtr::new(AllEqPart {
+            weight: self.weight,
+        });
+        if as_list {
+            vec![model].into_sexp()
+        } else {
+            model.into_sexp()
+        }
+    }
+}
+
+#[miniextendr(s3, internal)]
+impl AllEqOpaque {
+    /// @param weight The stored model weight.
+    /// @param as_list Whether to put the pointer in a list. Pass `NULL` for its numeric weight.
+    pub fn new(weight: f64, as_list: Option<bool>) -> Self {
+        Self { weight, as_list }
+    }
+}
 
 // region: sidecar fields
 

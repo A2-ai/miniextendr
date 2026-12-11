@@ -66,9 +66,9 @@ fn method_compares_each_field_with_its_settings() {
     let read = |index: usize, var: &str, receiver: &str, value: &str| {
         format!("  .val <- .Call(C_x, {receiver}, {index}L)\n{GUARD}\n  {var} <- {value}\n")
     };
-    let field = |index: usize, value: &str| {
+    let field = |index: usize, name: &str, value: &str| {
         format!(
-            "{}{}",
+            "{}{}  if (.bare_pointer(.target) || .bare_pointer(.current)) stop(\"field `{name}` contains an unclassed external pointer\")\n",
             read(index, ".target", "target", value),
             read(index, ".current", "current", value)
         )
@@ -77,6 +77,12 @@ fn method_compares_each_field_with_its_settings() {
         "function(target, current, tolerance = 1e-6, scale, ..., check.attributes, check.names) {{\n\
          \x20 if (data.class(target) != data.class(current)) {{\n\
          \x20   return(gettextf(\"target is %s, current is %s\", data.class(target), data.class(current), domain = \"R-base\"))\n\
+         \x20 }}\n\
+         \x20 .bare_pointer <- function(x) {{\n\
+         \x20   if (is.object(x)) return(FALSE)\n\
+         \x20   if (typeof(x) != \"list\") return(typeof(x) == \"externalptr\")\n\
+         \x20   for (element in x) if (.bare_pointer(element)) return(TRUE)\n\
+         \x20   FALSE\n\
          \x20 }}\n\
          \x20 .settings <- list()\n\
          \x20 .settings[\"tolerance\"] <- list(tolerance)\n\
@@ -101,9 +107,9 @@ fn method_compares_each_field_with_its_settings() {
          \x20 if (is.character(.val)) .msg <- c(.msg, paste0(paste0(\"Component \", dQuote(\"model\"), \": \"), .val))\n\
          \x20 if (length(.msg)) .msg else TRUE\n\
          }}",
-        field(1, ".val"),
-        field(2, ".val"),
-        field(3, ".__MX_WRAP_RETURN_Model__(.val)"),
+        field(1, "estimates", ".val"),
+        field(2, "iterations", ".val"),
+        field(3, "model", ".__MX_WRAP_RETURN_Model__(.val)"),
     );
     assert_eq!(r_method("C_x", &settings, &fields), expected);
 
@@ -123,8 +129,9 @@ fn field_values_follow_the_field() {
             #[r_data]
             pub keys: Sidecar<Vec<i32>>,
             #[r_data(get = "Self::total", name = "sum")]
+            #[all_equal(class = "Totals")]
             pub total: Computed,
-            #[all_equal(with = "Self::summary")]
+            #[all_equal(with = "Self::summary", class = "Model")]
             summary: Summary,
             parent: Option<ExternalPtr<crate::Parent>>,
             plain: String,
@@ -138,10 +145,18 @@ fn field_values_follow_the_field() {
         panic!("a computed field reads its getter");
     };
     assert_eq!(quote!(#total).to_string(), "Kinds :: total");
+    assert_eq!(
+        fields[1].wrap.as_ref().unwrap().r_expression(),
+        ".__MX_WRAP_RETURN_Totals__(.val)"
+    );
     let FieldValue::Getter(summary, _) = &fields[2].value else {
         panic!("`with` names a getter");
     };
     assert_eq!(quote!(#summary).to_string(), "Kinds :: summary");
+    assert_eq!(
+        fields[2].wrap.as_ref().unwrap().r_expression(),
+        ".__MX_WRAP_RETURN_Model__(.val)"
+    );
     assert!(matches!(
         fields[3].value,
         FieldValue::Pointer { optional: true }
@@ -248,6 +263,14 @@ fn derive_emits_the_entry_and_its_registration() {
 
 #[test]
 fn refusals() {
+    assert!(
+        error(quote! { struct S { #[all_equal(class = "Model")] v: i32 } })
+            .contains("names the pointer type returned by a")
+    );
+    assert!(
+        error(quote! { struct S { #[all_equal(class = "A", class = "B")] v: i32 } })
+            .contains("`class` is given twice")
+    );
     assert!(error(quote! { enum E { A } }).contains("`AllEqual` derives on a struct"));
     assert!(error(quote! { struct G<T> { v: T } }).contains("does not support generic structs"));
     assert!(
