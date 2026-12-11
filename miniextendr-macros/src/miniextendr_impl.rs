@@ -2788,145 +2788,53 @@ impl ParsedMethod {
             if ip.path.segments.last().map(|s| s.ident == "Self").unwrap_or(false))
     }
 
-    /// Returns the bare type name when this method returns a type that may be a
-    /// different registered ExternalPtr-backed class.
-    ///
-    /// This is deliberately syntactic and conservative about primitives and
-    /// common containers. The write-time wrapper resolver checks the complete
-    /// class registry, so an unregistered capitalized type falls back to the
-    /// direct `.val` return.
-    ///
-    /// Four shapes are recognized:
-    /// - A bare capitalized path, e.g. `-> Board`.
-    /// - `Option<T>` where `T` is a bare capitalized path. The C wrapper
-    ///   converts the whole `Option` (`ReturnHandling::OptionIntoR`, as a
-    ///   function's), so `.val` is a bare pointer for `Some`, wrapped as in the
-    ///   bare-class case, and `NULL` for `None`, which the wrap passes through
-    ///   ([`returns_option`](Self::returns_option)).
-    /// - `Result<T, E>` where `T` is a bare capitalized path and `E` is not
-    ///   `()`. `Result<T, ()>` is excluded: the unit-error sentinel maps to
-    ///   `ReturnHandling::ResultNullOnErr`, where `.val` can be `NULL` on
-    ///   `Ok`, and wrapping `NULL` in a class constructor would break.
-    /// - `ExternalPtr<T>` (the explicit-handle spelling, #1375), including
-    ///   through the `Option`/`Result` wrappers above (e.g.
-    ///   `Option<ExternalPtr<Board>>`) — `IntoR for ExternalPtr<T>` already
-    ///   produces a bare `EXTPTRSXP` `.val`, identical in shape to the bare
-    ///   `T` case, so [`inner_class_ident`](Self::inner_class_ident) peels
-    ///   through it to the same wrapped name.
-    ///
-    /// `Option<Self>` / `Result<Self, _>` are excluded here too (the inner
-    /// ident is `Self`) — `ReturnStrategy::for_method` checks
-    /// `returns_result_self()` / `returns_option_self()` before this method,
-    /// so those already take the `ReturnSelf` path regardless.
-    /// List-shaped returns (`Vec<Class>` and its `Option`/`Result` wrappers)
-    /// are handled separately by
-    /// [`returns_other_class_list`](Self::returns_other_class_list); any other
-    /// nested container is not recognized: the inner type must be a bare path
-    /// (or an `ExternalPtr<...>` wrapping one) with no other path arguments.
-    pub fn returns_other_class(&self) -> Option<syn::Ident> {
+    /// The class that can wrap a method result, and whether to wrap each list
+    /// element. A handle has the same R representation as its inner class.
+    /// The wrapper writer resolves `Self` to the enclosing Rust type.
+    pub fn return_class(&self) -> Option<(crate::ReturnStrategy, syn::Ident)> {
         let syn::ReturnType::Type(_, ty) = &self.sig.output else {
             return None;
         };
-        let syn::Type::Path(p) = ty.as_ref() else {
+        let syn::Type::Path(path) = ty.as_ref() else {
             return None;
         };
-        let seg = p.path.segments.last()?;
-
-        match &seg.arguments {
-            syn::PathArguments::None => Self::class_ident_from_ident(&seg.ident),
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Option" => {
-                Self::inner_class_ident(crate::first_type_argument(seg)?)
-            }
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Result" => {
-                // `Result<T, ()>` is a deliberate NULL-on-Err sentinel
-                // (`ResultNullOnErr`) rather than a fallible constructor —
-                // `.val` may be `NULL`, which a class constructor can't wrap.
-                let err_is_unit = crate::second_type_argument(seg)
-                    .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()));
-                if err_is_unit {
-                    return None;
-                }
-                Self::inner_class_ident(crate::first_type_argument(seg)?)
-            }
-            // Bare explicit-handle return (#1375): `-> ExternalPtr<Class>`
-            // wraps identically to `-> Class` — delegate to
-            // `inner_class_ident`, which peels the `ExternalPtr` segment.
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "ExternalPtr" => {
-                Self::inner_class_ident(ty.as_ref())
-            }
-            _ => None,
+        let outer = path.path.segments.last()?;
+        // A unit error returns NULL. Keep that sentinel out of class construction.
+        if outer.ident == "Result"
+            && crate::second_type_argument(outer)
+                .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()))
+        {
+            return None;
         }
-    }
-
-    /// Returns the bare element type name when this method returns a *list* of
-    /// values that may be a different registered ExternalPtr-backed class.
-    ///
-    /// The list-shaped sibling of
-    /// [`returns_other_class`](Self::returns_other_class) (#1284). Like the
-    /// scalar detector it is deliberately syntactic: the write-time resolver
-    /// checks the complete class registry, and an unregistered element type
-    /// falls back to the bare list of external pointers.
-    ///
-    /// Four shapes are recognized (the element type must pass the same bare
-    /// capitalized-path filter as the scalar case, optionally through a
-    /// trailing `ExternalPtr<...>` segment):
-    /// - `Vec<Class>` — the C wrapper converts via `IntoR` into a `VECSXP` of
-    ///   external pointers (the `IntoRVecElement` impl emitted by
-    ///   `#[derive(ExternalPtr)]`), so `.val` is a bare list.
-    /// - `Option<Vec<Class>>` — the C wrapper converts the whole `Option`
-    ///   (`ReturnHandling::OptionIntoR`), so `.val` is the same bare list for
-    ///   `Some` and `NULL` for `None`, which the `lapply` wrap passes through
-    ///   rather than turning it into `list()`.
-    /// - `Result<Vec<Class>, E>` where `E` is not `()` — the C wrapper raises
-    ///   on `Err` (`ReturnHandling::ResultIntoR`); same bare list on `Ok`.
-    ///   `Result<Vec<Class>, ()>` is excluded: the unit-error sentinel maps to
-    ///   `ReturnHandling::ResultNullOnErr`, where `.val` can be `NULL`, and
-    ///   `lapply(NULL, ...)` would silently turn that `NULL` into `list()`.
-    /// - `Vec<ExternalPtr<Class>>` (the explicit-handle spelling, #1375),
-    ///   including through the `Option`/`Result` wrappers above — the element
-    ///   filter is [`inner_class_ident`](Self::inner_class_ident), which peels
-    ///   the `ExternalPtr` segment, so this resolves identically to
-    ///   `Vec<Class>`.
-    ///
-    /// Not recognized (deliberately):
-    /// - `Vec<Self>` — `ParsedMethod` doesn't carry the enclosing impl's type
-    ///   ident, so this detector can't name the target class. Handled instead
-    ///   by [`returns_self_list`](Self::returns_self_list), a boolean sibling
-    ///   that `ReturnStrategy::for_method` treats the same as this method
-    ///   returning `Some`; `MethodReturnBuilder::with_return_class_from_method`
-    ///   substitutes the actual name using the `type_ident` every call site
-    ///   already has in scope (#1375).
-    /// - `Vec<Option<Class>>` — has no `IntoR` impl (the `Vec<Option<T>>`
-    ///   blanket slot is occupied by the newtype funnel) and would need a
-    ///   NULL-tolerant per-element wrap; tracked as a follow-up.
-    pub fn returns_other_class_list(&self) -> Option<syn::Ident> {
-        let syn::ReturnType::Type(_, ty) = &self.sig.output else {
+        let value = if outer.ident == "Option" || outer.ident == "Result" {
+            crate::first_type_argument(outer)?
+        } else {
+            ty.as_ref()
+        };
+        let syn::Type::Path(path) = value else {
             return None;
         };
-        let syn::Type::Path(p) = ty.as_ref() else {
-            return None;
+        let segment = path.path.segments.last()?;
+        let (strategy, element) = if segment.ident == "Vec" {
+            (
+                crate::ReturnStrategy::ReturnOtherClassList,
+                crate::first_type_argument(segment)?,
+            )
+        } else {
+            (crate::ReturnStrategy::ReturnOtherClass, value)
         };
-        let seg = p.path.segments.last()?;
-
-        match &seg.arguments {
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Vec" => {
-                Self::vec_inner_class_ident(ty)
+        if let syn::Type::Path(path) = crate::type_inspect::peel_external_ptr(element)
+            && path.path.is_ident("Self")
+        {
+            // Bare scalar Self has its own constructor and consuming-receiver rules.
+            if strategy == crate::ReturnStrategy::ReturnOtherClass
+                && matches!(element, syn::Type::Path(p) if p.path.is_ident("Self"))
+            {
+                return None;
             }
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Option" => {
-                Self::vec_inner_class_ident(crate::first_type_argument(seg)?)
-            }
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Result" => {
-                // `Result<T, ()>` maps to `ResultNullOnErr` — `.val` may be
-                // `NULL`, which `lapply` would silently coerce to `list()`.
-                let err_is_unit = crate::second_type_argument(seg)
-                    .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()));
-                if err_is_unit {
-                    return None;
-                }
-                Self::vec_inner_class_ident(crate::first_type_argument(seg)?)
-            }
-            _ => None,
+            return Some((strategy, path.path.get_ident()?.clone()));
         }
+        Self::inner_class_ident(element).map(|name| (strategy, name))
     }
 
     /// Applies [`inner_class_ident`](Self::inner_class_ident) to the element
@@ -2944,7 +2852,7 @@ impl ParsedMethod {
         Self::inner_class_ident(crate::first_type_argument(seg)?)
     }
 
-    /// Shared name filter for [`returns_other_class`](Self::returns_other_class):
+    /// Shared name filter for a class written by name:
     /// rejects `Self`, builtin scalar/string names, and known container names;
     /// accepts only idents starting with an ASCII-uppercase letter.
     fn class_ident_from_ident(ident: &syn::Ident) -> Option<syn::Ident> {
@@ -2982,71 +2890,6 @@ impl ParsedMethod {
             syn::PathArguments::None => Self::class_ident_from_ident(&seg.ident),
             _ => None,
         }
-    }
-
-    /// Returns `true` when this method returns `Vec<Self>` — the
-    /// receiver-class sibling of
-    /// [`returns_other_class_list`](Self::returns_other_class_list) that this
-    /// syntactic detector can't resolve to a *name* on its own, because
-    /// `ParsedMethod` doesn't carry the enclosing impl's type ident (#1375).
-    ///
-    /// `ReturnStrategy::for_method` treats a `true` result exactly like
-    /// `returns_other_class_list()` returning `Some` (both select
-    /// `ReturnOtherClassList`); `MethodReturnBuilder::with_return_class_from_method`
-    /// does the actual name substitution, using the `type_ident` every
-    /// class-system generator already has in scope — preferred over widening
-    /// `ParsedMethod` to carry the impl ident (see that method's rustdoc for
-    /// why: the substituted name must be the Rust type name, which is not
-    /// always the same string as the R-facing class name).
-    ///
-    /// Same three container shapes as `returns_other_class_list`, with the
-    /// element check inverted (the element must *be* `Self`, not be excluded
-    /// for being `Self`): `Vec<Self>`, `Option<Vec<Self>>`,
-    /// `Result<Vec<Self>, E>` (`E` not `()`).
-    pub fn returns_self_list(&self) -> bool {
-        let syn::ReturnType::Type(_, ty) = &self.sig.output else {
-            return false;
-        };
-        let syn::Type::Path(p) = ty.as_ref() else {
-            return false;
-        };
-        let Some(seg) = p.path.segments.last() else {
-            return false;
-        };
-
-        match &seg.arguments {
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Vec" => Self::is_vec_of_self(ty),
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Option" => {
-                crate::first_type_argument(seg).is_some_and(Self::is_vec_of_self)
-            }
-            syn::PathArguments::AngleBracketed(_) if seg.ident == "Result" => {
-                // Mirrors the `Result<T, ()>` exclusion in
-                // `returns_other_class_list`: `ResultNullOnErr`'s `.val` may
-                // be `NULL`, which `lapply` would silently coerce to `list()`.
-                let err_is_unit = crate::second_type_argument(seg)
-                    .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()));
-                !err_is_unit && crate::first_type_argument(seg).is_some_and(Self::is_vec_of_self)
-            }
-            _ => false,
-        }
-    }
-
-    /// True when `ty` is `Vec<Self>` — a bare `Self` ident, matching the
-    /// looser ident-only check [`returns_self`](Self::returns_self) uses (no
-    /// generic-argument check on `Self` itself, which cannot carry any in
-    /// this position).
-    fn is_vec_of_self(ty: &syn::Type) -> bool {
-        let syn::Type::Path(p) = ty else {
-            return false;
-        };
-        let Some(seg) = p.path.segments.last() else {
-            return false;
-        };
-        if seg.ident != "Vec" {
-            return false;
-        }
-        matches!(crate::first_type_argument(seg), Some(syn::Type::Path(ip))
-            if ip.path.segments.last().map(|s| s.ident == "Self").unwrap_or(false))
     }
 
     /// Returns true if this method returns a reference to `Self` (`&Self` or

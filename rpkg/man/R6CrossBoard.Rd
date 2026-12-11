@@ -13,6 +13,8 @@ R6 board target for cross-class builder returns.
     \item \href{#method-R6CrossBoard-cells}{\code{R6CrossBoard$cells()}}
     \item \href{#method-R6CrossBoard-signature}{\code{R6CrossBoard$signature()}}
     \item \href{#method-R6CrossBoard-replicate}{\code{R6CrossBoard$replicate()}}
+    \item \href{#method-R6CrossBoard-copy_handle}{\code{R6CrossBoard$copy_handle()}}
+    \item \href{#method-R6CrossBoard-replicate_handles}{\code{R6CrossBoard$replicate_handles()}}
   }
 }
 \if{html}{\out{<hr>}}
@@ -66,13 +68,6 @@ R6 board target for cross-class builder returns.
 \if{latex}{\out{\hypertarget{method-R6CrossBoard-replicate}{}}}
 \subsection{\code{R6CrossBoard$replicate()}}{
   Produce \code{count} copies of this board with successive seeds.
-
-Exercises the \verb{Vec<Self>} cross-class return path (#1375): the
-syntactic detector can't see the enclosing impl's type name, so
-\code{ReturnStrategy::for_method} routes through
-\code{ParsedMethod::returns_self_list()} and
-\code{MethodReturnBuilder::with_return_class_from_method} substitutes the
-receiver class ("R6CrossBoard") at strategy-build time.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{R6CrossBoard$replicate(count)}
@@ -82,6 +77,37 @@ receiver class ("R6CrossBoard") at strategy-build time.
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{count}}{Number of copies to build.}
+    }
+    \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-R6CrossBoard-copy_handle"></a>}}
+\if{latex}{\out{\hypertarget{method-R6CrossBoard-copy_handle}{}}}
+\subsection{\code{R6CrossBoard$copy_handle()}}{
+  Return a handle to a board with the same dimensions and seed.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{R6CrossBoard$copy_handle()}
+    \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-R6CrossBoard-replicate_handles"></a>}}
+\if{latex}{\out{\hypertarget{method-R6CrossBoard-replicate_handles}{}}}
+\subsection{\code{R6CrossBoard$replicate_handles()}}{
+  Return handles to boards with successive seeds.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{R6CrossBoard$replicate_handles(count)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{count}}{Number of boards to build.}
     }
     \if{html}{\out{</div>}}
   }

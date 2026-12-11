@@ -18,7 +18,7 @@
 //! chain. The terminal `build()` reads `&self` and returns a `String`,
 //! converted to R via the usual `IntoR` path.
 
-use miniextendr_api::miniextendr;
+use miniextendr_api::{ExternalPtr, miniextendr};
 
 /// A small greeting builder used to exercise native-pipe (`|>`) chaining.
 #[derive(miniextendr_api::ExternalPtr)]
@@ -280,12 +280,6 @@ impl R6CrossBoard {
 
     /// Produce `count` copies of this board with successive seeds.
     ///
-    /// Exercises the `Vec<Self>` cross-class return path (#1375): the
-    /// syntactic detector can't see the enclosing impl's type name, so
-    /// `ReturnStrategy::for_method` routes through
-    /// `ParsedMethod::returns_self_list()` and
-    /// `MethodReturnBuilder::with_return_class_from_method` substitutes the
-    /// receiver class ("R6CrossBoard") at strategy-build time.
     /// @param count Number of copies to build.
     pub fn replicate(&self, count: i32) -> Vec<Self> {
         (0..count)
@@ -294,6 +288,20 @@ impl R6CrossBoard {
                 height: self.height,
                 seed: self.seed + i,
             })
+            .collect()
+    }
+
+    /// Return a handle to a board with the same dimensions and seed.
+    pub fn copy_handle(&self) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self::new(self.width, self.height, self.seed))
+    }
+
+    /// Return handles to boards with successive seeds.
+    /// @param count Number of boards to build.
+    pub fn replicate_handles(&self, count: i32) -> Vec<ExternalPtr<Self>> {
+        self.replicate(count)
+            .into_iter()
+            .map(ExternalPtr::new)
             .collect()
     }
 }
