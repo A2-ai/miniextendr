@@ -132,7 +132,7 @@ fn feature_enable(ctx: &ProjectContext, name: &str, quiet: bool) -> Result<()> {
 fn feature_list(ctx: &ProjectContext, json: bool) -> Result<()> {
     let manifest = ctx.require_cargo_manifest()?;
     let content = std::fs::read_to_string(manifest)?;
-    let toml: toml::Value = content.parse()?;
+    let toml: toml::Table = content.parse()?;
 
     let features = toml
         .get("features")
@@ -316,7 +316,7 @@ fn feature_rule_list(ctx: &ProjectContext, json: bool) -> Result<()> {
 fn enable_cargo_feature(ctx: &ProjectContext, feature: &str, quiet: bool) -> Result<()> {
     let manifest = ctx.require_cargo_manifest()?;
     let content = std::fs::read_to_string(manifest)?;
-    let mut toml: toml::Value = content.parse()?;
+    let mut toml: toml::Table = content.parse()?;
 
     // Check if feature already exists
     let has_feature = toml
@@ -340,7 +340,7 @@ fn enable_cargo_feature(ctx: &ProjectContext, feature: &str, quiet: bool) -> Res
         );
     }
 
-    std::fs::write(manifest, toml.to_string())?;
+    std::fs::write(manifest, toml::to_string(&toml)?)?;
     if !quiet {
         println!("Added feature '{feature}' to Cargo.toml");
     }
