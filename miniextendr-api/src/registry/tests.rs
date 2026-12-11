@@ -3246,12 +3246,37 @@ fn vctrs_widget_block(constructor: bool) -> ClassBlockEntry {
 }
 
 /// A trait namespace registered for `Widget`.
-const WIDGET_NAMESPACE: TraitNamespaceEntry = TraitNamespaceEntry {
+const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
     type_path: widget_path,
+    trait_name: "Probe",
+    class_system: "s3",
+    binds_namespace: true,
+    source_file: "traits.rs",
+    source_line: 20,
 };
 
+#[test]
+fn trait_system_uses_the_concrete_type_and_accepts_s3() {
+    let mut block = widget_block(10, "", "");
+    block.class_system = "r6";
+    let impls = [
+        WIDGET_NAMESPACE,
+        TraitImplEntry {
+            binds_namespace: false,
+            class_system: "r6",
+            ..WIDGET_NAMESPACE
+        },
+        TraitImplEntry {
+            type_path: other_widget_path,
+            class_system: "s4",
+            ..WIDGET_NAMESPACE
+        },
+    ];
+    assert!(merge_class_blocks(&[block], &impls).is_ok());
+}
+
 /// The classes `blocks` merge into, with `trait_namespaces` registered.
-fn merged_with(blocks: &[ClassBlockEntry], trait_namespaces: &[TraitNamespaceEntry]) -> String {
+fn merged_with(blocks: &[ClassBlockEntry], trait_namespaces: &[TraitImplEntry]) -> String {
     merge_class_blocks(blocks, trait_namespaces)
         .unwrap_or_else(|msg| panic!("{msg}"))
         .remove(0)
@@ -3350,8 +3375,9 @@ fn class_env_follows_the_resolved_constructor() {
 fn class_env_trait_namespaces_match_the_type_path() {
     let output = merged_with(
         &[s3_widget_block()],
-        &[TraitNamespaceEntry {
+        &[TraitImplEntry {
             type_path: other_widget_path,
+            ..WIDGET_NAMESPACE
         }],
     );
     assert!(!output.contains("new.env("), "{output}");

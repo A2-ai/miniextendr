@@ -106,14 +106,12 @@ pub static MX_CLASS_NAMES: [ClassNameEntry];
 #[distributed_slice]
 pub static MX_CLASS_BLOCKS: [ClassBlockEntry];
 
-/// The types whose class environment a trait impl writes into: one entry
-/// per `#[miniextendr] impl Trait for Type` whose wrappers bind the
-/// `Class$Trait` namespace. **Host-only.** [`collect_r_wrappers`] keeps a
-/// class's [`env`](ClassBlockEntry::env) part only for a type with an entry
-/// here (#2264, #2289).
+/// Trait impls contributing R wrappers, keyed by their concrete Rust type.
+/// The host writer checks their class systems and retains a class environment
+/// when an impl binds members in it.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
-pub static MX_TRAIT_NAMESPACES: [TraitNamespaceEntry];
+pub static MX_TRAIT_IMPLS: [TraitImplEntry];
 
 /// S7 sidecar property documentation entries. **Host-only.**
 ///
@@ -610,7 +608,7 @@ pub struct ClassBlockEntry {
     /// other class systems; an S3 class with a constructor has its
     /// environment, which holds `Class$new()`, in the [`tail`](Self::tail).
     /// Written after the members, before the tail, only when a trait impl
-    /// writes into it ([`static@MX_TRAIT_NAMESPACES`]), so a class exports no empty
+    /// writes into it ([`static@MX_TRAIT_IMPLS`]), so a class exports no empty
     /// environment (#2264, #2289).
     pub env: &'static str,
     /// What follows every block's members, such as R6's `$lock()`.
@@ -621,17 +619,21 @@ pub struct ClassBlockEntry {
 // another such entry — immutable and valid for program lifetime.
 unsafe impl Sync for ClassBlockEntry {}
 
-/// A trait impl that writes into its type's class environment: the
-/// `Class$Trait` namespace an Env, S3, vctrs or R6 trait impl binds for its
-/// static methods and consts (and an Env or R6 one for its instance methods
-/// too). Registered in [`MX_TRAIT_NAMESPACES`](static@MX_TRAIT_NAMESPACES) by
-/// `#[miniextendr] impl Trait for Type`, a separate expansion from the
-/// type's impl blocks, which can't see it: the wrapper writer keeps the
-/// type's [`ClassBlockEntry::env`] for it (#2264, #2289).
-pub struct TraitNamespaceEntry {
-    /// The implementing type's `core::any::type_name`, matched against
-    /// [`ClassBlockEntry::type_path`].
+/// Class metadata from a written or empty trait impl. The implementing type
+/// and its inherent impl blocks may be declared in different modules.
+pub struct TraitImplEntry {
+    /// Concrete type matched against [`ClassBlockEntry::type_path`].
     pub type_path: fn() -> &'static str,
+    /// Canonical name from the trait declaration.
+    pub trait_name: &'static str,
+    /// The class system used to generate the impl's R wrappers.
+    pub class_system: &'static str,
+    /// Whether this impl writes into `Class$Trait` (#2264, #2289).
+    pub binds_namespace: bool,
+    /// File and line of the implementing type in the trait impl.
+    pub source_file: &'static str,
+    /// Line number in [`Self::source_file`].
+    pub source_line: u32,
 }
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
@@ -1495,7 +1497,7 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn merge_class_blocks(
     blocks: &[ClassBlockEntry],
-    trait_namespaces: &[TraitNamespaceEntry],
+    trait_impls: &[TraitImplEntry],
 ) -> Result<Vec<WrapperFragment>, String> {
     use std::collections::{HashMap, HashSet};
 
@@ -1540,9 +1542,35 @@ fn merge_class_blocks(
         }
     }
 
-    // The types a trait impl writes `Class$Trait` into.
-    let namespaced: HashSet<&'static str> =
-        trait_namespaces.iter().map(|e| (e.type_path)()).collect();
+    let mut namespaced = HashSet::new();
+    let mut impls: Vec<_> = trait_impls.iter().collect();
+    impls.sort_unstable_by_key(|entry| (entry.source_file, entry.source_line, entry.trait_name));
+    for entry in impls {
+        let path = (entry.type_path)();
+        if entry.binds_namespace {
+            namespaced.insert(path);
+        }
+        // S3 dispatch also works on objects created by other class systems.
+        if entry.class_system != "s3"
+            && let Some(&i) = type_index.get(path)
+        {
+            let inherent = types[i].1[0];
+            if entry.class_system != inherent.class_system {
+                errors.push(format!(
+                    "miniextendr: {} trait impl `{} for {path}` at {}:{} conflicts with its \
+                     {} class impl at {}:{}. Use the class's system on the trait impl, or \
+                     `s3` for S3 dispatch.",
+                    entry.class_system,
+                    entry.trait_name,
+                    entry.source_file,
+                    entry.source_line,
+                    inherent.class_system,
+                    inherent.source_file,
+                    inherent.source_line,
+                ));
+            }
+        }
+    }
 
     let mut fragments = Vec::with_capacity(types.len());
     for (path, type_blocks) in &types {
@@ -2055,8 +2083,8 @@ fn merged_class_content(
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
-    let classes = merge_class_blocks(&MX_CLASS_BLOCKS, &MX_TRAIT_NAMESPACES)
-        .unwrap_or_else(|msg| panic!("{msg}"));
+    let classes =
+        merge_class_blocks(&MX_CLASS_BLOCKS, &MX_TRAIT_IMPLS).unwrap_or_else(|msg| panic!("{msg}"));
     let mut entries: Vec<WrapperFragment> = MX_R_WRAPPERS
         .iter()
         .map(WrapperFragment::from)

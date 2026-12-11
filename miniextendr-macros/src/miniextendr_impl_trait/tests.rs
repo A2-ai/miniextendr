@@ -1009,19 +1009,17 @@ fn declared_scale_expansion(
 /// (#2264, #2289): an
 /// S3 or vctrs impl with a static method or a const, any Env or R6 impl. An
 /// S3 impl whose methods all dispatch on the object, and S4 / S7 impls, whose
-/// namespaces live elsewhere, register nothing.
+/// namespaces live elsewhere, leave the namespace flag clear.
 #[test]
 fn trait_impls_binding_a_namespace_register_their_type() {
     let registers = |system: proc_macro2::TokenStream, item: &syn::ItemImpl| {
         let out = declared_scale_expansion(system, item.clone()).unwrap();
-        let registered = out.contains("MX_TRAIT_NAMESPACES");
-        if registered {
-            assert!(
-                out.contains("type_path : || :: core :: any :: type_name :: < Meter > ()"),
-                "{out}"
-            );
-        }
-        registered
+        assert!(out.contains("MX_TRAIT_IMPLS"), "{out}");
+        assert!(
+            out.contains("type_path : || :: core :: any :: type_name :: < Meter > ()"),
+            "{out}"
+        );
+        out.contains("binds_namespace : true")
     };
     let instance: syn::ItemImpl = syn::parse_quote! {
         impl Scale for Meter {
