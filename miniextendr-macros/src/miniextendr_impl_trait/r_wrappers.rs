@@ -10,7 +10,7 @@ use super::method_context::{
     trait_namespace_env_var, trait_namespace_target,
 };
 use super::{TraitConst, TraitMethod};
-use crate::miniextendr_impl::ClassSystem;
+use crate::miniextendr_impl::{CLASS_MEMBER_DEFAULT_PREFIX, ClassSystem, member_default};
 use crate::r_class_formatter::emit_s3_generic_guard;
 
 /// Options controlling export visibility and documentation for trait R wrapper generation.
@@ -96,6 +96,8 @@ pub(super) fn generate_trait_r_wrapper(
     // + `noexport` together is a compile error). See #431 for the inherent-impl
     // S3 generator's analogous `should_register_s3method = !noexport` rule.
     let suppress_all_rd = class_has_no_rd || (noexport && !internal);
+    let is_roxygen =
+        |line: &str| line.starts_with("#'") || line.starts_with(CLASS_MEMBER_DEFAULT_PREFIX);
     if suppress_all_rd {
         if matches!(class_system, ClassSystem::S3 | ClassSystem::Vctrs) {
             // A user-written `@noRd` still preserves S3 dispatch registration
@@ -123,7 +125,10 @@ pub(super) fn generate_trait_r_wrapper(
                 block.clear();
             };
 
-            for line in result.lines() {
+            for line in result.lines().map(|line| {
+                line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)
+                    .unwrap_or(line)
+            }) {
                 if line.starts_with("#'") {
                     roxygen_block.push(line);
                     continue;
@@ -143,7 +148,7 @@ pub(super) fn generate_trait_r_wrapper(
         } else {
             Ok(result
                 .lines()
-                .filter(|line| !line.starts_with("#'"))
+                .filter(|line| !is_roxygen(line))
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
@@ -159,10 +164,10 @@ pub(super) fn generate_trait_r_wrapper(
         let mut processed: Vec<String> = Vec::with_capacity(lines.len());
         let mut start = 0;
         while start < lines.len() {
-            let roxygen = lines[start].starts_with("#'");
+            let roxygen = is_roxygen(lines[start]);
             let end = lines[start..]
                 .iter()
-                .position(|line| line.starts_with("#'") != roxygen)
+                .position(|line| is_roxygen(line) != roxygen)
                 .map_or(lines.len(), |len| start + len);
             let block = &lines[start..end];
             let registers_s3 = roxygen && block.iter().any(|line| line.contains("@method "));
@@ -177,7 +182,7 @@ pub(super) fn generate_trait_r_wrapper(
         }
         // For class systems without @export (e.g., Env), insert @keywords internal
         // before the first roxygen tag if no @export line was found to replace.
-        if !has_export && let Some(pos) = processed.iter().position(|l| l.starts_with("#'")) {
+        if !has_export && let Some(pos) = processed.iter().position(|line| is_roxygen(line)) {
             processed.insert(pos, "#' @keywords internal".to_string());
         }
         Ok(processed.join("\n"))
@@ -196,7 +201,7 @@ pub(super) fn generate_trait_r_wrapper(
 /// Env trait methods and the namespace statics of S3, vctrs and S7 forward
 /// every other tag but `@title` and a bare `@export` too
 /// ([`forwarded_body_tag`]); S4 statics get `@param` lines
-/// ([`param_doc_tags`]).
+/// ([`push_method_param_docs`]).
 const PAGE_TAGS: &[&str] = &[
     "describeIn",
     "rdname",
@@ -251,11 +256,11 @@ fn namespace_member_body_lines(
 /// `(undocumented)` otherwise. A method whose arguments another block
 /// documents (an author topic, `@inheritParams`) gets no generated tag
 /// (#1590).
-fn param_doc_tags(ctx: &TraitMethodContext<'_>, type_str: &str) -> Vec<String> {
+fn push_method_param_docs(lines: &mut Vec<String>, ctx: &TraitMethodContext<'_>, type_str: &str) {
     let method = ctx.method;
-    let mut tags: Vec<String> = param_tags(method).cloned().collect();
+    push_param_tags(lines, method);
     if params_documented_elsewhere(method, type_str) {
-        return tags;
+        return;
     }
     let choice_docs = ctx.choice_param_docs();
     for formal in crate::roxygen::split_r_formals(&ctx.params) {
@@ -266,9 +271,8 @@ fn param_doc_tags(ctx: &TraitMethodContext<'_>, type_str: &str) -> Vec<String> {
         let body = choice_docs
             .get(pname)
             .map_or("(undocumented)", String::as_str);
-        tags.push(format!("@param {pname} {body}"));
+        lines.push(member_default(format!("#' @param {pname} {body}")));
     }
-    tags
 }
 
 /// The `@param` lines of the method's doc comment.
@@ -309,6 +313,33 @@ fn describes_in(method: &TraitMethod) -> bool {
     crate::roxygen::describe_in_topic(&method.doc_tags).is_some()
 }
 
+/// Only generated documentation passes through this function. Registration,
+/// aliases and source tags belong to the member on every page.
+fn trait_doc_default(line: String) -> String {
+    if [
+        "#' @rdname ",
+        "#' @title ",
+        "#' @description ",
+        "#' @param ",
+    ]
+    .iter()
+    .any(|tag| line.starts_with(tag))
+    {
+        member_default(line)
+    } else {
+        line
+    }
+}
+
+/// A method requesting its own topic still needs its generated title.
+fn method_intro(method: &TraitMethod, line: String) -> String {
+    if crate::roxygen::rdname_value(&method.doc_tags).is_some() || describes_in(method) {
+        line
+    } else {
+        member_default(line)
+    }
+}
+
 /// The page lines of a trait method's own wrapper block, as `MethodDocBuilder`
 /// writes an inherent method's (#1590):
 ///
@@ -343,7 +374,7 @@ fn own_block_page_lines(
             lines.push(format!("#' @name {name}"));
         }
         if !has("rdname") {
-            lines.push(format!("#' @rdname {type_str}"));
+            lines.push(member_default(format!("#' @rdname {type_str}")));
         }
     }
     let page_tags: Vec<String> = tags
@@ -588,7 +619,7 @@ fn generate_trait_env_r_wrapper(
             .name(target.clone())
             .rdname(&type_str)
             .build();
-        lines.extend(roxygen);
+        lines.extend(roxygen.into_iter().map(trait_doc_default));
 
         // Build .Call() invocation
         let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
@@ -710,7 +741,11 @@ fn generate_trait_s3_r_wrapper(
                 // function and leaving the generic unexported (see s3_class.rs).
                 .custom(format!("@export {}", generic_name))
                 .build();
-            lines.extend(generic_roxygen);
+            if crate::roxygen::rdname_value(tags).is_some() || describes_in(method) {
+                lines.extend(generic_roxygen);
+            } else {
+                lines.extend(generic_roxygen.into_iter().map(trait_doc_default));
+            }
 
             // S3 generic definition
             lines.push(emit_s3_generic_guard(generic_name));
@@ -754,10 +789,8 @@ fn generate_trait_s3_r_wrapper(
                     method_roxygen.custom("@param ... Additional arguments passed to methods");
             }
         }
-        for tag in param_doc_tags(&ctx, &type_str) {
-            method_roxygen = method_roxygen.custom(tag);
-        }
-        lines.extend(method_roxygen.build());
+        lines.extend(method_roxygen.build().into_iter().map(trait_doc_default));
+        push_method_param_docs(&mut lines, &ctx, &type_str);
 
         // Build .Call() invocation
         let call = ctx.instance_call(receiver);
@@ -811,9 +844,9 @@ fn generate_trait_s3_r_wrapper(
 
         // Static method roxygen: the intro line (the block's title), the
         // body of a block without `\usage`, the page lines.
-        lines.push(format!(
-            "#' Static trait method {}::{}()",
-            trait_name, r_name
+        lines.push(method_intro(
+            method,
+            format!("#' Static trait method {}::{}()", trait_name, r_name),
         ));
         lines.extend(namespace_member_body_lines(&ctx, &type_str, &target));
         lines.extend(own_block_page_lines(method, &type_str, Some(&target), None));
@@ -841,7 +874,7 @@ fn generate_trait_s3_r_wrapper(
             .name(target.clone())
             .rdname(&type_str)
             .build();
-        lines.extend(roxygen);
+        lines.extend(roxygen.into_iter().map(trait_doc_default));
 
         let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
         let call = DotCallBuilder::new(&c_ident).build();
@@ -931,7 +964,7 @@ fn generate_trait_s4_r_wrapper(
             // S4 generic names are already type-qualified (s4_trait_TypeName_method)
             // so @name won't create duplicate aliases across types. The prose is a
             // `@description`, not a bare line (see the S3 generic above).
-            let mut generic_roxygen = RoxygenBuilder::new()
+            let generic_roxygen = RoxygenBuilder::new()
                 .description(format!(
                     "S4 generic for trait method `{}::{}`",
                     trait_name,
@@ -945,10 +978,14 @@ fn generate_trait_s4_r_wrapper(
                 ))
                 .custom(format!("@param x A `{r_class}` object"))
                 .custom("@param ... Additional arguments passed to methods");
-            for tag in param_tags(method) {
-                generic_roxygen = generic_roxygen.custom(tag.clone());
-            }
-            lines.extend(generic_roxygen.export().build());
+            lines.extend(
+                generic_roxygen
+                    .export()
+                    .build()
+                    .into_iter()
+                    .map(trait_doc_default),
+            );
+            push_param_tags(&mut lines, method);
         }
         // Define the generic unless it exists; an explicit `generic` may be
         // another package's. Also ends the `@importFrom` block above.
@@ -970,9 +1007,13 @@ fn generate_trait_s4_r_wrapper(
             Some(&generic_name),
         ));
         if method.generic.is_some() && !joins_author_topic(method, &type_str) {
-            lines.push(format!("#' @param {receiver} A `{r_class}` object"));
+            lines.push(member_default(format!(
+                "#' @param {receiver} A `{r_class}` object"
+            )));
             if !method.no_dispatch_dots {
-                lines.push("#' @param ... Additional arguments passed to methods".to_string());
+                lines.push(member_default(
+                    "#' @param ... Additional arguments passed to methods",
+                ));
             }
         }
         push_param_tags(&mut lines, method);
@@ -1012,8 +1053,9 @@ fn generate_trait_s4_r_wrapper(
         // destination's "Functions" section, whose own block titles the page,
         // so it carries no intro line that could title it instead.
         if !describes_in(method) {
-            lines.push(format!(
-                "#' Static trait method {trait_name}::{r_name}() for {r_class}"
+            lines.push(method_intro(
+                method,
+                format!("#' Static trait method {trait_name}::{r_name}() for {r_class}"),
             ));
         }
         lines.extend(own_block_page_lines(
@@ -1025,7 +1067,7 @@ fn generate_trait_s4_r_wrapper(
         // The block documents the plain function `Type_Trait_method`, whose
         // `\usage` lists every formal: `R CMD check` codoc needs each one
         // documented.
-        crate::roxygen::push_roxygen_tags(&mut lines, &param_doc_tags(&ctx, &type_str));
+        push_method_param_docs(&mut lines, &ctx, &type_str);
         lines.push("#' @export".to_string());
 
         let call = ctx.static_call();
@@ -1053,7 +1095,7 @@ fn generate_trait_s4_r_wrapper(
             .rdname(&type_str)
             .export()
             .build();
-        lines.extend(roxygen);
+        lines.extend(roxygen.into_iter().map(trait_doc_default));
 
         let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
         let call = DotCallBuilder::new(&c_ident).build();
@@ -1155,7 +1197,7 @@ fn generate_trait_s7_r_wrapper(
             ))
             .export()
             .build();
-        lines.extend(generic_roxygen);
+        lines.extend(generic_roxygen.into_iter().map(trait_doc_default));
 
         // S7 generic definition. An operator `r_name` makes the prefixed
         // generic non-syntactic (`s7_trait_Ops_[[`), so symbol positions are
@@ -1225,9 +1267,16 @@ fn generate_trait_s7_r_wrapper(
                 &r_class,
             );
             let advisory_len = if joined { 1 } else { advisory.len() };
-            lines.extend(advisory.into_iter().take(advisory_len));
+            lines.extend(
+                advisory
+                    .into_iter()
+                    .take(advisory_len)
+                    .map(|line| method_intro(method, line)),
+            );
             if !joined {
-                lines.push(format!("#' @param .mx_self A `{r_class}` object."));
+                lines.push(member_default(format!(
+                    "#' @param .mx_self A `{r_class}` object."
+                )));
             }
             push_param_tags(&mut lines, method);
             // Auto-document any formal lacking an explicit @param tag. `...` is
@@ -1250,15 +1299,14 @@ fn generate_trait_s7_r_wrapper(
                     continue;
                 }
                 if pname == "..." {
-                    lines.push(
-                        "#' @param ... Additional arguments; ignored by the fast-path shortcut."
-                            .to_string(),
-                    );
+                    lines.push(member_default(
+                        "#' @param ... Additional arguments; ignored by the fast-path shortcut.",
+                    ));
                 } else if fillers {
                     let body = choice_docs
                         .get(pname)
                         .map_or("(undocumented)", String::as_str);
-                    lines.push(format!("#' @param {pname} {body}"));
+                    lines.push(member_default(format!("#' @param {pname} {body}")));
                 }
             }
             lines.extend(own_block_page_lines(
@@ -1304,9 +1352,9 @@ fn generate_trait_s7_r_wrapper(
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(impl_preconditions);
 
-        lines.push(format!(
-            "#' Static trait method {}::{}()",
-            trait_name, r_name
+        lines.push(method_intro(
+            method,
+            format!("#' Static trait method {}::{}()", trait_name, r_name),
         ));
         let name = s7_trait_member_access(type_ident, trait_name, &r_name);
         lines.extend(namespace_member_body_lines(&ctx, &type_str, &name));
@@ -1335,7 +1383,7 @@ fn generate_trait_s7_r_wrapper(
             .name(s7_trait_member_access(type_ident, trait_name, &const_str))
             .rdname(&type_str)
             .build();
-        lines.extend(roxygen);
+        lines.extend(roxygen.into_iter().map(trait_doc_default));
 
         let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
         let call = DotCallBuilder::new(&c_ident).build();
@@ -1474,9 +1522,9 @@ fn generate_trait_r6_r_wrapper(
             .with_impl_preconditions(impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::R6);
 
-        lines.push(format!(
-            "#' Static trait method {}::{}()",
-            trait_name, r_name
+        lines.push(method_intro(
+            method,
+            format!("#' Static trait method {}::{}()", trait_name, r_name),
         ));
         lines.extend(own_block_page_lines(method, &type_str, Some(&target), None));
 
@@ -1503,7 +1551,7 @@ fn generate_trait_r6_r_wrapper(
             .name(target.clone())
             .rdname(&type_str)
             .build();
-        lines.extend(roxygen);
+        lines.extend(roxygen.into_iter().map(trait_doc_default));
 
         let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
         let call = DotCallBuilder::new(&c_ident).build();

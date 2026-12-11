@@ -187,7 +187,8 @@ pub(super) fn generate_vtable_static(
         trait_name,
         impl_attrs.class_system,
         binds_trait_namespace(impl_attrs.class_system, &methods_owned, &consts),
-        &source_line_lit,
+        &type_ident,
+        &r_wrappers_const,
     );
 
     // Strip #[miniextendr(...)] attrs from methods before emitting,
@@ -252,7 +253,6 @@ pub(super) fn generate_vtable_static(
         )]
         #[doc = #source_loc_doc]
         #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-        #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #r_wrappers_const: ::miniextendr_api::registry::RWrapperEntry =
             ::miniextendr_api::registry::RWrapperEntry {

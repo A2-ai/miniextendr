@@ -3,6 +3,8 @@
 \name{trait_env_rec}
 \alias{trait_env_rec}
 \alias{trait_env_rec_of}
+\alias{trait_env_rec$ClassEnvStatics$label}
+\alias{trait_env_rec$ClassEnvStatics$CODE}
 \title{trait_env_rec S3 Class}
 \usage{
 trait_env_rec_of(value)
@@ -14,4 +16,6 @@ trait_env_rec
 }
 \description{
 An object for \code{value}, which must not be negative.
+
+A label for the class.
 }

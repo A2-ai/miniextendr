@@ -630,10 +630,10 @@ pub struct TraitImplEntry {
     pub class_system: &'static str,
     /// Whether this impl writes into `Class$Trait` (#2264, #2289).
     pub binds_namespace: bool,
-    /// File and line of the implementing type in the trait impl.
-    pub source_file: &'static str,
-    /// Line number in [`Self::source_file`].
-    pub source_line: u32,
+    /// Page used when no inherent class is registered in this package.
+    pub default_topic: &'static str,
+    /// Generated trait methods and constants with their source location.
+    pub wrapper: &'static RWrapperEntry,
 }
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
@@ -1583,7 +1583,13 @@ fn merge_class_blocks(
 
     let mut namespaced = HashSet::new();
     let mut impls: Vec<_> = trait_impls.iter().collect();
-    impls.sort_unstable_by_key(|entry| (entry.source_file, entry.source_line, entry.trait_name));
+    impls.sort_unstable_by_key(|entry| {
+        (
+            entry.wrapper.source_file,
+            entry.wrapper.source_line,
+            entry.trait_name,
+        )
+    });
     for entry in impls {
         let path = (entry.type_path)();
         if entry.binds_namespace {
@@ -1601,8 +1607,8 @@ fn merge_class_blocks(
                      `s3` for S3 dispatch.",
                     entry.class_system,
                     entry.trait_name,
-                    entry.source_file,
-                    entry.source_line,
+                    entry.wrapper.source_file,
+                    entry.wrapper.source_line,
                     inherent.class_system,
                     inherent.source_file,
                     inherent.source_line,
@@ -1611,7 +1617,8 @@ fn merge_class_blocks(
         }
     }
 
-    let mut fragments = Vec::with_capacity(types.len());
+    let mut fragments = Vec::with_capacity(types.len() + trait_impls.len());
+    let mut topics = HashMap::new();
     for (path, type_blocks) in &types {
         let type_blocks = match resolve_class_constructor(type_blocks) {
             Ok(blocks) => blocks,
@@ -1690,12 +1697,29 @@ fn merge_class_blocks(
         if errors.len() > type_errors {
             continue;
         }
-        let keep_env = namespaced.contains(path);
+        let (content, topic) =
+            merged_class_content(definer, &type_blocks, namespaced.contains(path));
+        topics.insert(*path, (definer.r_class_name, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
             source_file: first.source_file,
             source_line: first.source_line,
-            content: std::borrow::Cow::Owned(merged_class_content(definer, &type_blocks, keep_env)),
+            content: std::borrow::Cow::Owned(content),
+        });
+    }
+
+    for entry in trait_impls {
+        let (class, topic) = topics.get((entry.type_path)()).map_or(
+            (entry.default_topic, entry.default_topic),
+            |(class, topic)| (*class, topic.as_str()),
+        );
+        fragments.push(WrapperFragment {
+            content: std::borrow::Cow::Owned(resolve_class_member_docs(
+                entry.wrapper.content,
+                class,
+                topic,
+            )),
+            ..WrapperFragment::from(entry.wrapper)
         });
     }
 
@@ -1963,11 +1987,12 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
         {
             block.push(lines.next().unwrap());
         }
-        let default_page = block.iter().any(|line| {
-            line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)
-                .is_some_and(|line| line.starts_with("#' @rdname "))
+        let default_page = block.iter().find_map(|line| {
+            line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)?
+                .strip_prefix("#' @rdname ")
         });
-        let page = if default_page {
+        let renamed = default_page.is_some_and(|page| page != class);
+        let page = if default_page.is_some() {
             Some(topic)
         } else {
             block
@@ -1982,16 +2007,19 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
         let no_rd = block.iter().any(|line| unmark(line).trim() == "#' @noRd");
         for line in block {
             match line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX) {
-                Some(default) if joined => {
-                    if default.starts_with("#' @rdname ") {
-                        result.push(format!("#' @rdname {topic}"));
-                    }
+                Some(default) if default.starts_with("#' @rdname ") => {
+                    result.push(format!("#' @rdname {topic}"));
                 }
-                Some(default) => result.push(default.to_owned()),
+                // A renamed class still needs the method formals. Its own
+                // class block already supplies its introduction.
+                Some(default) if !joined && (!renamed || default.starts_with("#' @param ")) => {
+                    result.push(default.to_owned());
+                }
+                Some(_) => {}
                 None => result.push(line.to_owned()),
             }
         }
-        if joined && !has_order && !no_rd && default_page {
+        if (joined || renamed) && !has_order && !no_rd && default_page.is_some() {
             result.push("#' @order NaN".to_owned());
         }
     }
@@ -2005,7 +2033,7 @@ fn merged_class_content(
     definer: &ClassBlockEntry,
     blocks: &[&ClassBlockEntry],
     keep_env: bool,
-) -> String {
+) -> (String, String) {
     let block_docs = block_docs(definer, blocks);
     // A default of `owner` gives way to the same tag on another block; its
     // own docs were seen when it was generated.
@@ -2104,7 +2132,10 @@ fn merged_class_content(
         .find(|tag| tag.name() == "rdname")
         .map(|tag| tag.value())
         .unwrap_or_else(|| definer.r_class_name.to_owned());
-    resolve_class_member_docs(&content, definer.r_class_name, &topic)
+    (
+        resolve_class_member_docs(&content, definer.r_class_name, &topic),
+        topic,
+    )
 }
 
 // endregion

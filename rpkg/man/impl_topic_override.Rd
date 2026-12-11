@@ -4,9 +4,12 @@
 \alias{impl_topic_override}
 \alias{topic_override}
 \alias{topic_override.TopicS3}
+\alias{TopicS4_TopicProbe_topic_probe_origin}
 \title{An explicit member topic}
 \usage{
 \method{topic_override}{TopicS3}(x, ...)
+
+TopicS4_TopicProbe_topic_probe_origin()
 }
 \arguments{
 \item{x}{An object.}

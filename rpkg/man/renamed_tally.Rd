@@ -3,14 +3,27 @@
 \name{renamed_tally}
 \alias{renamed_tally}
 \alias{new_renamed_tally}
+\alias{custom_get.renamed_tally}
+\alias{custom_add.renamed_tally}
+\alias{renamed_tally$MatrixCounter$default_value}
 \title{renamed_tally S3 Class}
 \usage{
 new_renamed_tally(value)
 
 renamed_tally
+
+\method{custom_get}{renamed_tally}(x, ...)
+
+\method{custom_add}{renamed_tally}(x, n, ...)
 }
 \arguments{
 \item{value}{Initial tally.}
+
+\item{x}{An object}
+
+\item{...}{Additional arguments passed to methods}
+
+\item{n}{Amount to add.}
 }
 \description{
 A tally whose S3 class is \code{renamed_tally}, not its Rust name.
