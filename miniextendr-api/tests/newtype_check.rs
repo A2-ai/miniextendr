@@ -349,6 +349,104 @@ fn assert_element_refusal<T: std::fmt::Debug>(
     }
 }
 
+#[test]
+fn vector_and_handle_newtypes_check_list_elements() {
+    #[derive(miniextendr_api::TryFromSexp, Debug)]
+    #[try_from_sexp(validate = model_object)]
+    struct Row(Vec<f64>);
+
+    #[derive(miniextendr_api::TryFromSexp, Debug)]
+    #[try_from_sexp(validate = model_object)]
+    struct Handle(miniextendr_api::externalptr::ExternalPtr<i32>);
+
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let (rows, checks) = convert_elements::<Vec<Row>>(
+                "list(structure(c(1, 2), class = 'mx_model'), structure(3, class = 'mx_model'))",
+                unchecked,
+            );
+            assert_eq!(checks, ["model"; 2]);
+            let rows = rows.unwrap();
+            assert_eq!(rows[0].0, [1.0, 2.0]);
+            assert_eq!(rows[1].0, [3.0]);
+
+            let (rows, checks) = convert_elements::<Vec<Row>>(
+                "list(0, structure(1, class = 'mx_model'), 2)",
+                unchecked,
+            );
+            assert_eq!(checks, ["model"; 3]);
+            assert_element_refusal(
+                rows,
+                "got no model object (rows 1, 3)",
+                &["model_refused"],
+                &[],
+            );
+
+            let (bad_rows, _) = convert_elements::<Vec<Vec<i16>>>(
+                "list(c(1L, NA_integer_), 3L, c(4L, NA_integer_))",
+                unchecked,
+            );
+            assert!(
+                matches!(bad_rows, Err(SexpError::InvalidValue(ref message))
+                if message == "NA is not allowed (element 2) (rows 1, 3)"),
+                "{bad_rows:?}"
+            );
+
+            let (handles, checks) = convert_elements::<Vec<Handle>>("list(1, 2)", unchecked);
+            assert_eq!(checks, ["model"; 2]);
+            assert_element_refusal(
+                handles,
+                "got no model object (elements 1, 2)",
+                &["model_refused"],
+                &[],
+            );
+            let (handles, checks) =
+                convert_elements::<Vec<Option<Handle>>>("list(NULL, 1, NULL, 2)", unchecked);
+            assert_eq!(checks, ["model"; 2]);
+            assert_element_refusal(
+                handles,
+                "got no model object (elements 2, 4)",
+                &["model_refused"],
+                &[],
+            );
+            let (handles, checks) =
+                convert_elements::<Vec<Option<Handle>>>("list(NULL)", unchecked);
+            assert!(checks.is_empty());
+            assert!(matches!(handles.unwrap().as_slice(), [None]));
+        }
+    });
+}
+
+#[cfg(feature = "serde_json")]
+#[test]
+fn json_newtypes_check_each_value_and_skip_optional_nulls() {
+    #[derive(miniextendr_api::TryFromSexp, Debug)]
+    #[try_from_sexp(validate = model_object)]
+    struct JsonModel(miniextendr_api::JsonValue);
+
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let (values, checks) = convert_elements::<Vec<JsonModel>>("list(1, 2)", unchecked);
+            assert_eq!(checks, ["model"; 2]);
+            assert_element_refusal(
+                values,
+                "got no model object (elements 1, 2)",
+                &["model_refused"],
+                &[],
+            );
+
+            let (values, checks) = convert_elements::<Vec<Option<JsonModel>>>(
+                "list(NULL, structure(3L, class = 'mx_model'))",
+                unchecked,
+            );
+            assert_eq!(checks, ["model"]);
+            let values = values.unwrap();
+            assert!(values[0].is_none());
+            assert_eq!(values[1].as_ref().unwrap().0.as_i64(), Some(3));
+        }
+    });
+}
+
 /// `Vec<T>` of a newtype over `List` runs the check on each element, never on
 /// the outer list, and reports every element that fails.
 #[test]

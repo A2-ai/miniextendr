@@ -251,9 +251,12 @@ and all, in every shape:
 | `Vec<Elapsed>`, `Vec<Option<Elapsed>>` | once, on the whole vector, where R keeps its class |
 
 The inner container decides where the check runs. For an atomic inner type
-(`f64` here) that is the whole vector. A newtype over `List` is the other
-case: a list of such objects keeps each object's class on the element, so its
-`Vec` checks each element (see [A list of objects](#a-list-of-objects)).
+(`f64` here) that is the whole vector. A newtype over `List`, `Vec<T>` or
+`ExternalPtr<T>` reads a list of separate R objects. Its `Vec` checks each
+object before converting it. An optional handle skips `NULL` elements.
+For a list of vectors, the error names the failing rows. A value within a
+row keeps its element position, as in `NA is not allowed (element 2)
+(rows 1, 3)`. See [A list of objects](#a-list-of-objects).
 
 It is a `fn(SEXP) -> Result<(), E>` with `E: Into<SexpError>`. Return an
 `RError`, or any `RConditionData` type such as a `#[derive(RCondition)]`
