@@ -5,6 +5,7 @@ mod r_test_utils;
 
 use miniextendr_api::expression::{REnv, r_eval_str_global};
 use miniextendr_api::gc_protect::ProtectScope;
+use miniextendr_api::sexp_types::SEXPTYPE;
 use miniextendr_api::{IntoR, SEXP, SexpExt};
 
 /// Evaluate `code` in the global environment and root the value in `scope`.
@@ -153,6 +154,28 @@ fn define_roots_its_value_under_gctorture() {
         for i in 0..8 {
             let v = env.get(&format!("v{i}")).unwrap();
             assert_eq!(v.as_slice::<i32>(), &[i; 16]);
+        }
+    });
+}
+
+#[test]
+fn define_roots_scalar_strings_while_interning_fresh_names() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let env = REnv::from_sexp(fixture(&scope, "new.env(parent = emptyenv())"));
+        // Rust builds the names so R cannot intern them before define() runs.
+        r_eval_str_global("gctorture(TRUE)").unwrap();
+        for index in 0..32 {
+            env.define(&format!("z{index:05}"), format!("v{index:05}").into_sexp());
+        }
+        r_eval_str_global("gctorture(FALSE)").unwrap();
+        for index in 0..32 {
+            let value = env.get(&format!("z{index:05}")).unwrap();
+            assert_eq!(value.type_of(), SEXPTYPE::STRSXP);
+            assert_eq!(
+                value.string_elt_str(0),
+                Some(format!("v{index:05}").as_str())
+            );
         }
     });
 }
