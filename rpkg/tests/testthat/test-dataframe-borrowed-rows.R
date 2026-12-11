@@ -94,9 +94,6 @@ test_that("borrowed enum rows: payload, expansion, flatten and factor columns", 
 
 test_that("gc_stress_dataframe_borrowed_rows survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  cells <- miniextendr:::gc_stress_dataframe_borrowed_rows()
-  gctorture(FALSE)
+  cells <- with_gc_torture(miniextendr:::gc_stress_dataframe_borrowed_rows())
   expect_identical(cells, 340L)
 })

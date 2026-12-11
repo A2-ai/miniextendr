@@ -24,10 +24,9 @@ test_that("naive Vec<ExternalPtr> construction survives gctorture", {
   # The real coverage is the gctorture sweep over no-arg exports (see
   # docs/GCTORTURE_TESTING.md), but a few torture iterations here give CI a
   # direct regression guard. The fixture is small, so this stays cheap.
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
   for (i in seq_len(3)) {
-    expect_null(miniextendr:::gc_stress_externalptr_vec())
+    result <- with_gc_torture(miniextendr:::gc_stress_externalptr_vec())
+    expect_null(result)
   }
 })
 
@@ -37,9 +36,8 @@ test_that("collect_into_r_list bulk build runs without corruption", {
 
 test_that("collect_into_r_list bulk build survives gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
   for (i in seq_len(3)) {
-    expect_null(miniextendr:::gc_stress_externalptr_collect_list())
+    result <- with_gc_torture(miniextendr:::gc_stress_externalptr_collect_list())
+    expect_null(result)
   }
 })

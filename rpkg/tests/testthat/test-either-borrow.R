@@ -207,10 +207,7 @@ test_that("the gctorture fixture runs", {
 
 test_that("the prepared arms keep their roots under gctorture", {
   skip_gc_stress_if_disabled()
-  result <- tryCatch({
-    gctorture(TRUE)
-    ns$gc_stress_either_borrow()
-  }, finally = gctorture(FALSE))
+  result <- with_gc_torture(ns$gc_stress_either_borrow())
   expect_identical(result, 3L)
 })
 

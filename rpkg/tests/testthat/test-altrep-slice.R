@@ -106,14 +106,13 @@ test_that("a concrete slice owner with serialize reads back as ALTREP", {
 
 test_that("slice ALTREP factors keep their levels and class under gctorture", {
   skip_gc_stress_if_disabled()
-  gctorture(TRUE)
-  on.exit(gctorture(FALSE), add = TRUE)
-  miniextendr:::gc_stress_altrep_slice_factor()
-  dice <- miniextendr:::altrep_slice_dice5()
-  outcomes <- miniextendr:::altrep_slice_outcomes3()
-  primes <- miniextendr:::altrep_slice_primes()
-  primes[1] <- 1L
-  gctorture(FALSE)
+  with_gc_torture({
+    miniextendr:::gc_stress_altrep_slice_factor()
+    dice <- miniextendr:::altrep_slice_dice5()
+    outcomes <- miniextendr:::altrep_slice_outcomes3()
+    primes <- miniextendr:::altrep_slice_primes()
+    primes[1] <- 1L
+  })
   expect_identical(dice[[1]], dice[[2]])
   expect_identical(outcomes[[1]], outcomes[[2]])
   expect_identical(primes, c(1L, 3L, 5L, 7L, 11L))
