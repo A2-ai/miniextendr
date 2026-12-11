@@ -1567,29 +1567,16 @@ impl_te_ndarray!(ArcArray2<i32>, "ndarray::ArcArray2<i32>");
 
 /// Adapter trait for ndarray array operations.
 ///
-/// Provides common array operations accessible from R.
+/// Provides common array operations.
 /// Implemented for `Array1<f64>`, `Array2<f64>`, and `ArrayD<f64>`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use ndarray::Array1;
-/// use miniextendr_api::ndarray_impl::RNdArrayOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyArray(Array1<f64>);
-///
-/// #[miniextendr]
-/// impl RNdArrayOps for MyArray {}
 /// ```
+/// use miniextendr_api::ndarray_impl::{Array1, RNdArrayOps};
 ///
-/// In R:
-/// ```r
-/// arr <- MyArray$new(c(1, 2, 3, 4, 5))
-/// arr$len()          # 5L
-/// arr$sum()          # 15.0
-/// arr$mean()         # 3.0
-/// arr$shape()        # c(5L)
+/// let counts = Array1::from_vec(vec![2, 3, 5]);
+/// assert_eq!(RNdArrayOps::sum(&counts), 10.0);
 /// ```
 pub trait RNdArrayOps {
     /// Get the total number of elements.
@@ -2002,30 +1989,17 @@ impl RNdArrayOps for ArrayD<i32> {
 
 /// Adapter trait for ndarray slicing and indexing operations.
 ///
-/// Provides element access and subarray extraction accessible from R.
+/// Provides element access and subarray extraction.
 /// Unlike `RNdArrayOps` which provides aggregate operations, `RNdSlice`
 /// focuses on accessing individual elements and extracting subarrays.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use ndarray::Array1;
-/// use miniextendr_api::ndarray_impl::RNdSlice;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyArray(Array1<f64>);
-///
-/// #[miniextendr]
-/// impl RNdSlice for MyArray {}
 /// ```
+/// use miniextendr_api::ndarray_impl::{Array1, RNdSlice};
 ///
-/// In R:
-/// ```r
-/// arr <- MyArray$new(c(1, 2, 3, 4, 5))
-/// arr$get(2L)              # Get element at index 2 (0-indexed): 3.0
-/// arr$slice_1d(1L, 4L)     # Slice [1:4): c(2, 3, 4)
-/// arr$first()              # First element: 1.0
-/// arr$last()               # Last element: 5.0
+/// let counts = Array1::from_vec(vec![2, 3, 5]);
+/// assert_eq!(RNdSlice::first(&counts), Some(2));
 /// ```
 pub trait RNdSlice {
     /// Element type of the array.
@@ -2130,23 +2104,11 @@ impl RNdSlice for Array1<i32> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use ndarray::Array2;
-/// use miniextendr_api::ndarray_impl::RNdSlice2D;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyMatrix(Array2<f64>);
-///
-/// #[miniextendr]
-/// impl RNdSlice2D for MyMatrix {}
 /// ```
+/// use miniextendr_api::ndarray_impl::{Array2, RNdSlice2D};
 ///
-/// In R:
-/// ```r
-/// mat <- MyMatrix$new(matrix(1:6, nrow=2, ncol=3))
-/// mat$row(0L)     # First row: c(1, 3, 5)
-/// mat$col(1L)     # Second column: c(3, 4)
-/// mat$get_2d(0L, 1L)  # Element at [0,1]: 3
+/// let grid = Array2::from_shape_vec((2, 2), vec![1, 2, 3, 4]).unwrap();
+/// assert_eq!(RNdSlice2D::row(&grid, 1), [3, 4]);
 /// ```
 pub trait RNdSlice2D {
     /// Element type of the array.
@@ -2278,24 +2240,11 @@ impl RNdSlice2D for Array2<i32> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use ndarray::ArrayD;
-/// use miniextendr_api::ndarray_impl::RNdIndex;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyNdArray(ArrayD<f64>);
-///
-/// #[miniextendr]
-/// impl RNdIndex for MyNdArray {}
 /// ```
+/// use miniextendr_api::ndarray_impl::{Array1, RNdIndex};
 ///
-/// In R:
-/// ```r
-/// # Create a 3D array (2x3x4)
-/// arr <- MyNdArray$new(array(1:24, dim = c(2, 3, 4)))
-/// arr$get_nd(c(0L, 1L, 2L))     # Element at [0,1,2]
-/// arr$slice_nd(c(0L, 0L, 0L), c(2L, 2L, 2L))  # Subarray [0:2, 0:2, 0:2]
-/// arr$flatten()                 # Flatten to 1D vector
+/// let counts = Array1::from_vec(vec![2, 3, 5]).into_dyn();
+/// assert_eq!(counts.get_nd(vec![1]), Some(3));
 /// ```
 pub trait RNdIndex {
     /// Element type of the array.

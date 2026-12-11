@@ -842,10 +842,8 @@ pub mod perf {
 
 /// Adapter trait for exposing parallel iteration operations to R.
 ///
-/// This trait provides a way to expose Rayon's parallel iteration capabilities
-/// to R via `#[miniextendr]`. Unlike the standard `ParallelIterator`
-/// trait, this adapter is designed to work with `ExternalPtr<T>` which only provides
-/// `&self` access.
+/// Implement the trait for a Rust collection. A function or inherent
+/// method exported to R can call its parallel operations.
 ///
 /// # Design
 ///
@@ -856,41 +854,26 @@ pub mod perf {
 ///
 /// # Interior Mutability
 ///
-/// Since `ExternalPtr` provides `&self` and parallel iteration typically works
-/// with owned data or `&[T]` slices, implementations should either:
-/// 1. Store data in a way that allows parallel access (e.g., `Vec<T>`, `[T]`)
-/// 2. Use interior mutability if the iteration consumes cached state
+/// The iterator borrows the collection through `&self`. Parallel workers
+/// operate on its Rust data.
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use miniextendr_api::rayon_bridge::RParallelIterator;
-/// use miniextendr_api::ExternalPtr;
+/// use rayon::prelude::*;
 ///
-/// #[derive(ExternalPtr)]
-/// struct ParallelData {
-///     values: Vec<f64>,
-/// }
+/// struct ParallelData(Vec<f64>);
 ///
 /// impl RParallelIterator for ParallelData {
 ///     type Item = f64;
 ///
-///     fn par_iter(&self) -> impl rayon::iter::ParallelIterator<Item = Self::Item> + '_ {
-///         self.values.par_iter().copied()
+///     fn par_iter(&self) -> impl ParallelIterator<Item = f64> + '_ {
+///         self.0.par_iter().copied()
 ///     }
 /// }
 ///
-/// #[miniextendr]
-/// impl RParallelIterator for ParallelData {}
-/// ```
-///
-/// In R:
-/// ```r
-/// data <- ParallelData$new(as.numeric(1:1000000))
-/// data$r_par_sum()      # Fast parallel sum
-/// data$r_par_mean()     # Parallel mean
-/// data$r_par_min()      # Parallel minimum
-/// data$r_par_count()    # Count elements
+/// assert_eq!(ParallelData(vec![1.0, 2.0]).par_sum(), 3.0);
 /// ```
 #[cfg(feature = "rayon")]
 pub trait RParallelIterator {
@@ -1216,30 +1199,26 @@ where
 ///
 /// # Interior Mutability
 ///
-/// Since `ExternalPtr` only provides `&self`, implementations must use interior
-/// mutability (e.g., `RefCell`, `Mutex`) to allow modification.
+/// The trait accepts `&self`, so a mutable collection needs interior mutability.
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use miniextendr_api::rayon_bridge::RParallelExtend;
+/// use rayon::prelude::*;
 /// use std::sync::Mutex;
 ///
-/// #[derive(ExternalPtr)]
-/// struct ParallelBuffer {
-///     data: Mutex<Vec<f64>>,
-/// }
+/// struct ParallelBuffer(Mutex<Vec<f64>>);
 ///
 /// impl RParallelExtend<f64> for ParallelBuffer {
 ///     fn par_extend(&self, items: Vec<f64>) {
-///         // Use par_extend from rayon
-///         let mut guard = self.data.lock().unwrap();
-///         guard.par_extend(items);
+///         self.0.lock().unwrap().par_extend(items);
 ///     }
 /// }
 ///
-/// #[miniextendr]
-/// impl RParallelExtend<f64> for ParallelBuffer {}
+/// let buffer = ParallelBuffer(Mutex::new(Vec::new()));
+/// buffer.par_extend_from_slice(&[1.0, 2.0]);
+/// assert_eq!(buffer.0.into_inner().unwrap(), [1.0, 2.0]);
 /// ```
 #[cfg(feature = "rayon")]
 pub trait RParallelExtend<T: Send> {

@@ -119,7 +119,7 @@ pub use time::Duration;
 
 /// Adapter trait for [`time::Duration`].
 ///
-/// Provides methods to inspect and manipulate durations from R.
+/// Provides methods to inspect and manipulate durations.
 /// Automatically implemented for `time::Duration`.
 ///
 /// # Methods
@@ -136,23 +136,11 @@ pub use time::Duration;
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use time::Duration;
-/// use miniextendr_api::time_impl::RDuration;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyDuration(Duration);
-///
-/// #[miniextendr]
-/// impl RDuration for MyDuration {}
 /// ```
+/// use miniextendr_api::time_impl::{Duration, RDuration};
 ///
-/// In R:
-/// ```r
-/// d <- MyDuration$new(...)
-/// d$as_seconds_f64()  # e.g., 3661.5
-/// d$whole_hours()     # e.g., 1
-/// d$is_negative()     # FALSE
+/// let time = Duration::seconds(90);
+/// assert_eq!(RDuration::as_milliseconds(&time), 90_000);
 /// ```
 pub trait RDuration {
     /// Get the total duration as floating-point seconds.

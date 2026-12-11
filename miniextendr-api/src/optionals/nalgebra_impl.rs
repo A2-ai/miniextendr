@@ -418,27 +418,16 @@ impl_te_nalgebra!(SMatrix<i32, 4, 4>, "nalgebra::SMatrix<i32,4,4>");
 
 /// Adapter trait for [`nalgebra::DVector`] operations.
 ///
-/// Provides common vector operations accessible from R.
+/// Provides common vector operations.
 /// Automatically implemented for `DVector<f64>`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use nalgebra::DVector;
-/// use miniextendr_api::nalgebra_impl::RVectorOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyVector(DVector<f64>);
-///
-/// #[miniextendr]
-/// impl RVectorOps for MyVector {}
 /// ```
+/// use miniextendr_api::nalgebra_impl::{DVector, RVectorOps};
 ///
-/// In R:
-/// ```r
-/// v <- MyVector$new(c(3, 4))
-/// v$norm()      # 5.0 (Euclidean norm)
-/// v$len()       # 2L
+/// let vector = DVector::from_vec(vec![3.0, 4.0]);
+/// assert_eq!(RVectorOps::norm(&vector), 5.0);
 /// ```
 pub trait RVectorOps {
     /// Get the number of elements in the vector.
@@ -590,29 +579,16 @@ impl RVectorOps for DVector<f64> {
 
 /// Adapter trait for [`nalgebra::DMatrix`] operations.
 ///
-/// Provides common matrix operations accessible from R.
+/// Provides common matrix operations.
 /// Automatically implemented for `DMatrix<f64>`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use nalgebra::DMatrix;
-/// use miniextendr_api::nalgebra_impl::RMatrixOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyMatrix(DMatrix<f64>);
-///
-/// #[miniextendr]
-/// impl RMatrixOps for MyMatrix {}
 /// ```
+/// use miniextendr_api::nalgebra_impl::{DMatrix, RMatrixOps};
 ///
-/// In R:
-/// ```r
-/// m <- MyMatrix$new(matrix(1:4, 2, 2))
-/// m$nrows()        # 2L
-/// m$ncols()        # 2L
-/// m$determinant()  # -2.0
-/// m$transpose()    # Returns transposed matrix
+/// let matrix = DMatrix::<f64>::identity(2, 2);
+/// assert!(RMatrixOps::is_square(&matrix));
 /// ```
 pub trait RMatrixOps {
     /// Get the number of rows.

@@ -94,39 +94,30 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use serde::{Serialize, Deserialize};
-//! use miniextendr_api::serde::{RSerializeNative, RDeserializeNative};
+//! A function exported to R can use the native adapters to read and return
+//! a named list. The Rust struct needs only its serde derives.
 //!
-//! #[derive(Serialize, Deserialize, Clone, ExternalPtr)]
-//! struct Point {
-//!     x: f64,
-//!     y: f64,
+//! ```no_run
+//! use miniextendr_api::{miniextendr, SEXP};
+//! # miniextendr_api::miniextendr_init!(pkg);
+//! use miniextendr_api::serde::{RDeserializeNative, RSerializeNative};
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Serialize, Deserialize)]
+//! struct Point { x: f64, y: f64 }
+//!
+//! #[miniextendr]
+//! pub fn shift_point(point: SEXP, dx: f64) -> Result<SEXP, String> {
+//!     let mut point = Point::from_r(point)?;
+//!     point.x += dx;
+//!     point.to_r()
 //! }
-//!
-//! #[miniextendr]
-//! impl RSerializeNative for Point {}
-//!
-//! #[miniextendr]
-//! impl RDeserializeNative for Point {}
+//! # fn main() {}
 //! ```
-//!
-//! In R:
 //!
 //! ```r
-//! # Create a Point
-//! p <- Point$new(1.0, 2.0)
-//!
-//! # Serialize to R list
-//! data <- p$to_r()
-//! # list(x = 1.0, y = 2.0)
-//!
-//! # Deserialize from R list
-//! p2 <- Point$from_r(list(x = 3.0, y = 4.0))
-//! p2$x  # 3.0
-//! p2$y  # 4.0
+//! shift_point(list(x = 1, y = 2), 3)  # list(x = 4, y = 2)
 //! ```
-//!
 //! # Remote Derive for External Types
 //!
 //! When you need to serialize types from external crates that don't implement

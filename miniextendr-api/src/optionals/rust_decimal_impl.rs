@@ -309,28 +309,16 @@ use rust_decimal::prelude::*;
 
 /// Adapter trait for [`Decimal`] operations.
 ///
-/// Provides fixed-precision decimal arithmetic from R.
+/// Provides fixed-precision decimal arithmetic.
 /// Automatically implemented for `rust_decimal::Decimal`.
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use rust_decimal::Decimal;
-/// use miniextendr_api::rust_decimal_impl::RDecimalOps;
-///
-/// #[derive(ExternalPtr)]
-/// struct MyDecimal(Decimal);
-///
-/// #[miniextendr]
-/// impl RDecimalOps for MyDecimal {}
 /// ```
+/// use miniextendr_api::rust_decimal_impl::{Decimal, RDecimalOps};
 ///
-/// In R:
-/// ```r
-/// x <- MyDecimal$from_str("123.456")
-/// x$add_str("0.001")$as_string()  # "123.457"
-/// x$round(2)$as_string()          # "123.46"
-/// x$scale()                       # 3
+/// let price = Decimal::new(1995, 2);
+/// assert_eq!(price.as_string(), "19.95");
 /// ```
 pub trait RDecimalOps {
     /// Convert to string representation.
