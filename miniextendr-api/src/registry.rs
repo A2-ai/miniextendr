@@ -1217,7 +1217,7 @@ fn reexport_sites(entries: &[&ReexportEntry]) -> String {
 /// imported one inside its namespace, so `export(name)` would export it
 /// instead; an export alone repeats the one the re-export writes.
 ///
-/// A hand-written file is read by [`wrapper_names`] too, so the scan sees
+/// A hand-written file is read by [`wrapper_definitions`] too, so the scan sees
 /// what that sees in generated text; every name is the file's.
 #[cfg(not(target_arch = "wasm32"))]
 fn reexport_conflicts(
@@ -1268,15 +1268,21 @@ fn reexport_conflicts(
         in_file: bool,
     }
     let mut own: BTreeMap<&str, Vec<Use>> = BTreeMap::new();
-    let generated = wrapper_names(content).into_iter().map(|name| (name, false));
+    let generated = wrapper_definitions(content)
+        .names
+        .into_iter()
+        .map(|name| (name, false));
     let files = hand_written.iter().flat_map(|file| {
         let producer: Rc<str> = Rc::from(file.name.as_str());
         // A `# Generated from` comment in the file doesn't change whose the
         // names are.
-        wrapper_names(&file.text).into_iter().map(move |name| {
-            let producer = producer.clone();
-            (WrapperName { producer, ..name }, true)
-        })
+        wrapper_definitions(&file.text)
+            .names
+            .into_iter()
+            .map(move |name| {
+                let producer = producer.clone();
+                (WrapperName { producer, ..name }, true)
+            })
     });
     for (
         WrapperName {
@@ -4226,6 +4232,19 @@ fn detect_duplicate_wrapper_defs(
 ) -> Result<(), String> {
     use std::collections::HashMap;
 
+    let definitions = wrapper_definitions(content);
+    let mut field_methods = HashMap::new();
+    for (generic, class, producer) in definitions.s4_fields {
+        if let Some(first) = field_methods.insert((generic, class), producer.clone()) {
+            return Err(format!(
+                "miniextendr: S4 method `{generic}` for `{class}` is defined more than once \
+                 ({first} and {producer}). The second method replaces the first at load time. \
+                 Define the method once. To supply your own setter with sidecar field readers, \
+                 use `r_data_accessors = \"get\"`."
+            ));
+        }
+    }
+
     // Binding name -> (kind, producer) of its first definition.
     let mut seen: HashMap<&str, (&str, std::rc::Rc<str>)> = HashMap::new();
 
@@ -4233,7 +4252,7 @@ fn detect_duplicate_wrapper_defs(
         name,
         kind,
         producer,
-    } in wrapper_names(content)
+    } in definitions.names
     {
         if kind == "export" {
             continue;
@@ -4346,6 +4365,16 @@ fn member_line(line: &str) -> Option<String> {
     })
 }
 
+/// S4 method registration has a separate dispatch table. Registering a
+/// method for a generic does not bind or export the generic in the package.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct WrapperDefinitions<'a> {
+    names: Vec<WrapperName<'a>>,
+    /// (generic, receiver class, Rust producer) for the S4 sidecar generics.
+    s4_fields: Vec<(&'a str, &'a str, std::rc::Rc<str>)>,
+}
+
 /// The names of the assembled wrappers `content` in file order: see
 /// [`WrapperName`]. Read by [`detect_duplicate_wrapper_defs`] and
 /// [`reexport_conflicts`].
@@ -4356,8 +4385,8 @@ fn member_line(line: &str) -> Option<String> {
 /// the class definition and the environments after the last member belong to
 /// no member.
 #[cfg(not(target_arch = "wasm32"))]
-fn wrapper_names(content: &str) -> Vec<WrapperName<'_>> {
-    let mut names = Vec::new();
+fn wrapper_definitions(content: &str) -> WrapperDefinitions<'_> {
+    let mut definitions = WrapperDefinitions::default();
     let mut producer: std::rc::Rc<str> = std::rc::Rc::from("an unattributed wrapper fragment");
     // `producer` with the member the current lines belong to, if any.
     let mut member_producer: Option<std::rc::Rc<str>> = None;
@@ -4382,20 +4411,47 @@ fn wrapper_names(content: &str) -> Vec<WrapperName<'_>> {
             continue;
         }
         let member_or_fragment = member_producer.as_ref().unwrap_or(&producer);
+        // A positional class and c(x = "Class") both dispatch on x. A method
+        // on another argument (or a more specific signature) can coexist.
+        if let Some((generic, rest)) = line
+            .strip_prefix("methods::setMethod(\"")
+            .and_then(|call| call.split_once("\", "))
+            && matches!(generic, "$" | "$<-")
+            && let Some((signature, _)) = rest.split_once(", function(")
+        {
+            let signature = signature
+                .strip_prefix("c(x = ")
+                .and_then(|class| class.strip_suffix(')'))
+                .unwrap_or(signature);
+            if let Some(class) = signature
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                && !class.contains('"')
+            {
+                definitions
+                    .s4_fields
+                    .push((generic, class, member_or_fragment.clone()));
+            }
+            continue;
+        }
         if let Some(targets) = line.strip_prefix("#' @export ") {
-            names.extend(targets.split_whitespace().map(|target| WrapperName {
-                name: unquote_r_name(target),
-                kind: "export",
-                producer: member_or_fragment.clone(),
-            }));
+            definitions
+                .names
+                .extend(targets.split_whitespace().map(|target| WrapperName {
+                    name: unquote_r_name(target),
+                    kind: "export",
+                    producer: member_or_fragment.clone(),
+                }));
             continue;
         }
         if let Some(directives) = line.strip_prefix("#' @rawNamespace ") {
-            names.extend(raw_namespace_exports(directives).map(|name| WrapperName {
-                name,
-                kind: "export",
-                producer: member_or_fragment.clone(),
-            }));
+            definitions
+                .names
+                .extend(raw_namespace_exports(directives).map(|name| WrapperName {
+                    name,
+                    kind: "export",
+                    producer: member_or_fragment.clone(),
+                }));
             continue;
         }
         let (name, kind) = if let Some(name) = parse_guarded_generic(line, lines.clone()) {
@@ -4423,13 +4479,13 @@ fn wrapper_names(content: &str) -> Vec<WrapperName<'_>> {
         } else {
             member_or_fragment
         };
-        names.push(WrapperName {
+        definitions.names.push(WrapperName {
             name,
             kind,
             producer: producer.clone(),
         });
     }
-    names
+    definitions
 }
 
 /// The names the `export(...)` directives of an `@rawNamespace` tag's text
