@@ -212,9 +212,15 @@ recipe at `step = 100` on the Linux R-release runner. It is
 **wired up** at `.github/workflows/gctorture-nightly.yml` (#1024):
 
 - Run the workflow manually to exercise all six shards. The daily schedule
-  is disabled pending #1751. The R harness uses timings recorded at step 100 (#1751) to
-  place the slowest files on the least-loaded shard first. It assigns new
-  files a one-minute estimate. Every test file belongs to one shard.
+  is disabled pending #1751. The R harness places the slowest files on the least-loaded
+  shard first. Each file belongs to one shard. The weight table records
+  step-100 times for files that took at least five minutes and whose tests
+  still use the measured implementation. Unlisted files get a one-minute
+  estimate. [Hosted timing run](https://github.com/A2-ai/miniextendr/actions/runs/48463045249).
+- In tests of installed help text, `rd_text <- installed_rd_lookup()` indexes
+  the aliases once. Each `rd_text(topic)` checks that exactly one page owns
+  the alias and renders just that page. Repeatedly rendering the full manual
+  made a single test file take over three hours at step 100.
 - Each job has a 300-minute limit including setup. R's own wall-clock
   limit is disabled in the sweep.
 - The torture logic lives in `just gctorture-full` (→ `scripts/gctorture-full-sweep.R`),
