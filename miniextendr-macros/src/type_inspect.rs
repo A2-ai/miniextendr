@@ -297,6 +297,9 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
     if seg.ident == "Missing" {
         return first_type_argument(seg).is_some_and(is_rooted_view);
     }
+    if let Some((left, right)) = either_arms(ty) {
+        return is_rooted_view(left) || is_rooted_view(right);
+    }
     if let Some(inner) = nullable_result_inner(ty) {
         return is_rooted_view(inner);
     }

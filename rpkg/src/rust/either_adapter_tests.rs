@@ -4,6 +4,30 @@ use std::collections::BTreeMap;
 
 use miniextendr_api::{AsNumeric, AsNumericVec, DataFrame, Missing, miniextendr};
 
+/// The owned scalar arm wins for one integer. Longer vectors use the borrowed arm.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn either_rooted_integer(x: Either<i32, miniextendr_api::RCow<'_, i32>>) -> String {
+    match x {
+        Either::Left(value) => format!("scalar {value}"),
+        Either::Right(values) => format!("vector {}", values.len()),
+    }
+}
+
+/// Read the selected view while the wrapper still roots its input.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn either_rooted_text(
+    x: Missing<Result<Either<miniextendr_api::StrVec<'_>, String>, ()>>,
+) -> String {
+    match x {
+        Missing::Absent => "omitted".to_owned(),
+        Missing::Present(Err(())) => "NULL".to_owned(),
+        Missing::Present(Ok(Either::Left(words))) => words.get_str(0).unwrap_or("<NA>").to_owned(),
+        Missing::Present(Ok(Either::Right(word))) => word,
+    }
+}
+
 /// `num:<length>` for numbers, `frame:<rows>x<cols>` for a data frame.
 fn describe_numbers_or_frame(numbers: Either<usize, DataFrame>) -> String {
     match numbers {
