@@ -38,9 +38,11 @@ fn assert_rejected(sexp: SEXP) {
         // The erased receiver handle can carry arbitrary EXTPTRSXPs so its
         // diagnostic and consuming paths must also check before dereferencing.
         let mut erased = ExternalPtr::from_sexp(sexp);
+        let address = miniextendr_api::sys::R_ExternalPtrAddr(sexp);
+        assert_eq!(format!("{erased:p}"), format!("{address:p}"));
         assert!(!erased.is::<i32>());
         assert!(!erased.is_consumed());
-        assert!(erased.downcast_cell::<i32>().is_none());
+        assert!(erased.downcast_cell_ptr::<i32>().is_none());
         assert!(erased.downcast_ref::<i32>().is_none());
         assert!(erased.downcast_mut::<i32>().is_none());
         assert!(erased.take_for_consuming::<i32>().is_none());

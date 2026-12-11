@@ -69,11 +69,10 @@
 //! └─────────────────────────────────────────────────────────────────┘
 //! ```
 //!
-//! Owning handles (`new` / `from_raw` / `Clone`) root their `EXTPTRSXP` in a
-//! process-wide [`ProtectPool`](crate::protect_pool) so they survive R
-//! allocations while held in Rust; *borrowed* views (`wrap_sexp` / `from_sexp`
-//! / `same_object`) take no root — the object is kept alive by whatever R-side
-//! reference handed it to them. The pool (O(1) any-order release) is used
+//! Owning handles, including converted arguments and `same_object` aliases,
+//! root their `EXTPTRSXP` in a process-wide [`ProtectPool`](crate::protect_pool).
+//! The unsafe `wrap_sexp` and `from_sexp` constructors borrow an object the
+//! caller keeps reachable. The pool (O(1) any-order release) is used
 //! rather than `R_PreserveObject` because a `Vec<ExternalPtr>` releases its
 //! roots front-to-back, the O(n²) worst case for `R_ReleaseObject`'s
 //! precious-list scan — see `analysis/gc-protection-benchmarks-results.md`.
@@ -95,9 +94,8 @@
 //! vtable for runtime downcasting). The `Any` value is a [`RefCell<T>`], whose
 //! borrow flag is what generated method wrappers, field accessors and trait
 //! shims check before they make a `&T` / `&mut T` (see "Reentrant calls"
-//! below). The outer `Box` keeps the heap address stable so
-//! [`ExternalPtr::cached_ptr`](struct@ExternalPtr) can be cached once at
-//! construction.
+//! below). Handles look up the current cell when taking a borrow. A consuming
+//! method can replace the cell while preserving the R object’s identity.
 //!
 //! The `tag` slot holds a symbol (type name, for display).
 //! The `prot` slot holds a VECSXP (list) of `2 + T::R_SLOT_COUNT` elements:
@@ -125,15 +123,6 @@
 //!
 //! `#[derive(ExternalPtr)]` fills both with sensible defaults; only override
 //! manually when implementing `TypedExternal` by hand.
-//!
-//! # Pointer provenance for `cached_ptr`
-//!
-//! `ExternalPtr` caches the address of the value's [`RefCell<T>`] at
-//! construction so [`borrow`](ExternalPtr::borrow) /
-//! [`borrow_mut`](ExternalPtr::borrow_mut) avoid an FFI call on every access.
-//! A `RefCell` hands out `&mut T` from a shared reference to the cell, so a
-//! pointer cached from `downcast_ref::<RefCell<T>>()` is as good for writes
-//! as one from `Box::into_raw`.
 //!
 //! # Reentrant calls
 //!
@@ -1081,9 +1070,10 @@ pub fn resolve_receiver<T: TypedExternal>(sexp: SEXP) -> SEXP {
     // back here, before the receiver is borrowed (#2186). A save that could
     // not be decoded is refused by the receiver's prelude, which names the
     // decoding error.
-    // SAFETY: on R's main thread; `ptr` is a valid EXTPTRSXP reachable from
-    // `sexp`, which the call's frame roots.
+    // An active .ptr binding may return an otherwise unrooted object.
+    // Attaching the saved value can allocate.
     if unsafe { R_ExternalPtrAddr(ptr) }.is_null() {
+        let _root = unsafe { crate::OwnedProtect::new(ptr) };
         let _ = unsafe { snapshot::attach::<T>(ptr) };
     }
     ptr
@@ -1097,11 +1087,11 @@ pub fn resolve_receiver<T: TypedExternal>(sexp: SEXP) -> SEXP {
 #[inline]
 pub fn wrap_receiver<T: TypedExternal>(sexp: SEXP) -> ExternalPtr<T> {
     let ptr = resolve_receiver::<T>(sexp);
-    // SAFETY: `ptr` is a valid EXTPTRSXP the call's frame roots; on R's main
-    // thread. The handle borrows it for the method's duration, like the
-    // erased receivers.
+    // Root a class binding's result during validation. An owned receiver can
+    // also escape the method, so transfer to a pool root before returning.
+    let _root = (ptr != sexp).then(|| unsafe { crate::OwnedProtect::new(ptr) });
     match unsafe { ExternalPtr::<T>::wrap_sexp(ptr) } {
-        Some(handle) => handle,
+        Some(handle) => unsafe { handle.rooted() },
         None => {
             let erased = unsafe { ErasedExternalPtr::from_sexp(ptr) };
             handle_downcast_failed::<T>(&erased)
@@ -1139,8 +1129,8 @@ impl ReceiverOwner {
     #[inline]
     pub fn resolve<T: TypedExternal>(sexp: SEXP) -> Self {
         let owner = resolve_receiver::<T>(sexp);
-        // SAFETY: on R's main thread; `owner` is reachable through `sexp`,
-        // which the call's frame roots.
+        // The call frame roots a bare receiver. A class binding can return a
+        // fresh object; the pool roots it before its first allocation.
         let root = (owner != sexp).then(|| unsafe { PoolRoot::new(owner) });
         Self {
             sexp: owner,
@@ -1278,31 +1268,15 @@ fn borrow_conflict<T>() -> ! {
 #[repr(C)]
 pub struct ExternalPtr<T: TypedExternal> {
     sexp: SEXP,
-    /// Cached address of the value's `RefCell`, set once at construction time.
-    ///
-    /// This avoids the `R_ExternalPtrAddr` FFI call on every `borrow()`/`borrow_mut()`.
-    /// The pointer remains valid for the lifetime of the `ExternalPtr` because:
-    /// - R's finalizer only runs after R garbage-collects the SEXP (which cannot
-    ///   happen while a Rust `ExternalPtr` value exists).
-    /// - `R_ClearExternalPtr` is only called in methods that consume or finalize
-    ///   (`into_raw`, `into_inner`, `release_any`).
-    cached_ptr: NonNull<RefCell<T>>,
     /// The [`ProtectPool`] key rooting this handle's `EXTPTRSXP`, or `None` for
     /// borrowed views.
     ///
-    /// `Some(key)` for *owning* handles built from a fresh value (`new` /
-    /// `new_unchecked` / `from_raw` / `Clone` / `Default`): the constructor
-    /// roots the `EXTPTRSXP` in the main-thread pool so it stays alive for the
-    /// whole Rust lifetime of the handle — including while it sits in a `Vec`
-    /// across other R allocations before being handed to R (#836). `Drop` /
-    /// `into_raw` / `into_inner` release the root via the key.
-    ///
-    /// `None` for *borrowed* views of an SEXP R already owns (`wrap_sexp*` /
-    /// `from_sexp*` / `same_object`): no root is taken, so none is released. The
-    /// aliased object is kept alive by whatever R-side reference handed it to us
-    /// (a `.Call` argument frame, an owning sibling handle, …).
+    /// Owned handles take a root at construction, conversion or `same_object`.
+    /// Dropping or consuming the handle releases it. Only the unsafe wrapping
+    /// constructors borrow a root from their caller.
     root: Option<ProtectKey>,
-    _marker: PhantomData<T>,
+    // The value belongs to the R thread.
+    _marker: PhantomData<(T, *mut T)>,
 }
 
 // region: ExternalPtr GC roots
@@ -1413,19 +1387,12 @@ impl Drop for PoolRoot {
 impl<T: TypedExternal> ExternalPtr<T> {
     /// Build an *owning* handle rooted at `root`.
     ///
-    /// Pairs with the [`ProtectPool`] root that [`create_extptr_sexp`] /
-    /// [`create_extptr_sexp_unchecked`] take on the SEXP (and return as the
-    /// key). The root is released by `Drop` / `into_raw` / `into_inner`. Only
-    /// the four fresh-value constructors (`new` / `new_unchecked` / `from_raw` /
-    /// `from_raw_unchecked`) build through here.
-    ///
-    /// [`create_extptr_sexp`]: Self::create_extptr_sexp
-    /// [`create_extptr_sexp_unchecked`]: Self::create_extptr_sexp_unchecked
+    /// Fresh-value constructors and `same_object` pass an independent pool
+    /// root which the handle releases when dropped or consumed.
     #[inline]
-    fn from_owned_parts(sexp: SEXP, cached_ptr: NonNull<RefCell<T>>, root: ProtectKey) -> Self {
+    fn from_owned_parts(sexp: SEXP, root: ProtectKey) -> Self {
         Self {
             sexp,
-            cached_ptr,
             root: Some(root),
             _marker: PhantomData,
         }
@@ -1435,21 +1402,18 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// No GC root is taken and none is released — the aliased object is kept
     /// alive by the R-side reference that handed it to us. Used by every
-    /// `wrap_sexp*` / `from_sexp*` / `same_object` path.
+    /// unsafe `wrap_sexp*` / `from_sexp*` path.
     #[inline]
-    fn from_borrowed_parts(sexp: SEXP, cached_ptr: NonNull<RefCell<T>>) -> Self {
+    fn from_borrowed_parts(sexp: SEXP) -> Self {
         Self {
             sexp,
-            cached_ptr,
             root: None,
             _marker: PhantomData,
         }
     }
 
     /// Root this handle's `EXTPTRSXP` for as long as the handle lives, as the
-    /// fresh-value constructors do: for a pointer converted from a class
-    /// handle, whose `.ptr` reference R code can drop while Rust still holds
-    /// the pointer (a callback the call makes, or a handle Rust keeps).
+    /// fresh-value constructors do, so an argument can outlive its R call.
     ///
     /// # Safety
     ///
@@ -1475,17 +1439,10 @@ impl<T: TypedExternal> ExternalPtr<T> {
         crate::with_r_thread(move || unroot_owned(key));
     }
 
-    /// Box `x` in its [`RefCell`] and erase that to the `Box<Box<dyn Any>>` R
-    /// stores, returning the cell's address for `cached_ptr` as well.
+    /// Store the value in the erased allocation shared with R's finalizer.
     #[inline]
-    fn erase(x: T) -> (NonNull<RefCell<T>>, *mut Box<dyn Any>) {
-        let cell: *mut RefCell<T> = Box::into_raw(Box::new(RefCell::new(x)));
-        // SAFETY: `cell` is the allocation `Box::into_raw` just released, so
-        // `Box::from_raw` takes it back; the value stays at `cell`.
-        let inner: Box<dyn Any> = unsafe { Box::from_raw(cell) };
-        // SAFETY: `Box::into_raw` never returns null.
-        let cell = unsafe { NonNull::new_unchecked(cell) };
-        (cell, Box::into_raw(Box::new(inner)))
+    fn erase(x: T) -> Box<dyn Any> {
+        Box::new(RefCell::new(x))
     }
 
     /// Allocates memory on the heap and places `x` into it.
@@ -1504,18 +1461,12 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// [`with_r_thread`]: crate::with_r_thread
     #[inline]
     pub fn new(x: T) -> Self {
-        let (cached_ptr, any_raw) = Self::erase(x);
-
-        // Own the allocation until R holds it: if `with_r_thread` panics, the
-        // closure drops it. The pool root is taken on the main thread, where
-        // the pool lives.
-        // SAFETY: `any_raw` is the live `Box::into_raw` allocation `erase` made.
-        let any_box = unsafe { Box::from_raw(any_raw) };
+        let any_box = Box::new(Self::erase(x));
         let (sexp, root) = crate::with_r_thread(move || unsafe {
             Self::create_extptr_sexp_unchecked(Box::into_raw(any_box))
         });
 
-        Self::from_owned_parts(sexp, cached_ptr, root)
+        Self::from_owned_parts(sexp, root)
     }
 
     /// Allocates memory on the heap and places `x` into it, without thread checks.
@@ -1526,9 +1477,9 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// is undefined behavior (R APIs are not thread-safe).
     #[inline]
     pub unsafe fn new_unchecked(x: T) -> Self {
-        let (cached_ptr, any_raw) = Self::erase(x);
+        let any_raw = Box::into_raw(Box::new(Self::erase(x)));
         let (sexp, root) = unsafe { Self::create_extptr_sexp_unchecked(any_raw) };
-        Self::from_owned_parts(sexp, cached_ptr, root)
+        Self::from_owned_parts(sexp, root)
     }
 
     /// Create an EXTPTRSXP from a `*mut Box<dyn Any>`. Must be called from main thread.
@@ -1783,9 +1734,9 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// Like `Box::from_raw`, except for the address.
     #[inline]
     pub unsafe fn from_raw(raw: *mut T) -> Self {
-        let (cached_ptr, any_raw) = Self::erase(*unsafe { Box::from_raw(raw) });
+        let any_raw = Box::into_raw(Box::new(Self::erase(*unsafe { Box::from_raw(raw) })));
         let (sexp, root) = unsafe { Self::create_extptr_sexp(any_raw) };
-        Self::from_owned_parts(sexp, cached_ptr, root)
+        Self::from_owned_parts(sexp, root)
     }
 
     /// Constructs an ExternalPtr from a raw pointer, without thread checks.
@@ -1798,9 +1749,9 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// - Must be called from R's main thread (no debug assertions)
     #[inline]
     pub unsafe fn from_raw_unchecked(raw: *mut T) -> Self {
-        let (cached_ptr, any_raw) = Self::erase(*unsafe { Box::from_raw(raw) });
+        let any_raw = Box::into_raw(Box::new(Self::erase(*unsafe { Box::from_raw(raw) })));
         let (sexp, root) = unsafe { Self::create_extptr_sexp_unchecked(any_raw) };
-        Self::from_owned_parts(sexp, cached_ptr, root)
+        Self::from_owned_parts(sexp, root)
     }
 
     /// Consumes the ExternalPtr, returning a raw pointer.
@@ -1869,19 +1820,17 @@ impl<T: TypedExternal> ExternalPtr<T> {
             unsafe { stored_type_id_symbol(this.sexp) }.is_some(),
             "ExternalPtr has no valid storage metadata"
         );
-        if let Some(cell) = unsafe { &*any_raw }.downcast_ref::<RefCell<T>>() {
-            drop(borrow_value_mut(cell));
-        }
-
-        // The value leaves its pointer: read its slots back into the struct
-        // as pending values, slot `i` into field `i`, so wrapping it again
-        // keeps them.
-        if T::R_SLOT_COUNT > 0 {
-            // SAFETY: `cached_ptr` is valid for the handle's lifetime and no
-            // call holds the value; `sexp` is the live pointer this handle
-            // holds.
-            let prot = unsafe { R_ExternalPtrProtected(this.sexp) };
-            load_sidecars(unsafe { &*this.value_ptr() }, prot);
+        {
+            // Hold the exclusive borrow across sidecar visitation. Another
+            // handle cannot move the value out during a visitor callback.
+            let cell = unsafe { &*any_raw }
+                .downcast_ref::<RefCell<T>>()
+                .expect("ExternalPtr type mismatch in into_inner");
+            let value = borrow_value_mut(cell);
+            if T::R_SLOT_COUNT > 0 {
+                let prot = unsafe { R_ExternalPtrProtected(this.sexp) };
+                load_sidecars(&*value, prot);
+            }
         }
 
         // Ownership leaves this handle: drop our GC root before `mem::forget`.
@@ -1901,19 +1850,23 @@ impl<T: TypedExternal> ExternalPtr<T> {
 
     // region: Accessors
 
-    /// The value's `RefCell`.
+    /// Look up the current allocation immediately before borrowing. No
+    /// reference to the cell may escape across a call that can replace it.
     #[inline]
-    fn cell(&self) -> &RefCell<T> {
-        // SAFETY: cached_ptr is always valid for the lifetime of ExternalPtr,
-        // and a shared reference to the cell is always sound.
-        unsafe { self.cached_ptr.as_ref() }
+    fn stored_cell<U: TypedExternal>(&self) -> Option<&RefCell<U>> {
+        unsafe { stored_type_id_symbol(self.sexp) }?;
+        let addr = unsafe { R_ExternalPtrAddr(self.sexp) }.cast::<Box<dyn Any>>();
+        unsafe { addr.as_ref() }?.downcast_ref()
     }
 
     /// The value's address, through its `RefCell`.
     #[inline]
     fn value_ptr(&self) -> *mut T {
-        // `as_ptr` gives a pointer that may be written through.
-        self.cell().as_ptr()
+        if is_type_erased::<T>() {
+            // An erased handle exposes only the opaque R address.
+            return unsafe { R_ExternalPtrAddr(self.sexp) }.cast();
+        }
+        self.value_cell().as_ptr()
     }
 
     /// Borrows the value, as the generated wrapper does for a `&T` argument:
@@ -1953,12 +1906,12 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// # Safety
     ///
-    /// Nothing may hold the value mutably while the reference lives.
+    /// The handle must be typed, and the slot must retain the same live value
+    /// with no mutable borrow for the lifetime of the reference.
     #[doc(hidden)]
     #[inline]
     pub unsafe fn as_ref_unchecked(&self) -> &T {
-        // SAFETY: the value lives as long as the handle; the caller excludes
-        // a mutable borrow.
+        // SAFETY: the caller keeps the typed slot live and excludes mutation.
         unsafe { &*self.value_ptr() }
     }
 
@@ -1967,7 +1920,8 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// # Safety
     ///
-    /// Nothing else may hold the value while the reference lives.
+    /// The handle must be typed, and the slot must retain the same live value
+    /// with no other borrows for the lifetime of the reference.
     #[doc(hidden)]
     #[inline]
     pub unsafe fn as_mut_unchecked(&mut self) -> &mut T {
@@ -1982,28 +1936,34 @@ impl<T: TypedExternal> ExternalPtr<T> {
             !is_type_erased::<T>(),
             "a type-erased `ExternalPtr<()>` has no value of its own to borrow; downcast it first"
         );
-        self.cell()
+        self.stored_cell::<T>().unwrap_or_else(|| {
+            // SAFETY: this live handle roots or borrows the same EXTPTRSXP.
+            let erased = unsafe { ErasedExternalPtr::from_sexp(self.sexp) };
+            assert!(!erased.has_null_address(), "ExternalPtr is null or cleared");
+            handle_downcast_failed::<T>(&erased)
+        })
     }
 
-    /// Returns the raw pointer without consuming the ExternalPtr.
+    /// Returns the current value address, or the opaque R address for an erased
+    /// handle. Consuming the value through any handle invalidates its address.
     #[inline]
     pub fn as_ptr(&self) -> *const T {
         self.value_ptr().cast_const()
     }
 
-    /// Returns the raw mutable pointer without consuming the ExternalPtr.
+    /// Mutable counterpart of [`as_ptr`](Self::as_ptr), with the same validity.
     #[inline]
     pub fn as_mut_ptr(&self) -> *mut T {
         self.value_ptr()
     }
 
-    /// Checks whether two `ExternalPtr`s refer to the same allocation (pointer identity).
+    /// Checks whether two `ExternalPtr`s refer to the same R external pointer.
     ///
     /// This ignores the pointee values. Use this when you need alias detection;
     /// prefer `PartialEq`/`PartialOrd` for value comparisons.
     #[inline]
     pub fn ptr_eq(this: &Self, other: &Self) -> bool {
-        ptr::eq(this.cached_ptr.as_ptr(), other.cached_ptr.as_ptr())
+        this.sexp == other.sexp
     }
     // endregion
 
@@ -2020,7 +1980,7 @@ impl<T: TypedExternal> ExternalPtr<T> {
     }
 
     /// A second handle to the same R object: no value is copied and no R
-    /// object is allocated, and the handle takes no borrow until it is read.
+    /// external pointer is allocated. The handle takes a borrow when read.
     /// Returning it from a `#[miniextendr]` function returns the same R
     /// object, so R sees the identity it passed in.
     ///
@@ -2031,15 +1991,10 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// }
     /// ```
     ///
-    /// The new handle takes no GC root of its own: something else (the handle
-    /// it was made from, or R) must keep the R object reachable while it is
-    /// used.
+    /// Both handles independently keep the R object reachable.
     #[inline]
     pub fn same_object(&self) -> Self {
-        // SAFETY: self.sexp is a valid live EXTPTRSXP that we already hold.
-        // wrap_sexp re-extracts the data pointer from the same SEXP.
-        unsafe { Self::wrap_sexp(self.sexp) }
-            .expect("same_object of a live ExternalPtr should never fail")
+        Self::from_owned_parts(self.sexp, root_owned(self.sexp))
     }
 
     /// Returns the tag SEXP (type identifier symbol).
@@ -2172,7 +2127,7 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// - `sexp` must be a valid EXTPTRSXP; foreign pointers must not carry
     ///   forged miniextendr metadata
-    /// - The caller must ensure no other ExternalPtr owns this SEXP
+    /// - The caller must keep the SEXP rooted for the returned handle’s lifetime
     pub unsafe fn wrap_sexp(sexp: SEXP) -> Option<Self> {
         debug_assert_eq!(
             sexp.type_of(),
@@ -2191,17 +2146,10 @@ impl<T: TypedExternal> ExternalPtr<T> {
         }
         unsafe { stored_type_id_symbol(sexp) }?;
 
-        if is_type_erased::<T>() {
-            // Type-erased path: skip downcast, just use the raw pointer
-            // (ExternalPtr<()> doesn't care about the concrete type)
-            return Some(Self::from_borrowed_parts(sexp, unsafe {
-                NonNull::new_unchecked(any_raw.cast())
-            }));
+        if !is_type_erased::<T>() {
+            unsafe { &*any_raw }.downcast_ref::<RefCell<T>>()?;
         }
-
-        let any_box: &Box<dyn Any> = unsafe { &*any_raw };
-        let cell: &RefCell<T> = any_box.downcast_ref::<RefCell<T>>()?;
-        Some(Self::from_borrowed_parts(sexp, NonNull::from(cell)))
+        Some(Self::from_borrowed_parts(sexp))
     }
 
     /// Attempt to wrap a SEXP as an ExternalPtr (unchecked version).
@@ -2215,7 +2163,7 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// - `sexp` must be a valid EXTPTRSXP; foreign pointers must not carry
     ///   forged miniextendr metadata
-    /// - The caller must ensure exclusive ownership
+    /// - The caller must keep the SEXP rooted for the returned handle’s lifetime
     /// - Must be called from the R main thread (guaranteed in ALTREP callbacks)
     pub unsafe fn wrap_sexp_unchecked(sexp: SEXP) -> Option<Self> {
         use crate::sys::R_ExternalPtrAddr_unchecked;
@@ -2232,15 +2180,10 @@ impl<T: TypedExternal> ExternalPtr<T> {
         }
         unsafe { stored_type_id_symbol(sexp) }?;
 
-        if is_type_erased::<T>() {
-            return Some(Self::from_borrowed_parts(sexp, unsafe {
-                NonNull::new_unchecked(any_raw.cast())
-            }));
+        if !is_type_erased::<T>() {
+            unsafe { &*any_raw }.downcast_ref::<RefCell<T>>()?;
         }
-
-        let any_box: &Box<dyn Any> = unsafe { &*any_raw };
-        let cell: &RefCell<T> = any_box.downcast_ref::<RefCell<T>>()?;
-        Some(Self::from_borrowed_parts(sexp, NonNull::from(cell)))
+        Some(Self::from_borrowed_parts(sexp))
     }
 
     /// Attempt to wrap a SEXP as an ExternalPtr, returning an error with type info on mismatch.
@@ -2309,14 +2252,12 @@ impl<T: TypedExternal> ExternalPtr<T> {
             unsafe { stored_type_id_symbol(sexp) }.ok_or(TypeMismatchError::InvalidTypeId)?;
 
         if is_type_erased::<T>() {
-            return Ok(Self::from_borrowed_parts(sexp, unsafe {
-                NonNull::new_unchecked(any_raw.cast())
-            }));
+            return Ok(Self::from_borrowed_parts(sexp));
         }
 
         let any_box: &Box<dyn Any> = unsafe { &*any_raw };
         match any_box.downcast_ref::<RefCell<T>>() {
-            Some(cell) => Ok(Self::from_borrowed_parts(sexp, NonNull::from(cell))),
+            Some(_) => Ok(Self::from_borrowed_parts(sexp)),
             None => {
                 // The stored type ID, for the diagnostic.
                 let found = symbol_name(stored);
@@ -2334,7 +2275,7 @@ impl<T: TypedExternal> ExternalPtr<T> {
     ///
     /// - `sexp` must be a valid EXTPTRSXP containing a `*mut Box<dyn Any>`
     ///   wrapping a `RefCell<T>`
-    /// - The caller must ensure exclusive ownership
+    /// - The caller must keep the SEXP rooted for the returned handle’s lifetime
     #[inline]
     pub unsafe fn from_sexp_unchecked(sexp: SEXP) -> Self {
         debug_assert_eq!(
@@ -2343,21 +2284,7 @@ impl<T: TypedExternal> ExternalPtr<T> {
             "from_sexp_unchecked: expected EXTPTRSXP, got {:?}",
             sexp.type_of()
         );
-        let any_raw = unsafe { R_ExternalPtrAddr(sexp) as *mut Box<dyn Any> };
-
-        let cached_ptr = if is_type_erased::<T>() {
-            // A type-erased handle never reads through `cached_ptr` (its
-            // methods read the address afresh), so a pointer without an
-            // address (restored from a saved session, or cleared) is accepted
-            // here: the downcast that follows refuses it with a clear error.
-            NonNull::new(any_raw.cast()).unwrap_or(NonNull::dangling())
-        } else {
-            debug_assert!(!any_raw.is_null(), "from_sexp_unchecked: null pointer");
-            let any_box: &Box<dyn Any> = unsafe { &*any_raw };
-            NonNull::from(unsafe { any_box.downcast_ref::<RefCell<T>>().unwrap_unchecked() })
-        };
-
-        Self::from_borrowed_parts(sexp, cached_ptr)
+        Self::from_borrowed_parts(sexp)
     }
     // endregion
 
@@ -2398,24 +2325,16 @@ impl ExternalPtr<()> {
     /// Uses `Any::is` for authoritative runtime type checking.
     #[inline]
     pub fn is<T: TypedExternal>(&self) -> bool {
-        self.downcast_cell::<T>().is_some()
+        self.stored_cell::<T>().is_some()
     }
 
-    /// The `RefCell` holding the stored value if it is a `T`.
-    ///
-    /// Uses `Any::downcast_ref` for authoritative runtime type checking. This
-    /// is where every generated method receiver (inherent and trait-impl) gets
-    /// the struct: it borrows the cell for the call.
+    /// The current cell's raw address for callers of the trait ABI.
+    /// A consuming method may replace it. Dereferencing it requires the
+    /// owner to remain rooted and the cell to remain in its slot.
     #[doc(hidden)]
     #[inline]
-    pub fn downcast_cell<T: TypedExternal>(&self) -> Option<&RefCell<T>> {
-        let any_raw = unsafe { R_ExternalPtrAddr(self.sexp) as *mut Box<dyn Any> };
-        if any_raw.is_null() {
-            return None;
-        }
-        unsafe { stored_type_id_symbol(self.sexp) }?;
-        let any_box: &Box<dyn Any> = unsafe { &*any_raw };
-        any_box.downcast_ref::<RefCell<T>>()
+    pub fn downcast_cell_ptr<T: TypedExternal>(&self) -> Option<*const RefCell<T>> {
+        self.stored_cell::<T>().map(ptr::from_ref)
     }
 
     /// Borrow the stored value if it is a `T`, like [`ExternalPtr::borrow`].
@@ -2428,7 +2347,7 @@ impl ExternalPtr<()> {
     /// is borrowed mutably.
     #[inline]
     pub fn downcast_ref<T: TypedExternal>(&self) -> Option<ExternalPtrRef<'_, T>> {
-        self.downcast_cell::<T>()
+        self.stored_cell::<T>()
             .map(|cell| ExternalPtrRef::from_guard(&self.sexp, borrow_value(cell)))
     }
 
@@ -2441,7 +2360,7 @@ impl ExternalPtr<()> {
     /// is borrowed.
     #[inline]
     pub fn downcast_mut<T: TypedExternal>(&self) -> Option<ExternalPtrMut<'_, T>> {
-        self.downcast_cell::<T>()
+        self.stored_cell::<T>()
             .map(|cell| ExternalPtrMut::from_guard(&self.sexp, borrow_value_mut(cell)))
     }
 }
@@ -2459,7 +2378,7 @@ impl ExternalPtr<()> {
 /// makes every later method call on the handle fail with a "consumed" error
 /// instead of a type mismatch; the finaliser drops the marker like any value.
 #[derive(Debug)]
-pub struct ConsumedSlot;
+pub struct ConsumedSlot(TypeId);
 
 /// Bound for the receiver of a **fallible** consuming method
 /// (`self -> Result<Self, E>` / `self -> Option<Self>`).
@@ -2568,18 +2487,18 @@ impl ExternalPtr<()> {
             return None;
         }
         // A running call's borrow points into the storage this replaces.
-        drop(borrow_value_mut(self.downcast_cell::<T>()?));
+        drop(borrow_value_mut(self.stored_cell::<T>()?));
         let any_box: &mut Box<dyn Any> = unsafe { &mut *any_raw };
-        let taken = std::mem::replace(any_box, Box::new(ConsumedSlot));
+        let taken = std::mem::replace(any_box, Box::new(ConsumedSlot(TypeId::of::<T>())));
         let cell = taken
             .downcast::<RefCell<T>>()
-            .expect("checked by `downcast_cell` above");
+            .expect("checked by `stored_cell` above");
         Some(cell.into_inner())
     }
 
     /// Put a value back into a slot emptied by [`Self::take_for_consuming`]
     /// (the write-back half of `self -> Self`). Replaces whatever the slot
-    /// holds; the `TypedExternal` tag in the `prot` slot is unchanged because
+    /// holds for the same Rust type; the `TypedExternal` tag in the `prot` slot is unchanged because
     /// the type is the same. The pending values of the value's
     /// [`Sidecar<T>`] fields (what the method set with `Sidecar::new`) are
     /// flushed into `prot`, on R's main thread; the other slots keep their
@@ -2596,16 +2515,25 @@ impl ExternalPtr<()> {
             "restore_after_consuming on a foreign external pointer"
         );
         // A running call's borrow points into the storage this replaces.
-        if let Some(cell) = self.downcast_cell::<T>() {
+        if let Some(cell) = self.stored_cell::<T>() {
             drop(borrow_value_mut(cell));
+        } else {
+            assert!(
+                unsafe { &*any_raw }
+                    .downcast_ref::<ConsumedSlot>()
+                    .is_some_and(|slot| slot.0 == TypeId::of::<T>()),
+                "restore_after_consuming type mismatch"
+            );
         }
         let any_box: &mut Box<dyn Any> = unsafe { &mut *any_raw };
-        *any_box = Box::new(RefCell::new(value));
+        let previous = mem::replace(any_box, Box::new(RefCell::new(value)));
         if T::R_SLOT_COUNT > 0 {
             // SAFETY: on R's main thread (checked by `with_r_thread`);
             // `any_raw` owns the `T` just stored, inside the live EXTPTRSXP.
             crate::with_r_thread(|| unsafe { init_sidecars::<T>(any_raw, self.sexp) });
         }
+        // A user destructor may reenter R. Publish the entire new value first.
+        drop(previous);
     }
 }
 
@@ -2860,7 +2788,7 @@ impl<T: TypedExternal + fmt::Debug> fmt::Debug for ExternalPtr<T> {
         if is_type_erased::<T>() {
             return f.write_str("<erased>");
         }
-        match self.cell().try_borrow() {
+        match self.value_cell().try_borrow() {
             Ok(value) => fmt::Debug::fmt(&*value, f),
             Err(_) => f.write_str("<borrowed>"),
         }
