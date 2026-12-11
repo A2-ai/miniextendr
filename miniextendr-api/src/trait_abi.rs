@@ -143,7 +143,7 @@ pub use view_data::TraitViewData;
 
 // Re-export commonly used items
 #[doc(hidden)]
-pub use conv::conversion_error_class;
+pub use crate::registry::conversion_error_class;
 pub use conv::{check_arity, from_sexp, missing_to_sexp, nil, to_sexp, try_from_sexp};
 
 // Re-export for use in macro-generated View method wrappers (Approach 1, issue #345).

@@ -10,6 +10,15 @@ use miniextendr_api::trait_abi::{check_arity, from_sexp};
 use miniextendr_api::unwind_protect::with_r_unwind_protect_shim;
 use miniextendr_api::{IntoR, SEXP, TryFromSexp};
 
+// Stand in for the package's miniextendr_init! entry. The macro expansions
+// below come from a manifest with no conversion-error classes of its own.
+#[miniextendr_api::linkme::distributed_slice(miniextendr_api::registry::MX_CONVERSION_ERROR_CLASS)]
+#[linkme(crate = miniextendr_api::linkme)]
+static PACKAGE_CLASSES: miniextendr_api::registry::ConversionErrorClassEntry =
+    miniextendr_api::registry::ConversionErrorClassEntry {
+        classes: &["linked_package_error"],
+    };
+
 static ERROR_DROPPED: AtomicBool = AtomicBool::new(false);
 
 pub struct Refusal;
@@ -224,7 +233,7 @@ fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 4]) {
             }
             assert!(parts.message.contains(param), "{}", parts.message);
             if param == "value" {
-                assert_eq!(parts.class, ["test_refusal"]);
+                assert_eq!(parts.class, ["test_refusal", "linked_package_error"]);
                 assert!(
                     parts.message.contains("classed refusal"),
                     "{}",
@@ -276,7 +285,7 @@ fn inherited_c_wrapper_keeps_custom_conversion_condition() {
             .get();
         let (kind, parts) = RCondition::from_tagged_sexp(value).unwrap().into_parts();
         assert_eq!(kind, "conversion");
-        assert_eq!(parts.class, ["test_refusal"]);
+        assert_eq!(parts.class, ["test_refusal", "linked_package_error"]);
         assert!(
             parts.message.contains("classed refusal"),
             "{}",

@@ -77,7 +77,7 @@ fn conversion_text(builder: &RustConversionBuilder, src: &str) -> String {
 /// arm names the parameter by its R formal (`_x` → `x`) in the
 /// `invalid '<p>' argument` prefix, passes the Rust type (with source spacing)
 /// as `e$rust_type` rather than in the message, probes without an
-/// expectation, and passes an empty crate class list by default (#1591).
+/// expectation, and reads the installed package's classes (#2155).
 #[test]
 fn test_conversion_err_arm_fallback_prefix_and_rust_type() {
     let s = conversion_text(&RustConversionBuilder::new(), "_nums: Hyperparams<i32>");
@@ -95,7 +95,7 @@ fn test_conversion_err_arm_fallback_prefix_and_rust_type() {
         "{s}"
     );
     assert!(
-        s.contains("\"nums\" , :: core :: option :: Option :: Some (\"Hyperparams<i32>\") , & []"),
+        s.contains("\"nums\" , :: core :: option :: Option :: Some (\"Hyperparams<i32>\") , :: miniextendr_api :: registry :: conversion_error_class ()"),
         "{s}"
     );
     assert!(!s.contains("failed to convert"), "{s}");
@@ -365,13 +365,10 @@ fn test_borrowed_bindings_are_typed_with_erased_lifetimes() {
     }
 }
 
-/// The crate-level `conversion_error_class` is emitted into every arm.
+/// Each error arm reads the package's registered classes.
 #[test]
-fn test_conversion_err_arm_carries_the_crate_class() {
-    let builder = RustConversionBuilder::new().with_conversion_error_class(vec![
-        "pkg_error_argument".to_string(),
-        "pkg_error".to_string(),
-    ]);
+fn test_conversion_err_arm_reads_the_package_classes() {
+    let builder = RustConversionBuilder::new();
     for src in ["x: i32", "x: &[f64]", "s: &str"] {
         let param = parse_param(src);
         let syn::FnArg::Typed(pat_type) = param else {
@@ -380,7 +377,7 @@ fn test_conversion_err_arm_carries_the_crate_class() {
         let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
         let s = builder.build_conversion(&pat_type, &sexp_ident)[0].to_string();
         assert!(
-            s.contains("& [\"pkg_error_argument\" , \"pkg_error\"]"),
+            s.contains(":: miniextendr_api :: registry :: conversion_error_class ()"),
             "{src}: {s}"
         );
     }
@@ -629,9 +626,7 @@ fn test_layered_choice_err_arm_is_the_argument_error() {
             false,
         ),
     ] {
-        let builder = RustConversionBuilder::new()
-            .with_layered_choice("mode".to_string(), leaf)
-            .with_conversion_error_class(vec!["pkg_error_argument".to_string()]);
+        let builder = RustConversionBuilder::new().with_layered_choice("mode".to_string(), leaf);
         let s = conversion_text(&builder, src);
         assert!(s.contains("match_arg_"), "{src}: {s}");
         assert!(
@@ -646,7 +641,7 @@ fn test_layered_choice_err_arm_is_the_argument_error() {
         );
         assert!(
             s.contains(&format!(
-                "\"mode\" , :: core :: option :: Option :: Some (\"{rust_type}\") , & [\"pkg_error_argument\"]"
+                "\"mode\" , :: core :: option :: Option :: Some (\"{rust_type}\") , :: miniextendr_api :: registry :: conversion_error_class ()"
             )),
             "{src}: {s}"
         );
@@ -738,9 +733,7 @@ fn test_either_choice_err_arm_names_the_whole_parameter() {
             ", or a number",
         ),
     ] {
-        let builder = RustConversionBuilder::new()
-            .with_layered_choice("mode".to_string(), leaf)
-            .with_conversion_error_class(vec!["pkg_error_argument".to_string()]);
+        let builder = RustConversionBuilder::new().with_layered_choice("mode".to_string(), leaf);
         let s = conversion_text(&builder, src);
         assert!(s.contains("match_arg_either_or"), "{src}: {s}");
         assert!(
@@ -757,7 +750,7 @@ fn test_either_choice_err_arm_names_the_whole_parameter() {
         let rust_type = src.trim_start_matches("mode: ");
         assert!(
             s.contains(&format!(
-                "\"mode\" , :: core :: option :: Option :: Some (\"{rust_type}\") , & [\"pkg_error_argument\"]"
+                "\"mode\" , :: core :: option :: Option :: Some (\"{rust_type}\") , :: miniextendr_api :: registry :: conversion_error_class ()"
             )),
             "{src}: {s}"
         );
@@ -954,7 +947,7 @@ fn no_na_checks_the_converted_value() {
         assert!(s.contains(&check), "{src}: {s}");
         assert!(
             s.contains(&format!(
-                "arg_check_condition_value (\"{message}\" , \"x\" , & [] , :: core :: option :: Option :: Some (__miniextendr_call) ,)"
+                "arg_check_condition_value (\"{message}\" , \"x\" , :: miniextendr_api :: registry :: conversion_error_class () , :: core :: option :: Option :: Some (__miniextendr_call) ,)"
             )),
             "{src}: {s}"
         );
@@ -981,12 +974,11 @@ fn no_na_check_is_type_driven_not_name_matched() {
 #[test]
 fn no_na_check_uses_the_custom_message_and_crate_class() {
     let builder = RustConversionBuilder::new()
-        .with_no_na("dose".to_string(), Some("need a dose".to_string()))
-        .with_conversion_error_class(vec!["pkg_error_argument".to_string()]);
+        .with_no_na("dose".to_string(), Some("need a dose".to_string()));
     let s = conversion_text(&builder, "dose: AsNumeric");
     assert!(
         s.contains(
-            "arg_check_condition_value (\"need a dose\" , \"dose\" , & [\"pkg_error_argument\"] , :: core :: option :: Option :: Some (__miniextendr_call) ,)"
+            "arg_check_condition_value (\"need a dose\" , \"dose\" , :: miniextendr_api :: registry :: conversion_error_class () , :: core :: option :: Option :: Some (__miniextendr_call) ,)"
         ),
         "{s}"
     );
@@ -1198,7 +1190,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
         "{s}"
     );
     assert!(
-        s.contains("arg_check_condition_value (\"argument \\\"cond\\\" is missing, with no default\" , \"cond\" , & [] , :: core :: option :: Option :: Some (__miniextendr_call) ,)"),
+        s.contains("arg_check_condition_value (\"argument \\\"cond\\\" is missing, with no default\" , \"cond\" , :: miniextendr_api :: registry :: conversion_error_class () , :: core :: option :: Option :: Some (__miniextendr_call) ,)"),
         "{s}"
     );
     assert!(!s.contains("TryFromSexp"), "{s}");

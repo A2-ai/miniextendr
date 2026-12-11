@@ -771,7 +771,7 @@ fn declaration_shim_conversion_errors_take_the_implementers_class() {
         }
     };
     let text = generate_trait_abi(&declaration).to_string();
-    let read = ":: miniextendr_api :: trait_abi :: conversion_error_class ()";
+    let read = ":: miniextendr_api :: registry :: conversion_error_class ()";
     assert_eq!(text.matches(read).count(), 1, "{text}");
     assert!(
         !text.contains("& [] , :: miniextendr_api :: __mx_conversion_err_parts"),
