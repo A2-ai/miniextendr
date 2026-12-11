@@ -1490,7 +1490,9 @@ NULL",
     assert!(result.contains("#' @name hidden\n"));
     assert_eq!(result.matches("#' @name mixed\n").count(), 1);
     assert!(result.contains("mixed()` is an S7 generic"));
-    assert!(result.contains("@rawNamespace export(mixed)"));
+    assert!(result.contains(r#"if (!base::exists("mixed", inherits = FALSE)) "@noRd""#));
+    assert!(!result.contains("@rawNamespace export(mixed)"));
+    assert!(!result.contains(r#"base::exists("shared""#));
 }
 
 #[test]
