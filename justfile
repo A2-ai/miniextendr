@@ -1354,9 +1354,9 @@ user-skills-check:
 templates-approve:
     set -euo pipefail
 
-    mkdir -p "$(dirname "{{patch_file}}")"
-
-    tmp="$(mktemp -d)"
+    patch_dir="$(dirname "{{patch_file}}")"
+    mkdir -p "$patch_dir"
+    tmp="$(mktemp -d "$patch_dir/.templates-XXXXXXXX")"
     trap 'rm -rf "$tmp"' EXIT
     mkdir -p "$tmp/a" "$tmp/b"
 
@@ -1379,7 +1379,11 @@ templates-approve:
 
     # diff exits 1 when differences exist; that's expected here.
     # -U2 = 2 context lines (default is 3)
-    (cd "$tmp" && diff -ruN -U2 a b) > "{{patch_file}}" || true
+    (
+      cd "$tmp"
+      diff -ruN -U2 a b || [[ $? -eq 1 ]]
+    ) > "$tmp/delta"
+    mv "$tmp/delta" "{{patch_file}}"
     echo "Wrote {{patch_file}}"
 
 # Verify: upstream snapshot + approved patch == inst/templates
