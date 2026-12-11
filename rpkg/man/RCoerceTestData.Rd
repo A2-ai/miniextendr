@@ -24,7 +24,7 @@ new_rcoercetestdata(names, values)
 
 \method{as_list}{RCoerceTestData}(x, ...)
 
-\method{as_character}{RCoerceTestData}(x, ...)
+\method{as_character}{RCoerceTestData}(x, style = c("Summary", "Names"), separator = ", ", ...)
 
 \method{as_numeric}{RCoerceTestData}(x, ...)
 
@@ -34,7 +34,7 @@ new_rcoercetestdata(names, values)
 
 \method{as.list}{RCoerceTestData}(x, ...)
 
-\method{as.character}{RCoerceTestData}(x, ...)
+\method{as.character}{RCoerceTestData}(x, style = c("Summary", "Names"), separator = ", ", ...)
 
 \method{as.double}{RCoerceTestData}(x, ...)
 
@@ -50,6 +50,10 @@ RCoerceTestData
 \item{x}{An object.}
 
 \item{...}{Additional arguments.}
+
+\item{style}{Summary of the object or its names alone.}
+
+\item{separator}{Text between successive names.}
 }
 \description{
 Test type for as.data.frame, as.list, and as.character methods
@@ -76,8 +80,6 @@ S3 generic for \code{as_character}
 
 Convert to character representation.
 
-Returns a single string describing the data.
-
 S3 generic for \code{as_numeric}
 
 Convert to numeric vector.
@@ -99,8 +101,6 @@ Convert to list.
 Creates a list with "names" and "values" elements.
 
 Convert to character representation.
-
-Returns a single string describing the data.
 
 Convert to numeric vector.
 

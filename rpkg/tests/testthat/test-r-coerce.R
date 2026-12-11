@@ -43,6 +43,15 @@ test_that("as.character.RCoerceTestData works", {
   expect_match(chr, "2 items")
 })
 
+test_that("coercion methods apply their choice and NA checks", {
+  obj <- RCoerceTestData$new(c("Alice", "Bob"), c(1, 2))
+  method <- getS3method("as.character", "RCoerceTestData")
+  expect_identical(eval(formals(method)$style, baseenv()), c("Summary", "Names"))
+  expect_identical(as.character(obj, style = "Nam", separator = " / "), "Alice / Bob")
+  expect_error(as.character(obj, style = "other"), "should be one of", fixed = TRUE)
+  expect_error(as.character(obj, separator = NA_character_), "'separator' must not", fixed = TRUE)
+})
+
 test_that("as.numeric.RCoerceTestData works", {
   obj <- RCoerceTestData$new(c("a", "b", "c"), c(1.5, 2.5, 3.5))
 

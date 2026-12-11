@@ -4493,12 +4493,8 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
     let class_name = parsed_impl.class_name();
     let type_ident = &parsed_impl.type_ident;
 
-    // Check if class has @noRd - if so, skip documentation
-    let class_doc_tags = &parsed_impl.doc_tags;
-    let class_has_no_rd = crate::roxygen::has_roxygen_tag(class_doc_tags, "noRd");
-    let class_has_internal = crate::roxygen::has_roxygen_tag(class_doc_tags, "keywords internal")
-        || parsed_impl.internal;
-    let should_export = !class_has_no_rd && !class_has_internal && !parsed_impl.noexport;
+    let class_has_no_rd = crate::roxygen::has_roxygen_tag(&parsed_impl.doc_tags, "noRd")
+        || (parsed_impl.noexport && !parsed_impl.internal);
 
     let mut lines = Vec::new();
 
@@ -4509,13 +4505,8 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
             None => continue,
         };
 
-        // Build method context for .Call generation
-        // No choice formal and no prelude here (#1830), so a `Missing<..>`
-        // choice parameter forwards only an omitted argument as absent, not
-        // its choice vector (#2152).
         let ctx = MethodContext::new(method, type_ident)
-            .with_impl_preconditions(parsed_impl.preconditions)
-            .without_prelude();
+            .with_impl_preconditions(parsed_impl.preconditions);
 
         // Normalize coercion target for R generic name.
         // `as.numeric()` is a thin base-R wrapper that dispatches via the internal
@@ -4568,27 +4559,25 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
             lines.extend(crate::roxygen::method_source_tag(type_ident, &method.ident));
         }
 
-        // Export and method registration
-        if should_export {
+        // Register internal and explicitly undocumented methods for S3 dispatch.
+        // A noexport class keeps the local function and omits the registration.
+        if !parsed_impl.noexport {
+            if class_has_no_rd {
+                lines.push("#' @noRd".to_string());
+            }
+            lines.push(format!("#' @method {} {}", r_generic, class_name));
             lines.push("#' @export".to_string());
         }
-        lines.push(format!("#' @method {} {}", r_generic, class_name));
 
-        // Function signature: always takes x and ... for S3 method compatibility
-        // Additional parameters from the method are included
-        let r_formals = method.formals();
-        let method_params = crate::r_wrapper_builder::build_r_formals_from_sig(
-            &method.sig,
-            &r_formals,
-            &r_formals.rekey(method.param_defaults.clone()),
-        );
-        let formals = if method_params.is_empty() {
+        let formals = if ctx.params.is_empty() {
             "x, ...".to_string()
+        } else if method.has_dots {
+            format!("x, {}", ctx.params)
         } else {
-            format!("x, {}, ...", method_params)
+            format!("x, {}, ...", ctx.params)
         };
-
         lines.push(format!("{} <- function({}) {{", s3_method_name, formals));
+        ctx.emit_method_prelude(&mut lines, "  ", &s3_method_name, &formals);
 
         // Build the .Call() invocation
         let call = ctx.instance_call("x");

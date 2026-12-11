@@ -472,8 +472,7 @@ impl<'a> MethodContext<'a> {
     }
 
     /// For a body that calls the method without its prelude
-    /// ([`Self::match_arg_prelude`]): an `as = "..."` coercion method
-    /// (#1830) or an S7 property getter / setter lambda. [`Self::args`] then
+    /// ([`Self::match_arg_prelude`]): an S7 property getter or setter lambda. [`Self::args`] then
     /// reads no `.mx_absent_<p>` flag, which only the prelude binds (#2182),
     /// so a `Missing<..>` choice is forwarded as omitted only when it is.
     pub fn without_prelude(mut self) -> Self {
