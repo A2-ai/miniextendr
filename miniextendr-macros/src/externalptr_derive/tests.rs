@@ -269,7 +269,7 @@ fn r_data_name_renames_the_r_field_only() {
     );
     assert!(s7.contains("    keys = S7::new_property("), "{s7}");
 
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(out.contains("Engine_get_keys <- function(x)"), "{out}");
     assert!(
         out.contains("Engine_set_keys <- function(x, value)"),
@@ -430,7 +430,7 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
         "{helpers}"
     );
 
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(out.contains("Engine_get_group_by <- function(x)"), "{out}");
     assert!(!out.contains("Engine_set_group_by"), "{out}");
     assert!(
@@ -618,7 +618,7 @@ fn restored_options_reach_the_typed_external_impl() {
         "#[externalptr(s3, restored(class = [\"pkg_saved\", \"pkg_error\"], message = \"saved; rebuild it\"))] struct E { n: i32 }",
     )
     .unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains(
             "const RESTORED_ERROR_CLASS : & 'static [& 'static str] = & [\"pkg_saved\" , \"pkg_error\"] ;"
@@ -632,7 +632,7 @@ fn restored_options_reach_the_typed_external_impl() {
         "{out}"
     );
     let input: syn::DeriveInput = syn::parse_str("struct E { n: i32 }").unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(!out.contains("RESTORED_ERROR_"), "{out}");
 }
 
@@ -646,7 +646,7 @@ fn sidecar_slots_are_named_by_the_r_name() {
         "struct E { #[r_data] keys: Sidecar<Vec<i32>>, #[r_data(name = \"n.rows\")] r_rows: Sidecar<i32> }",
     )
     .unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains(
             "const SIDECAR_NAMES : & 'static [& 'static str] = & [\"keys\" , \"n.rows\"] ;"
@@ -703,7 +703,7 @@ fn restored_no_handle_option() {
     let input: syn::DeriveInput =
         syn::parse_str("#[externalptr(restored(no_handle = \"no engine\"))] struct E { n: i32 }")
             .unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains(
             "const NO_HANDLE_MESSAGE : :: core :: option :: Option < & 'static str > = :: core :: option :: Option :: Some (\"no engine\") ;"
@@ -711,7 +711,7 @@ fn restored_no_handle_option() {
         "{out}"
     );
     let input: syn::DeriveInput = syn::parse_str("struct E { n: i32 }").unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(!out.contains("NO_HANDLE_MESSAGE"), "{out}");
 }
 
@@ -721,7 +721,7 @@ fn restored_no_handle_option() {
 #[test]
 fn snapshot_probe_and_registration() {
     let input: syn::DeriveInput = syn::parse_str("struct E { n: i32 }").unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(out.contains("fn __mx_snapshot ()"), "{out}");
     assert!(out.contains("SnapshotProbe :: < Self >"), "{out}");
     assert!(out.contains("__mx_register_snapshot :: < E >"), "{out}");
@@ -808,7 +808,7 @@ fn field_error_and_every_read_options() {
 
     let source = "#[externalptr(s3, field_error(class = [\"pkg_config\", \"pkg_error\"]), restored(refuse = \"every_read\"))] \
                       struct Engine { #[r_data] r: RSidecar, #[r_data] pub keys: Sidecar<Vec<i32>> }";
-    let out = super::derive_external_ptr(syn::parse_str(source).unwrap(), true)
+    let out = super::derive_external_ptr(syn::parse_str(source).unwrap())
         .unwrap()
         .to_string();
     assert!(
@@ -837,7 +837,6 @@ fn field_error_and_every_read_options() {
             "struct Engine { #[r_data] r: RSidecar, #[r_data] pub keys: Sidecar<Vec<i32>> }",
         )
         .unwrap(),
-        true,
     )
     .unwrap()
     .to_string();
@@ -877,7 +876,6 @@ fn standalone_accessors_come_exported_and_internal() {
     }
     let out = super::derive_external_ptr(
         syn::parse_str("struct T { #[r_data] r: RSidecar, #[r_data] pub f: i32 }").unwrap(),
-        true,
     )
     .unwrap()
     .to_string();
@@ -982,7 +980,7 @@ fn sidecar_fields_number_their_own_positions() {
         }
     );
 
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains("const R_SLOT_COUNT : usize = 2usize ;"),
         "{out}"
@@ -1077,7 +1075,7 @@ fn sidecar_access_options_select_the_accessors() {
             set: true
         }
     );
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains(
             "pub fn keys (ptr : & impl :: miniextendr_api :: externalptr :: SidecarOwner < Self >) -> Vec < i32 >"
@@ -1229,7 +1227,7 @@ fn read_only_fields_get_a_getter_and_a_refusing_setter_arm() {
     assert_eq!(setters, [false, false, false, true]);
     assert!(info.slots[0].read_only && info.slots[1].read_only);
 
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     for field in ["level", "r_keys", "n"] {
         assert!(
             !out.contains(&crate::naming::sidecar_setter_c_name("Engine", field)),
@@ -1327,7 +1325,7 @@ fn standalone_accessors_come_without_setters_for_the_read_only_form() {
              #[r_data(read_only)] pub level: i32, #[r_data] pub base: i32 }",
     )
     .unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(out.contains("internal_read_only :"), "{out}");
     // Exported, internal and read-only renderings each read both fields;
     // only the first two write `base`.
@@ -1460,7 +1458,7 @@ fn read_only_fields_get_refusing_bindings_and_setterless_properties() {
              #[r_data(read_only)] pub level: i32, #[r_data] pub base: i32 }",
     )
     .unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(
         out.contains("field_name : \"level\" , prop_doc : \"(undocumented sidecar property)\" , read_only : true"),
         "{out}"
@@ -1570,7 +1568,7 @@ fn null_if_none_fields_read_null_for_none() {
     let plain = super::generate_setter_body(&struct_name, &info.slots[1]).to_string();
     assert_eq!(setter.replace("label", "plain"), plain);
 
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert_eq!(out.matches(wrap).count(), 2, "{out}");
     assert!(out.contains("Engine_get_code.id <- function(x)"), "{out}");
     assert!(!out.contains("Engine_set_code.id"), "{out}");
@@ -1691,12 +1689,12 @@ fn field_syntax_helpers_follow_the_r_accessors() {
             "{attr} struct Engine {{ #[r_data] _r: RSidecar, #[r_data] pub count: i32 }}"
         ))
         .unwrap();
-        let out = super::derive_external_ptr(input, true).unwrap().to_string();
+        let out = super::derive_external_ptr(input).unwrap().to_string();
         assert!(out.contains(".rdata_fields_Engine"), "{attr}: {out}");
     }
     let input: syn::DeriveInput =
         syn::parse_str("struct Engine { #[r_data] pub count: i32 }").unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(!out.contains(".rdata_"), "{out}");
 }
 
@@ -1704,7 +1702,7 @@ fn field_syntax_helpers_follow_the_r_accessors() {
 fn no_sidecar_fields_emit_no_count_or_hook() {
     let input: syn::DeriveInput =
         syn::parse_str("struct Plain { #[r_data] _r: RSidecar, #[r_data] pub a: i32 }").unwrap();
-    let out = super::derive_external_ptr(input, true).unwrap().to_string();
+    let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(!out.contains("R_SLOT_COUNT"), "{out}");
     assert!(!out.contains("__mx_visit_sidecars"), "{out}");
     assert!(!out.contains("sidecar_get"), "{out}");
@@ -1743,7 +1741,7 @@ fn r_views_in_plain_fields_are_refused_recursively() {
         "Nullable<Vec<DataFrame>>",
     ] {
         let input = syn::parse_str(&format!("struct Bad {{ #[r_data] pub value: {ty} }}")).unwrap();
-        let err = super::derive_external_ptr(input, true).unwrap_err();
+        let err = super::derive_external_ptr(input).unwrap_err();
         assert!(err.to_string().contains("is not rooted"), "{ty}: {err}");
         assert!(err.to_string().contains("Sidecar<"), "{ty}: {err}");
     }
@@ -1794,4 +1792,28 @@ fn bare_sexp_sidecar_field_is_refused() {
         message.contains("Declare the field as `Sidecar<SEXP>`"),
         "{message}"
     );
+}
+
+/// `#[externalptr(no_into_r)]` leaves out `IntoExternalPtr` and the `Vec<T>`
+/// element conversion, keeping the rest; it combines with other options and
+/// may be repeated, as the `prefer = "native"` shorthand adds its own (#1283).
+#[test]
+fn no_into_r_leaves_out_the_into_r_impls() {
+    let derive = |source: &str| {
+        super::derive_external_ptr(syn::parse_str(source).unwrap())
+            .unwrap()
+            .to_string()
+    };
+    let default = derive("struct P { n: i32 }");
+    assert!(default.contains("IntoExternalPtr for P"), "{default}");
+    assert!(default.contains("IntoRVecElement for P"), "{default}");
+    for source in [
+        "#[externalptr(no_into_r)] struct P { n: i32 }",
+        "#[externalptr(no_into_r)] #[externalptr(s3, no_into_r)] struct P { n: i32 }",
+    ] {
+        let out = derive(source);
+        assert!(!out.contains("IntoExternalPtr for P"), "{out}");
+        assert!(!out.contains("IntoRVecElement for P"), "{out}");
+        assert!(out.contains("TypedExternal for P"), "{out}");
+    }
 }

@@ -280,6 +280,9 @@ struct ExternalPtrAttrs {
     /// read_only_hint = ...)`: the field methods' own errors (#1899, #1920,
     /// #2112, #2268).
     field_error: FieldErrorOptions,
+    /// `no_into_r`: leave out `IntoExternalPtr` and the `Vec<T>` element
+    /// conversion, so the type can take another `IntoR` (#1283).
+    no_into_r: bool,
 }
 
 /// `#[externalptr(field_error(class = ..., message = ..., no_field_hint = ...,
@@ -318,6 +321,9 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
     let mut class_system = ClassSystem::Env; // Default
     let mut restored: Option<RestoredOptions> = None;
     let mut field_error: Option<FieldErrorOptions> = None;
+    // Not refused when repeated: `#[miniextendr(prefer = "native")]` writes
+    // it, and the user may have written it too.
+    let mut no_into_r = false;
 
     for attr in &input.attrs {
         if attr.path().is_ident("externalptr") {
@@ -335,6 +341,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
                     "s4" => class_system = ClassSystem::S4,
                     "s7" => class_system = ClassSystem::S7,
                     "vctrs" => class_system = ClassSystem::Vctrs,
+                    "no_into_r" => no_into_r = true,
                     "restored" => {
                         if restored.is_some() {
                             return Err(meta.error("`restored(...)` is given twice"));
@@ -351,7 +358,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
                         return Err(syn::Error::new_spanned(
                             &meta.path,
                             format!(
-                                "unknown `externalptr` option '{}'; expected a class system (env, r6, s3, s4, s7, vctrs), `restored(class = ..., message = ..., refuse = ...)` or `field_error(class = ..., message = ...)`",
+                                "unknown `externalptr` option '{}'; expected a class system (env, r6, s3, s4, s7, vctrs), `no_into_r`, `restored(class = ..., message = ..., refuse = ...)` or `field_error(class = ..., message = ...)`",
                                 ident_str
                             ),
                         ));
@@ -366,6 +373,7 @@ fn parse_externalptr_attrs(input: &DeriveInput) -> syn::Result<ExternalPtrAttrs>
         class_system,
         restored: restored.unwrap_or_default(),
         field_error: field_error.unwrap_or_default(),
+        no_into_r,
     })
 }
 
@@ -2704,23 +2712,21 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 /// 4. Generates `IntoExternalPtr` marker impl (enables `IntoR` blanket impl)
 ///    and a concrete `IntoRVecElement` impl (enables the `IntoR for Vec<T>`
 ///    blanket, so `-> Vec<MyType>` returns a `VECSXP` of external pointers —
-///    #1284). Both are suppressed when `emit_into_r_marker` is `false`, which
-///    the struct-level `#[miniextendr(prefer = "native")]` path uses so its
-///    concrete `AsRNative` `IntoR` does not collide with the blanket
-///    `IntoExternalPtr` `IntoR` (E0119, #1283).
+///    #1284). `#[externalptr(no_into_r)]` leaves both out, so another
+///    `IntoR` (the struct-level `#[miniextendr(prefer = "native")]` path's
+///    concrete `AsRNative` one, a Prefer derive, a hand-written impl) does not
+///    collide with the blanket `IntoExternalPtr` `IntoR` (E0119, #1283).
 /// 5. Generates sidecar accessor FFI functions, registration constants, and R wrappers.
 ///
 /// Returns the combined token stream of all generated items.
-pub fn derive_external_ptr(
-    input: DeriveInput,
-    emit_into_r_marker: bool,
-) -> syn::Result<TokenStream> {
+pub fn derive_external_ptr(input: DeriveInput) -> syn::Result<TokenStream> {
     // Parse the class system and the restored refusal's classes / message
     // from the #[externalptr(...)] attribute
     let ExternalPtrAttrs {
         class_system,
         restored,
         field_error,
+        no_into_r,
     } = parse_externalptr_attrs(&input)?;
 
     // Parse sidecar information from struct fields
@@ -2730,7 +2736,7 @@ pub fn derive_external_ptr(
         generate_typed_external(&input, &sidecar_info, &restored, &field_error, None, true);
     let snapshot_registration = generate_snapshot_registration(&input);
     let sidecar_rust_accessors = generate_sidecar_rust_accessors(&input, &sidecar_info);
-    let (into_external_ptr, into_r_vec_element) = if emit_into_r_marker {
+    let (into_external_ptr, into_r_vec_element) = if !no_into_r {
         (
             generate_into_external_ptr(&input),
             generate_into_r_vec_element(&input),

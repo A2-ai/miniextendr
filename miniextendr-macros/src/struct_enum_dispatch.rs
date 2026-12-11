@@ -300,9 +300,11 @@ fn expand_struct(
     }
 
     if attrs.prefer.as_deref() == Some("native") {
-        // Keep the sidecar and typed handle. PreferRNativeType owns IntoR (#1283).
+        // Keep the sidecar and typed handle. PreferRNativeType owns IntoR
+        // (#1283). The helper attribute follows the derive that declares it.
         quote::quote! {
-            #[derive(::miniextendr_api::__MxNativeExternalPtr, ::miniextendr_api::PreferRNativeType)]
+            #[derive(::miniextendr_api::ExternalPtr, ::miniextendr_api::PreferRNativeType)]
+            #[externalptr(no_into_r)]
             #item_struct
         }
     } else {

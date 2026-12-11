@@ -123,7 +123,7 @@ pub use as_integer::{AsInteger, AsIntegerVec};
 pub use as_numeric::{AsNumeric, AsNumericVec};
 
 use crate::RNativeType;
-use crate::externalptr::{ExternalPtr, IntoExternalPtr};
+use crate::externalptr::{ExternalPtr, TypedExternal};
 use crate::into_r::IntoR;
 use crate::list::{IntoList, List};
 use crate::named_vector::AtomicElement;
@@ -408,14 +408,15 @@ pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SE
 /// Wrap a value and convert it to an R external pointer when returned from Rust.
 ///
 /// Use this wrapper when you want to return a Rust value as an opaque pointer
-/// that R code can pass back to Rust functions later.
+/// that R code can pass back to Rust functions later. It needs only
+/// [`TypedExternal`], so it also applies to a type whose default `IntoR` is
+/// something else (`#[externalptr(no_into_r)]`).
 ///
 /// # Example
 ///
 /// ```ignore
+/// #[derive(ExternalPtr)]
 /// struct Connection { handle: u64 }
-///
-/// impl IntoExternalPtr for Connection { /* ... */ }
 ///
 /// #[miniextendr]
 /// fn open_connection(path: &str) -> AsExternalPtr<Connection> {
@@ -424,15 +425,15 @@ pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SE
 /// // In R: open_connection("foo") returns an external pointer
 /// ```
 #[derive(Debug, Clone, Copy)]
-pub struct AsExternalPtr<T: IntoExternalPtr>(pub T);
+pub struct AsExternalPtr<T: TypedExternal>(pub T);
 
-impl<T: IntoExternalPtr> From<T> for AsExternalPtr<T> {
+impl<T: TypedExternal> From<T> for AsExternalPtr<T> {
     fn from(value: T) -> Self {
         AsExternalPtr(value)
     }
 }
 
-impl<T: IntoExternalPtr> IntoR for AsExternalPtr<T> {
+impl<T: TypedExternal> IntoR for AsExternalPtr<T> {
     type Error = std::convert::Infallible;
 
     #[inline]
@@ -896,7 +897,7 @@ impl<T: IntoList> AsListExt for T {}
 
 /// Extension trait for wrapping values as [`AsExternalPtr`].
 ///
-/// This trait is automatically implemented for all types that implement [`IntoExternalPtr`].
+/// This trait is automatically implemented for all types that implement [`TypedExternal`].
 ///
 /// # Example
 ///
@@ -909,14 +910,14 @@ impl<T: IntoList> AsListExt for T {}
 /// let conn = Connection { handle: 42 };
 /// let wrapped: AsExternalPtr<Connection> = conn.wrap_external_ptr();
 /// ```
-pub trait AsExternalPtrExt: IntoExternalPtr + Sized {
+pub trait AsExternalPtrExt: TypedExternal + Sized {
     /// Wrap `self` in [`AsExternalPtr`] for R external pointer conversion.
     fn wrap_external_ptr(self) -> AsExternalPtr<Self> {
         AsExternalPtr(self)
     }
 }
 
-impl<T: IntoExternalPtr> AsExternalPtrExt for T {}
+impl<T: TypedExternal> AsExternalPtrExt for T {}
 
 /// Extension trait for wrapping values as [`AsRNative`].
 ///

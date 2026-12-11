@@ -2682,6 +2682,19 @@ pub fn derive_is_na(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// let ptr = ExternalPtr::new(MyData { value: 42 });
 /// ```
 ///
+/// # Another `IntoR`
+///
+/// The derive also implements `IntoExternalPtr`, whose blanket `IntoR`
+/// returns the value as an external pointer. `#[externalptr(no_into_r)]`
+/// leaves that out, so the type can take another `IntoR`, such as a Prefer
+/// derive's; `AsExternalPtr` still returns it as a pointer:
+///
+/// ```ignore
+/// #[derive(ExternalPtr, IntoList, PreferList)]
+/// #[externalptr(no_into_r)]
+/// struct Config { name: String }
+/// ```
+///
 /// # Trait ABI
 ///
 /// Trait dispatch wrappers are automatically generated:
@@ -2720,18 +2733,7 @@ pub fn derive_is_na(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn derive_external_ptr(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
 
-    externalptr_derive::derive_external_ptr(input, true)
-        .unwrap_or_else(|e| e.into_compile_error())
-        .into()
-}
-
-/// ExternalPtr storage for the native-preference shorthand. The companion
-/// native derive supplies the return conversion.
-#[doc(hidden)]
-#[proc_macro_derive(__MxNativeExternalPtr, attributes(externalptr, r_data))]
-pub fn derive_native_external_ptr(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let input = syn::parse_macro_input!(input as syn::DeriveInput);
-    externalptr_derive::derive_external_ptr(input, false)
+    externalptr_derive::derive_external_ptr(input)
         .unwrap_or_else(|e| e.into_compile_error())
         .into()
 }
