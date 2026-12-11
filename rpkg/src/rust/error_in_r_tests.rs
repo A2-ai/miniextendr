@@ -111,6 +111,19 @@ impl ErrorInRCounter {
         self.value += 1;
     }
 
+    /// Poll for an R interrupt while holding a mutable borrow.
+    /// @param ready Path created after the method enters its loop.
+    fn wait_for_interrupt(&mut self, ready: &str) {
+        self.value += 1;
+        std::fs::write(ready, []).expect("create interrupt-test marker");
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(30) {
+            miniextendr_api::check_user_interrupt();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no interrupt reached the checkpoint");
+    }
+
     /// Deliberately panic in a method.
     fn panic_method(&self) -> i32 {
         panic!("method panic in error_in_r")

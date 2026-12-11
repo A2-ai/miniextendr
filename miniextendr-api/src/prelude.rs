@@ -115,7 +115,7 @@ pub use crate::{
 // endregion
 
 // region: R's main thread
-pub use crate::with_r_thread;
+pub use crate::{check_user_interrupt, with_r_thread};
 // endregion
 
 // region: Error handling and console output
