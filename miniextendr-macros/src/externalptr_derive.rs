@@ -1674,13 +1674,13 @@ fn generate_class_integration_r_code(
                     "  cls$set(\"active\", \"{field}\", function(value) {{\n\
                      \x20   if (missing(value)) {{\n\
                      \x20     .val <- .Call({getter_c}, private$.ptr, FALSE)\n\
-                     {getter_guard}\n\
-                     \x20     .val\n\
+                     {getter_return}\n\
                      \x20   }} else {{\n\
                      {write}\
                      \x20   }}\n\
                      \x20 }}, overwrite = TRUE)\n",
-                    getter_guard = guard("      "),
+                    getter_return =
+                        crate::method_return_builder::plain_return("      ", "sys.call()"),
                 ));
             }
             code.push_str("}\n");
@@ -1733,11 +1733,11 @@ fn generate_class_integration_r_code(
                     "    {field} = S7::new_property(\n\
                      \x20       getter = function(self) {{\n\
                      \x20         .val <- .Call({getter_c}, self@.ptr, FALSE)\n\
-                     {getter_guard}\n\
-                     \x20         .val\n\
+                     {getter_return}\n\
                      \x20       }}{setter}\n\
                      \x20   ){comma}\n",
-                    getter_guard = guard("          "),
+                    getter_return =
+                        crate::method_return_builder::plain_return("          ", "sys.call()"),
                 ));
             }
             code.push_str(")\n");

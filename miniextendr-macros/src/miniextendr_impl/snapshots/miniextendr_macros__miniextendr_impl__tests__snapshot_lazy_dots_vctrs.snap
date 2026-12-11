@@ -48,8 +48,7 @@ vec_cast.Percent.Percent <- function(x, to, ...) x
 percent_extra <- function(x, ...) {
   if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
   .val <- .Call(C_miniextendr_macros_Percent__extra, .call = sys.call(), x, environment())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 # Percent::format_percent (<unspecified>:1:1)
@@ -62,6 +61,5 @@ percent_extra <- function(x, ...) {
 format.Percent <- function(x, ...) {
   if (!isTRUE(is.double(x))) .miniextendr_arg_error("x", "must be double")
   .val <- .Call(C_miniextendr_macros_Percent__format_percent, .call = sys.call(), x, environment())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }

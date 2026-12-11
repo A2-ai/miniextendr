@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 4615
 expression: generate_vctrs_r_wrapper(&parsed)
 ---
 # Rational::new (<unspecified>:1:1)
@@ -51,6 +50,5 @@ vec_cast.Rational.Rational <- function(x, to, ...) x
 rational_numerator <- function(n) {
   if (!isTRUE(is.integer(n))) .miniextendr_arg_error("n", "must be an integer vector")
   .val <- .Call(C_miniextendr_macros_Rational__numerator, .call = sys.call(), n)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }

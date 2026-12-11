@@ -1,6 +1,5 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 8923
 expression: "generate_r6_r_wrapper(&inferred_reading(ClassSystem::R6))"
 ---
 #' @title Reading R6 Class
@@ -40,8 +39,7 @@ Reading <- R6::R6Class("Reading",
 #' @description Method `value`.
 Reading$set("public", "value", function() {
   .val <- .Call(C_miniextendr_macros_Reading__value, .call = sys.call(), private$.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  .val
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
 
 # Reading::from_value (<unspecified>:1:1)

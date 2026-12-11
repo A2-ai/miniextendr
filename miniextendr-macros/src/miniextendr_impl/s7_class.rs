@@ -821,6 +821,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     )
     .concat();
 
+    let value = crate::method_return_builder::plain_return("", "NULL");
+
     // Generate computed/dynamic properties
     for prop in properties.values() {
         // Generate property definition
@@ -856,7 +858,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 .with_args(&["value"])
                 .build();
             prop_parts.push(format!(
-                "validator = function(value) {{ .val <- {validator_call}; {raise}; .val }}"
+                "validator = function(value) {{ .val <- {validator_call}; {value} }}"
             ));
         }
 
@@ -868,7 +870,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             let ctx = MethodContext::new(getter_method, type_ident).without_prelude();
             // Use null_call_attribution: runs inside S7's property dispatch lambda.
             let getter_call = ctx.instance_call_null_attr("self@.ptr");
-            let get = format!(".val <- {getter_call}; {raise}; .val");
+            let get = format!(".val <- {getter_call}; {value}");
             if let Some(ref msg) = prop.deprecated {
                 // Deprecated getter: emit warning then return value
                 prop_parts.push(format!(

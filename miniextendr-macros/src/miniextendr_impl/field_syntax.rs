@@ -545,8 +545,10 @@ pub(super) fn s3_field_methods(
     lines.push("    return(NextMethod())".to_string());
     lines.push("  }".to_string());
     lines.push(format!("  .val <- {}(x, name)", h.get));
-    lines.extend(guard("  "));
-    lines.push("  .val".to_string());
+    lines.push(crate::method_return_builder::plain_return(
+        "  ",
+        "environment()",
+    ));
     lines.push("}".to_string());
     lines.push(String::new());
 
@@ -636,8 +638,10 @@ pub(super) fn s3_field_methods(
     lines.push("    return(NextMethod(exact = TRUE))".to_string());
     lines.push("  }".to_string());
     lines.push(format!("  .val <- {}(x, i)", h.get));
-    lines.extend(guard("  "));
-    lines.push("  .val".to_string());
+    lines.push(crate::method_return_builder::plain_return(
+        "  ",
+        "environment()",
+    ));
     lines.push("}".to_string());
     lines.push(String::new());
 
@@ -830,8 +834,10 @@ pub(super) fn s4_field_methods(
     ));
     lines.push("  }".to_string());
     lines.push(format!("  .val <- {}(x@ptr, name)", h.get));
-    lines.extend(guard("  "));
-    lines.push("  .val".to_string());
+    lines.push(crate::method_return_builder::plain_return(
+        "  ",
+        "environment()",
+    ));
     lines.push("})".to_string());
     lines.push(String::new());
 
