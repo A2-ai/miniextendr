@@ -157,8 +157,15 @@ doing pointer writes. No R allocations occur.
 
 ## Root
 
-A lightweight handle returned by `scope.protect()`. Has no `Drop` implementation
-. The scope owns the unprotection responsibility.
+A lightweight handle returned by `scope.protect()`. The scope releases the root
+when it drops.
+
+When a helper accepts a fresh R object, root it before interning a name,
+looking up a namespace, or constructing a call. Each of those operations can
+allocate. For a variable number of fresh inputs, root each value as you create
+it and pass the resulting handles to the helper. Adding a value to a full scope
+can allocate its spill list while later inputs are still waiting for a root.
+The vctrs constructors use this pattern for their attribute values.
 
 ```rust
 let root: Root<'_> = scope.protect(sexp);

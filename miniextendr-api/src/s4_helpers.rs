@@ -90,9 +90,10 @@ pub unsafe fn s4_has_slot(obj: SEXP, slot_name: &str) -> bool {
 ///   error occurs.
 pub unsafe fn s4_get_slot(obj: SEXP, slot_name: &str) -> Result<SEXP, REvalError> {
     unsafe {
+        let obj = OwnedProtect::new(obj);
         let env = methods_namespace()?;
         let call = RCall::new("slot")
-            .arg(obj)
+            .arg(obj.get())
             .named_arg("name", scalar_string(slot_name));
         if Boundary::active() {
             call.try_eval_with_handlers(env.as_sexp())
@@ -137,12 +138,14 @@ pub unsafe fn s4_get_slot(obj: SEXP, slot_name: &str) -> Result<SEXP, REvalError
 ///   type is incompatible.
 pub unsafe fn s4_with_slot(obj: SEXP, slot_name: &str, value: SEXP) -> Result<SEXP, REvalError> {
     unsafe {
+        let obj = OwnedProtect::new(obj);
+        let value = OwnedProtect::new(value);
         let env = methods_namespace()?;
-        let copy = OwnedProtect::new(crate::sys::Rf_shallow_duplicate(obj));
+        let copy = OwnedProtect::new(crate::sys::Rf_shallow_duplicate(obj.get()));
         let call = RCall::new("slot<-")
             .arg(copy.get())
             .named_arg("name", scalar_string(slot_name))
-            .named_arg("value", value);
+            .named_arg("value", value.get());
         if Boundary::active() {
             call.try_eval_with_handlers(env.as_sexp())
         } else {

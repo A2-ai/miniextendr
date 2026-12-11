@@ -252,7 +252,7 @@ impl<'a> Quoted<'a> {
     ///
     /// When `data` is not a list, a data frame, an environment or `NULL`.
     pub fn eval_in(&self, data: SEXP) -> SEXP {
-        // SAFETY: as in `eval`; `data` is rooted by the caller.
+        // SAFETY: as in `eval`.
         unsafe { self.eval_masked(data, crate::expression::eval_with_handlers) }
     }
 
@@ -283,7 +283,7 @@ impl<'a> Quoted<'a> {
     ///
     /// When `data` is not a list, a data frame, an environment or `NULL`.
     pub fn try_eval_in(&self, data: SEXP) -> Result<SEXP, crate::expression::REvalError> {
-        // SAFETY: as in `eval`; `data` is rooted by the caller.
+        // SAFETY: as in `eval`.
         unsafe { self.eval_masked(data, crate::expression::try_eval_with_handlers) }
     }
 
@@ -292,17 +292,17 @@ impl<'a> Quoted<'a> {
     ///
     /// # Safety
     ///
-    /// As `eval`'s: R's main thread, inside a miniextendr boundary; `data`
-    /// rooted by the caller.
+    /// R's main thread, inside a miniextendr boundary.
     unsafe fn eval_masked<R>(&self, data: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
         unsafe {
-            match data.type_of() {
-                SEXPTYPE::ENVSXP => eval(self.expr, data),
+            let data = OwnedProtect::new(data);
+            match data.get().type_of() {
+                SEXPTYPE::ENVSXP => eval(self.expr, data.get()),
                 SEXPTYPE::NILSXP => eval(self.expr, self.env),
                 SEXPTYPE::VECSXP => {
                     // Rooted ahead of the evaluation's own protect frame, so an
                     // R exit leaves the protect stack as this guard expects.
-                    let mask = OwnedProtect::new(data_mask(data, self.env));
+                    let mask = OwnedProtect::new(data_mask(data.get(), self.env));
                     eval(self.expr, mask.get())
                 }
                 other => panic!(
@@ -719,7 +719,7 @@ impl<'a> Quosure<'a> {
     pub fn eval_tidy(&self, data: SEXP) -> SEXP {
         // SAFETY: a `Quosure` exists only inside a miniextendr boundary on
         // R's main thread (the `#[miniextendr]` call that received it, or
-        // the caller of `from_sexp` / `new`); `data` is rooted by the caller.
+        // the caller of `from_sexp` / `new`).
         unsafe { self.eval_tidy_with(data, crate::expression::eval_with_handlers) }
     }
 
@@ -738,12 +738,12 @@ impl<'a> Quosure<'a> {
     ///
     /// # Safety
     ///
-    /// As `eval_tidy`'s: R's main thread, inside a miniextendr boundary;
-    /// `data` rooted by the caller.
+    /// R's main thread, inside a miniextendr boundary.
     unsafe fn eval_tidy_with<R>(&self, data: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
         use crate::sys::{R_BaseEnv, Rf_install, Rf_lang2, Rf_lang3};
         unsafe {
             let scope = ProtectScope::new();
+            let data = scope.protect_raw(data);
             // `rlang::eval_tidy(quote(<quo>), quote(<data>))`; a missing rlang raises
             // R's own error, through the caller's handlers.
             let fun = scope.protect_raw(Rf_lang3(
