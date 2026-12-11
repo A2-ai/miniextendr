@@ -1,6 +1,6 @@
 # tests/cross-package
 
-Trait-ABI integration tests. Two R packages — `producer.pkg` exports trait impls, `consumer.pkg` imports them via `R_GetCCallable` — verify the vtable shim machinery and `mx_abi` registration across DLL boundaries. See root `CLAUDE.md` for shared rules.
+Trait-ABI integration tests. The two R packages implement traits from the shared crate and call each other's implementations through generated views and the receiver's vtable. See root `CLAUDE.md` for shared rules.
 
 ## Dev loop
 ```bash
@@ -24,8 +24,7 @@ Run R by hand the same way, from the repo root:
 Not from this directory: an R started here gets the personal library.
 
 ## Layout
-- `producer/` + `producer.pkg/` — split source vs scaffolded tarball.
-- `consumer/` + `consumer.pkg/` — same.
+- `producer.pkg/src/rust/lib.rs` and `consumer.pkg/src/rust/lib.rs` contain the Rust code the two R packages build.
 - `shared-traits/` — the trait declarations both sides depend on.
 - `bench-interop.R` — cross-package interop benchmark.
 
