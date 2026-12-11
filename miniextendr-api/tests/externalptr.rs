@@ -2,7 +2,7 @@
 
 mod r_test_utils;
 
-use miniextendr_api::externalptr::ExternalPtr;
+use miniextendr_api::externalptr::{ExternalPtr, ExternalSlice};
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::sys::Rf_install;
 use std::ffi::CString;
@@ -14,6 +14,14 @@ fn externalptr_suite() {
         test_tag_and_protected();
         test_wrap_sexp();
         test_into_raw();
+
+        struct Reading(i32);
+        let slice = ExternalPtr::new(ExternalSlice::new(vec![Reading(7)]));
+        slice.borrow_mut().as_mut_slice()[0].0 += 1;
+        assert_eq!(slice.borrow().as_slice()[0].0, 8);
+        let sexp = slice.as_sexp();
+        assert!(unsafe { ExternalPtr::<ExternalSlice<Reading>>::wrap_sexp(sexp) }.is_some());
+        assert!(unsafe { ExternalPtr::<ExternalSlice<i32>>::wrap_sexp(sexp) }.is_none());
     });
 }
 

@@ -3035,18 +3035,26 @@ extern "C-unwind" fn release_any(sexp: SEXP) {
 ///
 /// # Usage
 ///
-/// To use with `ExternalPtr`, implement `TypedExternal` for your specific
-/// `ExternalSlice<YourType>`:
+/// On R's main thread, store the slice with [`ExternalPtr::new`].
 ///
-/// ```ignore
-/// impl_typed_external!(ExternalSlice<MyElement>);
-/// let ptr = ExternalPtr::new(ExternalSlice::new(vec![1, 2, 3]));
+/// ```no_run
+/// use miniextendr_api::{ExternalPtr, ExternalSlice};
+///
+/// struct Reading(i32);
+/// let values = ExternalPtr::new(ExternalSlice::new(vec![Reading(7)]));
+/// assert_eq!(values.borrow().as_slice()[0].0, 7);
 /// ```
 #[repr(C)]
 pub struct ExternalSlice<T: 'static> {
     ptr: NonNull<T>,
     len: usize,
     capacity: usize,
+}
+
+impl<T: 'static> TypedExternal for ExternalSlice<T> {
+    const TYPE_NAME: &'static str = "ExternalSlice";
+    const TYPE_NAME_CSTR: &'static [u8] = b"ExternalSlice\0";
+    const TYPE_ID_CSTR: &'static [u8] = b"miniextendr::ExternalSlice\0";
 }
 
 impl<T: 'static> ExternalSlice<T> {

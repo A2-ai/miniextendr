@@ -625,7 +625,7 @@ Methods on `ErasedExternalPtr`:
 `ExternalSlice<T>` stores a `Vec<T>` as a raw pointer + length + capacity, suitable for wrapping in `ExternalPtr`:
 
 ```rust
-impl_typed_external!(ExternalSlice<f64>);
+use miniextendr_api::{ExternalPtr, ExternalSlice};
 
 let data = vec![1.0, 2.0, 3.0];
 let ptr = ExternalPtr::new(ExternalSlice::new(data));
