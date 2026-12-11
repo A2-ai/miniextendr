@@ -796,7 +796,7 @@ clean-vendor-leak:
 # Used as a dep by dev-consume recipes (rcmdinstall, devtools-test,
 # devtools-load, devtools-install) that would silently do the wrong thing
 # in tarball mode. NOT wired to producer recipes (r-cmd-build, r-cmd-check,
-# devtools-build) which intentionally create the tarball and trap-clean it.
+# devtools-build) which build with their own temporary vendoring state.
 # See CLAUDE.md "The install-mode latch" for context.
 [private]
 [script("bash")]
@@ -973,16 +973,12 @@ minirextendr-install-deps:
 # Depends on `vendor` for the same reason as r-cmd-build — devtools::build
 # wraps R CMD build, and the resulting tarball is meaningful only with
 # inst/vendor.tar.xz inside.
-# Cleanup: inst/vendor.tar.xz is removed and the starting Cargo.lock restored
-# on exit, so the source tree is never left in tarball mode or with `vendor`'s
-# lock stamp after this recipe finishes (see r-cmd-build).
-# Run the dependencies inside the interpreter so its snapshot precedes vendor.
-[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+# The release interpreter preserves the initial manifest, lock and vendor state.
+[script("bash", "scripts/with-rpkg-release.sh", "bash")]
 devtools-build:
     set -euo pipefail
     just configure
     just vendor
-    trap 'rm -f rpkg/inst/vendor.tar.xz' EXIT
     Rscript -e 'devtools::build("rpkg")'
 
 # Check rpkg with devtools::check: the unvendored built-tarball path.
@@ -1036,23 +1032,17 @@ r-cmd-install *args: _assert-no-vendor-leak configure
 # sources). Without this a maintainer can silently produce a tarball that
 # source-mode-installs over the network — defeating the point for CRAN submission.
 #
-# Cleanup: rpkg/inst/vendor.tar.xz must be removed after R CMD build copies
-# it into the built tarball. Otherwise the leftover in the source tree makes
-# the next `just rcmdinstall` / `devtools::install("rpkg")` silently switch
-# to tarball mode (configure's only signal is `[ -f inst/vendor.tar.xz ]`),
-# which freezes out monorepo workspace-crate edits via `[patch."git+url"]`.
-# The same goes for the `source = "git+<url>#<current commit>"` lines `vendor`
-# stamps into rpkg/src/rust/Cargo.lock: the built tarball needs them, the tree
-# gets its starting lock back. `--log` writes rpkg-00build.log to the
-# repository root, which .gitignore covers.
+# The release interpreter gives the install a source-mode tree, then restores
+# the exact starting manifest, lock, pre-freeze snapshot, archive and vendor
+# directory on exit. The tarball keeps the vendored inputs used to build it.
+# `--log` writes rpkg-00build.log in the repository root.
 alias rcmdbuild := r-cmd-build
-[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+[script("bash", "scripts/with-rpkg-release.sh", "bash")]
 r-cmd-build *args:
     set -euo pipefail
     just r-cmd-install
     just vendor
-    trap 'rm -f rpkg/inst/vendor.tar.xz' EXIT
-    R CMD build {{args}} --no-manual --log --debug rpkg
+    R CMD build {{args}} --no-manual --log rpkg
 
 # Run R CMD check on rpkg
 # Depends on `r-cmd-install` (regenerates the untracked generated files into the
@@ -1063,12 +1053,11 @@ r-cmd-build *args:
 #
 # Cleanup: same reason as r-cmd-build — see comment there.
 alias rcmdcheck := r-cmd-check
-[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+[script("bash", "scripts/with-rpkg-release.sh", "bash")]
 r-cmd-check *args:
     set -euo pipefail
     just r-cmd-install
     just vendor
-    trap 'rm -f rpkg/inst/vendor.tar.xz' EXIT
     ERROR_ON="warning"
     CHECK_DIR=""
     for arg in {{args}}; do

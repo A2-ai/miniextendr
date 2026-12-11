@@ -18,7 +18,7 @@ mx_cleanup() {
 }
 trap mx_cleanup EXIT
 mkdir -p "$mx_tmp/repo/scripts" "$mx_tmp/repo/rpkg/src/rust" "$mx_tmp/bin" "$mx_tmp/tmp"
-cp "$mx_root/scripts/with-rpkg-lock.sh" "$mx_tmp/repo/scripts/"
+cp "$mx_root/scripts/with-rpkg-lock.sh" "$mx_root/scripts/with-rpkg-release.sh" "$mx_tmp/repo/scripts/"
 cp "$mx_root/justfile" "$mx_tmp/repo/"
 export TMPDIR="$mx_tmp/tmp"
 mx_guard="$mx_tmp/repo/scripts/with-rpkg-lock.sh"
@@ -86,24 +86,82 @@ MX_TEST_STATUS=23 mx_run 23 "$mx_just" check
 mx_run 0 "$mx_just" test-rpkg
 MX_TEST_STATUS=24 mx_run 24 "$mx_just" expand-rpkg
 
-# Stub only nested just calls, keeping the actual tarball recipe/interpreter.
-# The command must see vendor's lock, while the caller gets its pre-vendor file.
+# The three release recipes isolate the manifest, pre-freeze state, archive
+# and vendor tree as well as the lock. Fail both during vendoring and after it.
+mkdir -p rpkg/inst
 cat > "$mx_tmp/bin/just" <<'JUST'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "$CARGO_PROFILE" == release ]]
 case "$1" in
-    r-cmd-install) printf 'installed\n' > "$MX_TEST_LOCK" ;;
-    vendor) printf 'vendored\n' > "$MX_TEST_LOCK" ;;
+    r-cmd-install|configure)
+        [[ "$(cat rpkg/src/rust/Cargo.toml)" == 'source manifest' ]]
+        [[ ! -e rpkg/inst/vendor.tar.xz && ! -e rpkg/vendor && ! -e rpkg/src/rust/.Cargo.toml.prefreeze ]]
+        printf 'installed\n' > "$MX_TEST_LOCK"
+        ;;
+    vendor)
+        cp rpkg/src/rust/Cargo.toml rpkg/src/rust/.Cargo.toml.prefreeze
+        printf 'frozen manifest\n' > rpkg/src/rust/Cargo.toml
+        printf 'vendored\n' > "$MX_TEST_LOCK"
+        mkdir rpkg/vendor
+        printf 'generated\n' > rpkg/vendor/generated
+        printf 'release archive\n' > rpkg/inst/vendor.tar.xz
+        exit "${MX_VENDOR_STATUS:-0}"
+        ;;
     *) echo "unexpected nested recipe: $1" >&2; exit 1 ;;
 esac
 JUST
 cat > "$mx_tmp/bin/R" <<'R'
 #!/usr/bin/env bash
-[[ "$(cat "$MX_TEST_LOCK")" == vendored ]] || exit 1
+set -euo pipefail
+[[ "$CARGO_PROFILE" == release ]]
+[[ "$(cat "$MX_TEST_LOCK")" == vendored && "$(cat rpkg/inst/vendor.tar.xz)" == 'release archive' ]]
+[[ -f rpkg/vendor/generated ]]
 exit "${MX_TEST_STATUS:-0}"
 R
-chmod +x "$mx_tmp/bin/just" "$mx_tmp/bin/R"
-mx_run 0 "$mx_just" r-cmd-build
-MX_TEST_STATUS=25 mx_run 25 "$mx_just" r-cmd-build
+cp "$mx_tmp/bin/R" "$mx_tmp/bin/Rscript"
+chmod +x "$mx_tmp/bin/just" "$mx_tmp/bin/R" "$mx_tmp/bin/Rscript"
+export CARGO_PROFILE=dev
+for initial in clean sealed; do
+    if [[ "$initial" == clean ]]; then
+        printf 'source manifest\n' > rpkg/src/rust/Cargo.toml
+    else
+        printf 'already frozen\n' > rpkg/src/rust/Cargo.toml
+        printf 'source manifest\n' > rpkg/src/rust/.Cargo.toml.prefreeze
+        printf 'caller archive\n' > rpkg/inst/local-archive
+        ln -s local-archive rpkg/inst/vendor.tar.xz
+        mkdir rpkg/vendor
+        printf 'untouched\n' > rpkg/vendor/user-edit
+    fi
+    for recipe in devtools-build r-cmd-build r-cmd-check; do
+        for outcome in success vendor-failure build-failure; do
+            case "$outcome" in
+                success) mx_run 0 "$mx_just" "$recipe" ;;
+                vendor-failure) MX_VENDOR_STATUS=24 mx_run 24 "$mx_just" "$recipe" ;;
+                build-failure) MX_TEST_STATUS=25 mx_run 25 "$mx_just" "$recipe" ;;
+            esac
+            if [[ "$initial" == clean ]]; then
+                [[ "$(cat rpkg/src/rust/Cargo.toml)" == 'source manifest' ]]
+                [[ ! -e rpkg/src/rust/.Cargo.toml.prefreeze && ! -e rpkg/vendor && ! -e rpkg/inst/vendor.tar.xz ]]
+            else
+                [[ "$(cat rpkg/src/rust/Cargo.toml)" == 'already frozen' ]]
+                [[ "$(cat rpkg/src/rust/.Cargo.toml.prefreeze)" == 'source manifest' ]]
+                [[ -L rpkg/inst/vendor.tar.xz && "$(cat rpkg/inst/vendor.tar.xz)" == 'caller archive' ]]
+                [[ "$(cat rpkg/vendor/user-edit)" == untouched && ! -e rpkg/vendor/generated ]]
+            fi
+            [[ ! -e rpkg/.miniextendr-release.Rcheck ]]
+        done
+    done
+done
+
+# A second producer must stop before touching a running build. Termination
+# of the outer producer still restores its sealed starting state.
+mx_release="$mx_tmp/repo/scripts/with-rpkg-release.sh"
+bash "$mx_release" bash -c 'if bash "$1" true; then exit 1; fi' _ "$mx_release"
+mx_run 143 bash "$mx_release" bash -c 'kill -TERM "$PPID"'
+[[ "$(cat rpkg/src/rust/Cargo.toml)" == 'already frozen' ]]
+[[ "$(cat rpkg/src/rust/.Cargo.toml.prefreeze)" == 'source manifest' ]]
+[[ -L rpkg/inst/vendor.tar.xz && "$(cat rpkg/vendor/user-edit)" == untouched ]]
+[[ ! -e rpkg/.miniextendr-release.Rcheck ]]
 
 echo 'lock preservation: all cases passed (no cargo/R builds)'

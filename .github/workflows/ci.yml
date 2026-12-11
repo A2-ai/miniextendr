@@ -311,6 +311,7 @@ jobs:
               - 'tests/webr-smoke*.sh'
               # So is the recipes' Cargo.lock guard (#1992).
               - 'scripts/with-rpkg-lock.sh'
+              - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'

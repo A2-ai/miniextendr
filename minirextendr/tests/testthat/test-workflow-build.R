@@ -205,7 +205,9 @@ mock_tarball_steps <- function(state, pkg, env = parent.frame()) {
       writeLines("fake tarball", latch)
       writeLines(c("[package]", 'name = "testpkg"', 'path = "vendor/my-core"'), manifest)
       writeLines("snapshot", file.path(pkg, "src", "rust", ".Cargo.toml.prefreeze"))
-      dir.create(file.path(pkg, "vendor", "my-core"), recursive = TRUE)
+      writeLines("generated lock", file.path(pkg, "src", "rust", "Cargo.lock"))
+      dir.create(file.path(pkg, "vendor", "my-core"), recursive = TRUE, showWarnings = FALSE)
+      writeLines("vendored crate", file.path(pkg, "vendor", "my-core", "lib.rs"))
       invisible(latch)
     },
     .package = "minirextendr",
@@ -215,6 +217,7 @@ mock_tarball_steps <- function(state, pkg, env = parent.frame()) {
     build = function(path, dest_path = NULL, args = NULL, ...) {
       state$calls <- c(state$calls, "build")
       state$latch_at_build <- file.exists(latch)
+      state$cargo_profile <- Sys.getenv("CARGO_PROFILE")
       state$build_args <- args
       file.path(dest_path, "testpkg_0.1.0.tar.gz")
     },
@@ -243,11 +246,14 @@ test_that("miniextendr_build_tarball(): documents, vendors, builds, and restores
   state <- mock_build_steps(new_state())
   mock_tarball_steps(state, tmp)
 
+  withr::local_envvar(CARGO_PROFILE = "dev")
   tarball <- miniextendr_build_tarball(tmp, dest_path = tmp, args = "--no-build-vignettes")
   expect_equal(tarball, file.path(tmp, "testpkg_0.1.0.tar.gz"))
   # No install: the tarball is the artifact.
   expect_equal(state$calls, c("compile_dll", "document", "unload", "vendor", "build"))
   expect_true(state$latch_at_build)
+  expect_identical(state$cargo_profile, "release")
+  expect_identical(Sys.getenv("CARGO_PROFILE"), "dev")
   expect_equal(state$build_args, "--no-build-vignettes")
   expect_false(file.exists(file.path(tmp, "inst", "vendor.tar.xz")))
   expect_false(file.exists(file.path(tmp, "src", "rust", ".Cargo.toml.prefreeze")))
@@ -261,17 +267,57 @@ test_that("miniextendr_build_tarball(): the source tree is restored when the bui
   tmp <- make_tarball_pkg_root()
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   manifest <- file.path(tmp, "src", "rust", "Cargo.toml")
-  entry <- readLines(manifest)
-  dir.create(file.path(tmp, "vendor", "offline-crate"), recursive = TRUE)
+  original <- charToRaw("[package]\r\nname = \"testpkg\"")
+  writeBin(original, manifest)
+  lock <- file.path(tmp, "src", "rust", "Cargo.lock")
+  fs::file_delete(lock)
+  crate <- file.path(tmp, "vendor", "my-core", "lib.rs")
+  dir.create(dirname(crate), recursive = TRUE)
+  writeLines("unpublished local edit", crate)
   state <- mock_build_steps(new_state())
   mock_tarball_steps(state, tmp)
   testthat::local_mocked_bindings(build = function(...) stop("R CMD build failed"), .package = "pkgbuild")
 
   expect_error(miniextendr_build_tarball(tmp), "R CMD build failed")
   expect_false(file.exists(file.path(tmp, "inst", "vendor.tar.xz")))
-  expect_equal(readLines(manifest), entry)
-  # A vendor/ that existed before the build is the author's, not ours.
-  expect_true(dir.exists(file.path(tmp, "vendor", "offline-crate")))
+  expect_identical(readBin(manifest, "raw", n = 1024L), original)
+  expect_false(file.exists(lock))
+  expect_equal(readLines(crate), "unpublished local edit")
+  expect_equal(list.files(file.path(tmp, "vendor"), recursive = TRUE), "my-core/lib.rs")
+})
+
+test_that("a failed vendor step leaves a linked manifest and its target intact", {
+  skip_on_os("windows")
+  tmp <- make_tarball_pkg_root()
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  rust <- file.path(tmp, "src", "rust")
+  manifest <- file.path(rust, "Cargo.toml")
+  target <- file.path(rust, "working.toml")
+  fs::file_move(manifest, target)
+  fs::link_create("working.toml", manifest)
+  original <- readBin(target, "raw", n = 1024L)
+  mock_build_steps(new_state())
+  testthat::local_mocked_bindings(
+    miniextendr_vendor = function(...) {
+      writeLines("partial vendor", manifest)
+      stop("vendor failed")
+    },
+    .package = "minirextendr"
+  )
+  expect_error(miniextendr_build_tarball(tmp), "vendor failed")
+  expect_equal(Sys.readlink(manifest), "working.toml")
+  expect_identical(readBin(target, "raw", n = 1024L), original)
+  expect_false(dir.exists(file.path(tmp, ".miniextendr-release.Rcheck")))
+})
+
+test_that("a concurrent release cannot take another build's saved inputs", {
+  tmp <- make_tarball_pkg_root()
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  saved <- file.path(tmp, ".miniextendr-release.Rcheck")
+  dir.create(saved)
+  writeLines("original input", file.path(saved, "Cargo.toml"))
+  expect_error(miniextendr_build_tarball(tmp), "active build or saved release inputs")
+  expect_equal(readLines(file.path(saved, "Cargo.toml")), "original input")
 })
 
 test_that("miniextendr_build_tarball(): refuses a tree that still carries release vendoring", {

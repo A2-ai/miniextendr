@@ -36,10 +36,9 @@ should see; a tarball from any other build frontend resolves its crates
 over the network and is a development artifact.
 }
 \details{
-The source tree is restored on exit: the vendor archive is deleted, the
-\code{src/rust/Cargo.toml} and \code{Cargo.lock} that \verb{cargo revendor --freeze}
-rewrote get their original content back, and a \verb{vendor/} directory the
-vendoring created is removed.
+The workflow builds with the release Cargo profile. On success or failure,
+it restores the original \code{src/rust/Cargo.toml}, \code{Cargo.lock} and \verb{vendor/}
+directory, including local edits. Files absent on entry stay absent.
 }
 \seealso{
 \code{\link[=miniextendr_check]{miniextendr_check()}} to build and check it in one step.

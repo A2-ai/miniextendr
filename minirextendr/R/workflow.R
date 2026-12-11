@@ -421,10 +421,9 @@ miniextendr_vendor <- function(path = ".", revendor_args = character()) {
 #' should see; a tarball from any other build frontend resolves its crates
 #' over the network and is a development artifact.
 #'
-#' The source tree is restored on exit: the vendor archive is deleted, the
-#' `src/rust/Cargo.toml` and `Cargo.lock` that `cargo revendor --freeze`
-#' rewrote get their original content back, and a `vendor/` directory the
-#' vendoring created is removed.
+#' The workflow builds with the release Cargo profile. On success or failure,
+#' it restores the original `src/rust/Cargo.toml`, `Cargo.lock` and `vendor/`
+#' directory, including local edits. Files absent on entry stay absent.
 #'
 #' @param path Path to the R package root, or `"."` to use the current directory.
 #' @param dest_path Directory to write the tarball to. `NULL` writes it next
@@ -445,22 +444,46 @@ miniextendr_build_tarball <- function(path = ".", dest_path = NULL, args = chara
   rust_prefreeze <- fs::path(pkg_path, "src", "rust", ".Cargo.toml.prefreeze")
   vendor_tarball <- fs::path(pkg_path, "inst", "vendor.tar.xz")
   vendor_dir <- fs::path(pkg_path, "vendor")
-  if (fs::file_exists(vendor_tarball) || fs::file_exists(rust_prefreeze)) {
+  sealed <- c(vendor_tarball, rust_prefreeze)
+  if (any(file.exists(sealed) | fs::link_exists(sealed))) {
     cli::cli_abort(c(
       "The source tree still carries an earlier release build's vendoring.",
       "i" = "Run {.code miniextendr_clean_vendor_leak()} first, then build again."
     ))
   }
-  snap_manifest <- readLines(rust_manifest, warn = FALSE)
-  snap_lock <- if (fs::file_exists(rust_lock)) readLines(rust_lock, warn = FALSE)
-  vendor_preexisting <- fs::dir_exists(vendor_dir)
+  # R CMD build excludes *.Rcheck directories. Keep originals on the same
+  # filesystem as the package so even a large, locally edited vendor tree
+  # can be moved intact. A second release in this checkout cannot claim it.
+  saved <- fs::path(pkg_path, ".miniextendr-release.Rcheck")
+  if (!dir.create(saved, showWarnings = FALSE)) {
+    cli::cli_abort("Cannot reserve {.path {saved}}. Check for an active build or saved release inputs.")
+  }
+  inputs <- c(rust_manifest, rust_lock, vendor_dir, rust_prefreeze, vendor_tarball)
+  originals <- fs::path(saved, basename(inputs))
+  started <- FALSE
   on.exit({
-    writeLines(snap_manifest, rust_manifest)
-    if (!is.null(snap_lock)) writeLines(snap_lock, rust_lock)
-    if (fs::file_exists(rust_prefreeze)) fs::file_delete(rust_prefreeze)
-    if (fs::file_exists(vendor_tarball)) fs::file_delete(vendor_tarball)
-    if (!vendor_preexisting && fs::dir_exists(vendor_dir)) fs::dir_delete(vendor_dir)
+    for (i in seq_along(inputs)) {
+      backed_up <- file.exists(originals[i]) || fs::link_exists(originals[i])
+      if (started || backed_up) {
+        if (file.exists(inputs[i]) || fs::link_exists(inputs[i])) {
+          fs::file_move(inputs[i], fs::path(saved, paste0("output-", basename(inputs[i]))))
+        }
+        if (backed_up) fs::file_move(originals[i], inputs[i])
+      }
+    }
+    fs::dir_delete(saved)
   }, add = TRUE)
+
+  # Resolve relative symlinks before moving them. Vendoring may rewrite both
+  # files, so only disposable copies go back at the paths consumed by Cargo.
+  working <- fs::path(saved, paste0("work-", basename(c(rust_manifest, rust_lock))))
+  readable <- file.exists(c(rust_manifest, rust_lock))
+  fs::file_copy(fs::path_real(c(rust_manifest, rust_lock)[readable]), working[readable])
+  present <- file.exists(inputs) | fs::link_exists(inputs)
+  fs::file_move(inputs[present], originals[present])
+  started <- TRUE
+  fs::file_move(working[readable], c(rust_manifest, rust_lock)[readable])
+  withr::local_envvar(CARGO_PROFILE = "release")
 
   cli::cli_h2("Step 1: wrappers, NAMESPACE and man/")
   miniextendr_build(install = FALSE)
