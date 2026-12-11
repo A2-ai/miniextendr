@@ -187,7 +187,7 @@ test_that("standalone path appends and dedupes into a pre-existing ignore file",
 })
 
 
-test_that("both ignore templates exclude agent notes from built packages", {
+test_that("both ignore templates exclude development files from built packages", {
   skip_if_not_installed("pkgbuild")
   for (template in c("rpkg", "monorepo/rpkg")) {
     root <- withr::local_tempdir()
@@ -201,6 +201,15 @@ test_that("both ignore templates exclude agent notes from built packages", {
     writeLines("Claude instructions", file.path(package, "CLAUDE.md"))
     writeLines("Package README", file.path(package, "README.md"))
 
+    excluded <- c("target/debug/root.rlib", "editor/cache/target/debug/nested.rlib",
+                  "src/agentpkg-win.def", ".Rproj.user/project/state", "agentpkg.Rproj")
+    shipped <- c("src/win.def.in", "inst/target-data/input", "inst/vendor.tar.xz")
+    for (rel in c(excluded, shipped)) {
+      dest <- file.path(package, rel)
+      dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+      writeLines("fixture", dest)
+    }
+
     archive <- pkgbuild::build(
       package, dest_path = root, binary = FALSE,
       vignettes = FALSE, manual = FALSE, quiet = TRUE
@@ -210,5 +219,11 @@ test_that("both ignore templates exclude agent notes from built packages", {
     expect_true("agentpkg/README.md" %in% contents, info = template)
     expect_false("agentpkg/AGENTS.md" %in% contents, info = template)
     expect_false("agentpkg/CLAUDE.md" %in% contents, info = template)
+    for (rel in excluded) {
+      expect_false(file.path("agentpkg", rel) %in% contents, info = paste(template, rel))
+    }
+    for (rel in shipped) {
+      expect_true(file.path("agentpkg", rel) %in% contents, info = paste(template, rel))
+    }
   }
 })
