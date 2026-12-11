@@ -252,12 +252,18 @@ whether or not it is marked `unsafe`.
 
 ### Function Attributes
 
+On a standalone function, boolean flags accept explicit boolean literals.
+For example, `#[miniextendr(coerce = false)]` and `#[miniextendr(no_coerce)]`
+both disable function-wide coercion. Parameter and method options have their
+own syntax in the tables below.
+
 #### Visibility & Export
 
 | Attribute | Effect |
 |-----------|--------|
 | `internal` | Add `@keywords internal`, suppress `@export` |
-| `noexport` | Suppress `@export` only |
+| `noexport` | Suppress automatic export and add `@noRd` to omit the help page or alias. |
+| `export` | Request automatic export for a non-`pub` function. On a standalone S3 method this requests method registration. See [Function exports and help](VISIBILITY.md#function-exports-and-help). |
 | `invisible` | Wrap R return in `invisible()` (same as an `Invisible<T>` return type) |
 | `visible` | Force visible return (same as a `Visible<T>` return type) |
 | `call = wrapper \| caller \| none` | Which call conditions are attributed to (`wrapper` and `caller` are the same as a `Call` / `CallerCall` parameter); `caller` needs `noexport` / `internal`; `none` drops the call from every condition, argument errors included. An S3 method's `wrapper` call is the generic's. See [below](#condition-call-markers-and-defaults) |
@@ -722,7 +728,19 @@ pub fn get_record() -> MyStruct { /* ... */ }
 
 #### Parameter Attributes
 
-Written on a single parameter of a standalone function:
+On a standalone function, put the options on the parameter. For example,
+the Rust function below exports `choose_mode(mode)` in R. The caller must
+supply `mode`, and R validates it against the two choices before calling Rust.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(export, r_name = "choose_mode")]
+fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> String {
+    mode
+}
+```
 
 | Attribute | Effect |
 |-----------|--------|
@@ -1155,8 +1173,9 @@ wrappers without such a parameter keep the unqualified form.
 
 | Attribute | Effect |
 |-----------|--------|
-| (default) | `Result::Err`, panics, and `Option::None` ride the tagged-condition transport: R wrapper raises a structured `rust_*` condition |
-| `unwrap_in_r` | Return `Result<T, E>` to R as a list with an `$error` slot — `Err` is delivered as a value, not as an R error |
+| (default) | The R wrapper raises Rust panics and `Result::Err` as conditions. |
+| `unwrap_in_r` | Return `Result<T, E>` as a list with `value` and `error` slots. |
+| `serde_error(tag = "kind", skip("detail"), rename(line = "row"))` | Customize the condition classes and payload for a serializable `Err` under the `serde` feature. Functions and methods use the same options. See [Deriving the classes from a serde error type](CONDITIONS.md#deriving-the-classes-from-a-serde-error-type). |
 
 ```rust
 // Default: Err becomes a `rust_error` R condition
@@ -1180,7 +1199,7 @@ pub fn parse_data_unwrap(s: String) -> Result<i32, String> {
 | `rng` | Manage R's RNG state (`GetRNGstate`/`PutRNGstate`); a `&RngGuard` parameter receives the guard (no R argument; see [RNG.md](RNG.md)) |
 | `rng(seed = <param>)` | `rng`, plus the seed contract of `stats::simulate()` in the R wrapper: `set.seed()` with the parameter's value (by Rust name), the session's `.Random.seed` put back on exit, and a `seed` attribute on the result. Standalone functions and `s3(...)` methods only (see [Seeded Simulation](RNG.md#seeded-simulation-rng-seed)) |
 | `c_symbol = "..."` | Custom C function name |
-| `lifecycle = "..."` | Mark as deprecated/experimental/superseded |
+| `lifecycle = "deprecated"` | Set the lifecycle stage of a function or method. The long form `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` names the version and replacement. See [Lifecycle stages and options](LIFECYCLE.md). |
 | `dots = typed_list!(...)` | Validate `...` arguments (see [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md)) |
 | `dots = empty` / `empty(allow = [..])` / `forward(allow = [..])` / `data` | What `...` takes; the wrapper refuses the other arguments before evaluating any, with a "did you mean" suggestion (see [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md#refusing-unused-arguments-the-dots-role)) |
 
@@ -1237,6 +1256,7 @@ fine-grained control over the R-side behavior without touching the Rust logic.
 | Attribute | Effect |
 |-----------|--------|
 | `r_name = "..."` | Override R function name (e.g., `"is.widget"`) |
+| `postfix = "_impl"` | Append a suffix to the Rust name for the R wrapper. Choose one of `postfix`, `r_name` or `s3(...)`. |
 | `r_entry = "..."` | Inject R code at function entry (before all checks) |
 | `r_post_checks = "..."` | Inject R code after checks (before `.Call()`) |
 | `r_on_exit = "..."` | Register `on.exit()` cleanup (short form, `add = TRUE`) |
@@ -1334,7 +1354,7 @@ impl Counter {
 | `internal` | All systems | `@keywords internal` on class |
 | `noexport` | All systems | Suppress `@export` on class |
 | `preconditions` / `no_preconditions` | All systems, trait impls too | Keep or drop the type-derived R checks of every method whose parameters and own attribute say nothing (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
-| `blanket` | Trait impls | Skip trait ABI (for blanket impls) |
+| `blanket` | Trait impls | Generate wrappers for a concrete type that already implements the trait through a blanket impl. |
 
 ```rust
 // A type's methods can be split over several impl blocks
@@ -1405,7 +1425,13 @@ S7 classes use too. The type needs an
 `#[r_data] _r: RSidecar` selector and at least one `pub` `#[r_data]` field.
 The impl block is refused when one of its own methods is a generated method
 (`s3(generic = "$<-")` next to the setters, for example). The R behaviour
-is in `CLASS_SYSTEMS.md`, "Field syntax on S3, S4 and env classes".
+is described in [Field syntax on S3, S4 and env classes](CLASS_SYSTEMS.md#field-syntax-on-s3-s4-and-env-classes).
+
+| Option alongside `r_data_accessors` | Where | Effect |
+|---|---|---|
+| `lookup = "strict"` (default) or `lookup = "list"` | `s3(...)` | Strict lookup reports an unknown field name. List lookup returns `NULL` for an unknown name. Both match names exactly. |
+| `fallback = "Self::column"` | `s3(...)`, `s4(...)`, `env(...)` | Call `fn(&Self, &str) -> Option<T>` for a name the fields do not supply. `Some(value)` supplies the result. |
+| `fallback_names = "Self::column_names"` | Alongside `fallback` | Call `fn(&Self) -> Vec<String>` to include the dynamic names in completion. See [A fallback for names no field has](CLASS_SYSTEMS.md#a-fallback-for-names-no-field-has). |
 
 ### vctrs-Specific Options
 
@@ -1419,6 +1445,12 @@ is in `CLASS_SYSTEMS.md`, "Field syntax on S3, S4 and env classes".
 ))]
 impl Percent { /* ... */ }
 ```
+
+On a static method, `#[miniextendr(vctrs(format))]` supplies the class's
+`format` implementation. Other protocol names include `vec_proxy`,
+`vec_proxy_equal`, `vec_proxy_compare`, `vec_proxy_order`, `vec_restore`,
+`obj_print_data`, `obj_print_header` and `obj_print_footer`. See the
+[vctrs impl block examples](VCTRS.md#impl-block-approach-rust-backed-protocol-methods).
 
 ### Method-Level Attributes
 
@@ -1468,11 +1500,12 @@ impl Person {
 | `serialize` | Convert the complete return value through `AsSerialize<T>` |
 | `rng` | RNG state management; a `&RngGuard` parameter receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |
 | `unwrap_in_r` | Return `Result<T, E>` as a list with `$value`/`$error` instead of raising on `Err` |
-| `r_name = "..."` | Override R method name |
+| `r_name = "..."` / `postfix = "_impl"` | Set the R method name or append a suffix to its Rust name. |
 | `r_entry = "..."` | Inject R code at method entry |
 | `r_post_checks = "..."` | Inject R code after checks |
 | `r_on_exit = "..."` | Register `on.exit()` cleanup |
 | `match_arg(p)` / `choices(p = "a, b")` | Validate `p` with `match.arg()` (see [Parameter Attributes](#parameter-attributes)) |
+| `match_arg_several_ok(p)` / `choices_several_ok(p = "a, b")` | Accept multiple choices for the named parameter. On a standalone function, put `several_ok` alongside `match_arg` or `choices(...)` on the parameter. |
 | `no_default(p, q)` | The R formals of the choice parameters `p` and `q` have no default ([Parameter Attributes](#parameter-attributes)) |
 | `inherits(p = "cls_a, cls_b")` | R check `inherits(p, c(...))` |
 | `inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |
@@ -1497,7 +1530,7 @@ are a compile error, since the second `setMethod()` would replace the first.
 
 Valid `as = "..."` targets: `data.frame`, `list`, `character`, `numeric`, `double`,
 `integer`, `logical`, `matrix`, `vector`, `factor`, `Date`, `POSIXct`, `complex`,
-`raw`, `environment`, `function`.
+`raw`, `environment`, `function`, `tibble`, `data.table`, `array`, `ts`.
 
 #### R6-Specific Method Attributes
 
@@ -1529,6 +1562,11 @@ hook with `r6(deep_clone)`. A public method named `deep_clone` remains an
 ordinary method.
 
 #### S7-Specific Method Attributes
+
+`s7(no_shortcut)` omits the direct `Class_method()` shortcut for an instance
+method. Call the generic for S7 dispatch. `s7(fallback)` registers a method
+for `class_any`, and `s7(getter, deprecated = "Use size instead")` marks a
+property as deprecated.
 
 ```rust
 #[miniextendr(s7)]
@@ -1601,7 +1639,14 @@ Generates cross-package ABI:
 - Method shims: `extern "C"` trampolines with `with_r_unwind_protect`
 - `CounterView`: runtime dispatch wrapper
 
-**No attributes accepted** on the `#[miniextendr]` for traits (the attr parameter is unused).
+Put `#[miniextendr]` on the trait itself. On a method **in the trait declaration**,
+three options describe the interface inherited by its implementations:
+
+| Method attribute | Effect |
+|---|---|
+| `#[miniextendr(skip)]` | Leave this Rust method out of the vtable and R wrappers. |
+| `#[miniextendr(r_name = "size")]` | Name the method in R. An explicit `r_name` on an impl method overrides the inherited name. |
+| `#[miniextendr(convert(values))]` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
 
 **Constraints:**
 - Methods must take `&self` or `&mut self` (not `self` by value)
@@ -1620,12 +1665,10 @@ impl Counter for MyCounter {
 }
 ```
 
-Use `blanket` to skip ABI emission for blanket impls:
-
-```rust
-#[miniextendr(blanket)]
-impl<T: AsRef<str>> Display for T { /* ... */ }
-```
+Use `#[miniextendr(env, blanket)]` on `impl Trait for ConcreteType` when a
+blanket Rust implementation already covers that type. The macro uses the
+method signatures in the annotated block to generate ABI and R wrappers.
+Calls run the existing blanket implementation.
 
 ---
 
@@ -1657,9 +1700,15 @@ See [ALTREP.md](ALTREP.md) for the full derive surface.
 pub struct Point { x: f64, y: f64 }
 ```
 
-Generates `ExternalPtr` + `TypedExternal` derives. The struct lives as an opaque
+Derives `ExternalPtr`, which implements `TypedExternal`. The struct lives as an opaque
 R external pointer. This is the default for **any** field count — a bare 1-field
 struct is ExternalPtr too, not ALTREP.
+
+The type accepts the same helpers as `#[derive(ExternalPtr)]`. For example,
+`#[externalptr(s3, restored(class = "pkg_saved"))]` below `#[miniextendr]`
+selects the field-accessor class system and adds an error class for a restored
+pointer. `#[r_data]` goes on the `RSidecar` selector and individual fields.
+See the [external pointer field guide](EXTERNALPTR.md#rsidecar-r-data-fields).
 
 Override with an explicit mode:
 
@@ -1955,14 +2004,18 @@ These are separate from `#[miniextendr]` but complementary:
 | `AltrepInteger` / `AltrepReal` / ... | ALTREP for specific vector types |
 | `IntoList` | Struct → R list |
 | `TryFromList` | R list → Struct |
-| `DataFrameRow` | Struct → columnar data.frame + companion type |
-| `RFactor` | Enum ↔ R factor |
+| `DataFrameRow` | Struct or enum rows → data frame and companion type. See [`#[dataframe(...)]` options](DATAFRAME.md#container-attributes). |
+| `RFactor` | Enum ↔ R factor. For tuple variants wrapping another factor, see [`interaction` and `sep`](ENUMS_AND_FACTORS.md#interaction-factors). |
 | `MatchArg` | Enum ↔ R character with `match.arg()` |
 | `RNativeType` | Newtype for native R types |
 | `PreferList` | `IntoR` through list |
 | `PreferExternalPtr` | `IntoR` through ExternalPtr, for a hand-written `TypedExternal` |
 | `PreferRNativeType` | `IntoR` through native SEXP |
-| `Vctrs` | vctrs-compatible S3 class (feature-gated) |
+| `AllEqual` | Field-by-field comparison with `#[all_equal(...)]` on the type or field. See [Class systems](CLASS_SYSTEMS.md). |
+| `RCondition` | R condition classes, messages and data fields from `#[condition(...)]`. See [Conditions](CONDITIONS.md). |
+| `TryFromSexp` / `IntoR` | Newtype conversions in each direction. `#[try_from_sexp(validate = path)]` validates incoming values. See [Extending miniextendr](EXTENDING_MINIEXTENDR.md). |
+| `IsNA` | Delegate the NA check to the inner type of a transparent newtype. |
+| `Vctrs` | vctrs-compatible S3 class (feature-gated). See the [vctrs attribute tables](VCTRS.md#attributes-reference). |
 | `PreferVctrs` | `IntoR` through `Vctrs` (feature-gated) |
 
 The `#[miniextendr]` attribute on structs/enums is a convenience that calls the

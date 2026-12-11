@@ -16,20 +16,22 @@ Applies to:
 - inherent impl blocks
 - trait definitions (trait ABI metadata)
 - trait impls (`impl Trait for Type`) for vtables and wrappers
+- structs for external pointers, list conversions or data-frame rows
+- fieldless enums for R factors or character choices
 
 ```rust
 use miniextendr_api::miniextendr;
 
 #[miniextendr]
-fn add(a: i32, b: i32) -> i32 {
+pub fn add(a: i32, b: i32) -> i32 {
     a + b
 }
 ```
 
-Common attributes:
-- `#[miniextendr(invisible)]` / `#[miniextendr(visible)]` – control visibility.
-- `#[miniextendr(check_interrupt)]` – call `R_CheckUserInterrupt()` up front.
-- `#[miniextendr(coerce)]` – enable coercion for non-native argument types.
+The placement of an option matters. For example, on a standalone function
+`#[miniextendr(default = "1")] n: i32` gives the R argument `n` a default.
+On an inherent method, put `#[miniextendr(defaults(n = "1"))]` on the method.
+The [attribute reference](../docs/MINIEXTENDR_ATTRIBUTE.md) lists options by placement.
 
 ### `#[r_ffi_checked]`
 
@@ -39,14 +41,16 @@ variants that skip the check.
 
 ### Derives
 
-- `ExternalPtr` – implement `TypedExternal` for external pointers.
+- `ExternalPtr` – implement `TypedExternal` and expose fields with `#[r_data]`. [External pointer guide](../docs/EXTERNALPTR.md)
 - `RNativeType` – mark newtypes as R-native for vector conversions.
 - ALTREP derives (e.g., `AltrepInteger`, `AltrepReal`, `AltrepString`).
-- `RFactor` – enum <-> factor conversions.
+- `RFactor` and `MatchArg` – map enum variants to factor levels or character choices. [Enum attributes](../docs/ENUMS_AND_FACTORS.md)
+- `DataFrameRow` – map struct or enum fields to columns with `#[dataframe(...)]`. [Data-frame attributes](../docs/DATAFRAME.md)
+- `Vctrs` – define an S3 vector class with `#[vctrs(...)]` under the `vctrs` feature. [vctrs attributes](../docs/VCTRS.md)
 
 ### Helpers
 
-- `typed_list` – derive typed list builders from a Rust struct.
+- `typed_list!` – describe the expected names and types of list elements or `...` arguments.
 
 ## Notes
 

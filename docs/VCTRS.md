@@ -233,11 +233,12 @@ x[1:2]            #> derived_int_lists with 2 elements
 | Attribute | Required | Description |
 |-----------|----------|-------------|
 | `class = "name"` | Yes | R class name |
-| `base = "type"` | No | Base type: `"double"`, `"integer"`, `"logical"`, `"character"`, `"list"`, `"record"`. Default: `"double"` |
+| `base = "type"` | No | Defaults to `"double"` (also `"numeric"`). Other choices are `"integer"`, `"logical"`, `"character"`, `"raw"`, `"list"` and `"record"`. |
 | `abbr = "str"` | No | Abbreviation for `vec_ptype_abbr` (shown in tibble headers) |
 | `ptype = "expr"` | No | R expression for list-of prototype, e.g., `"integer()"` |
 | `coerce = "type"` | No | Generate coercion methods with this type (can repeat) |
-| `inherit_base` | No | Include base type in class vector. Default: `true` for list/record, `false` otherwise |
+| `inherit_base = true` / `inherit_base = false` | No | Include the base type in the class vector. Defaults to `true` for list and record, `false` otherwise. |
+| `extends = "parent"` | No | Add a parent class after the child in the R class vector. Repeat for multiple parents with the same base type. For atomic vectors the generated `vec_ptype2` methods select the parent as the common type and `vec_cast` converts in either direction. |
 
 ### Field-Level Attributes
 
