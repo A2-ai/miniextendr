@@ -885,11 +885,18 @@ tag-column names (`vec_to_dataframe_flatten_enums_with_tags(rows, fields,
 each field's tag column. Unknown variant strings and missing tag columns
 surface a clear `RSerdeError`.
 
-The other enum writer shapes remain **write-only**: `PerVariantList` /
-`PerVariantListWithTag` (and `result_to_dataframe`'s split output) produce
-per-variant frame *lists* no reader consumes, and internally-tagged flattened
-fields (`<field>_<tagfield>`, no `_variant` column) are not covered by the
-reader path — see [#1321](https://github.com/A2-ai/miniextendr/issues/1321).
+`dataframe_to_vec` also reads a flattened, internally tagged enum field.
+For example, a required `action` field whose enum uses `#[serde(tag = "kind")]` has
+`action_kind` for the variant and `action_file` for its `file` payload.
+For `Option<Action>`, pass `&[("action", "action_kind")]` to
+`dataframe_to_vec_with_enum_tags` so an NA tag reads as `None`.
+
+`PerVariantList`, `PerVariantListWithTag` and the split output of
+`result_to_dataframe` group rows into separate frames. The optional tag
+identifies the variant within each frame. Both per-variant shapes lose
+the original interleaving, so use `SplitShape::Collated` when you need
+to recover the input order. The list-of-frames reader request is tracked
+in [#1321](https://github.com/A2-ai/miniextendr/issues/1321).
 
 ### Reader caveat: the `_variant` tag-column collision (#1320)
 
