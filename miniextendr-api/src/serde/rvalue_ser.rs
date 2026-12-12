@@ -22,7 +22,7 @@
 //! | newtype struct | transparent |
 //! | newtype / tuple / struct enum variant | `List([("Variant", payload)])` |
 //! | sequence of same-kind scalars | one atomic vector |
-//! | other sequences, tuples | unnamed `List` |
+//! | nested sequences (even singleton vectors), other sequences, tuples | unnamed `List` |
 //! | struct, map with string keys | named `List` |
 //!
 //! `None` becomes `Null`, not a typed `NA`: the serializer never sees the
@@ -34,6 +34,7 @@
 //!
 //! [`RSerializer::to_sexp`]: super::ser::RSerializer::to_sexp
 
+use super::Position;
 use super::error::RSerdeError;
 use crate::IsNA;
 use crate::rvalue::RValue;
@@ -59,11 +60,12 @@ use serde::ser::{self, Serialize};
 ///     other => panic!("expected a named list, got {other:?}"),
 /// }
 /// ```
-pub struct RValueSerializer;
+#[derive(Default)]
+pub struct RValueSerializer<'a>(Position<'a>);
 
 /// Serialize any `Serialize` value into an [`RValue`].
 pub fn to_rvalue<T: ?Sized + Serialize>(value: &T) -> Result<RValue, RSerdeError> {
-    value.serialize(RValueSerializer)
+    value.serialize(RValueSerializer::default())
 }
 
 impl RValue {
@@ -384,7 +386,7 @@ where
 
 // region: serde::Serializer for RValueSerializer
 
-impl ser::Serializer for RValueSerializer {
+impl ser::Serializer for RValueSerializer<'_> {
     type Ok = RValue;
     type Error = RSerdeError;
 
@@ -476,6 +478,7 @@ impl ser::Serializer for RValueSerializer {
     }
 
     fn serialize_bytes(self, v: &[u8]) -> Result<RValue, RSerdeError> {
+        self.0.require_list();
         Ok(RValue::Raw(v.to_vec()))
     }
 
@@ -510,7 +513,10 @@ impl ser::Serializer for RValueSerializer {
         value: &T,
     ) -> Result<RValue, RSerdeError> {
         match Atomic::from_marker(name) {
-            Some(atomic) => atomic.coerce(value.serialize(self)?),
+            Some(atomic) => {
+                self.0.require_list();
+                atomic.coerce(to_rvalue(value)?)
+            }
             None => value.serialize(self),
         }
     }
@@ -526,6 +532,7 @@ impl ser::Serializer for RValueSerializer {
     }
 
     fn serialize_seq(self, len: Option<usize>) -> Result<RValueSeq, RSerdeError> {
+        self.0.require_list();
         Ok(RValueSeq::with_capacity(len.unwrap_or(0)))
     }
 
@@ -591,12 +598,14 @@ impl ser::Serializer for RValueSerializer {
 /// always stay lists.
 pub struct RValueSeq {
     elements: Vec<RValue>,
+    needs_list: bool,
 }
 
 impl RValueSeq {
     fn with_capacity(n: usize) -> Self {
         RValueSeq {
             elements: Vec::with_capacity(n),
+            needs_list: false,
         }
     }
 }
@@ -606,11 +615,15 @@ impl ser::SerializeSeq for RValueSeq {
     type Error = RSerdeError;
 
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), RSerdeError> {
-        self.elements.push(to_rvalue(value)?);
+        self.elements
+            .push(value.serialize(RValueSerializer(Position::Element(&mut self.needs_list)))?);
         Ok(())
     }
 
     fn end(self) -> Result<RValue, RSerdeError> {
+        if self.needs_list {
+            return Ok(unnamed_list(self.elements));
+        }
         Ok(coalesce(self.elements))
     }
 }
