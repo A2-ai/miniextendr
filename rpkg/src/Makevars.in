@@ -24,6 +24,8 @@ IS_WASM_INSTALL       = @IS_WASM_INSTALL@
 CARGO_BUILD_STD_FLAG  = @CARGO_BUILD_STD_FLAG@
 BLAS_LAPACK_PKG_LIBS  = @BLAS_LAPACK_PKG_LIBS@
 
+NATIVE_LINK_ARG = @NATIVE_LINK_ARG@
+NATIVE_LINK_DEP = @NATIVE_LINK_DEP@
 CARGO_AR = $(CARGO_LIBDIR)/lib$(CARGO_STATICLIB_NAME).a
 CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # codegen-units = 1 in Cargo.toml forces the user crate into a single .o (NATIVE path).
@@ -32,7 +34,7 @@ CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # BLAS_LAPACK_PKG_LIBS is `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` when the
 # `blas-lapack` feature is on (R's own BLAS/LAPACK, after the archive that
 # references them), empty otherwise.
-PKG_LIBS = $(CARGO_AR) $(BLAS_LAPACK_PKG_LIBS)
+PKG_LIBS = $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
 PKG_CPPFLAGS = $(NATIVE_PKG_CPPFLAGS)
 
 CARGO_TOML = $(ABS_RPKG_SRCDIR)/rust/Cargo.toml
@@ -90,7 +92,10 @@ FORCE_CARGO:
 # Remember the last configured build at one package-local path, independent of
 # Cargo's target directory. Configure rewrites Makevars on every install, so
 # compare contents to keep no-op installs from relinking (A2-ai/miniextendr#1498).
-$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG)
+$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP)
+
+# Written by the Cargo recipe, including on a warm cache hit.
+../rust-target/native-libs.rsp: $(CARGO_AR)
 
 $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
@@ -125,7 +130,17 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 	for obj in $(OBJECTS); do LINK_ARGS="$$LINK_ARGS -C link-arg=$(ABS_RPKG_SRCDIR)/$$obj"; done; \
 	if [ -n "$(CARGO_BUILD_TARGET)" ]; then TARGET_OPT="--target $(CARGO_BUILD_TARGET)"; fi; \
 	cd "$(ABS_RPKG_SRCDIR)/rust"; \
-	if [ "$(VENDOR_OUT_USER_SET)" = "true" ]; then \
+	if [ -n "$(NATIVE_LINK_ARG)" ]; then \
+	  set --; for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
+	  RUSTFLAGS="$(ENV_RUSTFLAGS)" "$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../../tools/cargo-native.R \
+	    "$(CARGO_BUILD_TARGET)" "$(LOCAL_SOFT)" "$(LIBGCC_MOCK)" \
+	    --CC $(CC) --CPPFLAGS $(ALL_CPPFLAGS) --CFLAGS $(ALL_CFLAGS) --LDFLAGS $(LDFLAGS) $(LOCAL_LIBS) \
+	    --LAPACK_LIBS $(LAPACK_LIBS) --BLAS_LIBS $(BLAS_LIBS) --FLIBS $(FLIBS) \
+	    --TCLTK_CPPFLAGS $(TCLTK_CPPFLAGS) --TCLTK_LIBS $(TCLTK_LIBS) \
+	    --JAVA_CPPFLAGS $(JAVA_CPPFLAGS) --JAVA_LIBS $(JAVA_LIBS) --SHLIB_OPENMP_CFLAGS $(SHLIB_OPENMP_CFLAGS) \
+	    --cargo "$(CARGO)" $(RUST_TOOLCHAIN) --options $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) \
+	    --rustc --target-dir "$(CARGO_TARGET_DIR)" --profile "$(CARGO_PROFILE)" -- "$$@"; \
+	elif [ "$(VENDOR_OUT_USER_SET)" = "true" ]; then \
 	  set --; \
 	  for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
 	  RUSTFLAGS="$(ENV_RUSTFLAGS)" \

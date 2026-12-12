@@ -166,6 +166,7 @@ fn init_package_scaffolds_canonical_build_system() {
         "tools/lock-shape-check.R",
         "tools/vendor-cache.R",
         "tools/dev-bootstrap.R",
+        "tools/cargo-native.R",
         "tools/write-wrappers.R",
         ".Rbuildignore",
         ".gitignore",
@@ -211,11 +212,18 @@ fn template_approval_round_trips_and_rejects_a_stale_patch() {
 
     write("Cargo.toml", "[workspace]\n");
     write("justfile", include_str!("../../justfile"));
-    let manifest = "rpkg/bootstrap.R\trpkg/bootstrap.R\n";
-    write("miniextendr-cli/template-sources.tsv", manifest);
+    write(
+        "scripts/template-sources.py",
+        include_str!("../../scripts/template-sources.py"),
+    );
+    fs::create_dir_all(root.join("miniextendr-cli")).unwrap();
     write("rpkg/bootstrap.R", "upstream\n");
     let template = "minirextendr/inst/templates/rpkg/bootstrap.R";
     write(template, "template\n");
+    write(
+        "minirextendr/inst/templates/monorepo/rpkg/bootstrap.R",
+        "upstream\n",
+    );
 
     // Without `just` on PATH, `approve` names the missing tool.
     let no_just = templates("approve")
@@ -228,7 +236,12 @@ fn template_approval_round_trips_and_rejects_a_stale_patch() {
 
     let sources = templates("sources").output().unwrap();
     assert!(sources.status.success(), "{sources:?}");
-    assert_eq!(sources.stdout, manifest.as_bytes());
+    let mappings = String::from_utf8(sources.stdout).unwrap();
+    assert!(
+        mappings
+            .lines()
+            .any(|line| line == "rpkg/bootstrap.R\trpkg/bootstrap.R")
+    );
 
     let approve = templates("approve").output().unwrap();
     assert!(approve.status.success(), "{approve:?}");

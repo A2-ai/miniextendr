@@ -13,6 +13,9 @@ path = "lib.rs"
 crate-type = ["staticlib"]
 
 [features]
+# use_r_system_deps() adds the selected libraries' features and bindings.
+# Explicit opt-in for the existing dependency graph:
+r-system-libs = []
 default = []
 nonapi = ["miniextendr-api/nonapi"]
 connections = ["miniextendr-api/connections"]
