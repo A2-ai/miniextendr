@@ -245,13 +245,16 @@ pub use rand;
 #[cfg(feature = "rand_distr")]
 pub use rand_distr;
 
-// --- serde (direct R serialization) ---
+// region: serde (direct R serialization)
 #[cfg(feature = "serde")]
-pub use crate::serde::{AsSerialize, RDeserializeNative, RSerializeNative, SerdeErrorShape};
+pub use crate::serde::{
+    AsDeserialize, AsSerialize, RDeserializeNative, RSerializeNative, SerdeErrorShape,
+};
 // Unconditional: without `serde` the macros are compile errors saying so.
 pub use crate::{serde_condition, serde_error_shape};
 #[cfg(feature = "serde")]
 pub use serde;
+// endregion
 
 // --- serde_json ---
 #[cfg(feature = "serde_json")]

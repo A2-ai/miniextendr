@@ -159,6 +159,41 @@ pub fn from_r<T: for<'de> serde::Deserialize<'de>>(sexp: SEXP) -> Result<T, RSer
     RDeserializer::from_sexp_to(sexp)
 }
 
+// region: AsDeserialize wrapper for TryFromSexp
+
+/// Read a native R argument into an owned value using [`from_r`].
+///
+/// The input counterpart to [`AsSerialize`]. The generated wrapper converts the
+/// argument before entering the function and reports an [`RSerdeError`] as an
+/// argument error. Put `Option` inside the marker to read `NULL` or a scalar
+/// `NA` as `None`. Use a typed [`ExternalPtr`](crate::ExternalPtr) instead when
+/// a resource must keep its identity across calls.
+///
+/// ```no_run
+/// use miniextendr_api::{miniextendr, serde::AsDeserialize};
+/// use serde::Deserialize;
+/// # miniextendr_api::miniextendr_init!(serde_argument);
+///
+/// #[derive(Deserialize)]
+/// struct Config { limit: Option<i32> }
+///
+/// #[miniextendr]
+/// fn limit(config: AsDeserialize<Config>) -> i32 {
+///     config.0.limit.unwrap_or(10)
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct AsDeserialize<T>(pub T);
+
+impl<T: serde::de::DeserializeOwned> crate::TryFromSexp for AsDeserialize<T> {
+    type Error = RSerdeError;
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        from_r(sexp).map(Self)
+    }
+}
+// endregion
+
 // region: AsSerialize wrapper for IntoR
 
 use crate::into_r::IntoR;
