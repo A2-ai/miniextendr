@@ -7,18 +7,13 @@
 upgrade_skill_files(proj_root)
 }
 \arguments{
-\item{proj_root}{Project root: the package directory, or a monorepo's
-workspace root.}
+\item{proj_root}{Project root.}
 }
 \value{
-A character vector of absolute paths named by their path relative
-to \code{proj_root} (\verb{.claude/skills/<skill>/<file>}); empty when no
-\verb{miniextendr-*} skill is installed.
+Absolute paths named by their paths relative to the project root.
 }
 \description{
-When a project has a \verb{.claude/skills/miniextendr-*} skill installed, the
-upgrade replaces them all with the bundled set (\code{\link[=replace_miniextendr_skills]{replace_miniextendr_skills()}}).
-That touches every file of the installed \verb{miniextendr-*} skills, which it
-deletes, and every bundled file, which it writes.
+Includes the former locations of files moved from \code{.claude/skills},
+so a migration appears in both the added and removed lists.
 }
 \keyword{internal}

@@ -78,7 +78,7 @@ test_that("an existing crate can choose its R package name independently", {
   write_existing_library(root, "some-dice")
   before <- readLines(file.path(root, "Cargo.toml"))
   suppressMessages(use_miniextendr(root, "monorepo", rpkg_name = "r/bindings",
-                                   package = "somedice", claude_skills = FALSE))
+                                   package = "somedice", agent_skills = FALSE))
   expect_identical(readLines(file.path(root, "Cargo.toml")), before)
   expect_identical(unname(read.dcf(file.path(root, "r/bindings", "DESCRIPTION"), "Package")[1L]),
                    "somedice")
@@ -104,7 +104,7 @@ test_that("existing root and virtual workspaces produce distinct binding package
     writeLines("caller-owned/", file.path(root, ".gitignore"))
     manifest_before <- readLines(file.path(core, "Cargo.toml"))
     messages <- capture_messages(use_miniextendr(
-      path = root, template_type = "monorepo", claude_skills = FALSE
+      path = root, template_type = "monorepo", agent_skills = FALSE
     ))
     messages <- gsub("[[:space:]]+", " ", paste(messages, collapse = " "))
     expect_match(messages, "from this workspace root", fixed = TRUE)
@@ -141,7 +141,7 @@ test_that("a virtual workspace with multiple libraries requires an explicit memb
   writeLines(c("[workspace]", 'members = ["first", "second"]', 'resolver = "3"'),
              file.path(root, "Cargo.toml"))
   expect_error(suppressMessages(use_miniextendr(
-    path = root, template_type = "monorepo", claude_skills = FALSE
+    path = root, template_type = "monorepo", agent_skills = FALSE
   )), 'crate_name = "<package-name>"', fixed = TRUE)
   expect_false(dir.exists(file.path(root, "rpkg")))
   selected <- minirextendr:::get_monorepo_crate(
@@ -202,7 +202,7 @@ test_that("existing monorepos build twice and restore their path dependencies (#
     # Cargo applies Git ignores only once the package manifest is tracked.
     # Model an existing Rust project, rather than an entirely untracked tree.
     expect_identical(system2("git", c("-C", shQuote(root), "add", ".")), 0L)
-    suppressMessages(use_miniextendr(root, template_type = "monorepo", claude_skills = FALSE))
+    suppressMessages(use_miniextendr(root, template_type = "monorepo", agent_skills = FALSE))
     rpkg <- file.path(root, "rpkg")
     suppressMessages(use_local_miniextendr(repo, path = rpkg))
     lib <- withr::local_tempdir()
