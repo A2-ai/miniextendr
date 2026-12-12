@@ -1,7 +1,7 @@
 //! Test fixtures for AsRError structured error adapter.
 
 use miniextendr_api::condition::{
-    AsRError, ConditionCall, ConditionKind, RCondition, catch_condition,
+    AsRError, ConditionCall, ConditionKind, RCondition, RConditionObject, RError, catch_condition,
 };
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
@@ -141,6 +141,15 @@ pub fn test_condition_with_r_parent() -> i32 {
     }
     .with_parent(cause)
     .raise()
+}
+
+/// Attach an existing R object without invoking its condition methods.
+#[miniextendr(noexport)]
+pub fn test_condition_supplied_parent(object: SEXP) -> Result<i32, RError> {
+    let parent = RConditionObject::from_sexp_with_message(object, "cached message")?;
+    Err(RError::new("could not read the table")
+        .class("pkg_error_read")
+        .with_parent(parent))
 }
 
 /// `RCondition::from_data` of an R error: R's message, R's condition as the
