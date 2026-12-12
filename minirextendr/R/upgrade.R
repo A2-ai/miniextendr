@@ -136,7 +136,9 @@ upgrade_miniextendr_package <- function(path = ".",
   # --- Dirty check ---
   if (!allow_dirty) {
     check_scaffolding_clean(resolved_path)
-    check_scaffolding_clean(proj_root, file.path(skills$from, "miniextendr-*"))
+    check_scaffolding_clean(proj_root, ".claude/skills/miniextendr-*")
+    # Also guard a tracked deletion at the destination of a migration.
+    check_scaffolding_clean(proj_root, ".agents/skills/miniextendr-*")
   }
 
   # --- configure.ac substitutions ---

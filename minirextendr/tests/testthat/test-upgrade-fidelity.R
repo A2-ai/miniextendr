@@ -609,8 +609,6 @@ test_that("an uncommitted skill edit stops the upgrade; a committed one is repla
   expect_identical(fidelity_git(pkg, "diff", "--name-only"), guide)
 })
 
-# endregion -------------------------------------------------------------------
-
 test_that("an upgrade moves only managed skills and reports the old and new paths", {
   pkg <- local_git_pkg()
   old <- ".claude/skills/miniextendr-guide/SKILL.md"
@@ -637,3 +635,23 @@ test_that("an upgrade moves only managed skills and reports the old and new path
   expect_true("^\\.agents$" %in% readLines(file.path(pkg, ".Rbuildignore")))
   expect_true(guide %in% run_upgrade(pkg)$changed)
 })
+
+test_that("a migration does not undo an uncommitted skill deletion", {
+  pkg <- local_git_pkg()
+  source <- ".claude/skills/miniextendr-guide/SKILL.md"
+  dest <- skill_file("miniextendr-guide")
+  for (rel in c(source, dest)) {
+    dir.create(dirname(file.path(pkg, rel)), recursive = TRUE)
+    writeLines("local", file.path(pkg, rel))
+  }
+  fidelity_git(pkg, "add", "-A")
+  fidelity_git(pkg, "commit", "-q", "-m", "original project")
+  fs::dir_delete(dirname(file.path(pkg, dest)))
+  expect_error(suppressMessages(upgrade_miniextendr_package(
+    pkg, configure_ac = TRUE, autoconf = FALSE
+  )), dest, fixed = TRUE)
+  expect_false(file.exists(file.path(pkg, dest)))
+  expect_true(file.exists(file.path(pkg, source)))
+})
+
+# endregion -------------------------------------------------------------------
