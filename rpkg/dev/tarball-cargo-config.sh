@@ -17,8 +17,7 @@
 #      vendor/.cargo-config.toml with all three selectors;
 #   2. copies the package to a new directory (as installing a built tarball
 #      does) and deletes the original package, the Git repositories and the
-#      path dependency, so only the archive can supply the sources and the
-#      recorded `directory =` is stale;
+#      path dependency, so only the archive can supply the sources;
 #   3. runs configure and checks the relocated `directory =`, the `[env]` and
 #      `[build]` tables, and that `cargo metadata --locked --offline` and
 #      `cargo check --locked --offline` succeed with an empty CARGO_HOME;
@@ -142,16 +141,15 @@ for selector in "?rev=$alpha_rev" "?branch=stable" "?tag=v1.0.0"; do
   grep -Fq "$selector\"]" "$work/archived-config.toml" \
     || fail "archived .cargo-config.toml has no source entry for $selector"
 done
-stale_dir="$(sed -n 's/^directory = "\(.*\)"$/\1/p' "$work/archived-config.toml")"
-test -n "$stale_dir" || fail "archived .cargo-config.toml has no directory line"
+grep -Fxq 'directory = "../../vendor"' "$work/archived-config.toml" \
+  || fail "archived .cargo-config.toml must use a manifest-relative directory"
 
 # endregion
 
 # region: configure checks
 
 # Copy the package as a built tarball would carry it (vendor/ is Rbuildignored)
-# and remove every original source, so the archived directory points nowhere
-# and nothing but the archive can resolve a dependency.
+# and remove every original source so only the archive can supply dependencies.
 built="$work/built"
 cp -R "$pkg" "$built"
 rm -rf "$built/vendor" "$built/src/rust/.cargo"
@@ -161,12 +159,18 @@ install_copy() {
   mkdir -p "$(dirname "$1")"
   cp -R "$built" "$1"
 }
-inst="$work/install/pkg"
+inst="$work/install with spaces/pkg"
 install_copy "$inst"
-test ! -e "$stale_dir" || fail "stale vendor directory $stale_dir still exists"
+# Only configure has to run without external extraction tools. Archive
+# preparation and inspection in the surrounding fixture still use them.
+mkdir "$work/no-extract"
+for tool in tar xz; do
+  printf '%s\n' '#!/bin/sh' 'echo "external extractor invoked" >&2' 'exit 1' > "$work/no-extract/$tool"
+  chmod +x "$work/no-extract/$tool"
+done
 
 run_configure() {
-  (cd "$inst" && bash ./configure) > "$work/configure.log" 2>&1
+  (cd "$inst" && PATH="$work/no-extract:$PATH" TAR="$work/no-extract/tar" bash ./configure) > "$work/configure.log" 2>&1
 }
 
 check_offline() {
@@ -189,7 +193,6 @@ run_configure || { cat "$work/configure.log" >&2; fail "configure failed"; }
 test "$(grep -v '^#' "$cfg" | grep -v '^$' | head -n 1)" = "[env]" || fail "[env] is not the first table"
 test "$(directory_of)" = "$inst/vendor" || fail "directory is '$(directory_of)', expected '$inst/vendor'"
 test "$(grep -c '^directory = ' "$cfg")" = 1 || fail "expected exactly one directory line"
-if grep -Fq "$stale_dir" "$cfg"; then fail "config still names the stale directory $stale_dir"; fi
 grep -Fxq '[build]' "$cfg" || fail "[build] table missing"
 grep -Fxq "target-dir = \"$inst/rust-target\"" "$cfg" || fail "target-dir missing"
 for selector in "?rev=$alpha_rev" "?branch=stable" "?tag=v1.0.0"; do
@@ -200,7 +203,7 @@ echo "ok: tarball configure relocates vendor/.cargo-config.toml to $inst/vendor"
 
 # Shared vendor cache: the entry configure unpacks into must be both the
 # vendored-sources directory and the target of the frozen [patch.crates-io].
-cache="$work/vendor-cache"
+cache="$work/vendor cache"
 install_copy "$inst"
 (export VENDOR_OUT="$cache"; run_configure) || { cat "$work/configure.log" >&2; fail "configure with VENDOR_OUT failed"; }
 entry="$(directory_of)"
@@ -220,13 +223,13 @@ install_copy "$inst"
 mkdir "$work/repack"
 tar -xJf "$inst/inst/vendor.tar.xz" -C "$work/repack"
 rm "$work/repack/vendor/.cargo-config.toml"
-(cd "$work/repack" && COPYFILE_DISABLE=1 tar -cJf "$inst/inst/vendor.tar.xz" vendor)
+(cd "$work/repack" && COPYFILE_DISABLE=1 tar --no-xattrs -cJf "$inst/inst/vendor.tar.xz" vendor)
 set +e
 run_configure
 status=$?
 set -e
 test "$status" = 1 || { cat "$work/configure.log" >&2; fail "configure exited $status without .cargo-config.toml, expected 1"; }
-grep -Fq "vendor/.cargo-config.toml" "$work/configure.log" || fail "configure did not name the missing file"
+grep -Fq "vendor/.cargo-config.toml" "$work/configure.log" || { cat "$work/configure.log" >&2; fail "configure did not name the missing file"; }
 grep -Fq "miniextendr_vendor()" "$work/configure.log" || fail "configure did not say how to rebuild the archive"
 echo "ok: configure stops when the archive has no vendor/.cargo-config.toml"
 

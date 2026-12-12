@@ -472,13 +472,6 @@ CARGO_STATICLIB_NAME="$(echo "$PACKAGE_NAME" | $SED 's/-/_/g; s/\./_/g')"
 AC_SUBST([CARGO_STATICLIB_NAME])
 AC_MSG_NOTICE([CARGO_STATICLIB_NAME = $CARGO_STATICLIB_NAME])
 
-dnl MSYS2/MinGW tar interprets D: as remote host — --force-local fixes this
-case "$host_os" in
-  *msys*|*cygwin*|*mingw*) TAR_FORCE_LOCAL="--force-local" ;;
-  *)                       TAR_FORCE_LOCAL="" ;;
-esac
-AC_SUBST([TAR_FORCE_LOCAL])
-
 dnl ---- Native R package include paths (for bindgen C shim compilation) ----
 NATIVE_PKG_CPPFLAGS=""
 
@@ -808,11 +801,7 @@ AC_CONFIG_COMMANDS([unpack-vendor-tarball],
   if test "$IS_TARBALL_INSTALL" = "true"; then
     if test ! -d "$VENDOR_OUT" || test -z "`ls -A \"$VENDOR_OUT\" 2>/dev/null`"; then
       echo "configure: tarball install — unpacking inst/vendor.tar.xz"
-      (cd "$abs_top_srcdir" && tar $TAR_FORCE_LOCAL -xJf "$abs_top_srcdir/inst/vendor.tar.xz")
-      if test $? -ne 0; then
-        echo "configure: error: failed to unpack inst/vendor.tar.xz" >&2
-        exit 1
-      fi
+      "$R_HOME/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" unpack "$abs_top_srcdir_cargo/inst/vendor.tar.xz" "$abs_top_srcdir_cargo" || exit 1
     else
       echo "configure: tarball install — vendor/ already populated"
     fi
@@ -825,11 +814,9 @@ AC_CONFIG_COMMANDS([unpack-vendor-tarball],
   fi
 ],
 [IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
- abs_top_srcdir="$abs_top_srcdir"
- abs_rpkg_src="$abs_rpkg_src"
- VENDOR_OUT="$VENDOR_OUT"
- SED="$SED"
- TAR_FORCE_LOCAL="$TAR_FORCE_LOCAL"])
+ R_HOME="$R_HOME"
+ abs_top_srcdir_cargo="$abs_top_srcdir_cargo"
+ VENDOR_OUT="$VENDOR_OUT"])
 
 dnl ---- 2) Write .cargo/config.toml per install mode ----
 dnl
@@ -928,7 +915,7 @@ AC_CONFIG_COMMANDS([cargo-config],
       echo ""
       emit_env_block
       dnl Copy the file verbatim and relocate only its vendored-sources
-      dnl directory, which names the vendor/ of the machine that built it.
+      dnl directory to the package or shared cache used for this installation.
       while IFS= read -r _line || test -n "$_line"; do
         case "$_line" in
           'directory = '*) printf '%s\n' "directory = \"$VENDOR_OUT_CARGO\"" ;;

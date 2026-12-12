@@ -233,7 +233,7 @@ add_vendor_lib_to_configure_ac <- function(crate, dev_path) {
     "    fi",
     "  fi",
     "],",
-    '[IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL" VENDOR_OUT="$VENDOR_OUT" SED="$SED" CARGO_CMD="$CARGO_CMD" abs_top_srcdir="$abs_top_srcdir" TAR_FORCE_LOCAL="$TAR_FORCE_LOCAL"])',
+    '[IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL" VENDOR_OUT="$VENDOR_OUT" SED="$SED" CARGO_CMD="$CARGO_CMD" abs_top_srcdir="$abs_top_srcdir"])',
     ""
   )
 

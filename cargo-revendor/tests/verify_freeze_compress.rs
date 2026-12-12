@@ -483,20 +483,17 @@ fn compression_levels_preserve_offline_git_freeze() {
         // Read the source replacements from the archive, not from vendor/: an
         // R package's tarball install only has the archive, and its configure
         // stops when vendor/.cargo-config.toml is missing from it (#1555).
-        let mut config: toml_edit::DocumentMut =
+        let config: toml_edit::DocumentMut =
             std::fs::read_to_string(extracted.path().join("vendor/.cargo-config.toml"))
                 .unwrap_or_else(|e| {
                     panic!("level {level:?}: archive has no vendor/.cargo-config.toml: {e}")
                 })
                 .parse()
                 .unwrap();
-        let extracted_vendor = extracted
-            .path()
-            .join("vendor")
-            .to_str()
-            .unwrap()
-            .replace('\\', "/");
-        config["source"]["vendored-sources"]["directory"] = toml_edit::value(extracted_vendor);
+        assert_eq!(
+            config["source"]["vendored-sources"]["directory"].as_str(),
+            Some("vendor")
+        );
         std::fs::write(
             extracted.path().join(".cargo/config.toml"),
             config.to_string(),

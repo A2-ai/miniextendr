@@ -31,7 +31,7 @@ test_that("monorepo configure rejects leaked tarballs without blocking builds", 
     for (file in c("Makevars.in", "win.def.in")) {
       file.copy(file.path(template, file), file.path(pkg, "src", file))
     }
-    for (file in c("lock-shape-check.R", "dev-bootstrap.R")) {
+    for (file in c("lock-shape-check.R", "dev-bootstrap.R", "vendor-cache.R")) {
       file.copy(file.path(template, "tools", file), file.path(pkg, "tools", file))
     }
     for (file in c("config.guess", "config.sub")) {
