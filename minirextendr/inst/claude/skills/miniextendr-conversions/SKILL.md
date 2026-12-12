@@ -5,22 +5,20 @@ description: Use when passing values between R and Rust in a miniextendr package
 
 # R ↔ Rust type conversions
 
-Every argument of a `#[miniextendr]` function is converted from an R value
-(SEXP) to its Rust type; every return value is converted back. You never call
-the conversion traits (`TryFromSexp` in, `IntoR` out) directly — you just
-pick types, and the framework does the rest. Getting the types right is the
-whole game.
+The wrapper normally calls `TryFromSexp` for arguments and `IntoR` for
+returns. Start with the types below. A custom adapter can call those traits
+directly when it needs to validate an R object or preserve its metadata.
 
 ## The basic mapping
 
 | R type | Rust argument | Notes |
 |---|---|---|
-| `integer()` | `i32`, `Vec<i32>`, `&[i32]` | `NA_integer_` is an error unless `Option` |
+| `integer()` | `i32`, `Vec<i32>`, `&[i32]` | Scalars reject NA. Plain integer vectors retain the sentinel. |
 | `double()` | `f64`, `Vec<f64>`, `&[f64]` | `NA_real_` passes through as an NA NaN |
 | `logical()` | `bool` (errors on NA) or `RLogical` (three-state) | |
 | `character()` | `&str`, `String`, `Vec<String>` | `NA_character_` arrives as `""` unless `Option` |
 | `raw()` | `u8`, `Vec<u8>` | |
-| any + NA/NULL | `Option<T>` | NA and NULL both become `None` |
+| optional scalar | `Option<T>` | `NULL` and plain `NA` become `None` for primitive scalars |
 | `list()` | `Dots`, typed structs via derives, `SEXP` | see the dataframe/classes skills |
 
 Return types mirror the same table. `&[T]` / `&str` arguments borrow the R
@@ -34,7 +32,9 @@ needed; explicit `<'a>` lifetimes are also fine (type/const generics are not).
 - **Coerce** (automatic for non-native widths) — `i8`, `i16`, `u16`, `u32`,
   `f32`, `i64`, `u64`, `isize`, `usize` accept integer, double, raw, or
   logical input and convert with range checking. Out-of-range → error, not
-  truncation.
+  truncation. For native types, opt into `#[miniextendr(coerce)]` to accept
+  additional inputs. For example, `f64` then accepts integers, logicals and
+  raw values too. Borrowed slices still require matching storage.
 - **Strict** — opt in with `#[miniextendr(strict)]`. Large integer types then
   accept only integer/double input, and a returned `i64` that doesn't fit in
   R's integer range raises an error instead of silently widening to double.
@@ -72,10 +72,58 @@ Need to accept NA?                 → wrap in Option<T> (or Vec<Option<T>>)
 Read-only vector input?            → &[f64] / &[i32] / &str   (zero-copy)
 Mutating or keeping the data?      → Vec<T> / String          (owned copy)
 Logical that can be NA?            → RLogical
-Caller may pass integer OR double? → i64 / f64 (coerce mode handles both)
+Caller may pass integer OR double? → f64 with #[miniextendr(coerce)]
 Exact-type contract?               → i32/f64 + optionally #[miniextendr(strict)]
 Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
                                      miniextendr-classes (stateful objects)
+```
+
+## Choosing an adapter
+
+- Accept a callback as `RFunction` or `Option<RFunction>` for a nullable
+  callback. Keep R calls and R-backed values on R's main thread.
+- Use `NamedVec<T>` to retain optional names, duplicates and input order.
+  The element type determines the accepted storage. A `NamedVec<f64>`
+  expects doubles. Use a map only when names are unique keys.
+- For owned records, enable `serde` and use
+  `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
+- For a checked newtype, derive `TryFromSexp`. The derive supplies the
+  element conversion used by `Option<T>`. A validator sees the original R
+  value before conversion and skips an absent optional argument.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{SEXP, SexpExt, TryFromSexp, miniextendr};
+
+fn plain_value(x: SEXP) -> Result<(), &'static str> {
+    if x.inherits_class(c"Date") { Err("supply a number of days") } else { Ok(()) }
+}
+
+#[derive(TryFromSexp)]
+#[try_from_sexp(validate = plain_value)]
+pub struct Days(f64);
+
+#[miniextendr]
+pub fn days_or_zero(x: Option<Days>) -> f64 {
+    x.map_or(0.0, |days| days.0)
+}
+```
+
+For a fixed choice set, derive `MatchArg` and inspect the generated R
+formal. The first variant supplies the default. R accepts unique prefixes.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{MatchArg, miniextendr};
+
+#[derive(Clone, Copy, MatchArg)]
+#[match_arg(rename_all = "lower")]
+pub enum Order { Input, Sorted }
+
+#[miniextendr]
+pub fn should_sort(#[miniextendr(match_arg)] order: Order) -> bool {
+    matches!(order, Order::Sorted)
+}
 ```
 
 ## Errors and panics
@@ -119,10 +167,10 @@ supported path and runs Rust destructors first.
   slice/vec). If you write `unsafe` code against raw R data pointers
   yourself, beware: R returns a non-null sentinel pointer for length-0
   vectors — always go through the framework's slice helpers instead.
-- **Factors are integers + levels**: a factor arrives as its integer codes
-  unless you take it as a dedicated factor-aware type or convert in R first
-  (`as.character()` / `as.integer()` at the call site is often simplest).
-  A `#[derive(RFactor)]` enum is one: `E`, `Option<E>`, `Vec<E>`,
+- **Factors** store one-based integer codes and a levels attribute. Plain
+  integer conversions refuse factors. In R, use `as.character()` for labels
+  or `as.integer()` for codes. For fixed levels, derive `RFactor` on an
+  enum. Then `E`, `Option<E>`, `Vec<E>`,
   `Box<[E]>` and `Vec<Option<E>>` read a factor with exactly `E`'s levels,
   and `E`, `Vec<E>`, `Box<[E]>` and `Vec<Option<E>>` return one (`NA` for
   `None`).

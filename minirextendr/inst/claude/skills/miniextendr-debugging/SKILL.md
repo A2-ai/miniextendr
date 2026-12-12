@@ -65,6 +65,23 @@ release build. Fix:
   Rebuild it with `minirextendr::miniextendr_vendor()`, then rebuild the
   package tarball.
 
+## clangd cannot find Rinternals.h in src/r_shim.h
+
+Run `R CMD config --cppflags` with the R used to build the package. A
+compilation database can omit the header when no C file includes it.
+Add the returned include flag to your **local** clangd configuration for
+this package. For example, if R prints `-I/path/to/R/include`, use this
+in `src/.clangd` (merge with any existing settings).
+
+```yaml
+CompileFlags:
+  Add: ["-I/path/to/R/include"]
+```
+
+Keep machine-specific paths local. Exclude `src/.clangd` from Git and
+add `^src/\.clangd$` to `.Rbuildignore` if you use the project file.
+Run `clangd --check=src/r_shim.h` from the package directory to verify.
+
 ## Cargo build / link failures
 
 - A `path = "../../../core"` dependency outside the package fails once an
