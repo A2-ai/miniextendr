@@ -372,7 +372,7 @@ impl_into_r_via_coerce!(f32 => f64);
 impl_into_r_via_coerce!(u32 => f64); // all u32 exactly representable in f64
 
 mod large_integers;
-pub(crate) use large_integers::{str_to_charsxp, str_to_charsxp_unchecked};
+pub(crate) use large_integers::str_to_charsxp_unchecked;
 
 // region: Vector conversions
 
@@ -1311,36 +1311,16 @@ impl_option_collection_into_r!(
     BTreeSet<String>
 );
 
-/// Helper: allocate STRSXP and fill from a string iterator (checked).
-///
-/// Routes the alloc + protect through [`StrVecBuilder`] over a local
-/// [`ProtectScope`]; the CHARSXP policy (empty-string → `R_BlankString`) stays
-/// here via [`str_to_charsxp`].
+/// Check the R thread once for the whole character vector.
 pub(crate) fn str_iter_to_strsxp<'a>(iter: impl ExactSizeIterator<Item = &'a str>) -> crate::SEXP {
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = StrVecBuilder::new(&scope, iter.len());
-        let vec = builder.as_sexp();
-        for (i, s) in iter.enumerate() {
-            vec.set_string_elt(i as isize, str_to_charsxp(s));
-        }
-        builder.into_sexp()
-    }
+    crate::with_r_thread(|| unsafe { str_iter_to_strsxp_unchecked(iter) })
 }
 
 /// Helper: allocate STRSXP and fill from a string iterator (unchecked).
 pub(crate) unsafe fn str_iter_to_strsxp_unchecked<'a>(
     iter: impl ExactSizeIterator<Item = &'a str>,
 ) -> crate::SEXP {
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = StrVecBuilder::new_unchecked(&scope, iter.len());
-        let vec = builder.as_sexp();
-        for (i, s) in iter.enumerate() {
-            vec.set_string_elt_unchecked(i as isize, str_to_charsxp_unchecked(s));
-        }
-        builder.into_sexp()
-    }
+    unsafe { opt_str_iter_to_strsxp_unchecked(iter.map(Some)) }
 }
 
 /// Helper: allocate STRSXP and fill from an optional-string iterator (checked).
@@ -1349,19 +1329,7 @@ pub(crate) unsafe fn str_iter_to_strsxp_unchecked<'a>(
 pub(crate) fn opt_str_iter_to_strsxp<'a>(
     iter: impl ExactSizeIterator<Item = Option<&'a str>>,
 ) -> crate::SEXP {
-    unsafe {
-        let scope = ProtectScope::new();
-        let builder = StrVecBuilder::new(&scope, iter.len());
-        let vec = builder.as_sexp();
-        for (i, opt_s) in iter.enumerate() {
-            let charsxp = match opt_s {
-                Some(s) => str_to_charsxp(s),
-                None => crate::SEXP::na_string(),
-            };
-            vec.set_string_elt(i as isize, charsxp);
-        }
-        builder.into_sexp()
-    }
+    crate::with_r_thread(|| unsafe { opt_str_iter_to_strsxp_unchecked(iter) })
 }
 
 /// Helper: allocate STRSXP and fill from an optional-string iterator (unchecked).
@@ -1372,12 +1340,19 @@ pub(crate) unsafe fn opt_str_iter_to_strsxp_unchecked<'a>(
         let scope = ProtectScope::new();
         let builder = StrVecBuilder::new_unchecked(&scope, iter.len());
         let vec = builder.as_sexp();
-        for (i, opt_s) in iter.enumerate() {
-            let charsxp = match opt_s {
-                Some(s) => str_to_charsxp_unchecked(s),
-                None => crate::SEXP::na_string(),
+        // A run of equal strings needs only one lookup in R's string cache.
+        // The protected destination owns the previous CHARSXP before the
+        // iterator advances. Nothing is retained beyond this vector.
+        let mut previous: Option<(&str, crate::SEXP)> = None;
+        for (i, value) in iter.enumerate() {
+            let charsxp = match (value, previous) {
+                (Some(s), Some((last, ch))) if std::ptr::eq(s, last) || s == last => ch,
+                (Some(s), _) => str_to_charsxp_unchecked(s),
+                (None, _) => crate::SEXP::na_string(),
             };
-            vec.set_string_elt_unchecked(i as isize, charsxp);
+            let index = isize::try_from(i).expect("index fits the allocated R vector");
+            vec.set_string_elt_unchecked(index, charsxp);
+            previous = value.map(|s| (s, charsxp));
         }
         builder.into_sexp()
     }
