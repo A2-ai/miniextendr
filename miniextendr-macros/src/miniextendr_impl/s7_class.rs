@@ -666,8 +666,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     if !class_has_no_rd {
         if let Some(ctx) = parsed_impl.constructor_context() {
             let mx_doc = ctx.choice_param_docs();
-            for param in ctx.params.split(", ").filter(|p| !p.is_empty()) {
-                let param_name = param.split('=').next().unwrap_or(param).trim();
+            for formal in crate::roxygen::split_r_formals(&ctx.params) {
+                let param_name = crate::roxygen::formal_name(formal);
                 if param_name == ".ptr" || param_name == "..." {
                     continue;
                 }
