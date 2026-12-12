@@ -1757,17 +1757,32 @@ impl ArgContext {
     /// under `Option`). The choices are `MatchArg::CHOICES` for a `match_arg`
     /// type, followed by its listed `MatchArg::ALIASES` (`(or "po" for
     /// "oral")`, #2148), and the literal list for `choices(...)`, which has
-    /// no aliases; the `R` arm is named by its `@param` noun
-    /// ([`crate::type_inspect::r_value_noun`]). The error then supplies only
-    /// the reason (`got integer`).
+    /// no aliases. The `R` arm can declare its expectation when the macro
+    /// doesn't recognize its type. Otherwise use its `@param` noun.
     fn either_choice(r_name: &str, ty: &syn::Type, leaf: &ChoiceLeaf) -> Option<Self> {
         let layers = crate::type_inspect::choice_layers(ty);
         let right = layers.either_right?;
-        let suffix = crate::miniextendr_fn::choice_alternatives_suffix(
-            Some(&crate::type_inspect::r_value_noun(right)),
-            layers.nullable.is_some(),
-            "NULL",
-        );
+        let noun = crate::type_inspect::r_value_noun(right);
+        let alternatives = |text| {
+            crate::miniextendr_fn::choice_alternatives_suffix(
+                Some(text),
+                layers.nullable.is_some(),
+                "NULL",
+            )
+        };
+        let suffix = if crate::r_preconditions::conversion_expectation(right, false).is_some() {
+            let suffix = alternatives(&noun);
+            quote! { #suffix }
+        } else {
+            // This branch runs only on a conversion error. The decoder
+            // requires TryFromSexp for the right arm, including newtypes.
+            let right = crate::type_inspect::erase_lifetimes(right);
+            let template = alternatives("{}");
+            quote! {
+                &::std::format!(#template,
+                    <#right as ::miniextendr_api::TryFromSexp>::__MX_EXPECTATION.unwrap_or(#noun))
+            }
+        };
         let (choices, aliases, several) = match leaf {
             ChoiceLeaf::Literal { choices, several } => {
                 (quote! { &[#(#choices),*] }, quote! { &[] }, *several)
