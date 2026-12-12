@@ -12,7 +12,7 @@ use std::path::Path;
 /// and the connection builder together. All flags start off.
 ///
 /// To change the options over several R calls, keep the value in an
-/// [`ExternalPtr<FileOpenOptions>`](crate::ExternalPtr). Each open file
+/// [`ExternalPtr<FileOpenOptions>`](struct@crate::ExternalPtr). Each open file
 /// keeps the access it was given, even if the options later change.
 ///
 /// ```no_run
