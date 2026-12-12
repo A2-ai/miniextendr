@@ -153,7 +153,7 @@ file guard and preservation of customized `configure.ac`. To replace that file,
 use `minirextendr::upgrade_miniextendr_package(configure_ac = TRUE)` from R.
 
 Optional Git hooks and editor skills remain R-side setup:
-`minirextendr::use_miniextendr_git_hooks()` and `minirextendr::use_claude_skills()`.
+`minirextendr::use_miniextendr_git_hooks()` and `minirextendr::use_agent_skills()`.
 The CLI does not install those extras during `init`.
 
 ### `render` — Rmarkdown/Quarto integration

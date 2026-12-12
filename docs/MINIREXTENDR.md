@@ -561,9 +561,9 @@ Updates templates, vendored crates, and configure.ac to match the latest minirex
     you committed earlier. Run `git rm --cached src/<pkg>-win.def`.
 - **Agent skills and git hooks.** Where the package has them installed, the
   upgrade replaces what minirextendr ships:
-  - The `.claude/skills/miniextendr-*` skills are replaced by the bundled set,
-    as `use_claude_skills()` does, and a skill minirextendr no longer ships
-    is deleted. Skills of your own under `.claude/skills/` stay. In a
+  - The `.agents/skills/miniextendr-*` skills are replaced by the bundled set,
+    as `use_agent_skills()` does, and a skill minirextendr no longer ships
+    is deleted. Skills of your own under `.agents/skills/` stay. In a
     monorepo these are the skills at the workspace root.
   - The miniextendr section of each git hook that has one is rewritten from
     the bundled hook, as `use_miniextendr_git_hooks(force = TRUE)` does. Your
@@ -577,6 +577,24 @@ Updates templates, vendored crates, and configure.ac to match the latest minirex
   skill edits show up in `git diff`, and the uncommitted-changes check
   covers the skills too. Hooks under `.git/hooks/` aren't tracked by git,
   so keep any edit to a miniextendr section elsewhere.
+
+## Installing project skills
+
+New projects install the bundled guide at
+`.agents/skills/miniextendr-guide/SKILL.md`. A monorepo has one copy at its
+workspace root. Use `use_miniextendr(agent_skills = FALSE)` to opt out when
+adding bindings to an existing project. Run `use_agent_skills()` at the
+project root to install the set later. An existing `AGENTS.md` stays yours.
+
+The first run on a project with a real `.claude/skills` directory moves the
+`miniextendr-*` directories intact and adds any missing skills. Review local
+edits before refreshing the bundle. This works without symlinks. Update
+local references to point to `.agents/skills`. Claude users can point their
+project instructions at the same guide or link `.claude/skills` to
+`../.agents/skills` when that location is free. An existing link between
+these directories works in either direction. If both directories have
+independent copies, reconcile them first. The installer will stop before
+replacing either set.
 
 ## Caching
 

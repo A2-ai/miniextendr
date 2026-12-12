@@ -15,7 +15,7 @@ The relative pathspecs in \code{files} are interpreted against it.}
 
 \item{files}{Git pathspecs of the files the upgrade overwrites there.
 Defaults to the scaffolding files of the package; the upgrade also
-checks the \verb{.claude/skills/miniextendr-*} skills of the project.}
+checks the \verb{.agents/skills/miniextendr-*} skills of the project.}
 }
 \value{
 \code{NULL} invisibly when the files are clean, or when git is missing

@@ -39,11 +39,12 @@
 #'
 #' Where the package has them installed, the upgrade also replaces what
 #' minirextendr ships for coding agents and git hooks, the way
-#' [use_claude_skills()] and `use_miniextendr_git_hooks(force = TRUE)` do:
-#' - every `.claude/skills/miniextendr-*` skill directory is replaced by the
+#' [use_agent_skills()] and `use_miniextendr_git_hooks(force = TRUE)` do:
+#' - every `.agents/skills/miniextendr-*` skill directory is replaced by the
 #'   bundled set, and a skill minirextendr no longer ships is deleted. Skills
-#'   of your own under `.claude/skills/` stay. In a monorepo these are the
-#'   skills at the workspace root;
+#'   of your own under `.agents/skills/` stay. In a monorepo these are the
+#'   skills at the workspace root. An initial move from `.claude/skills`
+#'   preserves the existing files as described in [use_agent_skills()];
 #' - the miniextendr section of each git hook that has one is rewritten from
 #'   the bundled hook. Your own lines in the hook file stay. A hook without a
 #'   miniextendr section is left alone, and so is a package outside a git
@@ -80,7 +81,7 @@
 #' @param autoconf Logical. If `TRUE` (default) and `autoconf` is available,
 #'   regenerates the configure script after upgrading.
 #' @param allow_dirty Logical. If `FALSE` (default), aborts when scaffolding
-#'   files or installed `.claude/skills/miniextendr-*` skills have uncommitted
+#'   files or installed `.agents/skills/miniextendr-*` skills have uncommitted
 #'   changes in git, to prevent accidental data loss. Set to `TRUE` to force
 #'   the upgrade even with dirty files.
 #' @return Invisibly, a list of three character vectors naming the files the
@@ -102,7 +103,7 @@ upgrade_miniextendr_package <- function(path = ".",
   resolved_path <- layout$pkg
   monorepo <- !is.null(layout$root)
   # The skills and the git hooks belong to the project: the workspace root of
-  # a monorepo, where use_claude_skills() puts them.
+  # a monorepo, where use_agent_skills() puts them.
   proj_root <- layout$root %||% resolved_path
   if (monorepo) {
     cli::cli_alert_info("Monorepo layout detected -- upgrading rpkg subdir {.path {layout$subdir}}")
@@ -130,6 +131,8 @@ upgrade_miniextendr_package <- function(path = ".",
 
   cli::cli_h1("Upgrading miniextendr package")
 
+  skills <- project_skills(proj_root)
+
   # --- Dirty check ---
   if (!allow_dirty) {
     check_scaffolding_clean(resolved_path, c(
@@ -138,6 +141,8 @@ upgrade_miniextendr_package <- function(path = ".",
       if (autoconf && nzchar(Sys.which("autoconf"))) "configure"
     ))
     check_scaffolding_clean(proj_root, ".claude/skills/miniextendr-*")
+    # Also guard a tracked deletion at the destination of a migration.
+    check_scaffolding_clean(proj_root, ".agents/skills/miniextendr-*")
   }
 
   # --- configure.ac substitutions ---
@@ -183,9 +188,10 @@ upgrade_miniextendr_package <- function(path = ".",
   # --- Agent skills and git hooks ---
   # Replace what minirextendr ships where the package has it installed; local
   # edits are the author's to merge back from git (#2208).
-  if (length(installed_miniextendr_skills(proj_root)) > 0L) {
+  if (length(skills$installed) > 0L) {
     cli::cli_h2("Replacing agent skills")
-    replace_miniextendr_skills(proj_root)
+    replace_miniextendr_skills(proj_root, skills)
+    if (!monorepo) usethis::use_build_ignore("^\\.agents$", escape = FALSE)
   }
   hooks <- miniextendr_hook_names[has_miniextendr_git_hooks(proj_root)]
   if (length(hooks) > 0L) {
@@ -232,7 +238,7 @@ upgrade_miniextendr_package <- function(path = ".",
 #' report it.
 #'
 #' Where the package has them installed, the list also holds the files of the
-#' `.claude/skills/miniextendr-*` skills, installed and bundled alike (see
+#' `.agents/skills/miniextendr-*` skills, installed and bundled alike (see
 #' [upgrade_skill_files()]), and the git hooks with a miniextendr section
 #' (see [upgrade_hook_files()]).
 #'
@@ -258,27 +264,23 @@ upgrade_owned_files <- function(layout) {
 
 #' Skill files an upgrade may write or delete
 #'
-#' When a project has a `.claude/skills/miniextendr-*` skill installed, the
-#' upgrade replaces them all with the bundled set ([replace_miniextendr_skills()]).
-#' That touches every file of the installed `miniextendr-*` skills, which it
-#' deletes, and every bundled file, which it writes.
+#' Includes the former locations of files moved from `.claude/skills`,
+#' so a migration appears in both the added and removed lists.
 #'
-#' @param proj_root Project root: the package directory, or a monorepo's
-#'   workspace root.
-#' @return A character vector of absolute paths named by their path relative
-#'   to `proj_root` (`.claude/skills/<skill>/<file>`); empty when no
-#'   `miniextendr-*` skill is installed.
+#' @param proj_root Project root.
+#' @return Absolute paths named by their paths relative to the project root.
 #' @keywords internal
 upgrade_skill_files <- function(proj_root) {
-  installed <- installed_miniextendr_skills(proj_root)
-  if (length(installed) == 0L) {
-    return(character())
-  }
-  skills_dir <- file.path(proj_root, ".claude", "skills")
-  present <- list.files(skills_dir, recursive = TRUE, all.files = TRUE)
-  present <- present[sub("/.*", "", present) %in% installed]
+  skills <- project_skills(proj_root)
+  if (!length(skills$installed)) return(character())
+  present <- unlist(lapply(skills$installed, function(slug) {
+    files <- list.files(file.path(proj_root, skills$from, slug), recursive = TRUE,
+                        all.files = TRUE)
+    file.path(slug, files)
+  }))
   files <- union(present, list.files(bundled_skills_dir(), recursive = TRUE, all.files = TRUE))
-  stats::setNames(file.path(skills_dir, files), file.path(".claude", "skills", files))
+  paths <- union(file.path(skills$from, present), file.path(skills$to, files))
+  stats::setNames(file.path(proj_root, paths), paths)
 }
 
 #' Git hook files an upgrade may rewrite
@@ -563,7 +565,7 @@ upgrade_scaffolding_files <- function(monorepo = FALSE) {
 #'   The relative pathspecs in `files` are interpreted against it.
 #' @param files Git pathspecs of the files the upgrade overwrites there.
 #'   Defaults to the scaffolding files of the package; the upgrade also
-#'   checks the `.claude/skills/miniextendr-*` skills of the project.
+#'   checks the `.agents/skills/miniextendr-*` skills of the project.
 #' @return `NULL` invisibly when the files are clean, or when git is missing
 #'   or `proj_dir` is not in a git repository; otherwise aborts, listing the
 #'   `git status --porcelain` lines.

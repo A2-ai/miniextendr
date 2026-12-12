@@ -303,7 +303,7 @@ test_that("B4: auto-detect falls back to rpkg for an R package nested in a Rust 
   # branch aborted at get_monorepo_crate() with "Cargo.toml".
   expect_error(
     suppressMessages(suppressWarnings(
-      use_miniextendr(path = pkg, template_type = "auto", claude_skills = FALSE)
+      use_miniextendr(path = pkg, template_type = "auto", agent_skills = FALSE)
     )),
     "BRANCH:rpkg"
   )
@@ -326,7 +326,7 @@ test_that("B4: auto-detect stays monorepo when the project dir has its own Cargo
 
   expect_error(
     suppressMessages(suppressWarnings(
-      use_miniextendr(path = tmp, template_type = "auto", claude_skills = FALSE)
+      use_miniextendr(path = tmp, template_type = "auto", agent_skills = FALSE)
     )),
     "BRANCH:monorepo"
   )

@@ -10,7 +10,7 @@ use_miniextendr(
   rpkg_name = NULL,
   miniextendr_version = "main",
   local_path = NULL,
-  claude_skills = TRUE,
+  agent_skills = TRUE,
   crate_name = NULL,
   package = NULL,
   git_hooks = TRUE
@@ -33,8 +33,8 @@ For monorepo projects, vendoring is only needed for CRAN submission.}
 vendors from local path instead of downloading from GitHub. Useful for
 development and testing before the package is published.}
 
-\item{claude_skills}{Whether to install the bundled Claude Code skill set
-via \code{\link[=use_claude_skills]{use_claude_skills()}} (default \code{TRUE}). The skills are agent-facing
+\item{agent_skills}{Whether to install the bundled agent skill set
+via \code{\link[=use_agent_skills]{use_agent_skills()}} (default \code{TRUE}). The skills are agent-facing
 documentation only — they are \code{.Rbuildignore}d and never affect the built
 package.}
 

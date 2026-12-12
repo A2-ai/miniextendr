@@ -214,6 +214,9 @@ create_miniextendr_monorepo <- function(path, package = NULL,
     )
   }
 
+  # Install once at the workspace root before the initial Git commit.
+  use_agent_skills(path)
+
   # usethis also sees enclosing repositories. Only initialize a new one
   # when this directory has no repository, and only install hooks at its root.
   if (!file.exists(file.path(path, ".git")) && is.null(resolve_git_hooks_dir(path))) {
@@ -386,8 +389,8 @@ create_rpkg_subdirectory <- function(data, rpkg_name = "rpkg") {
 #' @param local_path Optional path to local miniextendr repository. If provided,
 #'   vendors from local path instead of downloading from GitHub. Useful for
 #'   development and testing before the package is published.
-#' @param claude_skills Whether to install the bundled Claude Code skill set
-#'   via [use_claude_skills()] (default `TRUE`). The skills are agent-facing
+#' @param agent_skills Whether to install the bundled agent skill set
+#'   via [use_agent_skills()] (default `TRUE`). The skills are agent-facing
 #'   documentation only — they are `.Rbuildignore`d and never affect the built
 #'   package.
 #' @param git_hooks Install Git hooks for standalone R package scaffolding in
@@ -398,7 +401,7 @@ use_miniextendr <- function(path = ".",
                             template_type = c("auto", "rpkg", "monorepo"),
                             rpkg_name = NULL,
                             miniextendr_version = "main", local_path = NULL,
-                            claude_skills = TRUE, crate_name = NULL, package = NULL,
+                            agent_skills = TRUE, crate_name = NULL, package = NULL,
                             git_hooks = TRUE) {
   template_type <- match.arg(template_type)
   with_project(path, package = FALSE)
@@ -509,9 +512,9 @@ use_miniextendr <- function(path = ".",
       )
     }
 
-    if (claude_skills) {
-      cli::cli_h2("Installing Claude Code skills")
-      use_claude_skills()
+    if (agent_skills) {
+      cli::cli_h2("Installing agent skills")
+      use_agent_skills()
     }
 
     cli::cli_h1("Setup complete!")
@@ -574,9 +577,9 @@ use_miniextendr <- function(path = ".",
     )
   }
 
-  if (claude_skills) {
-    cli::cli_h2("Installing Claude Code skills")
-    use_claude_skills()
+  if (agent_skills) {
+    cli::cli_h2("Installing agent skills")
+    use_agent_skills()
   }
 
   if (git_hooks) {

@@ -451,13 +451,15 @@ test_that("upgrading a fresh scaffold reports no changed files", {
   pkg <- file.path(base, "freshpkg")
   suppressWarnings(suppressMessages({
     usethis::create_package(pkg, open = FALSE)
-    use_miniextendr(path = pkg, claude_skills = FALSE)
+    use_miniextendr(path = pkg, agent_skills = FALSE)
   }))
   mono <- file.path(base, "freshmono")
   suppressWarnings(suppressMessages(create_miniextendr_monorepo(
     mono, package = "freshmono", crate_name = "freshmono-rs", open = FALSE
   )))
 
+  expect_true(file.exists(file.path(mono, ".agents/skills/miniextendr-guide/SKILL.md")))
+  expect_false(dir.exists(file.path(mono, "freshmono", ".agents")))
   for (path in c(pkg, mono)) {
     expect_identical(
       suppressMessages(upgrade_miniextendr_package(path, autoconf = FALSE,
@@ -490,7 +492,7 @@ local_git_pkg <- function(env = parent.frame()) {
 
 no_changes <- list(changed = character(), added = character(), removed = character())
 
-skill_file <- function(slug) file.path(".claude", "skills", slug, "SKILL.md")
+skill_file <- function(slug) file.path(".agents", "skills", slug, "SKILL.md")
 
 bundled_skill <- function(slug) {
   readLines(file.path(minirextendr:::bundled_skills_dir(), slug, "SKILL.md"))
@@ -498,7 +500,7 @@ bundled_skill <- function(slug) {
 
 test_that("the upgrade replaces the miniextendr skills and keeps the user's own", {
   pkg <- local_git_pkg()
-  suppressMessages(use_claude_skills(path = pkg))
+  suppressMessages(use_agent_skills(path = pkg))
   guide <- skill_file("miniextendr-guide")
   release <- skill_file("miniextendr-release")
   retired <- skill_file("miniextendr-old")
@@ -519,7 +521,7 @@ test_that("the upgrade replaces the miniextendr skills and keeps the user's own"
   expect_identical(readLines(file.path(pkg, release)), bundled_skill("miniextendr-release"))
   expect_false(dir.exists(file.path(pkg, dirname(retired))))
   expect_identical(readLines(file.path(pkg, own)), "not bundled")
-  installed <- basename(list.dirs(file.path(pkg, ".claude", "skills"), recursive = FALSE))
+  installed <- basename(list.dirs(file.path(pkg, ".agents", "skills"), recursive = FALSE))
   bundled <- basename(list.dirs(minirextendr:::bundled_skills_dir(), recursive = FALSE))
   expect_setequal(installed, c(bundled, "my-own-skill"))
 
@@ -529,13 +531,13 @@ test_that("the upgrade replaces the miniextendr skills and keeps the user's own"
 
 test_that("a package without miniextendr skills gets none", {
   pkg <- local_git_pkg()
-  expect_false(dir.exists(file.path(pkg, ".claude")))
+  expect_false(dir.exists(file.path(pkg, ".agents")))
   own <- file.path(pkg, skill_file("my-own-skill"))
   dir.create(dirname(own), recursive = TRUE)
   writeLines("user-owned", own)
 
   expect_identical(run_upgrade(pkg), no_changes)
-  expect_identical(list.files(file.path(pkg, ".claude", "skills")), "my-own-skill")
+  expect_identical(list.files(file.path(pkg, ".agents", "skills")), "my-own-skill")
   expect_identical(readLines(own), "user-owned")
 })
 
@@ -588,10 +590,10 @@ test_that("outside a git repository the upgrade replaces the skills and skips th
   withr::defer(minirextendr:::set_template_type("rpkg"))
   pkg <- make_upgrade_pkg(withr::local_tempdir())
   run_upgrade(pkg)
-  expect_false(dir.exists(file.path(pkg, ".claude")))
+  expect_false(dir.exists(file.path(pkg, ".agents")))
   expect_null(minirextendr:::resolve_git_hooks_dir(pkg))
 
-  suppressMessages(use_claude_skills(path = pkg))
+  suppressMessages(use_agent_skills(path = pkg))
   guide <- skill_file("miniextendr-guide")
   writeLines("edited", file.path(pkg, guide))
 
@@ -604,7 +606,7 @@ test_that("a monorepo's skills are replaced at the workspace root", {
   withr::defer(minirextendr:::set_template_type("rpkg"))
   dirs <- make_upgrade_monorepo(withr::local_tempdir(), "mypkg-r")
   run_upgrade(dirs$root)
-  suppressMessages(use_claude_skills(path = dirs$root))
+  suppressMessages(use_agent_skills(path = dirs$root))
   guide <- skill_file("miniextendr-guide")
 
   for (from in c("root", "pkg")) {
@@ -616,13 +618,13 @@ test_that("a monorepo's skills are replaced at the workspace root", {
                                    removed = character()), info = from)
     expect_identical(readLines(file.path(dirs$root, guide)),
                      bundled_skill("miniextendr-guide"), info = from)
-    expect_false(dir.exists(file.path(dirs$pkg, ".claude")), info = from)
+    expect_false(dir.exists(file.path(dirs$pkg, ".agents")), info = from)
   }
 })
 
 test_that("an uncommitted skill edit stops the upgrade; a committed one is replaced", {
   pkg <- local_git_pkg()
-  suppressMessages(use_claude_skills(path = pkg))
+  suppressMessages(use_agent_skills(path = pkg))
   fidelity_git(pkg, "add", "-A")
   fidelity_git(pkg, "commit", "-q", "-m", "scaffold")
   guide <- skill_file("miniextendr-guide")
@@ -642,6 +644,51 @@ test_that("an uncommitted skill edit stops the upgrade; a committed one is repla
                                    removed = character()))
   # git holds the edit for the author to merge back.
   expect_identical(fidelity_git(pkg, "diff", "--name-only"), guide)
+})
+
+test_that("an upgrade moves only managed skills and reports the old and new paths", {
+  pkg <- local_git_pkg()
+  old <- ".claude/skills/miniextendr-guide/SKILL.md"
+  own <- ".claude/skills/local-notes/SKILL.md"
+  for (rel in c(old, own)) {
+    dir.create(dirname(file.path(pkg, rel)), recursive = TRUE)
+    writeLines("local", file.path(pkg, rel))
+  }
+  writeLines("local instructions", file.path(pkg, "AGENTS.md"))
+  fidelity_git(pkg, "add", "-A")
+  fidelity_git(pkg, "commit", "-q", "-m", "original project")
+  writeLines("edited", file.path(pkg, old))
+  expect_error(suppressMessages(upgrade_miniextendr_package(
+    pkg, configure_ac = TRUE, autoconf = FALSE
+  )), "miniextendr-guide/SKILL.md", fixed = TRUE)
+  expect_false(dir.exists(file.path(pkg, ".agents")))
+  changes <- run_upgrade(pkg)
+  guide <- skill_file("miniextendr-guide")
+  expect_true(old %in% changes$removed)
+  expect_true(guide %in% changes$added)
+  expect_identical(readLines(file.path(pkg, guide)), "edited")
+  expect_identical(readLines(file.path(pkg, own)), "local")
+  expect_identical(readLines(file.path(pkg, "AGENTS.md")), "local instructions")
+  expect_true("^\\.agents$" %in% readLines(file.path(pkg, ".Rbuildignore")))
+  expect_true(guide %in% run_upgrade(pkg)$changed)
+})
+
+test_that("a migration does not undo an uncommitted skill deletion", {
+  pkg <- local_git_pkg()
+  source <- ".claude/skills/miniextendr-guide/SKILL.md"
+  dest <- skill_file("miniextendr-guide")
+  for (rel in c(source, dest)) {
+    dir.create(dirname(file.path(pkg, rel)), recursive = TRUE)
+    writeLines("local", file.path(pkg, rel))
+  }
+  fidelity_git(pkg, "add", "-A")
+  fidelity_git(pkg, "commit", "-q", "-m", "original project")
+  fs::dir_delete(dirname(file.path(pkg, dest)))
+  expect_error(suppressMessages(upgrade_miniextendr_package(
+    pkg, configure_ac = TRUE, autoconf = FALSE
+  )), dest, fixed = TRUE)
+  expect_false(file.exists(file.path(pkg, dest)))
+  expect_true(file.exists(file.path(pkg, source)))
 })
 
 # endregion -------------------------------------------------------------------
