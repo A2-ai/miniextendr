@@ -493,56 +493,42 @@ fn resolve_table_workspace_fields(pkg: &mut toml_edit::Item, ws_pkg: &toml_edit:
 
 /// Replace dependency `dep.workspace = true` with the workspace dependency definition
 fn resolve_dep_workspace_fields(deps: &mut toml_edit::Item, ws_deps: &toml_edit::Item) {
-    let Some(deps_table) = deps.as_table_mut() else {
+    let Some(deps) = deps.as_table_mut() else {
         return;
     };
-    let Some(ws_table) = ws_deps.as_table() else {
-        return;
-    };
-
-    let keys: Vec<String> = deps_table.iter().map(|(k, _)| k.to_string()).collect();
-    for key in keys {
-        if let Some(dep) = deps_table.get(&key)
-            && inherits_workspace(dep)
-            && let Some(ws_dep) = ws_table.get(&key)
+    for (name, dep) in deps.iter_mut() {
+        if !inherits_workspace(dep) {
+            continue;
+        }
+        let Some(inherited) = ws_deps.get(name.get()) else {
+            continue;
+        };
+        let mut resolved = inherited.clone();
+        // A bare version needs a table only when the member adds fields.
+        if let Some(version) = inherited.as_str()
+            && (dep.get("optional").is_some() || dep.get("features").is_some())
         {
-            let extra_features = dep
-                .get("features")
-                .and_then(toml_edit::Item::as_array)
-                .cloned();
-            let extra_optional = dep.get("optional").and_then(toml_edit::Item::as_bool);
-
-            // Replace with workspace definition
-            deps_table.insert(&key, ws_dep.clone());
-
-            // Re-add extra fields
-            if let Some(features) = extra_features {
-                let val = toml_edit::Value::Array(features);
-                if let Some(t) = deps_table.get_mut(&key).and_then(|v| v.as_table_mut()) {
-                    t.insert("features", toml_edit::value(val.clone()));
-                } else if let Some(t) = deps_table
-                    .get_mut(&key)
-                    .and_then(|v| v.as_inline_table_mut())
+            let mut table = toml_edit::InlineTable::new();
+            table.insert("version", version.into());
+            resolved = toml_edit::value(table);
+        }
+        if let Some(table) = resolved.as_table_like_mut() {
+            if let Some(optional) = dep.get("optional") {
+                table.insert("optional", optional.clone());
+            }
+            // Cargo adds the member's features to the workspace feature set.
+            if let Some(extra) = dep.get("features").and_then(toml_edit::Item::as_array) {
+                if let Some(features) = table
+                    .get_mut("features")
+                    .and_then(toml_edit::Item::as_array_mut)
                 {
-                    t.insert("features", val);
+                    features.extend(extra.iter().cloned());
+                } else {
+                    table.insert("features", toml_edit::value(extra.clone()));
                 }
             }
-            if let Some(optional) = extra_optional
-                && let Some(t) = deps_table.get_mut(&key).and_then(|v| v.as_table_mut())
-            {
-                t.insert("optional", toml_edit::value(optional));
-            }
-
-            // Remove workspace = true from the resolved dep
-            if let Some(t) = deps_table.get_mut(&key).and_then(|v| v.as_table_mut()) {
-                t.remove("workspace");
-            } else if let Some(t) = deps_table
-                .get_mut(&key)
-                .and_then(|v| v.as_inline_table_mut())
-            {
-                t.remove("workspace");
-            }
         }
+        *dep = resolved;
     }
 }
 
