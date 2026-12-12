@@ -256,6 +256,40 @@ RConnectionIo::new(my_reader)
     .build_read()
 ```
 
+### Files opened with access flags
+
+Every `std::fs::File` implements `Read`, `Write` and `Seek`, including a
+read-only file. Use `FileOpenOptions` to configure the OS file and the R
+connection from the same flags. Its setters mirror `std::fs::OpenOptions`.
+Use an `ExternalPtr<FileOpenOptions>` when R needs to change the options
+across calls.
+
+```rust
+use miniextendr_api::{ExternalPtr, SEXP, connection::FileOpenOptions, miniextendr};
+
+#[miniextendr]
+pub fn file_options() -> ExternalPtr<FileOpenOptions> {
+    ExternalPtr::new(FileOpenOptions::new())
+}
+
+#[miniextendr]
+pub fn set_append(options: &mut FileOpenOptions, enabled: bool) {
+    options.append(enabled).create(enabled);
+}
+
+#[miniextendr]
+pub fn open_binary(options: &FileOpenOptions, path: &str) -> Result<SEXP, String> {
+    let builder = options.open(path).map_err(|error| error.to_string())?;
+    Ok(builder.build_read_write_seek())
+}
+```
+
+`can_read()`, `can_write()` and `is_append()` describe the next open.
+Append grants write access even when `write` is off. Clearing append
+preserves an independent `write(true)`. Changing the options leaves
+existing connections alone. The mode shown by R describes the open file.
+Use `truncate(true)` to clear an existing file on open.
+
 ### Adapter Types
 
 The adapters are also available directly if you need finer control:

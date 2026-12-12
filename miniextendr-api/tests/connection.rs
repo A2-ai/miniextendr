@@ -28,6 +28,75 @@ fn mode_panics_when_too_long() {
     assert!(result.is_err(), "mode longer than 4 chars should panic");
 }
 
+// region: File access flags
+
+#[test]
+fn file_options_keep_r_access_and_rust_writes_in_sync() {
+    use miniextendr_api::ExternalPtr;
+    use miniextendr_api::connection::{ConnectionCapabilities, FileOpenOptions, connection_mode};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let name = OwnedProtect::new(RCall::new("tempfile").eval_base().unwrap());
+        let path = String::try_from_sexp(name.get()).unwrap();
+        let options = OwnedProtect::new(ExternalPtr::new(FileOpenOptions::new()).into_sexp());
+        let handle = ExternalPtr::<FileOpenOptions>::try_from_sexp(options.get()).unwrap();
+        assert!(handle.borrow().open(&path).is_err());
+        handle.borrow_mut().append(true).create_new(true);
+        RCall::new("gc").eval_base().unwrap();
+        let open = |mode: &str, read: bool, write: bool| {
+            let builder = handle.borrow().open(&path).unwrap();
+            let conn = OwnedProtect::new(builder.build_read_write_seek());
+            let caps = ConnectionCapabilities::from_sexp(conn.get());
+            assert_eq!(connection_mode(conn.get()), mode);
+            assert_eq!((caps.can_read, caps.can_write), (read, write));
+            assert!(!caps.is_text && caps.is_open);
+            conn
+        };
+        let write = |conn: &OwnedProtect, byte: u8| {
+            let bytes = OwnedProtect::new(vec![byte].into_sexp());
+            RCall::new("writeBin")
+                .arg(bytes.get())
+                .arg(conn.get())
+                .eval_base()
+                .unwrap();
+        };
+        let close = |conn: OwnedProtect| {
+            RCall::new("close").arg(conn.get()).eval_base().unwrap();
+        };
+        let first = open("ab", false, true);
+        write(&first, 1);
+        close(first);
+        assert!(matches!(
+            handle.borrow().open(&path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists
+        ));
+
+        handle.borrow_mut().create_new(false).read(true);
+        let second = open("ab+", true, true);
+        // Changes to the next open leave this connection in append mode.
+        handle.borrow_mut().append(false);
+        assert!(!handle.borrow().is_append() && !handle.borrow().can_write());
+        write(&second, 2);
+        close(second);
+        assert_eq!(std::fs::read(&path).unwrap(), [1, 2]);
+        close(open("rb", true, false));
+
+        handle.borrow_mut().write(true).append(true).append(false);
+        assert!(handle.borrow().can_write());
+        close(open("rb+", true, true));
+        handle.borrow_mut().read(false).create(true);
+        let writer = open("wb", false, true);
+        write(&writer, 3);
+        close(writer);
+        assert_eq!(std::fs::read(&path).unwrap(), [3, 2]);
+        handle.borrow_mut().read(true).truncate(true);
+        close(open("wb+", true, true));
+        assert!(std::fs::read(&path).unwrap().is_empty());
+    });
+}
+
+// endregion
+
 // region: Boxed trait-object streams
 //
 // `RConnectionIo<Box<dyn Read>>` and friends: the Box is the sized owner R's
