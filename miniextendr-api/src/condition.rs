@@ -333,9 +333,15 @@ pub enum ConditionParent {
     /// A condition Rust built: `e$parent` is built like the condition itself,
     /// with its own classes, fields, call and parent.
     Rust(Box<RCondition>),
-    /// The condition object R raised: `e$parent` is that object as it is,
+    /// An existing R condition: `e$parent` is that object as it is,
     /// with R's classes, fields and call.
     R(RConditionObject),
+}
+
+impl From<RConditionObject> for ConditionParent {
+    fn from(object: RConditionObject) -> Self {
+        Self::R(object)
+    }
 }
 
 impl From<RCondition> for ConditionParent {
@@ -354,8 +360,15 @@ impl From<&crate::expression::REvalError> for ConditionParent {
 
 impl From<&crate::expression::REvalError> for RConditionObject {
     fn from(e: &crate::expression::REvalError) -> Self {
-        // SAFETY: an REvalError lives on R's main thread and roots its condition.
-        unsafe { Self::new(e.condition(), e.message().to_owned(), e.classes().to_vec()) }
+        // Only a caught condition can carry our evaluator's tryCatch frame.
+        // SAFETY: REvalError roots its condition on R's main thread. Protect
+        // any copy before preserving it.
+        unsafe {
+            let object = crate::OwnedProtect::new(crate::expression::without_try_catch_frame_call(
+                e.condition(),
+            ));
+            Self::new(object.get(), e.message().to_owned(), e.classes().to_vec())
+        }
     }
 }
 
@@ -371,8 +384,8 @@ impl From<crate::expression::REvalError> for ConditionParent {
 /// it, so cloning one, or the condition holding it, does not touch R, and it
 /// can move to another thread with the condition. Dropped on R's main
 /// thread, the object is released at once; dropped on another thread, it is
-/// released by R's next evaluation from Rust. The message and classes are
-/// read when the object is kept, so they can be read on any thread.
+/// released by R's next evaluation from Rust. The cached message and classes
+/// can be read on any thread.
 #[derive(Clone)]
 pub struct RConditionObject(std::sync::Arc<KeptConditionObject>);
 
@@ -394,6 +407,41 @@ impl Drop for KeptConditionObject {
 }
 
 impl RConditionObject {
+    /// Keep an existing R condition for [`RError::with_parent`] or
+    /// [`RCondition::with_parent`], without signalling or evaluating it.
+    ///
+    /// Call on R's main thread with an object inheriting from `condition`.
+    /// The supplied message is the Rust-side [`message`](Self::message).
+    /// This does not call `conditionMessage()` or change the object's fields.
+    /// The handle roots the condition and everything it references. Create
+    /// it when attaching the cause to avoid rooting a long-lived cycle.
+    pub fn from_sexp_with_message(
+        object: crate::SEXP,
+        message: impl Into<String>,
+    ) -> Result<Self, crate::from_r::SexpError> {
+        use crate::SexpExt;
+        use crate::from_r::SexpClassError;
+
+        if object.is_null_ptr() {
+            return Err(crate::from_r::SexpError::InvalidValue(
+                "expected an R condition, got a null pointer".into(),
+            ));
+        }
+        // SAFETY: root the input immediately, including while copying its
+        // classes and preserving the object on the R thread.
+        let _guard = unsafe { crate::OwnedProtect::new(object) };
+        if !object.inherits_class(c"condition") {
+            return Err(SexpClassError {
+                expected: "an R condition",
+                actual: object.type_of(),
+            }
+            .into());
+        }
+        // SAFETY: the guard keeps the object's class vector reachable.
+        let classes = unsafe { crate::expression::string_vector(object.get_class()) };
+        Ok(unsafe { Self::new(object, message.into(), classes) })
+    }
+
     /// Keep `object`, with its `message` and `classes`.
     ///
     /// # Safety
@@ -408,7 +456,7 @@ impl RConditionObject {
         }))
     }
 
-    /// The condition's message (`conditionMessage()`).
+    /// The message supplied by the caller or captured from `conditionMessage()`.
     pub fn message(&self) -> &str {
         &self.0.message
     }
@@ -523,6 +571,8 @@ impl RCondition {
     /// - An [`REvalError`](crate::expression::REvalError) cause is the
     ///   condition R raised, as it is: `e$parent` has R's classes, fields
     ///   and call.
+    /// - [`RConditionObject::from_sexp_with_message`] keeps a condition
+    ///   supplied as an argument without signalling it.
     ///
     /// A second `with_parent` replaces the first, and the cause replaces a
     /// `data` field this condition names `parent`.
@@ -1621,6 +1671,8 @@ const fn str_eq(a: &str, b: &str) -> bool {
 /// The raise helper turns it into the condition object `e$parent`. Never a
 /// field of [`RConditionData::data`].
 pub(crate) const PARENT_FIELD: &str = ".mx_parent";
+/// Cached text on an R parent's tagged value. The object itself is untouched.
+pub(crate) const PARENT_MESSAGE: &str = ".mx_parent_message";
 
 /// The `data` field under which a container's failed conversion
 /// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)) sends
@@ -3908,15 +3960,13 @@ impl RCondition {
                         .then(|| value.vector_elt(0))
                         .filter(|object| object.inherits_class(c"condition"));
                         parent = if let Some(object) = object {
-                            // SAFETY: R's main thread; `object` is reachable
-                            // from the guarded `sexp`.
-                            Some(ConditionParent::R(unsafe {
-                                RConditionObject::new(
-                                    object,
-                                    crate::expression::condition_message(object),
-                                    crate::expression::string_vector(object.get_class()),
-                                )
-                            }))
+                            // The producer cached the message. Calling
+                            // conditionMessage() here could re-enter user code.
+                            let text = value.get_attr(crate::SEXP::symbol(PARENT_MESSAGE));
+                            let message = String::try_from_sexp(text).ok()?;
+                            Some(ConditionParent::R(
+                                RConditionObject::from_sexp_with_message(object, message).ok()?,
+                            ))
                         } else {
                             // SAFETY: R's main thread.
                             unsafe { Self::from_tagged_sexp(value) }

@@ -738,3 +738,45 @@ fn batched_element_and_its_parent_keep_their_calls_across_trait_transport() {
         }
     });
 }
+
+#[test]
+fn supplied_condition_keeps_identity_and_cached_text_after_transport() {
+    use miniextendr_api::condition::{
+        ConditionParent, RCondition, RConditionObject, RError, into_r_err_parts,
+    };
+    use miniextendr_api::error_value::result_err_condition_value;
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::from_r::SexpError;
+    use miniextendr_api::{OwnedProtect, SEXP, SexpExt};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        assert!(matches!(
+            RConditionObject::from_sexp_with_message(SEXP::nil(), "invalid"),
+            Err(SexpError::Class(_))
+        ));
+        assert!(RConditionObject::from_sexp_with_message(SEXP::null(), "invalid").is_err());
+        let object = r_eval_str_global(
+            "errorCondition('actual', class='custom', call=quote(doTryCatch(x)), token=new.env())",
+        )
+        .unwrap();
+        let cause = RConditionObject::from_sexp_with_message(object, "cached").unwrap();
+        let error = RError::new("outer").with_parent(cause.clone());
+        drop(cause);
+        let parts = into_r_err_parts(&error);
+        drop(error);
+        let tagged = OwnedProtect::new(result_err_condition_value(parts, None));
+        assert_eq!(
+            tagged.get().vector_elt(4).vector_elt(0).vector_elt(0),
+            object
+        );
+        let back = RCondition::from_tagged_sexp(tagged.get()).unwrap();
+        drop(tagged);
+        let Some(ConditionParent::R(parent)) = back.parent else {
+            panic!("expected an R condition");
+        };
+        r_eval_str_global("gc()").unwrap();
+        assert_eq!(parent.sexp(), object);
+        assert_eq!(parent.message(), "cached");
+        assert_eq!(parent.classes(), ["custom", "error", "condition"]);
+    });
+}

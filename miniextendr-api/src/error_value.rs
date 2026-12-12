@@ -112,7 +112,9 @@
 use crate::cached_class::{
     condition_names_sexp, rust_condition_attr_symbol, rust_condition_class_sexp,
 };
-use crate::condition::{ConditionCall, ConditionParent, ErrParts, PARENT_FIELD, RCondition};
+use crate::condition::{
+    ConditionCall, ConditionParent, ErrParts, PARENT_FIELD, PARENT_MESSAGE, RCondition,
+};
 use crate::sexp_types::CE_UTF8;
 use crate::sys::{self};
 use crate::{IntoR, SEXP, SEXPTYPE, SexpExt};
@@ -271,18 +273,19 @@ pub(crate) unsafe fn condition_parts_value(
         // protected.
         let parent = parts.parent.map(|parent| match parent {
             ConditionParent::Rust(cause) => scope.protect_raw(rust_condition_value(*cause, call)),
-            ConditionParent::R(object) => scope.protect_raw(condition_parts_value(
-                kind::ERROR,
-                ErrParts {
-                    r_condition: Some(object),
-                    message: String::new(),
-                    class: Vec::new(),
-                    data: None,
-                    call: ConditionCall::Inherit,
-                    parent: None,
-                },
-                call,
-            )),
+            ConditionParent::R(object) => {
+                let tagged = scope.protect_raw(make_rust_condition_value(
+                    object.message(),
+                    kind::ERROR,
+                    None,
+                    call,
+                ));
+                // Retain the message on the envelope for a trait View. The
+                // R helper reads the original object directly from slot 0.
+                tagged.set_attr(SEXP::symbol(PARENT_MESSAGE), tagged.vector_elt(0));
+                tagged.set_vector_elt(0, object.sexp());
+                tagged
+            }
         });
         let value = scope.protect_raw(make_rust_condition_value_with_data(
             &parts.message,
@@ -293,15 +296,9 @@ pub(crate) unsafe fn condition_parts_value(
             parts.call,
             parent,
         ));
-        // R's own condition object goes in the message slot, where the R
-        // helper raises it as it is. Copying it without the `tryCatch()`
-        // frame's call allocates, so the value is protected meanwhile; the
-        // handle roots the condition until the value holds it.
+        // A caught condition already has the evaluator's frame removed.
         if let Some(cond) = parts.r_condition {
-            value.set_vector_elt(
-                0,
-                crate::expression::without_try_catch_frame_call(cond.sexp()),
-            );
+            value.set_vector_elt(0, cond.sexp());
         }
         value
     }
