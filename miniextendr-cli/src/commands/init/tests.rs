@@ -356,7 +356,8 @@ fn init_use_merges_into_existing_package() {
         rbuildignore.starts_with("^custom$\n"),
         "existing patterns kept"
     );
-    assert!(rbuildignore.contains("^src/rust/target$"));
+    let target_rule = "(^|/)target/";
+    assert!(rbuildignore.lines().any(|line| line == target_rule));
     let attributes = read(&root, ".gitattributes");
     assert!(attributes.starts_with("# User rules\n*.R text eol=lf\n"));
     assert!(attributes.contains("NAMESPACE -merge\n"));
@@ -366,7 +367,7 @@ fn init_use_merges_into_existing_package() {
     // Idempotence: rerunning must not duplicate patterns.
     init_use_rpkg(&root, true).unwrap();
     let again = read(&root, ".Rbuildignore");
-    assert_eq!(again.matches("^src/rust/target$").count(), 1);
+    assert_eq!(again.lines().filter(|&line| line == target_rule).count(), 1);
     assert_eq!(read(&root, ".gitattributes"), attributes);
 
     // Build-system files landed and are canonical.
