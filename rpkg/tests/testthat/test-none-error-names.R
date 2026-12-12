@@ -35,6 +35,9 @@ test_that("a generic and its shortcut name the entry that was called", {
 })
 
 test_that("S3 dispatch, R6 methods and vctrs statics use their public names", {
+  # A lookup inside the namespace can also find an unregistered method.
+  expect_true(is.function(getS3method("as.integer", "NoneNameS3",
+                                      optional = TRUE, envir = globalenv())))
   x <- miniextendr:::NoneNameS3$new()
   expect_error(as.integer(x), "`as.integer()` returned no value", fixed = TRUE)
   r6 <- miniextendr:::NoneNameR6$new()
