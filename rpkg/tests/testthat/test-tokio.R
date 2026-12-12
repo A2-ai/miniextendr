@@ -3,7 +3,7 @@ skip_if_not("tokio" %in% miniextendr::miniextendr_enabled_features())
 test_that("async wrappers preserve borrowed arguments, returns and errors", {
   expect_identical(miniextendr:::tokio_echo("héllo"), "héllo")
   expect_identical(miniextendr:::tokio_first(3:6), 3L)
-  expect_error(miniextendr:::tokio_first(integer()), "tokio_first")
+  expect_identical(miniextendr:::tokio_first(integer()), NA_integer_)
   expect_error(miniextendr:::tokio_echo("error"), "async failure")
   expect_error(miniextendr:::tokio_echo("panic"), "panic after await", class = "rust_error")
   expect_identical(miniextendr:::tokio_echo("again"), "again")
