@@ -322,6 +322,43 @@ test_that("upgrade_changes() sorts files into changed, added and removed", {
   expect_no_match(text, "git status", fixed = TRUE)
 })
 
+test_that("an upgrade protects edits to every bundled tools script before writing", {
+  skip_if_not(nzchar(Sys.which("git")), "git not available")
+  for (monorepo in c(FALSE, TRUE)) {
+    root <- withr::local_tempdir()
+    pkg <- if (monorepo) make_upgrade_monorepo(root, "mypkg-r")$pkg else make_upgrade_pkg(root)
+    run_upgrade(root)
+    fidelity_git(root, "init", "-q")
+    fidelity_git(root, "add", "-A")
+    fidelity_git(root, "commit", "-q", "-m", "scaffold")
+
+    scripts <- list.files(file.path(pkg, "tools"), pattern = "[.]R$",
+                          recursive = TRUE, full.names = TRUE)
+    expect_true("dev-bootstrap.R" %in% basename(scripts))
+    for (script in scripts) cat("# local edit", file = script, append = TRUE)
+    before <- tools::md5sum(scripts)
+    refusal <- expect_error(suppressMessages(upgrade_miniextendr_package(
+      root, configure_ac = TRUE, autoconf = FALSE
+    )), "uncommitted changes")
+    for (script in scripts) {
+      expect_match(conditionMessage(refusal), basename(script), fixed = TRUE)
+    }
+    expect_identical(tools::md5sum(scripts), before)
+    run_upgrade(root)
+    expect_true(all(tools::md5sum(scripts) != before))
+
+    # User scripts and a configure.ac we are keeping stay out of the guard.
+    writeLines("# local", file.path(pkg, "tools", "detect-features.R"))
+    cat("\n# local\n", file = file.path(pkg, "configure.ac"), append = TRUE)
+    expect_error(suppressMessages(upgrade_miniextendr_package(
+      root, configure_ac = TRUE, autoconf = FALSE
+    )), "uncommitted changes")
+    expect_warning(suppressMessages(
+      upgrade_miniextendr_package(root, configure_ac = FALSE, autoconf = FALSE)
+    ), "configure.ac differs from the current template")
+  }
+})
+
 test_that("the upgrade names the owned files it changed, committed edits included", {
   skip_if_not(nzchar(Sys.which("git")), "git not available")
   withr::defer(minirextendr:::set_template_type("rpkg"))
