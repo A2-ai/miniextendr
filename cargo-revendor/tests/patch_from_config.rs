@@ -40,7 +40,8 @@ fn build_patch_workspace(
     std::fs::write(
         root.join("Cargo.toml"),
         r#"[workspace]
-members = ["lib", "pkg"]
+members = ["lib"]
+exclude = ["pkg"]
 resolver = "2"
 "#,
     )

@@ -1,0 +1,11 @@
+error: async exports require the `tokio` feature on `miniextendr-api`
+ --> tests/ui/no_tokio/fn_async.rs:6:1
+  |
+6 | async fn bad_async() -> i32 {
+  | ^^^^^
+
+error: async exports require the `tokio` feature on `miniextendr-api`
+  --> tests/ui/no_tokio/fn_async.rs:15:5
+   |
+15 |     async fn get(&self) -> i32 { 42 }
+   |     ^^^^^

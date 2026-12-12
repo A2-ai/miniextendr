@@ -97,7 +97,7 @@ impl NoneNameS7 {
 pub struct NoneNameS3;
 
 /// @noRd
-#[miniextendr(s3, noexport)]
+#[miniextendr(s3, internal)]
 impl NoneNameS3 {
     pub fn new() -> Self {
         Self

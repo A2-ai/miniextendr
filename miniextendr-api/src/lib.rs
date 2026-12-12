@@ -1011,6 +1011,8 @@ pub use optionals::parallel;
 pub use optionals::rayon_bridge;
 #[cfg(feature = "rayon")]
 pub use optionals::{RParallelExtend, RParallelIterator};
+#[cfg(feature = "tokio")]
+pub use optionals::{tokio, tokio_bridge};
 
 #[cfg(feature = "rand")]
 pub use optionals::rand;

@@ -133,6 +133,9 @@ check-features:
         "rayon,vctrs"
         "rayon,ndarray"
         "rayon,serde"
+        # No DataFusion to supply Tokio features through dependency unification.
+        "tokio"
+        "tokio-full"
         # connections + strict mode
         "connections,strict-default"
         # numeric ecosystem

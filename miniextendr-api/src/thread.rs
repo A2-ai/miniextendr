@@ -7,7 +7,7 @@
 //! generated `.Call` entry point, ALTREP callback and connection callback runs
 //! there.
 //!
-//! - [`is_r_main_thread`] — whether the current thread is R's main thread.
+//! - [`is_r_main_thread`] — whether the current execution context can call R.
 //! - [`with_r_thread`] — run a closure that calls R, after checking that this
 //!   is R's main thread. The checked FFI bindings in [`crate::sys`] go through
 //!   it, so an R call from a Rayon or `std::thread` thread panics with a clear
@@ -28,15 +28,32 @@ use std::thread::ThreadId;
 
 static R_MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
 
-/// Check if the current thread is R's main thread.
+// Tokio catches panics at task boundaries. An R unwind must reach the
+// original .Call wrapper, even on a single-threaded executor. The future
+// passed directly to Runtime::block_on runs outside any spawned task.
+#[inline]
+fn in_tokio_task() -> bool {
+    #[cfg(any(feature = "tokio", feature = "datafusion"))]
+    {
+        tokio::task::try_id().is_some()
+    }
+    #[cfg(not(any(feature = "tokio", feature = "datafusion")))]
+    {
+        false
+    }
+}
+
+/// Check whether this execution context can call R on its main thread.
 ///
-/// Returns `true` if called from the main R thread, `false` otherwise.
-/// Before `miniextendr_runtime_init()` is called, always returns `false`.
+/// Returns `false` before runtime initialization, on other threads and, with
+/// the `tokio` or `datafusion` feature, inside spawned Tokio tasks. A task
+/// can run on the same OS thread as its caller and still be unable to call R.
 #[inline(always)]
 pub fn is_r_main_thread() -> bool {
     R_MAIN_THREAD_ID
         .get()
         .is_some_and(|&id| id == std::thread::current().id())
+        && !in_tokio_task()
 }
 
 /// Run a closure that calls R's C API, after checking that this is R's main
@@ -50,7 +67,7 @@ pub fn is_r_main_thread() -> bool {
 /// # Panics
 ///
 /// - If `miniextendr_runtime_init()` hasn't been called yet
-/// - If called from a thread other than R's main thread
+/// - If called from a thread other than R's main thread or a spawned Tokio task
 ///
 /// # Example
 ///
@@ -68,6 +85,12 @@ where
 {
     assert_runtime_initialized();
     if !is_r_main_thread() {
+        if in_tokio_task() {
+            panic!(
+                "R's C API cannot be called from a spawned Tokio task. \
+                 Return Rust data to the calling future and call R there."
+            );
+        }
         panic!(
             "R's C API was called from a thread other than R's main thread.\n\
              \n\

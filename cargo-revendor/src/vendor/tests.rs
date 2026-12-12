@@ -1,23 +1,33 @@
 use super::*;
 use crate::Verbosity;
 
+fn seed(source: &Path, vendor: &Path) -> Result<()> {
+    let member = crate::metadata::LocalPackage {
+        name: "sample".into(),
+        version: "0.1.0".into(),
+        path: source.to_owned(),
+        manifest_path: source.join("Cargo.toml"),
+    };
+    crate::bootstrap_vendor_from_source_root(vendor, &[member], Verbosity(0))?;
+    Ok(())
+}
+
 #[test]
-fn direct_copy_reports_malformed_manifest_and_preserves_its_bytes() -> Result<()> {
+fn bootstrap_reports_malformed_manifest_and_preserves_its_bytes() -> Result<()> {
     let source = tempfile::tempdir()?;
     let vendor = tempfile::tempdir()?;
     let broken = "[package]\nname = [\n";
     std::fs::write(source.path().join("Cargo.toml"), broken)?;
 
-    let err = extract_crate_archive(source.path(), vendor.path(), "sample", None, Verbosity(0))
-        .expect_err("invalid vendored manifest must fail");
+    let err = seed(source.path(), vendor.path()).expect_err("invalid vendored manifest must fail");
     let manifest = vendor.path().join("sample/Cargo.toml");
-    assert!(err.to_string().contains(&manifest.display().to_string()));
+    assert!(format!("{err:#}").contains(&manifest.display().to_string()));
     assert_eq!(std::fs::read_to_string(manifest)?, broken);
     Ok(())
 }
 
 #[test]
-fn direct_copy_reports_malformed_workspace_and_preserves_the_member() -> Result<()> {
+fn bootstrap_reports_malformed_workspace_and_preserves_the_member() -> Result<()> {
     let root = tempfile::tempdir()?;
     let workspace_manifest = root.path().join("Cargo.toml");
     std::fs::write(&workspace_manifest, "[workspace]\nmembers = [\n")?;
@@ -28,8 +38,7 @@ fn direct_copy_reports_malformed_workspace_and_preserves_the_member() -> Result<
     std::fs::write(member.join("Cargo.toml"), contents)?;
 
     let vendor = tempfile::tempdir()?;
-    let err = extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))
-        .expect_err("invalid workspace must fail");
+    let err = seed(&member, vendor.path()).expect_err("invalid workspace must fail");
     let message = format!("{err:#}");
     assert!(message.contains("cargo locate-project failed"), "{message}");
     assert!(
@@ -44,7 +53,7 @@ fn direct_copy_reports_malformed_workspace_and_preserves_the_member() -> Result<
 }
 
 #[test]
-fn direct_copy_resolves_dotted_and_inline_workspace_inheritance() -> Result<()> {
+fn bootstrap_resolves_dotted_and_inline_workspace_inheritance() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(
         root.path().join("Cargo.toml"),
@@ -71,7 +80,7 @@ some-dep = { workspace  =  true }
     std::fs::write(member.join("Cargo.toml"), contents)?;
 
     let vendor = tempfile::tempdir()?;
-    extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+    seed(&member, vendor.path())?;
     let manifest: toml_edit::DocumentMut =
         std::fs::read_to_string(vendor.path().join("sample/Cargo.toml"))?.parse()?;
     assert_eq!(manifest["package"]["version"].as_str(), Some("1.2.3"));
@@ -84,7 +93,7 @@ some-dep = { workspace  =  true }
 }
 
 #[test]
-fn direct_copy_preserves_optional_workspace_dependencies_and_features() -> Result<()> {
+fn bootstrap_keeps_optional_dependencies_and_adds_member_features() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(
         root.path().join("Cargo.toml"),
@@ -92,32 +101,31 @@ fn direct_copy_preserves_optional_workspace_dependencies_and_features() -> Resul
 members = ["member"]
 resolver = "2"
 [workspace.dependencies]
-plain = "1.2"
-inline = { version = "1.2", default-features = false, features = ["base"] }
-[workspace.dependencies.expanded]
-version = "1.2"
+toml = "1.2"
+syn = { version = "2", default-features = false, features = ["full", "derive"] }
+[workspace.dependencies.serde]
+version = "1"
 "#,
     )?;
     let member = root.path().join("member");
     std::fs::create_dir_all(member.join("src"))?;
     std::fs::write(member.join("src/lib.rs"), "")?;
-    std::fs::write(
-        member.join("Cargo.toml"),
-        r#"[package]
+    let contents = r#"[package]
 name = "sample"
 version = "0.1.0"
 edition = "2021"
 [features]
-adapters = ["dep:plain", "dep:inline", "dep:expanded"]
+config = ["dep:toml", "dep:syn", "dep:serde"]
 [dependencies]
-plain = { workspace = true, optional = true }
-inline = { workspace = true, optional = true, features = ["extra"] }
-expanded = { workspace = true, optional = true }
-"#,
-    )?;
+toml = { workspace = true, optional = true }
+syn = { workspace = true, optional = true, features = ["derive", "visit"] }
+serde.workspace = true
+serde.optional = true
+"#;
+    std::fs::write(member.join("Cargo.toml"), contents)?;
 
     let vendor = tempfile::tempdir()?;
-    extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+    seed(&member, vendor.path())?;
     let copy = vendor.path().join("sample");
     let output = Command::new("cargo")
         .current_dir(&copy)
@@ -134,22 +142,28 @@ expanded = { workspace = true, optional = true }
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let doc: toml_edit::DocumentMut = std::fs::read_to_string(copy.join("Cargo.toml"))?.parse()?;
-    for name in ["plain", "inline", "expanded"] {
-        let dep = &doc["dependencies"][name];
-        assert_eq!(dep["version"].as_str(), Some("1.2"));
-        assert_eq!(dep["optional"].as_bool(), Some(true));
-        assert!(dep.get("workspace").is_none());
+    let manifest: toml_edit::DocumentMut =
+        std::fs::read_to_string(copy.join("Cargo.toml"))?.parse()?;
+    let deps = &manifest["dependencies"];
+    for (name, version) in [("toml", "1.2"), ("syn", "2"), ("serde", "1")] {
+        assert_eq!(deps[name]["version"].as_str(), Some(version));
+        assert!(deps[name].get("workspace").is_none());
+        assert_eq!(deps[name]["optional"].as_bool(), Some(true));
     }
-    let inline = &doc["dependencies"]["inline"];
-    assert_eq!(inline["default-features"].as_bool(), Some(false));
-    assert_eq!(inline["features"][0].as_str(), Some("base"));
-    assert_eq!(inline["features"][1].as_str(), Some("extra"));
+    assert_eq!(deps["syn"]["default-features"].as_bool(), Some(false));
+    assert_eq!(deps["syn"]["features"].as_array().unwrap().len(), 3);
+    assert_eq!(deps["syn"]["features"][0].as_str(), Some("full"));
+    assert_eq!(deps["syn"]["features"][1].as_str(), Some("derive"));
+    assert_eq!(deps["syn"]["features"][2].as_str(), Some("visit"));
+    assert_eq!(
+        std::fs::read_to_string(member.join("Cargo.toml"))?,
+        contents
+    );
     Ok(())
 }
 
 #[test]
-fn direct_copy_preserves_workspace_lints_in_a_standalone_crate() -> Result<()> {
+fn bootstrap_preserves_workspace_lints_in_a_standalone_crate() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(
         root.path().join("Cargo.toml"),
@@ -165,9 +179,8 @@ all = { level = "warn", priority = -1 }
     let member = root.path().join("member");
     std::fs::create_dir_all(member.join("src"))?;
     std::fs::write(member.join("src/lib.rs"), "")?;
-    let vendor = tempfile::tempdir()?;
-
     for membership in ["", "workspace = '..'"] {
+        let vendor = tempfile::tempdir()?;
         let contents = format!(
             "[package]
 name = 'sample'
@@ -179,7 +192,7 @@ workspace   =   true
 "
         );
         std::fs::write(member.join("Cargo.toml"), &contents)?;
-        extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+        seed(&member, vendor.path())?;
         let copy = vendor.path().join("sample");
         let output = Command::new("cargo")
             .current_dir(&copy)

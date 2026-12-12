@@ -127,8 +127,8 @@ same for every invocation; flags toggle individual steps on or off.
    standalone `Cargo.toml`. Path dependencies on other local crates get a
    transient `version = "*"` (cargo package requires one), guarded by
    `ManifestGuard`, and `--exclude-lockfile` skips the per-package lockfile
-   whose registry resolution would fail on those unpublished siblings. Before
-   Cargo 1.87, which lacks the flag, such a crate is copied directly instead.
+   whose registry resolution would fail on those unpublished siblings.
+   If packaging fails, vendoring stops and prints Cargo's diagnostic.
 6. **`cargo vendor`** runs against the target manifest plus any `--sync`
    manifests. External crates land in the staging directory.
 7. **Extract local archives.** Each `.crate` from step 5 is untarred into
@@ -376,11 +376,9 @@ This is the one area where cargo-revendor diverges meaningfully from
 1. **`cargo package` first.** Each local crate is packaged individually,
    producing a `.crate` archive with workspace inheritance fully resolved
    in its `Cargo.toml`.
-2. **Direct copy fallback.** If `cargo package` fails (for example, a
-   crate with `publish = false` and an unresolvable `*.workspace = true`
-   field under unusual feature flag combinations), the source tree is
-   copied verbatim. The fallback path resolves workspace inheritance
-   manually.
+2. **Fail on packaging errors.** A temporary copy can seed dependency
+   discovery when a path points into an empty vendor directory. Only an
+   archive produced by Cargo supplies a local crate for release.
 3. **Add missing versions.** Path-only dependencies that do not declare a
    `version` field have one synthesized (`version = "*"`). Cargo refuses
    to resolve a path dep without a version when source replacement is
@@ -438,14 +436,11 @@ that two git sources cannot resolve to the same name+version pair.
 
 ### `package.rs`
 
-`package_local_crates` invokes `cargo package --no-verify` per local crate
-inside a temp directory whose `.cargo/config.toml` carries a synthesized
-`[patch.crates-io]` block pointing every workspace crate at its on-disk
-path. This is what lets a crate that depends on a sibling not published
-to crates.io still package successfully. The fallback path (when
-packaging fails) copies the source tree and runs
-`add_versions_to_path_deps` so path deps without explicit versions still
-resolve.
+`package_local_crates` runs `cargo package --no-verify --exclude-lockfile`
+from each local crate's directory. It adds missing path dependency versions
+temporarily and restores the original manifest and any existing workspace
+lockfile on success or error. Packaging failures include the crate, manifest
+path, exit status and Cargo's stderr, even without `-v`.
 
 ### `vendor.rs`
 

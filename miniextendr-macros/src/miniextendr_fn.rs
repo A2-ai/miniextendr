@@ -173,6 +173,37 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
 
 // region: Type inspection helpers
 
+/// Raw entry points have no Rust wrapper in which to drive a future.
+pub(crate) fn check_async_export(sig: &syn::Signature) -> syn::Result<()> {
+    if let Some(token) = sig.asyncness {
+        if sig.abi.is_some() {
+            return Err(syn::Error::new_spanned(
+                token,
+                "an extern entry point cannot be async",
+            ));
+        }
+        if !cfg!(feature = "tokio") {
+            return Err(syn::Error::new_spanned(
+                token,
+                "async exports require the `tokio` feature on `miniextendr-api`",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the future before applying any return markers or receiver write-back.
+pub(crate) fn resolve_call(
+    sig: &syn::Signature,
+    call: proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    if sig.asyncness.is_some() {
+        quote::quote! { ::miniextendr_api::tokio_bridge::block_on(#call) }
+    } else {
+        call
+    }
+}
+
 /// Rejects an `unsafe fn` that would get a generated wrapper (#2124): its R
 /// callers cannot uphold Rust safety preconditions. `rust_only` says how this
 /// kind of item stays out of R instead. Raw `extern "C-unwind"` registration

@@ -1,10 +1,8 @@
-//! Test: async function should fail.
+//! Test: a raw C entry point must be synchronous even when Tokio is enabled.
 
 use miniextendr_macros::miniextendr;
 
 #[miniextendr]
-async fn bad_async() -> i32 {
-    42
-}
+async extern "C-unwind" fn raw() {}
 
 fn main() {}

@@ -461,25 +461,13 @@ See `tests/cross-package/` (`producer_oven_temp` extends `producer_temp`, and
 
 ### 4.3 Async/Await Support
 
-**Status:** Not planned (by design)
-**Impact:** Low
+The [`tokio` feature](FEATURES.md#tokio) supports async free functions and
+inherent methods. R waits while the function runs. Exported trait methods
+and hand-written C entry points still require synchronous signatures.
 
-There is no async/await or Tokio integration. R's C API is single-threaded and synchronous.
-async would require a runtime that conflicts with R's execution model. A `#[miniextendr]`
-body runs synchronously on R's main thread, so blocking I/O blocks R for its duration:
-
-```rust
-#[miniextendr]
-pub fn fetch_data(url: String) -> String {
-    // Blocking HTTP client like ureq; R waits for the response
-    ureq::get(&url).call()?.into_string()?
-}
-```
-
-For non-blocking or concurrent I/O, use R-level parallelism (mirai, callr) with
-miniextendr handling the per-request Rust work synchronously.
-
-See [THREADS.md](THREADS.md) for the main-thread invariant and [FEATURES.md](FEATURES.md#rayon) for parallel iteration via Rayon.
+For work that must continue after control returns to R, run the function
+in a separate R process with mirai or callr. See [Async calls](THREADS.md#async-calls)
+for the lifetime of tasks inside a single call.
 
 ---
 
