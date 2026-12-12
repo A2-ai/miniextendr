@@ -636,9 +636,10 @@ It classes failed return conversions too: every `IntoR::Error` implements
 `RConditionData`, so a failed conversion raises its message, classes and
 fields with `kind = "result_err"` (#2272). `RSerdeError`, the error of
 `AsSerialize` and `AsJson`, has the class `miniextendr_serde_error`. The
-failing fields of a tuple (and rows of a `Vec` of tuples) raise one error with
-the class they all share, else only `rust_error`, and keep each field's own
-condition and position in `e$errors` (#2282). See
+failing elements of tuples, maps and lists of vectors raise one error with
+their shared class, or only `rust_error` if their classes differ. Each entry
+in `e$errors` carries the element's condition and position. Map value errors
+also carry the entry's key (#2282, #2301). See
 [ERROR_HANDLING.md](ERROR_HANDLING.md#a-return-value-whose-conversion-fails).
 
 Where no `Result` reaches the generated code (a computed field's getter that

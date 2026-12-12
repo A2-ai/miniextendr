@@ -124,6 +124,31 @@ pub fn return_conversion_plain(x: i32) -> PlainCapped {
     PlainCapped(x)
 }
 
+/// Optional named map rows whose values can fail independently.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn return_conversion_map_rows(
+    x: i32,
+) -> Vec<Option<std::collections::BTreeMap<String, Capped>>> {
+    use std::collections::BTreeMap;
+    vec![
+        None,
+        Some(BTreeMap::from([
+            ("alpha".to_owned(), Capped(x)),
+            ("ok".to_owned(), Capped(1)),
+            ("z".to_owned(), Capped(x)),
+        ])),
+        Some(BTreeMap::from([("b".to_owned(), Capped(x))])),
+    ]
+}
+
+/// Two nested vector rows can fail while a missing row stays NULL.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn return_conversion_nested_rows(x: i32) -> Vec<Option<Vec<(Capped, i32)>>> {
+    vec![Some(vec![(Capped(x), 1)]), None, Some(vec![(Capped(x), 3)])]
+}
+
 /// The `Ok` value of a `Result` return converts like any return value.
 /// @param x An integer.
 #[miniextendr(noexport)]

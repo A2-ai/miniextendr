@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 243b29d830a65b70
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 63892731c2fac355
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -26,7 +26,8 @@
     }
     if (is.list(.data) && !is.null(.data[[".mx_errors", exact = TRUE]])) {
       .errors <- lapply(.data[[".mx_errors", exact = TRUE]], function(.e) {
-        list(index = .e$index, condition = .cond(.e$condition))
+        .e$condition <- .cond(.e$condition)
+        .e
       })
       .data[[".mx_errors"]] <- NULL
       .data[["errors"]] <- .errors

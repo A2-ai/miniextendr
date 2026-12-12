@@ -16,7 +16,7 @@ use crate::from_r::BatchedErrors;
 /// - `LengthOverflow`: a collection length exceeds R's `R_xlen_t` capacity
 /// - `DimensionOverflow`: an array axis exceeds the integer limit of R’s `dim` attribute
 /// - `Elements`: elements of a container failed to convert (a tuple's
-///   fields, the rows of a `Vec` of tuples), each with its own condition
+///   fields, map values or rows of a list), each with its own condition
 ///
 /// It implements [`RConditionData`]. Returned from a `#[miniextendr]`
 /// function, an `Elements` error raises the batched message, the class every
@@ -98,14 +98,17 @@ impl RConditionData for IntoRError {
         match self {
             IntoRError::Elements(failed) => {
                 let entries = failed.elements.iter().map(|element| {
-                    let entry = RValue::List(vec![
+                    let mut entry = vec![
                         (Some("index".into()), index_rvalue(&element.index)),
                         (
                             Some("condition".into()),
                             RValue::TaggedCondition(Box::new(element.condition.clone())),
                         ),
-                    ]);
-                    (None, entry)
+                    ];
+                    if let Some(key) = &element.key {
+                        entry.push((Some("key".into()), RValue::from(key.as_str())));
+                    }
+                    (None, RValue::List(entry))
                 });
                 Some(vec![(
                     crate::condition::ERRORS_FIELD.to_owned(),
@@ -143,7 +146,7 @@ impl RConditionData for IntoRError {
 ///   counts (`2L` for a tuple's second field, `c(3L, 2L)` for the second
 ///   field of a `Vec` of tuples' third row), and `condition` the condition
 ///   the element raises as a return value of its own, with its classes,
-///   message and fields.
+///   message and fields. A failed map value also carries its entry name in `key`.
 ///
 /// `e$errors` lists every failure. Only the message stops at the first ten,
 /// ending `; and N more`. The shared class is decided over every failure.
@@ -177,6 +180,7 @@ impl FailedElements {
 pub struct FailedElement {
     /// Position path, numbered as R counts (1-based).
     index: Vec<usize>,
+    key: Option<String>,
     condition: RCondition,
 }
 
@@ -185,6 +189,11 @@ impl FailedElement {
     /// or an element, the row then the field for a `Vec` of tuples.
     pub fn index(&self) -> &[usize] {
         &self.index
+    }
+
+    /// The map entry's key, if this element came from a named map.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
     }
 
     /// The element's own message.
@@ -239,11 +248,24 @@ impl ElementFailures {
     /// Record the failure of the element at 0-based `index`.
     #[track_caller]
     pub(crate) fn push<E: RConditionData + ?Sized>(&mut self, index: usize, error: &E) {
+        self.push_entry(index, None, error);
+    }
+
+    /// Record a named or unnamed element. Map keys identify failures even
+    /// when a hash map's iteration order changes.
+    #[track_caller]
+    pub(crate) fn push_entry<E: RConditionData + ?Sized>(
+        &mut self,
+        index: usize,
+        key: Option<String>,
+        error: &E,
+    ) {
         let parts = crate::condition::into_r_err_parts(error);
         self.share(parts.class.clone());
         let reason = parts.message.clone();
         self.elements.push(FailedElement {
             index: vec![index + 1],
+            key,
             condition: RCondition {
                 kind: ConditionKind::ResultErr,
                 message: parts.message,
@@ -258,7 +280,7 @@ impl ElementFailures {
     }
 
     /// Record the failure of the row at 0-based `row`, itself a container
-    /// (a tuple): its failed elements are listed with the row in front of
+    /// (a tuple or map): its failed elements are listed with the row in front of
     /// their positions, its message is the row's reason.
     #[track_caller]
     pub(crate) fn push_row(&mut self, row: usize, error: IntoRError) {
