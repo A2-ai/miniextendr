@@ -47,7 +47,6 @@
 //!
 //! impl RConnectionImpl for MyConnection {
 //!     fn open(&mut self) -> bool { true }
-//!     fn close(&mut self) {}
 //!     fn read(&mut self, buf: &mut [u8]) -> usize {
 //!         let available = self.data.len() - self.position;
 //!         let to_read = buf.len().min(available);
@@ -535,10 +534,13 @@ pub trait RConnectionImpl: Sized + 'static {
     ///
     /// This is called when `close()` is called on the R connection
     /// or when it's auto-closed after being opened. Flush buffered output here,
-    /// not in `Drop`, whose errors cannot be reported. A panic is contained and
-    /// sets a negative close status; R issues its usual close warning after this
-    /// callback returns, including when it is called by R's finalizer.
-    fn close(&mut self) {}
+    /// not in `Drop`, whose errors cannot be reported. Return the I/O error
+    /// to give R its OS error text. Both an error and a contained panic set
+    /// a negative close status. R delivers the warning after this callback
+    /// returns, including when it runs from R's finalizer.
+    fn close(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 
     /// Called when the connection is being destroyed.
     ///
@@ -692,18 +694,46 @@ unsafe extern "C-unwind" fn open_trampoline<T: RConnectionImpl>(conn: *mut Rconn
 /// Close callback trampoline.
 unsafe extern "C-unwind" fn close_trampoline<T: RConnectionImpl>(conn: *mut Rconn) {
     // R also calls close from its connection finalizer, without caller handlers.
-    let _conditions = crate::deferred_condition::Suppress::new();
-    let closed = catch_connection_panic(false, || {
-        let state = unsafe { get_state::<T>(conn) };
-        state.close();
-        true
-    });
-    unsafe {
-        // R owns warning delivery (checkClose), including from its finalizer.
-        // A failed flush must not leave the connection marked open.
-        (*conn).isopen = Rboolean::FALSE;
-        if !closed {
-            (*conn).status = -1;
+    let result = {
+        let _conditions = crate::deferred_condition::Suppress::new();
+        catch_connection_panic(Err(None), || {
+            unsafe { get_state::<T>(conn) }.close().map_err(Some)
+        })
+    };
+    unsafe { (*conn).isopen = Rboolean::FALSE };
+    if let Err(error) = result {
+        unsafe { (*conn).status = -1 };
+        // R's checkClose reads the C runtime's errno immediately on return.
+        // Finish unwinding and releasing the error before setting it.
+        #[cfg(unix)]
+        errno::set_errno(errno::Errno(
+            error.and_then(|e| e.raw_os_error()).unwrap_or(0),
+        ));
+        #[cfg(windows)]
+        {
+            use std::io::ErrorKind;
+            // Windows std::io reports Win32 codes. R's strerror expects UCRT
+            // errno instead. Only map OS failures with a known CRT equivalent.
+            let code = match error.and_then(|e| e.raw_os_error().map(|_| e.kind())) {
+                Some(ErrorKind::NotFound) => libc::ENOENT,
+                Some(ErrorKind::PermissionDenied) => libc::EACCES,
+                Some(ErrorKind::AlreadyExists) => libc::EEXIST,
+                Some(ErrorKind::StorageFull) => libc::ENOSPC,
+                Some(ErrorKind::ReadOnlyFilesystem) => libc::EROFS,
+                Some(ErrorKind::BrokenPipe) => libc::EPIPE,
+                Some(ErrorKind::FileTooLarge) => libc::EFBIG,
+                Some(ErrorKind::InvalidInput) => libc::EINVAL,
+                Some(ErrorKind::OutOfMemory) => libc::ENOMEM,
+                Some(ErrorKind::TimedOut) => libc::ETIMEDOUT,
+                _ => 0,
+            };
+            // R on Windows uses UCRT, including when a Rust import library
+            // would otherwise resolve this name to the legacy MSVCRT.
+            #[link(name = "ucrtbase", kind = "raw-dylib")]
+            unsafe extern "C" {
+                fn _set_errno(value: std::ffi::c_int) -> std::ffi::c_int;
+            }
+            unsafe { _set_errno(code) };
         }
     }
 }

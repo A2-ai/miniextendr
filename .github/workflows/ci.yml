@@ -175,6 +175,7 @@ jobs:
         uses: raven-actions/actionlint@v2
         with:
           version: 1.7.12
+          cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
   # ===========================================================================
   # Version consistency check
@@ -1297,7 +1298,7 @@ jobs:
     needs: changes
     name: R CMD check / Windows
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     if: contains(fromJSON(needs.changes.outputs.labels), 'windows')
     # Use Rtools45 MSYS2 bash as the default shell for all run: steps.
     # This matches R's own build system (SHELL = sh from Rtools).
@@ -1333,8 +1334,9 @@ jobs:
         uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: rpkg
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck, any::usethis, any::roxygen2
           needs: check
+          cache: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -1362,17 +1364,8 @@ jobs:
         if: steps.sccache.outcome == 'success'
         run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
 
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          # Tarball installs build in a temporary unpack directory, and the
-          # Makevars deletes its rust-target afterwards, so no target dir is
-          # left to cache. Cache only the cargo registry and git checkouts.
-          workspaces: rpkg/src/rust -> ../../rust-target
-          cache-targets: false
-          shared-key: r-windows
-          cache-on-failure: true
-
+      # This job runs only on labelled PRs. Main never populates its Windows
+      # Cargo cache, and a cache saved here is private to the PR ref.
       - name: Configure Windows Rust environment
         run: |
           # Add Rtools to GITHUB_PATH for all subsequent steps
@@ -1390,6 +1383,23 @@ jobs:
       - name: Install cargo-revendor
         run: cargo install --path cargo-revendor
 
+      - name: Install Autoconf for the native scaffold
+        run: |
+          export PATH="/usr/bin:$PATH"
+          command -v autoconf >/dev/null || pacman -Sy --needed --noconfirm autoconf
+          autoconf --version
+
+      - name: Install bindgen for the native scaffold
+        run: cargo install --locked bindgen-cli --version 0.73.2 --target x86_64-pc-windows-msvc
+
+      - name: Install and call a scaffold with native cli headers
+        env:
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+        run: |
+          R CMD INSTALL minirextendr
+          export PATH="/usr/bin:$PATH"
+          RTOOLS_BASH="$(cygpath -m /usr/bin/bash.exe)" Rscript scripts/test-native-scaffold.R
+
       - name: Configure and vendor
         run: |
           just configure
@@ -1404,12 +1414,17 @@ jobs:
           check-dir: '"check"'
           # No NOT_CRAN — configure.ac detects tarball install from inst/vendor.tar.xz
         env:
-          # On Windows, DataFusion's Tokio runtime threads keep the test
-          # Rterm process alive after tests complete, preventing R CMD check
-          # from detecting test completion via stdout pipe close. This timeout
-          # (5 min) kills the test process if it hasn't exited (tests finish
-          # in ~60s). See reviews/windows-rcmdcheck-hang.md for details.
-          _R_CHECK_TESTS_ELAPSED_TIMEOUT_: 300
+          # The full testthat.R suite already takes 16–17 minutes on Linux.
+          # Bound a stuck Rterm while leaving time for a healthy Windows run.
+          _R_CHECK_TESTS_ELAPSED_TIMEOUT_: 2700
+
+      # A timed-out test produced Status: 1 ERROR in this log even though
+      # rcmdcheck returned success. Use R CMD check's own final status.
+      - name: Verify Windows package check status
+        run: |
+          status=$(grep '^Status: ' rpkg/check/miniextendr.Rcheck/00check.log)
+          echo "$status"
+          [[ "$status" != *ERROR* ]]
 
       - name: Print failed tests
         if: always()

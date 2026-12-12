@@ -87,7 +87,7 @@ Implement `RConnectionImpl` on your type to define connection behavior. All meth
 ```rust
 pub trait RConnectionImpl: Sized + 'static {
     fn open(&mut self) -> bool { true }
-    fn close(&mut self) {}
+    fn close(&mut self) -> std::io::Result<()> { Ok(()) }
     fn destroy(&mut self) {}
     fn read(&mut self, buf: &mut [u8]) -> usize { 0 }
     fn write(&mut self, buf: &[u8]) -> usize { 0 }
@@ -103,7 +103,7 @@ pub trait RConnectionImpl: Sized + 'static {
 | Method | When Called | Return Value | Notes |
 |--------|-----------|-------------|-------|
 | `open` | `open(conn)` in R or auto-open on first use | `true` = success, `false` = failure | |
-| `close` | `close(conn)` in R | (none) | Called before `destroy`; flush buffered output here. A panic makes `close()` warn and return `-1` |
+| `close` | `close(conn)` in R | `Ok(())` | Flush buffered output here. Returning an I/O error or panicking makes R warn and return `-1L` |
 | `destroy` | Connection is garbage collected | (none) | Your type is dropped automatically after this |
 | `read` | `readBin()`, `readLines()`, etc. | Number of bytes read (0 = EOF) | R takes a short count as the end of the stream |
 | `write` | `writeBin()`, `writeLines()`, etc. | Number of bytes written | Write all of `buf`: R warns about a short count, or ignores it |
@@ -281,13 +281,14 @@ let conn = RCustomConnection::new()
     .build(adapter);
 ```
 
-Writable std::io adapters flush in `close`, before the writer is dropped, so a
-`BufWriter`'s bytes reach the sink when R closes the connection, not only when
-it is destroyed. A failed final flush, like any panic in a custom `close`,
-sets the connection's status to `-1` and leaves it closed: R warns "Problem
-closing connection", and `close(con)` returns `-1L`. The flush error's own
-message is not reported, because `close` also runs from R's finalizer, where no
-condition can be raised.
+Writable std::io adapters flush in `close` before the writer drops.
+A failed final flush or a panic sets the status to `-1`. R issues a
+warning and returns `-1L` from `close(con)`. For an OS error, R appends
+the C runtime's error text (for example, "No space left on device").
+Unix supplies the OS error number directly. On Windows the adapter maps
+common file I/O errors to the corresponding UCRT error numbers. A panic,
+a custom message without an OS error number, or an unmapped Windows error
+gets R's generic close warning. R uses the same callback during finalization.
 
 ### Boxed I/O trait objects
 

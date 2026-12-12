@@ -4,12 +4,13 @@
 # Build artifacts and generated files
 ^rust-target$
 ^ra-target$
-^src/rust/target$
+(^|/)target/
 ^src/rust/ra_target$
 ^src/rust/\.cargo$
 ^src/.*\.o$
 ^src/.*\.so$
 ^src/.*\.dll$
+^src/[^/]+-win\.def$
 ^config\.log$
 ^config\.status$
 ^configure~$
@@ -22,6 +23,8 @@
 ^bootstrap\.R$
 ^\.gitignore$
 ^\.DS_Store$
+^\.Rproj\.user$
+^[^/]+\.Rproj$
 
 # R CMD check output
 \.Rcheck$

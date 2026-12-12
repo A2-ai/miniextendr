@@ -84,6 +84,71 @@ some-dep = { workspace  =  true }
 }
 
 #[test]
+fn direct_copy_preserves_optional_workspace_dependencies_and_features() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        r#"[workspace]
+members = ["member"]
+resolver = "2"
+[workspace.dependencies]
+plain = "1.2"
+inline = { version = "1.2", default-features = false, features = ["base"] }
+[workspace.dependencies.expanded]
+version = "1.2"
+"#,
+    )?;
+    let member = root.path().join("member");
+    std::fs::create_dir_all(member.join("src"))?;
+    std::fs::write(member.join("src/lib.rs"), "")?;
+    std::fs::write(
+        member.join("Cargo.toml"),
+        r#"[package]
+name = "sample"
+version = "0.1.0"
+edition = "2021"
+[features]
+adapters = ["dep:plain", "dep:inline", "dep:expanded"]
+[dependencies]
+plain = { workspace = true, optional = true }
+inline = { workspace = true, optional = true, features = ["extra"] }
+expanded = { workspace = true, optional = true }
+"#,
+    )?;
+
+    let vendor = tempfile::tempdir()?;
+    extract_crate_archive(&member, vendor.path(), "sample", None, Verbosity(0))?;
+    let copy = vendor.path().join("sample");
+    let output = Command::new("cargo")
+        .current_dir(&copy)
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(copy.join("Cargo.toml"))?.parse()?;
+    for name in ["plain", "inline", "expanded"] {
+        let dep = &doc["dependencies"][name];
+        assert_eq!(dep["version"].as_str(), Some("1.2"));
+        assert_eq!(dep["optional"].as_bool(), Some(true));
+        assert!(dep.get("workspace").is_none());
+    }
+    let inline = &doc["dependencies"]["inline"];
+    assert_eq!(inline["default-features"].as_bool(), Some(false));
+    assert_eq!(inline["features"][0].as_str(), Some("base"));
+    assert_eq!(inline["features"][1].as_str(), Some("extra"));
+    Ok(())
+}
+
+#[test]
 fn direct_copy_preserves_workspace_lints_in_a_standalone_crate() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(

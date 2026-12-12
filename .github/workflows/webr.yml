@@ -406,8 +406,9 @@ jobs:
             if (length(miss)) stop("Unloadable after install: ", paste(miss, collapse = ", "))
           '
 
-      - name: Cache cargo registry + git
-        uses: actions/cache@v6
+      - name: Restore Cargo registry and git cache
+        id: cargo-registry
+        uses: actions/cache/restore@v6
         with:
           path: |
             /usr/local/cargo/registry
@@ -802,3 +803,12 @@ jobs:
           # runner has wedged on something — fail visibly rather than
           # burning the job timeout.
           timeout 2400 node smoke.mjs
+
+      - name: Save Cargo registry and git cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-registry.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: ${{ steps.cargo-registry.outputs.cache-primary-key }}
