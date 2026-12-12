@@ -394,7 +394,7 @@ path = "lib.rs"
         .success();
 
     assert_vendor_has(&vendor, "myhelper");
-    // Workspace inheritance should be resolved by the direct-copy fallback
+    // Cargo should resolve workspace inheritance in the published manifest.
     let helper_toml = read_vendor_toml(&vendor, "myhelper");
     assert!(
         helper_toml.contains("\"1.2.3\""),
@@ -701,7 +701,7 @@ path = "lib.rs"
 }
 // endregion
 
-// region: Raw path deps (auto-versioned by cargo-revendor, fallback to direct copy)
+// region: Raw path deps (auto-versioned by cargo-revendor)
 
 #[test]
 #[ignore] // network
