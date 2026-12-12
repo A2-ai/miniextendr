@@ -166,7 +166,7 @@ pub fn from_r<T: for<'de> serde::Deserialize<'de>>(sexp: SEXP) -> Result<T, RSer
 /// The input counterpart to [`AsSerialize`]. The generated wrapper converts the
 /// argument before entering the function and reports an [`RSerdeError`] as an
 /// argument error. Put `Option` inside the marker to read `NULL` or a scalar
-/// `NA` as `None`. Use a typed [`ExternalPtr`](crate::ExternalPtr) instead when
+/// `NA` as `None`. Use a typed [`ExternalPtr`](struct@crate::ExternalPtr) when
 /// a resource must keep its identity across calls.
 ///
 /// ```no_run
