@@ -601,6 +601,24 @@ fn rng_seed_standalone_wrapper() {
     );
 }
 
+#[test]
+fn rng_seed_keeps_the_authors_param_doc() {
+    let wrapper = fn_r_wrapper(
+        quote::quote!(rng(seed = seed)),
+        quote::quote! {
+            /// @param seed A required integer seed.
+            pub fn seeded_draw(seed: i32, rng: &RngGuard) -> f64 {
+                unimplemented!()
+            }
+        },
+    );
+    assert!(
+        wrapper.contains("@param seed A required integer seed."),
+        "{wrapper}"
+    );
+    assert_eq!(wrapper.matches("@param seed ").count(), 1, "{wrapper}");
+}
+
 /// The same contract on an `s3(...)` method, the `simulate()` method's shape,
 /// with the same options spelled.
 #[test]
@@ -4245,6 +4263,7 @@ fn rng_seed_reads_the_declared_formal() {
     );
     for needle in [
         "seeded_draws <- function(n, seed.value = NULL)",
+        "@param seed.value Supply one non-missing whole number",
         "if (is.null(seed.value)) {",
         "set.seed(seed.value)",
         ".mx_rng_state <- structure(seed.value, kind = as.list(RNGkind()))",
@@ -4477,7 +4496,7 @@ fn parsed_fn_formal_reaches_every_r_name() {
 
     let mut tags = vec!["@param conf.level The confidence level.".to_string()];
     let doc_placeholders =
-        crate::roxygen::push_fn_param_tags(&mut tags, parsed.inputs(), &parsed, "C_f", None)
+        crate::roxygen::push_fn_param_tags(&mut tags, parsed.inputs(), &parsed, "C_f", None, None)
             .unwrap();
     let doc_placeholder = crate::match_arg_keys::param_doc_placeholder("C_f", "fml_trim_mode");
     assert_eq!(

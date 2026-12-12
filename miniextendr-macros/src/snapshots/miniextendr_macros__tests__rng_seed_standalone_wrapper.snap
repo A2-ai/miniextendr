@@ -5,7 +5,7 @@ expression: wrapper
 
 #' @title seeded_draws
 #' .__MX_PARAM_FILLER__ @param n (no documentation available)
-#' .__MX_PARAM_FILLER__ @param seed (no documentation available)
+#' .__MX_PARAM_FILLER__ @param seed Supply one non-missing whole number for \code{set.seed()}. R sets the seed before Rust converts the argument. If the argument accepts \code{NULL}, use it to continue the current random stream.
 #' @export
 seeded_draws <- function(n, seed = NULL) {
   if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
