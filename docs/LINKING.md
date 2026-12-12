@@ -271,8 +271,9 @@ libraries carry absolute install names.
 ## BLAS and LAPACK (`blas-lapack`)
 
 The `blas-lapack` feature of miniextendr-api declares the BLAS and LAPACK
-that R itself uses (`sys::dgemm_`, `sys::dgesv_`, and the safe
-`linalg::matrix_product` / `linalg::solve`). These routines live in
+that R itself uses. It provides `sys::dgemm_`, `sys::dgesv_` and `sys::dsyev_`
+with the safe adapters `linalg::matrix_product`, `linalg::solve` and
+`linalg::symmetric_eigen`. These routines live in
 `libRblas` / `libRlapack` (or the external BLAS/LAPACK R was configured
 with), not in libR, so every consumer links them itself.
 

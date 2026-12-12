@@ -23,7 +23,7 @@ Only `default` features are enabled automatically.
 | **Matrix / Array** | | |
 | `ndarray` | N-dimensional array conversions (`Array1`..`Array6`, views) | ndarray |
 | `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra |
-| `blas-lapack` | R's own BLAS/LAPACK: raw `sys::dgemm_` / `sys::dgesv_`, safe `linalg::matrix_product` / `linalg::solve` | (none; links R's `libRblas` / `libRlapack`) |
+| `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers (`BigInt`, `BigUint`) | num-bigint, num-integer |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
@@ -319,18 +319,20 @@ Linear algebra type conversions between R vectors/matrices and `nalgebra`.
 
 ### `blas-lapack`
 
-Calls the BLAS and LAPACK that R itself uses (reference `libRblas` /
-`libRlapack`, or the external BLAS R was configured with), so results match
-R's own `%*%` and `solve()`.
-
-- `sys::dgemm_` (C = alpha * op(A) * op(B) + beta * C) and `sys::dgesv_`
-  (LU solve of A X = B): raw declarations through `#[r_ffi_checked]`, with
-  each CHARACTER argument's hidden length passed explicitly as
-  `sys::FC_LEN_T` (`usize`).
+The raw bindings `sys::dgemm_`, `sys::dgesv_` and `sys::dsyev_` call the BLAS
+and LAPACK that R uses. Each CHARACTER argument has a hidden length passed
+as `sys::FC_LEN_T` (`usize`). The safe adapters handle those arguments and
+validate the matrix sizes.
 - `linalg::matrix_product(m, n, k, a, b)` and `linalg::solve(n, nrhs, a, b)`:
   safe adapters over column-major `&[f64]` that copy their inputs, check
   every length and dimension (no overflow), never pass a zero-size problem to
   Fortran, and report a singular matrix as `LinalgError::Singular { index }`.
+- `linalg::symmetric_eigen(n, a, vectors)` accepts a finite, exactly symmetric
+  column-major square matrix. It returns all values in ascending order.
+  With `vectors = true`, column `i` of the returned matrix corresponds to
+  `values[i]`. R's `eigen(symmetric = TRUE)` lists values in reverse order.
+  A nonconvergent solve returns `LinalgError::NonConvergence` and discards
+  partial results.
 
 Linking is not automatic for R packages: declare a package feature that
 forwards to `miniextendr-api/blas-lapack`, which `configure` turns into
