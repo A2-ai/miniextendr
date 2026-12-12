@@ -154,6 +154,28 @@ a unit-only `#[derive(DataFrameRow)]` enum (a `UnitEnumFactor` without
 containers above need the derive, and a hand-written impl's `Vec<T>` returns
 its `MatchArg` choices as a character vector.
 
+### Reading codes when the levels come from R
+
+Use `FactorCodes` for operations that need the stored order of the levels.
+It reads the one-based codes without checking the labels. For example,
+`factor(c("a", NA, "z"), levels = c("z", "a"))` yields
+`[Some(2), None, Some(1)]`. A plain integer vector keeps its values.
+Compare the levels separately before comparing codes from two factors.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{FactorCodes, miniextendr};
+
+#[miniextendr]
+pub fn level_codes(x: FactorCodes) -> Vec<Option<i32>> {
+    x.0
+}
+```
+
+In a custom reader, use `SexpError::r_reason(false)` for a complete R-facing
+diagnostic. If your message already names the expected input, pass `true`
+to get just the reason, such as `got character`.
+
 ### Caching
 
 The `#[derive(RFactor)]` macro generates a `OnceLock`-cached levels STRSXP. The

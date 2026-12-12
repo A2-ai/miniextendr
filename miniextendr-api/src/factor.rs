@@ -34,7 +34,8 @@ use std::sync::OnceLock;
 
 use crate::altrep_traits::NA_INTEGER;
 use crate::from_r::{
-    BatchedErrors, SexpError, SexpLengthError, SexpNaError, TryFromSexp, charsxp_to_cow_lossy,
+    BatchedErrors, SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromSexp,
+    charsxp_to_cow_lossy,
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -190,6 +191,50 @@ pub(crate) fn validate_factor_levels(sexp: SEXP, expected: &[&str]) -> Result<()
     Ok(())
 }
 // endregion
+
+/// Read the underlying integers of a factor or integer vector, with
+/// `NA_integer_` mapped to `None`. Factor codes are one-based. This copies
+/// the stored codes without consulting or validating the levels.
+///
+/// Use this when the levels come from the data and their order matters.
+/// For a fixed set of levels, derive [`RFactor`] instead. Ordinary
+/// `Vec<i32>` and `Vec<Option<i32>>` arguments continue to reject factors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactorCodes(pub Vec<Option<i32>>);
+
+impl TryFromSexp for FactorCodes {
+    type Error = SexpError;
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        let actual = sexp.type_of();
+        if actual != SEXPTYPE::INTSXP {
+            return Err(SexpTypeError {
+                expected: SEXPTYPE::INTSXP,
+                actual,
+            }
+            .into());
+        }
+        let copy_codes = || {
+            // SAFETY: the input is an integer vector. All R calls finish
+            // before the copy starts and the slice never leaves this closure.
+            let codes = unsafe { sexp.as_slice::<i32>() };
+            Self(
+                codes
+                    .iter()
+                    .map(|&code| (!code.is_na()).then_some(code))
+                    .collect(),
+            )
+        };
+        if sexp.is_altrep() {
+            // SAFETY: keep the input rooted through materialization and the
+            // copy. No Rust allocation is live if Length or Dataptr raises.
+            let _root = unsafe { OwnedProtect::new(sexp) };
+            Ok(unsafe { crate::unwind_protect::call_r_callback(copy_codes)? })
+        } else {
+            Ok(copy_codes())
+        }
+    }
+}
 
 // region: Conversion helpers (used by derive macro)
 

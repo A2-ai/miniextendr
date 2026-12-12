@@ -912,7 +912,7 @@ impl SexpError {
     /// numeric`, `expected one of "a", "b", or numeric, got logical`); when
     /// exactly one did, the other branch's reason; otherwise both branches'
     /// reasons, once if they agree, else joined with `; `.
-    pub(crate) fn r_reason(&self, expected_known: bool) -> String {
+    pub fn r_reason(&self, expected_known: bool) -> String {
         match self {
             SexpError::Type(e) => e.r_reason(expected_known),
             SexpError::Class(e) => e.r_reason(expected_known),
