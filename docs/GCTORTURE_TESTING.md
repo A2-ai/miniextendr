@@ -151,6 +151,14 @@ For a tighter feedback loop while bisecting:
 
 ## What gctorture cannot find
 
+- **A transient string can survive by chance.** An unprotected `CHARSXP`
+  can remain in R's string cache through many allocations. To test a string
+  writer, force a full collection with `R_gc()` while the finished vector is
+  rooted, then compare its elements with freshly interned strings in the same
+  encoding. See `gc_stress_vec_option_borrowed`. To investigate a suspected
+  gap between creating and storing a string, place the full collection
+  directly in that gap in a local test build. A collection after the store
+  alone cannot prove the string was rooted throughout construction.
 - **Stack-discipline violations on the protect stack** — `Rf_protect` / `Rf_unprotect`
   imbalances surface as panics from `R_PPStackTop` overflow, not gctorture firings.
 - **Cross-`.Call` lifetime bugs** that depend on R-side caching (e.g., an ExternalPtr
