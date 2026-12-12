@@ -63,7 +63,7 @@ unsafe extern "C-unwind" fn mx_externalptr_finalizer(ptr: SEXP) {
 /// Must be called on R's main thread inside an R unwind boundary. R-backed
 /// pending sidecar values must stay rooted until this returns. The returned
 /// external pointer is unprotected; root it before the next allocation.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn mx_wrap(ptr: *mut mx_erased) -> SEXP {
     unsafe {
         let tag = get_tag();
@@ -89,7 +89,7 @@ pub unsafe extern "C-unwind" fn mx_wrap(ptr: *mut mx_erased) -> SEXP {
 /// # Safety
 ///
 /// `sexp` must be a valid SEXP. Must be called on R's main thread.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn mx_get(sexp: SEXP) -> *mut mx_erased {
     unsafe {
         if sexp.type_of() != SEXPTYPE::EXTPTRSXP {
@@ -112,7 +112,7 @@ pub unsafe extern "C-unwind" fn mx_get(sexp: SEXP) -> *mut mx_erased {
 /// # Safety
 ///
 /// `sexp` must be a valid SEXP. Must be called on R's main thread.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn mx_query(sexp: SEXP, tag: mx_tag) -> *const std::ffi::c_void {
     unsafe {
         let erased = mx_get(sexp);
