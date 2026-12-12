@@ -1,7 +1,7 @@
 # sccache: the GHA retry layer outlasts the client's server-startup wait
 
-- **Upstream**: no issue filed (searched mozilla/sccache for the error text on
-  2026-11-23). The behaviour comes from
+- **Upstream**: [mozilla/sccache#3064](https://github.com/mozilla/sccache/issues/3064),
+  filed 2026-11-24. The regression came from
   [mozilla/sccache#2911](https://github.com/mozilla/sccache/pull/2911) ("gha:
   retry temporary cache errors", merged 2026-11-03, released in v0.20.0 on
   2026-11-23), which fixed
@@ -43,16 +43,22 @@ startup timeout while the cache was rate limiting: the Rust lint job's server
 log has 74 retried reads and 79 retried writes, and the job ended with a 90 %
 hit rate.
 
-Without it, pin `version: "v0.19.0"` (what CI did in #2397).
+Upgrading to v0.20.1 also avoids this startup timeout by removing retries.
+CI previously pinned v0.19.0 for the same reason (#2397).
 
 ## Closes when
 
-An sccache release starts its server without waiting on the retried startup
-check (or the client waits longer than the retries take), and CI drops
-`SCCACHE_SKIP_CACHE_CHECK`. Nothing else is pending on our side.
+Remove this note once both CI workflows move off v0.20.0 and drop
+`SCCACHE_SKIP_CACHE_CHECK`. Check rate-limited cache writes as well as
+startup when evaluating a new pin.
 
 ## Last checked
 
-2026-11-24: v0.20.0 is the latest release. No upstream issue about the
-startup check and the retry layer (searched for the error text again); the
-newest item is #3061 (unrelated).
+On 2026-12-12 #3064 was still open, but
+[v0.20.1](https://github.com/mozilla/sccache/releases/tag/v0.20.1) shipped
+the fix on 2026-11-24. [#3067](https://github.com/mozilla/sccache/pull/3067)
+removed retries for all GitHub Actions cache requests, including the startup
+check. That also brought back dropped writes under rate limiting (#2821).
+The [v0.21.0 backend](https://github.com/mozilla/sccache/blob/v0.21.0/src/cache/gha.rs)
+still omits the retry layer. Our two workflows retain the v0.20.0 pin and
+skip the startup check, keeping retries for normal cache operations.

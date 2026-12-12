@@ -1799,6 +1799,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         &parsed,
         &c_ident_str,
         call_param_doc,
+        rng_seed_formal.as_deref(),
     ) {
         Ok(placeholders) => placeholders,
         Err(error) => return error.into_compile_error().into(),

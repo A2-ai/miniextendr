@@ -1649,6 +1649,7 @@ pub(crate) fn push_fn_param_tags(
     parsed: &crate::miniextendr_fn::MiniextendrFunctionParsed,
     c_ident: &str,
     call_param_doc: Option<&str>,
+    rng_seed_formal: Option<&str>,
 ) -> syn::Result<Vec<(String, String)>> {
     let formals = parsed.formals();
     if let Some(ident) = parsed.dots_ident() {
@@ -1715,6 +1716,10 @@ pub(crate) fn push_fn_param_tags(
             match_arg_doc_placeholders.push((doc_placeholder, rust_name));
         } else if let Some(doc) = missing_default_docs.get(&r_name) {
             tags.push(format!("{PARAM_FILLER_MARKER}@param {r_name} {doc}"));
+        } else if rng_seed_formal == Some(r_name.as_ref()) {
+            tags.push(format!(
+                "{PARAM_FILLER_MARKER}@param {r_name} Supply one non-missing whole number for \\code{{set.seed()}}. R sets the seed before Rust converts the argument. If the argument accepts \\code{{NULL}}, use it to continue the current random stream."
+            ));
         } else {
             tags.push(format!(
                 "{PARAM_FILLER_MARKER}@param {r_name} (no documentation available)"

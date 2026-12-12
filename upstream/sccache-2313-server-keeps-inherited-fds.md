@@ -36,6 +36,7 @@ docs name the first fixed sccache release.
 
 ## Last checked
 
-2026-09-23: #2313 open, two comments. One reply pointed at earlier related
-work (mozilla/sccache#2296); the reporter answered that it still reproduces
-on top of tree. No fix linked.
+On 2026-12-12 both #2313 and #2145 were still open. The reporter reproduced
+the hang after mozilla/sccache#2296. The proposed descriptor fix in
+[mozilla/sccache#2314](https://github.com/mozilla/sccache/pull/2314)
+closed without merging on 2026-10-11.

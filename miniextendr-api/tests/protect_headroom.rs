@@ -324,6 +324,49 @@ fn into_list_for_vec_sets_and_maps() {
 }
 
 #[test]
+fn repeated_strings_keep_their_contents_with_bounded_protection() {
+    with_r(|| {
+        let run = "répété";
+        let values = vec![run; N];
+        let optional: Vec<_> = (0..N)
+            .map(|i| match i % 7 {
+                0 | 1 => None,
+                2 | 3 => Some(String::new()),
+                4 | 5 => Some(run.to_owned()),
+                _ => Some(format!("unique-{i}")),
+            })
+            .collect();
+        for unchecked in [false, true] {
+            let input = values.clone();
+            let output = under_headroom(|| {
+                Preserved::new(if unchecked {
+                    unsafe { input.into_sexp_unchecked() }
+                } else {
+                    input.into_sexp()
+                })
+            });
+            let input = optional.clone();
+            let other = under_headroom(|| {
+                Preserved::new(if unchecked {
+                    unsafe { input.into_sexp_unchecked() }
+                } else {
+                    input.into_sexp()
+                })
+            });
+            unsafe { sys::R_gc() };
+            assert_eq!(
+                Vec::<String>::try_from_sexp(output.as_sexp()).unwrap(),
+                values
+            );
+            assert_eq!(
+                Vec::<Option<String>>::try_from_sexp(other.as_sexp()).unwrap(),
+                optional
+            );
+        }
+    });
+}
+
+#[test]
 fn into_r_for_collections() {
     with_r(|| {
         let strings: Vec<String> = ints().iter().map(i32::to_string).collect();

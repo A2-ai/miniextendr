@@ -25,6 +25,38 @@ miniextendr-api = { version = "0.1", features = ["serde"] }
 miniextendr-api = { version = "0.1", features = ["serde_json"] }
 ```
 
+## Reading a typed argument
+
+Use `AsDeserialize<T>` for an owned value. The generated wrapper calls the
+native reader before entering the function and reports decoding failures
+against the argument that failed.
+
+```rust
+use miniextendr_api::{miniextendr, serde::AsDeserialize};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct Config { label: String, limit: Option<i32> }
+
+#[miniextendr]
+pub fn describe(config: AsDeserialize<Config>) -> String {
+    let Config { label, limit } = config.0;
+    format!("{label} ({})", limit.unwrap_or(10))
+}
+```
+
+In R, `describe(list(label = "items", limit = NA_integer_))` returns
+`"items (10)"`. A missing field, `NULL` or a scalar `NA` gives `None` for
+`limit`. The required `label` rejects missing values. Use
+`AsDeserialize<Option<Config>>` to accept a missing value for the whole record.
+
+Use `from_r::<T>(sexp)` when the function needs to handle an `RSerdeError`
+itself, or `T::from_r(sexp)` from `RDeserializeNative` for a string error.
+All three paths decode values. For a live resource, pass a typed
+`ExternalPtr<T>` or borrow `&T` instead. Keep its R owner rooted across
+allocations, including when exposing handles through a lazy ALTREP list.
+Deserializing a value cannot recover the original handle's identity.
+
 ## Returning serde values
 
 `#[miniextendr(serialize)]` converts a function or method return through the same

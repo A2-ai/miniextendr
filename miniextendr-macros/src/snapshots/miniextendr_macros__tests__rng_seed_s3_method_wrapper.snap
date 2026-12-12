@@ -6,7 +6,7 @@ expression: wrapper
 #' @title simulate.mx_fit
 #' .__MX_PARAM_FILLER__ @param object (no documentation available)
 #' .__MX_PARAM_FILLER__ @param nsim (no documentation available)
-#' .__MX_PARAM_FILLER__ @param seed (no documentation available)
+#' .__MX_PARAM_FILLER__ @param seed Supply one non-missing whole number for \code{set.seed()}. R sets the seed before Rust converts the argument. If the argument accepts \code{NULL}, use it to continue the current random stream.
 #' .__MX_PARAM_FILLER__ @param ... Additional arguments.
 #' @method simulate mx_fit
 #' @export

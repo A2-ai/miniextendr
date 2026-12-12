@@ -12,6 +12,7 @@
 //!
 //! - [`RConnectionImpl`] — trait users implement for custom connection behavior
 //! - [`RCustomConnection`] — builder for registering connections with R
+//! - [`FileOpenOptions`] — open a file with the same access flags in Rust and R
 //! - [`ConnectionCapabilities`] — query connection state (readable, writable, seekable)
 //! - [`Rconn`] — C-compatible struct mirroring R's internal `struct Rconn`
 //!
@@ -1236,8 +1237,10 @@ pub unsafe fn get_connection(sexp: SEXP) -> Rconnection {
 // endregion
 
 pub(crate) mod access;
+mod file;
 mod io_adapters;
 mod iterator;
+pub use file::FileOpenOptions;
 pub use io_adapters::*;
 pub use iterator::IteratorReader;
 

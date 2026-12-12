@@ -74,6 +74,83 @@ fn identical(value: SEXP, expected: &str) -> bool {
 
 // endregion
 
+#[cfg(feature = "either")]
+mod choice_arm {
+    use super::*;
+    use either::Either;
+    use miniextendr_api::{DataFrame, MatchArg};
+
+    #[derive(Copy, Clone, MatchArg)]
+    pub enum Mode {
+        Fast,
+        Slow,
+    }
+
+    pub struct Table;
+    impl TryFromSexp for Table {
+        type Error = SexpError;
+        const __MX_EXPECTATION: Option<&'static str> = Some("a table of values");
+
+        fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
+            DataFrame::try_from_sexp(value).map(|_| Self)
+        }
+    }
+
+    #[miniextendr(
+        r_entry = "if (is.logical(mode) && length(mode) == 1L && is.na(mode)) mode <- NULL"
+    )]
+    pub fn marker_choice_table(
+        #[miniextendr(match_arg)] mode: Option<Either<Mode, Table>>,
+    ) -> bool {
+        mode.is_none()
+    }
+
+    #[test]
+    fn choice_wrapper_can_treat_one_logical_na_as_absent() {
+        r_test_utils::with_r_thread(|| {
+            // Intercept the R wrapper's .Call to see exactly what reaches
+            // the decoder. Direct entry is exercised separately below.
+            let wrapper = r_wrapper("marker_choice_table");
+            let args = eval(&format!(
+                r#"
+                local({{
+                    .Call <- function(native, .call, mode) mode
+                    {wrapper}
+                    lapply(list(NA, NULL, TRUE, c(NA, NA), NA_integer_), marker_choice_table)
+                }})
+            "#
+            ));
+            assert!(identical(
+                args.get(),
+                "list(NULL, NULL, TRUE, c(NA, NA), NA_integer_)"
+            ));
+        });
+    }
+
+    #[test]
+    fn choice_errors_name_the_alternative_in_r_terms() {
+        r_test_utils::with_r_thread(|| unsafe {
+            let absent = OwnedProtect::new(call1("_marker_choice_table", SEXP::nil()));
+            assert!(bool::try_from_sexp(absent.get()).unwrap());
+            for input in ["NA", "TRUE"] {
+                let arg = eval(input);
+                let value = OwnedProtect::new(call1("_marker_choice_table", arg.get()));
+                let error = RCondition::from_tagged_sexp(value.get()).unwrap();
+                assert_eq!(error.kind, ConditionKind::Conversion);
+                assert!(
+                    error
+                        .message
+                        .ends_with(", a table of values, or NULL: got logical"),
+                    "{}",
+                    error.message
+                );
+                let fields = error.data.unwrap();
+                assert!(fields.iter().any(|(name, _)| name == "rust_type"));
+            }
+        });
+    }
+}
+
 // region: NArgs
 
 /// The count of a function's own call.
@@ -145,6 +222,69 @@ fn nargs_is_filled_by_the_r_wrapper() {
                 assert!(data.iter().any(|(name, _)| name == "param"), "{data:?}");
             }
             other => panic!("expected an argument error, got {other:?}"),
+        }
+    });
+}
+
+// endregion
+
+// region: AsDeserialize
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+pub struct MarkerConfig {
+    label: String,
+    count: Option<i32>,
+}
+
+#[cfg(feature = "serde")]
+#[miniextendr]
+pub fn marker_config(config: miniextendr_api::prelude::AsDeserialize<MarkerConfig>) -> String {
+    let MarkerConfig { label, count } = config.0;
+    format!("{label} ({})", count.unwrap_or(10))
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn typed_serde_argument_keeps_missing_values_and_conversion_errors() {
+    use miniextendr_api::serde::{AsDeserialize, SERDE_ERROR_CLASS};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        for src in ["NA_integer_", "NULL"] {
+            let absent = eval(src);
+            assert_eq!(
+                AsDeserialize::<Option<i32>>::try_from_sexp(absent.get())
+                    .unwrap()
+                    .0,
+                None
+            );
+        }
+
+        for (src, expected) in [
+            ("list(label = 'x', count = 2L)", "x (2)"),
+            ("list(label = 'x', count = NA_integer_)", "x (10)"),
+            ("list(label = 'x', count = NULL)", "x (10)"),
+            ("list(label = 'x')", "x (10)"),
+        ] {
+            let input = eval(src);
+            r_eval_str_global("gctorture(TRUE)").unwrap();
+            let value = Preserved::new(call1("_marker_config", input.get()));
+            r_eval_str_global("gctorture(FALSE)").unwrap();
+            drop(input);
+            sys::R_gc();
+            assert_eq!(String::try_from_sexp(value.as_sexp()).unwrap(), expected);
+        }
+
+        for src in ["list(count = 1L)", "list(label = NA_character_)"] {
+            let bad = eval(src);
+            let value = OwnedProtect::new(call1("_marker_config", bad.get()));
+            let error = RCondition::from_tagged_sexp(value.get()).unwrap();
+            assert!(matches!(error.kind, ConditionKind::Conversion), "{error:?}");
+            assert!(
+                error.class.iter().any(|c| c == SERDE_ERROR_CLASS),
+                "{error:?}"
+            );
+            assert!(error.message.contains("config"), "{error:?}");
         }
     });
 }

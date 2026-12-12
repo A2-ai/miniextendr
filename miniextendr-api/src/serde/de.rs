@@ -1,7 +1,7 @@
 //! Deserializer for converting R SEXP to Rust values via serde.
 //!
-//! Implements `serde::Deserializer` for SEXP, enabling `from_sexp::<T>(sexp)`
-//! to deserialize any serde-compatible Rust type from R data structures.
+//! [`super::from_r`] and the [`super::AsDeserialize`] argument marker use
+//! this reader to decode native R data into owned Rust values.
 
 use super::error::RSerdeError;
 use crate::coerce::TryCoerce;
