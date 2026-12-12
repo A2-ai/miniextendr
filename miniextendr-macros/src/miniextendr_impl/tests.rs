@@ -6239,6 +6239,28 @@ fn method_choice_params_get_choice_text() {
     );
 }
 
+/// Commas inside a choice vector belong to the default. Each constructor
+/// argument gets its own entry without treating a choice as a formal.
+#[test]
+fn constructor_choice_defaults_keep_their_commas() {
+    let item: syn::ItemImpl = syn::parse_quote! {
+        impl Picker {
+            #[miniextendr(choices(color = "red, green, blue"))]
+            pub fn new(color: String, size: i32) -> Self { unimplemented!() }
+        }
+    };
+    for wrapper in [
+        generate_r6_r_wrapper(&parse_impl(ClassSystem::R6, item.clone())),
+        generate_s7_r_wrapper(&parse_impl(ClassSystem::S7, item)),
+    ] {
+        assert!(
+            wrapper.contains(r#"@param color One of "red", "green", "blue"."#),
+            "{wrapper}"
+        );
+        assert!(!wrapper.contains("@param \""), "{wrapper}");
+    }
+}
+
 /// S3 and vctrs constructors document their own formals on the class block:
 /// choice text for a choice parameter (the same line a method gets),
 /// `(undocumented)` for a plain one.
