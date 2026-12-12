@@ -107,7 +107,7 @@ fn ints(value: &Preserved) -> &[i32] {
 
 // R weak references accept an environment as their key. Attach one to the
 // source so it lives exactly as long as the vector or connection being watched.
-#[cfg(any(feature = "arrow", feature = "indicatif"))]
+#[cfg(any(feature = "arrow", feature = "indicatif", feature = "tokio"))]
 fn watch_source(source: miniextendr_api::SEXP) -> Preserved {
     use miniextendr_api::{ProtectScope, Rboolean, SEXP, sys};
     unsafe {
@@ -121,6 +121,30 @@ fn watch_source(source: miniextendr_api::SEXP) -> Preserved {
             Rboolean::FALSE,
         ))
     }
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn cancelling_a_local_task_releases_its_root_on_the_next_call() {
+    use miniextendr_api::{SEXP, sys, tokio, tokio_bridge, unwind_protect::with_r_unwind_protect};
+    r_test_utils::with_r_thread(|| unsafe {
+        let root = Preserved::new(vec![42_i32]);
+        let watch = watch_source(*root);
+        tokio_bridge::block_on(async {
+            let local = tokio::task::LocalSet::new();
+            let task = local.spawn_local(async move {
+                std::future::pending::<()>().await;
+                drop(root);
+            });
+            task.abort();
+            assert!(local.run_until(task).await.unwrap_err().is_cancelled());
+        });
+        sys::R_gc();
+        assert!(!sys::R_WeakRefKey(*watch).is_nil());
+        with_r_unwind_protect(SEXP::nil, None);
+        sys::R_gc();
+        assert!(sys::R_WeakRefKey(*watch).is_nil());
+    });
 }
 
 #[cfg(feature = "arrow")]

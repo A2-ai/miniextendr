@@ -8,6 +8,7 @@
 //! | Feature | Module | Description |
 //! |---------|--------|-------------|
 //! | `rayon` | `rayon_bridge` | Parallel computation with R interop |
+//! | `tokio` | `tokio_bridge` | Interruptible async calls on the R thread |
 //! | `rand` | `rand_impl` | R's RNG wrapped for `rand` crate |
 //! | `rand_distr` | - | Re-exports `rand_distr` distributions |
 //! | `either` | `either_impl` | `Either<L, R>` conversions |
@@ -83,6 +84,24 @@
 pub mod rayon_bridge;
 #[cfg(feature = "rayon")]
 pub use rayon_bridge::{RParallelExtend, RParallelIterator};
+// endregion
+
+// region: Tokio - async Rust behind synchronous R calls
+
+// DataFusion also needs this scheduler when the public bridge is disabled.
+// Keep it single-threaded even when another crate enables rt-multi-thread (#101).
+#[cfg(any(feature = "tokio", feature = "datafusion"))]
+fn current_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+#[cfg(feature = "tokio")]
+pub mod tokio_bridge;
+/// Tokio at the version used by the runtime driving async exports.
+#[cfg(feature = "tokio")]
+pub use tokio;
 // endregion
 
 // region: Parallel - thread pool control

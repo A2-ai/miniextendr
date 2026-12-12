@@ -712,7 +712,6 @@ fn run_full(
     let packaged = package::package_local_crates(
         &local_pkgs,
         &patch_pkgs,
-        manifest_path,
         staging.path(),
         cli.allow_dirty,
         v,
@@ -1157,7 +1156,6 @@ fn run_local_only(
     let packaged = package::package_local_crates(
         &local_pkgs,
         &patch_pkgs,
-        manifest_path,
         staging.path(),
         cli.allow_dirty,
         v,

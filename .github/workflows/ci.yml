@@ -90,7 +90,7 @@ env:
   # crates rpkg enables (not arrow / datafusion / log, which are heavy, nor
   # the codegen selectors, which `full-codegen` adds). rust-lint's clippy and
   # aarch64 steps and rust-tests' feature step read it, so it is listed once.
-  INTEGRATION_FEATURES: rayon,rand,rand_distr,either,ndarray,nalgebra,serde,serde_json,num-bigint,rust_decimal,ordered-float,uuid,regex,indexmap,time,num-traits,bytes,num-complex,url,sha2,bitflags,bitvec,aho-corasick,toml,tabled,raw_conversions,vctrs,tinyvec,borsh,jiff,blake3,md5,globset,zstd
+  INTEGRATION_FEATURES: rayon,tokio-io,tokio-sync,tokio-macros,rand,rand_distr,either,ndarray,nalgebra,serde,serde_json,num-bigint,rust_decimal,ordered-float,uuid,regex,indexmap,time,num-traits,bytes,num-complex,url,sha2,bitflags,bitvec,aho-corasick,toml,tabled,raw_conversions,vctrs,tinyvec,borsh,jiff,blake3,md5,globset,zstd
 
 jobs:
   # ===========================================================================

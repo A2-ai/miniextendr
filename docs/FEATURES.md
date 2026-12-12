@@ -12,6 +12,7 @@ Only `default` features are enabled automatically.
 | **Core / R Integration** | | |
 | `nonapi` | Non-API R symbols (mutable `DATAPTR`, `ATTRIB` / `SET_ATTRIB`) | (none) |
 | `rayon` | Parallel iterators via Rayon | rayon |
+| [`tokio`](#tokio) | Async functions and inherent methods with interruptible waits | tokio (rt, time) |
 | `connections` | Experimental custom R connection framework | (none) |
 | `indicatif` | Progress bars via R connections / console | indicatif (implies `connections`, `nonapi`) |
 | `vctrs` | vctrs C API + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
@@ -147,6 +148,57 @@ Parallel iterators via the Rayon crate, with R-safe interop.
 - `reduce()` -- parallel reductions returning R scalars
 
 See [RAYON.md](RAYON.md) for the full guide.
+
+### `tokio`
+
+Enable `tokio` on `miniextendr-api` to export an `async fn`. An R caller
+waits for the return value. Use `tokio-macros` to overlap two operations
+in the same call. For example, the following function reads two files
+concurrently with `features = ["tokio-fs", "tokio-macros"]`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{miniextendr, tokio};
+
+#[miniextendr]
+pub async fn read_pair(first: &str, second: &str) -> Result<Vec<String>, std::io::Error> {
+    let (a, b) = tokio::try_join!(
+        tokio::fs::read_to_string(first),
+        tokio::fs::read_to_string(second),
+    )?;
+    Ok(vec![a, b])
+}
+```
+
+All switches below include `tokio`. The bridge always selects the current-thread
+scheduler, including when another dependency enables a larger set of features.
+
+| Feature | What it adds |
+|---|---|
+| `tokio-sync` | Channels, semaphores, mutexes and other synchronization primitives |
+| `tokio-macros` | `join!`, `try_join!` and `select!` |
+| `tokio-io-util` | Async read and write extensions, buffers and in-memory streams |
+| `tokio-net` | Sockets and the I/O driver |
+| `tokio-fs` | File operations using the blocking pool |
+| `tokio-io` | `tokio-io-util`, `tokio-net` and `tokio-fs` together |
+| `tokio-rt-multi-thread` | APIs for creating a separate multithreaded Rust runtime |
+| `tokio-io-std`, `tokio-process`, `tokio-signal`, `tokio-parking-lot` | Corresponding upstream features, including `parking_lot` |
+| `tokio-full` | Upstream `full` and all the switches above |
+
+Keep R calls in the top-level future. Spawned tasks, even local ones, cannot
+call R. Send Rust values back to the caller for [progress callbacks](THREADS.md#reporting-progress-from-a-task).
+
+Use the narrowest set for a native R package. The I/O bundle and
+`tokio-full` target native platforms. Leave SIGINT and the console to R.
+A blocked stdin reader can prevent shutdown.
+
+A Tokio signal listener can leave a process-wide handler installed after
+the listener and runtime drop. Even without an explicit listener,
+`tokio::process::Command` can install a SIGCHLD handler on Unix. A handler
+can still point into the package DLL when R unloads it. Avoid these APIs
+in an unloadable package. For subprocess work, let R launch the child.
+See [Async calls](THREADS.md#async-calls) for interrupts, task lifetime
+and R object ownership.
 
 ### `connections`
 
@@ -1073,6 +1125,13 @@ Register Arrow batches or CSV files, wrap a DataFusion frame with
 Use `datafusion-sql` for `RSessionContext::sql`, `sql_to_batches` and
 `sql_to_record_batch`. The example R package's `datafusion` feature and
 `full-integrations` both request SQL.
+
+Each synchronous operation uses a current-thread Tokio runtime and waits
+for its blocking workers to finish before returning to R. A session and its
+lazy query plans can span multiple calls. Enabling `datafusion` alone
+leaves async exports disabled. With `tokio` and `datafusion-sql`, await
+`session.context().sql(query)` and the resulting frame's `collect()`
+directly. The synchronous methods reject nested runtime entry.
 
 Use `datafusion-default` for all DataFusion defaults, or combine individual
 switches from this table.

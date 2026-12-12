@@ -3,32 +3,13 @@
 //! This module provides a thin sync wrapper around DataFusion's async API,
 //! letting users run SQL queries on R data frames from `#[miniextendr]` functions.
 //!
-//! # Architecture
+//! Each synchronous operation owns a current-thread Tokio runtime. This
+//! avoids the scheduler workers that kept Windows R CMD check open under
+//! stdout capture (#101). Local file I/O can still start blocking workers,
+//! so drop the runtime and join them before returning to R (#277).
 //!
-//! DataFusion is async (Tokio-based). This module uses `tokio::runtime::Runtime::block_on`
-//! internally so that `#[miniextendr]` functions remain synchronous. A per-thread Tokio
-//! runtime is created lazily on first use.
-//!
-//! # Tokio runtime: `current_thread` (not multi-threaded)
-//!
-//! The runtime **must** use `Builder::new_current_thread()`, not `Runtime::new()`.
-//!
-//! `Runtime::new()` creates a multi-threaded runtime (requires `rt-multi-thread` feature)
-//! that spawns N worker threads (one per CPU core). These threads outlive the R process
-//! on Windows, keeping stdout pipe handles open and causing R CMD check to hang
-//! indefinitely at "checking tests ..." — `system2()` waits for all pipe writers to close,
-//! but the Tokio worker threads never exit.
-//!
-//! `current_thread` with `enable_all()` is safe: it spawns **zero background threads**.
-//! The IO driver (mio), time driver (timer wheel), and scheduler all run inline on the
-//! calling thread during `block_on()`. The blocking pool only spawns threads when
-//! `tokio::spawn_blocking()` is explicitly called (DataFusion doesn't use it in our
-//! sync wrapper). On `Drop`, the runtime shuts down the blocking pool — but since no
-//! blocking tasks were spawned, this completes immediately.
-//!
-//! **Do not change this to `Runtime::new()` or `Builder::new_multi_thread()`** without
-//! verifying that R CMD check on Windows still completes. See
-//! `reviews/windows-rcmdcheck-hang.md` for the full investigation.
+//! In an async export, use [`RSessionContext::context`] and await the
+//! DataFusion methods directly. Entering a second runtime would panic.
 //!
 //! # Example
 //!
@@ -63,31 +44,23 @@ use super::arrow_impl::RecordBatch;
 use crate::SEXP;
 use crate::from_r::{SexpError, TryFromSexp};
 
-/// Get or create a thread-local Tokio runtime for blocking on async DataFusion operations.
-///
-/// Uses `current_thread` flavor (no background worker threads). This is critical
-/// on Windows: `Runtime::new()` creates a multi-threaded runtime whose worker
-/// threads outlive the R process, keeping stdout pipe handles open and causing
-/// R CMD check to hang at "checking tests ...".
-///
-/// `current_thread` runs all async work on the calling thread during `block_on()`,
-/// which is exactly what we need for synchronous R ↔ DataFusion bridging.
-fn runtime() -> &'static tokio::runtime::Runtime {
-    thread_local! {
-        static RT: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to create Tokio runtime for DataFusion");
+/// Keep sessions and lazy plans reusable without retaining a blocking pool.
+fn run_query<T>(query: impl Future<Output = datafusion::error::Result<T>>) -> Result<T, String> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(
+            "cannot block on DataFusion inside Tokio; use context() or into_inner() and .await"
+                .into(),
+        );
     }
-    // SAFETY: The runtime is thread-local and lives for the thread's lifetime.
-    RT.with(|rt| unsafe { &*(rt as *const tokio::runtime::Runtime) })
+    let runtime = super::current_thread_runtime()
+        .map_err(|e| format!("cannot start Tokio for DataFusion: {e}"))?;
+    runtime.block_on(query).map_err(|e| e.to_string())
 }
 
 /// A synchronous wrapper around DataFusion's `SessionContext`.
 ///
-/// This type manages a DataFusion session with a Tokio runtime for blocking
-/// on async operations. It can be stored in an `ExternalPtr` for use across
-/// multiple R function calls.
+/// The session can be stored in an `ExternalPtr` across R calls. Each
+/// synchronous query drives its own runtime to completion.
 ///
 /// # Example
 ///
@@ -139,17 +112,13 @@ impl RSessionContext {
     /// Multiple result batches are concatenated into one.
     #[cfg(feature = "datafusion-sql")]
     pub fn sql_to_record_batch(&self, query: &str) -> Result<RecordBatch, String> {
-        self.sql(query)?.collect()
+        run_query(async { RDataFrame::collect_batch(self.ctx.sql(query).await?).await })
     }
 
     /// Execute a SQL query and return results as `Vec<RecordBatch>`.
     #[cfg(feature = "datafusion-sql")]
     pub fn sql_to_batches(&self, query: &str) -> Result<Vec<RecordBatch>, String> {
-        let rt = runtime();
-        let df = rt
-            .block_on(self.ctx.sql(query))
-            .map_err(|e| e.to_string())?;
-        rt.block_on(df.collect()).map_err(|e| e.to_string())
+        run_query(async { self.ctx.sql(query).await?.collect().await })
     }
 
     /// Execute a SQL query and return an `RDataFrame` for further operations.
@@ -157,18 +126,13 @@ impl RSessionContext {
     /// The query is not executed until `.collect()` is called.
     #[cfg(feature = "datafusion-sql")]
     pub fn sql(&self, query: &str) -> Result<RDataFrame, String> {
-        let rt = runtime();
-        let df = rt
-            .block_on(self.ctx.sql(query))
-            .map_err(|e| e.to_string())?;
+        let df = run_query(self.ctx.sql(query))?;
         Ok(RDataFrame { df })
     }
 
     /// Register a CSV file as a named table.
     pub fn register_csv(&self, name: &str, path: &str) -> Result<(), String> {
-        let rt = runtime();
-        rt.block_on(self.ctx.register_csv(name, path, Default::default()))
-            .map_err(|e| e.to_string())
+        run_query(self.ctx.register_csv(name, path, Default::default()))
     }
 }
 
@@ -267,10 +231,12 @@ impl RDataFrame {
 
     /// Execute the query plan and collect all results into a single RecordBatch.
     pub fn collect(self) -> Result<RecordBatch, String> {
-        let schema = Arc::clone(self.df.schema().inner());
-        let rt = runtime();
-        let batches: Vec<RecordBatch> =
-            rt.block_on(self.df.collect()).map_err(|e| e.to_string())?;
+        run_query(Self::collect_batch(self.df))
+    }
+
+    async fn collect_batch(df: DataFrame) -> datafusion::error::Result<RecordBatch> {
+        let schema = Arc::clone(df.schema().inner());
+        let batches = df.collect().await?;
 
         if batches.is_empty() {
             return Ok(RecordBatch::new_empty(schema));
@@ -281,7 +247,7 @@ impl RDataFrame {
         }
 
         let schema = batches[0].schema();
-        arrow_select::concat::concat_batches(&schema, &batches).map_err(|e| e.to_string())
+        arrow_select::concat::concat_batches(&schema, &batches).map_err(Into::into)
     }
 
     /// Get column names.
@@ -369,8 +335,7 @@ impl RDataFrame {
 
     /// Return the number of rows (executes the query).
     pub fn count(self) -> Result<usize, String> {
-        let rt = runtime();
-        rt.block_on(self.df.count()).map_err(|e| e.to_string())
+        run_query(self.df.count())
     }
 
     /// Get the underlying DataFusion DataFrame (for advanced use).
@@ -386,3 +351,6 @@ impl TypedExternal for RDataFrame {
 }
 
 // endregion
+
+#[cfg(test)]
+mod tests;

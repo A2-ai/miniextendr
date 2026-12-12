@@ -18,5 +18,7 @@ fn ui() {
     }
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/*.rs");
+    #[cfg(not(feature = "tokio"))]
+    t.compile_fail("tests/ui/no_tokio/*.rs");
     t.pass("tests/ui/pass/*.rs");
 }

@@ -99,7 +99,7 @@ pub fn run_cargo_vendor(
     Ok(())
 }
 
-/// Extract a .crate archive OR copy a directory into the vendor directory.
+/// Extract a .crate archive into the vendor directory.
 ///
 /// Local workspace crates always land at flat `vendor/<name>/` — they are
 /// single-version by construction, so the #214 flat-slot non-determinism
@@ -126,17 +126,6 @@ pub fn extract_crate_archive(
         if versioned.exists() {
             std::fs::remove_dir_all(&versioned)?;
         }
-    }
-
-    if crate_path.is_dir() {
-        // Direct copy fallback (when cargo package failed)
-        copy_crate_dir(crate_path, &dest)?;
-        // Resolve workspace inheritance in the copied Cargo.toml
-        resolve_workspace_inheritance(&dest, crate_path, v)?;
-        if v.info() {
-            eprintln!("  Copied {} to vendor/{}", pkg_name, dir_name);
-        }
-        return Ok(());
     }
 
     // .crate files are gzipped tar archives
@@ -386,12 +375,8 @@ fn inherits_workspace(item: &toml_edit::Item) -> bool {
     item.get("workspace").and_then(toml_edit::Item::as_bool) == Some(true)
 }
 
-/// Resolve `*.workspace = true` fields in a directly-copied crate's Cargo.toml
-///
-/// When cargo package can't run (unpublished deps), we copy the crate directly.
-/// But workspace inheritance (`version.workspace = true`, etc.) won't resolve
-/// outside the workspace. Resolve inherited package fields, dependencies and lint
-/// settings against the original workspace before detaching the copy.
+/// Resolve workspace inheritance in a metadata bootstrap copy. Cargo itself
+/// normalizes the manifest that ships in the final archive.
 pub fn resolve_workspace_inheritance(
     vendor_crate_dir: &Path,
     original_crate_dir: &Path,
@@ -491,76 +476,52 @@ fn resolve_table_workspace_fields(pkg: &mut toml_edit::Item, ws_pkg: &toml_edit:
     }
 }
 
-/// Replace dependency `dep.workspace = true` with the workspace dependency definition
+/// Resolve inherited dependencies in a copied crate, keeping member-specific
+/// options and combining the features requested by the workspace and member.
 fn resolve_dep_workspace_fields(deps: &mut toml_edit::Item, ws_deps: &toml_edit::Item) {
-    let Some(deps) = deps.as_table_mut() else {
+    let Some(deps) = deps.as_table_like_mut() else {
         return;
     };
     for (name, dep) in deps.iter_mut() {
         if !inherits_workspace(dep) {
             continue;
         }
-        let Some(inherited) = ws_deps.get(name.get()) else {
+        let Some(workspace) = ws_deps.get(name.get()) else {
             continue;
         };
-        let mut resolved = inherited.clone();
-        // A bare version needs a table only when the member adds fields.
-        if let Some(version) = inherited.as_str()
-            && (dep.get("optional").is_some() || dep.get("features").is_some())
+
+        let optional = dep.get("optional");
+        let extra = dep.get("features").and_then(toml_edit::Item::as_array);
+        let mut resolved = workspace.clone();
+        // A bare version has nowhere to put optional or features. Keep the
+        // shorthand only when the member inherits the dependency as-is.
+        if let Some(version) = workspace.as_str()
+            && (optional.is_some() || extra.is_some())
         {
             let mut table = toml_edit::InlineTable::new();
             table.insert("version", version.into());
             resolved = toml_edit::value(table);
         }
-        if let Some(table) = resolved.as_table_like_mut() {
-            if let Some(optional) = dep.get("optional") {
-                table.insert("optional", optional.clone());
+        if let Some(spec) = resolved.as_table_like_mut() {
+            if let Some(optional) = optional {
+                spec.insert("optional", optional.clone());
             }
-            // Cargo adds the member's features to the workspace feature set.
-            if let Some(extra) = dep.get("features").and_then(toml_edit::Item::as_array) {
-                if let Some(features) = table
-                    .get_mut("features")
-                    .and_then(toml_edit::Item::as_array_mut)
-                {
-                    features.extend(extra.iter().cloned());
-                } else {
-                    table.insert("features", toml_edit::value(extra.clone()));
+            if let Some(extra) = extra {
+                let mut features = spec
+                    .get("features")
+                    .and_then(toml_edit::Item::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for feature in extra {
+                    if !features.iter().any(|f| f.as_str() == feature.as_str()) {
+                        features.push(feature.clone());
+                    }
                 }
+                spec.insert("features", toml_edit::value(features));
             }
         }
         *dep = resolved;
     }
-}
-
-/// Copy a crate directory to vendor/ (fallback when cargo package fails)
-/// Copies source files, excluding target/ and other build artifacts
-fn copy_crate_dir(src: &Path, dst: &Path) -> Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in walkdir::WalkDir::new(src).min_depth(1) {
-        let entry = entry?;
-        let relative = entry.path().strip_prefix(src)?;
-
-        // Skip build artifacts and VCS dirs
-        let first_component = relative
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().to_string())
-            .unwrap_or_default();
-        if matches!(
-            first_component.as_str(),
-            "target" | ".git" | ".cargo" | "ra_target" | "ra-target"
-        ) {
-            continue;
-        }
-
-        let target = dst.join(relative);
-        if entry.file_type().is_dir() {
-            std::fs::create_dir_all(&target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
 }
 
 /// Copy `Cargo.lock` to the vendor directory for use by `--freeze` /

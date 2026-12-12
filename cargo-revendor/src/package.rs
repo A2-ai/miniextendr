@@ -9,8 +9,6 @@
 //! named ..."), and a `[patch]` table cannot help, because packaging drops it.
 //! A vendored crate needs no lockfile of its own, so the package is built with
 //! `--exclude-lockfile` (Cargo 1.87 and later), which skips that resolution.
-//! With an older Cargo such a crate falls back to a direct copy of its
-//! directory, whose workspace inheritance the caller resolves itself.
 
 use crate::metadata::LocalPackage;
 use anyhow::{Context, Result, bail};
@@ -22,12 +20,9 @@ use std::process::Command;
 /// `local_pkgs` — crates to actually package
 /// `all_local_pkgs` — ALL local crates, so a path dependency on any of them
 /// gets the `version` key `cargo package` requires
-///
-/// A crate `cargo package` cannot package comes back as its source directory.
 pub fn package_local_crates(
     local_pkgs: &[LocalPackage],
     all_local_pkgs: &[LocalPackage],
-    _target_manifest: &Path,
     staging_dir: &Path,
     allow_dirty: bool,
     v: crate::Verbosity,
@@ -37,8 +32,6 @@ pub fn package_local_crates(
     // Build a set of all local package names for path dep detection
     let local_names: std::collections::HashSet<&str> =
         all_local_pkgs.iter().map(|p| p.name.as_str()).collect();
-
-    let exclude_lockfile = supports_exclude_lockfile();
 
     for pkg in local_pkgs {
         if v.info() {
@@ -70,19 +63,16 @@ pub fn package_local_crates(
             }
         }
 
-        // Unset CARGO_TARGET_DIR so cargo package uses its own target directory
+        // Let Cargo discover the manifest from the crate directory. Passing a
+        // canonical Windows manifest path can give Cargo and its Git file walk
+        // different spellings of the same root (verbatim vs ordinary drive path).
         let mut cmd = Command::new("cargo");
-        cmd.arg("package")
-            .arg("--manifest-path")
-            .arg(&pkg.manifest_path)
-            .arg("--no-verify")
+        cmd.current_dir(&pkg.path)
+            .args(["package", "--no-verify", "--exclude-lockfile"])
             .arg("--target-dir")
             .arg(&target_dir)
             .env_remove("CARGO_TARGET_DIR");
 
-        if exclude_lockfile {
-            cmd.arg("--exclude-lockfile");
-        }
         if allow_dirty {
             cmd.arg("--allow-dirty");
         }
@@ -95,21 +85,13 @@ pub fn package_local_crates(
         // no explicit restore needed. Drops run at end of this iteration.
 
         if !output.status.success() {
-            // Fallback: copy the crate directory; the caller resolves its
-            // workspace inheritance.
-            if v.info() {
-                eprintln!(
-                    "  cargo package failed for {} ({}); copying the crate directory instead",
-                    pkg.name,
-                    cargo_error_summary(&String::from_utf8_lossy(&output.stderr))
-                );
-            }
-            if v.debug() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                eprintln!("    cargo package stderr: {}", stderr.trim());
-            }
-            results.push((pkg.name.clone(), pkg.path.clone()));
-            continue;
+            bail!(
+                "cargo package failed for {} ({}, {}):\n{}",
+                pkg.name,
+                pkg.manifest_path.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
         }
 
         // The archive cargo just wrote (other crates share the directory)
@@ -187,30 +169,6 @@ fn ensure_version(dep: &mut toml_edit::Item) -> bool {
             true
         }
         _ => false,
-    }
-}
-
-/// Whether this Cargo has `cargo package --exclude-lockfile` (Cargo 1.87+).
-fn supports_exclude_lockfile() -> bool {
-    Command::new("cargo")
-        .args(["package", "--help"])
-        .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("--exclude-lockfile"))
-}
-
-/// Condense cargo's stderr to its error and first cause, for a one-line message.
-fn cargo_error_summary(stderr: &str) -> String {
-    let mut lines = stderr.lines().map(str::trim);
-    let Some(error) = lines.find_map(|line| line.strip_prefix("error: ")) else {
-        return stderr.trim().to_string();
-    };
-    let cause = lines
-        .skip_while(|line| *line != "Caused by:")
-        .nth(1)
-        .filter(|line| !line.is_empty());
-    match cause {
-        Some(cause) => format!("{error}: {cause}"),
-        None => error.to_string(),
     }
 }
 

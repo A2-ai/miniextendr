@@ -917,15 +917,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         Err(err) => return err.into_compile_error().into(),
     };
 
-    // Reject async functions
-    if let Some(asyncness) = &parsed.item().sig.asyncness {
-        return syn::Error::new_spanned(
-            asyncness,
-            "async functions are not supported by #[miniextendr]; \
-             R's C API is synchronous and incompatible with async executors",
-        )
-        .into_compile_error()
-        .into();
+    if let Err(err) = miniextendr_fn::check_async_export(&parsed.item().sig) {
+        return err.into_compile_error().into();
     }
 
     // Validate: reject type/const generic functions.
@@ -1445,7 +1438,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // A visibility marker is a transparent newtype: unwrap it so the return
     // conversion works on the inner value (the analysis above saw the inner type).
     let fn_call_expr = crate::type_inspect::prepare_return_value(
-        quote::quote! { #rust_ident(#(#rust_inputs),*) },
+        miniextendr_fn::resolve_call(
+            &parsed.item().sig,
+            quote::quote! { #rust_ident(#(#rust_inputs),*) },
+        ),
         visibility_marker,
         serialize,
     );

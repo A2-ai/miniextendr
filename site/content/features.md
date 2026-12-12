@@ -29,6 +29,7 @@ Each switch includes the base integration.
 | Category | Features |
 |----------|---------|
 | Core / R | `nonapi`, `rayon`, `connections`, `indicatif`, `vctrs` |
+| Async Rust | `tokio`, `tokio-io`, `tokio-sync`, `tokio-macros`, `tokio-full` |
 | Serialization | `serde`, `serde_json`, `toml` |
 | Matrix / Array | `ndarray`, `nalgebra` |
 | Numeric | `num-bigint`, `rust_decimal`, `ordered-float`, `num-complex` |

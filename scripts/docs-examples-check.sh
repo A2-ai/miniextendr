@@ -101,7 +101,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-miniextendr-api = { path = "$repo/miniextendr-api" }
+miniextendr-api = { path = "$repo/miniextendr-api", features = ["tokio-fs", "tokio-macros", "tokio-sync"] }
 
 # Its own workspace, so the repository workspace and its Cargo.lock stay as
 # they are. The copied lock pins the dependencies to the repository's versions.
