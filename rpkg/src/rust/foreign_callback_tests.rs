@@ -5,6 +5,7 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
+use miniextendr_api::altrep_data::{AltIntegerData, AltrepDataptr, AltrepLen};
 use miniextendr_api::unwind_protect::call_unwinding;
 use miniextendr_api::{SEXP, miniextendr, sys};
 
@@ -165,6 +166,69 @@ pub fn checked_callback_drops(env: SEXP) {
 
 fn checked_eval(env: SEXP) {
     unsafe { miniextendr_api::expression::eval_with_handlers(SEXP::symbol("input"), env) };
+}
+
+/// The vector can be inspected, but a request for contiguous data fails.
+#[derive(miniextendr_api::AltrepInteger)]
+#[altrep(manual, dataptr, class = "PointerError")]
+pub struct PointerError;
+
+impl AltrepLen for PointerError {
+    fn altrep_len(&self) -> usize {
+        2
+    }
+}
+
+impl AltIntegerData for PointerError {
+    fn elt(&self, _: usize) -> i32 {
+        1
+    }
+}
+
+impl AltrepDataptr<i32> for PointerError {
+    fn dataptr(&mut self, writable: bool) -> Option<*mut i32> {
+        miniextendr_api::error!(
+            class = "mx_pointer_error",
+            "unavailable (writable={writable})"
+        );
+    }
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_pointer_input() -> SEXP {
+    use miniextendr_api::IntoR;
+    PointerError.into_sexp()
+}
+
+pub struct MaterializedInput;
+
+impl miniextendr_api::TryFromSexp for MaterializedInput {
+    type Error = miniextendr_api::SexpError;
+
+    fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
+        let _local = Counted::new();
+        SEXP::try_from_sexp(value)?;
+        Ok(Self)
+    }
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_materialize_drops(_first: Counted, _second: MaterializedInput) {
+    record(2);
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_slice_drops(_first: Counted, _second: &[i32]) {
+    record(2);
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_mut_slice_drops(_first: Counted, _second: &mut [i32]) {
+    record(2);
 }
 
 /// Read and reset creation, destruction and dispatch counters.

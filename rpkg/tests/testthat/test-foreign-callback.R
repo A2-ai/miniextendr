@@ -112,3 +112,35 @@ test_that("a nested callback returns before the outer binding resumes its error"
   result <- with_gc_torture(probe())
   expect_identical(result, list(cond, c(4L, 4L, 1L)))
 })
+
+pointer_exit <- function(call) {
+  input <- miniextendr:::checked_pointer_input()
+  miniextendr:::checked_drop_counts()
+  caught <- tryCatch(call(NULL, input), mx_pointer_error = identity)
+  list(message = conditionMessage(caught),
+       counts = miniextendr:::checked_drop_counts())
+}
+
+test_that("ALTREP pointer failures unwind earlier arguments and converter locals", {
+  for (call in list(miniextendr:::checked_materialize_drops,
+                    miniextendr:::checked_slice_drops,
+                    miniextendr:::checked_mut_slice_drops)) {
+    n <- if (identical(call, miniextendr:::checked_materialize_drops)) 2L else 1L
+    writable <- identical(call, miniextendr:::checked_mut_slice_drops)
+    for (i in seq_len(3L)) {
+      result <- pointer_exit(call)
+      expect_match(result$message,
+                   if (writable) "writable=true" else "writable=false")
+      expect_identical(result$counts, c(n, n, 0L))
+    }
+    call(NULL, 1:5)
+    expect_identical(miniextendr:::checked_drop_counts(), c(n, n, 1L))
+  }
+})
+
+test_that("ALTREP pointer failures preserve the condition under gctorture", {
+  skip_gc_stress_if_disabled()
+  result <- with_gc_torture(pointer_exit(miniextendr:::checked_materialize_drops))
+  expect_match(result$message, "writable=false")
+  expect_identical(result$counts, c(2L, 2L, 0L))
+})
