@@ -518,7 +518,9 @@ unsafe extern "C-unwind" {
     /// Only available with `nonapi` feature.
     #[cfg(feature = "nonapi")]
     pub(crate) fn DATAPTR(x: SEXP) -> *mut ::std::os::raw::c_void;
-    pub fn DATAPTR_RO(x: SEXP) -> *const ::std::os::raw::c_void;
+    /// Raw binding for [`DATAPTR_RO`]. An R exit longjmps directly.
+    #[link_name = "DATAPTR_RO"]
+    pub fn DATAPTR_RO_unchecked(x: SEXP) -> *const ::std::os::raw::c_void;
     pub fn DATAPTR_OR_NULL(x: SEXP) -> *const ::std::os::raw::c_void;
 
     // region: Cons Cell (Pairlist) Accessors
@@ -708,38 +710,17 @@ unsafe extern "C-unwind" {
     // Issue #112 cat. 5: kept pub(crate) — raw pointer access needed in RNativeType impls and scattered callers;
     //   partial migration to SexpExt::as_mut_slice() tracked in follow-up issue
 
-    /// Get mutable pointer to logical vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Get mutable pointer to logical vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Prefer `SexpExt::set_logical_elt()` / `SexpExt::logical_elt()`.
-    pub(crate) fn LOGICAL(x: SEXP) -> *mut ::std::os::raw::c_int;
-
-    /// Get mutable pointer to integer vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Prefer `SexpExt::set_integer_elt()` / `SexpExt::integer_elt()`.
-    pub(crate) fn INTEGER(x: SEXP) -> *mut ::std::os::raw::c_int;
-
-    /// Get mutable pointer to real vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Prefer `SexpExt::set_real_elt()` / `SexpExt::real_elt()`.
-    pub(crate) fn REAL(x: SEXP) -> *mut f64;
-
-    /// Get mutable pointer to complex vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Prefer `SexpExt::set_complex_elt()` / `SexpExt::complex_elt()`.
-    pub(crate) fn COMPLEX(x: SEXP) -> *mut Rcomplex;
-
-    /// Get mutable pointer to raw vector data.
-    ///
-    /// For ALTREP vectors, this may force materialization.
-    /// Prefer `SexpExt::set_raw_elt()` / `SexpExt::raw_elt()`.
-    pub(crate) fn RAW(x: SEXP) -> *mut Rbyte;
+    // Checked wrappers below guard only the ALTREP method dispatch.
+    #[link_name = "LOGICAL"]
+    pub(crate) fn LOGICAL_unchecked(x: SEXP) -> *mut ::std::os::raw::c_int;
+    #[link_name = "INTEGER"]
+    pub(crate) fn INTEGER_unchecked(x: SEXP) -> *mut ::std::os::raw::c_int;
+    #[link_name = "REAL"]
+    pub(crate) fn REAL_unchecked(x: SEXP) -> *mut f64;
+    #[link_name = "COMPLEX"]
+    pub(crate) fn COMPLEX_unchecked(x: SEXP) -> *mut Rcomplex;
+    #[link_name = "RAW"]
+    pub(crate) fn RAW_unchecked(x: SEXP) -> *mut Rbyte;
 
     // endregion
 
@@ -1278,6 +1259,86 @@ pub mod nonapi_encoding {
 // endregion
 
 // region: Inline Helper Functions (Rust implementations of R's inline functions)
+
+// A data pointer can be read directly for an ordinary vector. For ALTREP,
+// asking for contiguous storage may run a class method that exits through R.
+// Catch that exit at the accessor so the converter and its caller unwind.
+#[inline]
+unsafe fn checked_dataptr<P: Copy>(x: SEXP, get: unsafe extern "C-unwind" fn(SEXP) -> P) -> P {
+    struct Request<P> {
+        x: SEXP,
+        get: unsafe extern "C-unwind" fn(SEXP) -> P,
+        result: Option<P>,
+    }
+
+    unsafe extern "C-unwind" fn access<P: Copy>(data: *mut std::ffi::c_void) -> SEXP {
+        let request = unsafe { &mut *data.cast::<Request<P>>() };
+        request.result = Some(unsafe { (request.get)(request.x) });
+        SEXP::nil()
+    }
+
+    crate::with_r_thread(|| unsafe {
+        if !crate::unwind_protect::Boundary::active() || ALTREP_unchecked(x) == 0 {
+            return get(x);
+        }
+
+        // Acquiring the continuation can allocate. Keep x rooted until the
+        // pointer is returned, and never pass a data pointer back as a SEXP.
+        let _input = crate::OwnedProtect::new(x);
+        let mut request = Request {
+            x,
+            get,
+            result: None,
+        };
+        crate::unwind_protect::call_unwinding(access::<P>, (&raw mut request).cast());
+        request
+            .result
+            .expect("a returning accessor set the pointer")
+    })
+}
+
+/// Request a read-only pointer to contiguous storage. Within a miniextendr
+/// boundary, an R exit from an ALTREP method unwinds the Rust caller.
+///
+/// # Safety
+/// Supply a valid R vector on R's main thread. Keep it rooted while using
+/// the pointer. An exit outside a miniextendr boundary longjmps directly.
+/// Use [`DATAPTR_RO_unchecked`] for a raw call from a foreign frame.
+#[allow(non_snake_case)]
+#[inline]
+pub unsafe fn DATAPTR_RO(x: SEXP) -> *const std::ffi::c_void {
+    unsafe { checked_dataptr(x, DATAPTR_RO_unchecked) }
+}
+
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) unsafe fn LOGICAL(x: SEXP) -> *mut ::std::os::raw::c_int {
+    unsafe { checked_dataptr(x, LOGICAL_unchecked) }
+}
+
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) unsafe fn INTEGER(x: SEXP) -> *mut ::std::os::raw::c_int {
+    unsafe { checked_dataptr(x, INTEGER_unchecked) }
+}
+
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) unsafe fn REAL(x: SEXP) -> *mut f64 {
+    unsafe { checked_dataptr(x, REAL_unchecked) }
+}
+
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) unsafe fn COMPLEX(x: SEXP) -> *mut Rcomplex {
+    unsafe { checked_dataptr(x, COMPLEX_unchecked) }
+}
+
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) unsafe fn RAW(x: SEXP) -> *mut Rbyte {
+    unsafe { checked_dataptr(x, RAW_unchecked) }
+}
 
 /// Read a binding, forcing promises and active bindings. Within a miniextendr
 /// boundary an R exit unwinds Rust locals before R resumes. R 4.5 and later.
