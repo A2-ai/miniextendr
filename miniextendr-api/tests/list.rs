@@ -7,6 +7,72 @@ use miniextendr_api::into_r::IntoR;
 use miniextendr_api::list::{IntoList as _, List, TryFromList};
 use miniextendr_api::prelude::SexpExt;
 
+#[derive(Clone, miniextendr_api::IntoList, miniextendr_api::DataFrameRow)]
+pub struct ListRow {
+    #[dataframe(as_list)]
+    cell: List,
+    #[dataframe(as_list)]
+    optional: Option<List>,
+}
+
+#[test]
+fn list_cells_keep_identity_and_distinguish_empty_from_null() {
+    use miniextendr_api::dataframe::IntoDataFrame;
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::{ListMut, OwnedProtect, SEXP};
+
+    r_test_utils::with_r_thread(|| {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+            }
+        }
+        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        let restore = Restore;
+        let named = unsafe { OwnedProtect::new(miniextendr_api::list!(n = 1i32).as_sexp()) };
+        let empty = unsafe { OwnedProtect::new(Vec::<List>::new().into_sexp()) };
+        let cell = List::try_from_sexp(named.get()).unwrap();
+        let present = ListMut::try_from_sexp(empty.get()).unwrap().into_list();
+        assert_eq!(present.as_sexp(), empty.get());
+        let frame = vec![
+            ListRow {
+                cell,
+                optional: Some(present),
+            },
+            ListRow {
+                cell,
+                optional: None,
+            },
+        ]
+        .into_dataframe()
+        .unwrap();
+        let cells = frame.column::<List>("cell").unwrap();
+        let optional = frame.column::<List>("optional").unwrap();
+        assert_eq!(cells.get(0), Some(named.get()));
+        assert_eq!(cells.get(1), Some(named.get()));
+        assert_eq!(optional.get(0), Some(empty.get()));
+        assert_eq!(optional.get(1), Some(SEXP::nil()));
+        let zero = Vec::<ListRow>::new().into_dataframe().unwrap();
+        assert_eq!(zero.column::<List>("cell").unwrap().len(), 0);
+        drop(restore);
+        let rows = vec![
+            ListRow {
+                cell,
+                optional: Some(present)
+            };
+            5_000
+        ];
+        miniextendr_api::protect_headroom::with_protect_headroom(1_000, || {
+            let large = rows.into_dataframe().unwrap();
+            assert_eq!(
+                large.column::<List>("cell").unwrap().get(4_999),
+                Some(named.get())
+            );
+        });
+    });
+}
+
 #[derive(Debug, PartialEq)]
 struct Foo {
     a: i32,
