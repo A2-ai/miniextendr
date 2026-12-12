@@ -77,6 +77,32 @@ c$get()
 #> [1] 12
 ```
 
+### Builders and S3 methods for an R6 class
+
+For a builder called `counter()`, give the builder an explicit
+`#' @rdname counter-builder`. Otherwise `counter.Rd` and `Counter.Rd`
+can overwrite each other on a case-insensitive filesystem. Check that
+both `?counter` and `?Counter` work in the installed package.
+
+Use a standalone S3 method when an R generic needs to reach the Rust
+implementation. The method can borrow the same instance as `$get()`.
+
+<!-- docs-examples-check: counter -->
+```rust
+/// Format a counter.
+/// @param x A counter.
+/// @param ... Unused.
+#[miniextendr(s3(generic = "format", class = "Counter"))]
+pub fn format_counter(x: &Counter, _dots: ...) -> String {
+    format!("Counter({})", x.get())
+}
+```
+
+For choices on an impl method, use a method attribute such as
+`#[miniextendr(choices(mode = "fast, slow"))]`. For an ordinary default
+use `#[miniextendr(defaults(size = "10L"))]`. Check the generated constructor
+or method formals before adding a second layer of defaults in R.
+
 ## How receivers map
 
 | Rust receiver | Becomes |
