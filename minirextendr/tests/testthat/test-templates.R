@@ -303,6 +303,9 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
     miniextendr_autoconf(path = pkg_path)
     miniextendr_configure(path = pkg_path)
   }))
+  write(c("", "/// A generated widget.", "/// @rdname Widget",
+          "#[miniextendr]", "pub fn make_widget() -> i32 { 1 }"),
+        file.path(pkg_path, "src", "rust", "lib.rs"), append = TRUE)
   install_to_templib(pkg_path, tmp)
 
   wrappers <- file.path(pkg_path, "R", "wrapcheck-wrappers.R")
@@ -359,6 +362,21 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
   expect_null(attr(out, "status"))
   expect_true(any(grepl("NAMESPACE in the source package may be stale", out, fixed = TRUE)))
   expect_identical(readLines(wrappers), generated)
+
+  # A handwritten builder can overwrite a generated class page on a
+  # case-insensitive filesystem, even when the wrappers haven't changed.
+  builder <- file.path(pkg_path, "R", "builder.R")
+  writeLines(c("#' Build a widget", "widget <- function() make_widget()"), builder)
+  out <- write_wrappers("false")
+  expect_null(attr(out, "status"))
+  expect_true(any(grepl("R/builder.R documents widget.Rd", out, fixed = TRUE)))
+  expect_true(any(grepl("Widget.Rd only by case", out, fixed = TRUE)))
+  for (tag in c("#' @rdname widget-builder", "#' @rdname Widget", "#' @noRd", "# No docs")) {
+    writeLines(c(tag, "widget <- function() make_widget()"), builder)
+    out <- write_wrappers("false")
+    expect_null(attr(out, "status"))
+    expect_false(any(grepl("only by case", out, fixed = TRUE)), info = tag)
+  }
 })
 
 # write-wrappers.R passes the package's R/ directory to the wrapper writer, so
