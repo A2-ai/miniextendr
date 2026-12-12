@@ -440,6 +440,7 @@ impl RCondition {
     /// metadata intact. Like `warning!`, raising a warning still exits Rust:
     /// muffling it in R does not resume this Rust body. Use [`defer`](Self::defer)
     /// to keep computing and return a value.
+    #[track_caller]
     pub fn raise(self) -> ! {
         std::panic::panic_any(self)
     }
@@ -1053,7 +1054,7 @@ macro_rules! error {
     ($($t:tt)*) => {{
         let (__mx_call, __mx_class, __mx_data, __mx_message) =
             $crate::__mx_condition_parts!($($t)*);
-        ::std::panic::panic_any($crate::condition::RCondition {
+        $crate::condition::RCondition::raise($crate::condition::RCondition {
             kind: $crate::condition::ConditionKind::Error,
             message: __mx_message,
             class: __mx_class,
@@ -1156,7 +1157,7 @@ macro_rules! warning {
     ($($t:tt)*) => {{
         let (__mx_call, __mx_class, __mx_data, __mx_message) =
             $crate::__mx_condition_parts!($($t)*);
-        ::std::panic::panic_any($crate::condition::RCondition {
+        $crate::condition::RCondition::raise($crate::condition::RCondition {
             kind: $crate::condition::ConditionKind::Warning,
             message: __mx_message,
             class: __mx_class,
@@ -1214,7 +1215,7 @@ macro_rules! message {
         )
     };
     (data = $data:tt, $($arg:tt)*) => {
-        ::std::panic::panic_any($crate::condition::RCondition {
+        $crate::condition::RCondition::raise($crate::condition::RCondition {
             kind: $crate::condition::ConditionKind::Message,
             message: ::std::format!($($arg)*),
             class: ::std::vec::Vec::new(),
@@ -1224,7 +1225,7 @@ macro_rules! message {
         })
     };
     ($($arg:tt)*) => {
-        ::std::panic::panic_any($crate::condition::RCondition {
+        $crate::condition::RCondition::raise($crate::condition::RCondition {
             kind: $crate::condition::ConditionKind::Message,
             message: ::std::format!($($arg)*),
             class: ::std::vec::Vec::new(),
@@ -1286,7 +1287,7 @@ macro_rules! condition {
     ($($t:tt)*) => {{
         let (__mx_call, __mx_class, __mx_data, __mx_message) =
             $crate::__mx_condition_parts!($($t)*);
-        ::std::panic::panic_any($crate::condition::RCondition {
+        $crate::condition::RCondition::raise($crate::condition::RCondition {
             kind: $crate::condition::ConditionKind::Condition,
             message: __mx_message,
             class: __mx_class,
@@ -1451,7 +1452,7 @@ macro_rules! arg_error {
         $crate::arg_error!(@no_class_or_data)
     };
     (@param $call:expr; param = $param:expr, $($arg:tt)+) => {
-        ::std::panic::panic_any($crate::condition::RCondition::__mx_arg_error(
+        $crate::condition::RCondition::raise($crate::condition::RCondition::__mx_arg_error(
             $param,
             ::std::format!($($arg)+),
             $call,
