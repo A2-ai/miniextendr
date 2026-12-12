@@ -6835,6 +6835,24 @@ pub fn gc_stress_reval_error_object() -> SEXP {
     }
 }
 
+/// Build and read the private call-name marker on a method's missing return.
+#[miniextendr(noexport)]
+pub fn gc_stress_method_none() -> bool {
+    // SAFETY: this wrapper is on R's main thread. Root the returned condition
+    // while interning the attribute name.
+    let value = unsafe {
+        OwnedProtect::new(miniextendr_api::error_value::method_none_condition_value(
+            "missing",
+            SEXP::nil(),
+        ))
+    };
+    value
+        .get()
+        .get_attr(SEXP::symbol(".mx_method_none"))
+        .logical_elt(0)
+        == 1
+}
+
 /// Build the tagged value of an error whose cause (a condition Rust built,
 /// with its own call) has the condition R raised as its cause, and read it
 /// back as a trait-ABI View does. Returns R's condition as the nested tagged

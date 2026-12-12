@@ -778,27 +778,27 @@ impl CWrapperContext {
                     #conversion
                 }
             }
-            ReturnHandling::OptionUnit => {
+            ReturnHandling::OptionUnit | ReturnHandling::OptionSexp => {
                 let error_msg = format!("`{fn_name}()` returned no value");
+                let none = if self.type_context.is_some() {
+                    quote! { ::miniextendr_api::error_value::method_none_condition_value(
+                        #error_msg, __miniextendr_call
+                    ) }
+                } else {
+                    quote! { ::miniextendr_api::error_value::make_rust_condition_value(
+                        #error_msg, ::miniextendr_api::error_value::kind::NONE_ERR,
+                        ::core::option::Option::None, #wrapper_call
+                    ) }
+                };
+                let some = if matches!(self.return_handling, ReturnHandling::OptionUnit) {
+                    quote! { ::core::option::Option::Some(()) => ::miniextendr_api::SEXP::nil() }
+                } else {
+                    quote! { ::core::option::Option::Some(value) => value }
+                };
                 quote! {
-                    let __result = #call_expr;
-                    if __result.is_none() {
-                        return unsafe { ::miniextendr_api::error_value::make_rust_condition_value(
-                            #error_msg, ::miniextendr_api::error_value::kind::NONE_ERR, ::core::option::Option::None, ::core::option::Option::Some(__miniextendr_call),
-                        ) };
-                    }
-                    ::miniextendr_api::SEXP::nil()
-                }
-            }
-            ReturnHandling::OptionSexp => {
-                let error_msg = format!("`{fn_name}()` returned no value");
-                quote! {
-                    let __result = #call_expr;
-                    match __result {
-                        ::core::option::Option::Some(v) => v,
-                        ::core::option::Option::None => return unsafe { ::miniextendr_api::error_value::make_rust_condition_value(
-                            #error_msg, ::miniextendr_api::error_value::kind::NONE_ERR, ::core::option::Option::None, ::core::option::Option::Some(__miniextendr_call),
-                        ) },
+                    match #call_expr {
+                        #some,
+                        ::core::option::Option::None => unsafe { #none },
                     }
                 }
             }

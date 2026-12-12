@@ -44,3 +44,92 @@ impl NoneNameLookup {
         None
     }
 }
+
+#[derive(ExternalPtr)]
+pub struct NoneNameS4;
+
+/// @noRd
+#[miniextendr(s4, noexport, class = "MissingLookup")]
+impl NoneNameS4 {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn find_missing_value(&self) -> Option<()> {
+        None
+    }
+
+    pub fn unavailable() -> Option<()> {
+        None
+    }
+}
+
+/// @noRd
+#[miniextendr]
+pub trait MissingMethod {
+    /// A static trait method whose required return is missing.
+    fn no_result() -> Option<()>;
+}
+
+#[miniextendr(s4, noexport)]
+impl MissingMethod for NoneNameS4 {
+    fn no_result() -> Option<()> {
+        None
+    }
+}
+
+#[derive(ExternalPtr)]
+pub struct NoneNameS7;
+
+/// @noRd
+#[miniextendr(s7, noexport)]
+impl NoneNameS7 {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn absent_entry(&self) -> Option<miniextendr_api::SEXP> {
+        None
+    }
+}
+
+#[derive(ExternalPtr)]
+pub struct NoneNameS3;
+
+/// @noRd
+#[miniextendr(s3, noexport)]
+impl NoneNameS3 {
+    pub fn new() -> Self {
+        Self
+    }
+
+    #[miniextendr(s3(generic = "as.integer"))]
+    pub fn missing_integer(&self) -> Option<()> {
+        None
+    }
+}
+
+#[derive(ExternalPtr)]
+pub struct NoneNameR6;
+
+/// @noRd
+#[miniextendr(r6, noexport)]
+impl NoneNameR6 {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn unavailable(&self) -> Option<()> {
+        None
+    }
+}
+
+pub struct NoneNameVctrs;
+
+/// @noRd
+#[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "nnv"), noexport)]
+impl NoneNameVctrs {
+    pub fn unavailable() -> Option<()> {
+        None
+    }
+}
