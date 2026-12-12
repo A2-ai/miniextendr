@@ -2263,11 +2263,11 @@ impl std::fmt::Display for ArgError {
 
 impl std::error::Error for ArgError {}
 
-/// The parts of a condition the generated `Err` arms hand to
-/// [`crate::error_value::result_err_condition_value`] /
-/// [`crate::error_value::conversion_condition_value`], and that
-/// [`RCondition::into_parts`] splits a payload into: message, user classes,
-/// `data` fields and the [`ConditionCall`] choice.
+/// The payload of an [`RCondition`](struct@RCondition) without its signal kind.
+///
+/// Generated `Err` arms pass these parts, including the [`ConditionCall`] choice,
+/// to [`crate::error_value::result_err_condition_value`] or
+/// [`crate::error_value::conversion_condition_value`].
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct ErrParts {
