@@ -132,7 +132,11 @@ upgrade_miniextendr_package <- function(path = ".",
 
   # --- Dirty check ---
   if (!allow_dirty) {
-    check_scaffolding_clean(resolved_path)
+    check_scaffolding_clean(resolved_path, c(
+      upgrade_scaffolding_files(monorepo),
+      if (configure_ac) "configure.ac",
+      if (autoconf && nzchar(Sys.which("autoconf"))) "configure"
+    ))
     check_scaffolding_clean(proj_root, ".claude/skills/miniextendr-*")
   }
 
@@ -238,34 +242,8 @@ upgrade_miniextendr_package <- function(path = ".",
 #'   the workspace root for a monorepo.
 #' @keywords internal
 upgrade_owned_files <- function(layout) {
-  tools <- if (is.null(layout$root)) "rpkg/tools" else "monorepo/rpkg/tools"
-  scripts <- list.files(system.file("templates", tools, package = "minirextendr", mustWork = TRUE),
-                        pattern = "[.]R$", recursive = TRUE)
-  pkg_files <- c(
-    "src/stub.c",
-    "src/r_shim.h",
-    "src/Makevars.in",
-    "src/Makevars.win",
-    "src/win.def.in",
-    "src/rust/build.rs",
-    "inst/include/mx_abi.h",
-    "bootstrap.R",
-    "cleanup",
-    "cleanup.win",
-    "cleanup.ucrt",
-    "configure.ac",
-    "configure",
-    "configure.win",
-    "configure.ucrt",
-    "tools/config.guess",
-    "tools/config.sub",
-    file.path("tools", setdiff(scripts, "detect-features.R")),
-    "DESCRIPTION",
-    "LICENSE",
-    ".Rbuildignore",
-    ".gitignore",
-    ".gitattributes"
-  )
+  pkg_files <- c(upgrade_scaffolding_files(!is.null(layout$root)),
+                 "configure.ac", "configure", "DESCRIPTION", "LICENSE")
   proj_root <- layout$root %||% layout$pkg
   project_files <- c(upgrade_skill_files(proj_root), upgrade_hook_files(proj_root))
   if (is.null(layout$root)) {
@@ -534,27 +512,40 @@ report_upgrade_leftovers <- function(proj_dir) {
   invisible()
 }
 
-# Scaffolding files the upgrade overwrites, checked for uncommitted changes
-upgrade_scaffolding_files <- c(
-  "src/stub.c",
-  "src/r_shim.h",
-  "src/rust/build.rs",
-  "src/Makevars.in",
-  "src/Makevars.win",
-  "src/win.def.in",
-  "inst/include/mx_abi.h",
-  "bootstrap.R",
-  "cleanup",
-  "cleanup.win",
-  "cleanup.ucrt",
-  "configure.win",
-  "configure.ucrt",
-  "tools/config.guess",
-  "tools/config.sub",
-  ".Rbuildignore",
-  ".gitignore",
-  ".gitattributes"
-)
+#' Package scaffolding shared by the dirty check and change summary
+#'
+#' The upgrade checks optional replacements separately. It merges DESCRIPTION
+#' and creates LICENSE only when missing, so only the summary needs those.
+#'
+#' @param monorepo Whether to use the monorepo package templates.
+#' @return Package-relative paths, including the bundled R helper scripts.
+#' @keywords internal
+upgrade_scaffolding_files <- function(monorepo = FALSE) {
+  tools <- if (monorepo) "monorepo/rpkg/tools" else "rpkg/tools"
+  scripts <- list.files(system.file("templates", tools, package = "minirextendr", mustWork = TRUE),
+                        pattern = "[.]R$", recursive = TRUE)
+  c(
+    "src/stub.c",
+    "src/r_shim.h",
+    "src/Makevars.in",
+    "src/Makevars.win",
+    "src/win.def.in",
+    "src/rust/build.rs",
+    "inst/include/mx_abi.h",
+    "bootstrap.R",
+    "cleanup",
+    "cleanup.win",
+    "cleanup.ucrt",
+    "configure.win",
+    "configure.ucrt",
+    "tools/config.guess",
+    "tools/config.sub",
+    file.path("tools", setdiff(scripts, "detect-features.R")),
+    ".Rbuildignore",
+    ".gitignore",
+    ".gitattributes"
+  )
+}
 
 #' Check that scaffolding files are clean in git
 #'
@@ -578,7 +569,7 @@ upgrade_scaffolding_files <- c(
 #'   `git status --porcelain` lines.
 #' @keywords internal
 check_scaffolding_clean <- function(proj_dir = usethis::proj_get(),
-                                    files = upgrade_scaffolding_files) {
+                                    files = upgrade_scaffolding_files()) {
   # Bail out if git is not available
   if (!nzchar(Sys.which("git"))) return(invisible())
 

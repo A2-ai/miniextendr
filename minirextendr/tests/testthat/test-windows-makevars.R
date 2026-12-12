@@ -52,5 +52,5 @@ test_that("upgrade replaces a stale Makevars.win and reports it", {
 })
 
 test_that("the upgrade's dirty check covers Makevars.win", {
-  expect_true("src/Makevars.win" %in% minirextendr:::upgrade_scaffolding_files)
+  expect_true("src/Makevars.win" %in% minirextendr:::upgrade_scaffolding_files())
 })
