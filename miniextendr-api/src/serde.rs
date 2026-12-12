@@ -253,6 +253,24 @@ pub mod rvalue_ser;
 mod ser;
 mod traits;
 
+/// A vector of length one and a scalar look identical once serialized.
+/// Record a nested vector on its immediate sequence while the serializer
+/// still knows which it is. Transparent wrappers pass the position through.
+#[derive(Default)]
+enum Position<'a> {
+    #[default]
+    Standalone,
+    Element(&'a mut bool),
+}
+
+impl Position<'_> {
+    fn require_list(self) {
+        if let Self::Element(needs_list) = self {
+            *needs_list = true;
+        }
+    }
+}
+
 // Re-export the serde crate for convenience
 pub use ::serde::{Deserialize, Serialize};
 
