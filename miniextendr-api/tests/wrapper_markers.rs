@@ -96,11 +96,35 @@ mod choice_arm {
         }
     }
 
-    #[miniextendr]
+    #[miniextendr(
+        r_entry = "if (is.logical(mode) && length(mode) == 1L && is.na(mode)) mode <- NULL"
+    )]
     pub fn marker_choice_table(
         #[miniextendr(match_arg)] mode: Option<Either<Mode, Table>>,
     ) -> bool {
         mode.is_none()
+    }
+
+    #[test]
+    fn choice_wrapper_can_treat_one_logical_na_as_absent() {
+        r_test_utils::with_r_thread(|| {
+            // Intercept the R wrapper's .Call to see exactly what reaches
+            // the decoder. Direct entry is exercised separately below.
+            let wrapper = r_wrapper("marker_choice_table");
+            let args = eval(&format!(
+                r#"
+                local({{
+                    .Call <- function(native, .call, mode) mode
+                    {wrapper}
+                    lapply(list(NA, NULL, TRUE, c(NA, NA), NA_integer_), marker_choice_table)
+                }})
+            "#
+            ));
+            assert!(identical(
+                args.get(),
+                "list(NULL, NULL, TRUE, c(NA, NA), NA_integer_)"
+            ));
+        });
     }
 
     #[test]

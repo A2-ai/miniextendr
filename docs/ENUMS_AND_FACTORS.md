@@ -581,9 +581,23 @@ is `Absent`, `NULL` is `Present(None)`).
 
 A plain `NA` is a logical input. Even under `Option<Either<T, R>>` it
 goes to the right arm, which may accept logical values. For a choice or
-data frame, use `NULL` to leave the choice unset. If an R interface also
-treats plain `NA` as absent, normalize it with
-`if (identical(x, NA)) NULL else x` before calling the wrapper.
+data frame, use `NULL` to leave the choice unset. If your R interface
+also treats a single logical `NA` as absent, normalize it at entry to
+the generated R wrapper. This example uses the `Route` type above.
+
+```rust
+#[miniextendr(r_entry = "if (is.logical(route) && length(route) == 1L && is.na(route)) route <- NULL")]
+pub fn route_is_unset(
+    #[miniextendr(match_arg)] route: Option<Either<Route, DataFrame>>,
+) -> bool {
+    route.is_none()
+}
+```
+
+Both `route_is_unset(NA)` and `route_is_unset(NULL)` return `TRUE`.
+Other logical values, logical vectors and typed missing values such as
+`NA_integer_` keep their usual conversion rules. This entry code runs
+only through the R wrapper. Direct `.Call` and Rust calls bypass it.
 
 When a custom right arm declares an R-facing expectation through
 `TryFromSexp`, a conversion error uses that wording in the choice list.
