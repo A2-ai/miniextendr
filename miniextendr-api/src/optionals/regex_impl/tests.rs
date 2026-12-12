@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn regex_can_be_compiled() {
-    let re = Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap();
+    let re = Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").unwrap();
     assert!(re.is_match("2024-01-15"));
     assert!(!re.is_match("not-a-date"));
 }
@@ -16,21 +16,21 @@ fn regex_invalid_pattern() {
 
 #[test]
 fn try_compile_works() {
-    assert!(try_compile(r"\d+").is_ok());
+    assert!(try_compile(r"[0-9]+").is_ok());
     let pattern = String::from("[invalid");
     assert!(try_compile(&pattern).is_err());
 }
 
 #[test]
 fn rregexops_replace() {
-    let re = Regex::new(r"\d+").unwrap();
+    let re = Regex::new(r"[0-9]+").unwrap();
     assert_eq!(re.replace_first("abc123def456", "X"), "abcXdef456");
     assert_eq!(re.replace_all("abc123def456", "X"), "abcXdefX");
 }
 
 #[test]
 fn rregexops_find() {
-    let re = Regex::new(r"\d+").unwrap();
+    let re = Regex::new(r"[0-9]+").unwrap();
     assert_eq!(RRegexOps::find(&re, "abc123def"), Some("123".to_string()));
     assert_eq!(RRegexOps::find(&re, "no digits"), None);
     assert_eq!(RRegexOps::find_all(&re, "a1b2c3"), vec!["1", "2", "3"]);
@@ -47,14 +47,14 @@ fn rregexops_split() {
 
 #[test]
 fn rregexops_match() {
-    let re = Regex::new(r"\d+").unwrap();
+    let re = Regex::new(r"[0-9]+").unwrap();
     assert!(RRegexOps::is_match(&re, "has123numbers"));
     assert!(!RRegexOps::is_match(&re, "no numbers"));
 }
 
 #[test]
 fn rcapturegroups_basic() {
-    let re = Regex::new(r"(\d{4})-(\d{2})-(\d{2})").unwrap();
+    let re = Regex::new(r"([0-9]{4})-([0-9]{2})-([0-9]{2})").unwrap();
     let caps = CaptureGroups::capture(&re, "Date: 2024-01-15 here").unwrap();
 
     assert_eq!(caps.get(0), Some("2024-01-15".to_string())); // whole match
@@ -69,7 +69,7 @@ fn rcapturegroups_basic() {
 
 #[test]
 fn rcapturegroups_named() {
-    let re = Regex::new(r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})").unwrap();
+    let re = Regex::new(r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})").unwrap();
     let caps = CaptureGroups::capture(&re, "2024-01-15").unwrap();
 
     assert_eq!(caps.get_named("year"), Some("2024".to_string()));
@@ -80,14 +80,14 @@ fn rcapturegroups_named() {
 
 #[test]
 fn rcapturegroups_no_match() {
-    let re = Regex::new(r"(\d+)").unwrap();
+    let re = Regex::new(r"([0-9]+)").unwrap();
     let caps = CaptureGroups::capture(&re, "no digits");
     assert!(caps.is_none());
 }
 
 #[test]
 fn rcapturegroups_all_groups() {
-    let re = Regex::new(r"(\w+)@(\w+)\.(\w+)").unwrap();
+    let re = Regex::new(r"([a-zA-Z0-9_]+)@([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)").unwrap();
     let caps = CaptureGroups::capture(&re, "test@example.com").unwrap();
     let all = caps.all_groups();
     assert_eq!(all.len(), 4);

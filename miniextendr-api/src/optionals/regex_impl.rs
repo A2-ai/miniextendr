@@ -106,7 +106,7 @@ pub fn try_compile(pattern: &str) -> Result<Regex, regex::Error> {
 /// ```
 /// use miniextendr_api::regex_impl::{Regex, RRegexOps};
 ///
-/// let digits = Regex::new(r"\d+").unwrap();
+/// let digits = Regex::new(r"[0-9]+").unwrap();
 /// assert_eq!(RRegexOps::find_all(&digits, "a12b34"), ["12", "34"]);
 /// ```
 pub trait RRegexOps {
@@ -207,7 +207,7 @@ impl CaptureGroups {
 /// use regex::Regex;
 /// use miniextendr_api::regex_impl::{CaptureGroups, RCaptureGroups};
 ///
-/// let re = Regex::new(r"(\d{4})-(\d{2})-(\d{2})").unwrap();
+/// let re = Regex::new(r"([0-9]{4})-([0-9]{2})-([0-9]{2})").unwrap();
 /// let caps = CaptureGroups::capture(&re, "Date: 2024-01-15").unwrap();
 ///
 /// assert_eq!(caps.get(0), Some("2024-01-15".to_string()));  // whole match

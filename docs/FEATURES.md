@@ -63,7 +63,9 @@ Only `default` features are enabled automatically.
 | `tabled` | ASCII/Unicode table formatting | tabled |
 | **Arrow / DataFusion** | | |
 | `arrow` | Zero-copy R vector / data.frame to Apache Arrow array conversions | arrow-array, arrow-buffer, arrow-schema |
-| `datafusion` | SQL query engine on R data frames via DataFusion (implies `arrow`) | arrow-select, datafusion, tokio |
+| `datafusion` | Sessions and data frames (implies `arrow`) | arrow-select, datafusion, tokio |
+| `datafusion-sql` | SQL queries over Arrow batches | datafusion/sql |
+| `datafusion-default` | All upstream DataFusion defaults, including SQL | datafusion/default |
 | **Logging** | | |
 | `log` | Routes Rust `log` macros (`info!`, `warn!`, `error!`) to R console | log |
 | **Diagnostics** | | |
@@ -92,6 +94,29 @@ Forwarded to `miniextendr-macros/doc-lint`. Disable with `default-features = fal
 the lint causes issues during development.
 
 ---
+
+## Choosing dependency features
+
+Each optional integration requests only the dependency features its adapter
+needs. For example, `rand` provides R's RNG, `rand-std-rng` adds `StdRng`, and
+`rand-default` requests the complete upstream `rand` default set. Each switch
+enables its parent integration, so one name is enough.
+
+```toml
+[dependencies]
+miniextendr-api = { version = "0.1", features = ["datafusion-sql", "datafusion-parquet", "rand-std-rng"] }
+```
+
+For integrations with optional defaults, use `<crate>-default` for the whole
+set or `<crate>-<feature>` for individual defaults. Keep the integration's
+spelling and replace underscores in the upstream feature with hyphens, as
+in `rust_decimal-serde` and `rand-thread-rng`. Required features stay enabled.
+For example, the TOML adapter always needs parsing, display and Serde.
+
+For an upstream feature outside the default set, add the same crate directly
+to your package with a compatible version and `default-features = false`.
+Cargo combines requests for the same dependency, so another crate may also
+enable features. Check the resolved set with `cargo tree -e features -i datafusion`.
 
 ## Core / R Integration Features
 
@@ -185,7 +210,8 @@ Requires the `vctrs` R package to be installed. See [VCTRS.md](VCTRS.md) for the
 
 Direct Rust-R serialization with no JSON intermediate. Converts Rust structs to/from
 native R objects (named lists, atomic vectors, etc.) using serde's `Serialize` and
-`Deserialize` traits.
+`Deserialize` traits. Use `serde-std` or `serde-default` for standard-library
+types such as `HashMap` and `HashSet`.
 
 **Provides:**
 - `RSerializeNative` / `RDeserializeNative` traits
@@ -554,7 +580,8 @@ parse_uuid("not-a-uuid")
 
 ### `regex`
 
-Compiled regular expressions from R character patterns.
+Compiled regular expressions from R character patterns. Use `regex-unicode`
+or `regex-default` for Unicode classes such as `\d` and `\s` in the example below.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
@@ -1039,14 +1066,22 @@ See [ARROW.md](ARROW.md) for the full guide.
 
 ### `datafusion`
 
-SQL query engine on R data frames via Apache DataFusion. Depends on `arrow`.
-Provides `RSessionContext` for running SQL queries on R data frames.
+The base integration enables Arrow, `RSessionContext` and `RDataFrame`.
+Register Arrow batches or CSV files, wrap a DataFusion frame with
+`RDataFrame::from_inner` and collect results on a current-thread Tokio runtime.
 
-Uses Tokio internally (`current_thread` / `block_on`) -- NOT `rt-multi-thread`.
+Use `datafusion-sql` for `RSessionContext::sql`, `sql_to_batches` and
+`sql_to_record_batch`. The example R package's `datafusion` feature and
+`full-integrations` both request SQL.
 
-**Provides:**
-- `RSessionContext` -- register R data frames as tables, execute SQL
-- `execute_sql()`, `collect_to_r()` helpers
+Use `datafusion-default` for all DataFusion defaults, or combine individual
+switches from this table.
+
+| Capability | Features |
+|---|---|
+| SQL and query planning | `datafusion-sql`, `datafusion-recursive-protection` |
+| File formats and compression | `datafusion-parquet`, `datafusion-compression` |
+| Expressions | `datafusion-nested-expressions`, `datafusion-crypto-expressions`, `datafusion-datetime-expressions`, `datafusion-encoding-expressions`, `datafusion-regex-expressions`, `datafusion-string-expressions`, `datafusion-unicode-expressions` |
 
 ---
 
