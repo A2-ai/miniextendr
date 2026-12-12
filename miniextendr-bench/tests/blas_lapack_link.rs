@@ -6,7 +6,7 @@
 //! initialised R. `harness = false` (see Cargo.toml) keeps R on the main
 //! thread, as in a CLI.
 
-use miniextendr_api::linalg::{LinalgError, matrix_product, solve};
+use miniextendr_api::linalg::{LinalgError, matrix_product, solve, symmetric_eigen};
 use miniextendr_api::sys::{dgemm_, dgesv_};
 use std::os::raw::c_int;
 
@@ -83,6 +83,9 @@ fn main() {
         solve(2, 1, &[1.0, 2.0, 2.0, 4.0], &[1.0, 1.0]),
         Err(LinalgError::Singular { index: 2 })
     );
+
+    let eigen = symmetric_eigen(2, &[3.0, 0.0, 0.0, 1.0], false).unwrap();
+    assert_eq!(eigen.values, [1.0, 3.0]);
 
     println!("blas_lapack_link: R's BLAS/LAPACK linked and callable from a dependent binary");
 }

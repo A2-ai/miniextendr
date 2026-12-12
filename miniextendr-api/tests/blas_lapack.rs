@@ -1,5 +1,5 @@
 //! Integration tests for the `R_ext/BLAS.h` / `R_ext/Lapack.h` declarations
-//! in `miniextendr_api::sys` (`dgemm_`, `dgesv_`) and the safe adapters in
+//! in `miniextendr_api::sys` (`dgemm_`, `dgesv_`, `dsyev_`) and the safe adapters in
 //! `miniextendr_api::linalg`, against R's BLAS/LAPACK in an embedded R.
 //!
 //! Products are checked three ways: against products worked out by hand,
@@ -19,9 +19,9 @@
 mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
-use miniextendr_api::linalg::{LinalgError, matrix_product, solve};
+use miniextendr_api::linalg::{LinalgError, matrix_product, solve, symmetric_eigen};
 use miniextendr_api::r_str;
-use miniextendr_api::sys::{dgemm_, dgesv_};
+use miniextendr_api::sys::{dgemm_, dgesv_, dsyev_};
 use std::os::raw::{c_char, c_int};
 
 #[test]
@@ -41,6 +41,9 @@ fn blas_lapack_suite() {
         solve_singular();
         solve_zero_sizes();
         solve_rejects_bad_input();
+        dsyev_reads_the_selected_triangle();
+        symmetric_eigen_matches_r();
+        symmetric_eigen_edge_cases();
     });
 }
 
@@ -480,6 +483,102 @@ fn solve_rejects_bad_input() {
             value: too_big
         })
     );
+}
+
+// endregion
+
+// region: symmetric eigenproblems
+
+fn dsyev_reads_the_selected_triangle() {
+    for (triangle, mut a) in [(c"U", [2., 90., 1., 2.]), (c"L", [2., 1., 90., 2.])] {
+        let mut values = [0.; 2];
+        let mut work = [0.; 5];
+        let mut info = -1;
+        // SAFETY: n = lda = 2 and work holds 3*n-1 doubles. Both flags
+        // are valid and each has a hidden length of one.
+        unsafe {
+            dsyev_(
+                c"N".as_ptr(),
+                triangle.as_ptr(),
+                &2,
+                a.as_mut_ptr(),
+                &2,
+                values.as_mut_ptr(),
+                work.as_mut_ptr(),
+                &5,
+                &mut info,
+                1,
+                1,
+            );
+        }
+        assert_eq!(info, 0);
+        assert!((values[0] - 1.).abs() < 1e-14);
+        assert!((values[1] - 3.).abs() < 1e-14);
+    }
+}
+
+fn symmetric_eigen_matches_r() {
+    // The second matrix has a repeated eigenvalue. Compare the reconstructed
+    // matrix and orthogonality instead of fixing signs or a particular basis.
+    for expr in [
+        "matrix(c(2,1,-1, 1,3,2, -1,2,4), 3)",
+        "diag(3) + matrix(1, 3, 3)",
+    ] {
+        let a = r_reals(expr);
+        let before = a.clone();
+        let expected = r_reals(&format!("rev(eigen({expr}, symmetric = TRUE)$values)"));
+        for vectors in [false, true] {
+            let result = symmetric_eigen(3, &a, vectors).unwrap();
+            assert_eq!(a, before);
+            assert_eq!(result.values.len(), 3);
+            for (value, want) in result.values.iter().zip(&expected) {
+                assert!((value - want).abs() < 1e-12);
+            }
+            assert_eq!(result.vectors.is_some(), vectors);
+            if let Some(q) = result.vectors {
+                assert_eq!(q.len(), 9);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let dot: f64 = (0..3).map(|k| q[k + i * 3] * q[k + j * 3]).sum();
+                        let entry: f64 = (0..3)
+                            .map(|k| q[i + k * 3] * result.values[k] * q[j + k * 3])
+                            .sum();
+                        assert!((dot - f64::from(i == j)).abs() < 1e-12);
+                        assert!((entry - a[i + j * 3]).abs() < 1e-12);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn symmetric_eigen_edge_cases() {
+    for vectors in [false, true] {
+        let empty = symmetric_eigen(0, &[], vectors).unwrap();
+        assert!(empty.values.is_empty());
+        assert_eq!(empty.vectors, vectors.then(Vec::new));
+    }
+    let scalar = symmetric_eigen(1, &[-1e200], true).unwrap();
+    assert_eq!(scalar.values, [-1e200]);
+    assert_eq!(scalar.vectors, Some(vec![1.]));
+    assert_eq!(
+        symmetric_eigen(2, &[1., 1., 0., 2.], true),
+        Err(LinalgError::NotSymmetric)
+    );
+    for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(
+            symmetric_eigen(2, &[1., bad, bad, 1.], false),
+            Err(LinalgError::NonFiniteMatrix)
+        );
+    }
+    assert!(matches!(
+        symmetric_eigen(2, &[0.; 3], false),
+        Err(LinalgError::LengthMismatch { .. })
+    ));
+    assert!(matches!(
+        symmetric_eigen(usize::MAX, &[], false),
+        Err(LinalgError::DimensionTooLarge { .. })
+    ));
 }
 
 // endregion

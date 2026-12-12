@@ -1,15 +1,11 @@
-//! Matrix product and square linear solve through R's own BLAS and LAPACK
-//! (`blas-lapack` feature).
+//! Matrix products, linear solves and symmetric eigendecomposition through
+//! R's own BLAS and LAPACK (`blas-lapack` feature).
 //!
-//! [`matrix_product`] and [`solve`] wrap [`dgemm_`](crate::sys::dgemm_) and
-//! [`dgesv_`](crate::sys::dgesv_): the BLAS and LAPACK R itself was built
-//! with, so a package gets R's numerics (and whatever optimised BLAS the R
-//! installation uses) without bundling a second library.
+//! [`matrix_product`], [`solve`] and [`symmetric_eigen`] wrap [`sys::dgemm_`],
+//! [`sys::dgesv_`] and [`sys::dsyev_`]. They accept column-major `f64`
+//! buffers and return owned results.
 //!
-//! Both take column-major `f64` buffers with their dimensions and return a
-//! new column-major `Vec<f64>`:
-//!
-//! - The inputs are borrowed and never modified. `solve` factors copies.
+//! - The inputs are borrowed and never modified. The LAPACK routines work on copies.
 //! - Every dimension is checked against R's 32-bit BLAS/LAPACK INTEGER and
 //!   every buffer length against its dimensions, with overflow-checked
 //!   arithmetic, before any Fortran call. R's `xerbla`, which raises an R
@@ -38,9 +34,9 @@
 use std::fmt;
 use std::os::raw::c_int;
 
-use crate::sys;
+use crate::{TryCoerce, sys};
 
-/// Why [`matrix_product`] or [`solve`] refused its input or failed.
+/// Why a BLAS or LAPACK adapter refused its input or failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinalgError {
     /// A dimension exceeds R's 32-bit BLAS/LAPACK INTEGER (`i32::MAX`).
@@ -70,10 +66,25 @@ pub enum LinalgError {
         /// 1-based index of the zero pivot.
         index: usize,
     },
-    /// DGESV reported argument `position` (1-based) as invalid (`INFO < 0`).
+    /// The matrix supplied to [`symmetric_eigen`] contains a non-finite value.
+    NonFiniteMatrix,
+    /// The two triangles of the matrix differ.
+    NotSymmetric,
+    /// The required LAPACK workspace is too large or its query was invalid.
+    InvalidWorkspace,
+    /// DSYEV did not converge (`INFO > 0`).
+    NonConvergence {
+        /// Number of off-diagonal entries that did not converge to zero.
+        remaining: usize,
+    },
+    /// DSYEV returned non-finite values or vectors, or unsorted eigenvalues.
+    InvalidEigenOutput,
+    /// LAPACK reported argument `position` (1-based) as invalid (`INFO < 0`).
     /// Under R this is not reached: R's `xerbla` raises an R error first,
     /// and the arguments are validated before the call anyway.
     InvalidArgument {
+        /// LAPACK routine that rejected the argument.
+        routine: &'static str,
         /// 1-based position of the invalid argument.
         position: usize,
     },
@@ -101,8 +112,16 @@ impl fmt::Display for LinalgError {
                 f,
                 "matrix is exactly singular: U[{index},{index}] = 0 (DGESV)"
             ),
-            Self::InvalidArgument { position } => {
-                write!(f, "DGESV reported argument {position} as invalid")
+            Self::NonFiniteMatrix => f.write_str("the matrix must contain only finite numbers"),
+            Self::NotSymmetric => f.write_str("the matrix must be symmetric"),
+            Self::InvalidWorkspace => f.write_str("invalid DSYEV workspace size"),
+            Self::NonConvergence { remaining } => write!(
+                f,
+                "DSYEV failed to converge ({remaining} off-diagonal entries remaining)"
+            ),
+            Self::InvalidEigenOutput => f.write_str("DSYEV returned an invalid eigendecomposition"),
+            Self::InvalidArgument { routine, position } => {
+                write!(f, "{routine} reported argument {position} as invalid")
             }
         }
     }
@@ -261,7 +280,121 @@ pub fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<Vec<f64>, Li
         0 => Ok(x),
         1.. => Err(LinalgError::Singular { index: position() }),
         _ => Err(LinalgError::InvalidArgument {
+            routine: "DGESV",
             position: position(),
         }),
     }
 }
+
+/// Owned result of [`symmetric_eigen`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SymmetricEigen {
+    /// All eigenvalues in ascending order, including multiplicities.
+    pub values: Vec<f64>,
+    /// When requested, orthonormal eigenvectors in column-major order.
+    /// Column `i` corresponds to `values[i]`. Signs and the choice of basis
+    /// for a repeated eigenvalue may vary between LAPACK implementations.
+    pub vectors: Option<Vec<f64>>,
+}
+
+/// Compute all eigenvalues of an `n` by `n` real symmetric matrix using
+/// R's LAPACK (DSYEV). Set `vectors` to also compute eigenvectors.
+///
+/// `a` is column-major and both triangles must agree exactly. DSYEV reads
+/// the upper triangle of a private copy. The eigenvalues are ascending,
+/// the reverse of R's `eigen(symmetric = TRUE)` order. For `n = 0` each
+/// requested buffer is empty and no LAPACK routine is called.
+///
+/// # Errors
+///
+/// Returns [`LinalgError`] for invalid dimensions or length, non-finite
+/// or asymmetric input, an invalid workspace size, failed convergence or
+/// invalid output. No partial results are returned.
+///
+/// # Panics
+///
+/// Off R's main thread when calling [`sys::dsyev_`].
+pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEigen, LinalgError> {
+    let order = blas_int("n", n)?;
+    check_len("a", n, n, a)?;
+    if n == 0 {
+        return Ok(SymmetricEigen {
+            values: Vec::new(),
+            vectors: vectors.then(Vec::new),
+        });
+    }
+    if !a.iter().all(|x| x.is_finite()) {
+        return Err(LinalgError::NonFiniteMatrix);
+    }
+    for j in 0..n {
+        for i in 0..j {
+            if a[i + j * n] != a[j + i * n] {
+                return Err(LinalgError::NotSymmetric);
+            }
+        }
+    }
+
+    let minimum = order.checked_mul(3).ok_or(LinalgError::InvalidWorkspace)? - 1;
+    let jobz = if vectors { c"V" } else { c"N" };
+    let mut matrix = a.to_vec();
+    let mut values = vec![f64::NAN; n];
+    let mut run = |work: &mut [f64], lwork: c_int| {
+        let mut info = 0;
+        // SAFETY: n is positive, lda = n and all buffers are disjoint.
+        // The query writes one double. The second call gets the checked
+        // workspace size, at least 3*n-1. Both flags have length one.
+        unsafe {
+            sys::dsyev_(
+                jobz.as_ptr(),
+                c"U".as_ptr(),
+                &order,
+                matrix.as_mut_ptr(),
+                &order,
+                values.as_mut_ptr(),
+                work.as_mut_ptr(),
+                &lwork,
+                &mut info,
+                1,
+                1,
+            );
+        }
+        dsyev_status(info)
+    };
+
+    let mut query = [0.0];
+    run(&mut query, -1)?;
+    let lwork: c_int = query[0]
+        .try_coerce()
+        .map_err(|_| LinalgError::InvalidWorkspace)?;
+    if lwork < minimum {
+        return Err(LinalgError::InvalidWorkspace);
+    }
+    let len = usize::try_from(lwork).map_err(|_| LinalgError::InvalidWorkspace)?;
+    run(&mut vec![0.0; len], lwork)?;
+
+    if !values.is_sorted()
+        || !values.iter().all(|v| v.is_finite())
+        || (vectors && !matrix.iter().all(|v| v.is_finite()))
+    {
+        return Err(LinalgError::InvalidEigenOutput);
+    }
+    Ok(SymmetricEigen {
+        values,
+        vectors: vectors.then_some(matrix),
+    })
+}
+
+fn dsyev_status(info: c_int) -> Result<(), LinalgError> {
+    let count = usize::try_from(info.unsigned_abs()).expect("a c_int magnitude fits usize");
+    match info {
+        0 => Ok(()),
+        1.. => Err(LinalgError::NonConvergence { remaining: count }),
+        _ => Err(LinalgError::InvalidArgument {
+            routine: "DSYEV",
+            position: count,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests;

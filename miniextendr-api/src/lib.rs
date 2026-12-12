@@ -155,7 +155,7 @@
 //! |---------|-------|-------------|
 //! | `ndarray` | `Array1`–`Array6`, `ArrayD`, views | R vectors/matrices ↔ ndarray |
 //! | `nalgebra` | `DVector`, `DMatrix` | R vectors/matrices ↔ nalgebra |
-//! | `blas-lapack` | `linalg::{matrix_product, solve}`, `sys::{dgemm_, dgesv_}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
+//! | `blas-lapack` | `linalg::{matrix_product, solve, symmetric_eigen}`, `sys::{dgemm_, dgesv_, dsyev_}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
 //!
 //! ### Serialization
 //!
@@ -834,7 +834,7 @@ pub use typed_list::{
 // External pointer module - Box-like owned pointer wrapping R's EXTPTRSXP
 pub mod externalptr;
 
-// Matrix product / linear solve through R's own BLAS and LAPACK
+// Matrix products, linear solves and symmetric eigenproblems through R’s BLAS and LAPACK
 #[cfg(feature = "blas-lapack")]
 pub mod linalg;
 

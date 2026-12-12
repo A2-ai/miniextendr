@@ -1894,9 +1894,8 @@ unsafe extern "C-unwind" {
 //
 // The BLAS and LAPACK that R itself was built with (`libRblas` / `libRlapack`
 // or an external library chosen at R's configure time). `tools:::funAPI()`
-// lists `dgemm_` (`R_ext/BLAS.h`) and `dgesv_` (`R_ext/Lapack.h`) as `api` in
-// R 4.6.1 and R-devel 4.7.0, neither is in `tools:::nonAPI` (R 4.4 to 4.7),
-// and R's BLAS/LAPACK export both from the R 4.4 floor on. The `blas-lapack`
+// lists `dgemm_` (`R_ext/BLAS.h`), `dgesv_` and `dsyev_` (`R_ext/Lapack.h`)
+// as API. All three are declared on the R 4.4 floor. The `blas-lapack`
 // feature gates them only because they live in libraries a package must link
 // itself: `PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`.
 //
@@ -2071,6 +2070,37 @@ unsafe extern "C-unwind" {
         b: *mut f64,
         ldb: *const ::std::os::raw::c_int,
         info: *mut ::std::os::raw::c_int,
+    );
+
+    /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.
+    ///
+    /// `jobz` selects eigenvalues alone (`N`) or also eigenvectors (`V`).
+    /// `uplo` selects the upper (`U`) or lower (`L`) triangle. On success
+    /// `w` holds ascending values and, for `V`, the columns of `a` hold
+    /// their orthonormal eigenvectors. Positive `info` means nonconvergence.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread with valid, non-overlapping buffers. Supply
+    /// one character per flag and pass 1 for both hidden lengths. For
+    /// `n >= 0`, `a` holds `lda * n` column-major doubles with `lda >= max(1,n)`,
+    /// `w` holds `n` doubles, and `work` holds `lwork >= max(1,3*n-1)` doubles.
+    /// A workspace query (`lwork = -1`) needs just one writable double in
+    /// `work`. R's `xerbla` can raise an R error on invalid arguments. See
+    /// [`crate::linalg::symmetric_eigen`] for the checked buffer interface.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dsyev_(
+        jobz: *const ::std::os::raw::c_char,
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        w: *mut f64,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobz_len: FC_LEN_T,
+        uplo_len: FC_LEN_T,
     );
 }
 
