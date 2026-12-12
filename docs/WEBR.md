@@ -384,9 +384,9 @@ rig-installed arm64 `R` on `PATH` (see "arm64-native dev image" below).
   name). Two R packages whose *crates* share a name still collide, but that
   would take a deliberate `[lib] name` mismatch, since the scaffold derives crate
   name from package name, and R refuses to load two same-named packages
-  anyway. (miniextendr-api's own `#[no_mangle]` exports are byte-identical
-  across packages and remain a theoretical interposition surface, tracked
-  separately in #1310.)
+  anyway. On wasm, Rust calls the runtime initialization and registration
+  functions directly. R's per-package C-callable table stores the addresses
+  of `mx_wrap`, `mx_get` and `mx_query` (#1310).
 - **`linkme` does not support `wasm32-*` targets.** `linkme-impl` emits a
   `unsupported_platform` compile error for any `target_os` outside its
   whitelist. miniextendr leans on `linkme::distributed_slice` for runtime
@@ -653,6 +653,16 @@ module's symbol winning the GOT. This is the only CI
 coverage of the **template** copies of the wasm branches in `configure.ac` /
 `Makevars.in` / `build.rs` (`minirextendr/inst/templates/rpkg/`). Before it,
 a template-only regression could only surface for end users.
+
+Before loading the packages, the smoke compares the exports in their linked
+side modules. Repeated `C_`, `mx_` or `miniextendr_` exports fail the check,
+except for the archive anchors. The C stub's `miniextendr_anchor` points
+to the empty `miniextendr_force_link` function to pull the package archive
+member into the link. The hosted job saves
+the export count for each package and every shared export with its owners
+and WebAssembly kinds in the `webr-export-inventory` JSON artifact (#1310).
+Built-in ALTREP registrations must be absent from the export tables. Each
+package’s snapshot refers to those functions by their Rust module paths.
 
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage

@@ -78,7 +78,7 @@ pub(crate) fn warn_native_translation() {
 /// Initialize / snapshot R's encoding state.
 ///
 /// Intended to be called once from `R_init_*` (package init).
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_encoding_init() {
     let _ = ENCODING_INFO.get_or_init(|| {
         #[cfg(feature = "nonapi")]
