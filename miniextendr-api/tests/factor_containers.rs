@@ -8,7 +8,52 @@ mod r_test_utils;
 
 use miniextendr_api::factor::build_factor_with_levels;
 use miniextendr_api::gc_protect::OwnedProtect;
-use miniextendr_api::{IntoR, MatchArg, RFactor, RNativeType, SEXP, SexpExt, TryFromSexp};
+use miniextendr_api::{
+    FactorCodes, IntoR, MatchArg, RFactor, RNativeType, SEXP, SexpExt, TryFromSexp,
+};
+
+#[test]
+fn reading_codes_is_explicit_and_preserves_na() {
+    r_test_utils::with_r_thread(|| {
+        let factor = unsafe {
+            OwnedProtect::new(build_factor_with_levels(&[2, i32::R_NA, 1, 2], &["z", "a"]))
+        };
+        let codes = FactorCodes::try_from_sexp(factor.get()).unwrap();
+        assert_eq!(codes.0, [Some(2), None, Some(1), Some(2)]);
+        assert!(Vec::<i32>::try_from_sexp(factor.get()).is_err());
+        assert!(Vec::<Option<i32>>::try_from_sexp(factor.get()).is_err());
+        let plain = unsafe { OwnedProtect::new(vec![0i32, -1, i32::R_NA].into_sexp()) };
+        assert_eq!(
+            FactorCodes::try_from_sexp(plain.get()).unwrap().0,
+            [Some(0), Some(-1), None]
+        );
+        let empty = unsafe { OwnedProtect::new(build_factor_with_levels(&[], &["z"])) };
+        assert!(
+            FactorCodes::try_from_sexp(empty.get())
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        let text = unsafe { OwnedProtect::new("x".into_sexp()) };
+        let error = FactorCodes::try_from_sexp(text.get()).unwrap_err();
+        assert_eq!(error.r_reason(true), "got character");
+        assert_eq!(error.r_reason(false), "expected integer, got character");
+    });
+}
+
+#[test]
+fn compact_integer_codes_are_owned_after_the_input_is_released() {
+    use miniextendr_api::expression::r_eval_str_global;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let compact = OwnedProtect::new(r_eval_str_global("1:4").unwrap());
+        assert!(compact.get().is_altrep());
+        let codes = FactorCodes::try_from_sexp(compact.get()).unwrap();
+        drop(compact);
+        r_eval_str_global("gc()").unwrap();
+        assert_eq!(codes.0, [Some(1), Some(2), Some(3), Some(4)]);
+    });
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, RFactor)]
 enum Color {
