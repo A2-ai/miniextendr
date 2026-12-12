@@ -1710,10 +1710,11 @@ pub fn has_any(x: SEXP) -> bool {
 
 // endregion
 
-// region: MXL305 — raw R evaluation in a #[miniextendr] body
-
-/// Lint `src` as a one-file crate and return the MXL305 diagnostics.
-fn mxl305(src: &str) -> Vec<miniextendr_lint::Diagnostic> {
+/// Lint `src` as a one-file crate and return diagnostics of the requested kind.
+fn diagnostics_for(
+    src: &str,
+    code: miniextendr_lint::LintCode,
+) -> Vec<miniextendr_lint::Diagnostic> {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
     fs::create_dir(&src_dir).unwrap();
@@ -1723,8 +1724,14 @@ fn mxl305(src: &str) -> Vec<miniextendr_lint::Diagnostic> {
     report
         .diagnostics
         .into_iter()
-        .filter(|d| format!("{}", d.code) == "MXL305")
+        .filter(|d| d.code == code)
         .collect()
+}
+
+// region: MXL305 — raw R evaluation in a #[miniextendr] body
+
+fn mxl305(src: &str) -> Vec<miniextendr_lint::Diagnostic> {
+    diagnostics_for(src, miniextendr_lint::LintCode::MXL305)
 }
 
 /// The 1-based lines MXL305 flags in `src`.
@@ -1971,6 +1978,91 @@ pub fn fixture(f: SEXP) {
         lines.is_empty(),
         "MXL305 must honour `// mxl::allow(MXL305)`, got {lines:?}"
     );
+}
+
+// endregion
+
+// region: MXL306 — transient CHARSXP
+
+#[test]
+fn mxl306_reports_the_binding_before_the_vector_allocation() {
+    let diagnostics = diagnostics_for(
+        r#"
+fn timezone(text: &str) {
+    unsafe {
+        let tz = crate::SEXP::charsxp(text);
+        let out = sys::Rf_allocVector(STRSXP, 1);
+        let _guard = crate::OwnedProtect::new(out);
+        out.set_string_elt(0, tz);
+    }
+}
+fn bytes() {
+    let ch: SEXP = unsafe { sys::Rf_mkCharLenCE_unchecked(ptr, n, CE_UTF8) };
+    let out = unsafe { Rf_protect(Rf_allocVector_unchecked(STRSXP, 1)) };
+    unsafe { SET_STRING_ELT(out, 0, ch) };
+}
+"#,
+        miniextendr_lint::LintCode::MXL306,
+    );
+    assert_eq!(
+        diagnostics.iter().map(|d| d.line).collect::<Vec<_>>(),
+        [4, 11]
+    );
+    assert!(diagnostics[0].message.contains("`tz`"));
+    assert!(
+        diagnostics[0]
+            .help
+            .as_ref()
+            .unwrap()
+            .contains("OwnedProtect")
+    );
+}
+
+#[test]
+fn mxl306_reports_each_string_created_before_its_destination() {
+    let diagnostics = diagnostics_for(
+        r#"
+fn fixtures() {
+    let first = SEXP::charsxp("a");
+    let bytes: &[u8] = &[0xe9];
+    let second = Rf_mkCharLenCE(bytes.as_ptr(), 1, CE_LATIN1);
+    let first_out = Rf_protect(Rf_allocVector(STRSXP, 1));
+    first_out.set_string_elt(0, first);
+    let second_out = Rf_protect(Rf_allocVector(STRSXP, 1));
+    second_out.set_string_elt(0, second);
+}
+"#,
+        miniextendr_lint::LintCode::MXL306,
+    );
+    assert_eq!(
+        diagnostics.iter().map(|d| d.line).collect::<Vec<_>>(),
+        [3, 5]
+    );
+}
+
+#[test]
+fn mxl306_skips_rooted_attached_shadowed_and_suppressed_strings() {
+    let diagnostics = diagnostics_for(
+        r#"
+fn strings() {
+    let a = SEXP::charsxp(text);
+    let _guard = OwnedProtect::new(a);
+    let b = Rf_mkChar(ptr);
+    out.set_string_elt(0, b);
+    let c = scope.protect_raw(Rf_mkCharCE(ptr, CE_UTF8));
+    let d = SEXP::charsxp(text);
+    let d = existing;
+    let e = Other::charsxp(text);
+    // mxl::allow(MXL306)
+    let f = sys::Rf_mkCharLen(ptr, len);
+    let g = SEXP::charsxp(text); // mxl::allow(MXL306)
+    let out = Rf_allocVector(STRSXP, 1);
+    consume(a, b, c, d, e, f, g);
+}
+"#,
+        miniextendr_lint::LintCode::MXL306,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 // endregion

@@ -215,6 +215,8 @@ pub struct FileData {
     /// (or their `_unchecked` forms) inside [`miniextendr_bodies`](Self::miniextendr_bodies):
     /// (function_name, line_number). (MXL305)
     pub raw_r_eval_calls: Vec<(String, usize)>,
+    /// CHARSXPs first used after another R allocation (binding, line). MXL306.
+    pub transient_charsxps: Vec<(String, usize)>,
 
     /// `pkg::topic` links in the roxygen-bound doc text of `#[miniextendr]`
     /// items. (MXL204)
@@ -535,8 +537,13 @@ fn parse_file(path: &Path) -> Result<FileData, String> {
     hand_built.visit_file(&parsed);
     data.hand_built_types = hand_built.types;
 
-    // Both raw-source scanners need the line-split for is_suppressed look-behind.
+    // The scanners share this line split for is_suppressed look-behind.
     let lines: Vec<&str> = src.lines().collect();
+    if src.contains("charsxp") || src.contains("Rf_mkChar") {
+        data.transient_charsxps = crate::rules::transient_charsxp::collect(&parsed);
+        data.transient_charsxps
+            .retain(|(_, line)| !is_suppressed(&lines, *line - 1, "MXL306"));
+    }
     scan_rf_error_calls(&lines, &mut data);
     scan_ffi_unchecked_calls(&lines, &mut data);
     scan_vec_into_sexp_calls(&lines, &mut data);

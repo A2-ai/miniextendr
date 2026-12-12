@@ -204,22 +204,20 @@ unsafe fn init_fixtures_once() {
         };
         use miniextendr_api::{SEXPTYPE, SexpExt};
 
-        // UTF-8 string.
+        // Protect each parent before creating its CHARSXP. R's string cache
+        // alone cannot keep the child alive across the vector allocation.
+        let utf8_strsxp = Rf_protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
         let utf8_charsxp = SEXP::charsxp("hello");
+        utf8_strsxp.set_string_elt(0, utf8_charsxp);
 
         // Latin-1 "café" (0xE9).
+        let latin1_strsxp = Rf_protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
         let latin1_bytes: &[u8] = &[0x63, 0x61, 0x66, 0xE9];
         let latin1_charsxp = Rf_mkCharLenCE(
             latin1_bytes.as_ptr().cast::<c_char>(),
-            latin1_bytes.len() as i32,
+            i32::try_from(latin1_bytes.len()).expect("four bytes fit in an R string length"),
             cetype_t::CE_LATIN1,
         );
-
-        // STRSXP(1) wrappers to mirror the `TryFromSexp` path.
-        let utf8_strsxp = Rf_protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
-        utf8_strsxp.set_string_elt(0, utf8_charsxp);
-
-        let latin1_strsxp = Rf_protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
         latin1_strsxp.set_string_elt(0, latin1_charsxp);
 
         // Pre-allocate vectors for each size in SIZES

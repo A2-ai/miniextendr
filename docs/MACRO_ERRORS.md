@@ -55,6 +55,7 @@ written.
 | **MXL302** | `into_sexp()` inside a `vec!`/array literal (unprotected SEXPs across allocations) | Protect each element through a `ProtectScope`, or use the `IntoList` / `DataFrameRow` derives |
 | **MXL304** | Call to, or declaration of, R's non-API `ATTRIB` / `SET_ATTRIB` | `SexpExt::has_attributes()`, `is_identical()`, `get_attr()` / `set_attr()`, or `DUPLICATE_ATTRIB` |
 | **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts at entry with `#[miniextendr(check_interrupt)]` or inside a loop with `miniextendr_api::check_user_interrupt()` |
+| **MXL306** | A local CHARSXP crosses an R allocation before its first use | Protect the parent vector before creating the string, or protect the string immediately |
 
 #### MXL300: Direct Rf_error calls
 
@@ -93,9 +94,25 @@ For interrupts, `#[miniextendr(check_interrupt)]` checks once, before the argume
 
 **When the jump is intentional** (a fixture that tests R's own longjmp), suppress with `// mxl::allow(MXL305)`.
 
+#### MXL306 prevents transient string loss
+
+R can reclaim a string held only in its string cache. Allocate and protect
+the containing vector before making the string, then attach it immediately.
+
+```rust
+let vector = unsafe { OwnedProtect::new(sys::Rf_allocVector(SEXPTYPE::STRSXP, 1)) };
+vector.get().set_string_elt(0, SEXP::charsxp(text));
+```
+
+The warning points at a local bound directly to `SEXP::charsxp` or
+`Rf_mkChar*`. It looks for a separate allocation or `R_gc()` before
+the first use of that binding in the same block. It stops at branching,
+shadowing or macros. A clean lint run cannot establish GC safety for code
+that allocates indirectly, for example through a helper.
+
 ## Inline Suppression
 
-MXL300, MXL301, MXL302, MXL304 and MXL305 support inline suppression via `// mxl::allow(...)` comments. The suppression comment can appear:
+MXL300, MXL301, MXL302, MXL304, MXL305 and MXL306 support inline suppression via `// mxl::allow(...)` comments. Place the comment in either location below.
 
 1. **On the same line** (trailing comment):
 
@@ -145,7 +162,7 @@ unsafe {
 
 - Prefix: `// mxl::allow(`
 - Codes: comma-separated, whitespace around commas is ignored
-- Only `MXL300`, `MXL301`, `MXL302`, `MXL304` and `MXL305` are suppressible this way; `MXL121` takes the comment on the impl block's header instead (see its row above)
+- For `MXL121`, place the comment on the impl block's header (see its row above).
 
 ## Common Proc-Macro Errors
 
