@@ -1211,6 +1211,7 @@ pub use rarray::{RArray, RArray3D, RMatrix, RVector};
 /// Direct R serialization via serde (no JSON intermediate).
 ///
 /// Provides efficient type-preserving conversions between Rust types and native R objects:
+/// - [`AsDeserialize<T>`][serde::AsDeserialize] - Read an owned `Deserialize` argument from native R data
 /// - [`AsSerialize<T>`][serde::AsSerialize] - Wrapper for returning `Serialize` types from `#[miniextendr]` functions
 /// - [`RSerializeNative`][serde::RSerializeNative] - Convert Rust → R (struct → named list)
 /// - [`RDeserializeNative`][serde::RDeserializeNative] - Convert R → Rust (named list → struct)
