@@ -207,3 +207,95 @@ fn tuple_row_output_batches_every_row_through_vec_option_and_box() {
         }
     });
 }
+
+#[test]
+fn map_values_keep_their_errors_and_later_values_are_visited() {
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            for optional in [false, true] {
+                let visits = Rc::new(RefCell::new(Vec::new()));
+                let map: std::collections::BTreeMap<_, _> = ["one", "two", "z"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, key)| {
+                        (
+                            key.to_owned(),
+                            Field {
+                                index: i + 1,
+                                refuse: i < 2,
+                                visits: Rc::clone(&visits),
+                            },
+                        )
+                    })
+                    .collect();
+                let result = if optional {
+                    convert(Some(map), unchecked)
+                } else {
+                    convert(map, unchecked)
+                };
+                let failed = assert_error(result, "field refused (elements 1, 2)");
+                assert_eq!(failed.class(), ["field_refused"]);
+                assert_eq!(
+                    failed
+                        .elements()
+                        .iter()
+                        .map(|e| (e.index(), e.key()))
+                        .collect::<Vec<_>>(),
+                    [([1].as_slice(), Some("one")), ([2].as_slice(), Some("two"))]
+                );
+                assert_eq!(
+                    *visits.borrow(),
+                    [(1, unchecked), (2, unchecked), (3, unchecked)]
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn unchecked_map_returns_use_the_value_unchecked_conversion() {
+    r_test_utils::with_r_thread(|| {
+        for optional in [false, true] {
+            let visits = Rc::new(RefCell::new(Vec::new()));
+            let field = Field {
+                index: 1,
+                refuse: false,
+                visits: Rc::clone(&visits),
+            };
+            let map = std::collections::BTreeMap::from([("one".to_owned(), field)]);
+            unsafe {
+                if optional {
+                    Some(map).into_sexp_unchecked()
+                } else {
+                    map.into_sexp_unchecked()
+                }
+            };
+            assert_eq!(*visits.borrow(), [(1, true)]);
+        }
+    });
+}
+
+#[test]
+fn hash_map_rows_keep_keys_regardless_of_iteration_order() {
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let map = std::collections::HashMap::from([
+                ("left".to_owned(), OtherFailure),
+                ("right".to_owned(), OtherFailure),
+            ]);
+            let error = convert(vec![None, Some(map)], unchecked).unwrap_err();
+            let IntoRError::Elements(failed) = error else {
+                panic!("expected failed entries")
+            };
+            let mut keys = failed
+                .elements()
+                .iter()
+                .map(|entry| entry.key().unwrap())
+                .collect::<Vec<_>>();
+            keys.sort_unstable();
+            assert_eq!(keys, ["left", "right"]);
+            assert_eq!(failed.elements()[0].index(), [2, 1]);
+            assert_eq!(failed.elements()[1].index(), [2, 2]);
+        }
+    });
+}
