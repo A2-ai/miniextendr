@@ -2136,7 +2136,11 @@ unsafe extern "C-unwind" {
     /// # Parameters
     ///
     /// - `nelem`: Number of long double elements to allocate
-    pub fn R_allocLD(nelem: usize) -> *mut f64; // Note: f64 is close enough for most uses
+    ///
+    /// The pointer is opaque because C's `long double` has a platform-specific
+    /// size and alignment. Pass it to C or cast it to a type matching the
+    /// target's `long double` before indexing the array.
+    pub fn R_allocLD(nelem: usize) -> *mut ::std::os::raw::c_void;
 
     /// S compatibility: allocate zeroed memory on R's memory stack.
     ///
@@ -2220,8 +2224,8 @@ unsafe extern "C-unwind" {
     /// - `a`: Pointer to double array (sorted in place, descending)
     /// - `ib`: Pointer to integer array (permuted alongside `a`)
     /// - `n`: Number of elements
-    #[doc(alias = "Rf_revsort")]
-    pub fn revsort(a: *mut f64, ib: *mut ::std::os::raw::c_int, n: ::std::os::raw::c_int);
+    #[doc(alias = "revsort")]
+    pub fn Rf_revsort(a: *mut f64, ib: *mut ::std::os::raw::c_int, n: ::std::os::raw::c_int);
 
     /// Sort doubles with index array.
     ///
@@ -2243,8 +2247,8 @@ unsafe extern "C-unwind" {
     /// - `x`: Pointer to integer array
     /// - `n`: Number of elements
     /// - `k`: Target position (0-indexed)
-    #[doc(alias = "Rf_iPsort")]
-    pub fn iPsort(
+    #[doc(alias = "iPsort")]
+    pub fn Rf_iPsort(
         x: *mut ::std::os::raw::c_int,
         n: ::std::os::raw::c_int,
         k: ::std::os::raw::c_int,
@@ -2257,8 +2261,8 @@ unsafe extern "C-unwind" {
     /// - `x`: Pointer to double array
     /// - `n`: Number of elements
     /// - `k`: Target position (0-indexed)
-    #[doc(alias = "Rf_rPsort")]
-    pub fn rPsort(x: *mut f64, n: ::std::os::raw::c_int, k: ::std::os::raw::c_int);
+    #[doc(alias = "rPsort")]
+    pub fn Rf_rPsort(x: *mut f64, n: ::std::os::raw::c_int, k: ::std::os::raw::c_int);
 
     /// Partial sort complex numbers.
     ///
@@ -2267,8 +2271,8 @@ unsafe extern "C-unwind" {
     /// - `x`: Pointer to Rcomplex array
     /// - `n`: Number of elements
     /// - `k`: Target position (0-indexed)
-    #[doc(alias = "Rf_cPsort")]
-    pub fn cPsort(x: *mut Rcomplex, n: ::std::os::raw::c_int, k: ::std::os::raw::c_int);
+    #[doc(alias = "cPsort")]
+    pub fn Rf_cPsort(x: *mut Rcomplex, n: ::std::os::raw::c_int, k: ::std::os::raw::c_int);
 
     /// Quicksort doubles in place.
     ///
@@ -2442,19 +2446,28 @@ unsafe extern "C-unwind" {
 
     /// Check if a string represents FALSE in R.
     ///
-    /// Recognizes "FALSE", "false", "False", "F", "f", etc.
-    #[doc(alias = "Rf_StringFalse")]
-    pub fn StringFalse(s: *const ::std::os::raw::c_char) -> Rboolean;
+    /// Recognizes "FALSE", "false", "False" and "F".
+    ///
+    /// Experimental API since R 4.5. Earlier versions require the `nonapi` feature.
+    #[cfg(any(r_4_5, feature = "nonapi"))]
+    #[doc(alias = "StringFalse")]
+    pub fn Rf_StringFalse(s: *const ::std::os::raw::c_char) -> Rboolean;
 
     /// Check if a string represents TRUE in R.
     ///
-    /// Recognizes "TRUE", "true", "True", "T", "t", etc.
-    #[doc(alias = "Rf_StringTrue")]
-    pub fn StringTrue(s: *const ::std::os::raw::c_char) -> Rboolean;
+    /// Recognizes "TRUE", "true", "True" and "T".
+    ///
+    /// Experimental API since R 4.5. Earlier versions require the `nonapi` feature.
+    #[cfg(any(r_4_5, feature = "nonapi"))]
+    #[doc(alias = "StringTrue")]
+    pub fn Rf_StringTrue(s: *const ::std::os::raw::c_char) -> Rboolean;
 
     /// Check if a string is blank (empty or only whitespace).
-    #[doc(alias = "Rf_isBlankString")]
-    pub fn isBlankString(s: *const ::std::os::raw::c_char) -> Rboolean;
+    ///
+    /// Experimental API since R 4.5. Earlier versions require the `nonapi` feature.
+    #[cfg(any(r_4_5, feature = "nonapi"))]
+    #[doc(alias = "isBlankString")]
+    pub fn Rf_isBlankString(s: *const ::std::os::raw::c_char) -> Rboolean;
 }
 
 // endregion

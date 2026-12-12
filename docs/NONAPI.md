@@ -22,6 +22,7 @@ Locations intentionally omit line numbers (they drift); use search on the symbol
 | `SET_ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Replace the attribute pairlist. Use `SexpExt::set_attr()` for one attribute, `DUPLICATE_ATTRIB` / `SHALLOW_DUPLICATE_ATTRIB` to copy all of them. MXL304 |
 | `OBJECT`, `SET_OBJECT` | `miniextendr-api/src/sys.rs` | `nonapi` | Object bit. Use `SexpExt::is_object()` (`Rf_isObject`); setting a `class` attribute sets the bit |
 | `LEVELS`, `SETLEVELS` | `miniextendr-api/src/sys.rs` | `nonapi` | The `gp` header field, not factor levels (those are the `levels` attribute, `SexpExt::get_levels()`) |
+| `Rf_StringFalse`, `Rf_StringTrue`, `Rf_isBlankString` | `miniextendr-api/src/sys.rs` | `r_4_5` or `nonapi` | R 4.4 reports these as non-API. R 4.5 and later list them as experimental API in Writing R Extensions. |
 | `ptr_R_WriteConsoleEx` | `miniextendr-api/src/progress.rs` | `indicatif` (implies `nonapi`) | R console hook used by indicatif TermLike backend |
 
 Note: `miniextendr-engine` is entirely non-API (uses Rembedded.h/Rinterface.h for embedding R) and is not tracked here.
