@@ -550,6 +550,8 @@ pub(crate) unsafe fn str_to_charsxp_unchecked(s: &str) -> crate::SEXP {
             crate::SEXP::blank_string()
         } else {
             let len: i32 = s.len().try_into().expect("string exceeds i32::MAX bytes");
+            #[cfg(test)]
+            super::tests::STRING_LOOKUPS.with(|count| count.set(count.get() + 1));
             crate::sys::Rf_mkCharLenCE_unchecked(s.as_ptr().cast(), len, crate::sexp_types::CE_UTF8)
         }
     }

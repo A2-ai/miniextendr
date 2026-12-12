@@ -322,8 +322,23 @@ pub fn gc_stress_vec_option_collection() {
 #[miniextendr(noexport)]
 pub fn gc_stress_vec_option_borrowed() {
     // Vec<Option<&str>>: STRSXP with NA_character_
-    let str_opt: Vec<Option<&str>> = vec![Some("hello"), None, Some("world"), None];
-    let _ = str_opt.into_sexp();
+    let another = String::from("héllo");
+    let str_opt = vec![
+        Some("héllo"),
+        Some("héllo"),
+        Some(another.as_str()),
+        None,
+        Some(""),
+        Some(""),
+        Some("world"),
+    ];
+    let strings = unsafe { OwnedProtect::new(str_opt.clone().into_sexp()) };
+    unsafe { miniextendr_api::sys::R_gc() };
+    for (i, expected) in str_opt.into_iter().enumerate() {
+        let i = isize::try_from(i).unwrap();
+        let cached = expected.map_or_else(SEXP::na_string, SEXP::charsxp);
+        assert_eq!(strings.get().string_elt(i), cached);
+    }
 
     // Vec<Option<&[f64]>>: list-column, NULL for None
     let a: &[f64] = &[1.0, 2.0, 3.0];
