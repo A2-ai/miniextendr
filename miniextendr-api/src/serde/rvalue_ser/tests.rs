@@ -173,6 +173,28 @@ fn homogeneous_sequences_coalesce_mixed_ones_stay_lists() {
     assert!(matches!(to_rvalue(&Vec::<i32>::new()).unwrap(), RValue::List(v) if v.is_empty()));
 }
 
+#[test]
+fn nested_sequences_keep_their_level_even_through_transparent_wrappers() {
+    #[derive(Serialize)]
+    struct Group(Vec<&'static str>);
+
+    for second in [vec!["b"], vec!["b", "c"]] {
+        let groups = vec![Some(Group(vec!["a"])), Some(Group(second.clone()))];
+        let value = RValue::from_serde(&groups).unwrap();
+        let RValue::List(items) = value else {
+            panic!("expected a list of character vectors, got {value:?}");
+        };
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|(name, _)| name.is_none()));
+        assert!(matches!(&items[0].1, RValue::Character(v) if v == &[Some("a".into())]));
+        assert!(matches!(&items[1].1, RValue::Character(v) if v.len() == second.len()));
+    }
+    assert!(matches!(
+        to_rvalue(&vec![Some("a"), Some("b")]).unwrap(),
+        RValue::Character(v) if v.len() == 2
+    ));
+}
+
 #[derive(Serialize)]
 struct Inner {
     flag: bool,

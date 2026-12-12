@@ -130,8 +130,6 @@ thread_local! {
     /// The object an [`RObject`] is serializing, for the miniextendr
     /// serializer its `serialize_newtype_struct` reaches.
     static WRITING: Cell<Option<SEXP>> = const { Cell::new(None) };
-    /// The object the last [`written`] call handed over.
-    static WRITTEN: Cell<Option<SEXP>> = const { Cell::new(None) };
     /// The object a miniextendr deserializer hands to [`RObject`]'s visitor.
     static READING: Cell<Option<SEXP>> = const { Cell::new(None) };
     /// The objects the snapshot decoder buffered, by token: `Some` while it
@@ -155,20 +153,7 @@ impl<T: 'static + Copy> Drop for Restore<T> {
 /// it from `serialize_newtype_struct(MARKER, ..)`. `None` when the marker
 /// came from anything else.
 pub(crate) fn written() -> Option<SEXP> {
-    let sexp = WRITING.take();
-    WRITTEN.set(sexp);
-    sexp
-}
-
-/// Whether `sexp` is the object the last [`written`] call handed over, after
-/// [`forget_written`]: a sequence element that is an `RObject` itself.
-pub(crate) fn is_written(sexp: SEXP) -> bool {
-    WRITTEN.get() == Some(sexp)
-}
-
-/// Forgets the object the last [`written`] call handed over.
-pub(crate) fn forget_written() {
-    WRITTEN.set(None);
+    WRITING.take()
 }
 
 /// Calls `visit` with `sexp` ready for [`RObject`]'s visitor to take: a

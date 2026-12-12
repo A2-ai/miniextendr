@@ -2,7 +2,7 @@
 //! scalar `T` that has an `IntoR` / `TryFromSexp` impl.
 //!
 //! PR #649 fixed the round-trip for `Vec<Vec<scalar>>` with all-length-1
-//! inner vecs (the `SeqSerializer::end()` coalescing path), with tests for
+//! inner vecs, with tests for
 //! `usize`, `f64`, `String` and triply-nested `i32`. This file sweeps the
 //! rest of the scalar matrix so we know every supported leaf type survives
 //! the same shape:
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Produces three `#[test]` functions:
 ///   - `all_singletons`: every inner vec has length 1 — the #649 bug shape
-///   - `mixed_lengths`: mixed inner lengths — the coalescing path doesn't fire
+///   - `mixed_lengths`: mixed inner lengths
 ///   - `single_single`: a single outer with a single inner
 macro_rules! nested_vec_roundtrip_tests {
     ($t:ty, $mod_name:ident, $singletons:expr, $mixed:expr, $single:expr) => {

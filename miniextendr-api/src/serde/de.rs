@@ -781,14 +781,8 @@ impl<'de> de::Deserializer<'de> for VectorElementDeserializer {
         }
     }
 
-    /// Treat a coalesced scalar element as a 1-element sequence.
-    ///
-    /// `SeqSerializer::end()` coalesces `Vec<T>` with length-1 scalar elements
-    /// into a flat atomic vector. That makes `Vec<Vec<scalar>>` with all
-    /// length-1 inner vecs serialize to the same flat atomic vector as
-    /// `Vec<scalar>`. To round-trip correctly, when the target type asks for
-    /// a sequence and we hold a single scalar, we yield it as a 1-element
-    /// sequence.
+    /// When the target is `Vec<Vec<T>>`, an R atomic vector supplies
+    /// one singleton sequence per scalar. Explicit lists also work.
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         visitor.visit_seq(VectorElementSeqAccess { de: Some(self) })
     }
@@ -846,9 +840,6 @@ impl<'de> de::Deserializer<'de> for VectorElementDeserializer {
 }
 
 /// SeqAccess that yields a single `VectorElementDeserializer` then None.
-///
-/// Used when a scalar element of a coalesced atomic vector must round-trip
-/// as a 1-element sequence (the inverse of `SeqSerializer::end()` coalescing).
 struct VectorElementSeqAccess {
     de: Option<VectorElementDeserializer>,
 }

@@ -1,20 +1,37 @@
-//! Regression tests for nested-Vec serde round-tripping.
-//!
-//! `SeqSerializer::end()` calls `List::from_scalars_or_list`, which coalesces
-//! length-1 same-typed scalars into an R atomic vector. That means
-//! `Vec<Vec<i32>>` with all-length-1 inner vecs serializes to a flat INTSXP.
-//! Without symmetric handling on the deserializer side, the inner
-//! `deserialize_seq` is called on a scalar `VectorElementDeserializer` and
-//! fails with "invalid type: integer N, expected a sequence".
-//!
-//! These tests exercise the round-trip for that and related shapes.
+//! Both the R representation and the Rust round trip preserve nested vectors.
+//! The reader also accepts an atomic vector when the target requests
+//! singleton sequences (#649).
 
 #![cfg(feature = "serde")]
 
 mod r_test_utils;
 
 use miniextendr_api::serde::{from_r, to_r};
+use miniextendr_api::{SEXPTYPE, SexpExt};
 use serde::{Deserialize, Serialize};
+
+#[test]
+fn only_flat_sequences_become_atomic_vectors() {
+    r_test_utils::with_r_thread(|| {
+        for nested in [
+            vec![vec![1]],
+            vec![vec![1], vec![2]],
+            vec![vec![1], vec![2, 3]],
+        ] {
+            let outer = to_r(&nested).unwrap();
+            assert_eq!(outer.type_of(), SEXPTYPE::VECSXP);
+            assert_eq!(outer.vector_elt(0).type_of(), SEXPTYPE::INTSXP);
+            assert_eq!(from_r::<Vec<Vec<i32>>>(outer).unwrap(), nested);
+        }
+
+        let flat = to_r(&vec![1, 2]).unwrap();
+        assert_eq!(flat.type_of(), SEXPTYPE::INTSXP);
+        assert_eq!(
+            from_r::<Vec<Vec<i32>>>(flat).unwrap(),
+            vec![vec![1], vec![2]]
+        );
+    });
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct WithNestedVecUsize {

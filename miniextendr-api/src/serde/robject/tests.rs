@@ -1,7 +1,7 @@
 //! The hand-over bookkeeping, without R: the SEXPs here are never read. The
 //! round trips through R are in `tests/serde_exact.rs`.
 
-use super::{buffer, buffered, forget_written, is_written, reading, with_buffer, written};
+use super::{buffer, buffered, reading, with_buffer, written};
 use crate::SEXP;
 
 fn fake(n: usize) -> SEXP {
@@ -56,9 +56,5 @@ fn a_written_object_is_handed_over_once() {
     assert_eq!(written(), None, "no RObject is serializing");
     super::WRITING.set(Some(fake(6)));
     assert_eq!(written(), Some(fake(6)));
-    assert!(is_written(fake(6)));
-    assert!(!is_written(fake(7)));
     assert_eq!(written(), None);
-    forget_written();
-    assert!(!is_written(fake(6)));
 }

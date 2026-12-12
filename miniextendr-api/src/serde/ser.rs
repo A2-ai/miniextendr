@@ -3,6 +3,7 @@
 //! Implements `serde::Serializer` that produces R SEXPs, enabling `to_sexp(&value)`
 //! to serialize any serde-compatible Rust type into R data structures.
 
+use super::Position;
 use super::error::RSerdeError;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
@@ -22,6 +23,7 @@ use serde::ser::{self, Serialize};
 /// | `String/&str` | `character(1)` |
 /// | `Option<T>::None` | NA of appropriate type |
 /// | `Vec<primitive>` | atomic vector |
+/// | `Vec<Vec<primitive>>` | list of vectors, including length-one vectors |
 /// | `Vec<struct>` | list of lists |
 /// | `HashMap<String, T>` | named list |
 /// | `struct` | named list |
@@ -42,16 +44,16 @@ use serde::ser::{self, Serialize};
 ///
 /// Each open container roots its own list. A custom `Serialize` implementation
 /// may call [`to_sexp`](Self::to_sexp) while another container is open.
-pub struct RSerializer(());
+pub struct RSerializer<'a>(Position<'a>);
 
-impl RSerializer {
+impl RSerializer<'_> {
     /// Serialize a Rust value to an R SEXP.
     pub fn to_sexp<T: ?Sized + Serialize>(value: &T) -> Result<SEXP, RSerdeError> {
-        value.serialize(RSerializer(()))
+        value.serialize(RSerializer(Position::Standalone))
     }
 }
 
-impl ser::Serializer for RSerializer {
+impl ser::Serializer for RSerializer<'_> {
     type Ok = SEXP;
     type Error = RSerdeError;
 
@@ -143,6 +145,7 @@ impl ser::Serializer for RSerializer {
     }
 
     fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        self.0.require_list();
         Ok(v.into_sexp())
     }
 
@@ -181,6 +184,7 @@ impl ser::Serializer for RSerializer {
     ) -> Result<Self::Ok, Self::Error> {
         // An `RObject` is its object.
         if name == super::robject::MARKER {
+            self.0.require_list();
             return super::robject::written().ok_or_else(|| {
                 ser::Error::custom("the `serde::RObject` marker without an `RObject`")
             });
@@ -188,7 +192,10 @@ impl ser::Serializer for RSerializer {
         // A field under `as_character` & co. (#2164) becomes one vector of
         // that type; any other newtype struct is transparent.
         match super::rvalue_ser::Atomic::from_marker(name) {
-            Some(atomic) => Ok(atomic.coerce(super::to_rvalue(value)?)?.into_sexp()),
+            Some(atomic) => {
+                self.0.require_list();
+                Ok(atomic.coerce(super::to_rvalue(value)?)?.into_sexp())
+            }
             None => value.serialize(self),
         }
     }
@@ -201,11 +208,12 @@ impl ser::Serializer for RSerializer {
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         // Newtype variant: list(VariantName = value)
-        let inner = value.serialize(RSerializer(()))?;
+        let inner = value.serialize(RSerializer(Position::Standalone))?;
         Ok(make_tagged_list(variant, inner))
     }
 
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        self.0.require_list();
         Ok(SeqSerializer::new(len))
     }
 
@@ -272,8 +280,8 @@ pub struct SeqSerializer {
     /// by the list, which also supplies the result when a list is required.
     elements: Vec<SEXP>,
     list: ListAccumulator,
-    /// An `RObject` must stay an element of a list.
-    has_object: bool,
+    /// A nested vector or an `RObject` must stay an element of a list.
+    needs_list: bool,
 }
 
 impl SeqSerializer {
@@ -282,7 +290,7 @@ impl SeqSerializer {
         Self {
             elements: Vec::with_capacity(capacity),
             list: ListAccumulator::new(capacity),
-            has_object: false,
+            needs_list: false,
         }
     }
 }
@@ -292,9 +300,7 @@ impl ser::SerializeSeq for SeqSerializer {
     type Error = RSerdeError;
 
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        super::robject::forget_written();
-        let elem = value.serialize(RSerializer(()))?;
-        self.has_object |= super::robject::is_written(elem);
+        let elem = value.serialize(RSerializer(Position::Element(&mut self.needs_list)))?;
 
         self.list.push(elem);
         self.elements.push(elem);
@@ -302,7 +308,7 @@ impl ser::SerializeSeq for SeqSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        if self.has_object {
+        if self.needs_list {
             return Ok(self.list.into_sexp());
         }
         // SAFETY: self.list roots every element through the coalescing call.
@@ -369,7 +375,7 @@ impl ser::SerializeMap for MapSerializer {
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
         // Keys must be strings for R named lists
-        let key_sexp = key.serialize(RSerializer(()))?;
+        let key_sexp = key.serialize(RSerializer(Position::Standalone))?;
         let key_str = sexp_to_string(key_sexp)?;
         self.pending_key = Some(key_str);
         Ok(())
@@ -379,7 +385,7 @@ impl ser::SerializeMap for MapSerializer {
         let key = self.pending_key.as_ref().ok_or_else(|| {
             <RSerdeError as ser::Error>::custom("serialize_value called before serialize_key")
         })?;
-        let val = value.serialize(RSerializer(()))?;
+        let val = value.serialize(RSerializer(Position::Standalone))?;
         self.list.push_named(key, val);
         self.pending_key = None;
         Ok(())
@@ -412,7 +418,7 @@ impl ser::SerializeStruct for StructSerializer {
         key: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        let val = value.serialize(RSerializer(()))?;
+        let val = value.serialize(RSerializer(Position::Standalone))?;
         self.list.push_named(key, val);
         Ok(())
     }

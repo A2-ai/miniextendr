@@ -204,9 +204,9 @@ identical(original$x, restored$x)  # TRUE
 
 ## Smart Vec Dispatch
 
-One of the key features of the native serde bridge is smart vector dispatch.
-When serializing `Vec<T>`, the serializer automatically chooses the most
-efficient R representation:
+Both `to_r` and `RValue::from_serde` combine a sequence of same-kind scalars
+into one atomic vector. A sequence of vectors stays a list even when each
+inner vector has just one element.
 
 ```rust
 // Vec<i32> -> integer vector (atomic)
@@ -220,6 +220,10 @@ let floats = vec![1.1, 2.2, 3.3];
 // Vec<String> -> character vector (atomic)
 let strings = vec!["a".to_string(), "b".to_string()];
 // Serializes to: c("a", "b")
+
+// Vec<Vec<i32>> -> list of integer vectors
+let groups = vec![vec![1], vec![2]];
+// Serializes to: list(1L, 2L)
 
 // Vec<Point> -> list of lists (heterogeneous)
 let points = vec![Point { x: 1.0, y: 2.0 }];
