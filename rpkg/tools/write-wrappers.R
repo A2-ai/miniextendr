@@ -87,16 +87,43 @@ namespace_bindings <- function(expr) {
   character()
 }
 
+# Inspect the roxygen block immediately above each top-level function. The
+# source references keep examples in strings and nested definitions out.
+function_topics <- function(code) {
+  lines <- attr(code, "srcfile")$lines
+  refs <- attr(code, "srcref")
+  topics <- lapply(seq_along(code), function(i) {
+    expr <- code[[i]]
+    if (!is.call(expr) || !is.symbol(expr[[1L]]) ||
+        !as.character(expr[[1L]]) %in% c("<-", "=") || !is.symbol(expr[[2L]]) ||
+        !is.call(expr[[3L]]) || !identical(expr[[3L]][[1L]], quote(`function`))) return(NULL)
+    last <- refs[[i]][[1L]] - 1L
+    first <- last + 1L
+    while (first > 1L && grepl("^\\s*#+'", lines[[first - 1L]])) first <- first - 1L
+    if (first > last) return(NULL)
+    tags <- sub("^\\s*#+'\\s*", "", lines[first:last])
+    if (any(grepl("^@(noRd|describeIn|evalRd|rawRd)\\b", tags))) return(NULL)
+    for (tag in c("@rdname", "@name")) {
+      hit <- grep(paste0("^", tag, "\\s+"), tags, value = TRUE)
+      if (length(hit)) return(trimws(sub("^\\S+\\s+", "", hit[[1L]])))
+    }
+    as.character(expr[[2L]])
+  })
+  unique(unlist(topics, use.names = FALSE))
+}
+
 r_dir <- file.path(root, "R")
 files <- tools::list_files_with_type(r_dir, "code", full.names = FALSE)
 files <- files[files != basename(wrappers)]
 encoding <- read.dcf(file.path(root, "DESCRIPTION"), fields = "Encoding")[[1L]]
 if (is.na(encoding)) encoding <- "unknown"
 paths <- c(destination, r_dir)
-attr(paths, "miniextendr_bindings") <- setNames(lapply(files, function(name) {
-  code <- parse(file = file.path(r_dir, name), encoding = encoding, keep.source = FALSE)
-  as.character(unique(unlist(lapply(code, namespace_bindings), use.names = FALSE)))
+sources <- setNames(lapply(files, function(name) {
+  code <- parse(file = file.path(r_dir, name), encoding = encoding, keep.source = !release_tarball)
+  list(bindings = as.character(unique(unlist(lapply(code, namespace_bindings), use.names = FALSE))),
+       topics = if (!release_tarball) function_topics(code))
 }), files)
+attr(paths, "miniextendr_bindings") <- lapply(sources, `[[`, "bindings")
 
 lib <- dyn.load(shlib)
 changed <- .Call(getNativeSymbolInfo("miniextendr_write_wrappers", lib), paths)
@@ -122,6 +149,20 @@ if (!identical(destination, wrappers) &&
        call. = FALSE)
 }
 if (!release_tarball) {
+  # A class and a builder differing only by case write the same file on
+  # common macOS and Windows filesystems. Identical topics share a page.
+  generated <- grep("^#' @rdname ", readLines(wrappers, warn = FALSE), value = TRUE)
+  topics <- unique(trimws(sub("^#' @rdname ", "", generated)))
+  for (name in files) {
+    for (topic in sources[[name]]$topics) {
+      clashes <- topics[tolower(topics) == tolower(topic) & topics != topic]
+      for (other in clashes) {
+        warning("R/", name, " documents ", topic, ".Rd, which differs from generated ",
+                other, ".Rd only by case. Give the function a distinct @rdname to ",
+                "avoid overwriting one help page.", call. = FALSE)
+      }
+    }
+  }
   if (isTRUE(changed)) {
     built <- read.dcf(file.path(root, "DESCRIPTION"), fields = c("Packaged", "Built"))
     if (any(!is.na(built))) {
