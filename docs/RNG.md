@@ -219,7 +219,11 @@ The contract, as `stats::simulate()` has it:
   in the wrapper, and its Rust conversion runs after `set.seed()`. Give it a
   type that takes the seeds callers pass: `Option<i64>` takes `NULL`, `42` and
   `42L`, while `Option<i32>` takes integers only, so `seed = 42` would fail its
-  conversion.
+  conversion. Supply a single non-missing whole number. For example,
+  `set.seed(c(1, 2))` uses the first element and `set.seed(1.5)` truncates
+  the value to 1. Rust can still reject the argument afterwards. If the
+  argument type accepts it, the returned seed attribute records the
+  supplied value, including any extra elements or fractional part.
 - The `seed` attribute is the seed with attribute `kind = as.list(RNGkind())`,
   or with `seed = NULL` the `.Random.seed` from before the draws. A result that
   can't carry attributes (`NULL`, an environment, an external pointer, a

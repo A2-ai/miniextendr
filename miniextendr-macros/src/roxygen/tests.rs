@@ -1847,6 +1847,7 @@ fn generated_fn_param_tags_with_call(
         &parsed,
         "C_pkg_summary",
         call_param_doc,
+        None,
     )
     .unwrap();
     (tags, placeholders)
