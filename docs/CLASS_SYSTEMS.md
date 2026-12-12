@@ -557,6 +557,11 @@ pub fn summarise(&self) -> String { ... }  // summary.Gene <- function(object, .
 pub fn display(&self) -> Invisible<()> { ... }  // setMethod("show", c(object = "Gene"), function(object) ...)
 ```
 
+For a generic your package defines under an explicit name, use
+`s4(generic = "category", own)`. The package defines `category` in its
+namespace and generates one help page for the generic, shared by its methods.
+This works for inherent and trait instance methods.
+
 The receiver is what the wrapper reads the pointer from and what a void or
 `&mut self` method hands back. The generic's other formals are ordinary Rust
 parameters (`all.equal(target, current, ...)` is `receiver = "target"` plus a

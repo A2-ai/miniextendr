@@ -1057,6 +1057,7 @@ pub(super) fn extract_methods(
                 r_on_exit: attrs.r_on_exit,
                 no_shortcut: attrs.no_shortcut,
                 generic: attrs.generic,
+                owns_s4_generic: attrs.owns_s4_generic,
                 receiver: attrs.receiver,
                 no_dispatch_dots: attrs.no_dispatch_dots,
                 per_param: attrs.per_param,
@@ -1140,6 +1141,7 @@ struct TraitMethodAttrs {
     /// Opt out of the S7 fast-dispatch shortcut (`#[miniextendr(s7(no_shortcut))]`).
     no_shortcut: bool,
     generic: Option<String>,
+    owns_s4_generic: bool,
     receiver: Option<String>,
     no_dispatch_dots: bool,
     /// The method's bare `preconditions` / `no_preconditions` (#1017); the
@@ -1183,6 +1185,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
     let mut r_on_exit: Option<crate::miniextendr_fn::ROnExit> = None;
     let mut no_shortcut = false;
     let mut generic = None;
+    let mut owns_s4_generic = false;
     let mut receiver = None;
     let mut no_dispatch_dots = false;
     let mut preconditions: Option<bool> = None;
@@ -1230,6 +1233,11 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                         {
                             return Err(inner.error("generic may be specified only once"));
                         }
+                    } else if inner.path.is_ident("own") {
+                        if !meta.path.is_ident("s4") || owns_s4_generic {
+                            return Err(inner.error("use `own` once inside `s4(generic = \"...\", own)`"));
+                        }
+                        owns_s4_generic = true;
                     } else if (meta.path.is_ident("s3") || meta.path.is_ident("s4"))
                         && inner.path.is_ident("receiver")
                     {
@@ -1491,6 +1499,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
         r_on_exit,
         no_shortcut,
         generic,
+        owns_s4_generic,
         receiver,
         no_dispatch_dots,
         preconditions,

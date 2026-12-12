@@ -9,6 +9,7 @@
 \alias{s4_split4_doubled,SplitS4-method}
 \alias{SplitS4_origin}
 \alias{SplitS4_from_half}
+\alias{formals_fresh_generic,SplitS4-method}
 \title{SplitS4 S4 Class}
 \usage{
 SplitS4(value)
@@ -16,11 +17,17 @@ SplitS4(value)
 SplitS4_origin()
 
 SplitS4_from_half(half)
+
+\S4method{formals_fresh_generic}{SplitS4}(item, ...)
 }
 \arguments{
 \item{value}{Starting value.}
 
 \item{half}{Half the value.}
+
+\item{item}{A \code{SplitS4} object}
+
+\item{...}{Additional arguments passed to methods}
 }
 \description{
 S4 class with methods in two impl blocks.
