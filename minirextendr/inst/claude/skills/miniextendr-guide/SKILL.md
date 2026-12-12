@@ -22,7 +22,7 @@ Two names to keep straight:
 
 ```
 DESCRIPTION, NAMESPACE       # normal R package files (NAMESPACE is roxygen2-managed)
-R/                           # hand-written R code
+R/                           # package R sources and generated wrappers
 R/<pkg>-wrappers.R           # GENERATED R wrappers — never edit (gitignored)
 src/rust/lib.rs              # YOUR Rust code lives here (#[miniextendr] functions)
 src/rust/Cargo.toml          # the Rust crate; [features] passthroughs go here
@@ -48,7 +48,7 @@ bash ./configure
 make (via R CMD INSTALL)
   → cargo build --lib          (staticlib, codegen-units = 1)
   → link <pkg>.so              (staticlib + stub.o; stub.c anchors the whole crate)
-  → Rscript tools/write-wrappers.R <pkg>.so   (only when <pkg>.so was relinked)
+  → Rscript tools/write-wrappers.R <pkg>.so   (after relinking or editing R sources)
       → writes R/<pkg>-wrappers.R        (the .Call wrappers + roxygen docs)
       → writes src/rust/wasm_registry.rs (wasm32 registration snapshot)
       each file is rewritten only when its content changed
@@ -105,6 +105,21 @@ minirextendr::miniextendr_doctor()
 
 It checks the toolchain, `Cargo.toml`, stale vendor tarballs, missing
 `.cargo/config.toml`, stale generated files, and `NAMESPACE` `useDynLib`.
+
+### Check an export before adding a workaround
+
+1. Run `cargo expand` in `src/rust` with the package's build features. Read
+   the generated argument conversions alongside the checks and defaults in
+   `R/<pkg>-wrappers.R`. Use the Rust attributes for choices, defaults and
+   S3 registration where they cover the intended R interface.
+2. Check the export or S3 registration in `NAMESPACE` and the usage, aliases
+   and arguments in `man/`. If prose after an explicit `@title` becomes part
+   of the title, start the prose with `@description`.
+3. Try the documented call in a fresh R session with the installed package.
+
+The standard `src/stub.c` references `miniextendr_force_link`. Rust callbacks
+can use that same linker setup. Restore a missing stub with
+`minirextendr::use_miniextendr_stub()` in the package directory.
 
 ## Adding a Rust function
 

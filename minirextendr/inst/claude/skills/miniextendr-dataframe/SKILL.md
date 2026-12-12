@@ -137,6 +137,14 @@ columns) in `miniextendr_api::serde`. Prefer the `DataFrameRow` derive when
 you control the type — it is checked at compile time and reads back; the
 serde path shines for third-party types you can't annotate.
 
+### Keeping columns when no rows match
+
+`SerdeRows` infers column names and types from serialized rows. An empty
+collection gives it no fields, so the result has zero columns. If callers
+expect `data.frame(id = integer(), label = character())`, use a
+`DataFrameRow` with those fields or supply the two typed empty vectors to
+the column builder. Check the column names and types as well as `nrow()`.
+
 ## Pitfalls
 
 - **All-`None` columns keep their type with `DataFrameRow`**: an
