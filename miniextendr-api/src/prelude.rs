@@ -156,6 +156,13 @@ pub use crate::{Either, Left, Right};
 #[cfg(feature = "either")]
 pub use either;
 
+// region: R session scratch storage
+#[cfg(feature = "tempfile")]
+pub use crate::{NamedTempFile, TempDir, r_tempdir, r_tempfile, scratch_dir, scratch_file};
+#[cfg(feature = "tempfile")]
+pub use tempfile;
+// endregion
+
 // --- uuid ---
 #[cfg(feature = "uuid")]
 pub use crate::{RUuidOps, Uuid};
