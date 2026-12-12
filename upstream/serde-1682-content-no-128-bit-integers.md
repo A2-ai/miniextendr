@@ -35,4 +35,7 @@ the pinned failure becomes a `check_everywhere` of `i128::MIN` / `u128::MAX`.
 
 ## Last checked
 
-2026-10-29, serde 1.0.228: #1682 and #2230 open, no linked pull request.
+On 2026-12-12 #1682 and #2230 were still open. The
+[`Content` enum in serde 1.0.230](https://github.com/serde-rs/serde/blob/v1.0.230/serde_core/src/private/content.rs)
+still stops at `I64` and `U64`. The `serde_exact` test passed with our locked
+1.0.228, including the expected decode failure for an untagged `1i128`.
