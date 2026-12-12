@@ -17,6 +17,16 @@ use crate::dataframe_enum_payload_matrix::{
     Point, Status, StructFlattenEvent, StructListEvent,
 };
 
+/// Keep a rooted R value alive while Tokio yields and R collects.
+#[cfg(feature = "tokio")]
+#[miniextendr(noexport)]
+pub async fn gc_stress_tokio() {
+    let root = miniextendr_api::Preserved::new(vec![1_i32, 2, 3]);
+    miniextendr_api::tokio::task::yield_now().await;
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(unsafe { root.as_sexp().as_slice::<i32>() }, &[1, 2, 3]);
+}
+
 /// Simple R6 class for GC stress tests.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct SharedData {

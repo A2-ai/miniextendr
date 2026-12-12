@@ -413,6 +413,8 @@ mod thread_tests;
 mod time_adapter_tests;
 #[cfg(feature = "tinyvec")]
 mod tinyvec_adapter_tests;
+#[cfg(feature = "tokio")]
+mod tokio_tests;
 #[cfg(feature = "toml")]
 mod toml_adapter_tests;
 mod trait_abi_tests;
@@ -2311,6 +2313,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "rayon") {
         features.push("rayon");
+    }
+    if cfg!(feature = "tokio") {
+        features.push("tokio");
     }
     if cfg!(feature = "ndarray") {
         features.push("ndarray");

@@ -198,6 +198,7 @@ Default features:
 |---------|-------------|
 | `nonapi` | Enables non-API R symbols such as mutable `DATAPTR`. May break with R updates or trigger CRAN warnings. |
 | `rayon` | Parallel iterators and Rayon-aware helpers. |
+| `tokio` | Async exports and interruptible `tokio_bridge::block_on` on R's thread. Add `tokio-io`, `tokio-macros` or `tokio-sync` as needed. |
 | `connections` | Experimental custom R connection framework. |
 | `indicatif` | Progress bars routed through R connections/the console. Requires `nonapi` and `connections`. |
 | `vctrs` | Access to the vctrs C API and the `#[derive(Vctrs)]` proc macro. |

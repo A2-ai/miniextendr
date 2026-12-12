@@ -2378,6 +2378,7 @@ impl ParsedMethod {
         let mut method_attrs = Self::parse_method_attrs(&item.attrs, coerce_default)?;
         // An ignored method gets no wrapper, like a skipped trait method.
         if !method_attrs.ignore {
+            crate::miniextendr_fn::check_async_export(&item.sig)?;
             crate::miniextendr_fn::require_safe_wrapper(
                 &item.sig,
                 "move it to an `impl` block without `#[miniextendr]`",
@@ -3898,7 +3899,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     // type (`method.sig.output` is already peeled).
     let unwrap_marker = |call: TokenStream| -> TokenStream {
         let call = crate::type_inspect::prepare_return_value(
-            call,
+            crate::miniextendr_fn::resolve_call(&method.sig, call),
             method.visibility_marker,
             method.method_attrs.serialize,
         );

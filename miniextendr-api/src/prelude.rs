@@ -231,19 +231,24 @@ pub use crate::{IndexMap, RIndexMapOps};
 #[cfg(feature = "indexmap")]
 pub use indexmap;
 
-// --- rayon ---
+// region: parallel and async execution
 #[cfg(feature = "rayon")]
 pub use crate::{RParallelExtend, RParallelIterator};
 #[cfg(feature = "rayon")]
 pub use rayon;
 
-// --- rand ---
+#[cfg(feature = "tokio")]
+pub use crate::{tokio, tokio_bridge};
+// endregion
+
+// region: rand
 #[cfg(feature = "rand")]
 pub use crate::{RDistributionOps, RDistributions, RRng, RRngOps};
 #[cfg(feature = "rand")]
 pub use rand;
 #[cfg(feature = "rand_distr")]
 pub use rand_distr;
+// endregion
 
 // --- serde (direct R serialization) ---
 #[cfg(feature = "serde")]

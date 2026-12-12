@@ -49,6 +49,15 @@ Generates:
   [Documentation pages for standalone methods](S3_METHODS.md#documentation-pages-for-standalone-methods)
   and [Parameters on shared pages](S3_METHODS.md#parameters-on-shared-pages).
 
+### Async functions and methods
+
+With the [`tokio` feature](FEATURES.md#tokio), write `#[miniextendr]` on
+an `async fn` or its inherent `impl` block. The C wrapper drives the future
+before applying any return markers, class wrapping or error conversion.
+The same Rust function can be awaited directly from Rust. R receives the
+completed value. See [Async calls](THREADS.md#async-calls) for interrupt
+and borrowing rules.
+
 ### Doc comments to roxygen
 
 The `///` comment is read line by line into the wrapper's `#'` block:

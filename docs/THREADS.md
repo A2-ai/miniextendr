@@ -253,6 +253,73 @@ Two settings:
   the worker's `log::info!` lines appear as it runs, not when the function
   returns.
 
+## Async calls
+
+With [`tokio`](FEATURES.md#tokio), a generated wrapper converts arguments,
+borrows the receiver and drives the top-level future on R's thread. It then
+converts the result and signals conditions as usual. The R call is synchronous.
+Overlapping I/O can reduce the wait, while an interactive R prompt still waits
+for the whole call.
+
+- The future can borrow an input or `&mut self` until return. Keep R API calls
+  in that top-level future. Use a `Preserved` root for a new R object that must
+  survive allocations. R's protect stack requires reverse drop order, so keep
+  stack guards out of interleaved futures.
+- Spawn pure Rust work with owned inputs. A `SEXP` can satisfy `Send` and still
+  be unsafe to access. Checked R calls panic in `tokio::spawn`, `spawn_local`
+  and `spawn_blocking`. Even on R's thread, Tokio catches a task's panic and
+  would intercept an R unwind. Never use unchecked bindings to bypass this.
+- Await each task and propagate its `JoinError`. Dropping the handle detaches
+  the task and hides failures. A call owns its runtime and drops pending async
+  tasks on exit. Work already running on the blocking pool, including ordinary
+  file operations, can delay return.
+- While the future is pending the wrapper wakes about every 50 ms to run
+  `check_user_interrupt()`. An interrupt unwinds the future, releases borrows
+  and reaches R's interrupt handler. A long computation between awaits must
+  still yield or call `check_user_interrupt()` itself.
+- From a synchronous Rust export, call `tokio_bridge::block_on(async { ... })`.
+  Create timers and sockets inside the block. Inside an async function, use
+  `.await` directly. Nested runtime entry, including through an R callback,
+  raises an error.
+
+### Reporting progress from a task
+
+Enable `tokio-sync` to send owned values to the calling future. Only that
+future holds the R callback. A bounded channel makes the producer wait when
+the callback falls behind. If the callback raises an R error, the receiver
+drops and the wrapper resumes the original R exit.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RFunction, miniextendr, tokio};
+
+#[miniextendr]
+pub async fn report_steps(n: i32, progress: RFunction) -> Result<(), String> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let task = tokio::spawn(async move {
+        for step in 1..=n {
+            if tx.send(step).await.is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(step) = rx.recv().await {
+        // SAFETY: progress is rooted by this .Call, on R's thread.
+        unsafe {
+            progress.call()
+                .arg_value(step)
+                .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv)
+        };
+    }
+    task.await.map_err(|err| err.to_string())
+}
+```
+
+For a request that needs a reply, send a `tokio::sync::oneshot::Sender`
+alongside the request. Convert the callback result to owned Rust data before
+sending it back. Keep the receiver loop in the top-level future so the task
+can receive its reply before you join it.
+
 ## Unload
 
 `unloadNamespace()` runs a package's `.onUnload` hook. The example package
@@ -283,7 +350,7 @@ unload policy is tracked in [#2347](https://github.com/A2-ai/miniextendr/issues/
 
 ## Known Limitations
 
-- **Async/await is not supported.** R's C API is single-threaded and synchronous; use blocking I/O or R-level parallelism (mirai, callr). See [GAPS.md, section 4.3](GAPS.md#4-incomplete-features).
+- Async exports return the final value to R. For background computation in a separate R process, see [GAPS.md, section 4.3](GAPS.md#4-incomplete-features).
 - Hand-written `extern "C-unwind"` entry points own their panic boundary. A Rust-ABI export can return a joined panic through [`join_result`](#main-thread-invariant).
 - **Debug-only SEXP thread assertions** mean release builds may not detect SEXP access from wrong threads. Checked FFI wrappers provide runtime checks in all build modes.
 

@@ -38,6 +38,7 @@ connections = ["miniextendr-api/connections"]
 blas-lapack = ["miniextendr-api/blas-lapack"]
 # Optional features (pass-through to miniextendr-api)
 rayon = ["miniextendr-api/rayon"]
+tokio = ["miniextendr-api/tokio-sync"]
 rand = ["miniextendr-api/rand-std-rng"]
 rand_distr = ["miniextendr-api/rand_distr"]
 either = ["miniextendr-api/either"]
@@ -95,7 +96,7 @@ full = [
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr",
     "either", "log", "macro-coverage",
     "growth-debug", "blake3", "md5", "globset", "zstd", "blas-lapack",
-    "satellite", "jiff",
+    "satellite", "jiff", "tokio",
 ]
 
 [dependencies]

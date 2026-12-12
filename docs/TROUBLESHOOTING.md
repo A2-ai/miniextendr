@@ -320,22 +320,12 @@ Windows uses `configure.win` / `configure.ucrt` instead of the autoconf-based `c
 
 ### `R CMD check` hangs at "checking tests" on Windows
 
-If you depend on a crate that spins up a multi-threaded Tokio runtime
-(`DataFusion`, `reqwest` with the default client, etc.), `R CMD check`
-on Windows can hang indefinitely at `* checking tests ...`. The worker
-threads outlive R's main thread and keep the Rterm stdout pipe open;
-`system2(stdout = TRUE)` then waits forever.
+A long-lived Tokio worker can keep Rterm's stdout pipe open after tests
+finish. A parent using `system2(stdout = TRUE)` then keeps waiting.
 
-Fix by constructing a `current_thread` runtime, which runs on the calling thread:
-
-```rust
-let rt = tokio::runtime::Builder::new_current_thread()
-    .enable_all()
-    .build()
-    .expect("tokio current_thread runtime");
-rt.block_on(async { /* ... */ });
-```
-
-No background threads, no stranded pipe handles, no hang. Applies on
-Linux/macOS too; they just don't manifest as a hang because the pipe
-closes on process exit.
+Use the [`tokio` feature](FEATURES.md#tokio) and export an `async fn`, or
+call `miniextendr_api::tokio_bridge::block_on` from a synchronous export.
+Both use a current-thread runtime for the duration of the call. DataFusion
+also selects the current-thread scheduler. Check for separate runtime pools
+created by other libraries, unfinished blocking work and stdin reads if the
+process still hangs.

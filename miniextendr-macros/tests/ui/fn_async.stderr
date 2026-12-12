@@ -1,5 +1,5 @@
-error: async functions are not supported by #[miniextendr]; R's C API is synchronous and incompatible with async executors
+error: an extern entry point cannot be async
  --> tests/ui/fn_async.rs:6:1
   |
-6 | async fn bad_async() -> i32 {
+6 | async extern "C-unwind" fn raw() {}
   | ^^^^^

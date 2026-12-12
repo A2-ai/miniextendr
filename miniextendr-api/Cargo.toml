@@ -25,6 +25,26 @@ nonapi = []
 ## Enable rayon integration for parallel iterators. Pulls in crossbeam-* crates.
 ## Add `features = ["rayon"]` to your dependency if needed.
 rayon = ["dep:rayon"]
+## Drive async exports on R's thread. Timers also wake idle waits for interrupts.
+tokio = ["dep:tokio", "tokio/time", "miniextendr-macros/tokio"]
+tokio-sync = ["tokio", "tokio/sync"]
+tokio-macros = ["tokio", "tokio/macros"]
+tokio-io-util = ["tokio", "tokio/io-util"]
+tokio-net = ["tokio", "tokio/net"]
+tokio-fs = ["tokio", "tokio/fs"]
+## Enable upstream APIs only. R wrappers always use the current-thread runtime.
+tokio-rt-multi-thread = ["tokio", "tokio/rt-multi-thread"]
+tokio-io-std = ["tokio", "tokio/io-std"]
+tokio-process = ["tokio", "tokio/process"]
+tokio-signal = ["tokio", "tokio/signal"]
+tokio-parking-lot = ["tokio", "tokio/parking_lot"]
+## Common native I/O without process, signal or console handling.
+tokio-io = ["tokio-io-util", "tokio-net", "tokio-fs"]
+## Explicit opt-in to the full upstream Tokio feature set.
+tokio-full = [
+    "tokio/full", "tokio-io", "tokio-sync", "tokio-macros", "tokio-rt-multi-thread",
+    "tokio-io-std", "tokio-process", "tokio-signal", "tokio-parking-lot",
+]
 ## Enable custom R connection framework. WARNING: R's connection API is explicitly
 ## marked as unstable and may change between R versions without notice.
 connections = []
@@ -189,7 +209,7 @@ borsh = ["dep:borsh"]
 ## and Arrow arrays/RecordBatch. Foundation for DataFusion and other Arrow-based tools.
 arrow = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-schema"]
 ## Enable DataFusion sessions and data frames. Add `datafusion-sql` for SQL queries.
-## IMPORTANT: Tokio uses `rt` (current_thread), NOT `rt-multi-thread`. See datafusion_impl.rs.
+## The DataFusion adapter always selects the current-thread scheduler. See datafusion_impl.rs.
 datafusion = ["arrow", "dep:arrow-select", "dep:datafusion", "dep:tokio"]
 datafusion-nested-expressions = ["datafusion", "datafusion/nested_expressions"]
 datafusion-crypto-expressions = ["datafusion", "datafusion/crypto_expressions"]
@@ -251,7 +271,7 @@ full-integrations = [
     "ndarray", "nalgebra", "indexmap", "tinyvec", "bytes", "raw_conversions",
     "vctrs", "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr", "either",
-    "log", "blake3", "md5", "globset", "zstd",
+    "log", "blake3", "md5", "globset", "zstd", "tokio-io", "tokio-sync", "tokio-macros",
 ]
 
 ## Every codegen selector / runtime-surface feature that CI wants linted:
@@ -330,7 +350,7 @@ arrow-buffer = { version = "58", optional = true, default-features = false }
 arrow-schema = { version = "58", optional = true, default-features = false }
 arrow-select = { version = "58", optional = true, default-features = false }
 datafusion = { version = "54", optional = true, default-features = false }
-tokio = { version = "1", optional = true, default-features = false, features = ["rt"] }
+tokio = { version = "1.52", optional = true, default-features = false, features = ["rt"] }
 log = { version = "0.4", optional = true, default-features = false }
 blake3 = { version = "1.8", optional = true, default-features = false }
 md5 = { version = "0.8", optional = true, default-features = false }

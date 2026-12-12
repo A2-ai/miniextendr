@@ -16,6 +16,7 @@ proc-macro = true
 [features]
 doc-lint = []
 vctrs = []
+tokio = []
 ## Project-wide defaults for #[miniextendr] options.
 ## Enable via Cargo.toml features to apply to all functions/impl blocks.
 ## Individual items can opt out with no_strict, no_coerce, preconditions, etc.
