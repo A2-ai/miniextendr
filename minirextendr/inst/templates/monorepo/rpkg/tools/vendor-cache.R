@@ -2,6 +2,14 @@
 # Optional, content-addressed vendor storage for repeated tarball installs.
 # This helper uses only packages shipped with R and never rewrites Cargo sources.
 
+# R reads xz archives directly. GNU tar may require a separate xz executable.
+unpack_vendor <- function(archive, dest) {
+  status <- utils::untar(archive, exdir = dest, tar = "internal")
+  if (status != 0L || !dir.exists(file.path(dest, "vendor"))) {
+    stop("Failed to unpack ", archive, " into ", dest, call. = FALSE)
+  }
+}
+
 prepare_vendor_cache <- function(root, cache) {
   archive <- file.path(root, "inst/vendor.tar.xz")
   digest <- unname(tools::md5sum(archive))
@@ -14,10 +22,7 @@ prepare_vendor_cache <- function(root, cache) {
     stage <- tempfile(".unpack-", tmpdir = cache)
     dir.create(stage)
     on.exit(unlink(stage, recursive = TRUE), add = TRUE)
-    status <- utils::untar(archive, exdir = stage)
-    if (status != 0L || !dir.exists(file.path(stage, "vendor"))) {
-      stop("Failed to unpack ", archive, " into the vendor cache", call. = FALSE)
-    }
+    unpack_vendor(archive, stage)
     # Publish only complete extractions. Concurrent installs can independently
     # unpack; the loser uses the entry already published by the other process.
     if (!suppressWarnings(file.rename(stage, entry)) && !dir.exists(vendor)) {
@@ -43,8 +48,10 @@ write_vendor_patches <- function(root, vendor) {
 
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
-  if (length(args) != 3L) stop("Usage: vendor-cache.R prepare|config <root> <cache>")
-  if (args[[1L]] == "prepare") {
+  if (length(args) != 3L) stop("Usage: vendor-cache.R unpack <archive> <directory> or prepare|config <root> <directory>")
+  if (args[[1L]] == "unpack") {
+    unpack_vendor(args[[2L]], args[[3L]])
+  } else if (args[[1L]] == "prepare") {
     cat(prepare_vendor_cache(args[[2L]], args[[3L]]))
   } else if (args[[1L]] == "config") {
     write_vendor_patches(args[[2L]], args[[3L]])

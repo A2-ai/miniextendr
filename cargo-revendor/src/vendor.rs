@@ -847,18 +847,18 @@ fn collect_git_pairs(tbl: &dyn toml_edit::TableLike, out: &mut Vec<(String, Stri
     }
 }
 
-/// Generate a .cargo/config.toml for source replacement.
-///
-/// Returns the config content as a string. Also writes it to
-/// `<vendor_dir>/../src/rust/.cargo/config.toml` if that path exists.
+/// Write source replacements to `vendor/.cargo-config.toml` for use in the
+/// manifest directory's `.cargo/config.toml`. Like the frozen patches, the
+/// directory is relative to that manifest so the archive can move.
 pub fn generate_cargo_config(
     manifest_path: &Path,
     vendor_dir: &Path,
     _local_pkgs: &[LocalPackage],
 ) -> Result<String> {
-    let vendor_path = vendor_dir
-        .canonicalize()
-        .unwrap_or_else(|_| vendor_dir.to_path_buf());
+    let vendor_path = pathdiff(
+        vendor_dir,
+        manifest_path.parent().context("manifest has no parent")?,
+    );
 
     let mut config = String::new();
     config.push_str("[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n");
@@ -879,8 +879,7 @@ pub fn generate_cargo_config(
     }
 
     config.push_str(&format!(
-        "[source.vendored-sources]\ndirectory = \"{}\"\n",
-        crate::path_to_toml(&vendor_path)
+        "[source.vendored-sources]\ndirectory = \"{vendor_path}\"\n"
     ));
 
     // Retain Cargo's authoritative mappings, including reference selectors.
