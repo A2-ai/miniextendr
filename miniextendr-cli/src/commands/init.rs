@@ -386,6 +386,7 @@ fn init_use_rpkg(root: &Path, quiet: bool) -> Result<()> {
     let data = TemplateData::new(&pkg_name)
         .with_version(version.as_deref().unwrap_or(scaffold::FRESH_VERSION));
     scaffold::apply_plan(root, "templates/rpkg", RPKG_PLAN, &data, false)?;
+    copy_package_tools(root, "templates/rpkg")?;
     scaffold::write_config_scripts(root)?;
     std::fs::create_dir_all(root.join("vendor"))?;
 
@@ -427,8 +428,23 @@ fn scaffold_rpkg_at(root: &Path, prefix: &str, data: &TemplateData) -> Result<()
         false,
     )?;
     scaffold::apply_plan(root, prefix, RPKG_PLAN, data, true)?;
+    copy_package_tools(root, prefix)?;
     scaffold::write_config_scripts(root)?;
     std::fs::create_dir_all(root.join("vendor"))?;
+    Ok(())
+}
+
+/// Copy the shared R helpers for either layout. Feature detection is opt-in.
+fn copy_package_tools(root: &Path, prefix: &str) -> Result<()> {
+    let tools = format!("{prefix}/tools/");
+    for &(key, content) in scaffold::EMBEDDED {
+        if let Some(script) = key.strip_prefix(&tools)
+            && script.ends_with(".R")
+            && script != "detect-features.R"
+        {
+            scaffold::write_file(&root.join("tools").join(script), content, false)?;
+        }
+    }
     Ok(())
 }
 

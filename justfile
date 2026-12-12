@@ -1208,19 +1208,13 @@ cross-dev:
 local_root  := "minirextendr/inst/templates"
 patch_file  := "patches/templates.patch"
 
-# Configure the upstream locations in miniextendr-cli/template-sources.tsv.
-#
-# Use TAB-separated pairs: <relative/path/in/templates>\t<source/path>
-# - For a directory source, end BOTH sides with a trailing slash.
-# - Paths with spaces are OK (TAB is the separator).
-#
-# The templates are scaffolding for new packages. The rpkg files are the
-# "upstream" source, and templates may have intentional differences like
-# {{package_rs}} placeholders. The patch file captures approved differences.
-
+# Discover shared package files and tools from the two scaffold layouts.
 [script("bash")]
 templates-sources:
-    cat miniextendr-cli/template-sources.tsv
+    exec python3 scripts/template-sources.py
+
+# Update both layouts from the package sources and their approved differences.
+templates-sync: (_templates-render "sync")
 
 # Internal helper: populate an upstream snapshot into DEST.
 # The snapshot is a tree laid out to match inst/templates.
@@ -1319,6 +1313,10 @@ templates-approve:
       [[ "$rel" == \#* ]] && continue
 
       template_file="{{local_root}}/$rel"
+      if [[ "$src" == rpkg/tools/*.R && ! -f "$template_file" ]]; then
+        echo "Missing shared helper: $template_file. Run just templates-sync." >&2
+        exit 1
+      fi
       if [[ -e "$template_file" ]]; then
         mkdir -p "$(dirname "$tmp/b/$rel")"
         cp -a "$template_file" "$tmp/b/$rel"
@@ -1331,18 +1329,22 @@ templates-approve:
       cd "$tmp"
       diff -ruN -U2 a b || [[ $? -eq 1 ]]
     ) > "$tmp/delta"
+    printf '%s\n' "$manifest" > "$tmp/sources"
+    cmp -s "$tmp/sources" miniextendr-cli/template-sources.tsv || mv "$tmp/sources" miniextendr-cli/template-sources.tsv
     mv "$tmp/delta" "{{patch_file}}"
     echo "Wrote {{patch_file}}"
 
 # Verify: upstream snapshot + approved patch == inst/templates
 # - exits nonzero on drift
 # - exits nonzero if the patch no longer applies cleanly
+templates-check: (_templates-render "check")
+
 [script("bash")]
-templates-check:
+_templates-render mode:
     set -euo pipefail
 
     test -f "{{patch_file}}"
-
+    manifest="$(just --quiet templates-sources)"
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
 
@@ -1357,7 +1359,6 @@ templates-check:
     tmp2="$(mktemp -d)"
     trap 'rm -rf "$tmp" "$tmp2"' EXIT
 
-    manifest="$(just --quiet templates-sources)"
     while IFS=$'\t' read -r rel src; do
       [[ -z "${rel:-}" ]] && continue
       rel="$(printf '%s' "$rel" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -1365,13 +1366,25 @@ templates-check:
       [[ "$rel" == \#* ]] && continue
 
       template_file="{{local_root}}/$rel"
-      if [[ -e "$template_file" ]]; then
+      if [[ "{{mode}}" == sync ]]; then
+        if [[ -f "$tmp/$rel" ]] && ! cmp -s "$tmp/$rel" "$template_file"; then
+          mkdir -p "$(dirname "$template_file")"
+          cp -p "$tmp/$rel" "$template_file"
+        fi
+      elif [[ -e "$template_file" ]]; then
         mkdir -p "$(dirname "$tmp2/$rel")"
         cp -a "$template_file" "$tmp2/$rel"
       fi
     done <<<"$manifest"
 
-    diff -ruN "$tmp" "$tmp2"
+    # Keep the CLI's outside-checkout listing available without discovery tools.
+    if [[ "{{mode}}" == sync ]]; then
+      printf '%s\n' "$manifest" > "$tmp2/sources"
+      cmp -s "$tmp2/sources" miniextendr-cli/template-sources.tsv || cp "$tmp2/sources" miniextendr-cli/template-sources.tsv
+    else
+      diff -ruN "$tmp" "$tmp2"
+      diff -u miniextendr-cli/template-sources.tsv <(printf '%s\n' "$manifest")
+    fi
 
 # Check the CLAUDE.md <-> AGENTS.md sibling invariant (exits nonzero on violation)
 agents-md-check:

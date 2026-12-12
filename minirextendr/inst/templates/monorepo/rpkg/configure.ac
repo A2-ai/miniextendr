@@ -50,12 +50,15 @@ dnl SOURCE_IS_GIT exists solely for the leaked-tarball guard; SOURCE_IS_BUILT
 dnl also gates the post-link cleanup in src/Makevars.in.
 SOURCE_IS_GIT=false
 _walk_dir="$abs_top_srcdir"
+dnl Rtools dirname returns the drive itself at the root (e.g. D:).
 while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
   if test -e "$_walk_dir/.git"; then
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 dnl Distinguish a checked-out source tree from a package produced by
@@ -180,6 +183,13 @@ if test -z "${CARGO_FEATURES+x}"; then
     AC_MSG_NOTICE([  If your crate uses optional dependencies, set CARGO_FEATURES explicitly])
     CARGO_FEATURES=""
   fi
+fi
+
+dnl Package authors select providers once with minirextendr::use_r_system_deps().
+dnl The selection also applies to release tarballs and explicit feature lists.
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    AC_MSG_ERROR([invalid Config/miniextendr/SystemLibs in DESCRIPTION])
 fi
 
 if test -n "$CARGO_FEATURES"; then
@@ -396,6 +406,22 @@ if test -z "$CARGO_BUILD_TARGET"; then
     esac
   fi
 fi
+dnl The explicit target separates target build-script outputs from host-only
+dnl tools even for native builds. Make expands R's compiler and linker flags.
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-*,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || AC_MSG_ERROR([cannot determine the Rust target])
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+AC_SUBST([NATIVE_LINK_ARG])
+AC_SUBST([NATIVE_LINK_DEP])
 AC_SUBST([CARGO_BUILD_TARGET])
 
 dnl Compute Cargo libdir path:

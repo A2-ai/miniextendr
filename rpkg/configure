@@ -600,6 +600,8 @@ NATIVE_PKG_CPPFLAGS
 TAR_FORCE_LOCAL
 CARGO_STATICLIB_NAME
 CARGO_LIBDIR
+NATIVE_LINK_DEP
+NATIVE_LINK_ARG
 CARGO_BUILD_TARGET
 CARGO_HOME
 ENV_RUSTFLAGS
@@ -2033,7 +2035,9 @@ while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 SOURCE_IS_BUILT=false
@@ -2107,6 +2111,11 @@ printf '%s\n' "$as_me: Auto-detected features: $CARGO_FEATURES" >&6;}
   if test -z "$CARGO_FEATURES"; then
                                 CARGO_FEATURES="rayon,rand,rand_distr,either,ndarray,nalgebra,serde,serde_json,num-bigint,rust_decimal,ordered-float,uuid,regex,indexmap,time,jiff,num-traits,bytes,num-complex,url,sha2,bitflags,bitvec,aho-corasick,toml,tabled,tinyvec,raw_conversions,vctrs,borsh,arrow,datafusion,log,connections,blake3,md5,globset,zstd,blas-lapack"
   fi
+fi
+
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    as_fn_error $? "invalid Config/miniextendr/SystemLibs in DESCRIPTION" "$LINENO" 5
 fi
 
 if test -n "$CARGO_FEATURES"; then
@@ -2599,6 +2608,20 @@ fi
     esac
   fi
 fi
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-*,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || as_fn_error $? "cannot determine the Rust target" "$LINENO" 5
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+
+
 
 
 if test -n "$CARGO_BUILD_TARGET"; then

@@ -306,7 +306,8 @@ jobs:
               - '.github/actions/setup-vendor/**'
               - 'rpkg/**'
               - 'minirextendr/**'
-              # The template source list `just templates-check` reads.
+              # Template discovery and the generated offline source listing.
+              - 'scripts/template-sources.py'
               - 'miniextendr-cli/template-sources.tsv'
               - 'tests/cross-package/**'
               # The webR smoke's Rosetta rerun helper is tested in Sync Checks.
@@ -1297,7 +1298,7 @@ jobs:
     needs: changes
     name: R CMD check / Windows
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     if: contains(fromJSON(needs.changes.outputs.labels), 'windows')
     # Use Rtools45 MSYS2 bash as the default shell for all run: steps.
     # This matches R's own build system (SHELL = sh from Rtools).
@@ -1390,6 +1391,12 @@ jobs:
       - name: Install cargo-revendor
         run: cargo install --path cargo-revendor
 
+      - name: Exercise Rtools native providers in the package check
+        working-directory: rpkg
+        run: |
+          features=$(Rscript --vanilla tools/detect-features.R)
+          echo "CARGO_FEATURES=${features:+$features,}r-system-zstd" >> "$GITHUB_ENV"
+
       - name: Configure and vendor
         run: |
           just configure
@@ -1404,12 +1411,17 @@ jobs:
           check-dir: '"check"'
           # No NOT_CRAN — configure.ac detects tarball install from inst/vendor.tar.xz
         env:
-          # On Windows, DataFusion's Tokio runtime threads keep the test
-          # Rterm process alive after tests complete, preventing R CMD check
-          # from detecting test completion via stdout pipe close. This timeout
-          # (5 min) kills the test process if it hasn't exited (tests finish
-          # in ~60s). See reviews/windows-rcmdcheck-hang.md for details.
-          _R_CHECK_TESTS_ELAPSED_TIMEOUT_: 300
+          # The full testthat.R suite already takes 16–17 minutes on Linux.
+          # Bound a stuck Rterm while leaving time for a healthy Windows run.
+          _R_CHECK_TESTS_ELAPSED_TIMEOUT_: 2700
+
+      # A timed-out test produced Status: 1 ERROR in this log even though
+      # rcmdcheck returned success. Use R CMD check's own final status.
+      - name: Verify Windows package check status
+        run: |
+          status=$(grep '^Status: ' rpkg/check/miniextendr.Rcheck/00check.log)
+          echo "$status"
+          [[ "$status" != *ERROR* ]]
 
       - name: Print failed tests
         if: always()

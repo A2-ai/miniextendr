@@ -439,6 +439,10 @@ jobs:
         run: |
           set -euo pipefail
           rm -f rpkg/src/*.o rpkg/src/*.so
+          # Exercise the native-provider bridge with the target compiler and
+          # the same R-visible features used for host wrapper generation.
+          features=$(cd rpkg && /opt/R/current/bin/Rscript --vanilla tools/detect-features.R)
+          export CARGO_FEATURES="${features:+$features,}r-system-zstd"
           ( cd rpkg && CC=emcc bash ./configure )
           # Install to an empty *host-side* temp library, NOT directly into
           # /opt/webr/wasm/.../library. R CMD INSTALL's tail-end lazy-load

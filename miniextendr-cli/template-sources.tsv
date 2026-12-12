@@ -1,5 +1,7 @@
-# rel	src
-# === R Package Template (rpkg/) ===
+# Generated from rpkg and the scaffold layouts by just templates-sources.
+rpkg/Makevars.in	rpkg/src/Makevars.in
+rpkg/Makevars.win	rpkg/src/Makevars.win
+rpkg/Rbuildignore	rpkg/.Rbuildignore
 rpkg/bootstrap.R	rpkg/bootstrap.R
 rpkg/build.rs	rpkg/src/rust/build.rs
 rpkg/cleanup	rpkg/cleanup
@@ -8,22 +10,21 @@ rpkg/cleanup.win	rpkg/cleanup.win
 rpkg/configure.ac	rpkg/configure.ac
 rpkg/configure.ucrt	rpkg/configure.ucrt
 rpkg/configure.win	rpkg/configure.win
-rpkg/gitignore	rpkg/.gitignore
 rpkg/gitattributes	rpkg/.gitattributes
-rpkg/Makevars.in	rpkg/src/Makevars.in
-rpkg/Makevars.win	rpkg/src/Makevars.win
-rpkg/Rbuildignore	rpkg/.Rbuildignore
+rpkg/gitignore	rpkg/.gitignore
+rpkg/r_shim.h	rpkg/src/r_shim.h
 rpkg/stub.c	rpkg/src/stub.c
-rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
 rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
+rpkg/tools/cargo-native.R	rpkg/tools/cargo-native.R
+rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
+rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
 rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
 rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
-rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
 rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
 rpkg/win.def.in	rpkg/src/win.def.in
-# === Monorepo Template (monorepo/) ===
-monorepo/gitattributes	rpkg/.gitattributes
-# The embedded R package uses same sources as rpkg/ template
+monorepo/rpkg/Makevars.in	rpkg/src/Makevars.in
+monorepo/rpkg/Makevars.win	rpkg/src/Makevars.win
+monorepo/rpkg/Rbuildignore	rpkg/.Rbuildignore
 monorepo/rpkg/bootstrap.R	rpkg/bootstrap.R
 monorepo/rpkg/build.rs	rpkg/src/rust/build.rs
 monorepo/rpkg/cleanup	rpkg/cleanup
@@ -32,16 +33,16 @@ monorepo/rpkg/cleanup.win	rpkg/cleanup.win
 monorepo/rpkg/configure.ac	rpkg/configure.ac
 monorepo/rpkg/configure.ucrt	rpkg/configure.ucrt
 monorepo/rpkg/configure.win	rpkg/configure.win
-monorepo/rpkg/gitignore	rpkg/.gitignore
 monorepo/rpkg/gitattributes	rpkg/.gitattributes
-monorepo/rpkg/Makevars.in	rpkg/src/Makevars.in
-monorepo/rpkg/Makevars.win	rpkg/src/Makevars.win
-monorepo/rpkg/Rbuildignore	rpkg/.Rbuildignore
+monorepo/rpkg/gitignore	rpkg/.gitignore
+monorepo/rpkg/r_shim.h	rpkg/src/r_shim.h
 monorepo/rpkg/stub.c	rpkg/src/stub.c
-monorepo/rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
 monorepo/rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
+monorepo/rpkg/tools/cargo-native.R	rpkg/tools/cargo-native.R
+monorepo/rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
+monorepo/rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
 monorepo/rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
 monorepo/rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
-monorepo/rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
 monorepo/rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
 monorepo/rpkg/win.def.in	rpkg/src/win.def.in
+monorepo/gitattributes	rpkg/.gitattributes
