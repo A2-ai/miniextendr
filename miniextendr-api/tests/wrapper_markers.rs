@@ -228,6 +228,69 @@ fn nargs_is_filled_by_the_r_wrapper() {
 
 // endregion
 
+// region: AsDeserialize
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+pub struct MarkerConfig {
+    label: String,
+    count: Option<i32>,
+}
+
+#[cfg(feature = "serde")]
+#[miniextendr]
+pub fn marker_config(config: miniextendr_api::prelude::AsDeserialize<MarkerConfig>) -> String {
+    let MarkerConfig { label, count } = config.0;
+    format!("{label} ({})", count.unwrap_or(10))
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn typed_serde_argument_keeps_missing_values_and_conversion_errors() {
+    use miniextendr_api::serde::{AsDeserialize, SERDE_ERROR_CLASS};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        for src in ["NA_integer_", "NULL"] {
+            let absent = eval(src);
+            assert_eq!(
+                AsDeserialize::<Option<i32>>::try_from_sexp(absent.get())
+                    .unwrap()
+                    .0,
+                None
+            );
+        }
+
+        for (src, expected) in [
+            ("list(label = 'x', count = 2L)", "x (2)"),
+            ("list(label = 'x', count = NA_integer_)", "x (10)"),
+            ("list(label = 'x', count = NULL)", "x (10)"),
+            ("list(label = 'x')", "x (10)"),
+        ] {
+            let input = eval(src);
+            r_eval_str_global("gctorture(TRUE)").unwrap();
+            let value = Preserved::new(call1("_marker_config", input.get()));
+            r_eval_str_global("gctorture(FALSE)").unwrap();
+            drop(input);
+            sys::R_gc();
+            assert_eq!(String::try_from_sexp(value.as_sexp()).unwrap(), expected);
+        }
+
+        for src in ["list(count = 1L)", "list(label = NA_character_)"] {
+            let bad = eval(src);
+            let value = OwnedProtect::new(call1("_marker_config", bad.get()));
+            let error = RCondition::from_tagged_sexp(value.get()).unwrap();
+            assert!(matches!(error.kind, ConditionKind::Conversion), "{error:?}");
+            assert!(
+                error.class.iter().any(|c| c == SERDE_ERROR_CLASS),
+                "{error:?}"
+            );
+            assert!(error.message.contains("config"), "{error:?}");
+        }
+    });
+}
+
+// endregion
+
 // region: LazyDots
 
 /// `(function(...) environment())(...)`: a frame whose `...` holds the dots

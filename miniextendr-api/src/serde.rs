@@ -300,4 +300,4 @@ pub use rvalue_ser::{
     RValueSerializer, as_character, as_double, as_integer, as_logical, to_rvalue,
 };
 pub use ser::RSerializer;
-pub use traits::{AsSerialize, RDeserializeNative, RSerializeNative, from_r, to_r};
+pub use traits::{AsDeserialize, AsSerialize, RDeserializeNative, RSerializeNative, from_r, to_r};
