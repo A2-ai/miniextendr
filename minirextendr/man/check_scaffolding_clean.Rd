@@ -6,7 +6,7 @@
 \usage{
 check_scaffolding_clean(
   proj_dir = usethis::proj_get(),
-  files = upgrade_scaffolding_files
+  files = upgrade_scaffolding_files()
 )
 }
 \arguments{
