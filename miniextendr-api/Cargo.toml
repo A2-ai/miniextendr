@@ -340,6 +340,8 @@ zstd = { version = "0.13", optional = true, default-features = false }
 [dev-dependencies]
 miniextendr-engine = { workspace = true }
 proptest = "1.12"
+# The snapshot and exact-encoding tests serialize std::collections::HashMap.
+serde = { version = "1.0.228", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

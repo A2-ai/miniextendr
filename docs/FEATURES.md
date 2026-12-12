@@ -210,7 +210,8 @@ Requires the `vctrs` R package to be installed. See [VCTRS.md](VCTRS.md) for the
 
 Direct Rust-R serialization with no JSON intermediate. Converts Rust structs to/from
 native R objects (named lists, atomic vectors, etc.) using serde's `Serialize` and
-`Deserialize` traits.
+`Deserialize` traits. Use `serde-std` or `serde-default` for standard-library
+types such as `HashMap` and `HashSet`.
 
 **Provides:**
 - `RSerializeNative` / `RDeserializeNative` traits

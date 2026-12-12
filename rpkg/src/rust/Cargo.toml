@@ -28,7 +28,7 @@ rand_distr = ["miniextendr-api/rand_distr"]
 either = ["miniextendr-api/either"]
 ndarray = ["miniextendr-api/ndarray"]
 nalgebra = ["miniextendr-api/nalgebra"]
-serde = ["miniextendr-api/serde"]
+serde = ["miniextendr-api/serde-std"]
 serde_json = ["serde", "miniextendr-api/serde_json"]
 # Satellite-architecture experiment: a serde-only crate bridged to R. See satellite_bridge.rs.
 satellite = ["serde", "dep:satellite"]
