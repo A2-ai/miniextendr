@@ -19,6 +19,11 @@ miniextendr-api = { version = "0.1", features = ["rayon", "serde", "ndarray"] }
 The prelude re-exports upstream crates for every enabled feature, so you rarely need
 to add optional crates as separate direct dependencies.
 
+Optional integrations request only the dependency features their adapters use.
+For example, `datafusion` enables sessions and data frames, `datafusion-sql`
+adds SQL, and `datafusion-default` requests all upstream defaults.
+Each switch includes the base integration.
+
 ### Categories at a glance
 
 | Category | Features |

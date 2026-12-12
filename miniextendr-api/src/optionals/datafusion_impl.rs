@@ -46,11 +46,12 @@
 //!
 //! # Features
 //!
-//! Enable with `features = ["datafusion"]` (implies `arrow`):
+//! `datafusion` includes Arrow and the DataFrame API. For SQL queries use
+//! `datafusion-sql`, which also enables `datafusion`.
 //!
 //! ```toml
 //! [dependencies]
-//! miniextendr-api = { version = "0.1", features = ["datafusion"] }
+//! miniextendr-api = { version = "0.1", features = ["datafusion-sql"] }
 //! ```
 
 pub use datafusion;
@@ -136,11 +137,13 @@ impl RSessionContext {
     /// Execute a SQL query and collect results into a single RecordBatch.
     ///
     /// Multiple result batches are concatenated into one.
+    #[cfg(feature = "datafusion-sql")]
     pub fn sql_to_record_batch(&self, query: &str) -> Result<RecordBatch, String> {
         self.sql(query)?.collect()
     }
 
     /// Execute a SQL query and return results as `Vec<RecordBatch>`.
+    #[cfg(feature = "datafusion-sql")]
     pub fn sql_to_batches(&self, query: &str) -> Result<Vec<RecordBatch>, String> {
         let rt = runtime();
         let df = rt
@@ -152,6 +155,7 @@ impl RSessionContext {
     /// Execute a SQL query and return an `RDataFrame` for further operations.
     ///
     /// The query is not executed until `.collect()` is called.
+    #[cfg(feature = "datafusion-sql")]
     pub fn sql(&self, query: &str) -> Result<RDataFrame, String> {
         let rt = runtime();
         let df = rt
@@ -210,7 +214,8 @@ impl TypedExternal for RSessionContext {
 
 /// A synchronous wrapper around DataFusion's `DataFrame`.
 ///
-/// Returned by `RSessionContext::sql()`. Provides chainable operations
+/// Wrap a DataFusion frame with `from_inner` or use `RSessionContext::sql()`
+/// with the `datafusion-sql` feature. Provides chainable operations
 /// (select, sort, limit) that build a query plan. The plan is executed
 /// lazily — only when `.collect()` is called.
 ///

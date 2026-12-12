@@ -259,16 +259,16 @@ impl RDistributions for RRng<'_> {
 ///
 /// ```ignore
 /// use std::cell::RefCell;
-/// use miniextendr_api::rand::rngs::StdRng;
+/// use miniextendr_api::rand::rngs::SmallRng;
 /// use miniextendr_api::rand::{RngExt, SeedableRng};
 ///
 /// #[derive(ExternalPtr)]
-/// struct MyRng(RefCell<StdRng>);
+/// struct MyRng(RefCell<SmallRng>);
 ///
 /// #[miniextendr]
 /// impl MyRng {
 ///     fn new(seed: i32) -> Self {
-///         Self(RefCell::new(StdRng::seed_from_u64(u64::from(seed.unsigned_abs()))))
+///         Self(RefCell::new(SmallRng::seed_from_u64(u64::from(seed.unsigned_abs()))))
 ///     }
 /// }
 ///
@@ -376,14 +376,14 @@ pub trait RRngOps {
 ///
 /// ```ignore
 /// use std::cell::RefCell;
-/// use miniextendr_api::rand::rngs::StdRng;
+/// use miniextendr_api::rand::rngs::SmallRng;
 /// use miniextendr_api::rand::SeedableRng;
 /// use miniextendr_api::rand_distr::{Distribution, Normal};
 ///
 /// #[derive(ExternalPtr)]
 /// struct NormalDist {
 ///     dist: Normal<f64>,
-///     rng: RefCell<StdRng>,
+///     rng: RefCell<SmallRng>,
 /// }
 ///
 /// #[miniextendr]
@@ -391,7 +391,7 @@ pub trait RRngOps {
 ///     fn new(mean: f64, std_dev: f64, seed: i32) -> Self {
 ///         Self {
 ///             dist: Normal::new(mean, std_dev).unwrap(),
-///             rng: RefCell::new(StdRng::seed_from_u64(u64::from(seed.unsigned_abs()))),
+///             rng: RefCell::new(SmallRng::seed_from_u64(u64::from(seed.unsigned_abs()))),
 ///         }
 ///     }
 /// }

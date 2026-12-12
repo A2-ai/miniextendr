@@ -226,16 +226,18 @@ fn r_close_flushes_a_buffered_writer_before_dropping_it() {
 #[test]
 fn distribution_iterator_is_readable_as_r_doubles() {
     use miniextendr_api::connection::IteratorReader;
-    use miniextendr_api::rand::{SeedableRng, rngs::StdRng};
+    use miniextendr_api::rand::{SeedableRng, rngs::SmallRng};
     use miniextendr_api::rand_distr::{Distribution, Normal};
 
     r_test_utils::with_r_thread(|| unsafe {
         let distribution = Normal::new(0.0_f64, 1.0).unwrap();
         let expected: Vec<_> = distribution
-            .sample_iter(StdRng::seed_from_u64(17))
+            .sample_iter(SmallRng::seed_from_u64(17))
             .take(4)
             .collect();
-        let samples = distribution.sample_iter(StdRng::seed_from_u64(17)).take(4);
+        let samples = distribution
+            .sample_iter(SmallRng::seed_from_u64(17))
+            .take(4);
         let conn = OwnedProtect::new(
             RConnectionIo::new(IteratorReader::new(samples.flat_map(f64::to_le_bytes)))
                 .build_read(),

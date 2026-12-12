@@ -526,10 +526,10 @@ pub use arrow_impl::{
 
 /// Integration with Apache DataFusion query engine.
 ///
-/// Provides `RSessionContext` for running SQL queries on R data frames.
+/// Provides `RSessionContext` and `RDataFrame` for querying R data frames.
 /// Uses Tokio internally (block_on) so `#[miniextendr]` functions stay sync.
 ///
-/// Enable with `features = ["datafusion"]` (implies `arrow`).
+/// Enable with `datafusion` (implies `arrow`) or `datafusion-sql` for SQL.
 #[cfg(feature = "datafusion")]
 pub mod datafusion_impl;
 #[cfg(feature = "datafusion")]

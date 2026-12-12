@@ -11,7 +11,7 @@ use miniextendr_api::into_r::IntoR;
 #[test]
 fn regex_from_pattern() {
     r_test_utils::with_r_thread(|| {
-        let pattern = r"^\d{4}-\d{2}-\d{2}$".to_string();
+        let pattern = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$".to_string();
         let sexp = pattern.into_sexp();
         let re: Regex = TryFromSexp::try_from_sexp(sexp).unwrap();
         assert!(re.is_match("2024-01-15"));
@@ -34,7 +34,7 @@ fn regex_option_none() {
 #[test]
 fn regex_option_some() {
     r_test_utils::with_r_thread(|| {
-        let pattern = r"\w+".to_string();
+        let pattern = r"[a-zA-Z0-9_]+".to_string();
         let sexp = pattern.into_sexp();
         let opt: Option<Regex> = TryFromSexp::try_from_sexp(sexp).unwrap();
         assert!(opt.is_some());
@@ -58,7 +58,7 @@ fn regex_invalid_pattern_error() {
 fn regex_complex_pattern() {
     r_test_utils::with_r_thread(|| {
         // Email-like pattern
-        let pattern = r"^[\w.+-]+@[\w-]+\.[\w.-]+$".to_string();
+        let pattern = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$".to_string();
         let sexp = pattern.into_sexp();
         let re: Regex = TryFromSexp::try_from_sexp(sexp).unwrap();
         assert!(re.is_match("test@example.com"));

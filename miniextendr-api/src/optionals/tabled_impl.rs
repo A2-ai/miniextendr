@@ -4,12 +4,13 @@
 //!
 //! # Features
 //!
-//! Enable this module with the `tabled` feature:
+//! Enable this module with `tabled`. For the derive example below, use
+//! `tabled-derive` and import the matching crate.
 //!
 //! ```toml
 //! [dependencies]
-//! miniextendr-api = { version = "0.1", features = ["tabled"] }
-//! tabled = { version = "0.20", features = ["derive"] }
+//! miniextendr-api = { version = "0.1", features = ["tabled-derive"] }
+//! tabled = { version = "0.22", default-features = false }
 //! ```
 //!
 //! # Overview

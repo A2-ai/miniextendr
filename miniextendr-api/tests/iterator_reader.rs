@@ -51,18 +51,18 @@ fn first_none_is_permanent_eof_even_for_a_nonfused_source() {
 #[cfg(feature = "rand_distr")]
 #[test]
 fn distribution_stream_matches_direct_sampling_across_small_reads() {
-    use miniextendr_api::rand::{SeedableRng, rngs::StdRng};
+    use miniextendr_api::rand::{SeedableRng, rngs::SmallRng};
     use miniextendr_api::rand_distr::{Distribution, Normal};
 
     let distribution = Normal::new(0.0_f64, 1.0).unwrap();
     let expected: Vec<_> = distribution
-        .sample_iter(StdRng::seed_from_u64(73))
+        .sample_iter(SmallRng::seed_from_u64(73))
         .take(5)
         .flat_map(f64::to_le_bytes)
         .collect();
     let mut reader = IteratorReader::new(
         distribution
-            .sample_iter(StdRng::seed_from_u64(73))
+            .sample_iter(SmallRng::seed_from_u64(73))
             .take(5)
             .flat_map(f64::to_le_bytes),
     );
