@@ -809,6 +809,21 @@ pub trait IntoList {
     fn into_list(self) -> List;
 }
 
+/// Reuse an existing list in an `as_list` column. The caller keeps the
+/// source rooted until the column holds the cell.
+impl IntoList for List {
+    fn into_list(self) -> List {
+        self
+    }
+}
+
+/// Consume the mutable view without copying the list or changing its attributes.
+impl IntoList for ListMut {
+    fn into_list(self) -> List {
+        List(self.0)
+    }
+}
+
 /// Fallible conversion from an R list into a Rust value.
 pub trait TryFromList: Sized {
     /// Error returned when conversion fails.
