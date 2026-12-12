@@ -23,9 +23,7 @@ merged pull request, and say in **Closes when** which release we wait for.
 
 | File | Project | Upstream | State (last checked) |
 | --- | --- | --- | --- |
-| [`sccache-2313-server-keeps-inherited-fds.md`](sccache-2313-server-keeps-inherited-fds.md) | mozilla/sccache | #2313 | open (2026-09-23) |
-| [`sccache-2911-gha-retry-outlasts-startup.md`](sccache-2911-gha-retry-outlasts-startup.md) | mozilla/sccache | #2911 (no issue) | released in v0.20.0; CI runs it with `SCCACHE_SKIP_CACHE_CHECK` (2026-11-24) |
-| [`S7-721-external-generic-s3-registration.md`](S7-721-external-generic-s3-registration.md) | RConsortium/S7 | #721 | fixed on main, unreleased (2026-09-24) |
-| [`S7-490-unary-ops.md`](S7-490-unary-ops.md) | RConsortium/S7 | #490 | PR open; works on main, unreleased (2026-09-24) |
-| [`serde-1682-content-no-128-bit-integers.md`](serde-1682-content-no-128-bit-integers.md) | serde-rs/serde | #1682 | open (2026-10-29) |
-| [`webr-580-repo-lags-cran-s7.md`](webr-580-repo-lags-cran-s7.md) | r-wasm/webr (repo.r-wasm.org) | #580 (cadence; no S7 request) | S7 0.2.2 there, 1.0.0 on CRAN (2026-11-25) |
+| [`sccache-2313-server-keeps-inherited-fds.md`](sccache-2313-server-keeps-inherited-fds.md) | mozilla/sccache | #2313 | open (2026-12-12) |
+| [`sccache-2911-gha-retry-outlasts-startup.md`](sccache-2911-gha-retry-outlasts-startup.md) | mozilla/sccache | #3064 (introduced by #2911) | fixed in v0.20.1, CI still pins v0.20.0 with `SCCACHE_SKIP_CACHE_CHECK` (2026-12-12) |
+| [`serde-1682-content-no-128-bit-integers.md`](serde-1682-content-no-128-bit-integers.md) | serde-rs/serde | #1682, #2230 | open in 1.0.230 (2026-12-12) |
+| [`webr-580-repo-lags-cran-s7.md`](webr-580-repo-lags-cran-s7.md) | r-wasm/webr | #580, #625 (cadence) | R 4.6 binaries have S7 0.2.2 on repo.r-wasm.org and 1.0.1 on cran.r-universe.dev (2026-12-12) |

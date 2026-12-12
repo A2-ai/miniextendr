@@ -12,13 +12,12 @@
   - The webR CI smoke failed this way on every push to main from #2386 until #2415.
 - **Workaround:**
   - Name cran.r-universe.dev ahead of the default repository: `webr::install(pkgs, repos = c("https://cran.r-universe.dev", "https://repo.r-wasm.org"))`, or `repos` in `webR.installPackages()`.
-  - That repository has S7 1.0.0 for R 4.6, built 2026-11-19.
   - The smoke does this (`tests/webr-node-smoke/smoke.mjs`, `WASM_REPOS`), and `docs/WEBR.md` ("S7 1.0.0 and webR's default repository") explains it.
   - We keep the floor at 1.0.0 rather than lowering it: a package built against S7 1.0.0 and loaded on 0.2.2 only half-works (#2417).
 - **Closes when:**
   - repo.r-wasm.org publishes S7 >= 1.0.0 for the R version webR ships.
   - Then remove this file, its index row, and the `docs/WEBR.md` paragraph. The smoke can keep both repositories.
-- **Last checked:** 2026-11-25.
-  - repo.r-wasm.org's `bin/emscripten/contrib/4.6/PACKAGES` lists S7 0.2.2, "Built: R 4.6.0; wasm32-unknown-emscripten; 2026-05-14".
-  - cran.r-universe.dev lists S7 1.0.0.
-  - S7 1.0.0 reached CRAN on 2026-11-19.
+- **Last checked:** 2026-12-12. The two R 4.6 binary indexes still differ.
+  - [repo.r-wasm.org](https://repo.r-wasm.org/bin/emscripten/contrib/4.6/PACKAGES) lists S7 0.2.2, built 2026-05-14.
+  - [cran.r-universe.dev](https://cran.r-universe.dev/bin/emscripten/contrib/4.6/PACKAGES) lists S7 1.0.1, built 2026-12-05.
+  - The smoke test still includes both repositories in `WASM_REPOS`.
