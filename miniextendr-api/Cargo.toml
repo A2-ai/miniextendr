@@ -28,7 +28,7 @@ rayon = ["dep:rayon"]
 ## Enable custom R connection framework. WARNING: R's connection API is explicitly
 ## marked as unstable and may change between R versions without notice.
 connections = []
-## Declare R's own BLAS/LAPACK routines (`sys::dgemm_`, `sys::dgesv_`) and the
+## Declare R's own BLAS/LAPACK routines (`dgemm_`, `dgesv_`, `dsyev_`) and the
 ## safe `linalg` adapters. The routines live in libraries a crate must link
 ## itself: an R package adds `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` to
 ## PKG_LIBS (the scaffolded configure does this when the package's own
