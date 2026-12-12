@@ -1,4 +1,4 @@
-use super::{RSessionContext, run_query};
+use super::run_query;
 use std::sync::Arc;
 
 #[test]
@@ -20,9 +20,10 @@ fn blocking_worker_exits_before_query_returns() {
     assert!(worker.upgrade().is_none());
 }
 
+#[cfg(feature = "datafusion-sql")]
 #[test]
 fn session_and_lazy_plan_outlive_their_queries() {
-    let session = RSessionContext::new();
+    let session = super::RSessionContext::new();
     let batch = session.sql_to_record_batch("SELECT 1 AS x").unwrap();
     session.register_record_batch("items", batch).unwrap();
     let plan = session.sql("SELECT x FROM items").unwrap();

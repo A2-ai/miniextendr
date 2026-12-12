@@ -1129,7 +1129,7 @@ Use `datafusion-sql` for `RSessionContext::sql`, `sql_to_batches` and
 Each synchronous operation uses a current-thread Tokio runtime and waits
 for its blocking workers to finish before returning to R. A session and its
 lazy query plans can span multiple calls. Enabling `datafusion` alone
-leaves async exports disabled. In an async export, await
+leaves async exports disabled. With `tokio` and `datafusion-sql`, await
 `session.context().sql(query)` and the resulting frame's `collect()`
 directly. The synchronous methods reject nested runtime entry.
 
