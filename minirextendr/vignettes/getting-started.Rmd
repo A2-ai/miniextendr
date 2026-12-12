@@ -281,7 +281,7 @@ brings them back together.
 An installed hook does not change when you upgrade minirextendr itself.
 `upgrade_miniextendr_package()` rewrites the miniextendr section of each
 installed hook, keeping your own lines, and replaces the
-`.claude/skills/miniextendr-*` skills. To pick up new checks without an
+`.agents/skills/miniextendr-*` skills. To pick up new checks without an
 upgrade, reinstall the hooks:
 
 ```{r}

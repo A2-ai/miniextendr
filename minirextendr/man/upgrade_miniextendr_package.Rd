@@ -47,7 +47,7 @@ or use \code{TRUE} to replace the file.}
 regenerates the configure script after upgrading.}
 
 \item{allow_dirty}{Logical. If \code{FALSE} (default), aborts when scaffolding
-files or installed \verb{.claude/skills/miniextendr-*} skills have uncommitted
+files or installed \verb{.agents/skills/miniextendr-*} skills have uncommitted
 changes in git, to prevent accidental data loss. Set to \code{TRUE} to force
 the upgrade even with dirty files.}
 }
@@ -99,12 +99,13 @@ configure generates; the upgrade does not delete or untrack them.
 
 Where the package has them installed, the upgrade also replaces what
 minirextendr ships for coding agents and git hooks, the way
-\code{\link[=use_claude_skills]{use_claude_skills()}} and \code{use_miniextendr_git_hooks(force = TRUE)} do:
+\code{\link[=use_agent_skills]{use_agent_skills()}} and \code{use_miniextendr_git_hooks(force = TRUE)} do:
 \itemize{
-\item every \verb{.claude/skills/miniextendr-*} skill directory is replaced by the
+\item every \verb{.agents/skills/miniextendr-*} skill directory is replaced by the
 bundled set, and a skill minirextendr no longer ships is deleted. Skills
-of your own under \verb{.claude/skills/} stay. In a monorepo these are the
-skills at the workspace root;
+of your own under \verb{.agents/skills/} stay. In a monorepo these are the
+skills at the workspace root. An initial move from \code{.claude/skills}
+preserves the existing files as described in \code{\link[=use_agent_skills]{use_agent_skills()}};
 \item the miniextendr section of each git hook that has one is rewritten from
 the bundled hook. Your own lines in the hook file stay. A hook without a
 miniextendr section is left alone, and so is a package outside a git

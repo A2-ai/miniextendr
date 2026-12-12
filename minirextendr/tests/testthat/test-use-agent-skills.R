@@ -1,4 +1,4 @@
-# use_claude_skills(): bundled agent skills installed into scaffolded packages
+# use_agent_skills(): bundled agent skills installed into scaffolded packages
 
 expected_skill_slugs <- c(
   "miniextendr-guide", "miniextendr-debugging", "miniextendr-conversions",
@@ -38,49 +38,49 @@ test_that("the bundled skill set ships complete, with frontmatter", {
   }
 })
 
-test_that("use_claude_skills() installs skills, .Rbuildignore, and AGENTS.md", {
-  root <- tempfile("claude-skills-")
+test_that("use_agent_skills() installs skills, .Rbuildignore, and AGENTS.md", {
+  root <- tempfile("agent-skills-")
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   dir.create(root)
   tmp <- file.path(root, "testpkg")
   suppressMessages(usethis::create_package(tmp, open = FALSE))
 
-  suppressMessages(use_claude_skills(path = tmp))
+  suppressMessages(use_agent_skills(path = tmp))
 
-  installed <- basename(list.dirs(file.path(tmp, ".claude", "skills"),
+  installed <- basename(list.dirs(file.path(tmp, ".agents", "skills"),
                                   recursive = FALSE))
   expect_setequal(installed, expected_skill_slugs)
 
   rbuildignore <- readLines(file.path(tmp, ".Rbuildignore"), warn = FALSE)
-  expect_true("^\\.claude$" %in% rbuildignore)
+  expect_true("^\\.agents$" %in% rbuildignore)
   expect_true("^AGENTS\\.md$" %in% rbuildignore)
 
   agents <- file.path(tmp, "AGENTS.md")
   expect_true(file.exists(agents))
-  expect_true(any(grepl("miniextendr-guide", readLines(agents, warn = FALSE))))
+  expect_true(any(grepl(".agents/skills/miniextendr-guide", readLines(agents), fixed = TRUE)))
 })
 
-test_that("use_claude_skills() re-run replaces the miniextendr skills, keeps user files", {
-  root <- tempfile("claude-skills-rerun-")
+test_that("use_agent_skills() re-run replaces the miniextendr skills, keeps user files", {
+  root <- tempfile("agent-skills-rerun-")
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   dir.create(root)
   tmp <- file.path(root, "testpkg")
   suppressMessages(usethis::create_package(tmp, open = FALSE))
-  suppressMessages(use_claude_skills(path = tmp))
+  suppressMessages(use_agent_skills(path = tmp))
 
-  guide <- file.path(tmp, ".claude", "skills", "miniextendr-guide", "SKILL.md")
+  guide <- file.path(tmp, ".agents", "skills", "miniextendr-guide", "SKILL.md")
   writeLines("stale local edit", guide)
-  custom <- file.path(tmp, ".claude", "skills", "my-own-skill", "SKILL.md")
+  custom <- file.path(tmp, ".agents", "skills", "my-own-skill", "SKILL.md")
   dir.create(dirname(custom), recursive = TRUE)
   writeLines("user-owned", custom)
   # A skill an older minirextendr shipped.
-  retired <- file.path(tmp, ".claude", "skills", "miniextendr-old")
+  retired <- file.path(tmp, ".agents", "skills", "miniextendr-old")
   dir.create(retired)
   writeLines("retired", file.path(retired, "SKILL.md"))
   agents <- file.path(tmp, "AGENTS.md")
   writeLines("user-owned agents notes", agents)
 
-  suppressMessages(use_claude_skills(path = tmp))
+  suppressMessages(use_agent_skills(path = tmp))
 
   # bundled skill restored from the package copy; the retired one is gone
   expect_true(any(grepl("^name: miniextendr-guide$",
@@ -91,38 +91,38 @@ test_that("use_claude_skills() re-run replaces the miniextendr skills, keeps use
   expect_identical(readLines(agents, warn = FALSE), "user-owned agents notes")
   # .Rbuildignore not duplicated
   rbuildignore <- readLines(file.path(tmp, ".Rbuildignore"), warn = FALSE)
-  expect_identical(sum(rbuildignore == "^\\.claude$"), 1L)
+  expect_identical(sum(rbuildignore == "^\\.agents$"), 1L)
   expect_identical(sum(rbuildignore == "^AGENTS\\.md$"), 1L)
 })
 
-test_that("use_miniextendr(claude_skills = FALSE) opts out", {
+test_that("use_miniextendr(agent_skills = FALSE) opts out", {
   skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
 
-  root <- tempfile("claude-skills-optout-")
+  root <- tempfile("agent-skills-optout-")
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   dir.create(root)
   tmp <- file.path(root, "testpkg")
   suppressMessages(usethis::create_package(tmp, open = FALSE))
 
   suppressWarnings(suppressMessages(
-    use_miniextendr(path = tmp, claude_skills = FALSE)
+    use_miniextendr(path = tmp, agent_skills = FALSE)
   ))
 
-  expect_false(dir.exists(file.path(tmp, ".claude")))
+  expect_false(dir.exists(file.path(tmp, ".agents")))
 })
 
-test_that("scaffolded package excludes .claude from the built tarball", {
+test_that("scaffolded package excludes .agents from the built tarball", {
   skip_on_cran()
   skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
 
-  tmp <- tempfile("claude-skills-tarball-")
+  tmp <- tempfile("agent-skills-tarball-")
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   dir.create(tmp)
   pkg_path <- file.path(tmp, "tarpkg")
   suppressMessages(usethis::create_package(pkg_path, open = FALSE))
   suppressWarnings(suppressMessages(use_miniextendr(path = pkg_path)))
 
-  expect_true(dir.exists(file.path(pkg_path, ".claude", "skills")))
+  expect_true(dir.exists(file.path(pkg_path, ".agents", "skills")))
 
   # R CMD build only stages files; the bootstrap/vendor machinery is
   # pkgbuild-driven and does not run here, so this stays fast and offline.
@@ -142,6 +142,49 @@ test_that("scaffolded package excludes .claude from the built tarball", {
                         full.names = TRUE)
   expect_length(tarball, 1L)
   contents <- untar(tarball, list = TRUE)
-  expect_false(any(grepl("\\.claude", contents)))
+  expect_false(any(grepl("\\.agents", contents)))
   expect_false("tarpkg/AGENTS.md" %in% contents)
+})
+
+test_that("existing links share one skill tree in either direction", {
+  skip_on_os("windows")
+  for (real in c(".claude", ".agents")) {
+    root <- withr::local_tempdir()
+    usethis::local_project(root, force = TRUE, setwd = FALSE, quiet = TRUE)
+    other <- if (real == ".agents") ".claude" else ".agents"
+    dest <- file.path(root, real, "skills")
+    link <- file.path(root, other, "skills")
+    dir.create(dest, recursive = TRUE)
+    dir.create(dirname(link))
+    expect_true(file.symlink(dest, link))
+    suppressMessages(use_agent_skills(root))
+    suppressMessages(use_agent_skills(root))
+    expect_true(fs::link_exists(link))
+    expect_setequal(list.files(dest), expected_skill_slugs)
+    expect_identical(normalizePath(dest), normalizePath(link))
+  }
+})
+
+test_that("ambiguous skill trees fail before either is changed", {
+  root <- withr::local_tempdir()
+  usethis::local_project(root, force = TRUE, setwd = FALSE, quiet = TRUE)
+  files <- file.path(root, c(".agents", ".claude"), "skills", "miniextendr-guide", "SKILL.md")
+  for (file in files) {
+    dir.create(dirname(file), recursive = TRUE)
+    writeLines(file, file)
+  }
+  before <- tools::md5sum(files)
+  expect_error(use_agent_skills(root), "Reconcile")
+  expect_identical(tools::md5sum(files), before)
+})
+
+test_that("linked external skill trees are never modified", {
+  skip_on_os("windows")
+  root <- withr::local_tempdir()
+  usethis::local_project(root, force = TRUE, setwd = FALSE, quiet = TRUE)
+  dir.create(file.path(root, ".agents"))
+  external <- withr::local_tempdir()
+  expect_true(file.symlink(external, file.path(root, ".agents", "skills")))
+  expect_error(use_agent_skills(root), "link")
+  expect_length(list.files(external), 0L)
 })

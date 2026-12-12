@@ -38,13 +38,13 @@ test_that("standalone scaffolding adds merge rules without replacing user attrib
   custom <- c("# User attributes", "*.R text eol=lf", "*.csv diff")
   writeLines(custom, file.path(tmp, ".gitattributes"))
 
-  suppressMessages(use_miniextendr(path = tmp, claude_skills = FALSE))
+  suppressMessages(use_miniextendr(path = tmp, agent_skills = FALSE))
   expect_generated_attributes(tmp)
   after <- readLines(file.path(tmp, ".gitattributes"))
   expect_identical(after[seq_along(custom)], custom)
   expect_identical(attributes_git(tmp, "check-attr", "eol", "--", "R/attrpkg-wrappers.R"),
                    "R/attrpkg-wrappers.R: eol: lf")
-  suppressMessages(use_miniextendr(path = tmp, claude_skills = FALSE))
+  suppressMessages(use_miniextendr(path = tmp, agent_skills = FALSE))
   expect_identical(readLines(file.path(tmp, ".gitattributes")), after)
 })
 
@@ -71,7 +71,7 @@ test_that("new and existing monorepos protect custom package subdirectories", {
       writeLines("pub fn add(a: u64, b: u64) -> u64 { a + b }",
                  file.path(tmp, "src", "lib.rs"))
       suppressMessages(use_miniextendr(path = tmp, rpkg_name = "r bindings",
-                                       claude_skills = FALSE))
+                                       agent_skills = FALSE))
     }
     expect_true(file.exists(file.path(tmp, "r bindings", ".gitattributes")))
     expect_generated_attributes(tmp, "r bindings/")
