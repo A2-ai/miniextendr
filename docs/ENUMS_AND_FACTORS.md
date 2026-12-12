@@ -579,6 +579,16 @@ accept `NULL` as well, declare `Option<Either<T, R>>` (a `NULL` formal) or
 `Missing<Option<Either<T, R>>>` (the choice vector stays the formal; omitted
 is `Absent`, `NULL` is `Present(None)`).
 
+A plain `NA` is a logical input. Even under `Option<Either<T, R>>` it
+goes to the right arm, which may accept logical values. For a choice or
+data frame, use `NULL` to leave the choice unset. If an R interface also
+treats plain `NA` as absent, normalize it with
+`if (identical(x, NA)) NULL else x` before calling the wrapper.
+
+When a custom right arm declares an R-facing expectation through
+`TryFromSexp`, a conversion error uses that wording in the choice list.
+The `rust_type` field still identifies the Rust parameter type.
+
 The layers of the previous sections compose with it, outermost first:
 `Option<Either<T, R>>` has a `NULL` formal and turns `NULL` into `None`,
 `Missing<Either<T, R>>` and `Missing<Option<Either<T, R>>>` keep the choice

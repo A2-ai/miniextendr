@@ -74,6 +74,59 @@ fn identical(value: SEXP, expected: &str) -> bool {
 
 // endregion
 
+#[cfg(feature = "either")]
+mod choice_arm {
+    use super::*;
+    use either::Either;
+    use miniextendr_api::{DataFrame, MatchArg};
+
+    #[derive(Copy, Clone, MatchArg)]
+    pub enum Mode {
+        Fast,
+        Slow,
+    }
+
+    pub struct Table;
+    impl TryFromSexp for Table {
+        type Error = SexpError;
+        const __MX_EXPECTATION: Option<&'static str> = Some("a table of values");
+
+        fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
+            DataFrame::try_from_sexp(value).map(|_| Self)
+        }
+    }
+
+    #[miniextendr]
+    pub fn marker_choice_table(
+        #[miniextendr(match_arg)] mode: Option<Either<Mode, Table>>,
+    ) -> bool {
+        mode.is_none()
+    }
+
+    #[test]
+    fn choice_errors_name_the_alternative_in_r_terms() {
+        r_test_utils::with_r_thread(|| unsafe {
+            let absent = OwnedProtect::new(call1("_marker_choice_table", SEXP::nil()));
+            assert!(bool::try_from_sexp(absent.get()).unwrap());
+            for input in ["NA", "TRUE"] {
+                let arg = eval(input);
+                let value = OwnedProtect::new(call1("_marker_choice_table", arg.get()));
+                let error = RCondition::from_tagged_sexp(value.get()).unwrap();
+                assert_eq!(error.kind, ConditionKind::Conversion);
+                assert!(
+                    error
+                        .message
+                        .ends_with(", a table of values, or NULL: got logical"),
+                    "{}",
+                    error.message
+                );
+                let fields = error.data.unwrap();
+                assert!(fields.iter().any(|(name, _)| name == "rust_type"));
+            }
+        });
+    }
+}
+
 // region: NArgs
 
 /// The count of a function's own call.
