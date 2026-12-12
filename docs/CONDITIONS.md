@@ -1229,6 +1229,26 @@ keep the `String` from `message()`, to carry the failure to another thread.
 
 `RError::with_parent` does the same for an `RError`.
 
+When R passes an existing condition as an argument, keep it on R's main
+thread with `RConditionObject::from_sexp_with_message`. The conversion
+requires the `condition` class. It stores the supplied message for Rust
+without calling `conditionMessage()` or changing the object. R sees the
+original condition at `e$parent`, including its call and any environments.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::condition::{RConditionObject, RError};
+use miniextendr_api::SEXP;
+
+fn explain(object: SEXP, message: &str) -> Result<(), RError> {
+    let parent = RConditionObject::from_sexp_with_message(object, message)?;
+    Err(RError::new("could not load the setting").with_parent(parent))
+}
+```
+
+Create the handle when attaching the cause. Keeping it inside a long-lived
+object that the condition itself references can keep both alive.
+
 ```rust
 use miniextendr_api::condition::{catch_condition, RCondition};
 use miniextendr_api::{error, miniextendr};

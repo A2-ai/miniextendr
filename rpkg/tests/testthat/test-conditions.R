@@ -418,6 +418,58 @@ test_that("a cause R raised is e$parent as it is", {
   expect_identical(conditionCall(e$parent), quote(read_row(3L)))
 })
 
+test_that("a supplied condition is retained without evaluating or signalling it", {
+  called <- FALSE
+  rlang::local_bindings(
+    conditionMessage.mx_supplied = function(c) {
+      called <<- TRUE
+      stop("must not dispatch")
+    },
+    .env = globalenv()
+  )
+  token <- new.env(parent = emptyenv())
+  cause <- errorCondition("original", class = "mx_supplied", token = token,
+                          call = quote(doTryCatch(x)))
+  observed <- character()
+  capture <- function(x) {
+    tryCatch(
+      withCallingHandlers(
+        miniextendr:::test_condition_supplied_parent(x),
+        error = function(e) observed <<- c(observed, class(e)[[1L]])
+      ),
+      pkg_error_read = identity
+    )
+  }
+  e <- capture(cause)
+  expect_identical(e$parent, cause)
+  expect_identical(e$parent$token, token)
+  expect_identical(conditionCall(e$parent), quote(doTryCatch(x)))
+  language <- structure(quote(stop("must not evaluate")), class = class(cause))
+  expect_identical(capture(language)$parent, language)
+  expect_identical(observed, rep("pkg_error_read", 2L))
+  expect_false(called)
+  expect_error(miniextendr:::test_condition_supplied_parent(list()), "an R condition")
+})
+
+test_that("a supplied parent releases its cycle after the outer condition drops", {
+  released <- FALSE
+  finalize <- function(x) released <<- TRUE
+  make_error <- function() {
+    token <- new.env(parent = emptyenv())
+    reg.finalizer(token, finalize)
+    cause <- errorCondition("cause", token = token)
+    token$cause <- cause
+    tryCatch(miniextendr:::test_condition_supplied_parent(cause), error = identity)
+  }
+  outer <- make_error()
+  gc()
+  expect_false(released)
+  expect_identical(outer$parent$token$cause, outer$parent)
+  outer <- NULL
+  gc()
+  expect_true(released)
+})
+
 test_that("from_data of an R error has R's message and R's condition as its parent", {
   e <- tryCatch(miniextendr:::test_condition_from_data_r_parent(), error = identity)
   expect_s3_class(e, "rust_error")
@@ -456,6 +508,7 @@ test_that("a cause chain stays intact under gctorture", {
     for (i in seq_len(5L)) {
       e <- tryCatch(miniextendr:::test_condition_with_r_parent(), error = identity)
       cond <- miniextendr:::gc_stress_condition_parent()
+      miniextendr:::gc_stress_supplied_parent()
       if (identical(class(e$parent), c("pkg_r_cause", "error", "condition")) &&
           identical(e$parent$row, 3L) &&
           identical(class(cond), c("mx_gc_cause", "error", "condition")) &&

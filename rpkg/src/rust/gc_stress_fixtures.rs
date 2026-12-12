@@ -6922,6 +6922,32 @@ pub fn gc_stress_condition_parent() -> SEXP {
     }
 }
 
+/// Keep a supplied condition and its cached message through a trait View.
+#[miniextendr(noexport)]
+pub fn gc_stress_supplied_parent() {
+    use miniextendr_api::condition::{ConditionParent, RCondition, RConditionObject};
+    use miniextendr_api::error_value::rust_condition_value;
+    use miniextendr_api::expression::r_eval_str_global;
+
+    // SAFETY: R's main thread, inside this call's boundary. The constructor
+    // roots the fresh input immediately. Only the clone survives to tagging.
+    unsafe {
+        let object = r_eval_str_global("errorCondition('original', token = new.env())").unwrap();
+        let cause = RConditionObject::from_sexp_with_message(object, "cached").unwrap();
+        let cond = RCondition::default().with_parent(cause.clone());
+        drop(cause);
+        let value = OwnedProtect::new(rust_condition_value(cond, None));
+        let tagged_parent = value.get().vector_elt(4).vector_elt(0);
+        assert_eq!(tagged_parent.vector_elt(0), object);
+        let back = RCondition::from_tagged_sexp(value.get()).expect("tagged value");
+        let Some(ConditionParent::R(parent)) = back.parent else {
+            panic!("expected an R parent");
+        };
+        assert_eq!(parent.message(), "cached");
+        assert_eq!(parent.classes(), ["error", "condition"]);
+    }
+}
+
 /// Keep the original R error through a trait View and the next tagged value.
 #[miniextendr(noexport)]
 pub fn gc_stress_trait_r_condition() -> SEXP {
