@@ -221,7 +221,7 @@ Default features:
 | `serde_json` | `RSerialize`, `RDeserialize` | JSON-based serialization helpers built on top of serde. |
 | `borsh` | `Borsh<T>` | Binary serialization to and from raw vectors. |
 | `arrow` | Arrow arrays, buffers, schemas, record batches | Arrow integration for zero-copy and columnar workflows. |
-| `datafusion` | `RSessionContext` | SQL querying over Arrow-backed data; depends on `arrow` and Tokio. |
+| `datafusion` | `RSessionContext`, `RDataFrame` | DataFusion over Arrow. Use `datafusion-sql` for queries or `datafusion-default` for all upstream defaults. |
 
 ### Type ecosystem integrations
 

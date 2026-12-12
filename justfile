@@ -148,12 +148,15 @@ check-features:
         "strict-default,s7-default"
         # diagnostic features
         "growth-debug,macro-coverage"
-        # newer integrations (no standalone datafusion combo — heavy; it
-        # rides in once via full-integrations in the final combo)
+        # newer integrations
         "jiff"
         "blake3,md5,sha2"
         "globset,zstd"
         "arrow"
+        # Check both sides of the SQL boundary in separate Cargo invocations.
+        # The full-integrations combo below covers just the SQL opt-in.
+        "datafusion"
+        "datafusion-default"
         # all features together — derived from the Cargo.toml aggregate so
         # the list can't drift again (includes arrow/datafusion/log)
         "full-integrations,connections,nonapi"
