@@ -7,10 +7,11 @@
 //! originals.
 //!
 //! Everything here is compile-only: each macro use lives in a closure that is
-//! never called (the macros expand to `panic_any(...)`), so nothing panics at
-//! runtime.
+//! never called. Consumers can forbid accidental panics without flagging
+//! the framework's condition transport.
 
 #![allow(dead_code)]
+#![deny(clippy::panic)]
 
 // These module imports are exactly what shadow the bare `error!`/`condition!`
 // macros; bringing in the `rust_*` aliases below must still work.
@@ -29,6 +30,15 @@ fn _rust_error_grammars(name: &str, value: i32) {
         )
     };
     let _e = || rust_error!(data = ("value", value), "bad {value}");
+}
+
+fn _other_condition_macros() {
+    let _error = || miniextendr_api::error!("failed");
+    let _argument = || miniextendr_api::arg_error!(param = "x", "invalid value");
+    let _warning = || miniextendr_api::warning!("warning");
+    let _message = || miniextendr_api::message!("message");
+    let _data = || miniextendr_api::message!(data = ("n", 1), "progress");
+    let _condition = || miniextendr_api::condition!("condition");
 }
 
 fn _rust_condition_grammars(n: i32) {
