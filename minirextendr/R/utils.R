@@ -318,9 +318,15 @@ mx_ignore_patterns <- function(template, subdir = NULL) {
 #' @keywords internal
 copy_config_scripts <- function(dest_dir, display_prefix = dest_dir,
                                 tools_subdir = "tools") {
-  for (script in c("vendor-cache.R", "dev-bootstrap.R", "write-wrappers.R")) {
-    fs::file_copy(template_path(script, subdir = tools_subdir),
-                  file.path(dest_dir, script), overwrite = TRUE)
+  tools <- template_path(tools_subdir)
+  # Feature detection is opt-in. The HTML reference and lock checker have
+  # their own installation paths in a full package scaffold.
+  scripts <- setdiff(list.files(tools, pattern = "[.]R$", recursive = TRUE),
+                     c("detect-features.R", "build-html-reference.R", "lock-shape-check.R"))
+  for (script in scripts) {
+    dest <- file.path(dest_dir, script)
+    fs::dir_create(dirname(dest))
+    fs::file_copy(template_path(script, subdir = tools_subdir), dest, overwrite = TRUE)
   }
   for (script in c("config.guess", "config.sub")) {
     src <- script_path(script)
@@ -760,6 +766,30 @@ to_rust_name <- function(name) {
   gsub("[.-]", "_", name)
 }
 
+#' Read a Cargo workspace's manifests without resolving dependencies
+#' @param cargo_path Path to the Cargo manifest.
+#' @return The decoded Cargo metadata, including workspace members and their dependencies.
+#' @keywords internal
+read_workspace_metadata <- function(cargo_path) {
+  if (!requireNamespace("jsonlite", quietly = TRUE)) {
+    cli::cli_abort('Reading Cargo metadata requires {.pkg jsonlite}. Run {.code install.packages("jsonlite")}.')
+  }
+
+  # Let Cargo resolve workspace members and custom library targets.
+  # Keep stderr separate: Cargo diagnostics are not part of the JSON document.
+  diagnostics <- tempfile("cargo-metadata-")
+  on.exit(unlink(diagnostics), add = TRUE)
+  output <- suppressWarnings(system2("cargo", c(
+    "metadata", "--no-deps", "--format-version", "1", "--manifest-path",
+    shQuote(normalizePath(cargo_path, winslash = "/", mustWork = TRUE))
+  ), stdout = TRUE, stderr = diagnostics))
+  if (!is.null(attr(output, "status"))) {
+    cli::cli_abort(c("Could not read the Rust workspace with {.code cargo metadata}.",
+                    "i" = paste(readLines(diagnostics, warn = FALSE), collapse = "\n")))
+  }
+  jsonlite::fromJSON(paste(output, collapse = "\n"), simplifyVector = FALSE)
+}
+
 #' Select a Rust library from Cargo workspace metadata
 #'
 #' Runs `cargo metadata --no-deps` on `cargo_path` and picks the workspace
@@ -782,23 +812,7 @@ get_monorepo_crate <- function(cargo_path = file.path(usethis::proj_get(), "Carg
       "i" = 'For a standalone R package, pass {.code template_type = "rpkg"}.'
     ))
   }
-  if (!requireNamespace("jsonlite", quietly = TRUE)) {
-    cli::cli_abort('Monorepo scaffolding requires {.pkg jsonlite}. Run {.code install.packages("jsonlite")}.')
-  }
-
-  # Let Cargo resolve workspace members and custom library targets.
-  # Keep stderr separate: Cargo diagnostics are not part of the JSON document.
-  diagnostics <- tempfile("cargo-metadata-")
-  on.exit(unlink(diagnostics), add = TRUE)
-  output <- suppressWarnings(system2("cargo", c(
-    "metadata", "--no-deps", "--format-version", "1", "--manifest-path",
-    shQuote(normalizePath(cargo_path, winslash = "/", mustWork = TRUE))
-  ), stdout = TRUE, stderr = diagnostics))
-  if (!is.null(attr(output, "status"))) {
-    cli::cli_abort(c("Could not read the Rust workspace with {.code cargo metadata}.",
-                    "i" = paste(readLines(diagnostics, warn = FALSE), collapse = "\n")))
-  }
-  metadata <- jsonlite::fromJSON(paste(output, collapse = "\n"), simplifyVector = FALSE)
+  metadata <- read_workspace_metadata(cargo_path)
   packages <- Filter(function(pkg) pkg$id %in% metadata$workspace_members &&
     any(vapply(pkg$targets, function(target) {
       any(target$crate_types %in% c("lib", "rlib"))

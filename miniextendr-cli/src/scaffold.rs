@@ -5,9 +5,8 @@
 //! `CLAUDE.md`). This module embeds those templates at compile time with
 //! `include_str!`, so `miniextendr init` renders exactly the same build
 //! system as `minirextendr::use_miniextendr()` and can never drift into a
-//! parallel handwritten implementation again (#1351). A template file added
-//! on disk without a matching entry in [`EMBEDDED`] fails the
-//! `embedded_covers_disk` test.
+//! parallel handwritten implementation again (#1351). The build script discovers
+//! new files in the template directories.
 //!
 //! The substitution contract mirrors the R scaffolder
 //! (`minirextendr/R/utils.R`):
@@ -30,87 +29,8 @@ use anyhow::{Context, Result, bail};
 
 // region: embedded template manifest
 
-/// Embed a file from `minirextendr/inst/` keyed by its path relative to that
-/// directory.
-macro_rules! tpl {
-    ($rel:literal) => {
-        (
-            $rel,
-            include_str!(concat!("../../minirextendr/inst/", $rel)),
-        )
-    };
-}
-
-/// Every file under `minirextendr/inst/templates/` plus the bundled autoconf
-/// helper scripts under `minirextendr/inst/scripts/`, embedded verbatim at
-/// compile time. Keys are paths relative to `minirextendr/inst/`.
-pub const EMBEDDED: &[(&str, &str)] = &[
-    tpl!("scripts/config.guess"),
-    tpl!("scripts/config.sub"),
-    tpl!("templates/README.md"),
-    tpl!("templates/r-release.yml"),
-    // Standalone R package template.
-    tpl!("templates/rpkg/Cargo.toml.tmpl"),
-    tpl!("templates/rpkg/Makevars.in"),
-    tpl!("templates/rpkg/Makevars.win"),
-    tpl!("templates/rpkg/Rbuildignore"),
-    tpl!("templates/rpkg/bootstrap.R"),
-    tpl!("templates/rpkg/build.rs"),
-    tpl!("templates/rpkg/cleanup"),
-    tpl!("templates/rpkg/cleanup.ucrt"),
-    tpl!("templates/rpkg/cleanup.win"),
-    tpl!("templates/rpkg/configure.ac"),
-    tpl!("templates/rpkg/configure.ucrt"),
-    tpl!("templates/rpkg/configure.win"),
-    tpl!("templates/rpkg/gitignore"),
-    tpl!("templates/rpkg/gitattributes"),
-    tpl!("templates/rpkg/inst_include/mx_abi.h"),
-    tpl!("templates/rpkg/lib.rs"),
-    tpl!("templates/rpkg/package.R"),
-    tpl!("templates/rpkg/r_shim.h"),
-    tpl!("templates/rpkg/stub.c"),
-    tpl!("templates/rpkg/tools/detect-features.R"),
-    tpl!("templates/rpkg/tools/build-html-reference.R"),
-    tpl!("templates/rpkg/tools/lock-shape-check.R"),
-    tpl!("templates/rpkg/tools/vendor-cache.R"),
-    tpl!("templates/rpkg/tools/dev-bootstrap.R"),
-    tpl!("templates/rpkg/tools/write-wrappers.R"),
-    tpl!("templates/rpkg/win.def.in"),
-    // Monorepo template: workspace root + core crate.
-    tpl!("templates/monorepo/Cargo.toml.tmpl"),
-    tpl!("templates/monorepo/gitignore"),
-    tpl!("templates/monorepo/gitattributes"),
-    tpl!("templates/monorepo/my-crate/Cargo.toml.tmpl"),
-    tpl!("templates/monorepo/my-crate/src/lib.rs"),
-    tpl!("templates/monorepo/tools/bump-version.R"),
-    // Monorepo template: embedded R package.
-    tpl!("templates/monorepo/rpkg/Cargo.toml.tmpl"),
-    tpl!("templates/monorepo/rpkg/Makevars.in"),
-    tpl!("templates/monorepo/rpkg/Makevars.win"),
-    tpl!("templates/monorepo/rpkg/Rbuildignore"),
-    tpl!("templates/monorepo/rpkg/bootstrap.R"),
-    tpl!("templates/monorepo/rpkg/build.rs"),
-    tpl!("templates/monorepo/rpkg/cleanup"),
-    tpl!("templates/monorepo/rpkg/cleanup.ucrt"),
-    tpl!("templates/monorepo/rpkg/cleanup.win"),
-    tpl!("templates/monorepo/rpkg/configure.ac"),
-    tpl!("templates/monorepo/rpkg/configure.ucrt"),
-    tpl!("templates/monorepo/rpkg/configure.win"),
-    tpl!("templates/monorepo/rpkg/gitignore"),
-    tpl!("templates/monorepo/rpkg/gitattributes"),
-    tpl!("templates/monorepo/rpkg/inst_include/mx_abi.h"),
-    tpl!("templates/monorepo/rpkg/lib.rs"),
-    tpl!("templates/monorepo/rpkg/package.R"),
-    tpl!("templates/monorepo/rpkg/r_shim.h"),
-    tpl!("templates/monorepo/rpkg/stub.c"),
-    tpl!("templates/monorepo/rpkg/tools/detect-features.R"),
-    tpl!("templates/monorepo/rpkg/tools/build-html-reference.R"),
-    tpl!("templates/monorepo/rpkg/tools/lock-shape-check.R"),
-    tpl!("templates/monorepo/rpkg/tools/vendor-cache.R"),
-    tpl!("templates/monorepo/rpkg/tools/dev-bootstrap.R"),
-    tpl!("templates/monorepo/rpkg/tools/write-wrappers.R"),
-    tpl!("templates/monorepo/rpkg/win.def.in"),
-];
+/// Shared scaffold assets, keyed by their path under `minirextendr/inst/`.
+pub const EMBEDDED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/templates.rs"));
 
 /// Look up an embedded file by its path relative to `minirextendr/inst/`.
 ///
@@ -493,36 +413,6 @@ pub const RPKG_PLAN: &[PlanEntry] = &[
         template: "package.R",
         dest: Dest::PackageDoc,
         render: Render::Mustache,
-        exec: false,
-    },
-    PlanEntry {
-        template: "tools/build-html-reference.R",
-        dest: Dest::Path("tools/build-html-reference.R"),
-        render: Render::Verbatim,
-        exec: false,
-    },
-    PlanEntry {
-        template: "tools/dev-bootstrap.R",
-        dest: Dest::Path("tools/dev-bootstrap.R"),
-        render: Render::Verbatim,
-        exec: false,
-    },
-    PlanEntry {
-        template: "tools/lock-shape-check.R",
-        dest: Dest::Path("tools/lock-shape-check.R"),
-        render: Render::Verbatim,
-        exec: false,
-    },
-    PlanEntry {
-        template: "tools/vendor-cache.R",
-        dest: Dest::Path("tools/vendor-cache.R"),
-        render: Render::Verbatim,
-        exec: false,
-    },
-    PlanEntry {
-        template: "tools/write-wrappers.R",
-        dest: Dest::Path("tools/write-wrappers.R"),
-        render: Render::Verbatim,
         exec: false,
     },
     PlanEntry {

@@ -25,32 +25,23 @@ add_cargo_feature <- function(feature_name, feature_spec)
   }
 
   lines <- readLines(cargo_in, warn = FALSE)
-  feature_line <- sprintf('%s = ["%s"]', feature_name, feature_spec)
+  feature_line <- sprintf("%s = [%s]", feature_name, paste(encodeString(feature_spec, quote = '"'), collapse = ", "))
 
-  # Check if feature already exists
-  if (any(grepl(sprintf("^%s\\s*=", feature_name), lines))) {
-    cli::cli_alert_info("Feature {.val {feature_name}} already in Cargo.toml")
-    return(invisible(FALSE))
-  }
-
-
-  # Find [features] section and add after it
-  features_idx <- grep("^\\[features\\]", lines)
-  if (length(features_idx) == 0) {
-    cli::cli_abort("No [features] section found in Cargo.toml")
-  }
-
-  # Find end of features section (next section or EOF)
-  next_section <- grep("^\\[", lines)
-  next_section <- next_section[next_section > features_idx[1]]
-  if (length(next_section) > 0) {
-    insert_at <- next_section[1] - 1
+  # Limit lookup to the feature table: a dependency may have the same key.
+  header <- grep("^\\s*\\[\\s*features\\s*\\]\\s*(#.*)?$", lines)
+  if (length(header)) {
+    sections <- grep("^\\s*\\[", lines)
+    end <- min(c(sections[sections > header], length(lines) + 1L)) - 1L
+    entries <- lines[seq_along(lines) > header & seq_along(lines) <= end]
+    keys <- trimws(sub("=.*$", "", entries))
+    if (feature_name %in% keys) {
+      cli::cli_alert_info("Feature {.val {feature_name}} already in Cargo.toml")
+      return(invisible(FALSE))
+    }
+    lines <- append(lines, feature_line, after = end)
   } else {
-    insert_at <- length(lines)
+    lines <- c(lines, "", "[features]", feature_line)
   }
-
-  # Insert the feature line
-  lines <- append(lines, feature_line, after = insert_at)
   writeLines(lines, cargo_in)
 
   cli::cli_alert_success("Added feature {.val {feature_name}} to Cargo.toml")

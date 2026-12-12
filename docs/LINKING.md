@@ -28,7 +28,7 @@ The `Makevars` (generated from `Makevars.in`) tells R how to link:
 
 ```makefile
 CARGO_AR = $(CARGO_LIBDIR)/lib$(CARGO_STATICLIB_NAME).a
-PKG_LIBS = $(CARGO_AR) $(BLAS_LAPACK_PKG_LIBS)
+PKG_LIBS = $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
 ```
 
 This uses the full path to the static archive (not `-L`/`-l` flags) to ensure
@@ -36,6 +36,144 @@ the linker picks up the staticlib directly. `BLAS_LAPACK_PKG_LIBS` is empty
 unless the package enables the `blas-lapack` feature (see
 [BLAS and LAPACK](#blas-and-lapack-blas-lapack)). On Windows,
 `Makevars.win` also adds system libraries (`-lws2_32`, `-lntdll`, etc.).
+
+### Using system libraries from Rust dependencies
+
+Choose the library your R package uses. For example, from the package or its
+monorepo root:
+
+```r
+minirextendr::use_r_system_deps("zlib")
+```
+
+This adds `libz-sys` and the `r-system-zlib` selector to the package's Cargo.toml and records
+`Config/miniextendr/SystemLibs: zlib` in DESCRIPTION. Your Rust code can call
+`libz_sys` directly. A normal `R CMD INSTALL .` configures the zlib provider
+and carries the static archive's remaining native requirements to R's linker.
+New packages start with no system libraries selected.
+
+```r
+minirextendr::r_system_libraries()                       # library names and bindings
+minirextendr::use_r_system_deps(c("blas", "lapack"))     # add just these bindings
+minirextendr::use_r_system_deps("zstd", add_crates = FALSE)
+```
+
+Use `add_crates = FALSE` when a Rust dependency already provides the bindings.
+For example, a core crate using `flate2` with its `zlib` feature can select
+`"zlib"` this way. The provider follows the activated dependency through the
+Cargo graph. Selecting zlib leaves the bzip2 and zstd build scripts to make
+their usual provider choices. The target's pkg-config search path is shared
+by build scripts that run in that Cargo invocation.
+
+Repeated calls add to the package selection. Commit DESCRIPTION, Cargo.toml
+and Cargo.lock. Source installs and vendored release tarballs use the recorded
+selection. On an older scaffold, run
+`minirextendr::upgrade_miniextendr_package()` first.
+
+For a one-off build, declare the desired root Cargo selectors (for example,
+`r-system-zlib = []` under `[features]`) and pass them through
+`CARGO_FEATURES=r-system-zlib R CMD INSTALL .`. Include any
+other features your package requires in that list. Package selections from
+DESCRIPTION also apply. The explicit umbrella `r-system-libs` configures
+providers for the entire active graph. To persist that mode, use
+`use_r_system_deps("all", add_crates = FALSE)`. With `add_crates = TRUE`
+(the default), `"all"` also adds every binding listed by `r_system_libraries()`;
+that package then needs the development prerequisites of those crates.
+
+#### R libraries and their Rust providers
+
+R's core links internal archives for its Unix, numerical and application
+code, with configuration-dependent TRE, XDR, gettext and time-zone code.
+Other facilities come from external libraries. Their static or shared form
+depends on how that installation of R was built. The internet and graphics
+modules have separate links. A package that uses the C API of a library
+needs compatible headers and a linkable target library. A private copy
+inside R can have a different version from that development library.
+[R core link](https://github.com/r-devel/r-svn/blob/main/src/main/Makefile.in) ·
+[R dependency probes](https://github.com/r-devel/r-svn/blob/main/configure.ac) ·
+[Internet module](https://github.com/r-devel/r-svn/blob/main/src/modules/internet/Makefile.in) ·
+[Cairo device](https://github.com/r-devel/r-svn/blob/main/src/library/grDevices/src/cairo/Makefile.in)
+
+Two arm64 builds illustrate the difference. CRAN R 4.6.1 on macOS imports
+zlib, bzip2, icucore and libRblas. Its libR contains defined zstd, libdeflate,
+liblzma, PCRE2, readline and TRE symbols. Ubuntu 26.04 R-devel r90865 has
+direct ELF dependencies on zstd, libdeflate, liblzma, PCRE2, readline,
+zlib, bzip2, libtirpc, ICU, libgomp and BLAS. The internet module in both
+builds links libcurl separately. Inspect the installation used for a package
+with `otool -L` or `readelf -d`. R reports its library versions through
+`extSoftVersion()`. On Windows, R also builds against Rtools' target library prefix.
+[R Windows makefile](https://github.com/r-devel/r-svn/blob/main/src/gnuwin32/Makefile)
+
+| Facility | Rust consumer | How the package selects a provider |
+|---|---|---|
+| zlib | `flate2` with `zlib` → `libz-sys` 1.x | Probe R's C compiler for `zlib.h` and `-lz`. Export the header location to dependents as `DEP_Z_INCLUDE`. |
+| bzip2 | C backend of `bzip2` → `bzip2-sys` 0.1.x | Probe `bzlib.h` and `-lbz2`. A pure-Rust backend keeps its own implementation. |
+| libdeflate | `libdeflater` → `libdeflate-sys` 1.x | Probe `libdeflate.h` (1.23 or later in the 1.x series) and `-ldeflate`. Preserve the freestanding build. |
+| Zstandard | `zstd` → `zstd-safe` → `zstd-sys` 2.x | For stock pregenerated bindings, probe `zstd.h` and `-lzstd` against the version declared by the sys crate. Native builds can also discover a compatible `libzstd.pc` through the upstream build script, including with bindgen. That probe may bundle a system archive into the Rust archive. Explicit vendored, experimental and implementation-specific features retain upstream selection. |
+| xz, PCRE2, libcurl | `xz2` → `lzma-sys`, `pcre2` → `pcre2-sys`, `curl` → `curl-sys` | Their build scripts handle platform discovery, generated files, requested features and fallback. R's library search directories contribute pkg-config roots. Final native requirements are forwarded. |
+| Cairo/Pango, PNG, JPEG, TIFF, ICU | e.g. `cairo-sys-rs`, `libpng-sys`, `libtiff-sys`, `rust_icu_sys` | Use each crate's supported provider and its headers. Named implementations such as MozJPEG and versioned ICU bindings can require a particular ABI. |
+| BLAS/LAPACK and the Fortran runtime | `blas-sys`, `lapack-sys`, or `miniextendr-api/blas-lapack` | `"blas"` links R's BLAS and Fortran runtime. `"lapack"` links R's LAPACK, BLAS and Fortran runtime in that order. The existing `blas-lapack` API uses R's Fortran declarations, including hidden character lengths. Check third-party Fortran bindings against R’s ABI before calling them. The R providers of `blas-src` and `lapack-src` (via `r-src` 0.2) also use R’s complete link group when selected. |
+| Tcl/Tk, Java, OpenMP | e.g. Tcl/Tk bindings, `jni-sys`, `openmp-sys` or custom C code | The package build script can consume the R settings below. Select the corresponding final R make variables when the package actually uses the facility. |
+
+The header probes compile and link a small C program without executing it.
+A successful probe can replace the discovery step for a sys crate with
+pregenerated bindings. Otherwise the upstream build script runs. Cargo's
+explicit static and alternative-backend selections for zlib and bzip2
+retain their original behavior. A crate that builds its own implementation
+can still use it. [Cargo build-script overrides](https://doc.rust-lang.org/cargo/reference/build-scripts.html#overriding-build-scripts)
+
+#### Reading R settings in a package build script
+
+The scaffold passes the settings expanded by R's make invocation to Cargo.
+`MINIEXTENDR_R_TARGET` is the Rust target triple and `MINIEXTENDR_R_SRC_DIR`
+is the directory relative to which R interprets paths. Each flags variable
+contains one argument per line, preserving spaces inside individual
+arguments. Available suffixes are `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`,
+`LAPACK_LIBS`, `BLAS_LIBS`, `FLIBS`, `TCLTK_CPPFLAGS`, `TCLTK_LIBS`,
+`JAVA_CPPFLAGS`, `JAVA_LIBS` and `SHLIB_OPENMP_CFLAGS`. A setting can be
+empty on a particular R installation.
+
+For example, a package with a C shim using Tcl/Tk can compile it using
+the same include flags as its R package build. Add `cc` to the crate's
+build dependencies and append `$(TCLTK_LIBS)` to its `PKG_LIBS`. In its
+existing `build.rs`:
+
+```rust
+println!("cargo::rerun-if-env-changed=MINIEXTENDR_R_TCLTK_CPPFLAGS");
+let flags = std::env::var("MINIEXTENDR_R_TCLTK_CPPFLAGS")?;
+let mut build = cc::Build::new();
+for flag in flags.lines() {
+    build.flag(flag);
+}
+build.file("src/tcl_shim.c").compile("tcl_shim");
+```
+
+During a cross-build, build scripts for host tools also inherit the
+environment. Apply target settings only when Cargo's `TARGET` equals
+`MINIEXTENDR_R_TARGET`. For pkg-config cross-discovery, use the target's
+wrapper, sysroot or `PKG_CONFIG_LIBDIR_<target>`. Rtools can supply its
+development prefix through `LOCAL_SOFT`.
+
+#### What reaches R's linker
+
+Cargo compiles the root staticlib with `--print=native-static-libs`. The
+package writes the remaining libraries in compiler order and the target
+build scripts' native and framework search directories to
+`rust-target/native-libs.rsp`. R consumes that file immediately after the
+Rust archive. A cached Cargo build supplies the same information. R supplies
+its own libR link and the package's selected BLAS/LAPACK/Fortran flags.
+Libraries already incorporated in the archive need no second link. A
+package-specific linker option, such as a custom rpath, still belongs in
+the package's Makevars. Caller-supplied Cargo `links` overrides bypass
+build-script output, so their additional search directories must also
+be available to R's linker. [rustc native static libraries](https://doc.rust-lang.org/rustc/command-line-arguments/print-options.html#native-static-libs)
+
+On Linux, `-L` helps R link the package. When R later loads the installed
+package, the dynamic loader must also find each shared library it needs.
+For a library in a private directory, add that directory to
+`LD_LIBRARY_PATH` before starting R, preserving any existing entries as
+in the [Linux launch example](#rpath-behavior). This also applies when a
+transitive sys crate supplied the directory during the build.
 
 ## Standalone Binaries (miniextendr-engine)
 
@@ -173,9 +311,8 @@ without enabling the R package feature. Use the forwarding feature above.
 `-L/opt/gfortran/... -lgfortran`: installing such a package from source needs
 CRAN's gfortran, as for any package that follows the WRE recipe.
 
-A generic mechanism that forwards cargo's `native-static-libs` into
-`PKG_LIBS` would make this per-feature line unnecessary; it is a parked plan,
-not implemented.
+Named R system library selections and the optional umbrella preserve this R package recipe, including
+linker settings that Cargo cannot express as individual library names.
 
 ### Cargo-built tests and binaries
 

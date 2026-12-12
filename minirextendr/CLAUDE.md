@@ -15,13 +15,14 @@ just minirextendr-check
 ## Templates pipeline
 `inst/templates/` is **derived from `rpkg/`** (master source). Workflow:
 1. Edit `rpkg/` first.
-2. Port changes into `inst/templates/`.
-3. `just templates-approve` locks the delta into `patches/templates.patch`.
+2. Run `just templates-sync` to apply the approved differences to both layouts. It discovers new R helpers under `rpkg/tools/` automatically.
+3. For intentional template-specific edits, `just templates-approve` locks the delta into `patches/templates.patch`.
 4. `just templates-check` verifies no unexpected drift in CI.
 
 Templates may have extra standalone-project logic (e.g., checking for miniextendr-api before applying path overrides, running `cargo vendor` for transitive deps). That delta is what `patches/templates.patch` records.
 
 ## Key R modules
+- `R/use-r-system-libs.R` configures one or more named native providers on request. `use_r_system_deps("zlib")` adds the binding and persists the selection for ordinary package installs. The umbrella is an explicit `"all"` choice. Keep the provider catalogue with the package build helper in `rpkg/tools/cargo-native.R`.
 - `R/vendor.R` — `vendor_crates_io()`: the `cargo revendor` call behind `miniextendr_vendor()`. It trims with `--strip-all` (TOML sections, dev-dependencies, dangling `[features]`, and every `tests/` / `benches/` / `examples/` directory that the crate's source doesn't `include_str!()` or `#[path]`). A caller's `revendor_args` are appended, and any `--strip-*` flag among them replaces the default.
 - `R/use_*.R` — scaffolding (`use_miniextendr_package`, `use_release_workflow`, `use_template`).
 - `R/upgrade.R` — `upgrade_miniextendr_package()`. It fingerprints every file in `upgrade_owned_files()` before the first write and after the last, and its closing summary (and invisible return value) lists the `changed` / `added` / `removed` ones (#1713). A new file the upgrade writes must be added to that list, or the summary misses it (`test-upgrade-fidelity.R` checks that every created file is reported). Where the project has them installed, the upgrade also replaces the `.claude/skills/miniextendr-*` skills (`replace_miniextendr_skills()`, retired ones deleted) and rewrites the miniextendr section of each git hook that has one (`use_miniextendr_git_hooks(force = TRUE)`); `upgrade_skill_files()` / `upgrade_hook_files()` add those files to the list (#2208). `R/upgrade-substitutions.R` holds its pre-write check (#1733): with `configure_ac = FALSE`, the kept `configure.ac` must substitute every `@VAR@` of the template `Makevars.in` / `win.def.in` (autoconf's `ac_subst_vars`, static scan without autoconf), or the upgrade aborts before writing anything.

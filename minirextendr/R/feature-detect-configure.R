@@ -575,7 +575,7 @@ generate_empty_detect_script <- function(package_name, features_var) {
     "    \"indicatif\"",
     "  )",
     "",
-    "  features <- setdiff(available, deny)",
+    "  features <- setdiff(available[!startsWith(available, \"r-system-\")], deny)",
     "",
     "  # Conditional rules injected by minirextendr::add_feature_rule().",
     "  # A feature listed here is enabled only if its predicate returns TRUE.",

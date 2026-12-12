@@ -115,12 +115,15 @@ drifted from the `rpkg/` master (an internal maintenance task — scaffolded
 packages never need this):
 
 ```bash
+just templates-sync     # Apply approved differences to both layouts
 just templates-check
-just templates-approve
+just templates-approve   # Record intentional layout-specific edits
 ```
 
 `patches/templates.patch` captures the approved differences between the live
-`rpkg/` package and the templated copies.
+`rpkg/` package and the templated copies. Add shared R helpers under
+`rpkg/tools/` and run `just templates-sync`. The R scaffolds and upgrades
+discover the resulting helpers, including scripts in subdirectories.
 
 ## Vendor tarball for CRAN
 
