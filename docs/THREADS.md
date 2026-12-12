@@ -264,7 +264,9 @@ for the whole call.
 - The future can borrow an input or `&mut self` until return. Keep R API calls
   in that top-level future. Use a `Preserved` root for a new R object that must
   survive allocations. R's protect stack requires reverse drop order, so keep
-  stack guards out of interleaved futures.
+  stack guards out of interleaved futures, including branches of `join!`.
+  A `!Send` type can still be captured by `spawn_local`. Keep R handles in
+  the caller even when the task runs on the same thread.
 - Spawn pure Rust work with owned inputs. A `SEXP` can satisfy `Send` and still
   be unsafe to access. Checked R calls panic in `tokio::spawn`, `spawn_local`
   and `spawn_blocking`. Even on R's thread, Tokio catches a task's panic and

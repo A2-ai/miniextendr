@@ -188,11 +188,17 @@ scheduler, including when another dependency enables a larger set of features.
 Keep R calls in the top-level future. Spawned tasks, even local ones, cannot
 call R. Send Rust values back to the caller for [progress callbacks](THREADS.md#reporting-progress-from-a-task).
 
-Use the narrowest set for a native R package. Leave SIGINT and the console to
-R. Installing a Tokio signal listener can change signal handling for the rest
-of the process. A blocked stdin reader can prevent shutdown. The I/O bundle
-and `tokio-full` target native platforms. See [Async calls](THREADS.md#async-calls)
-for interrupts, task lifetime and R object ownership.
+Use the narrowest set for a native R package. The I/O bundle and
+`tokio-full` target native platforms. Leave SIGINT and the console to R.
+A blocked stdin reader can prevent shutdown.
+
+A Tokio signal listener can leave a process-wide handler installed after
+the listener and runtime drop. Even without an explicit listener,
+`tokio::process::Command` can install a SIGCHLD handler on Unix. A handler
+can still point into the package DLL when R unloads it. Avoid these APIs
+in an unloadable package. For subprocess work, let R launch the child.
+See [Async calls](THREADS.md#async-calls) for interrupts, task lifetime
+and R object ownership.
 
 ### `connections`
 
@@ -1120,8 +1126,10 @@ Use `datafusion-sql` for `RSessionContext::sql`, `sql_to_batches` and
 `sql_to_record_batch`. The example R package's `datafusion` feature and
 `full-integrations` both request SQL.
 
-Uses a thread-local Tokio current-thread runtime internally. Enabling
-`datafusion` alone leaves async exports disabled. In an async export, await
+Each synchronous operation uses a current-thread Tokio runtime and waits
+for its blocking workers to finish before returning to R. A session and its
+lazy query plans can span multiple calls. Enabling `datafusion` alone
+leaves async exports disabled. In an async export, await
 `session.context().sql(query)` and the resulting frame's `collect()`
 directly. The synchronous methods reject nested runtime entry.
 

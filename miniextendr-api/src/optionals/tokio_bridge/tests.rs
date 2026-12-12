@@ -51,6 +51,20 @@ fn spawned_tasks_cannot_enter_r_even_on_the_calling_thread() {
 }
 
 #[test]
+fn local_task_drop_defers_preserved_release() {
+    with_r_thread(|| {
+        block_on(async {
+            let root = crate::Preserved::new(42_i32);
+            let local = tokio::task::LocalSet::new();
+            let task = local.spawn_local(async move { drop(root) });
+            local.run_until(task).await.unwrap();
+        });
+        crate::unwind_protect::release_pending_roots();
+        crate::check_user_interrupt();
+    });
+}
+
+#[test]
 fn rejects_nested_entry_and_recovers() {
     with_r_thread(|| {
         let err = std::panic::catch_unwind(|| block_on(async { block_on(async {}) }))

@@ -18,6 +18,42 @@ test_that("spawned tasks cannot call R, even on its main thread", {
   }
 })
 
+test_that("Tokio task failures and file work let a piped R process exit", {
+  skip_if(grepl("emscripten", R.version$platform, fixed = TRUE))
+  # Reproduce the pipe capture from #101 and check the exit status as in #2477.
+  exe <- if (.Platform$OS.type == "windows") "Rterm.exe" else "R"
+  script <- withr::local_tempfile(fileext = ".R")
+  writeLines(deparse(quote({
+    .libPaths(commandArgs(trailingOnly = TRUE))
+    library(miniextendr)
+    for (blocking in c(FALSE, TRUE)) {
+      err <- tryCatch(miniextendr:::tokio_task_r_api(blocking), error = identity)
+      stopifnot(inherits(err, "error"),
+                grepl("spawned Tokio task", conditionMessage(err), fixed = TRUE))
+    }
+    if (exists("test_df_sql_query", asNamespace("miniextendr"), inherits = FALSE)) {
+      csv <- tempfile(fileext = ".csv")
+      writeLines(c("x", "42"), csv)
+      path <- gsub("'", "''", normalizePath(csv, winslash = "/"), fixed = TRUE)
+      sql <- sprintf("CREATE EXTERNAL TABLE probe STORED AS CSV LOCATION '%s'", path)
+      ans <- miniextendr:::test_df_sql_query(data.frame(x = 1L), sql)
+      stopifnot(is.data.frame(ans))
+      cat("CSV schema inferred\n")
+    }
+    stopifnot(identical(miniextendr:::tokio_echo("ready"), "ready"))
+    cat("Tokio follow-up returned\n")
+  })), script)
+  output <- system2(file.path(R.home("bin"), exe),
+                    c("--vanilla", "--slave", "-f", shQuote(script),
+                      "--args", shQuote(.libPaths())),
+                    stdout = TRUE, stderr = TRUE, timeout = 30)
+  expect_null(attr(output, "status"), info = paste(output, collapse = "\n"))
+  if (exists("test_df_sql_query", asNamespace("miniextendr"), inherits = FALSE)) {
+    expect_true("CSV schema inferred" %in% output)
+  }
+  expect_true("Tokio follow-up returned" %in% output)
+})
+
 test_that("the calling future handles progress and propagates R exits", {
   progress <- miniextendr:::tokio_progress
   expect_error(progress(1L, 42), "function")

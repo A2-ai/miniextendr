@@ -34,7 +34,8 @@ use crate::into_r::IntoR;
 /// - [`IntoR`] releases the root and hands the object to the caller: return
 ///   the handle from a `#[miniextendr]` function to return the object.
 /// - `!Send + !Sync`: the precious list is R main-thread state. Make, clone
-///   and drop the handle on R's main thread.
+///   and drop the handle in R's calling context. A local Tokio task can
+///   capture a `!Send` value, so a drop there defers release to that context.
 ///
 /// # Cost
 ///
@@ -107,11 +108,10 @@ impl Clone for Preserved {
 
 impl Drop for Preserved {
     fn drop(&mut self) {
-        // SAFETY: `!Send` keeps the drop on the thread that preserved it.
-        // Release removes the entry added in `new` (precious-list entries
-        // stack, so other handles to the object keep theirs) and allocates
-        // nothing.
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) };
+        // SAFETY: each handle transfers exactly one live entry from `new`.
+        // A local task can drop a !Send handle outside R's calling context,
+        // including while unwinding. Release inline or defer to the caller.
+        unsafe { crate::unwind_protect::release_preserved(self.sexp) };
     }
 }
 
