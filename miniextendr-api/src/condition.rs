@@ -1675,17 +1675,15 @@ pub(crate) const PARENT_FIELD: &str = ".mx_parent";
 /// Cached text on an R parent's tagged value. The object itself is untouched.
 pub(crate) const PARENT_MESSAGE: &str = ".mx_parent_message";
 
-/// The `data` field under which a container's failed conversion
-/// ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)) sends
-/// its failed elements to R: a list of `list(index, condition)` entries whose
+/// Failed elements ([`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements))
+/// and sibling causes in error reports travel as `list(index, condition)` entries whose
 /// `condition` is a tagged value. The raise helper turns it into `e$errors`,
 /// each entry's condition built like `e$parent`.
 pub(crate) const ERRORS_FIELD: &str = ".mx_errors";
 
 /// Whether `name` is a field the framework itself puts among a condition's
-/// data ([`ERRORS_FIELD`]). A cause is never one: it travels as the
-/// condition's `parent`, and [`PARENT_FIELD`] is added only when the tagged
-/// value is built.
+/// data ([`ERRORS_FIELD`]). A single cause travels as the condition's
+/// `parent`, and [`PARENT_FIELD`] is added only when the tagged value is built.
 fn is_internal_field(name: &str) -> bool {
     name == ERRORS_FIELD
 }
@@ -1839,13 +1837,9 @@ pub trait RConditionData {
     }
     /// Internal: whether the framework's own field among
     /// [`data()`](RConditionData::data) is what it says, which the generated
-    /// `Err` arms pass on: a `.mx_errors` field is the failed elements of a
-    /// container's conversion (`e$errors`,
-    /// [`IntoRError::Elements`](crate::into_r_error::IntoRError::Elements)).
-    /// Every other reserved name is refused ([`check_condition_data`]). True
-    /// for an [`RCondition`](struct@RCondition), an
-    /// [`IntoRError`](crate::into_r_error::IntoRError) and an [`RError`]
-    /// converted from either.
+    /// `Err` arms pass on: a `.mx_errors` field holds the failed elements of a
+    /// container conversion or the sibling causes in a report (`e$errors`).
+    /// Every other reserved name is refused ([`check_condition_data`]).
     #[doc(hidden)]
     fn __mx_keeps_internal_fields(&self) -> bool {
         false
@@ -1949,9 +1943,7 @@ pub struct RError {
     /// [`SexpError`](crate::from_r::SexpError) holding one) stays under
     /// clippy's `result_large_err` size.
     argument_message: Option<Box<str>>,
-    /// Converted from an [`RCondition`](struct@RCondition) or an
-    /// [`IntoRError`](crate::into_r_error::IntoRError): a `.mx_errors` field
-    /// is its failed elements
+    /// Preserve the source's failed elements or sibling causes
     /// ([`RConditionData::__mx_keeps_internal_fields`]).
     keeps_internal_fields: bool,
     /// The cause, raised as `e$parent` ([`RError::with_parent`]); boxed to
@@ -2159,8 +2151,7 @@ impl RConditionData for RCondition {
     fn call(&self) -> ConditionCall {
         self.call.clone()
     }
-    /// A `.mx_errors` field is the failed elements of an
-    /// [`IntoRError`](crate::into_r_error::IntoRError) it was built from.
+    /// Carry forward failed elements or sibling causes in `.mx_errors`.
     fn __mx_keeps_internal_fields(&self) -> bool {
         true
     }

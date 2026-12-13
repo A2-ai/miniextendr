@@ -16,6 +16,9 @@ Only `default` features are enabled automatically.
 | `connections` | Experimental custom R connection framework | (none) |
 | `indicatif` | Progress bars via R connections / console | indicatif (implies `connections`, `nonapi`) |
 | `vctrs` | vctrs C API + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
+| **Error reports** | | |
+| `rootcause` | `rootcause::Report` as an R error with causes and visible attachments | rootcause 0.13 (Rust 1.89 or later) |
+| `exn` | `exn::Exn<E>` as an R error with causes and frame locations | exn 0.3 |
 | **Serialization** | | |
 | `serde` | Direct Rust-R serialization (`RSerializeNative`, `RDeserializeNative`) | serde |
 | `serde_json` | JSON string serialization (`RSerialize`, `RDeserialize`) | serde, serde_json |
@@ -201,6 +204,14 @@ can still point into the package DLL when R unloads it. Avoid these APIs
 in an unloadable package. For subprocess work, let R launch the child.
 See [Async calls](THREADS.md#async-calls) for interrupts, task lifetime
 and R object ownership.
+
+### Error reports
+
+Enable `rootcause`, `exn` or both to return the corresponding crate's
+`Result` directly from a `#[miniextendr]` function or method. The prelude
+re-exports each enabled crate and its error type (`Report` or `Exn`).
+See [Error reports in R](ERROR_HANDLING.md#error-reports-in-r) for examples
+and the fields available to `tryCatch()` handlers.
 
 ### `connections`
 

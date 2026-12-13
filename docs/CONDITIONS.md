@@ -561,6 +561,10 @@ vector and data in three steps, the first that applies winning:
    ([derived from the serde shape](#deriving-the-classes-from-a-serde-error-type)).
 3. Otherwise a bare `rust_error` whose message is `format!("{e:?}")`.
 
+The optional [`rootcause` and `exn` integrations](ERROR_HANDLING.md#error-reports-in-r)
+implement `RConditionData` for their report types. A handler can inspect a
+single cause through `e$parent` or multiple causes through `e$errors`.
+
 To give R handlers something to dispatch on without giving up `?` composition,
 implement `RConditionData` for the error type:
 

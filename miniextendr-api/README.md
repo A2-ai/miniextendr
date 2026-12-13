@@ -258,6 +258,8 @@ Default features:
 | `globset` | `GlobSet`, helpers | Compiled shell-style glob matching. |
 | `zstd` | Compression helpers | Whole-buffer zstd compression and decompression. |
 | `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | Ask base R for candidate names or create owned files and directories in the session directory. |
+| `rootcause` | `rootcause::Result<T>`, `Report` | Classed R errors with causes and visible attachments. Requires Rust 1.89 or later. |
+| `exn` | `exn::Result<T, E>`, `Exn<E>` | Classed R errors with causes and frame locations. |
 
 ### Diagnostics and developer support
 
