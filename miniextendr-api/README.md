@@ -154,6 +154,17 @@ This crate exposes conversion traits for Rust <-> R data:
 `#[miniextendr(coerce)]` enables automatic coercion on function parameters,
 including `Vec<T>`. Overflow and precision failures surface as R errors.
 
+## R's distribution functions
+
+Use `miniextendr_api::rmath` on R's main thread for normal densities (`dnorm`),
+probabilities (`pnorm`) and quantiles (`qnorm`), and for central chi-squared
+quantiles (`qchisq`). These scalar calls use the routines linked into R and
+require no feature flags. For example, `rmath::pnorm(40.0, 0.0, 1.0, false, true)`
+asks R for the upper tail on the log scale, preserving a finite answer.
+
+Domain errors return NaN silently. If a native warning becomes an R error,
+the guard around each call runs Rust destructors before returning control to R.
+
 ## Threading and safety
 
 R uses `longjmp` for errors, which can bypass Rust destructors. Generated
