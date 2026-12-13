@@ -34,10 +34,10 @@ Only `default` features are enabled automatically.
 | `bytes` | Byte buffer operations (`RBuf`, `RBufMut`) | bytes |
 | **String / Text** | | |
 | `uuid` | UUID conversions (`Uuid`, `Vec<Uuid>`) | uuid (with `v4` feature) |
-| `regex` | Compiled regex from R patterns (`Regex`) | regex |
+| `regex` | Compiled expressions and sets (`Regex`, `RegexSet`) | regex |
 | `url` | Validated URL conversions (`Url`, `Vec<Url>`) | url |
-| `aho-corasick` | Fast multi-pattern string search | aho-corasick |
-| `globset` | Shell-style glob matching (`GlobSet`, path-aware defaults) | globset |
+| `aho-corasick` | Multi-pattern search with byte or character offsets | aho-corasick |
+| `globset` | Path-aware glob matching with reusable path candidates | globset |
 | **Date / Time** | | |
 | `time` | `OffsetDateTime`, `Date`, `Duration` conversions | time (with formatting/parsing/macros) |
 | `jiff` | `Timestamp`/`Zoned`/`civil::Date`/`SignedDuration` conversions + ALTREP + vctrs | jiff 0.2 (bundled tzdb) |
@@ -642,6 +642,14 @@ or `regex-default` for Unicode classes such as `\d` and `\s` in the example belo
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `Regex` | `character(1)` | Compiled on conversion |
+| `RegexSet` | Nonempty `character` vector | Compiled as one set in pattern order |
+
+Use `regexset_matches(&set, text)` to return the one-based indices of all
+matching patterns. Each pattern contributes its own index at most once.
+For example, the patterns `c("^a", "z", "a")` and text `"aaa"` give
+`c(1L, 3L)`. Use `regexset_is_match(&set, &texts)` for one logical result
+per input string. A missing pattern is an error. An empty string is a valid
+pattern that matches every text.
 
 **Adapter traits:** `RRegexOps`, `RCaptureGroups`
 **Types:** `CaptureGroups`
@@ -675,8 +683,8 @@ split_whitespace("hello   world  test")
 #> [1] "hello" "world" "test"
 ```
 
-**Note:** `Regex` does not implement `IntoR` -- it is input-only. If you need to
-reuse a compiled regex across calls, wrap it in an `ExternalPtr<Regex>`.
+Both `Regex` and `RegexSet` are input-only. To reuse compiled patterns across
+calls, store them in a local struct with `#[derive(ExternalPtr)]`.
 
 ### `url`
 
@@ -735,9 +743,17 @@ Fast multi-pattern string search via the Aho-Corasick algorithm.
 - `AhoCorasick` type
 - `aho_compile()` -- build automaton from patterns
 - `aho_is_match()`, `aho_find_first()`, `aho_find_all()`, `aho_find_all_flat()`
+- `aho_find_all_chars()` returns one-based character ranges for R
 - `aho_count_matches()`, `aho_replace_all()`
 
 **Adapter trait:** `RAhoCorasickOps`
+
+For R's `substring()`, use `aho_find_all_chars(&ac, text)`. Its flat integer
+vector contains triples of pattern ID, start and inclusive end. All three are
+one-based. In `"é猫"`, the pattern `"猫"` spans character 2 through 2.
+The existing `aho_find_all_flat()` reports bytes 3 through 5 instead.
+An empty match ends one position before it starts. Matches that split a
+UTF-8 character are skipped.
 
 #### Example
 
@@ -778,7 +794,15 @@ Shell-style glob matching (`*.R`, `**/*.rs`, `{foo,bar}/*`).
 - `build_globset(patterns, opts) -> Result<GlobSet, Error>`
 - `globset_is_match(set, paths) -> Vec<bool>` -- TRUE if any pattern matches
 - `globset_matches(set, path) -> Vec<i32>` -- 1-based indices of matching patterns
+- `globset_matches_candidate(set, &candidate)` reuses a prepared path
 - `TryFromSexp for GlobSet` -- character vector of patterns, path-aware defaults
+
+When checking one path against multiple sets, create a
+`GlobCandidate::new(path)` once. Pass it by reference to
+`globset_matches_candidate` for one-based pattern IDs or to
+`set.is_match_candidate` for a boolean. Each set keeps its own matching
+options. Converting an R character vector to `GlobSet` reports missing and
+malformed patterns together with their positions.
 
 **Default semantics are path-aware** (`literal_separator = TRUE`): `*.R`
 matches `a.R` but not `sub/a.R`. This differs from raw globset. Backslash

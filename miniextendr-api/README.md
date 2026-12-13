@@ -230,7 +230,7 @@ Default features:
 |---------|---------------|-------|
 | `either` | `Either<L, R>` | Tries `L` then `R`. |
 | `uuid` | `Uuid`, `Vec<Uuid>` | `character` conversion. |
-| `regex` | `Regex` | Compile regexes from R strings. |
+| `regex` | `Regex`, `RegexSet` | Compile R patterns and retrieve matching pattern IDs. |
 | `url` | `Url`, `Vec<Url>` | Strict URL validation. |
 | `time` | `OffsetDateTime`, `Date` | `POSIXct` / `Date` conversions. |
 | `jiff` | `Timestamp`, `Zoned`, civil types | Date/time conversions with first-class IANA timezone support. |
@@ -248,7 +248,7 @@ Default features:
 | `bytes` | `RBuf`, `RBufMut` | Byte-buffer helpers. |
 | `rand` | `RRng`, `RDistributions` | Wraps R's RNG with rand traits. |
 | `rand_distr` | Re-export of `rand_distr` | Extra distributions; requires `rand`. |
-| `aho-corasick` | `AhoCorasick`, helpers | Multi-pattern search. |
+| `aho-corasick` | `AhoCorasick`, helpers | Multi-pattern search with byte offsets or R character positions. |
 | `toml` | `TomlValue`, helpers | TOML parsing/serialization. |
 | `tabled` | `table_to_string` | Table formatting helpers. |
 | `raw_conversions` | `Raw<T>`, `RawSlice<T>` | POD <-> raw vectors via bytemuck. |

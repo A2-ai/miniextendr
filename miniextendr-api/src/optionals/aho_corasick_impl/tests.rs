@@ -70,7 +70,7 @@ fn empty_matches_only_count_character_boundaries() {
 
 #[test]
 fn byte_patterns_splitting_a_character_are_skipped() {
-    let ac = AhoCorasick::new([[0xC3], [0xA9], [b'x']]).unwrap();
+    let ac = AhoCorasick::new([b"\xC3", b"\xA9", b"x"]).unwrap();
     assert_eq!(aho_find_all_chars(&ac, "éx").unwrap(), [3, 2, 2]);
 }
 

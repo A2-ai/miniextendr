@@ -114,8 +114,10 @@ impl_vec_option_try_from_sexp_list!(AhoCorasick);
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_compile(&["foo".to_string(), "bar".to_string()])?;
+/// ```
+/// use miniextendr_api::aho_compile;
+/// let ac = aho_compile(&["foo".into(), "bar".into()]).unwrap();
+/// assert!(ac.is_match("foobar"));
 /// ```
 #[inline]
 pub fn aho_compile(patterns: &[String]) -> Result<AhoCorasick, SexpError> {
@@ -145,8 +147,10 @@ pub fn aho_compile(patterns: &[String]) -> Result<AhoCorasick, SexpError> {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_builder(&["Foo".to_string()], true, "leftmost-longest")?;
+/// ```
+/// use miniextendr_api::aho_corasick_impl::aho_builder;
+/// let ac = aho_builder(&["Foo".into()], true, "leftmost-longest").unwrap();
+/// assert!(ac.is_match("foo"));
 /// ```
 pub fn aho_builder(
     patterns: &[String],
@@ -186,10 +190,10 @@ pub fn aho_builder(
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_compile(&["foo".to_string(), "bar".to_string()])?;
-/// let matches = aho_find_all(&ac, "foo and bar");
-/// // matches: [(0, 0, 3), (1, 8, 11)]
+/// ```
+/// use miniextendr_api::{aho_compile, aho_find_all};
+/// let ac = aho_compile(&["foo".into(), "bar".into()]).unwrap();
+/// assert_eq!(aho_find_all(&ac, "foo and bar"), [(0, 0, 3), (1, 8, 11)]);
 /// ```
 #[inline]
 pub fn aho_find_all(ac: &AhoCorasick, haystack: &str) -> Vec<(usize, usize, usize)> {

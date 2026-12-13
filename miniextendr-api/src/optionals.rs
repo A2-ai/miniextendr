@@ -299,13 +299,15 @@ pub use uuid_impl::{RUuidOps, Uuid, uuid_helpers};
 
 /// Regex support via the `regex` crate.
 ///
-/// Provides compiled regular expressions from R character patterns.
+/// Compile a single regular expression or a set of patterns from R.
 ///
 /// Enable with `features = ["regex"]`.
 #[cfg(feature = "regex")]
 pub mod regex_impl;
 #[cfg(feature = "regex")]
-pub use regex_impl::{CaptureGroups, RCaptureGroups, RRegexOps, Regex};
+pub use regex_impl::{
+    CaptureGroups, RCaptureGroups, RRegexOps, Regex, RegexSet, regexset_is_match, regexset_matches,
+};
 
 /// Integration with the `url` crate for URL parsing and validation.
 ///
@@ -326,21 +328,21 @@ pub use url_impl::{RUrlOps, Url, url_helpers};
 pub mod aho_corasick_impl;
 #[cfg(feature = "aho-corasick")]
 pub use aho_corasick_impl::{
-    AhoCorasick, RAhoCorasickOps, aho_compile, aho_count_matches, aho_find_all, aho_find_all_flat,
-    aho_find_first, aho_is_match, aho_replace_all,
+    AhoCorasick, RAhoCorasickOps, aho_compile, aho_count_matches, aho_find_all, aho_find_all_chars,
+    aho_find_all_flat, aho_find_first, aho_is_match, aho_replace_all,
 };
 
 /// Integration with the `globset` crate for shell-style glob matching.
 ///
-/// Provides multi-pattern glob matching with path-aware defaults.
+/// Match paths against one glob set or reuse a prepared path across sets.
 ///
 /// Enable with `features = ["globset"]`.
 #[cfg(feature = "globset")]
 pub mod globset_impl;
 #[cfg(feature = "globset")]
 pub use globset_impl::{
-    Glob, GlobBuilder, GlobOptions, GlobSet, GlobSetBuilder, build_globset, globset_is_match,
-    globset_matches,
+    Glob, GlobBuilder, GlobCandidate, GlobOptions, GlobSet, GlobSetBuilder, build_globset,
+    globset_is_match, globset_matches, globset_matches_candidate,
 };
 // endregion
 

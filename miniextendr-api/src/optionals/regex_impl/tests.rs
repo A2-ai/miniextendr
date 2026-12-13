@@ -1,6 +1,6 @@
 use super::*;
-use crate::Preserved;
-use crate::tests::with_r_thread;
+#[cfg(not(miri))]
+use crate::{Preserved, tests::with_r_thread};
 
 #[test]
 fn regex_can_be_compiled() {
@@ -23,6 +23,7 @@ fn try_compile_works() {
     assert!(try_compile(&pattern).is_err());
 }
 
+#[cfg(not(miri))]
 #[test]
 fn regexset_preserves_pattern_positions_and_text_order() {
     with_r_thread(|| {
@@ -37,6 +38,7 @@ fn regexset_preserves_pattern_positions_and_text_order() {
     });
 }
 
+#[cfg(not(miri))]
 #[test]
 fn regexset_distinguishes_empty_vector_from_empty_pattern() {
     with_r_thread(|| {
@@ -56,12 +58,23 @@ fn regexset_distinguishes_empty_vector_from_empty_pattern() {
     });
 }
 
+#[cfg(not(miri))]
 #[test]
 fn regexset_batches_invalid_patterns_and_missing_values() {
     with_r_thread(|| {
-        let patterns = Preserved::new(vec![Some("a"), None, Some("["), None, Some("(")]);
+        let patterns = Preserved::new(
+            crate::r_str!(
+                r#"local({
+            x <- rawToChar(as.raw(255))
+            Encoding(x) <- "bytes"
+            c(x, NA_character_, "[", NA_character_, "(")
+        })"#
+            )
+            .unwrap(),
+        );
         let error = RegexSet::try_from_sexp(patterns.as_sexp()).unwrap_err();
         let message = error.to_string();
+        assert!(message.contains("marked as bytes, not text (element 1)"));
         assert!(message.contains("NA is not allowed as a pattern (elements 2, 4)"));
         assert_eq!(message.matches("invalid regex pattern").count(), 2);
         assert!(message.contains("(element 3)"));
@@ -69,6 +82,7 @@ fn regexset_batches_invalid_patterns_and_missing_values() {
     });
 }
 
+#[cfg(not(miri))]
 #[test]
 fn regexset_optional_and_list_inputs_use_null_for_absence() {
     with_r_thread(|| {

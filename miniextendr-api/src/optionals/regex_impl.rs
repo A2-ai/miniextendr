@@ -23,13 +23,16 @@
 //!
 //! # Example: One-shot matching
 //!
-//! ```ignore
-//! use regex::Regex;
+//! ```
+//! use miniextendr_api::prelude::*;
 //!
 //! #[miniextendr]
-//! fn is_valid_email(pattern: Regex, emails: Vec<String>) -> Vec<bool> {
-//!     emails.iter().map(|e| pattern.is_match(e)).collect()
+//! pub fn matches_pattern(pattern: Regex, texts: Vec<String>) -> Vec<bool> {
+//!     texts.iter().map(|s| pattern.is_match(s)).collect()
 //! }
+//!
+//! let re = Regex::new("^a").unwrap();
+//! assert_eq!(matches_pattern(re, vec!["a".into(), "b".into()]), [true, false]);
 //! ```
 //!
 //! # Matching several patterns
@@ -47,25 +50,29 @@
 //! assert_eq!(regexset_is_match(&set, &texts), [false, true]);
 //! ```
 //!
-//! # Example: Cached regex for repeated calls
+//! # Reusing a set across R calls
 //!
-//! For functions called repeatedly in loops, compile the regex once and
-//! return an `ExternalPtr<Regex>` for reuse:
+//! Store compiled patterns in a local type that derives `ExternalPtr`.
 //!
-//! ```ignore
-//! use regex::Regex;
-//! use miniextendr_api::ExternalPtr;
+//! ```
+//! use miniextendr_api::prelude::*;
+//!
+//! #[derive(ExternalPtr)]
+//! pub struct Patterns(RegexSet);
 //!
 //! #[miniextendr]
-//! fn compile_pattern(pattern: String) -> ExternalPtr<Regex> {
-//!     let re = Regex::new(&pattern).expect("invalid regex");
-//!     ExternalPtr::new(re)
+//! pub fn compile_patterns(patterns: RegexSet) -> Patterns {
+//!     Patterns(patterns)
 //! }
 //!
 //! #[miniextendr]
-//! fn match_with_cached(re: &Regex, text: String) -> bool {
-//!     re.is_match(&text)
+//! pub fn matching_ids(patterns: &Patterns, text: &str) -> Vec<i32> {
+//!     regexset_matches(&patterns.0, text)
 //! }
+//!
+//! let set = compile_patterns(RegexSet::new(["^a", "z$"]).unwrap());
+//! assert_eq!(matching_ids(&set, "az"), [1, 2]);
+//! assert_eq!(matching_ids(&set, "z"), [2]);
 //! ```
 //!
 //! # Performance Notes
@@ -78,7 +85,8 @@ pub use regex::{Regex, RegexSet};
 use crate::SEXP;
 use crate::from_r::{
     BatchedErrors, SexpError, TryFromSexp, impl_option_try_from_sexp,
-    impl_vec_option_try_from_sexp_list, impl_vec_try_from_sexp_list,
+    impl_vec_option_try_from_sexp_list, impl_vec_try_from_sexp_list, map_strsxp_with,
+    try_charsxp_to_str,
 };
 
 // region: TryFromSexp conversions
@@ -97,7 +105,19 @@ impl TryFromSexp for RegexSet {
     const CHARACTER_ONLY: bool = true;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let patterns = Vec::<Option<String>>::try_from_sexp(sexp)?;
+        // Keep read errors at their original positions until we can report
+        // them together with syntax errors in the other patterns.
+        let patterns = map_strsxp_with(sexp, |charsxp, _| {
+            let pattern = if charsxp == SEXP::na_string() {
+                Err(SexpError::InvalidValue(
+                    "NA is not allowed as a pattern".into(),
+                ))
+            } else {
+                // SAFETY: Own the non-NA string before reading another element.
+                unsafe { try_charsxp_to_str(charsxp) }.map(str::to_owned)
+            };
+            Ok(pattern)
+        })?;
         if patterns.is_empty() {
             return Err(SexpError::InvalidValue(
                 "regex set requires at least one pattern".to_string(),
@@ -109,14 +129,14 @@ impl TryFromSexp for RegexSet {
         let set = Self::new(patterns.iter().flatten());
         let mut errors = BatchedErrors::default();
         for (i, pattern) in patterns.iter().enumerate() {
-            let Some(pattern) = pattern else {
-                errors.push(i, || "NA is not allowed as a pattern".to_string());
-                continue;
-            };
-            if set.is_err()
-                && let Err(error) = Self::new([pattern])
-            {
-                errors.push(i, || format!("invalid regex pattern: {error}"));
+            match pattern {
+                Err(error) => errors.push(i, || error.r_reason(false)),
+                Ok(pattern) if set.is_err() => {
+                    if let Err(error) = Self::new([pattern]) {
+                        errors.push(i, || format!("invalid regex pattern: {error}"));
+                    }
+                }
+                Ok(_) => {}
             }
         }
         if !errors.is_empty() {
@@ -142,15 +162,11 @@ impl_vec_option_try_from_sexp_list!(RegexSet);
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use miniextendr_api::regex_impl::try_compile;
 ///
-/// #[miniextendr]
-/// fn safe_compile(pattern: String) -> Result<ExternalPtr<Regex>, String> {
-///     try_compile(&pattern)
-///         .map(ExternalPtr::new)
-///         .map_err(|e| e.to_string())
-/// }
+/// assert!(try_compile("[0-9]+").unwrap().is_match("123"));
+/// assert!(try_compile("[").is_err());
 /// ```
 #[inline]
 pub fn try_compile(pattern: &str) -> Result<Regex, regex::Error> {
@@ -281,7 +297,7 @@ impl CaptureGroups {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust
 /// use regex::Regex;
 /// use miniextendr_api::regex_impl::{CaptureGroups, RCaptureGroups};
 ///

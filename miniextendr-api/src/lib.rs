@@ -136,7 +136,7 @@
 //! |---------|-----------|--------|-------|
 //! | `either` | `Either<L, R>` | Tries L then R | Union-like dispatch |
 //! | `uuid` | `Uuid`, `Vec<Uuid>` | `character` | UUID ↔ string |
-//! | `regex` | `Regex` | `character(1)` | Compiles pattern from R |
+//! | `regex` | `Regex`, `RegexSet` | `character` | Compile one pattern or a set of patterns |
 //! | `url` | `Url`, `Vec<Url>` | `character` | Validated URLs |
 //! | `time` | `OffsetDateTime`, `Date` | `POSIXct`, `Date` | Date/time conversions |
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
@@ -176,7 +176,7 @@
 //!
 //! | Feature | Types/Functions | Description |
 //! |---------|-----------------|-------------|
-//! | `aho-corasick` | `AhoCorasick`, `aho_compile` | Fast multi-pattern string search |
+//! | `aho-corasick` | `AhoCorasick`, `aho_find_all_chars` | Multi-pattern search with byte or character offsets |
 //! | `toml` | `TomlValue`, `toml_from_str` | TOML parsing and serialization |
 //! | `tabled` | `table_to_string` | ASCII/Unicode table formatting |
 //! | `sha2` | `sha256_str`, `sha512_bytes` | Cryptographic hashing |
@@ -987,9 +987,9 @@ mod tests;
 mod macro_coverage;
 
 /// The crate-root marker `miniextendr_init!` defines in a package crate, for
-/// the `#[miniextendr]` items of `macro_coverage`: under `serde` their `Err`
+/// the `#[miniextendr]` items of `macro_coverage` and tests. Under `serde` their `Err`
 /// arms look up `serde_error_shape!` declarations by it. None is declared.
-#[cfg(all(feature = "macro-coverage", feature = "serde"))]
+#[cfg(all(any(feature = "macro-coverage", test), feature = "serde"))]
 enum __MiniextendrInitMarker {}
 // endregion
 
@@ -1078,7 +1078,9 @@ pub use optionals::{RUuidOps, Uuid, uuid_helpers};
 #[cfg(feature = "regex")]
 pub use optionals::regex_impl;
 #[cfg(feature = "regex")]
-pub use optionals::{CaptureGroups, RCaptureGroups, RRegexOps, Regex};
+pub use optionals::{
+    CaptureGroups, RCaptureGroups, RRegexOps, Regex, RegexSet, regexset_is_match, regexset_matches,
+};
 
 #[cfg(feature = "url")]
 pub use optionals::url_impl;
@@ -1089,8 +1091,8 @@ pub use optionals::{RUrlOps, Url, url_helpers};
 pub use optionals::aho_corasick_impl;
 #[cfg(feature = "aho-corasick")]
 pub use optionals::{
-    AhoCorasick, RAhoCorasickOps, aho_compile, aho_count_matches, aho_find_all, aho_find_all_flat,
-    aho_find_first, aho_is_match, aho_replace_all,
+    AhoCorasick, RAhoCorasickOps, aho_compile, aho_count_matches, aho_find_all, aho_find_all_chars,
+    aho_find_all_flat, aho_find_first, aho_is_match, aho_replace_all,
 };
 
 #[cfg(feature = "indexmap")]
@@ -1152,8 +1154,8 @@ pub use optionals::{md5_bytes, md5_hex, md5_str};
 pub use optionals::globset_impl;
 #[cfg(feature = "globset")]
 pub use optionals::{
-    Glob, GlobBuilder, GlobOptions, GlobSet, GlobSetBuilder, build_globset, globset_is_match,
-    globset_matches,
+    Glob, GlobBuilder, GlobCandidate, GlobOptions, GlobSet, GlobSetBuilder, build_globset,
+    globset_is_match, globset_matches, globset_matches_candidate,
 };
 
 #[cfg(feature = "zstd")]
