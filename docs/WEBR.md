@@ -654,6 +654,14 @@ coverage of the **template** copies of the wasm branches in `configure.ac` /
 `Makevars.in` / `build.rs` (`minirextendr/inst/templates/rpkg/`). Before it,
 a template-only regression could only surface for end users.
 
+The smoke also adds a raising guard to the temporary `mxsmoke` scaffold
+(#1808). The guard raises `arg_error!` inside `with_r_unwind_protect_or_raise`,
+so Rust has to resolve the package's `conversion_error_class` from the
+registry. Native R and webR both check that `mxsmoke_error_argument` and
+`mxsmoke_error` precede the standard error classes in order, the condition
+carries the expected kind, parameter and message, and a valid call still
+works. These checks gate the smoke even when the testthat pass is disabled.
+
 Before loading the packages, the smoke compares the exports in their linked
 side modules. Repeated `C_`, `mx_` or `miniextendr_` exports fail the check,
 except for the archive anchors. The C stub's `miniextendr_anchor` points

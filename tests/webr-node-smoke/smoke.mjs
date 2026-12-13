@@ -277,6 +277,14 @@ async function main() {
     console.log(
       `[tier3] OK: ${pkg} loaded; add(2, 3) == 5 via its own f64 path, hello("webR") returned the template greeting, and miniextendr::add(2L, 3L) still hits rpkg's i32 add (#1273 cross-package symbol isolation).`,
     );
+
+    if (pkg === "mxsmoke") {
+      // The raising guard resolves classes from the wasm snapshot (#1808).
+      // A failed assertion must fail the smoke even when testthat is off.
+      const probe = new URL("./check-conversion-error.R", import.meta.url);
+      await webR.evalR(readFileSync(probe, "utf8"));
+      console.log("[tier3] OK: mxsmoke guard raised the registered conversion error classes.");
+    }
   }
 
   // Informational testthat pass (#1255). Runs LAST among the R-driving
