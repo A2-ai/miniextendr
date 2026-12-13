@@ -64,6 +64,10 @@
 #' For more targeted checks, see [miniextendr_status()] (file presence)
 #' and [miniextendr_validate()] (configuration correctness).
 #'
+#' For packages using mx-regen, the doctor also checks for a missing
+#' configuration, missing driver script or outdated installed copy.
+#' Re-run [use_miniextendr_merge_drivers()] to refresh the setup.
+#'
 #' @param path Path to the R package root, or `"."` to use the current directory.
 #'   From a monorepo workspace root the miniextendr package subdirectory is
 #'   checked; any other directory without a `DESCRIPTION` is an error.
@@ -664,6 +668,12 @@ definition in {.path R/} or the generated wrappers (stale-export drift):"
     cli::cli_alert_warning("Missing miniextendr git hooks: {paste(missing, collapse = ', ')}")
     cli::cli_alert_info("Run {.code minirextendr::use_miniextendr_git_hooks()} to install")
     results$warn <- c(results$warn, "git hooks missing")
+  }
+
+  driver_problem <- check_merge_driver(usethis::proj_get())
+  if (length(driver_problem)) {
+    cli::cli_alert_warning("{driver_problem}. Run {.code minirextendr::use_miniextendr_merge_drivers()}.")
+    results$warn <- c(results$warn, driver_problem)
   }
 
   # -- webR (opt-in) --

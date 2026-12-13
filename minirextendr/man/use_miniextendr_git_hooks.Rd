@@ -7,7 +7,8 @@
 use_miniextendr_git_hooks(
   path = ".",
   hooks = miniextendr_hook_names,
-  force = FALSE
+  force = FALSE,
+  merge_drivers = FALSE
 )
 }
 \arguments{
@@ -20,6 +21,9 @@ repository is discovered from here; the package need not be the repo root.}
 \item{force}{If \code{TRUE}, replaces an existing miniextendr hook section with
 the current version from minirextendr. Useful after upgrading minirextendr.
 Default is \code{FALSE} (skip if already installed).}
+
+\item{merge_drivers}{Also opt in to \code{\link[=use_miniextendr_merge_drivers]{use_miniextendr_merge_drivers()}}.
+This is independent of the hooks and disabled by default.}
 }
 \value{
 Invisibly returns \code{TRUE} if any hooks were installed or updated.
