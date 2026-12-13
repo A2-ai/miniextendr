@@ -65,11 +65,10 @@ myproject/
 │   ├── Cargo.toml
 │   └── src/lib.rs
 ├── mypkg/               # Generated R package
-│   ├── src/rust/        # R-facing Rust bindings
-│   └── vendor/
+│   └── src/rust/        # R-facing Rust bindings
 ├── tools/               # Version management scripts
 │   └── bump-version.R
-└── justfile
+└── .vscode/settings.json  # Optional, added by use_vscode()
 ```
 
 To vendor from a specific GitHub tag instead of the default (`"main"`):
@@ -79,6 +78,22 @@ create_miniextendr_monorepo("myproject",
   miniextendr_version = "v0.1.0"
 )
 ```
+
+### VS Code and Positron
+
+Run `minirextendr::use_vscode("myproject")` to include generated R wrappers
+in the explorer and search. Open the repository root in the editor.
+The helper links rust-analyzer to the selected library's Cargo manifest and
+the R bridge's independent workspace. In the example above, both use
+`mypkg/rust-target`. When the library is at the repository root, the first
+link points to `Cargo.toml` there.
+
+For multiple R packages or a nested package, specify the binding directory
+with `rpkg_subdir = "r/bindings"`. Existing editor settings and additional
+linked projects stay in the file. The helper sets `RV_LINK_MODE=symlink`
+and `NOT_CRAN=true` in Linux and macOS terminals and leaves the Cargo
+profile unchanged. Git can track the root settings file while other editor
+files and the generated wrappers stay ignored.
 
 ## Build Workflow
 
