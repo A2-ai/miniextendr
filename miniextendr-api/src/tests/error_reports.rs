@@ -6,6 +6,21 @@ use crate::expression::r_eval_str_global;
 use crate::prelude::*;
 use std::io::Error;
 
+#[derive(Debug)]
+struct Input(Error);
+
+impl std::fmt::Display for Input {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("input")
+    }
+}
+
+impl std::error::Error for Input {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Run the handler in R, where a missing class or a lost cause fails the test.
 fn check_report(value: SEXP, class: &str, checks: &str) {
     let code = format!(
@@ -109,19 +124,6 @@ fn typed_local_cloneable_report_keeps_source_and_sibling() {
     use crate::condition::{RError, into_r_err_parts};
     use crate::error_value::result_err_condition_value;
 
-    #[derive(Debug)]
-    struct Input(Error);
-    impl std::fmt::Display for Input {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("input")
-        }
-    }
-    impl std::error::Error for Input {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
-    }
-
     with_r_thread(|| unsafe {
         let mut report = Report::new_local(Input(Error::other("source")));
         let err = result_err_condition_value(into_r_err_parts(&report), None);
@@ -147,6 +149,79 @@ fn typed_local_cloneable_report_keeps_source_and_sibling() {
                       identical(conditionMessage(e$errors[[1]]$condition), 'source'),
                       identical(conditionMessage(e$errors[[2]]$condition), 'child'))
         ",
+        );
+    });
+}
+
+#[cfg(feature = "rootcause")]
+#[test]
+fn borrowed_and_compat_reports_keep_context_and_fields() {
+    use crate::condition::{RConditionData, RError, into_r_err_parts};
+    use crate::error_value::result_err_condition_value;
+    use rootcause::compat::{MainReport, ReportAsError};
+
+    fn check(report: impl RConditionData) {
+        let converted = RError::from_condition(report);
+        // SAFETY: this test runs each check on the embedded R thread.
+        let err = unsafe { result_err_condition_value(into_r_err_parts(&converted), None) };
+        check_report(
+            err,
+            "miniextendr_rootcause_error",
+            "
+            stopifnot(identical(conditionMessage(e), 'parse'),
+                      'column n' %in% e$attachments,
+                      identical(conditionMessage(e$parent), 'bad digit'))
+        ",
+        );
+    }
+
+    with_r_thread(|| {
+        let mut report = Report::new_sendsync(Error::other("bad digit"))
+            .context("parse")
+            .attach("column n");
+        check(report.as_ref());
+        check(report.as_mut());
+        let shared = report.into_cloneable();
+        check(ReportAsError(shared.clone()));
+        check(MainReport::from(shared));
+    });
+}
+
+#[cfg(feature = "rootcause")]
+#[miniextendr(noexport)]
+pub fn report_batch(n: i32) -> Result<i32, rootcause::report_collection::ReportCollection<Error>> {
+    let mut reports = rootcause::report_collection::ReportCollection::new_sendsync();
+    for i in 1..=n {
+        reports.push(Report::new_sendsync(Error::other(format!("row {i}"))).into_cloneable());
+    }
+    Err(reports)
+}
+
+#[cfg(feature = "rootcause")]
+#[test]
+fn report_collection_keeps_zero_one_and_many_causes() {
+    with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let check = |n: i32, checks| {
+            let err = C_miniextendr_api_report_batch(SEXP::nil(), scope.protect_raw(n.into_sexp()));
+            check_report(err, "miniextendr_rootcause_error", checks);
+        };
+        check(
+            0,
+            "stopifnot(identical(conditionMessage(e), '0 errors'),
+                            is.null(e$parent), is.null(e$errors))",
+        );
+        check(
+            1,
+            "stopifnot(identical(conditionMessage(e), '1 error'),
+                            identical(conditionMessage(e$parent), 'row 1'), is.null(e$errors))",
+        );
+        check(
+            2,
+            "stopifnot(identical(conditionMessage(e), '2 errors'), is.null(e$parent),
+                            length(e$errors) == 2L,
+                            identical(conditionMessage(e$errors[[1]]$condition), 'row 1'),
+                            identical(conditionMessage(e$errors[[2]]$condition), 'row 2'))",
         );
     });
 }
@@ -189,6 +264,27 @@ fn exn_result_keeps_sibling_order_and_nested_causes() {
                       identical(conditionMessage(first), 'first'),
                       identical(conditionMessage(first$parent), 'bad digit'),
                       identical(conditionMessage(e$errors[[2]]$condition), 'second'))
+        ",
+        );
+    });
+}
+
+#[cfg(feature = "exn")]
+#[test]
+fn exn_frame_keeps_a_standard_source_once() {
+    use crate::condition::into_r_err_parts;
+    use crate::error_value::result_err_condition_value;
+
+    with_r_thread(|| unsafe {
+        let exn = Exn::new(Input(Error::other("source")));
+        let err = result_err_condition_value(into_r_err_parts(exn.frame()), None);
+        check_report(
+            err,
+            "miniextendr_exn_error",
+            "
+            stopifnot(identical(conditionMessage(e), 'input'), is.null(e$errors),
+                      identical(conditionMessage(e$parent), 'source'),
+                      is.null(e$parent$parent), identical(e$location, e$parent$location))
         ",
         );
     });

@@ -192,6 +192,13 @@ For `rootcause`, a context's standard error source precedes any child reports.
 Visible attachments are formatted as text. Hidden and opaque attachments
 stay out of the R condition.
 
+The same conversion works for `rootcause::ReportRef`, `ReportMut`, the
+compatibility wrappers `ReportAsError` and `MainReport`, and `exn::Frame`.
+Returning a bare `rootcause::report_collection::ReportCollection` reports
+the count as the message (for example, `"2 errors"`) and keeps the same
+parent and sibling fields. Use `reports.context("invalid rows")` to supply
+a message instead. An empty collection returned as `Err` remains an error.
+
 To combine different error types in a function returning `Result<T, RError>`,
 use `.map_err(RError::from_condition)?` to keep the report's class and fields.
 
