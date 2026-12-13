@@ -248,6 +248,13 @@ pub use rayon;
 pub use crate::{tokio, tokio_bridge};
 // endregion
 
+// region: Error reports
+#[cfg(feature = "exn")]
+pub use crate::{Exn, exn};
+#[cfg(feature = "rootcause")]
+pub use crate::{Report, rootcause};
+// endregion
+
 // region: rand
 #[cfg(feature = "rand")]
 pub use crate::{RDistributionOps, RDistributions, RRng, RRngOps};

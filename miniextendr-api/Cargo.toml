@@ -25,6 +25,9 @@ nonapi = []
 ## Enable rayon integration for parallel iterators. Pulls in crossbeam-* crates.
 ## Add `features = ["rayon"]` to your dependency if needed.
 rayon = ["dep:rayon"]
+## Preserve error reports as classed R conditions with their causes.
+rootcause = ["dep:rootcause"]
+exn = ["dep:exn"]
 ## Drive async exports on R's thread. Timers also wake idle waits for interrupts.
 tokio = ["dep:tokio", "tokio/time", "miniextendr-macros/tokio"]
 tokio-sync = ["tokio", "tokio/sync"]
@@ -276,7 +279,7 @@ full-integrations = [
     "vctrs", "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr", "either",
     "log", "blake3", "md5", "globset", "zstd", "tokio-io", "tokio-sync", "tokio-macros",
-    "tempfile",
+    "tempfile", "rootcause", "exn",
 ]
 
 ## Every codegen selector / runtime-surface feature that CI wants linted:
@@ -362,6 +365,8 @@ md5 = { version = "0.8", optional = true, default-features = false }
 globset = { version = "0.4", optional = true, default-features = false }
 zstd = { version = "0.13", optional = true, default-features = false }
 tempfile = { version = "3.27", optional = true, default-features = false }
+rootcause = { version = "0.13", optional = true, default-features = false }
+exn = { version = "0.3.1", optional = true, default-features = false }
 
 [dev-dependencies]
 miniextendr-engine = { workspace = true }
