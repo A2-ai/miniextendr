@@ -1,6 +1,6 @@
 //! Bitvec adapter tests
 use miniextendr_api::bitvec_impl::{
-    RBitVec, bitvec_count_ones, bitvec_count_zeros, bitvec_from_bools, bitvec_to_bools,
+    RBitVec, RBitVecNA, bitvec_count_ones, bitvec_count_zeros, bitvec_from_bools, bitvec_to_bools,
 };
 use miniextendr_api::miniextendr;
 
@@ -8,6 +8,13 @@ use miniextendr_api::miniextendr;
 /// @param bits Bit vector to roundtrip.
 #[miniextendr]
 pub fn bitvec_roundtrip(bits: RBitVec) -> RBitVec {
+    bits
+}
+
+/// Round-trip a packed logical vector while preserving missing values.
+/// @param bits A logical vector, possibly containing NA, or NULL.
+#[miniextendr]
+pub fn bitvec_na_roundtrip(bits: Option<RBitVecNA>) -> Option<RBitVecNA> {
     bits
 }
 
