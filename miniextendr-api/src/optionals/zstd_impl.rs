@@ -2,7 +2,7 @@
 //!
 //! Use [`zstd_compress`] and [`zstd_decompress_bounded`] for byte buffers
 //! such as R raw vectors. For files and other streams, [`zstd_compress_stream`]
-//! and [`zstd_decompress_stream`] copy between [`Read`] and [`Write`].
+//! and [`zstd_decompress_stream`] copy between [`std::io::Read`] and [`std::io::Write`].
 //! Both stream helpers return the number of bytes written. Flush buffered
 //! writers yourself to catch any final I/O errors.
 //!
@@ -23,8 +23,8 @@
 //!
 //! # Compression levels
 //!
-//! [`compression_level_range()`] includes negative levels for faster compression.
-//! Level `0` selects zstd's [`DEFAULT_COMPRESSION_LEVEL`].
+//! [`zstd::compression_level_range()`] includes negative levels for faster compression.
+//! Level `0` selects [`zstd::DEFAULT_COMPRESSION_LEVEL`].
 //! Out-of-range levels return an error.
 //!
 //! # Output limits

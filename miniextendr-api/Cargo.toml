@@ -92,7 +92,7 @@ serde-default = ["serde", "serde/default"]
 serde_json = ["serde", "dep:serde_json"]
 serde_json-std = ["serde_json", "serde_json/std"]
 serde_json-default = ["serde_json", "serde_json/default"]
-## Enable num-bigint integration. Provides BigInt/BigUint conversions.
+## Enable BigInt/BigUint conversions, exact integer arithmetic and bit operations.
 num-bigint = ["dep:num-bigint", "dep:num-integer"]
 num-integer-std = ["num-bigint", "num-integer/std"]
 num-integer-default = ["num-bigint", "num-integer/default"]
@@ -173,7 +173,7 @@ md5-default = ["md5", "md5/default"]
 globset = ["dep:globset"]
 globset-log = ["globset", "globset/log"]
 globset-default = ["globset", "globset/default"]
-## Enable zstd integration. Provides whole-buffer zstd compress/decompress.
+## Enable zstd compression for buffers and streams, including bounded decompression.
 ## Builds the bundled zstd C library via zstd-sys (cc crate; no cmake/pkg-config).
 zstd = ["dep:zstd"]
 zstd-legacy = ["zstd", "zstd/legacy"]
@@ -186,7 +186,7 @@ tempfile-getrandom = ["tempfile", "tempfile/getrandom"]
 tempfile-default = ["tempfile", "tempfile/default"]
 ## Enable bitflags integration. Provides RFlags<T> wrapper for bitflags ↔ integer conversions.
 bitflags = ["dep:bitflags"]
-## Enable bitvec integration. Provides BitVec ↔ logical vector conversions.
+## Enable packed logical vectors with RBitVec (reject NA) or RBitVecNA (preserve NA).
 bitvec = ["dep:bitvec"]
 bitvec-atomic = ["bitvec", "bitvec/atomic"]
 bitvec-std = ["bitvec", "bitvec/std"]

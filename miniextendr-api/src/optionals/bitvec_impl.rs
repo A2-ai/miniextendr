@@ -15,31 +15,32 @@
 //! miniextendr-api = { version = "0.1", features = ["bitvec"] }
 //! ```
 //!
-//! # Type Aliases
-//!
-//! This module provides a standard `RBitVec` type alias for consistent bit ordering:
-//!
-//! ```ignore
-//! pub type RBitVec = BitVec<u8, Lsb0>;
-//! ```
-//!
 //! # Example
 //!
-//! ```ignore
-//! use miniextendr_api::bitvec_impl::RBitVec;
+//! [`RBitVec`] is an alias for `BitVec<u8, Lsb0>`. Use it for masks that
+//! contain only `TRUE` and `FALSE`.
+//!
+//! ```
+//! use miniextendr_api::prelude::*;
 //!
 //! #[miniextendr]
-//! fn count_true(bits: RBitVec) -> i32 {
-//!     bits.count_ones() as i32
+//! pub fn count_true(bits: RBitVec) -> usize {
+//!     bits.count_ones()
 //! }
 //!
 //! #[miniextendr]
-//! fn make_mask(len: i32) -> RBitVec {
-//!     let mut bits = RBitVec::repeat(false, len as usize);
-//!     bits.set(0, true);
-//!     bits.set(len as usize - 1, true);
+//! pub fn make_mask(len: usize) -> RBitVec {
+//!     let mut bits = RBitVec::repeat(false, len);
+//!     if len > 0 {
+//!         bits.set(0, true);
+//!         bits.set(len - 1, true);
+//!     }
 //!     bits
 //! }
+//!
+//! assert_eq!(count_true(make_mask(0)), 0);
+//! assert_eq!(count_true(make_mask(1)), 1);
+//! assert_eq!(count_true(make_mask(9)), 2);
 //! ```
 //!
 //! # NA Handling
