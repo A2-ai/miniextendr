@@ -61,8 +61,10 @@ jobs:
           packages <- readLines(file.path(Sys.getenv("RUNNER_TEMP"), "rv-packages"))
           local <- paste0("local::", Sys.getenv("R_PACKAGE_DIR"))
           reqs <- pak::pkg_sysreqs(c(local, packages), dependencies = FALSE)
-          for (cmd in c(reqs$pre_install, reqs$install_scripts, reqs$post_install)) {
-            stopifnot(system2("sudo", c("sh", "-c", shQuote(cmd))) == 0L)
+          # pak's Rust setup would install rustup a second time as root.
+          apt <- unique(unlist(reqs$packages$system_packages, use.names = FALSE))
+          if (length(apt)) {
+            stopifnot(system2("sudo", c("apt-get", "-y", "install", "--", shQuote(apt))) == 0L)
           }
           RS
 

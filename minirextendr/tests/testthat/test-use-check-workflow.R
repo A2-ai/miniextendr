@@ -50,7 +50,10 @@ test_that("a monorepo gets separate R and Rust checks with both workspaces", {
     withr::with_dir(root, eval(parse(text = select$run), envir = new.env()))
     version <- paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")
     expect_identical(readLines(project), c(config[1], sprintf('r_version = "%s"', version), config[3]))
-    expect_match(step("Install system")$run, "rv plan --json", fixed = TRUE)
+    requirements <- step("Install system")$run
+    expect_match(requirements, "rv plan --json", fixed = TRUE)
+    expect_match(requirements, "reqs$packages$system_packages", fixed = TRUE)
+    expect_no_match(requirements, "pre_install|install_scripts|post_install")
     expect_match(step("Install cargo-revendor")$run, "cargo install --locked")
     sync <- step("Install the package")$run
     expect_match(sync, "rv sync", fixed = TRUE)
