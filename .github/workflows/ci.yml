@@ -575,7 +575,13 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-lint
+          # Four lint archives occupied 1.68 GB on 2026-12-13 (#1651).
+          # The locked downloads alone compressed to ~56 MB per revision.
+          # Let sccache handle compiled dependencies. Uncacheable crates,
+          # including proc macros, rebuild on each run.
+          cache-targets: false
+          cache-bin: false
+          shared-key: rust-lint-downloads
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
@@ -1087,8 +1093,10 @@ jobs:
           # left to cache. Cache only the cargo registry and git checkouts.
           workspaces: rpkg/src/rust -> ../../rust-target
           cache-targets: false
-          shared-key: r-linux-${{ matrix.r }}
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # The downloads are independent of R. All Linux tarball checks
+          # use the same Rust toolchain and lockfile, with cran-check writing.
+          shared-key: cran-check
+          save-if: false
           cache-on-failure: true
 
       - name: Configure Linux
@@ -2253,8 +2261,9 @@ jobs:
           # Makevars deletes its rust-target, so cache the registry and git only.
           workspaces: rpkg/src/rust -> ../../rust-target
           cache-targets: false
-          shared-key: bootstrap-vendor-test
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # Same downloads as the Linux tarball checks, even on a main push.
+          shared-key: cran-check
+          save-if: false
           cache-on-failure: true
 
       - name: Set up cargo-revendor (install only)
