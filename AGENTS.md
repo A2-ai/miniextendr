@@ -250,7 +250,9 @@ Never commit it or any other build artifact: CI's Generated Files Check (`just c
   - *Manual* — `#[altrep(manual)]` generates lowlevel traits + registration; user writes `AltrepLen` and `Alt*Data`; a bare `#[derive(Altrep)]` with `manual` registers only
   - `AltrepExtract` trait abstracts data extraction (blanket impl for `TypedExternal`; override for custom storage)
   - `#[miniextendr]` on 1-field structs is **removed** — use derives
-- **R_UnwindProtect**: runs Rust destructors on R errors
+- **R_UnwindProtect**: catch an R exit at the individual operation with
+  `call_unwinding` or `eval_with_handlers` so surrounding Rust values drop.
+  A raw longjmp can skip Rust frames before the outer wrapper sees it.
 - **GC**: `OwnedProtect` / `ProtectScope` for RAII protect/unprotect
 - **Dots (`...`)**: `_dots: &Dots`, or `name: ...` for a custom name; `rest: LazyDots` passes them unforced (`environment()` instead of `list(...)`: empty elements, `expr(i)`, `force(i)`, #1892). See `docs/DOTS_TYPED_LIST.md`.
 - **typed_list!**: `#[miniextendr(dots = typed_list!(...))]` validates and creates `dots_typed`

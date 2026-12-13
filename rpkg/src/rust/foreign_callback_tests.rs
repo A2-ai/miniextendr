@@ -168,6 +168,56 @@ fn checked_eval(env: SEXP) {
     unsafe { miniextendr_api::expression::eval_with_handlers(SEXP::symbol("input"), env) };
 }
 
+/// Run another protected R operation while the original exit still owns
+/// its continuation. The nested call must neither reuse nor unroot it.
+struct CollectOnDrop;
+
+impl Drop for CollectOnDrop {
+    fn drop(&mut self) {
+        unsafe extern "C-unwind" fn collect(_: *mut c_void) -> SEXP {
+            unsafe { sys::R_gc() };
+            SEXP::nil()
+        }
+
+        // SAFETY: still inside the wrapper on R's main thread. The callback
+        // ignores its argument and has no Rust resources across collection.
+        unsafe { call_unwinding(collect, std::ptr::null_mut()) };
+        record(1);
+    }
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_cleanup_drops(env: SEXP) {
+    let _outer = Counted::new();
+    miniextendr_api::with_r_thread(|| {
+        record(0);
+        let _cleanup = CollectOnDrop;
+        checked_eval(env);
+        record(2);
+    });
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn checked_manual_rng(env: SEXP) -> f64 {
+    miniextendr_api::rng::with_rng(|rng| checked_draw(env, rng))
+}
+
+/// @noRd
+#[miniextendr(noexport, rng)]
+pub fn checked_wrapper_rng(env: SEXP, rng: &miniextendr_api::RngGuard) -> f64 {
+    checked_draw(env, rng)
+}
+
+fn checked_draw(env: SEXP, rng: &miniextendr_api::RngGuard) -> f64 {
+    let _local = Counted::new();
+    let value = rng.unif_rand();
+    checked_eval(env);
+    record(2);
+    value
+}
+
 /// The vector can be inspected, but a request for contiguous data fails.
 #[derive(miniextendr_api::AltrepInteger)]
 #[altrep(manual, dataptr, class = "PointerError")]
