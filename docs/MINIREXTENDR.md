@@ -360,6 +360,52 @@ wrote it.
 > `[patch.crates-io]` instead. Its generated `configure.ac` block rewrites the
 > relative `dev_path` to the extracted vendor copy in **tarball/CRAN mode**.
 
+### Manage the project library with rv
+
+Install rv 0.23.0 or newer for `directory` support. From the repository
+root, run the helper once in R. It works for a standalone package or a
+workspace with a single immediate R package.
+
+```r
+minirextendr::use_rv()
+```
+
+For nested bindings or several packages, pass `rpkg_subdir = "r/bindings"`.
+The helper uses the running R major and minor by default. To choose another
+version, set `r_version = "4.6"`. It adds devtools, testthat, rcmdcheck,
+minirextendr from Git and the local package. Use `commit` for a fixed
+minirextendr revision or `branch` to track a branch (default `main`). Review
+`rproject.toml` before the first sync. Existing rv projects are left untouched.
+
+In a monorepo, keep both `path` and `directory` on the local entry in
+`[project].dependencies`. For a package called somedice in `rpkg/`, the entry is
+
+```toml
+{ name = "somedice", path = ".", directory = "rpkg", dependencies_only = false, install_suggestions = true }
+```
+
+The repository root brings the Rust crate along when rv copies the source.
+The directory selects the package where rv runs `bootstrap.R`. The helper
+writes this entry directly because `rv add --path . --directory rpkg` can
+drop the directory ([A2-ai/rv#538](https://github.com/A2-ai/rv/issues/538)).
+For a standalone package the entry needs only `path = "."`.
+
+Close R sessions using the project library. Run `rv sync` in a terminal
+at the root, then start R **from the repository root** so `.Rprofile`
+activates the correct library. Starting `Rscript` inside `rpkg/` skips the
+root profile. The helper defaults `RV_LINK_MODE` to `symlink` in `.Renviron`,
+`.envrc` and existing Claude setups, preserving explicit settings.
+
+Sync reconciles the library with the lockfile and can replace a development
+install with a fresh tarball build. Use `dependencies_only = TRUE` to install
+the local package's dependencies only, or `self = FALSE` to omit its entry.
+For quick local rebuilds, run the following from the root, replacing `rpkg`
+with `.` for a standalone package.
+
+```sh
+R CMD INSTALL --library="$(rv library)" rpkg
+```
+
 ### Depending on a local miniextendr framework checkout (dev-only)
 
 When you are developing against an **unreleased** change to the miniextendr
