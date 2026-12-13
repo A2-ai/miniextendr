@@ -35,6 +35,11 @@
 //! Elsewhere on R's main thread, [`with_rng`][crate::with_rng] hands a closure
 //! the guard: `with_rng(|guard| guard.rng().random::<f64>())`.
 //!
+//! With the `rand_distr` feature, `guard.distribution(dist).sample_n(n)`
+//! draws a vector using [`RDistributionOps`]. The `RDistribution::normal`,
+//! `RDistribution::exponential` and `RDistribution::poisson` constructors
+//! also provide theoretical means, variances and standard deviations.
+//!
 //! # R's Native Distributions
 //!
 //! For maximum efficiency, this module also provides direct access to R's
@@ -69,6 +74,11 @@ use std::convert::Infallible;
 use crate::miniextendr;
 use crate::rng::RngGuard;
 use rand::TryRng;
+
+#[cfg(feature = "rand_distr")]
+mod distribution;
+#[cfg(feature = "rand_distr")]
+pub use distribution::RDistribution;
 
 /// A wrapper around R's random number generator that implements `rand::Rng`.
 ///
@@ -361,9 +371,10 @@ pub trait RRngOps {
 
 /// Adapter trait for exposing probability distributions to R.
 ///
-/// This trait provides methods for sampling from any probability distribution.
-/// Implementations typically wrap both a distribution and an RNG together,
-/// using interior mutability for the RNG state.
+/// With the `rand_distr` feature, `guard.distribution(dist)` implements
+/// this trait for any `Distribution<T>` and draws from R's seeded stream.
+/// To expose a persistent class with its own RNG, implement the trait
+/// on the class and use interior mutability for its RNG state.
 ///
 /// # Methods
 ///
@@ -414,12 +425,6 @@ pub trait RRngOps {
 /// dist$RDistributionOps$sample()        # Single sample
 /// dist$RDistributionOps$sample_n(100L)  # 100 samples
 /// ```
-///
-/// # Design Note
-///
-/// Like `RRngOps`, this trait does not have a blanket impl
-/// because sampling requires mutable RNG state, but R's ExternalPtr pattern
-/// provides `&self`. Users must use interior mutability (RefCell, Mutex, etc.).
 #[miniextendr]
 pub trait RDistributionOps<T> {
     /// Draw a single sample from the distribution.
@@ -427,7 +432,8 @@ pub trait RDistributionOps<T> {
 
     /// Draw n samples from the distribution.
     ///
-    /// Default implementation calls `r_sample()` n times.
+    /// The default calls [`sample`](Self::sample) once per draw. For
+    /// `n <= 0` it returns an empty vector without consuming any draws.
     fn sample_n(&self, n: i32) -> Vec<T> {
         (0..n).map(|_| self.sample()).collect()
     }
@@ -458,9 +464,6 @@ pub trait RDistributionOps<T> {
         self.variance().map(|v| v.sqrt())
     }
 }
-
-// Note: No blanket impl because Distribution::sample() requires &mut Rng,
-// but ExternalPtr methods receive &self. Users must use interior mutability.
 
 #[cfg(test)]
 mod tests;
