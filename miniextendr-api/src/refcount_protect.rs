@@ -37,7 +37,7 @@
 //! more than one map type again) when a real consumer appears.
 
 use crate::sys::{R_PreserveObject, R_ReleaseObject, Rf_allocVector, Rf_protect, Rf_unprotect};
-use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
+use crate::{OwnedProtect, R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -233,6 +233,9 @@ impl ArenaState {
         if let Some(entry) = self.map_mut().get_mut(&key) {
             entry.count += 1;
         } else {
+            // Only a full arena allocates a new backing list. Root the incoming
+            // value until that list holds it, above any roots the caller owns.
+            let _pending = (self.len == self.capacity).then(|| unsafe { OwnedProtect::new(x) });
             let index = self.allocate_slot();
             self.backing.set_vector_elt(index as R_xlen_t, x);
             self.map_mut().insert(key, Entry { count: 1, index });
@@ -706,7 +709,10 @@ impl ThreadLocalArena {
     #[inline]
     pub unsafe fn protect(x: SEXP) -> SEXP {
         Self::with_state(|s| {
+            // Lazy initialization can collect x before the first insertion.
+            let _pending;
             if !s.initialized {
+                _pending = unsafe { OwnedProtect::new(x) };
                 unsafe { s.init() };
             }
             unsafe { s.inner.protect(x) }
