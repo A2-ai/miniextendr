@@ -56,6 +56,94 @@ fn rbigintops_pow_gcd() {
 }
 
 #[test]
+fn signed_lcm_and_bezout_identity() {
+    for (a, b, gcd, lcm) in [
+        (-48, 18, 6, 144),
+        (48, -18, 6, 144),
+        (-48, -18, 6, 144),
+        (-48, 0, 48, 0),
+        (0, -18, 18, 0),
+        (0, 0, 0, 0),
+    ] {
+        let a = BigInt::from(a);
+        let other = b.to_string();
+        assert_eq!(a.lcm_str(&other).unwrap(), BigInt::from(lcm));
+        let (g, x, y) = a.extended_gcd_str(&other).unwrap();
+        assert_eq!(g, BigInt::from(gcd));
+        assert_eq!(a * x + b * y, g);
+    }
+}
+
+#[test]
+fn unsigned_extended_gcd_uses_signed_coefficients() {
+    let scale = BigUint::from(1u8) << 200u32;
+    let a = &scale * 48u32;
+    let b = &scale * 18u32;
+    let other = b.to_string();
+    assert_eq!(a.lcm_str(&other).unwrap(), &scale * 144u32);
+    let (g, x, y) = a.extended_gcd_str(&other).unwrap();
+    assert_eq!(g, BigInt::from(&scale * 6u32));
+    assert!(x.is_negative() || y.is_negative());
+    assert_eq!(BigInt::from(a) * x + BigInt::from(b) * y, g);
+
+    let zero = BigUint::ZERO;
+    assert_eq!(zero.lcm_str("0").unwrap(), zero);
+    assert_eq!(zero.extended_gcd_str("0").unwrap().0, BigInt::ZERO);
+}
+
+#[test]
+fn integer_roots_round_toward_zero_and_check_the_domain() {
+    let n = BigInt::from(-28);
+    assert_eq!(n.integer_root(1).unwrap(), n);
+    assert_eq!(n.integer_root(3).unwrap(), BigInt::from(-3));
+    assert_eq!(n.integer_root(u32::MAX).unwrap(), BigInt::from(-1));
+    assert!(n.integer_root(2).is_err());
+    assert!(n.integer_root(0).is_err());
+    assert!(BigUint::ZERO.integer_root(0).is_err());
+    assert_eq!(BigUint::ZERO.integer_root(2).unwrap(), BigUint::ZERO);
+
+    let root = (BigUint::from(1u8) << 200u32) + 1u32;
+    assert_eq!(root.pow(5).integer_root(5).unwrap(), root);
+    assert_eq!((root.pow(2) - 1u32).integer_root(2).unwrap(), root - 1u32);
+}
+
+#[test]
+fn binomial_uses_exact_arguments_and_results() {
+    assert_eq!(
+        BigUint::from(100u32)
+            .binomial_str("50")
+            .unwrap()
+            .to_string(),
+        "100891344545564193334812497256"
+    );
+    assert_eq!(BigInt::ZERO.binomial_str("0").unwrap(), BigInt::from(1));
+    assert_eq!(BigInt::from(-3).binomial_str("2").unwrap(), BigInt::from(6));
+    assert_eq!(
+        BigInt::from(-3).binomial_str("3").unwrap(),
+        BigInt::from(-10)
+    );
+
+    let n = BigUint::from(1u8) << 200u32;
+    let k = (&n - 1u32).to_string();
+    assert_eq!(n.binomial_str(&k).unwrap(), n);
+    assert_eq!(BigUint::from(3u8).binomial_str(&k).unwrap(), BigUint::ZERO);
+    assert_eq!(BigInt::from(3).binomial_str(&k).unwrap(), BigInt::ZERO);
+    assert_eq!(BigInt::from(-2).binomial_str(&k).unwrap(), -BigInt::from(n));
+}
+
+#[test]
+fn integer_operations_reject_invalid_decimal_operands() {
+    let signed = BigInt::from(2);
+    let unsigned = BigUint::from(2u8);
+    assert!(signed.lcm_str("bad").is_err());
+    assert!(signed.extended_gcd_str("bad").is_err());
+    assert!(signed.binomial_str("-1").is_err());
+    assert!(unsigned.lcm_str("-1").is_err());
+    assert!(unsigned.extended_gcd_str("-1").is_err());
+    assert!(unsigned.binomial_str("-1").is_err());
+}
+
+#[test]
 fn rbigintops_abs_neg() {
     let neg = BigInt::from_str("-123").unwrap();
     assert_eq!(ToString::to_string(&RBigIntOps::abs(&neg)), "123");

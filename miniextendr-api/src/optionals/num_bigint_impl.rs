@@ -13,6 +13,7 @@
 
 pub use num_bigint::{BigInt, BigUint};
 use num_bigint::{ToBigInt, ToBigUint};
+use num_integer::{Integer, Roots};
 
 use crate::coerce::{Coerce, CoerceError, TryCoerce};
 use crate::into_r::into_r_infallible;
@@ -209,6 +210,16 @@ into_r_infallible!(Vec<Option<BigUint>>, |this| this
 
 use num_bigint::Sign;
 
+fn checked_integer_root<T: Roots>(value: &T, degree: u32) -> Result<T, String> {
+    if degree == 0 {
+        return Err("root degree must be positive".to_string());
+    }
+    if degree.is_even() && value < &T::zero() {
+        return Err("cannot take an even root of a negative integer".to_string());
+    }
+    Ok(value.nth_root(degree))
+}
+
 /// Adapter trait for [`BigInt`] operations.
 ///
 /// Provides arbitrary-precision integer arithmetic.
@@ -267,6 +278,20 @@ pub trait RBigIntOps {
 
     /// Get the greatest common divisor with another BigInt.
     fn gcd_str(&self, other: &str) -> Result<BigInt, String>;
+
+    /// Get the nonnegative least common multiple, or zero if either input is zero.
+    fn lcm_str(&self, other: &str) -> Result<BigInt, String>;
+
+    /// Return `(gcd, x, y)` with `self * x + other * y == gcd` and `gcd >= 0`.
+    fn extended_gcd_str(&self, other: &str) -> Result<(BigInt, BigInt, BigInt), String>;
+
+    /// Take the integer root of positive degree, rounding toward zero.
+    /// A negative integer requires an odd degree.
+    fn integer_root(&self, degree: u32) -> Result<BigInt, String>;
+
+    /// Compute `choose(self, k)` exactly for a nonnegative decimal integer `k`.
+    /// Negative upper arguments use the generalized binomial coefficient.
+    fn binomial_str(&self, k: &str) -> Result<BigInt, String>;
 
     /// Convert to bytes (big-endian).
     fn to_bytes_be(&self) -> Vec<u8>;
@@ -353,7 +378,33 @@ impl RBigIntOps for BigInt {
 
     fn gcd_str(&self, other: &str) -> Result<BigInt, String> {
         let other = BigInt::from_str(other).map_err(|e| e.to_string())?;
-        Ok(num_integer::Integer::gcd(self, &other))
+        Ok(self.gcd(&other))
+    }
+
+    fn lcm_str(&self, other: &str) -> Result<BigInt, String> {
+        let other = BigInt::from_str(other).map_err(|e| e.to_string())?;
+        Ok(self.lcm(&other))
+    }
+
+    fn extended_gcd_str(&self, other: &str) -> Result<(BigInt, BigInt, BigInt), String> {
+        let other = BigInt::from_str(other).map_err(|e| e.to_string())?;
+        let result = self.extended_gcd(&other);
+        Ok((result.gcd, result.x, result.y))
+    }
+
+    fn integer_root(&self, degree: u32) -> Result<BigInt, String> {
+        checked_integer_root(self, degree)
+    }
+
+    fn binomial_str(&self, k: &str) -> Result<BigInt, String> {
+        let k = BigUint::from_str(k).map_err(|e| e.to_string())?;
+        if self.sign() == Sign::Minus {
+            // choose(-n, k) = (-1)^k * choose(n + k - 1, k)
+            let sign = if k.is_odd() { Sign::Minus } else { Sign::Plus };
+            let result = num_integer::binomial(self.magnitude() + &k - 1u32, k);
+            return Ok(BigInt::from_biguint(sign, result));
+        }
+        Ok(num_integer::binomial(self.clone(), BigInt::from(k)))
     }
 
     fn to_bytes_be(&self) -> Vec<u8> {
@@ -414,6 +465,20 @@ pub trait RBigUintOps {
 
     /// Get the greatest common divisor with another BigUint.
     fn gcd_str(&self, other: &str) -> Result<BigUint, String>;
+
+    /// Get the least common multiple, or zero if either input is zero.
+    fn lcm_str(&self, other: &str) -> Result<BigUint, String>;
+
+    /// Return `(gcd, x, y)` with `self * x + other * y == gcd`.
+    /// The coefficients can be negative even though the inputs are unsigned.
+    fn extended_gcd_str(&self, other: &str) -> Result<(BigInt, BigInt, BigInt), String>;
+
+    /// Take the integer root of positive degree, rounding down.
+    fn integer_root(&self, degree: u32) -> Result<BigUint, String>;
+
+    /// Compute `choose(self, k)` exactly for a nonnegative decimal integer `k`.
+    /// Return zero when `k` exceeds `self`.
+    fn binomial_str(&self, k: &str) -> Result<BigUint, String>;
 
     /// Convert to bytes (big-endian).
     fn to_bytes_be(&self) -> Vec<u8>;
@@ -483,7 +548,28 @@ impl RBigUintOps for BigUint {
 
     fn gcd_str(&self, other: &str) -> Result<BigUint, String> {
         let other = BigUint::from_str(other).map_err(|e| e.to_string())?;
-        Ok(num_integer::Integer::gcd(self, &other))
+        Ok(self.gcd(&other))
+    }
+
+    fn lcm_str(&self, other: &str) -> Result<BigUint, String> {
+        let other = BigUint::from_str(other).map_err(|e| e.to_string())?;
+        Ok(self.lcm(&other))
+    }
+
+    fn extended_gcd_str(&self, other: &str) -> Result<(BigInt, BigInt, BigInt), String> {
+        let other = BigUint::from_str(other).map_err(|e| e.to_string())?;
+        // The intermediate Bézout coefficients also need signed arithmetic.
+        let result = BigInt::from(self.clone()).extended_gcd(&BigInt::from(other));
+        Ok((result.gcd, result.x, result.y))
+    }
+
+    fn integer_root(&self, degree: u32) -> Result<BigUint, String> {
+        checked_integer_root(self, degree)
+    }
+
+    fn binomial_str(&self, k: &str) -> Result<BigUint, String> {
+        let k = BigUint::from_str(k).map_err(|e| e.to_string())?;
+        Ok(num_integer::binomial(self.clone(), k))
     }
 
     fn to_bytes_be(&self) -> Vec<u8> {
