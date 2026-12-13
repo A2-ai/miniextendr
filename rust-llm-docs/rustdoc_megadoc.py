@@ -22,9 +22,11 @@ from rustdoc_common import (
     format_function_signature,
     format_generic_bound,
     format_generics,
+    format_impl,
     format_path,
     format_type,
 )
+from rustdoc_paths import canonical_path, reachable_items
 
 # Heading level used for individual item entries (### `module::Name`).
 ITEM_LEVEL = 3
@@ -129,7 +131,7 @@ def generate_megadoc(
 ) -> str:
     """Generate a comprehensive markdown document from rustdoc JSON."""
     index = data.get("index", {})
-    paths = data.get("paths", {})
+    paths = data.get("paths", {}).copy()
     root_id = data.get("root")
     crate_version = data.get("crate_version", "unknown")
 
@@ -164,9 +166,15 @@ def generate_megadoc(
     member_ids = collect_member_ids(index)
     crate_id_filter = 0 if crate_only else None
     validate_item_kinds(index, crate_id_filter)
+    public = reachable_items(data)
+    for item_id, aliases in public.items():
+        path = canonical_path(data, item_id, aliases)
+        paths[str(item_id)] = {"path": [crate_name, *path]}
 
     for key, item in index.items():
         if crate_id_filter is not None and item.get("crate_id") != crate_id_filter:
+            continue
+        if item.get("crate_id") == 0 and item["id"] not in public:
             continue
         if item.get("visibility") != "public":
             continue
@@ -262,7 +270,8 @@ def document_use(item: dict, index: dict, paths: dict) -> list:
         rendered = f"pub use {source} as {name};"
     else:
         rendered = f"pub use {source};"
-    lines = [f"{'#' * ITEM_LEVEL} `{rendered}`", ""]
+    lines = [f"{'#' * ITEM_LEVEL} Re-export `{qualified_name(item, paths)}`", ""]
+    lines.extend([f"`{rendered}`", ""])
     append_docs(lines, item.get("docs", ""), ITEM_LEVEL)
     return lines
 
@@ -307,9 +316,9 @@ def append_fields(lines: list, rendered: list[str]) -> None:
         lines.append("")
 
 
-def inherent_items(type_info: dict, index: dict) -> list:
-    """Public items from inherent (non-trait) impl blocks."""
-    items = []
+def inherent_items(type_info: dict, index: dict) -> dict:
+    """Keep each method with the specialization and bounds it requires."""
+    groups = {}
     for impl_id in type_info.get("impls", []):
         impl_item = index.get(str(impl_id), {})
         impl_info = impl_item.get("inner", {}).get("impl", {})
@@ -320,8 +329,9 @@ def inherent_items(type_info: dict, index: dict) -> list:
             if member.get("visibility") != "public":
                 continue
             if item_kind(member) in {"function", "assoc_const", "assoc_type"}:
-                items.append(member)
-    return items
+                header = format_impl(impl_info, index)
+                groups.setdefault(header, []).append(member)
+    return groups
 
 
 def assoc_item_signature(item: dict, index: dict) -> str:
@@ -354,15 +364,13 @@ def document_assoc_item(item: dict, index: dict) -> list:
 
 
 def append_inherent_items(lines: list, type_info: dict, index: dict) -> None:
-    items = inherent_items(type_info, index)
-    if not items:
-        return
-    lines.extend(["**Inherent associated items:**", ""])
-    for item in sorted(items, key=lambda value: value.get("name", "")):
-        if "function" in item.get("inner", {}):
-            lines.extend(document_method(item, index))
-        else:
-            lines.extend(document_assoc_item(item, index))
+    for header, items in sorted(inherent_items(type_info, index).items()):
+        lines.extend([f"**`{header}`**", ""])
+        for item in sorted(items, key=lambda value: value["name"]):
+            if "function" in item["inner"]:
+                lines.extend(document_method(item, index))
+            else:
+                lines.extend(document_assoc_item(item, index))
 
 
 def document_struct(struct: dict, index: dict, paths: dict) -> list:
