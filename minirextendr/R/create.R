@@ -215,7 +215,8 @@ create_miniextendr_monorepo <- function(path, package = NULL,
   }
 
   # Install once at the workspace root before the initial Git commit.
-  use_agent_skills(path)
+  install_monorepo_skills(rpkg_name, usethis::proj_path(crate_name, "Cargo.toml"),
+                          usethis::proj_path(crate_name, "src", "lib.rs"))
 
   # usethis also sees enclosing repositories. Only initialize a new one
   # when this directory has no repository, and only install hooks at its root.
@@ -514,7 +515,11 @@ use_miniextendr <- function(path = ".",
 
     if (agent_skills) {
       cli::cli_h2("Installing agent skills")
-      use_agent_skills()
+      # get_monorepo_crate() selected a library. Honor its custom [lib] path.
+      lib <- Filter(function(target) {
+        any(target$crate_types %in% c("lib", "rlib"))
+      }, core$targets)[[1L]]
+      install_monorepo_skills(rpkg_name, core$manifest_path, lib$src_path)
     }
 
     cli::cli_h1("Setup complete!")
