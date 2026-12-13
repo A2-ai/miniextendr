@@ -3137,9 +3137,7 @@ mod connections_from_r {
                     "expected a write-capable connection".to_string(),
                 ));
             }
-            // Preserve the SEXP so it lives as long as this Rust struct.
-            unsafe { crate::sys::R_PreserveObject(sexp) };
-            Ok(unsafe { RNullConnection::from_preserved_sexp(sexp) })
+            Ok(RNullConnection::borrow(crate::Preserved::new(sexp)))
         }
 
         unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -3155,7 +3153,6 @@ mod connections_from_r {
 #[cfg(feature = "connections")]
 mod txt_progress_bar_from_r {
     use crate::from_r::{SexpError, TryFromSexp};
-    use crate::sys::R_PreserveObject;
     use crate::txt_progress_bar::RTxtProgressBar;
     use crate::{SEXP, SexpExt};
 
@@ -3171,9 +3168,7 @@ mod txt_progress_bar_from_r {
                     "expected a SEXP with class \"txtProgressBar\"".to_string(),
                 ));
             }
-            // Pin on the precious list so GC cannot collect while Rust holds it.
-            unsafe { R_PreserveObject(sexp) };
-            Ok(unsafe { RTxtProgressBar::from_preserved_sexp(sexp) })
+            Ok(RTxtProgressBar::borrow(crate::Preserved::new(sexp)))
         }
 
         unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {

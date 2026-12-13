@@ -681,8 +681,8 @@ pub fn gc_stress_txt_progress_bar() -> Result<(), String> {
 
 /// Exercise the explicit `close()` path — Drop is a no-op after this.
 ///
-/// Returns `TRUE` if `close()` succeeded. After `close()` consumes `self`,
-/// the `Drop` impl is skipped via `mem::forget`, so no double-close occurs.
+/// Returns `TRUE` if `close()` succeeded. Closing consumes the handle so
+/// dropping it cannot close the bar a second time.
 /// @param n Integer upper bound (bar goes from 0 to n inclusive).
 /// @return Logical `TRUE` if explicit close succeeded without error.
 #[cfg(feature = "connections")]

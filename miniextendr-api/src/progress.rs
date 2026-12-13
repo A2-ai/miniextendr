@@ -110,7 +110,8 @@ enum TermKind {
 /// pb.finish_with_message("done");
 /// ```
 pub struct RTerm {
-    /// Connection SEXP, preserved via `R_PreserveObject`.
+    /// `TermLike` requires `Send + Sync`, so this cannot hold a
+    /// `Preserved`. Drop transfers the root to R's thread for release.
     sexp: SEXP,
     width: u16,
     kind: TermKind,

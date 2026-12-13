@@ -217,6 +217,20 @@ Key points:
 - `destroy()` is always called, even if the connection was never opened.
 - Your Rust type is dropped after `destroy()` returns, even if `destroy()` panics.
 
+### Connection and progress bar ownership
+
+`RNullConnection` and `RTxtProgressBar` hold a `Preserved` root. Keep
+these handles on R's calling thread. Rust closes an object it created on
+drop. A handle borrowed from R leaves the caller's object open, even on
+explicit close. Returning a handle to R transfers the open object to the
+caller. If a local Tokio task drops an owned handle, the next call into
+the package or its unload hook closes the object before releasing its root.
+
+When routing a progress bar to a connection you opened in Rust, keep the
+connection owner alive until the bar closes. The builder roots the output
+object while it constructs the bar. That root cannot keep an explicitly
+closed connection open.
+
 ## std::io Adapters
 
 If your type already implements `std::io::Read`, `std::io::Write`, or `std::io::Seek`, you can skip implementing `RConnectionImpl` entirely. The `RConnectionIo` builder wraps any `std::io` type automatically:

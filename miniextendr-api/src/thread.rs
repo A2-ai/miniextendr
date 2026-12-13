@@ -139,6 +139,8 @@ pub extern "C-unwind" fn miniextendr_runtime_init() {
 #[doc(hidden)]
 #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_runtime_shutdown() {
+    #[cfg(feature = "connections")]
+    crate::connection::close_pending();
     crate::unwind_protect::release_pending_roots();
     crate::backtrace::miniextendr_panic_hook_uninstall();
 }
