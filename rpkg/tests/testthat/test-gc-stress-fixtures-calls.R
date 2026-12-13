@@ -1,3 +1,42 @@
+# region: targeted GC settings
+
+test_that("nested GC torture scopes restore the caller's interval and JIT level", {
+  skip_gc_stress_if_disabled()
+  probe <- function() {
+    # Emulate the full sweep and a non-default JIT setting. Both setters
+    # return their previous value. Probe them with the expected setting.
+    settings <- compiler::cmpfun(function() {
+      c(gctorture2(1L), compiler::enableJIT(0L))
+    })
+    previous_jit <- compiler::enableJIT(1L)
+    previous_step <- gctorture2(100L)
+    on.exit({
+      gctorture2(previous_step)
+      compiler::enableJIT(previous_jit)
+    })
+
+    inside <- with_gc_torture({
+      nested <- with_gc_torture(settings())
+      c(nested, settings())
+    })
+    after_return <- c(gctorture2(100L), compiler::enableJIT(1L))
+    failure <- tryCatch(
+      with_gc_torture(with_gc_torture(stop("fixture failed"))),
+      error = conditionMessage
+    )
+    after_error <- c(gctorture2(100L), compiler::enableJIT(1L))
+    list(inside = inside, after_return = after_return, failure = failure, after_error = after_error)
+  }
+
+  result <- probe()
+  expect_identical(result$inside, c(1L, 0L, 1L, 0L))
+  expect_identical(result$after_return, c(100L, 1L))
+  expect_identical(result$failure, "fixture failed")
+  expect_identical(result$after_error, c(100L, 1L))
+})
+
+# endregion
+
 # region: expression RCall builder (#430) -------------------------------------
 
 test_that("gc_stress_expression_call survives gctorture and returns the right value", {
