@@ -53,6 +53,14 @@
 #' tarball is in every clone, and every committed version stays in the
 #' repository history.
 #'
+#' When rv and Cargo both use Git for miniextendr, the doctor checks the
+#' full commit IDs in the working copies of `rv.lock` and `src/rust/Cargo.lock`.
+#' It looks for `rv.lock` at the Git root first, then in the package directory.
+#' Different commits among the `miniextendr-*` crates or a mismatch with
+#' `minirextendr` count as failures. The doctor suggests how to align the
+#' commits without changing either file. [use_miniextendr_git_hooks()] installs
+#' the corresponding check for staged files.
+#'
 #' For more targeted checks, see [miniextendr_status()] (file presence)
 #' and [miniextendr_validate()] (configuration correctness).
 #'
@@ -522,7 +530,8 @@ definition in {.path R/} or the generated wrappers (stale-export drift):"
   #     because the helper cannot distinguish those from a leaked build artifact.
   cli::cli_h2("Vendor tarball")
 
-  is_dev_source_tree <- !is.null(find_root_with_file(".git", usethis::proj_get()))
+  repo_root <- find_root_with_file(".git", usethis::proj_get())
+  is_dev_source_tree <- !is.null(repo_root)
   # NULL when git is missing or this is not a git work tree: skip silently.
   tracked_tarballs <- tracked_vendor_tarballs(usethis::proj_get())
 
@@ -632,6 +641,11 @@ definition in {.path R/} or the generated wrappers (stale-export drift):"
       cli::cli_alert_success("{.path src/rust/Cargo.lock} is in tarball-shape")
       results$pass <- c(results$pass, "Cargo.lock in tarball-shape")
     }
+
+    pkg_dir <- usethis::proj_get()
+    pins <- report_lock_pins(pkg_dir, repo_root %||% pkg_dir, lock_lines)
+    results$pass <- c(results$pass, pins$pass)
+    results$fail <- c(results$fail, pins$fail)
   }
 
   # -- Git Hooks --

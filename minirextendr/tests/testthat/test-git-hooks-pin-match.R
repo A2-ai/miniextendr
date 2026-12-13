@@ -1,5 +1,5 @@
-# Tests for the rv.lock / Cargo.lock miniextendr pin check in
-# inst/hooks/pre-commit.
+# Tests for the rv.lock / Cargo.lock miniextendr pin checks in the
+# pre-commit hook (staged copies) and doctor (working copies).
 #
 # A package that follows miniextendr from git on both sides (minirextendr via
 # rv, the miniextendr-* crates via cargo) pins the framework in two lock
@@ -87,10 +87,9 @@ cargo_lock_lines <- function(api_source, lint_source = api_source) {
 # Fake miniextendr package under `pkg_dir` in a fresh git repo, with
 # `cargo_lock` as src/rust/Cargo.lock and, when given, `rv_lock` as
 # `<rv_dir>/rv.lock`. `pkg_dir = "."` is a standalone package, `"rpkg"` a
-# monorepo R package subdirectory. Plain tempfile + dir.create so the dir
-# outlives this helper's frame.
+# monorepo R package subdirectory. The calling test owns the directory.
 make_pin_repo <- function(cargo_lock, rv_lock = NULL, pkg_dir = ".", rv_dir = ".") {
-  repo <- tempfile("pin-match-hook-")
+  repo <- withr::local_tempdir(pattern = "pin-match-hook-", .local_envir = parent.frame())
   pkg <- file.path(repo, pkg_dir)
   rust <- file.path(pkg, "src", "rust")
   dir.create(rust, recursive = TRUE)
@@ -147,7 +146,6 @@ expect_pin_mismatch <- function(out, rv_sha = sha_r, cargo_sha = sha_c) {
 test_that("pin check passes without an rv.lock", {
   skip_if_no_git_or_bash()
   repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c)))
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -156,7 +154,6 @@ test_that("pin check passes without an rv.lock", {
 test_that("pin check passes when rv.lock has no minirextendr", {
   skip_if_no_git_or_bash()
   repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c)), rv_lock_lines())
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -168,7 +165,6 @@ test_that("pin check passes when minirextendr has a non-git source", {
     cargo_lock_lines(cargo_git_source(sha_c)),
     rv_lock_lines('{ path = "../miniextendr/minirextendr" }')
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -180,7 +176,6 @@ test_that("pin check passes when both locks name the same commit", {
     cargo_lock_lines(cargo_git_source(sha_r)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -194,7 +189,6 @@ test_that("pin check blocks rv.lock and Cargo.lock naming different commits", {
     cargo_lock_lines(cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -221,7 +215,6 @@ test_that("pin check runs under the system bash", {
     cargo_lock_lines(cargo_git_source(sha_r), cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(c(mismatch, split), recursive = TRUE), add = TRUE)
   git(mismatch, "add", "-A")
   git(split, "add", "-A")
 
@@ -240,7 +233,6 @@ test_that("pin check blocks when only rv.lock is staged", {
     cargo_lock_lines(cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_c))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   commit_all(repo)
   writeLines(rv_lock_lines(rv_git_source(sha_r)), file.path(repo, "rv.lock"))
   git(repo, "add", "rv.lock")
@@ -254,7 +246,6 @@ test_that("pin check blocks miniextendr crates pinned to different commits", {
     cargo_lock_lines(cargo_git_source(sha_r), cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -272,7 +263,6 @@ test_that("pin check finds rv.lock at the root of a monorepo", {
     rv_lock_lines(rv_git_source(sha_r)),
     pkg_dir = "rpkg"
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -291,7 +281,6 @@ test_that("pin check passes a monorepo whose locks agree", {
     rv_lock_lines(rv_git_source(sha_r)),
     pkg_dir = "rpkg"
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -304,7 +293,6 @@ test_that("pin check falls back to rv.lock in the monorepo package directory", {
     rv_lock_lines(rv_git_source(sha_r)),
     pkg_dir = "rpkg", rv_dir = "rpkg"
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -320,7 +308,6 @@ test_that("pin check reads a ?rev= Cargo.lock source and advises editing the rev
     cargo_lock_lines(cargo_git_source(sha_c, paste0("rev=", sha_c))),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   out <- run_hook(repo)
@@ -337,7 +324,6 @@ test_that("pin check passes a ?rev= Cargo.lock at the rv.lock commit", {
     cargo_lock_lines(cargo_git_source(sha_r, paste0("rev=", sha_r))),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -352,7 +338,6 @@ test_that("pin check passes path- and registry-sourced miniextendr crates", {
     ),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
 
   expect_hook_pass(run_hook(repo))
@@ -364,7 +349,6 @@ test_that("pin check does not run when neither lock is staged", {
     cargo_lock_lines(cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   # Both mismatched locks are committed (in the index), but the commit being
   # made only touches DESCRIPTION.
   commit_all(repo)
@@ -380,10 +364,115 @@ test_that("pin check reads the staged locks, not the working tree", {
     cargo_lock_lines(cargo_git_source(sha_c)),
     rv_lock_lines(rv_git_source(sha_r))
   )
-  on.exit(unlink(repo, recursive = TRUE), add = TRUE)
   git(repo, "add", "-A")
   # Fixed on disk but not re-staged: the commit would still carry the mismatch.
   writeLines(rv_lock_lines(rv_git_source(sha_c)), file.path(repo, "rv.lock"))
 
   expect_pin_mismatch(run_hook(repo))
+})
+
+# Exercise doctor and the hook against the same generated lock formats.
+doctor_pins <- function(pkg) {
+  msgs <- testthat::capture_messages(result <- miniextendr_doctor(pkg))
+  result$text <- gsub("\\s+", " ", paste(msgs, collapse = " "))
+  result
+}
+
+test_that("doctor sees unstaged drift even without installed hooks", {
+  skip_if_no_git_or_bash()
+  repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c)),
+                        rv_lock_lines(rv_git_source(sha_c)))
+  git(repo, "add", "rv.lock", "src/rust/Cargo.lock")
+  expect_true("miniextendr commits match" %in% doctor_pins(repo)$pass)
+
+  rv <- file.path(repo, "rv.lock")
+  writeLines(rv_lock_lines(rv_git_source(sha_r)), rv)
+  locks <- c(rv, file.path(repo, "src", "rust", "Cargo.lock"))
+  before <- tools::md5sum(locks)
+  result <- doctor_pins(repo)
+  expect_true("rv.lock and src/rust/Cargo.lock pin different miniextendr commits" %in% result$fail)
+  expect_match(result$text, paste("cargo update -p miniextendr-api --precise", sha_r), fixed = TRUE)
+  expect_match(result$text, "rv remove minirextendr --no-sync && rv add minirextendr", fixed = TRUE)
+  expect_match(result$text, paste("--commit", sha_c, "--directory minirextendr"), fixed = TRUE)
+  expect_identical(tools::md5sum(locks), before)
+  expect_hook_pass(run_hook(repo))
+
+  # A repair on disk must take effect before either lock is staged again.
+  writeLines(cargo_lock_lines(cargo_git_source(sha_r)), locks[2L])
+  expect_true("miniextendr commits match" %in% doctor_pins(repo)$pass)
+})
+
+test_that("doctor reports every split Rust pin before suggesting an R update", {
+  skip_if_no_git_or_bash()
+  repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c), cargo_git_source(sha_r)),
+                        rv_lock_lines(rv_git_source(sha_r)))
+  result <- doctor_pins(repo)
+  expect_true(any(grepl("miniextendr crates to different commits", result$fail)))
+  expect_match(result$text, paste("miniextendr-api", sha_c), fixed = TRUE)
+  expect_match(result$text, paste("miniextendr-lint", sha_r), fixed = TRUE)
+  expect_false(grepl("rv remove", result$text, fixed = TRUE))
+})
+
+test_that("doctor looks at the repository root first, then the package", {
+  skip_if_no_git_or_bash()
+  repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c)),
+                        rv_lock_lines(rv_git_source(sha_r)), pkg_dir = "rpkg", rv_dir = "rpkg")
+  pkg <- file.path(repo, "rpkg")
+  result <- doctor_pins(pkg)
+  expect_match(result$text, "rpkg/rv.lock and rpkg/src/rust/Cargo.lock", fixed = TRUE)
+  expect_match(result$text, "(cd rpkg && rv remove", fixed = TRUE)
+  expect_match(result$text, "(cd rpkg/src/rust && cargo update", fixed = TRUE)
+
+  writeLines(rv_lock_lines(rv_git_source(sha_c)), file.path(repo, "rv.lock"))
+  writeLines("AC_ARG_VAR([CARGO_FEATURES])", file.path(pkg, "configure.ac"))
+  expect_true("miniextendr commits match" %in% doctor_pins(repo)$pass)
+})
+
+test_that("doctor ignores incomplete and non-Git pins outside a repository", {
+  pkg <- withr::local_tempdir()
+  rust <- file.path(pkg, "src", "rust")
+  dir.create(rust, recursive = TRUE)
+  writeLines(c("Package: testpkg", "Version: 0.1.0"), file.path(pkg, "DESCRIPTION"))
+  writeLines(c("[package]", 'name = "testpkg"'), file.path(rust, "Cargo.toml"))
+  cargo <- file.path(rust, "Cargo.lock")
+  rv <- file.path(pkg, "rv.lock")
+  writeLines(cargo_lock_lines(cargo_git_source(sha_c)), cargo)
+  expect_skipped <- function() {
+    result <- doctor_pins(pkg)
+    expect_false(any(grepl("miniextendr commits", c(result$pass, result$fail, result$warn))))
+  }
+  expect_skipped()
+  for (source in list(NULL, '{ path = "minirextendr" }', rv_git_source(substr(sha_r, 1, 10)))) {
+    writeLines(rv_lock_lines(source), rv)
+    expect_skipped()
+  }
+  writeLines(rv_lock_lines(rv_git_source(sha_r)), rv)
+  writeLines(c(cargo_lock_lines(NULL, '"registry+https://example.org"'),
+               "[[patch.unused]]", 'name = "miniextendr-api"',
+               paste("source =", cargo_git_source(sha_c))), cargo)
+  expect_skipped()
+  writeLines(cargo_lock_lines(cargo_git_source(substr(sha_c, 1, 10))), cargo)
+  expect_skipped()
+  # A Git dependency of a different package must not join the comparison.
+  writeLines(c(cargo_lock_lines(cargo_git_source(sha_r), NULL),
+               "[[package]]", 'name = "some-other-crate"',
+               paste("source =", cargo_git_source(sha_c))), cargo)
+  expect_true("miniextendr commits match" %in% doctor_pins(pkg)$pass)
+})
+
+test_that("tag and rev pins require a manifest edit in both diagnostics", {
+  skip_if_no_git_or_bash()
+  for (ref in c("tag=v1.0.0", paste0("rev=", sha_c))) {
+    repo <- make_pin_repo(cargo_lock_lines(cargo_git_source(sha_c, ref)),
+                          rv_lock_lines(rv_git_source(sha_r)))
+    git(repo, "add", "rv.lock", "src/rust/Cargo.lock")
+    out <- run_hook(repo)
+    expect_pin_mismatch(out)
+    for (text in c(paste(out, collapse = "\n"), doctor_pins(repo)$text)) {
+      expect_match(text, sprintf('rev = "%s"', sha_r), fixed = TRUE)
+      expect_match(text, "src/rust/Cargo.toml", fixed = TRUE)
+      expect_false(grepl("--precise", text, fixed = TRUE))
+      if (startsWith(ref, "tag=")) expect_match(text, "tag", fixed = TRUE)
+    }
+  }
 })

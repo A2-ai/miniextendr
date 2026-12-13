@@ -437,7 +437,10 @@ miniextendr_check_rust()            # Verify Rust toolchain is available
 `miniextendr_status()` reports each build artifact's state (present, stale, or missing).
 `miniextendr_validate()` checks structural consistency (DESCRIPTION fields, module
 declarations, etc.). `miniextendr_doctor()` runs the full suite including Rust
-toolchain checks. For a package that uses S7 it also checks that `.onLoad()`
+toolchain checks. If rv and Cargo both use Git for miniextendr, doctor compares
+the commits in the working copies of `rv.lock` and `src/rust/Cargo.lock`. It
+reports a failure and suggests repairs even before you stage either file or
+install the Git hooks. For a package that uses S7 it also checks that `.onLoad()`
 calls `S7::methods_register()` and that DESCRIPTION requires S7 1.0.0 or later.
 
 **Note:** In monorepo mode, `miniextendr_doctor()` may report false-positive vendor
@@ -476,18 +479,25 @@ two lock files then pin miniextendr commits independently: rv re-resolves a
 branch pin on every `rv sync` and rewrites `rv.lock`, while `Cargo.lock`
 keeps its commit until `cargo update`. The package's build files
 (`src/rust/build.rs`, `Makevars.in`, `mx_abi.h`, ...) follow `miniextendr-api`,
-so both locks must name the same commit. When `rv.lock` or
-`src/rust/Cargo.lock` is staged, the hook compares the full commit sha of
-minirextendr in the staged `rv.lock` (repository root first, then the package
-directory) with the git-sourced `miniextendr-*` crates in the staged
-`Cargo.lock`. It blocks when they differ, or when those crates disagree among
-themselves, and prints both fixes: move Rust to the R pin
-(`cargo update -p miniextendr-api --precise <sha>`, or a new `rev` for a
-`rev`-pinned crate), or move R to the Rust pin (`rv remove minirextendr --no-sync`
-followed by `rv add minirextendr --git <url> --commit <sha> --directory minirextendr`,
-which replaces the branch with a commit pin). Without an `rv.lock`, with
-minirextendr from a repository or a path, or with path or registry
-`miniextendr-*` crates there is nothing to compare and the check passes.
+so both locks must name the same commit.
+
+Doctor reads the files on disk. When you stage either lockfile, the hook
+compares the staged copies. Both look for `rv.lock` at the Git root first,
+then in the package directory. They compare the full commit ID of
+`minirextendr` with those of all Git-sourced `miniextendr-*` crates. They
+skip the comparison if either side has no Git commit to compare.
+
+If the crates disagree, give them the same Git source and revision first.
+Otherwise, choose which commit to keep.
+
+- To keep the R commit with a branch dependency, run
+  `cargo update -p miniextendr-api --precise <sha>` in `src/rust`. For a
+  `tag` or `rev` pin, set `rev = "<sha>"` in `Cargo.toml` instead, removing
+  any `tag` or `branch` key, then run `cargo update -p miniextendr-api`.
+  Regenerating the lockfile would otherwise resolve the original tag again.
+- To keep the Rust commit, run `rv remove minirextendr --no-sync` followed by
+  `rv add minirextendr --git <url> --commit <sha> --directory minirextendr`
+  in the directory containing `rv.lock`. This replaces the branch with a commit pin.
 
 ## knitr / Rmarkdown / Quarto Integration
 

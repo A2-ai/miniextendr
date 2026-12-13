@@ -276,7 +276,9 @@ If your package takes minirextendr from git through rv and the
 `miniextendr-*` crates from git through cargo, the hook also blocks a
 commit whose staged `rv.lock` and `src/rust/Cargo.lock` pin different
 miniextendr commits, and prints the `cargo update` or `rv` command that
-brings them back together.
+brings them back together. Run `miniextendr_doctor()` after `rv sync` to
+check the files on disk before you stage them. This works even if you
+have no hook installed.
 
 An installed hook does not change when you upgrade minirextendr itself.
 `upgrade_miniextendr_package()` rewrites the miniextendr section of each

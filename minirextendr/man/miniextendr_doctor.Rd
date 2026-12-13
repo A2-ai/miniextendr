@@ -71,6 +71,14 @@ In a git work tree the doctor also fails on a tracked \code{vendor.tar.xz}
 tarball is in every clone, and every committed version stays in the
 repository history.
 
+When rv and Cargo both use Git for miniextendr, the doctor checks the
+full commit IDs in the working copies of \code{rv.lock} and \code{src/rust/Cargo.lock}.
+It looks for \code{rv.lock} at the Git root first, then in the package directory.
+Different commits among the \verb{miniextendr-*} crates or a mismatch with
+\code{minirextendr} count as failures. The doctor suggests how to align the
+commits without changing either file. \code{\link[=use_miniextendr_git_hooks]{use_miniextendr_git_hooks()}} installs
+the corresponding check for staged files.
+
 For more targeted checks, see \code{\link[=miniextendr_status]{miniextendr_status()}} (file presence)
 and \code{\link[=miniextendr_validate]{miniextendr_validate()}} (configuration correctness).
 }
