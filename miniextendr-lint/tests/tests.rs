@@ -1599,117 +1599,6 @@ fn mxl302_scanner_survives_multibyte_source() {
 
 // endregion
 
-// region: MXL304 — non-API ATTRIB / SET_ATTRIB
-
-/// Lint `src` as a one-file crate and return the 1-based lines MXL304 flags.
-fn mxl304_lines(src: &str) -> Vec<usize> {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-    fs::write(src_dir.join("lib.rs"), src).unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    report
-        .diagnostics
-        .iter()
-        .filter(|d| format!("{}", d.code) == "MXL304")
-        .map(|d| d.line)
-        .collect()
-}
-
-#[test]
-fn mxl304_attrib_call_fires() {
-    let lines = mxl304_lines(
-        r#"
-pub fn has_any(x: SEXP) -> bool {
-    unsafe { miniextendr_api::sys::ATTRIB(x) != R_NilValue }
-}
-"#,
-    );
-    assert_eq!(lines, vec![3], "expected MXL304 on the ATTRIB() call");
-}
-
-#[test]
-fn mxl304_set_attrib_and_unchecked_forms_fire() {
-    let lines = mxl304_lines(
-        r#"
-pub fn strip(x: SEXP) {
-    unsafe { SET_ATTRIB(x, R_NilValue) };
-    unsafe { SET_ATTRIB_unchecked(x, R_NilValue) };
-    let _ = unsafe { ATTRIB_unchecked (x) };
-}
-"#,
-    );
-    assert_eq!(lines, vec![3, 4, 5]);
-}
-
-#[test]
-fn mxl304_extern_declaration_fires() {
-    let lines = mxl304_lines(
-        r#"
-unsafe extern "C" {
-    fn ATTRIB(x: SEXP) -> SEXP;
-}
-"#,
-    );
-    assert_eq!(
-        lines,
-        vec![3],
-        "a hand-written ATTRIB declaration must be flagged"
-    );
-}
-
-#[test]
-fn mxl304_api_attribute_functions_do_not_fire() {
-    let lines = mxl304_lines(
-        r#"
-pub fn ok(x: SEXP, y: SEXP) -> bool {
-    unsafe { DUPLICATE_ATTRIB(y, x) };
-    unsafe { SHALLOW_DUPLICATE_ATTRIB(y, x) };
-    unsafe { CLEAR_ATTRIB(y) };
-    let any = unsafe { ANY_ATTRIB(x) } != 0;
-    // ATTRIB(x) in a comment is fine
-    let note = "ATTRIB";
-    any && x.has_attributes() && !note.is_empty()
-}
-"#,
-    );
-    assert!(
-        lines.is_empty(),
-        "API functions must not trip MXL304, got lines {lines:?}"
-    );
-}
-
-#[test]
-fn mxl304_suppressed_by_allow_comment() {
-    let lines = mxl304_lines(
-        r#"
-pub fn has_any(x: SEXP) -> bool {
-    // mxl::allow(MXL304)
-    unsafe { ATTRIB(x) != R_NilValue }
-}
-"#,
-    );
-    assert!(
-        lines.is_empty(),
-        "MXL304 must honour `// mxl::allow(MXL304)`, got {lines:?}"
-    );
-}
-
-#[test]
-fn mxl304_scanner_survives_multibyte_source() {
-    let lines = mxl304_lines(
-        r#"
-pub fn has_any(x: SEXP) -> bool {
-    let label = "α-日本語"; unsafe { ATTRIB(x) != R_NilValue }
-}
-"#,
-    );
-    assert_eq!(lines, vec![3]);
-}
-
-// endregion
-
 /// Lint `src` as a one-file crate and return diagnostics of the requested kind.
 fn diagnostics_for(
     src: &str,
@@ -1771,7 +1660,7 @@ use miniextendr_api::sys::Rf_eval;
 #[miniextendr]
 pub fn paths(call: SEXP, env: SEXP) {
     unsafe { miniextendr_api::sys::Rf_eval(call, env) };
-    unsafe { Rf_eval (call, env) };
+    let _label = "α-日本語"; unsafe { Rf_eval (call, env) };
     unsafe { ::miniextendr_api::sys::R_forceAndCall(call, 1, env) };
     let _ = vec![unsafe { sys::Rf_eval(call, env) }];
     unsafe { sys::Rf_applyClosure(call, call, R_NilValue, env, R_NilValue, Rboolean::TRUE) };
@@ -1945,6 +1834,7 @@ fn mxl305_safe_evaluators_and_mentions_do_not_fire() {
 pub fn safe(f: SEXP, expr: Quoted) -> SEXP {
     use miniextendr_api::sys::R_CheckUserInterrupt;
     // Rf_eval(f, env) here would jump over this frame.
+    my_Rf_eval(f, R_GlobalEnv);
     let _ = unsafe { RCall::from_sexp(f).eval_with_handlers(R_GlobalEnv) };
     let _ = unsafe { eval_with_handlers(f, R_GlobalEnv) };
     let _ = unsafe { try_eval_with_handlers(f, R_GlobalEnv) };
@@ -2373,9 +2263,9 @@ fn build_directives_watch_an_unparseable_root_lib_rs() {
 
 // region: crate root from `[lib] path` in Cargo.toml (#1745)
 
-/// A one-function source that MXL304 flags (a raw-text rule, no attributes needed).
-const ATTRIB_CALL: &str =
-    "pub fn has_any(x: SEXP) -> bool {\n    unsafe { ATTRIB(x) != R_NilValue }\n}\n";
+/// A diagnostic proves the walker actually scanned a reachable file.
+const RAW_EVAL: &str =
+    "#[miniextendr]\npub fn eval(x: SEXP) -> SEXP { unsafe { Rf_eval(x, R_GlobalEnv) } }\n";
 
 /// `root` joined with the `/`-separated `rel`, one component at a time, so it
 /// compares equal to the paths the walk builds on every platform.
@@ -2384,13 +2274,13 @@ fn path_in(root: &std::path::Path, rel: &str) -> std::path::PathBuf {
         .fold(root.to_path_buf(), |path, part| path.join(part))
 }
 
-/// The files MXL304 flags in the crate whose manifest dir is `root`.
-fn mxl304_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+/// The files MXL305 flags in the crate whose manifest dir is `root`.
+fn mxl305_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let report = run(root).expect("lint should succeed");
     report
         .diagnostics
         .iter()
-        .filter(|d| format!("{}", d.code) == "MXL304")
+        .filter(|d| d.code == miniextendr_lint::LintCode::MXL305)
         .map(|d| d.path.clone())
         .collect()
 }
@@ -2407,7 +2297,7 @@ fn lib_path_outside_src_is_linted_and_watched() {
                 "[package]\nname = \"pkg\"\n\n[lib]\npath = \"rust/lib.rs\"\ncrate-type = [\"staticlib\"]\n",
             ),
             ("rust/lib.rs", "mod child;\n"),
-            ("rust/child.rs", ATTRIB_CALL),
+            ("rust/child.rs", RAW_EVAL),
         ],
     );
     fs::create_dir(root.join("target")).unwrap();
@@ -2417,7 +2307,7 @@ fn lib_path_outside_src_is_linted_and_watched() {
         report.files,
         vec![path_in(root, "rust/child.rs"), path_in(root, "rust/lib.rs")]
     );
-    assert_eq!(mxl304_files(root), vec![path_in(root, "rust/child.rs")]);
+    assert_eq!(mxl305_files(root), vec![path_in(root, "rust/child.rs")]);
 
     let directives = build_directives(root);
     for file in ["Cargo.toml", "rust/lib.rs", "rust/child.rs"] {
@@ -2436,7 +2326,7 @@ fn lib_path_outside_src_is_linted_and_watched() {
     assert!(
         directives
             .iter()
-            .any(|d| d.starts_with("cargo::warning=[MXL304]")),
+            .any(|d| d.starts_with("cargo::warning=[MXL305]")),
         "{directives:#?}"
     );
 }
@@ -2453,7 +2343,7 @@ fn lib_path_root_not_named_lib_rs_keeps_children_beside_it() {
             ("Cargo.toml", "[lib]\npath = \"rust/entry.rs\"\n"),
             ("rust/entry.rs", "mod child;\n"),
             ("rust/child.rs", "mod grandchild;\n"),
-            ("rust/child/grandchild.rs", ATTRIB_CALL),
+            ("rust/child/grandchild.rs", RAW_EVAL),
             ("rust/entry/child.rs", "pub fn decoy() {}\n"),
         ],
     );
@@ -2468,7 +2358,7 @@ fn lib_path_root_not_named_lib_rs_keeps_children_beside_it() {
         ]
     );
     assert_eq!(
-        mxl304_files(root),
+        mxl305_files(root),
         vec![path_in(root, "rust/child/grandchild.rs")]
     );
 }
@@ -2483,7 +2373,7 @@ fn lib_path_at_the_manifest_root_ignores_an_unrelated_src_dir() {
             ("Cargo.toml", "[lib]\npath = \"lib.rs\"\n"),
             ("lib.rs", "mod child;\n"),
             ("child.rs", "pub fn f() -> i32 { 1 }\n"),
-            ("src/lib.rs", ATTRIB_CALL),
+            ("src/lib.rs", RAW_EVAL),
         ],
     );
 
@@ -2492,7 +2382,7 @@ fn lib_path_at_the_manifest_root_ignores_an_unrelated_src_dir() {
         report.files,
         vec![root.join("child.rs"), root.join("lib.rs")]
     );
-    assert!(mxl304_files(root).is_empty());
+    assert!(mxl305_files(root).is_empty());
 
     let directives = build_directives(root);
     assert!(
@@ -2541,12 +2431,12 @@ fn no_lib_path_keeps_the_src_lib_rs_guess() {
             &[
                 ("Cargo.toml", manifest),
                 ("src/lib.rs", "mod child;\n"),
-                ("src/child.rs", ATTRIB_CALL),
+                ("src/child.rs", RAW_EVAL),
             ],
         );
 
         assert_eq!(
-            mxl304_files(root),
+            mxl305_files(root),
             vec![path_in(root, "src/child.rs")],
             "{manifest}"
         );
@@ -2571,12 +2461,12 @@ fn no_lib_path_keeps_the_root_lib_rs_guess() {
             &[
                 ("Cargo.toml", manifest),
                 ("lib.rs", "mod child;\n"),
-                ("child.rs", ATTRIB_CALL),
+                ("child.rs", RAW_EVAL),
             ],
         );
 
         assert_eq!(
-            mxl304_files(root),
+            mxl305_files(root),
             vec![root.join("child.rs")],
             "{manifest}"
         );
@@ -2596,7 +2486,7 @@ fn lib_path_to_a_missing_file_reports_that_path() {
         root,
         &[
             ("Cargo.toml", "[lib]\npath = \"rust/lib.rs\"\n"),
-            ("src/lib.rs", ATTRIB_CALL),
+            ("src/lib.rs", RAW_EVAL),
         ],
     );
 
@@ -2680,13 +2570,13 @@ fn path_keys_of_other_tables_are_ignored() {
                     "[package.metadata.lib]\npath = \"metadata/lib.rs\"\n",
                 ),
             ),
-            ("src/lib.rs", ATTRIB_CALL),
-            ("bin/main.rs", ATTRIB_CALL),
-            ("bin/other.rs", ATTRIB_CALL),
+            ("src/lib.rs", RAW_EVAL),
+            ("bin/main.rs", RAW_EVAL),
+            ("bin/other.rs", RAW_EVAL),
         ],
     );
 
-    assert_eq!(mxl304_files(root), vec![path_in(root, "src/lib.rs")]);
+    assert_eq!(mxl305_files(root), vec![path_in(root, "src/lib.rs")]);
 }
 
 #[test]
@@ -2706,7 +2596,7 @@ fn lib_path_spellings_with_comments_and_whitespace_parse() {
             root,
             &[
                 ("Cargo.toml", manifest),
-                ("rust/lib.rs", ATTRIB_CALL),
+                ("rust/lib.rs", RAW_EVAL),
                 ("src/lib.rs", ""),
                 ("wrong.rs", ""),
             ],
@@ -2778,11 +2668,11 @@ fn inline_lib_table_without_path_falls_back() {
         root,
         &[
             ("Cargo.toml", "lib = { crate-type = [\"staticlib\"] }\n"),
-            ("src/lib.rs", ATTRIB_CALL),
+            ("src/lib.rs", RAW_EVAL),
         ],
     );
 
-    assert_eq!(mxl304_files(root), vec![path_in(root, "src/lib.rs")]);
+    assert_eq!(mxl305_files(root), vec![path_in(root, "src/lib.rs")]);
 }
 
 // endregion
@@ -2818,9 +2708,9 @@ fn path_attr_in_a_non_mod_rs_file_is_relative_to_its_directory() {
             ("src/lib.rs", "mod a;\n"),
             ("src/a.rs", "#[path = \"shared.rs\"]\nmod s;\n"),
             ("src/shared.rs", "mod leaf;\n"),
-            ("src/leaf.rs", ATTRIB_CALL),
-            ("src/a/shared.rs", ATTRIB_CALL),
-            ("src/shared/leaf.rs", ATTRIB_CALL),
+            ("src/leaf.rs", RAW_EVAL),
+            ("src/a/shared.rs", RAW_EVAL),
+            ("src/shared/leaf.rs", RAW_EVAL),
         ],
     );
 
@@ -2845,9 +2735,9 @@ fn inline_modules_add_their_name_to_the_child_directory() {
             ),
             ("src/a/nested/deep.rs", ""),
             ("src/a/nested/other.rs", ""),
-            ("src/inner.rs", ATTRIB_CALL),
-            ("src/a/deep.rs", ATTRIB_CALL),
-            ("src/other.rs", ATTRIB_CALL),
+            ("src/inner.rs", RAW_EVAL),
+            ("src/a/deep.rs", RAW_EVAL),
+            ("src/other.rs", RAW_EVAL),
         ],
     );
 
@@ -2875,7 +2765,7 @@ fn path_attr_on_an_inline_module_names_its_directory() {
                 "#[path = \"elsewhere\"]\nmod m {\n    mod x;\n}\n",
             ),
             ("src/elsewhere/x.rs", ""),
-            ("src/m/x.rs", ATTRIB_CALL),
+            ("src/m/x.rs", RAW_EVAL),
         ],
     );
 
@@ -2896,7 +2786,7 @@ fn cfg_gated_inline_modules_follow_the_gate() {
                     "#[cfg(not(feature = \"mxl-test-never-on\"))]\nmod shown {\n    mod visible;\n}\n",
                 ),
             ),
-            ("src/gated/hidden.rs", ATTRIB_CALL),
+            ("src/gated/hidden.rs", RAW_EVAL),
             ("src/shown/visible.rs", ""),
         ],
     );
@@ -2913,7 +2803,7 @@ fn raw_identifier_modules_drop_the_prefix() {
         &[
             ("src/lib.rs", "mod r#type;\n"),
             ("src/type.rs", "mod r#match;\n"),
-            ("src/type/match.rs", ATTRIB_CALL),
+            ("src/type/match.rs", RAW_EVAL),
         ],
     );
 
@@ -2921,7 +2811,7 @@ fn raw_identifier_modules_drop_the_prefix() {
         walked_files(root),
         ["src/lib.rs", "src/type/match.rs", "src/type.rs"]
     );
-    assert_eq!(mxl304_files(root), vec![path_in(root, "src/type/match.rs")]);
+    assert_eq!(mxl305_files(root), vec![path_in(root, "src/type/match.rs")]);
 }
 
 // endregion

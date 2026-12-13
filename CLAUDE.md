@@ -517,9 +517,11 @@ unchanged. `^nonapi^` variants require `#[cfg(feature = "nonapi")]`.
 
 ## Lint rules
 
-`miniextendr-lint` runs via `build.rs` during `cargo build`/`check`. Disable
-with `MINIEXTENDR_LINT=0`. See `miniextendr-lint/CLAUDE.md` for the full MXL
-catalogue and how to add rules.
+The package's `build.rs` calls `miniextendr_lint::build_script()` during
+`cargo build` and `cargo check`. `MINIEXTENDR_LINT=0` disables the lint
+checks. Keep the call even then, because it forwards R-version cfgs
+from `miniextendr-api` to the package. See `miniextendr-lint/CLAUDE.md`
+for the rule catalogue.
 
 The two agents trip on most:
 - **MXL300**: direct `Rf_error`/`Rf_errorcall` → replace with `panic!()` (framework converts to R error).

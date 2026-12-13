@@ -26,16 +26,11 @@ violations are always bugs to fix, never to silence.
 
 ### How the lint runs
 
-miniextendr-lint is invoked from a downstream crate's `build.rs`, via an
-integration hook in `miniextendr-api`. It does not run as a `cargo check`
-plugin or proc-macro; it runs as a normal build script. The linting occurs at
-`cargo build` / `cargo check` time, before compilation, by parsing source files
-with the `syn` crate.
-
-Disable temporarily with `MINIEXTENDR_LINT=0 cargo check`. This is an escape
-hatch for exploration; violations must still be fixed before the code is
-committed. The policy from `CLAUDE.md` is explicit: "Fix warnings you see: no
-known issues."
+The package's `build.rs` calls `miniextendr_lint::build_script()` during
+`cargo build` and `cargo check`. It forwards R-version cfgs from
+`miniextendr-api` before parsing the package's Rust sources with `syn`.
+`MINIEXTENDR_LINT=0 cargo check` temporarily skips the lint checks.
+Keep the build-script call so the package still receives the cfgs.
 
 ### Module-tree walking and cfg evaluation
 
@@ -53,23 +48,14 @@ deciding to visit the module. This means linting correctly skips dead code and
 only flags live paths. Do not re-implement cfg evaluation in new rules; use the
 utilities from `crate_index.rs`.
 
-### Shared parser layer
+### Parsing attributes
 
-The lint shares its parser layer with `miniextendr-macros`. Since the retirement
-of `miniextendr-macros-core` as a separate crate, the shared parsing lives
-inside `miniextendr-macros` and is consumed directly by `miniextendr-lint` as a
-workspace dependency. New rules that need to parse `#[miniextendr]` attributes
-should use the same parser types rather than duplicating parsing logic.
+The lint reads `#[miniextendr]` attributes with `syn` and the helpers in
+`miniextendr-lint/src/helpers.rs`. Keep their interpretation in sync with
+the macro crate. The wrapper writer checks the class systems of trait
+and inherent impls across files (#1777), replacing MXL008.
 
 ## MXL rule catalogue
-
-### Trait and impl rules
-
-**MXL008** — Trait-impl class-system compat with inherent impl.
-An impl block decorated for trait-ABI class systems must be compatible with the
-corresponding inherent impl. Triggers when the class-system configuration
-conflicts with the method signatures or receiver types on the inherent impl.
-Fix: align the trait-ABI configuration with the inherent impl structure.
 
 ### Export and visibility rules
 
@@ -156,17 +142,6 @@ Fix: build the container first, protecting each SEXP as it is created
 (`OwnedProtect` / `ProtectScope`), instead of collecting raw `into_sexp()`
 results in one literal.
 
-**MXL304** — Non-API `ATTRIB` / `SET_ATTRIB`.
-A call to, or `extern` declaration of, `ATTRIB` / `SET_ATTRIB` (or their
-`_unchecked` forms). Neither is part of R's API; `R CMD check` on R >= 4.6
-reports packages that reference them. miniextendr-api declares them only
-behind the `nonapi` feature, so the rule mostly catches a crate declaring the
-symbol itself. `ANY_ATTRIB`, `CLEAR_ATTRIB`, `DUPLICATE_ATTRIB` and
-`SHALLOW_DUPLICATE_ATTRIB` are API and are not flagged.
-Fix: `SexpExt::has_attributes()` to test for attributes,
-`SexpExt::is_identical()` for R's `identical()`, `get_attr()` / `set_attr()`
-for one attribute, `DUPLICATE_ATTRIB` to copy all of them.
-
 **MXL305** — Raw R evaluation in a `#[miniextendr]` body.
 A call to `Rf_eval`, `R_forceAndCall`, `Rf_applyClosure` or
 `R_CheckUserInterrupt` (or their
@@ -188,8 +163,8 @@ carries the R exit through the Rust frames as an unwind;
 `Quoted::eval()` evaluates an unevaluated argument. For `R_forceAndCall` / `Rf_applyClosure`, build
 the call with `RCall::from_sexp(f).arg(..)`. For interrupts,
 `#[miniextendr(check_interrupt)]` checks once before the arguments are
-converted and the receiver is borrowed; a safe check inside a long loop is
-#2101. A fixture that raises over the frame on purpose takes
+converted and the receiver is borrowed. In a long loop, use
+`miniextendr_api::check_user_interrupt()`. A fixture that raises over the frame on purpose takes
 `// mxl::allow(MXL305)`.
 
 ## How it works
@@ -226,7 +201,6 @@ exploration escape hatch only; committed code must be clean.
 - `miniextendr-lint/src/rules.rs` — rule dispatcher
 - `miniextendr-lint/src/rules/rf_error.rs` — MXL300
 - `miniextendr-lint/src/rules/ffi_unchecked.rs` — MXL301
-- `miniextendr-lint/src/rules/impl_validation.rs` — MXL008
 - `miniextendr-lint/src/rules/fn_visibility.rs` — MXL106
 - `miniextendr-lint/src/rules/r_reserved_params.rs` — MXL110
 - `miniextendr-lint/src/rules/s4_method_prefix.rs` — MXL111
@@ -234,7 +208,6 @@ exploration escape hatch only; committed code must be clean.
 - `miniextendr-lint/src/rules/no_constructor.rs` — MXL121
 - `miniextendr-lint/src/rules/export_attrs.rs` — MXL203
 - `miniextendr-lint/src/rules/vec_into_sexp.rs` — MXL302
-- `miniextendr-lint/src/rules/nonapi_attrib.rs` — MXL304
 - `miniextendr-lint/src/rules/raw_r_eval.rs` — MXL305
 - `miniextendr-lint/src/lint_code.rs` — MXL code registry
 - `miniextendr-lint/src/helpers.rs` — shared AST predicates

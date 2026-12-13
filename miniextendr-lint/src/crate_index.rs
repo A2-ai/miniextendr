@@ -203,9 +203,6 @@ pub struct FileData {
     /// `into_sexp` allocates and can GC an earlier, still-unprotected element of the same
     /// literal. (MXL302)
     pub vec_into_sexp_calls: Vec<(String, usize)>,
-    /// Calls to, or declarations of, R's non-API `ATTRIB` / `SET_ATTRIB` (or their
-    /// `_unchecked` forms): (function_name, line_number). (MXL304)
-    pub nonapi_attrib_calls: Vec<(String, usize)>,
     /// The bodies the generated `#[miniextendr]` boundary runs: of `#[miniextendr]`
     /// fns, of the methods of `#[miniextendr]` impl blocks (inherent and trait), and
     /// the default methods of `#[miniextendr]` traits, as 1-based `(open, close)`
@@ -545,7 +542,6 @@ fn parse_file(path: &Path) -> Result<FileData, String> {
     scan_rf_error_calls(&lines, &mut data);
     scan_ffi_unchecked_calls(&lines, &mut data);
     scan_vec_into_sexp_calls(&lines, &mut data);
-    scan_nonapi_attrib_calls(&lines, &mut data);
     scan_raw_r_eval_calls(&lines, &mut data);
     for block in &mut data.inherent_impls {
         block.allows_mxl121 = header_allows(&lines, block.first_line, block.line, "MXL121");
@@ -1268,43 +1264,10 @@ fn scan_rf_error_calls(lines: &[&str], data: &mut FileData) {
     }
 }
 
-// region: MXL304 — non-API `ATTRIB` / `SET_ATTRIB`
+// region: MXL305 — raw R evaluation in a `#[miniextendr]` body
 
-/// R's non-API attribute-pairlist accessors. `R CMD check` (R >= 4.6) reports them.
-const NONAPI_ATTRIB_FNS: &[&str] = &["ATTRIB", "SET_ATTRIB"];
-
-/// Scan raw source text for calls to, or declarations of, `ATTRIB` / `SET_ATTRIB` and
-/// their `_unchecked` forms.
-///
-/// Only a whole identifier followed by `(` counts, so the API entry points that share
-/// the suffix (`ANY_ATTRIB`, `CLEAR_ATTRIB`, `DUPLICATE_ATTRIB`,
-/// `SHALLOW_DUPLICATE_ATTRIB`) are not flagged. A declaration in an `extern` block
-/// (`fn ATTRIB(x: SEXP) -> SEXP;`) is flagged too, because that is how the symbol
-/// reaches the package's shared object.
-fn scan_nonapi_attrib_calls(lines: &[&str], data: &mut FileData) {
-    for (line_idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        // Strip inline comments to avoid false positives
-        let code_part = match trimmed.find("//") {
-            Some(pos) => &trimmed[..pos],
-            None => trimmed,
-        };
-        for ident in called_idents(code_part) {
-            let base = ident.strip_suffix("_unchecked").unwrap_or(ident);
-            if NONAPI_ATTRIB_FNS.contains(&base) && !is_suppressed(lines, line_idx, "MXL304") {
-                data.nonapi_attrib_calls
-                    .push((ident.to_string(), line_idx + 1));
-            }
-        }
-    }
-}
-
-/// The whole identifiers in `code` that a `(` follows (after optional whitespace):
-/// the names of the functions it calls or declares. `DUPLICATE_ATTRIB(` yields
-/// `DUPLICATE_ATTRIB`, never `ATTRIB`.
+/// Whole identifiers followed by `(`, with optional whitespace in between.
+/// For example, `my_Rf_eval(` yields `my_Rf_eval`, never `Rf_eval`.
 fn called_idents(code: &str) -> Vec<&str> {
     let is_ident_char = |c: char| c.is_alphanumeric() || c == '_';
     let mut idents = Vec::new();
@@ -1327,10 +1290,6 @@ fn called_idents(code: &str) -> Vec<&str> {
     }
     idents
 }
-
-// endregion
-
-// region: MXL305 — raw R evaluation in a `#[miniextendr]` body
 
 /// R entry points that run R code, or R's interrupt handling, and longjmp out on an
 /// R error or a pending interrupt.
@@ -1363,8 +1322,8 @@ fn block_lines(block: &syn::Block) -> (usize, usize) {
 /// the `expression` evaluators (`RCall::eval`, `eval_with_handlers`, ...) are the
 /// way to run R code there.
 ///
-/// Raw text, like MXL304: a call inside a macro invocation is seen, a helper fn
-/// the body calls is not (only the bodies themselves are scanned).
+/// Scan the body text to catch calls inside macro invocations too. Calls in
+/// helper functions outside the scanned bodies are invisible here.
 fn scan_raw_r_eval_calls(lines: &[&str], data: &mut FileData) {
     let mut in_body = vec![false; lines.len()];
     for &(open, close) in &data.miniextendr_bodies {

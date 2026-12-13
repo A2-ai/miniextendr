@@ -1,7 +1,8 @@
 # Non-API R Functions Tracking
 
 This document tracks usage of non-API R functions in miniextendr.
-Non-API functions are detected by `R CMD check` via `tools:::.check_so_symbols`.
+`R CMD check` checks the symbols referenced by a package's shared library
+against R's non-API list (`tools:::check_so_symbols` in R 4.6).
 
 Reference: <https://svn.r-project.org/R/trunk/src/library/tools/R/sotools.R>
 
@@ -18,8 +19,8 @@ Locations intentionally omit line numbers (they drift); use search on the symbol
 | Function | Location | Feature Gate | Notes |
 |----------|----------|--------------|-------|
 | `DATAPTR` | `miniextendr-api/src/sys.rs` | `nonapi` | Mutable data pointer - prefer `DATAPTR_RO` or `DATAPTR_OR_NULL` |
-| `ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Attribute pairlist. Test for attributes with `SexpExt::has_attributes()`, read one with `SexpExt::get_attr()`, compare objects with `SexpExt::is_identical()`. Lint MXL304 flags uses and hand-written declarations |
-| `SET_ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Replace the attribute pairlist. Use `SexpExt::set_attr()` for one attribute, `DUPLICATE_ATTRIB` / `SHALLOW_DUPLICATE_ATTRIB` to copy all of them. MXL304 |
+| `ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Attribute pairlist. Test for attributes with `SexpExt::has_attributes()`, read one with `SexpExt::get_attr()`, compare objects with `SexpExt::is_identical()` |
+| `SET_ATTRIB` | `miniextendr-api/src/sys.rs` | `nonapi` | Replace the attribute pairlist. Use `SexpExt::set_attr()` for one attribute, `DUPLICATE_ATTRIB` / `SHALLOW_DUPLICATE_ATTRIB` to copy all of them |
 | `OBJECT`, `SET_OBJECT` | `miniextendr-api/src/sys.rs` | `nonapi` | Object bit. Use `SexpExt::is_object()` (`Rf_isObject`); setting a `class` attribute sets the bit |
 | `LEVELS`, `SETLEVELS` | `miniextendr-api/src/sys.rs` | `nonapi` | The `gp` header field, not factor levels (those are the `levels` attribute, `SexpExt::get_levels()`) |
 | `Rf_StringFalse`, `Rf_StringTrue`, `Rf_isBlankString` | `miniextendr-api/src/sys.rs` | `r_4_5` or `nonapi` | R 4.4 reports these as non-API. R 4.5 and later list them as experimental API in Writing R Extensions. |
