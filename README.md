@@ -133,8 +133,8 @@ when a PR carries the `gc-stress` label. The macOS
 check, feature-runtime legs and full gctorture sweep do not run on PRs.
 Windows has no gate ([#1654](https://github.com/A2-ai/miniextendr/issues/1654)).
 The [Maintainer Guide](docs/MAINTAINER.md#ci-and-release-gates) classifies
-every workflow as merge-blocking, release-blocking or informational and lists
-the pre-tag checklist.
+every workflow as merge-blocking, release-blocking or informational. See the
+[release checklist](docs-internal/RELEASING.md#release-checklist) before tagging.
 
 ## Documentation
 

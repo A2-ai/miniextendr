@@ -16,7 +16,8 @@ rpkg/                 # Exemplar R package (installs as `library(miniextendr)`)
 minirextendr/         # Pure-R scaffolding helper for end-user packages
 tests/cross-package/  # producer.pkg / consumer.pkg — trait ABI tests
 site/                 # Zola docs → GitHub Pages
-docs/                 # Source for site/content/manual/ (1:1 generated)
+docs/                 # Public manual sources for GitHub Pages
+docs-internal/        # Maintainer procedures, excluded from the manual
 scripts/              # docs-to-site.sh, bump-version.sh
 reviews/              # Local post-mortems (gitignored — see Reviews)
 journal/              # Local dated narrative entries (gitignored)
@@ -549,6 +550,11 @@ layout-specific differences, `just templates-approve` records the delta in
 unexpected drift. See `minirextendr/CLAUDE.md` for templates-specific quirks.
 
 ### Site / docs sync
+
+Treat every `docs/*.md` file as public. Put maintainer-only procedures in
+`docs-internal/` (for example, `docs-internal/RELEASING.md`) and mark them
+with `<!-- maintainer-only -->` beneath the title. The manual generator
+rejects this marker in `docs/`. Both directories are visible on GitHub.
 
 `site/content/manual/*.md` is generated from `docs/` by `scripts/docs-to-site.sh`
 — and is **gitignored** (along with the `site/public/` Zola build) since #593.
