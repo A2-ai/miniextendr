@@ -202,6 +202,17 @@ def format_generics(generics: dict, index: dict) -> tuple[str, str]:
     return params_text, where_text
 
 
+def format_impl(impl: dict, index: dict) -> str:
+    """Render a full impl header, including the trait inputs and specialization."""
+    params, where = format_generics(impl.get("generics", {}), index)
+    prefix = "unsafe " if impl.get("is_unsafe") else ""
+    trait = ""
+    if impl.get("trait"):
+        neg = "!" if impl.get("is_negative") else ""
+        trait = f"{neg}{format_path(impl['trait'], index)} for "
+    return f"{prefix}impl{params} {trait}{format_type(impl['for'], index)}{where}"
+
+
 def format_abi(abi: Any) -> str:
     """Render a rustdoc ABI value as an ``extern`` qualifier."""
     if not abi or abi == "Rust":
@@ -283,6 +294,18 @@ def demote_headings(docs: str, base_level: int) -> str:
     return "\n".join(out)
 
 
+def format_pointee(ty: Any, index: dict) -> str:
+    """Rust requires parentheses around multiple bounds after & or a raw pointer."""
+    rendered = format_type(ty, index)
+    if isinstance(ty, dict):
+        dyn = ty.get("dyn_trait", {})
+        if len(dyn.get("traits", [])) > 1 or dyn.get("lifetime"):
+            return f"({rendered})"
+        if len(ty.get("impl_trait", [])) > 1:
+            return f"({rendered})"
+    return rendered
+
+
 def format_type(ty: Any, index: dict) -> str:
     """
     Recursively format a rustdoc JSON type into a readable string.
@@ -315,7 +338,7 @@ def format_type(ty: Any, index: dict) -> str:
         br = ty["borrowed_ref"]
         lifetime = br.get("lifetime")
         is_mutable = br.get("is_mutable", False)
-        inner_type = format_type(br.get("type"), index)
+        inner_type = format_pointee(br.get("type"), index)
 
         parts = ["&"]
         if lifetime:
@@ -368,7 +391,7 @@ def format_type(ty: Any, index: dict) -> str:
     if "raw_pointer" in ty:
         rp = ty["raw_pointer"]
         is_mutable = rp.get("is_mutable", False)
-        inner = format_type(rp.get("type"), index)
+        inner = format_pointee(rp.get("type"), index)
         prefix = "*mut" if is_mutable else "*const"
         return f"{prefix} {inner}"
 
@@ -378,9 +401,10 @@ def format_type(ty: Any, index: dict) -> str:
         name = qp.get("name", "Unknown")
         args = format_generic_args(qp.get("args"), index)
         self_type = format_type(qp.get("self_type"), index)
+        # For shorthand like I::Item, rustdoc may give a trait id with an empty path.
         trait_info = qp.get("trait")
-        if trait_info:
-            trait_name = format_path(trait_info, index)
+        trait_name = format_path(trait_info, index) if trait_info else ""
+        if trait_name:
             return f"<{self_type} as {trait_name}>::{name}{args}"
         return f"{self_type}::{name}{args}"
 

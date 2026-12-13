@@ -15,9 +15,9 @@
 //!
 //! # Usage
 //!
-//! An [`RRng`] borrows an [`RngGuard`][crate::RngGuard], the proof that R's RNG
-//! state is loaded on R's main thread. [`RngGuard::rng`][crate::RngGuard::rng]
-//! makes the generator. Under
+//! An [`RRng`] borrows the [RNG guard][crate::RngGuard] that proves R's RNG
+//! state is loaded on R's main thread. Call the guard's
+//! [`rng` method][crate::RngGuard::rng] to make the generator. Under
 //! `#[miniextendr(rng)]`, take the guard as a `&RngGuard` parameter (it is no R
 //! argument):
 //!

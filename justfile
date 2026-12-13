@@ -58,6 +58,7 @@
 #     just site-serve          - Local preview server (run site-docs first for doc changes)
 #     just docs-examples-check - Compile-check the marked Rust examples in docs/ and skills
 #     just llm-docs            - Regenerate LLM-ready Rust API docs
+#     just llm-docs-audit DEP  - Compare selected optional dependencies with their adapters
 #     just llm-docs-check      - Test the renderer and regenerate the LLM docs
 #     just type-matrix         - Build the color-coded type matrix (JSON, HTML, SVG, PDF)
 #     just bump-version <v>    - Bump version across all Cargo.toml + DESCRIPTION files
@@ -1841,6 +1842,11 @@ bindgen-corpus-remove-packages:
 [doc("Regenerate the LLM-ready Rust API corpus in rust-llm-docs/generated/")]
 llm-docs toolchain="nightly":
     bash rust-llm-docs/generate-miniextendr-docs.sh "{{toolchain}}"
+
+[doc("Document and compare selected optional dependencies with miniextendr-api")]
+[positional-arguments]
+llm-docs-audit +dependencies:
+    docs="{{justfile_directory()}}/rust-llm-docs" && . "$docs/rustdoc-json.sh" && python3 "$docs/rustdoc_audit.py" "$@"
 
 # Test the renderer, then regenerate the corpus. The regeneration fails on any
 # rustdoc item kind the renderer does not cover (rustdoc_megadoc.py).

@@ -29,7 +29,7 @@ documented.
 | File | Contents |
 |---|---|
 | `<crate>.md` | Single-file public API digest: modules, re-exports, extern crates/types, structs, unions, enums, traits/trait aliases, functions, macros, constants, statics, type aliases, and primitives. Container items live under their parent; signatures include generics, bounds, ABI, variadics, and where clauses. One file each for `miniextendr-api`, `-macros`, `-engine`, `-bench`, `-lint`, `-cli` and `cargo-revendor`. |
-| `<crate>-impl-inventory.md` | Every non-blanket, non-synthetic trait `impl` in the crate, grouped by trait, with fully-resolved `for`-type, generics, kind, and source span (the summary table still counts blanket/synthetic impls). Includes a per-trait "for-types sharing a source span" cluster: macro-expanded families collapse to one line, hand-rolled one-offs stand out. |
+| `<crate>-impl-inventory.md` | Local trait implementations grouped by trait, with full headers, bounds and source spans. The summary includes blanket and synthetic impls. The detailed tables omit them and group repeated source spans to highlight macro-generated families. |
 | `conversion-impl-inventory.md` | Same inventory restricted to the R↔Rust conversion traits (`TryFromSexp`, `IntoR`, `IntoRAs`, `Coerce`, `TryCoerce`, serde-native, ALTREP). The dedup-audit lens: re-run it after a conversion refactor to confirm the set of `for`-types is unchanged. |
 | `conversion-manual-vs-macro.md` | Hand-rolled (unique-span) impls grouped by container shape, flagging shapes a macro already generates. The "which manual impls could a macro absorb?" lens. |
 
@@ -57,6 +57,34 @@ features, then renders markdown into `generated/`. The output is deterministic:
 the same sources and rustdoc JSON render byte-identical files. `just llm-docs-check` runs the
 renderer tests, then regenerates the corpus; the regeneration fails on any
 rustdoc item kind the renderer does not cover.
+
+## Audit selected optional dependencies
+
+Run the recipe with one or more optional dependencies of `miniextendr-api`
+that have matching feature names. For example, to inspect two integrations,
+
+```bash
+just llm-docs-audit uuid time
+```
+
+The recipe builds just the named libraries and the API from the workspace
+lockfile, with the API's default features plus those you requested. It leaves
+each dependency's defaults under the API's control. Use separate invocations
+to check features in isolation. Set `DOC_TOOLCHAIN=nightly-YYYY-MM-DD` to
+select a dated nightly.
+
+Open `generated/audit/<dependency>/audit.md` alongside `api.md` and `impls.md`.
+The digest follows public paths through named exports and local globs. Methods
+are grouped by their inherent impl headers so a method on a specialization
+stays with its bounds. The audit joins types by definition path and kind
+after identifying the crate in each document. It lists explicit re-exports
+and direct trait impls with source locations.
+
+Use the table as a starting point for a behavior audit. Choose the types
+that actually cross the R boundary, follow aliases to the underlying types,
+and test representative success and failure cases in R. For example, a
+`Result` alias can work through the impl on its error type. A count of
+direct impls alone cannot tell you what fraction of an integration works.
 
 ## generated/type-matrix.* — the type matrix
 

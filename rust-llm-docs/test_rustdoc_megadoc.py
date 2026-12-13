@@ -131,6 +131,41 @@ class RustdocFormattingTests(unittest.TestCase):
             'extern "C" fn(u8) -> bool',
         )
 
+    def test_associated_type_with_implicit_or_explicit_trait(self):
+        # exn::Exn::raise_all uses I::Item. rustdoc retains the trait id.
+        item = {"self_type": {"generic": "I"}, "name": "Item", "args": None}
+        for path, expected in [
+            ("", "I::Item"),
+            ("IntoIterator", "<I as IntoIterator>::Item"),
+        ]:
+            trait = {"path": path, "id": 42, "args": None}
+            ty = {"qualified_path": {**item, "trait": trait}}
+            self.assertEqual(format_type(ty, {}), expected)
+
+    def test_trait_bounds_under_references_and_pointers(self):
+        error = {"trait": {"path": "Error"}}
+        send = {"trait": {"path": "Send"}}
+        for ty, expected in [
+            ({"dyn_trait": {"traits": [error]}}, "dyn Error"),
+            ({"dyn_trait": {"traits": [error, send]}}, "(dyn Error + Send)"),
+            (
+                {"dyn_trait": {"traits": [error], "lifetime": "'static"}},
+                "(dyn Error + 'static)",
+            ),
+            ({"impl_trait": [{"trait_bound": error}]}, "impl Error"),
+            (
+                {"impl_trait": [{"trait_bound": error}, {"trait_bound": send}]},
+                "(impl Error + Send)",
+            ),
+        ]:
+            with self.subTest(expected=expected):
+                ref = {
+                    "borrowed_ref": {"type": ty, "lifetime": "'a", "is_mutable": True}
+                }
+                ptr = {"raw_pointer": {"type": ty, "is_mutable": False}}
+                self.assertEqual(format_type(ref, {}), f"&'a mut {expected}")
+                self.assertEqual(format_type(ptr, {}), f"*const {expected}")
+
     def test_unknown_type_shape_fails_instead_of_leaking_python_repr(self):
         with self.assertRaisesRegex(ValueError, "future_type"):
             format_type({"future_type": {}}, {})
@@ -139,7 +174,9 @@ class RustdocFormattingTests(unittest.TestCase):
 class MegadocCoverageTests(unittest.TestCase):
     def fixture(self):
         index = {
-            "0": item(0, "fixture", {"module": {"is_crate": True, "items": []}}),
+            "0": item(0, "fixture", {"module": {"is_crate": True, "items": [
+                1, 2, 3, 4, 6, 10, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22
+            ]}}),
             "1": item(1, "submodule", {"module": {"is_crate": False, "items": []}}),
             "2": item(
                 2,
@@ -188,6 +225,7 @@ class MegadocCoverageTests(unittest.TestCase):
                 {
                     "impl": {
                         "trait": None,
+                        "for": {"resolved_path": {"path": "Holder", "id": 6}},
                         "items": [9],
                         "is_synthetic": False,
                         "blanket_impl": None,
@@ -364,9 +402,37 @@ class MegadocCoverageTests(unittest.TestCase):
             self.assertIn(heading, rendered)
         self.assertIn("pub use other::Thing as Renamed;", rendered)
         self.assertIn("fn work()", rendered)
+        self.assertIn("**`impl Holder`**", rendered)
         self.assertIn("const MAGIC: u16 = 7", rendered)
         self.assertIn("discriminant: `1`", rendered)
         self.assertIn("Helper attributes: `helper`", rendered)
+
+    def test_inherent_specializations_keep_their_own_bounds_and_members(self):
+        data = self.fixture()
+        index = data["index"]
+        holder = index["6"]["inner"]["struct"]
+        holder["impls"].append(23)
+        index["23"] = item(23, None, {"impl": {
+            "trait": None,
+            "for": {"resolved_path": {"path": "Holder", "id": 6, "args": {
+                "angle_bracketed": {"args": [{"type": {"generic": "T"}}]},
+            }}},
+            "generics": {
+                "params": [{"name": "T", "kind": {"type": {}}}],
+                "where_predicates": [{"bound_predicate": {
+                    "type": {"generic": "T"},
+                    "bounds": [{"trait_bound": {"trait": {"path": "Copy"}}}],
+                }}],
+            },
+            "items": [24],
+        }})
+        index["24"] = item(24, "copied", index["15"]["inner"])
+        rendered = generate_megadoc(data)
+        plain, specialized = rendered.split("**`impl<T> Holder<T> where T: Copy`**")
+        self.assertIn("const MAGIC", plain)
+        self.assertIn("fn copied()", specialized)
+        holder["impls"].reverse()
+        self.assertEqual(rendered, generate_megadoc(data))
 
     def test_unknown_schema_item_fails_instead_of_disappearing(self):
         data = self.fixture()
@@ -375,7 +441,7 @@ class MegadocCoverageTests(unittest.TestCase):
             generate_megadoc(data)
 
     def test_reexport_order_does_not_depend_on_json_object_order(self):
-        root = item(0, "fixture", {"module": {"is_crate": True, "items": []}})
+        root = item(0, "fixture", {"module": {"is_crate": True, "items": [1, 2]}})
         alpha = item(
             1,
             None,

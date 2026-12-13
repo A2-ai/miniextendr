@@ -15,8 +15,8 @@ Usage:
 Without --traits, inventories ALL traits. With --traits, restricts to the
 named traits (matched on the trait's terminal path segment).
 
-Output is markdown: one section per trait, a table of (for-type, span,
-generics, kind). A trailing "clustering" section groups for-types by their
+Output is markdown: one section per trait, a table of impl headers and
+source spans. A trailing "clustering" section groups for-types by their
 source span so macro-generated families and hand-rolled duplicates are
 obvious at a glance.
 """
@@ -28,26 +28,11 @@ from pathlib import Path
 from collections import defaultdict, Counter
 
 sys.path.insert(0, str(Path(__file__).parent))
-from rustdoc_common import format_type
+from rustdoc_common import format_impl, format_type
 
 
 def trait_terminal(path: str) -> str:
     return path.rsplit("::", 1)[-1]
-
-
-def fmt_generics(generics: dict, index: dict) -> str:
-    """Render generic params + where predicates compactly."""
-    params = generics.get("params", []) or []
-    names = []
-    for p in params:
-        nm = p.get("name", "")
-        if nm and nm not in ("'_",):
-            names.append(nm)
-    gp = f"<{', '.join(names)}>" if names else ""
-    wheres = generics.get("where_predicates", []) or []
-    nw = len(wheres)
-    where_s = f" +{nw}wc" if nw else ""
-    return gp + where_s
 
 
 def span_str(item: dict) -> str:
@@ -55,6 +40,10 @@ def span_str(item: dict) -> str:
     if not sp:
         return "(no span)"
     fn = sp.get("filename", "?")
+    # Registry packages use machine-specific absolute paths. Keep src/...
+    # for them while preserving workspace-relative paths verbatim.
+    if Path(fn).is_absolute() and "/src/" in fn:
+        fn = "src/" + fn.rsplit("/src/", 1)[1]
     beg = sp.get("begin", [0, 0])
     return f"{fn}:{beg[0]}"
 
@@ -71,14 +60,25 @@ def main():
     ap.add_argument("--out", default="", help="output markdown file")
     args = ap.parse_args()
 
-    data = json.load(open(args.json))
-    index = data["index"]
+    data = json.loads(Path(args.json).read_text())
     want = {t.strip() for t in args.traits.split(",") if t.strip()}
+    out = inventory(data, args.source_label or args.json, want)
+    if args.out:
+        Path(args.out).write_text(out)
+        print(f"Wrote {args.out} ({len(out)} bytes)")
+    else:
+        print(out)
+
+
+def inventory(data: dict, source_label: str, want=()) -> str:
+    index = data["index"]
 
     # trait terminal -> list of records
     by_trait = defaultdict(list)
 
-    for iid, it in index.items():
+    for it in index.values():
+        if it["crate_id"] != 0:
+            continue
         inner = it.get("inner", {})
         imp = inner.get("impl")
         if not imp:
@@ -93,10 +93,9 @@ def main():
         rec = {
             "for": for_ty,
             "span": span_str(it),
-            "generics": fmt_generics(imp.get("generics", {}), index),
+            "header": format_impl(imp, index),
             "blanket": imp.get("blanket_impl") is not None,
             "synthetic": imp.get("is_synthetic", False),
-            "negative": imp.get("is_negative", False),
             "n_items": len(imp.get("items", []) or []),
         }
         by_trait[term].append(rec)
@@ -104,7 +103,7 @@ def main():
     lines = []
     lines.append("# Trait impl inventory")
     lines.append("")
-    lines.append(f"Source: `{args.source_label or args.json}`")
+    lines.append(f"Source: `{source_label}`")
     lines.append("")
     lines.append(f"Traits with impls: {len(by_trait)}")
     lines.append("")
@@ -133,27 +132,11 @@ def main():
             continue
         lines.append(f"## `{term}` — {len(real)} impls")
         lines.append("")
-        lines.append("| for-type | generics | kind | #items | span |")
-        lines.append("|---|---|---|---|---|")
-        for r in sorted(
-            real,
-            key=lambda r: (
-                r["span"],
-                r["for"],
-                r["generics"],
-                r["blanket"],
-                r["negative"],
-                r["n_items"],
-            ),
-        ):
-            kind = []
-            if r["blanket"]:
-                kind.append("blanket")
-            if r["negative"]:
-                kind.append("neg")
-            kind = ",".join(kind) or "concrete"
-            forty = r["for"].replace("|", "\\|")
-            lines.append(f"| `{forty}` | `{r['generics']}` | {kind} | {r['n_items']} | {r['span']} |")
+        lines.append("| impl | #items | span |")
+        lines.append("|---|---|---|")
+        for r in sorted(real, key=lambda r: (r["span"], r["header"], r["n_items"])):
+            header = r["header"].replace("|", "\\|")
+            lines.append(f"| `{header}` | {r['n_items']} | {r['span']} |")
         lines.append("")
 
         # clustering by span (file:line) — macro families share a span
@@ -171,12 +154,7 @@ def main():
                 lines.append(f"- **{s}** ({len(fors)} impls): {rendered}")
             lines.append("")
 
-    out = "\n".join(lines)
-    if args.out:
-        Path(args.out).write_text(out)
-        print(f"Wrote {args.out} ({len(out)} bytes)")
-    else:
-        print(out)
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,15 @@ just llm-docs-check
 `just llm-docs` writes `generated/` (gitignored, never committed);
 `just llm-docs-check` runs the `test_*.py` renderer tests, then regenerates.
 
+### Audit a dependency
+
+`just llm-docs-audit <dependency> ...` builds the named optional libraries
+with their matching API features and writes `generated/audit/<dependency>/`.
+Use `rustdoc_paths.py` for public paths in the digest, audit and type matrix.
+Match rustdoc IDs inside one document only. Across documents the audit
+matches defining crates, paths and kinds. Check aliases and runtime behavior
+separately before calling a missing direct impl a gap.
+
 ### Build the type matrix
 ```bash
 just type-matrix
