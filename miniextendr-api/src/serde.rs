@@ -24,7 +24,7 @@
 //! | Rust Type | R Type |
 //! |-----------|--------|
 //! | `bool` | `logical(1)` |
-//! | `i8/i16/i32`, `u8/u16` | `integer(1)` |
+//! | `i8/i16/i32`, `u8/u16` | `integer(1)` except `i32::MIN`, which is `numeric(1)` |
 //! | `u32/i64/u64` | `integer(1)` when an R integer holds the value, else `numeric(1)` |
 //! | `f32/f64` | `numeric(1)` |
 //! | `i128/u128` | none: an error |
@@ -43,7 +43,7 @@
 //! | R Type | Rust Type |
 //! |--------|-----------|
 //! | `logical(1)` | `bool` |
-//! | `integer(1)` | `i32` |
+//! | `integer(1)` or an in-range integral double | `i32` |
 //! | `numeric(1)` | `f64` |
 //! | `character(1)` | `String` |
 //! | NA values | `Option<T>::None` |
@@ -56,11 +56,15 @@
 //!
 //! When serializing `Vec<T>`, the serializer uses smart dispatch:
 //!
-//! - `Vec<i32>` → `integer` vector
+//! - `Vec<i32>` → `integer` vector for values in R’s integer range
 //! - `Vec<f64>` → `numeric` vector
 //! - `Vec<bool>` → `logical` vector
 //! - `Vec<String>` → `character` vector
 //! - `Vec<struct>` → list of lists
+//!
+//! A present `i32::MIN` is the exact double `-2147483648`. Mixing it with
+//! integers gives a list, as for any mix of scalar R types. In a data frame,
+//! the whole affected column widens to double and missing cells are `NA_real_`.
 //!
 //! An empty `Vec<T>` has no element to dispatch on and becomes `list()`, and a
 //! `Vec<Option<T>>` with a `None` a list with a `NULL` hole. A field under
@@ -226,7 +230,7 @@
 //! | Feature | `serde_json` | `serde` (Native) |
 //! |---------|--------------|------------------|
 //! | Intermediate format | JSON string | None |
-//! | Type preservation | No (all numbers → f64) | Yes (i32 stays i32) |
+//! | Type preservation | No (all numbers → f64) | Yes, within R’s integer range |
 //! | NA handling | Limited | Full support |
 //! | Performance | Extra parse/stringify | Direct conversion |
 //! | External tools | JSON interop | R-native only |

@@ -46,6 +46,65 @@ fn borsh_conversion_returns_serialization_errors() {
 }
 
 #[test]
+fn i32_min_is_na_only_in_native_storage() {
+    use miniextendr_api::{IsNA, TryFromSexp};
+
+    fn convert<T: IntoR>(value: T, unchecked: bool) -> SEXP {
+        if unchecked {
+            // SAFETY: this test runs on the embedded R thread.
+            unsafe { value.into_sexp_unchecked() }
+        } else {
+            value.into_sexp()
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let native = convert(i32::MIN, unchecked);
+            assert_eq!(native.type_of(), SEXPTYPE::INTSXP);
+            assert!(native.integer_elt(0).is_na());
+
+            let native = convert(vec![1, i32::MIN, 3], unchecked);
+            assert_eq!(native.type_of(), SEXPTYPE::INTSXP);
+            assert_eq!(Vec::<i32>::try_from_sexp(native).unwrap(), [1, i32::MIN, 3]);
+
+            let min = convert(Some(i32::MIN), unchecked);
+            assert_eq!(min.type_of(), SEXPTYPE::REALSXP);
+            assert_eq!(min.real_elt(0), f64::from(i32::MIN));
+
+            let none = convert(None::<i32>, unchecked);
+            assert_eq!(none.type_of(), SEXPTYPE::INTSXP);
+            assert!(none.integer_elt(0).is_na());
+
+            let ordinary = convert(vec![Some(i32::MIN + 1), None], unchecked);
+            assert_eq!(ordinary.type_of(), SEXPTYPE::INTSXP);
+            assert_eq!(ordinary.integer_elt(0), i32::MIN + 1);
+            assert!(ordinary.integer_elt(1).is_na());
+
+            let mixed = convert(vec![None, Some(i32::MIN), Some(3), None], unchecked);
+            assert_eq!(mixed.type_of(), SEXPTYPE::REALSXP);
+            assert!(mixed.real_elt(0).is_na());
+            assert_eq!(mixed.real_elt(1), f64::from(i32::MIN));
+            assert_eq!(mixed.real_elt(2), 3.);
+            assert!(mixed.real_elt(3).is_na());
+        }
+    });
+}
+
+#[test]
+fn optional_doubles_preserve_r_na_and_ordinary_nan() {
+    use miniextendr_api::TryFromSexp;
+
+    r_test_utils::with_r_thread(|| {
+        let na = f64::from_bits(0x7ff0_0000_0000_07a2);
+        let x = vec![Some(na), None, Some(f64::NAN)].into_sexp();
+        let values = Vec::<Option<f64>>::try_from_sexp(x).unwrap();
+        assert_eq!(values[..2], [None, None]);
+        assert!(values[2].is_some_and(f64::is_nan));
+    });
+}
+
+#[test]
 fn into_r_suite() {
     r_test_utils::with_r_thread(|| {
         test_option_rlogical_scalar();

@@ -9,10 +9,10 @@ R objects without an intermediate format such as JSON. The API lives in
 | Feature | `serde_json` (JSON) | `serde` (native R) |
 |---------|----------------|-------------------|
 | Intermediate format | JSON string | None |
-| Type preservation | No (all numbers → f64) | Yes (i32 stays i32) |
+| Type preservation | No (all numbers → f64) | Yes, within R’s integer range |
 | NA handling | Limited | Full support via `Option<T>` |
 | Performance | Extra parse/stringify | Direct conversion |
-| Smart Vec dispatch | No | Yes (Vec<i32> → integer vector) |
+| Smart Vec dispatch | No | Yes, homogeneous scalars become an atomic vector |
 
 ## Enabling the Feature
 
@@ -125,7 +125,7 @@ use `serialize`.
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `bool` | `logical(1)` | Scalar |
-| `i8/i16/i32`, `u8/u16` | `integer(1)` | Widened to i32 |
+| `i8/i16/i32`, `u8/u16` | `integer(1)` or `numeric(1)` | `i32::MIN` becomes the exact double `-2147483648` |
 | `u32/i64/u64` | `integer(1)` or `numeric(1)` | `integer(1)` when an R integer holds the value, otherwise an exact double or an overflow error |
 | `f32/f64` | `numeric(1)` | `f32` converted to f64 |
 | `i128/u128` | none | An error naming the type, on reading too. The [snapshot encoding](EXTERNALPTR.md#the-snapshot-encoding) keeps them |
@@ -133,7 +133,7 @@ use `serialize`.
 | `Option<T>::Some(v)` | T | Transparent |
 | `Option<T>::None` | `NULL` | The type's `NA` in a [typed field](#typed-fields-as-character-co) |
 | `Nullable<T>` | as `Option<T>` | Serializes as `Option<T>` does (#2270) |
-| `Vec<i32>` | `integer` vector | Smart dispatch |
+| `Vec<i32>` | `integer` vector in R’s integer range | A mix of R integers and doubles gives a list |
 | `Vec<f64>` | `numeric` vector | Smart dispatch |
 | `Vec<bool>` | `logical` vector | Smart dispatch |
 | empty `Vec<T>` | `list()` | No element type to dispatch on; see [typed fields](#typed-fields-as-character-co) |
@@ -153,10 +153,10 @@ use `serialize`.
 | R Type | Rust Type | Notes |
 |--------|-----------|-------|
 | `logical(1)` | `bool` | Bare (non-`Option`) target: NA is an error |
-| `integer(1)` | `i32` | Bare (non-`Option`) target: NA is an error |
+| `integer(1)` or an integral double | `i32` | Accepts the full Rust `i32` range. NA requires `Option` |
 | `numeric(1)` | `f64` | Bare (non-`Option`) target: NA is an error |
 | `character(1)` | `String` | Bare (non-`Option`) target: NA is an error |
-| `integer` vector | `Vec<i32>` | |
+| `integer` or integral `numeric` vector | `Vec<i32>` | Each value must be in range |
 | `numeric` vector | `Vec<f64>` | |
 | `logical` vector | `Vec<bool>` | |
 | `character` vector | `Vec<String>` | |
@@ -505,9 +505,16 @@ The mapping above is made for reading in R, and `from_r` does not always
 give back what `to_r` wrote. A one-element `Vec<String>` is `character(1)`,
 the same R value as a `String`, so inside an untagged or internally tagged
 enum (which serde decodes through `deserialize_any`) it reads back as a
-string. A wide integer whose conversion to double would lose precision returns an error (#1417). The value `i32::MIN` is
-`NA_integer_` (#1419), an `NA` reads as `None`, and a map's keys must be
-strings.
+string. A wide integer whose conversion to double would lose precision
+returns an error (#1417). An `NA` reads as `None` and map keys must be strings.
+
+Serde treats `i32::MIN` as a present value (#1419). It writes the exact
+double `-2147483648` because R reserves that integer bit pattern for NA.
+For example, `vec![1, i32::MIN]` gives `list(1L, -2147483648)` under the
+usual mixed-type sequence rule. A data-frame column widens as a whole,
+so `Some(i32::MIN)` and `None` become `-2147483648` and `NA_real_`.
+The `as_integer` helper refuses the out-of-range value. The separate
+snapshot encoding below preserves the raw integer bits.
 
 An [`ExternalPtr`](EXTERNALPTR.md) to a serde type is saved by `saveRDS()`
 with an exact mode of this path instead, which reads every value back

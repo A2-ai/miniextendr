@@ -137,6 +137,58 @@ fn wide_integers_take_the_r_type_that_holds_the_value() {
 }
 
 #[test]
+fn i32_min_round_trips_as_a_value() {
+    r_test_utils::with_r_thread(|| {
+        let scalar = serialized(i32::MIN);
+        assert_identical(scalar.get(), "-2147483648");
+        assert_eq!(from_r::<i32>(scalar.get()).unwrap(), i32::MIN);
+        let optional = from_r::<Option<i32>>(scalar.get()).unwrap();
+        assert_eq!(optional, Some(i32::MIN));
+        assert_identical(serialized(optional).get(), "-2147483648");
+        let missing = serialized(miniextendr_api::altrep_traits::NA_REAL);
+        assert_eq!(from_r::<Option<i32>>(missing.get()).unwrap(), None);
+
+        let reading = Reading {
+            id: i32::MIN,
+            label: "minimum".into(),
+            samples: vec![0.5],
+            note: None,
+            at: Point { x: 0.0, y: -1.0 },
+        };
+        let row = serialized(&reading);
+        assert_eq!(from_r::<Reading>(row.get()).unwrap(), reading);
+
+        let repeated = serialized(vec![i32::MIN; 2]);
+        assert_identical(repeated.get(), "rep(-2147483648, 2)");
+        assert_eq!(from_r::<Vec<i32>>(repeated.get()).unwrap(), [i32::MIN; 2]);
+
+        let mixed = serialized(vec![1, i32::MIN]);
+        assert_identical(mixed.get(), "list(1L, -2147483648)");
+        assert_eq!(from_r::<Vec<i32>>(mixed.get()).unwrap(), [1, i32::MIN]);
+
+        let values = vec![Some(1), Some(i32::MIN), None];
+        let mixed = serialized(&values);
+        assert_identical(mixed.get(), "list(1L, -2147483648, NULL)");
+        assert_eq!(from_r::<Vec<Option<i32>>>(mixed.get()).unwrap(), values);
+
+        #[derive(serde::Serialize)]
+        struct IntegerOnly {
+            #[serde(serialize_with = "miniextendr_api::serde::as_integer")]
+            value: i32,
+        }
+        assert!(
+            AsSerialize(IntegerOnly { value: i32::MIN })
+                .try_into_sexp()
+                .is_err()
+        );
+
+        for invalid in [-2147483649., 2147483648., 1.5, f64::NAN] {
+            assert!(from_r::<i32>(serialized(invalid).get()).is_err());
+        }
+    });
+}
+
+#[test]
 fn integers_of_128_bits_are_refused() {
     r_test_utils::with_r_thread(|| {
         // Not widened to a double: writing and reading both refuse them, with

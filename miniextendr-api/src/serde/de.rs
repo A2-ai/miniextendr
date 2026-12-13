@@ -23,6 +23,16 @@ where
     })
 }
 
+/// Serde reads a Rust value. The lower bound excluded by native R integer
+/// coercion is a valid Rust i32, represented exactly by an R double (#1419).
+pub(super) fn i32_from_real(value: f64) -> Result<i32, RSerdeError> {
+    if value == f64::from(i32::MIN) {
+        Ok(i32::MIN)
+    } else {
+        integer_from_real(value)
+    }
+}
+
 /// Deserializer that converts R SEXP to Rust values.
 ///
 /// Native `IntoR` / `TryFromSexp` also support positional tuples with
@@ -35,7 +45,7 @@ where
 /// | R Type | Rust Type |
 /// |--------|-----------|
 /// | `logical(1)` | `bool` |
-/// | `integer(1)` | `i32` |
+/// | `integer(1)` or an in-range integral double | `i32` |
 /// | `numeric(1)` | `f64` |
 /// | `character(1)` | `String` |
 /// | NA values | `Option<T>::None` |
@@ -208,8 +218,10 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
     }
 
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let val = self.deserialize_i32_inner()?;
-        visitor.visit_i32(val)
+        if self.sexp_type() == SEXPTYPE::REALSXP && self.len() == 1 {
+            return visitor.visit_i32(i32_from_real(self.sexp.real_elt(0))?);
+        }
+        visitor.visit_i32(self.deserialize_i32_inner()?)
     }
 
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -825,9 +837,20 @@ impl<'de> de::Deserializer<'de> for VectorElementDeserializer {
         }
     }
 
+    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if self.sexp_type == SEXPTYPE::REALSXP {
+            let i = isize::try_from(self.index).expect("index fits R vector length");
+            return visitor.visit_i32(i32_from_real(self.sexp.real_elt(i))?);
+        }
+        if self.is_na() {
+            return Err(RSerdeError::UnexpectedNa);
+        }
+        self.deserialize_any(visitor)
+    }
+
     vector_element_scalar_na_errors! {
         deserialize_bool
-        deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64
+        deserialize_i8 deserialize_i16 deserialize_i64
         deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64
         deserialize_f32 deserialize_f64
         deserialize_char deserialize_str deserialize_string
