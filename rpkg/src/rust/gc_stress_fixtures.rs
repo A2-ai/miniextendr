@@ -6405,6 +6405,26 @@ impl miniextendr_api::altrep_data::AltListData for GcTransientBorrowList {
     }
 }
 
+/// Prepare a map of Either values whose ALTREP list never caches its
+/// children. The second pass and the conversion must reuse each rooted child.
+#[cfg(feature = "either")]
+#[miniextendr(noexport)]
+pub fn gc_stress_either_map() {
+    use miniextendr_api::{ProtectScope, TryFromSexp};
+    unsafe {
+        let scope = ProtectScope::new();
+        let list = scope.protect(GcTransientBorrowList.into_sexp());
+        let extra = scope.protect(2_i32.into_sexp());
+        let result = scope.protect(super::either_borrow_tests::C_miniextendr_either_borrow_map(
+            SEXP::nil(),
+            list.get(),
+            extra.get(),
+        ));
+        // Each of the eight rows initially contains its index three times.
+        assert_eq!(i32::try_from_sexp(result.get()).unwrap(), 3 * 28 + 8 * 2);
+    }
+}
+
 /// Retain ALTREP list elements before a later element allocation can collect them.
 #[miniextendr(noexport)]
 pub fn gc_stress_rooted_list_borrows() {

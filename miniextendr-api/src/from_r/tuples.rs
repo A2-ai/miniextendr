@@ -11,6 +11,7 @@
 //!   (1-based positions, matching R indexing) instead of bailing on the
 //!   first failure.
 
+use crate::from_r::prepared::{Elements, Prepared};
 use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
 use crate::{SEXP, SEXPTYPE, SexpExt};
 
@@ -60,6 +61,26 @@ macro_rules! impl_tuple_vec_try_from_sexp {
     };
 }
 
+/// Keep positional errors identical for ordinary reads, preparation, and
+/// late failures from a converter that could not decide while preparing.
+macro_rules! collect_tuple {
+    ($($idx:tt => $read:expr),+) => {{
+        let mut errors = crate::from_r::ElementErrors::default();
+        let partial = (
+            $(
+                match $read {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        errors.push($idx, e.into());
+                        None
+                    }
+                },
+            )+
+        );
+        errors.into_result(partial, "element").map(|partial| ($(partial.$idx.unwrap(),)+))
+    }};
+}
+
 /// Implement `TryFromSexp` for tuples of various sizes (1-12).
 /// Reads an unnamed R list (VECSXP) positionally; mirrors `impl_tuple_into_r!`.
 macro_rules! impl_tuple_try_from_sexp {
@@ -79,46 +100,32 @@ macro_rules! impl_tuple_try_from_sexp {
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 check_list_shape(sexp, $n, || sexp.len())?;
 
-                let mut errors = crate::from_r::ElementErrors::default();
-                let partial = (
-                    $(
-                        match <$T as TryFromSexp>::try_from_sexp(
-                            sexp.vector_elt($idx as isize),
-                        ) {
-                            Ok(v) => Some(v),
-                            Err(e) => {
-                                errors.push($idx, e.into());
-                                None
-                            }
-                        },
-                    )+
-                );
-                let partial = errors.into_result(partial, "element")?;
-                // Every slot is Some: no error was recorded.
-                Ok(($(partial.$idx.unwrap(),)+))
+                collect_tuple!($($idx => <$T as TryFromSexp>::try_from_sexp(
+                    sexp.vector_elt($idx)
+                )),+)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
                 check_list_shape(sexp, $n, || unsafe { sexp.len_unchecked() })?;
+                collect_tuple!($($idx => unsafe {
+                    <$T as TryFromSexp>::try_from_sexp_unchecked(sexp.vector_elt_unchecked($idx))
+                }),+)
+            }
 
-                let mut errors = crate::from_r::ElementErrors::default();
-                let partial = (
-                    $(
-                        match unsafe {
-                            <$T as TryFromSexp>::try_from_sexp_unchecked(
-                                sexp.vector_elt_unchecked($idx as isize),
-                            )
-                        } {
-                            Ok(v) => Some(v),
-                            Err(e) => {
-                                errors.push($idx, e.into());
-                                None
-                            }
-                        },
-                    )+
-                );
-                let partial = errors.into_result(partial, "element")?;
-                Ok(($(partial.$idx.unwrap(),)+))
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where Self: 'call {
+                let sexp = root.get();
+                if let Err(e) = check_list_shape(sexp, $n, || sexp.len()) {
+                    return Prepared::Failed(e);
+                }
+                let mut elements = Elements::default();
+                let fields = ($(elements.read::<$T>(root, sexp.vector_elt($idx)),)+);
+                if !elements.undecided && ($(fields.$idx.is_err())||+) {
+                    return crate::from_r::prepared::failures([$(fields.$idx.err(),)+], "element");
+                }
+                elements.build(move || collect_tuple!($($idx =>
+                    fields.$idx.and_then(crate::from_r::prepared::Element::finish)
+                ),+))
             }
         }
 
@@ -129,6 +136,11 @@ macro_rules! impl_tuple_try_from_sexp {
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 <($($T,)+)>::NATIVE_BORROW;
+
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where Self: 'call {
+                crate::from_r::prepared::optional::<($($T,)+)>(root)
+            }
 
             fn __mx_has_na(&self) -> bool {
                 self.as_ref().is_some_and(<($($T,)+)>::__mx_has_na)

@@ -256,14 +256,15 @@ fn alias_guard_prepares_plainly_converted_parameters() {
     for part in [
         "assert_or_select",
         "NativeBorrow :: selects",
-        "__mx_prepare (arg_0)",
+        "__mx_prepare (unsafe { __mx_preparation_roots . rooted (arg_0) })",
+        "assert_prepared",
         "Prepared :: Unprepared",
         "Prepared :: borrow",
         "assert_no_aliases",
     ] {
         assert!(guard.contains(part), "{part} missing from guard = {guard}");
     }
-    assert!(!guard.contains("__mx_prepare (arg_1)"), "guard = {guard}");
+    assert!(!guard.contains("rooted (arg_1)"), "guard = {guard}");
 }
 
 /// A `no_na` parameter's converted value is checked in the wrapper.

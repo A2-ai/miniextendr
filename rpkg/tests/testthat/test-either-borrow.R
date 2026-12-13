@@ -153,11 +153,22 @@ test_that("a choice Either borrows only for input that is not a choice", {
   expect_identical(y, c(4, 4))
 })
 
-test_that("an Either inside a tuple is checked against both arms", {
+test_that("tuple fields check only the arm that converts", {
   x <- c(7L)
-  err <- expect_alias(ns$either_borrow_in_tuple(list(x, "s"), x))
-  expect_match(conditionMessage(err), "checked against both arms", fixed = TRUE)
+  expect_identical(ns$either_borrow_in_tuple(list(x, "s"), x), 14L)
   expect_identical(ns$either_borrow_in_tuple(list(c(1L), "s"), x), 8L)
+})
+
+test_that("map values select independently and borrowing arms still conflict", {
+  x <- c(7L)
+  y <- c(1L, 2L)
+  expect_alias(ns$either_borrow_map(list(one = x, two = y), y))
+  expect_error(ns$either_borrow_map(list(one = x, one = x), x), "duplicate name")
+  expect_error(ns$either_borrow_map(list(one = y, two = y), x), "duplicate elements")
+  expect_identical(y, c(1L, 2L))
+  expect_identical(ns$either_borrow_map(list(one = x, two = y), x), 17L)
+  expect_identical(y, c(8L, 2L))
+  expect_identical(x, 7L)
 })
 
 test_that("trait methods check the arm, through the wrapper and the shims", {
@@ -203,10 +214,12 @@ test_that("a default method the impl leaves out checks the arm too", {
 
 test_that("the gctorture fixture runs", {
   expect_identical(ns$gc_stress_either_borrow(), 3L)
+  expect_null(ns$gc_stress_either_map())
 })
 
 test_that("the prepared arms keep their roots under gctorture", {
   skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(ns$gc_stress_either_map()))
   result <- with_gc_torture(ns$gc_stress_either_borrow())
   expect_identical(result, 3L)
 })

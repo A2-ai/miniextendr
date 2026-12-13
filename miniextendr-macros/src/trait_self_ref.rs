@@ -70,6 +70,8 @@ pub(crate) fn native_borrow_checks<'a>(
             || crate::type_inspect::is_rooted_reference(ty, convert);
         let target = targets.map(|targets| &targets[index]);
         if !rooted {
+            let roots = crate::rust_conversion_builder::preparation_roots();
+            let input = quote! { unsafe { #roots.rooted(*#argv.add(#index)) } };
             let prepare = match target {
                 Some(target) => quote! { #target.prepare(#input) },
                 None => quote! {

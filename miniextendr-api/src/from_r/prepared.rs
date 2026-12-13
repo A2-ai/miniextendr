@@ -10,9 +10,15 @@
 //! it converts once. A borrowing arm records what it borrows and the arms
 //! that lead to it, and builds its reference only after the check passes
 //! ([`TryFromSexp::__mx_materialize`], through [`convert`]).
+//!
+//! A container (#2340) prepares each element independently. [`Elements`]
+//! gathers the rooted inputs that will be borrowed, in position order. A
+//! closure retains each element's typed preparation, including owned values,
+//! until the guard has checked those inputs. The plain vector and top-level
+//! `Either` paths need neither the closure nor the list.
 
-use crate::SEXP;
-use crate::from_r::{NativeBorrow, TryFromSexp};
+use crate::from_r::{NativeBorrow, SexpError, TryFromSexp};
+use crate::{Root, SEXP};
 
 /// The arms a prepared conversion took through nested `Either`s, outermost
 /// first: bit `k` is the arm at depth `k` (set for the right arm).
@@ -58,7 +64,7 @@ impl Arms {
 /// error: [`convert`] reports it, at the type.
 #[doc(hidden)]
 #[must_use]
-pub enum Prepared<T, E = <T as TryFromSexp>::Error> {
+pub enum Prepared<'call, T, E = <T as TryFromSexp>::Error> {
     /// Not prepared: it converts after the check, which takes its declared
     /// metadata.
     Unprepared,
@@ -76,13 +82,21 @@ pub enum Prepared<T, E = <T as TryFromSexp>::Error> {
         /// The arms from the argument's type down to the borrowing leaf.
         arms: Arms,
     },
+    /// A container with borrowing elements. Each element keeps its own
+    /// preparation until the second pass has checked the selected inputs.
+    Container {
+        /// The remaining borrows, flattened in position order.
+        elements: Elements<'call>,
+        /// Build the container once all its borrows have been checked.
+        finish: Box<dyn FnOnce() -> Result<T, E> + 'call>,
+    },
     /// The arm could not be learned without building a reference: it
     /// converts after the check, which takes `borrow` (every arm it may
     /// still take).
     Undecided(Option<NativeBorrow>),
 }
 
-impl<T: TryFromSexp> Prepared<T> {
+impl<T: TryFromSexp> Prepared<'_, T> {
     /// A borrowing leaf whose checks passed: its conversion will succeed and
     /// borrow what `T::NATIVE_BORROW` says.
     pub fn deferred() -> Self {
@@ -93,7 +107,7 @@ impl<T: TryFromSexp> Prepared<T> {
     }
 }
 
-impl<T, E> Prepared<T, E> {
+impl<'call, T, E> Prepared<'call, T, E> {
     /// An owned conversion's result.
     pub fn from_result(result: Result<T, E>) -> Self {
         match result {
@@ -106,9 +120,18 @@ impl<T, E> Prepared<T, E> {
     /// declared metadata.
     pub fn borrow(&self, declared: Option<NativeBorrow>) -> Option<NativeBorrow> {
         match self {
-            Self::Unprepared => declared,
+            Self::Unprepared | Self::Container { .. } => declared,
             Self::Ready(_) | Self::Failed(_) => None,
             Self::Deferred { borrow, .. } | Self::Undecided(borrow) => *borrow,
+        }
+    }
+
+    /// When present, visit these rooted inputs instead of walking the
+    /// container's declared shape. Each position represents one conversion.
+    pub fn selected(&self) -> Option<&[Input<'call>]> {
+        match self {
+            Self::Container { elements, .. } => Some(&elements.inputs),
+            _ => None,
         }
     }
 
@@ -117,13 +140,21 @@ impl<T, E> Prepared<T, E> {
     /// arms through `T`'s.
     pub fn map<U: TryFromSexp>(
         self,
-        value: impl FnOnce(T) -> U,
-        error: impl FnOnce(E) -> U::Error,
-    ) -> Prepared<U> {
+        value: impl FnOnce(T) -> U + 'call,
+        error: impl FnOnce(E) -> U::Error + 'call,
+    ) -> Prepared<'call, U>
+    where
+        T: 'call,
+        E: 'call,
+    {
         match self {
             Self::Unprepared => Prepared::Unprepared,
             Self::Ready(v) => Prepared::Ready(value(v)),
             Self::Failed(e) => Prepared::Failed(error(e)),
+            Self::Container { elements, finish } => Prepared::Container {
+                elements,
+                finish: Box::new(move || finish().map(value).map_err(error)),
+            },
             Self::Deferred { borrow, arms } => Prepared::Deferred { borrow, arms },
             Self::Undecided(borrow) => Prepared::Undecided(borrow),
         }
@@ -136,7 +167,7 @@ impl<T, E> Prepared<T, E> {
         right: bool,
         value: impl FnOnce(T) -> U,
         either: Option<NativeBorrow>,
-    ) -> Prepared<U> {
+    ) -> Prepared<'call, U> {
         match self {
             Self::Ready(v) => Prepared::Ready(value(v)),
             Self::Deferred { borrow, arms } => match arms.under(right) {
@@ -144,8 +175,8 @@ impl<T, E> Prepared<T, E> {
                 None => Prepared::Undecided(either),
             },
             Self::Undecided(borrow) => Prepared::Undecided(borrow),
-            Self::Unprepared | Self::Failed(_) => {
-                unreachable!("an arm's failure is handled before it is wrapped")
+            Self::Unprepared | Self::Failed(_) | Self::Container { .. } => {
+                unreachable!("only a ready or deferred arm records a path")
             }
         }
     }
@@ -156,10 +187,11 @@ impl<T, E> Prepared<T, E> {
 /// reference here.
 #[doc(hidden)]
 #[inline]
-pub fn convert<T: TryFromSexp>(prepared: Prepared<T>, sexp: SEXP) -> Result<T, T::Error> {
+pub fn convert<T: TryFromSexp>(prepared: Prepared<'_, T>, sexp: SEXP) -> Result<T, T::Error> {
     match prepared {
         Prepared::Unprepared | Prepared::Undecided(_) => T::try_from_sexp(sexp),
         Prepared::Ready(value) => Ok(value),
+        Prepared::Container { finish, .. } => finish(),
         Prepared::Failed(error) => Err(error),
         Prepared::Deferred { arms, .. } => T::__mx_materialize(sexp, arms),
     }
@@ -167,10 +199,189 @@ pub fn convert<T: TryFromSexp>(prepared: Prepared<T>, sexp: SEXP) -> Result<T, T
 
 /// The preparation of a native reference conversion whose checks `check`
 /// runs: a passed check defers the reference, a failed one is the error.
-pub(crate) fn native_leaf<T: TryFromSexp>(check: Result<(), T::Error>) -> Prepared<T> {
+pub(crate) fn native_leaf<'call, T: TryFromSexp>(
+    check: Result<(), T::Error>,
+) -> Prepared<'call, T> {
     match check {
         Ok(()) => Prepared::deferred(),
         Err(error) => Prepared::Failed(error),
+    }
+}
+
+/// Optional containers read NULL before preparing their elements.
+pub(crate) fn optional<'call, T>(root: Root<'call>) -> Prepared<'call, Option<T>>
+where
+    T: TryFromSexp + 'call,
+    T::Error: Into<SexpError>,
+    Option<T>: TryFromSexp<Error = SexpError>,
+{
+    if root.get().is_nil() {
+        Prepared::Ready(None)
+    } else {
+        T::__mx_prepare(root).map(Some, Into::into)
+    }
+}
+
+/// A list whose elements each convert from an R object. Retain their
+/// positions for both the alias check and any batched conversion errors.
+pub(crate) fn rows<'call, T>(root: Root<'call>, position: &'static str) -> Prepared<'call, Vec<T>>
+where
+    T: TryFromSexp + 'call,
+    T::Error: Into<SexpError>,
+    Vec<T>: TryFromSexp<Error = SexpError>,
+{
+    let mut elements = Elements::default();
+    let rows = super::map_vecsxp_with(root.get(), |_, elem| Ok(elements.read::<T>(root, elem)));
+    let rows = match rows {
+        Err(e) => return Prepared::Failed(e),
+        Ok(rows) => rows,
+    };
+    if !elements.undecided && rows.iter().any(Result::is_err) {
+        return failures(rows.into_iter().map(Result::err), position);
+    }
+    elements.build(move || {
+        let mut values = Vec::with_capacity(rows.len());
+        let mut errors = super::ElementErrors::default();
+        for (index, row) in rows.into_iter().enumerate() {
+            match row.and_then(Element::finish) {
+                Ok(value) => values.push(value),
+                Err(error) => errors.push(index, error),
+            }
+        }
+        errors.into_result(values, position)
+    })
+}
+
+/// A container with a known failure and no undecided siblings will never
+/// borrow. Batch all its errors now. With undecided siblings, finish the
+/// whole batch after the alias check so their failures count as well.
+pub(crate) fn failures<'call, T: TryFromSexp<Error = SexpError>>(
+    fields: impl IntoIterator<Item = Option<SexpError>>,
+    position: &str,
+) -> Prepared<'call, T> {
+    let mut errors = super::ElementErrors::default();
+    for (index, error) in fields.into_iter().enumerate() {
+        if let Some(error) = error {
+            errors.push(index, error);
+        }
+    }
+    Prepared::Failed(errors.into_result((), position).unwrap_err())
+}
+
+/// One checked input of a prepared container.
+#[doc(hidden)]
+pub struct Input<'call> {
+    /// The exact object that conversion will use.
+    pub root: Root<'call>,
+    pub(super) borrow: NativeBorrow,
+    // A fallback excludes its left arm's preceding inputs. A relative
+    // count survives appending this container to its parent's list.
+    pub(super) excludes_previous: usize,
+}
+
+/// Native inputs selected by a container. A single position can itself
+/// describe an undecided conversion with multiple possible borrows.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Elements<'call> {
+    inputs: Vec<Input<'call>>,
+    pub(crate) undecided: bool,
+}
+
+/// An element's input and its typed conversion, consumed together.
+pub(crate) struct Element<'call, T: TryFromSexp> {
+    input: Root<'call>,
+    prepared: Prepared<'call, T>,
+}
+
+impl<T: TryFromSexp> Element<'_, T>
+where
+    T::Error: Into<SexpError>,
+{
+    pub(crate) fn finish(self) -> Result<T, SexpError> {
+        convert(self.prepared, self.input.get()).map_err(Into::into)
+    }
+}
+
+impl<'call> Elements<'call> {
+    /// An outer Either still has both choices when a borrowing field of
+    /// its left container needs the actual conversion to decide.
+    #[cfg(feature = "either")]
+    pub(crate) fn include_fallback(&mut self, root: Root<'call>, borrow: Option<NativeBorrow>) {
+        if let Some(borrow) = borrow {
+            self.inputs.push(Input {
+                root,
+                borrow,
+                excludes_previous: self.inputs.len(),
+            });
+        }
+    }
+
+    pub(crate) fn read<T: TryFromSexp + 'call>(
+        &mut self,
+        parent: Root<'call>,
+        child: SEXP,
+    ) -> Result<Element<'call, T>, SexpError>
+    where
+        T::Error: Into<SexpError>,
+    {
+        // An ALTREP list can return a fresh child on each access. Check and
+        // convert this exact one. Ordinary lists already root their elements.
+        let input = unsafe { parent.protect_child(child) };
+        let mut prepared = T::__mx_prepare(input);
+        match prepared {
+            Prepared::Failed(error) => return Err(error.into()),
+            Prepared::Container {
+                ref mut elements, ..
+            } => {
+                self.inputs.append(&mut elements.inputs);
+                self.undecided |= elements.undecided;
+            }
+            _ => {
+                self.undecided |= matches!(prepared, Prepared::Unprepared | Prepared::Undecided(_));
+                if let Some(borrow) = prepared.borrow(T::NATIVE_BORROW) {
+                    self.inputs.push(Input {
+                        root: input,
+                        borrow,
+                        excludes_previous: 0,
+                    });
+                }
+            }
+        }
+        Ok(Element { input, prepared })
+    }
+
+    /// Maps stop at their first error. A previously read value can still
+    /// fail during conversion, so finish the prefix before reporting a
+    /// later preparation error. Never read past that error.
+    pub(crate) fn sequence<T: TryFromSexp<Error = SexpError>>(
+        self,
+        status: Result<(), SexpError>,
+        finish: impl FnOnce() -> Result<T, SexpError> + 'call,
+    ) -> Prepared<'call, T> {
+        match status {
+            Err(error) if !self.undecided => Prepared::Failed(error),
+            _ => self.build(move || {
+                let value = finish()?;
+                status.map(|()| value)
+            }),
+        }
+    }
+
+    /// All elements have prepared. An entirely owned container can finish
+    /// now, so it leaves no inputs for the second pass.
+    pub(crate) fn build<T: TryFromSexp>(
+        self,
+        finish: impl FnOnce() -> Result<T, T::Error> + 'call,
+    ) -> Prepared<'call, T> {
+        if self.inputs.is_empty() && !self.undecided {
+            Prepared::from_result(finish())
+        } else {
+            Prepared::Container {
+                elements: self,
+                finish: Box::new(finish),
+            }
+        }
     }
 }
 

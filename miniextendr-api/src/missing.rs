@@ -339,11 +339,15 @@ where
 
     // An omitted argument is ready; a given one prepares as `T`, so an
     // `Either` inside learns its arm (#1504).
-    fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if is_missing_arg(sexp) {
             Prepared::Ready(Missing::Absent)
         } else {
-            T::__mx_prepare(sexp).map(Missing::Present, Into::into)
+            T::__mx_prepare(root).map(Missing::Present, Into::into)
         }
     }
 

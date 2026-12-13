@@ -117,10 +117,10 @@ fn native_scalar<T: RNativeType>(sexp: SEXP, len: impl FnOnce() -> usize) -> Res
 
 /// The preparation of `Option<&T>` / `Option<&mut T>`: `NULL` is `None`,
 /// anything else is a scalar reference.
-fn optional_native_scalar<T: RNativeType, R: TryFromSexp<Error = SexpError>>(
+fn optional_native_scalar<'call, T: RNativeType, R: TryFromSexp<Error = SexpError>>(
     sexp: SEXP,
     none: impl FnOnce() -> R,
-) -> Prepared<R> {
+) -> Prepared<'call, R> {
     if sexp.type_of() == SEXPTYPE::NILSXP {
         Prepared::Ready(none())
     } else {
@@ -162,7 +162,11 @@ macro_rules! impl_ref_conversions_for {
                     })
             }
 
-            fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where
+                Self: 'call,
+            {
+                let sexp = root.get();
                 native_leaf(native_scalar::<$t>(sexp, || sexp.len()))
             }
         }
@@ -193,7 +197,11 @@ macro_rules! impl_ref_conversions_for {
                 Ok(unsafe { &mut *ptr })
             }
 
-            fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where
+                Self: 'call,
+            {
+                let sexp = root.get();
                 native_leaf(native_scalar::<$t>(sexp, || sexp.len()))
             }
         }
@@ -221,7 +229,11 @@ macro_rules! impl_ref_conversions_for {
                 Ok(Some(value))
             }
 
-            fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where
+                Self: 'call,
+            {
+                let sexp = root.get();
                 optional_native_scalar::<$t, Self>(sexp, || None)
             }
         }
@@ -249,7 +261,11 @@ macro_rules! impl_ref_conversions_for {
                 Ok(Some(value))
             }
 
-            fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where
+                Self: 'call,
+            {
+                let sexp = root.get();
                 optional_native_scalar::<$t, Self>(sexp, || None)
             }
         }

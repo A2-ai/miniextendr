@@ -133,7 +133,7 @@ fn tuple_metadata_keeps_field_shapes_and_owned_positions() {
 
 #[cfg(feature = "either")]
 #[test]
-fn either_metadata_takes_both_arms_and_marks_the_top_level() {
+fn either_metadata_takes_both_arms_and_marks_nested_conversions() {
     use crate::either_impl::Either;
     type MutLeft = Either<&'static mut i32, String>;
     let mutable = <&mut i32>::NATIVE_BORROW;
@@ -157,9 +157,9 @@ fn either_metadata_takes_both_arms_and_marks_the_top_level() {
     assert!(NativeBorrow::selects(
         <crate::Nullable<MutLeft>>::NATIVE_BORROW
     ));
-    // Inside a list or tuple the check takes both arms.
-    assert!(!NativeBorrow::selects(<(MutLeft,)>::NATIVE_BORROW));
-    assert!(!NativeBorrow::selects(
+    // List elements and tuple fields prepare their own arms too.
+    assert!(NativeBorrow::selects(<(MutLeft,)>::NATIVE_BORROW));
+    assert!(NativeBorrow::selects(
         <std::collections::HashMap<String, MutLeft>>::NATIVE_BORROW
     ));
     assert!(!NativeBorrow::selects(mutable));

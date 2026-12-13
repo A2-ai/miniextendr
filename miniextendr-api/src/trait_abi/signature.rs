@@ -99,15 +99,15 @@ impl<T> Argument<T> {
 
     /// Prepare the conversion for the second pass of the alias check, which
     /// learns the arm an `Either` takes (#1504).
-    pub fn prepare(&self, input: SEXP) -> Prepared<T>
+    pub fn prepare<'call>(&self, input: Root<'call>) -> Prepared<'call, T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp + 'call,
     {
         T::__mx_prepare(input)
     }
 
     /// Convert an argument the alias check may have prepared.
-    pub fn convert_prepared(&self, prepared: Prepared<T>, input: SEXP) -> Result<T, T::Error>
+    pub fn convert_prepared(&self, prepared: Prepared<'_, T>, input: SEXP) -> Result<T, T::Error>
     where
         T: TryFromSexp,
     {

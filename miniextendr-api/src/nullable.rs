@@ -114,8 +114,11 @@ where
         unsafe { <Option<T> as TryFromSexp>::__mx_try_from_rooted(root) }.map(Self)
     }
 
-    fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
-        <Option<T> as TryFromSexp>::__mx_prepare(sexp).map(Self, |e| e)
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        <Option<T> as TryFromSexp>::__mx_prepare(root).map(Self, |e| e)
     }
 
     fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
