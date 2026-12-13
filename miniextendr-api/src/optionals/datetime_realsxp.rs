@@ -30,7 +30,7 @@
 //! |---|---|---|
 //! | `T` scalar | NaN | `Err(SexpError::Na)` |
 //! | `Option<T>` scalar | NaN, `NULL` or a plain logical `NA` (#2305) | `Ok(None)` |
-//! | `Vec<T>` | NaN at element `i` | batched `Err(InvalidValue("NA is not allowed (element i)"))`, 1-based |
+//! | `Vec<T>` | NaN at element `i` | `SexpError::Elements` with `NA is not allowed (element i)`, 1-based |
 //! | `Vec<Option<T>>` | NaN at element `i` | `None` element |
 //!
 //! ## Not applicable (stay hand-rolled)

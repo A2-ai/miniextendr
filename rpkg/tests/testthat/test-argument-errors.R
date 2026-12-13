@@ -144,6 +144,15 @@ test_that("no_na, inherits and choices failures are argument errors", {
   expect_equal(conditionCall(e), quote(miniextendr:::arg_error_named_checks(x, "medium")))
 })
 
+test_that("multiple-choice errors carry all failing positions", {
+  e <- caught(match_arg_multi_mode(c(a = "Fast", b = "bad", c = "Debug", d = "no")))
+  expect_identical(e$index, c(2L, 4L))
+  e <- caught(match_arg_multi_mode(c("bad", "Fast", NA_character_)))
+  expect_identical(e$index, c(1L, 3L))
+  expect_match(conditionMessage(e), "must not be NA", fixed = TRUE)
+  expect_false("index" %in% names(caught(match_arg_multi_mode(1L))))
+})
+
 test_that("match_arg and several_ok failures are argument errors", {
   e <- caught(match_arg_multi_mode(c("Fast", "zzz")))
   expect_identical(class(e), layers)
@@ -444,6 +453,7 @@ test_that("a vector conversion lists every bad element, 1-based and batched", {
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "counts")
   expect_identical(e$rust_type, "Vec<u16>")
+  expect_identical(e$index, c(1L, 2L, 4L))
   expect_identical(
     conditionMessage(e),
     paste0(
@@ -454,8 +464,10 @@ test_that("a vector conversion lists every bad element, 1-based and batched", {
   # No 0-based index and no Rust type in the text.
   expect_no_match(conditionMessage(e), "index|Vec<|conversion failed")
   # Past ten failures the rest are counted.
+  e <- caught(miniextendr:::arg_error_u16s(rep(70000, 12)))
+  expect_identical(e$index, 1:12)
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_u16s(rep(70000, 12)))),
+    conditionMessage(e),
     paste0(
       "'counts' must be non-negative integer or whole-number numeric: ",
       "value out of range (elements 1, 2, 3, 4, 5, 6, 7, 8, 9, 10); and 2 more"

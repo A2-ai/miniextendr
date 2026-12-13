@@ -148,6 +148,7 @@ pub trait Convert {
     fn custom(&self, previous: Tracked, value: RefusingValue);
     fn rooted(&self, values: miniextendr_api::RCow<'_, i32>);
     fn other(&self, other: &Self);
+    fn batch(&self, counts: Vec<u16>);
 }
 impl Convert for Host {
     fn number(&self, _: i32) {
@@ -157,6 +158,9 @@ impl Convert for Host {
         panic!("conversion must refuse the input");
     }
     fn rooted(&self, _: miniextendr_api::RCow<'_, i32>) {
+        panic!("conversion must refuse the input");
+    }
+    fn batch(&self, _: Vec<u16>) {
         panic!("conversion must refuse the input");
     }
     fn other(&self, _: &Self) {
@@ -173,6 +177,7 @@ pub trait ConvertGeneric<T> {
     }
     fn rooted(&self, values: miniextendr_api::RCow<'_, i32>);
     fn other(&self, other: &Self);
+    fn batch(&self, counts: Vec<u16>);
 }
 #[miniextendr_api::miniextendr(env, noexport)]
 impl ConvertGeneric<i32> for Host {
@@ -182,12 +187,15 @@ impl ConvertGeneric<i32> for Host {
     fn rooted(&self, _renamed: miniextendr_api::RCow<'_, i32>) {
         panic!("conversion must refuse the input");
     }
+    fn batch(&self, _renamed: Vec<u16>) {
+        panic!("conversion must refuse the input");
+    }
     fn other(&self, _renamed: &Self) {
         panic!("conversion must refuse the input");
     }
 }
 
-fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 4]) {
+fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 5]) {
     use miniextendr_api::RValue;
     unsafe {
         let scope = ProtectScope::new();
@@ -203,6 +211,12 @@ fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 4]) {
                 vec![text],
             ),
             (shims[3], "other", "&Self", vec![text]),
+            (
+                shims[4],
+                "counts",
+                "Vec<u16>",
+                vec![scope.protect(vec![1_i32, -1, 2, 70000].into_sexp()).get()],
+            ),
         ] {
             ERROR_DROPPED.store(false, Ordering::SeqCst);
             ARG_DROPPED.store(false, Ordering::SeqCst);
@@ -232,6 +246,10 @@ fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 4]) {
                 );
             }
             assert!(parts.message.contains(param), "{}", parts.message);
+            if param == "counts" {
+                assert!(fields.iter().any(|(key, value)| key == "index"
+                    && matches!(value, RValue::Integer(v) if v == &[Some(2), Some(4)])));
+            }
             if param == "value" {
                 assert_eq!(parts.class, ["test_refusal", "linked_package_error"]);
                 assert!(
@@ -252,7 +270,13 @@ fn check_generated_shims(shims: [miniextendr_api::abi::mx_meth; 4]) {
 fn generated_shims_preserve_conversion_context_and_custom_conditions() {
     r_test_utils::with_r_thread(|| {
         let plain = __Convert_build_vtable::<Host>();
-        check_generated_shims([plain.number, plain.custom, plain.rooted, plain.other]);
+        check_generated_shims([
+            plain.number,
+            plain.custom,
+            plain.rooted,
+            plain.other,
+            plain.batch,
+        ]);
         let entry = miniextendr_api::registry::MX_TRAIT_DISPATCH
             .iter()
             .find(|entry| entry.trait_tag == TAG_ConvertGeneric)
@@ -263,6 +287,7 @@ fn generated_shims_preserve_conversion_context_and_custom_conditions() {
             generic.custom,
             generic.rooted,
             generic.other,
+            generic.batch,
         ]);
     });
 }

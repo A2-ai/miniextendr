@@ -5,7 +5,7 @@
 //!
 //! Extends the #1143 string-parse batching to the numeric-coercion paths (#1192):
 //! instead of bailing on the first failing element, the shells walk the whole
-//! vector and return one batched `SexpError::InvalidValue` via `BatchedErrors`
+//! vector and return one batched `SexpError::Elements` via `BatchedErrors`
 //! (capped at 10 + "and N more"). Each distinct reason is listed once with the
 //! 1-based positions of the elements that failed with it, as R numbers them:
 //! `value out of range (elements 1, 3)`. The per-element coercion error is
@@ -20,12 +20,12 @@ use std::collections::{BTreeSet, HashSet};
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::into_r::IntoR;
 
-/// The batched message behind an `InvalidValue`, without `Display`'s
+/// The message behind `SexpError::Elements`, without `Display`'s
 /// `invalid value: ` prefix.
 fn batched_message(err: SexpError) -> String {
     match err {
-        SexpError::InvalidValue(msg) => msg,
-        other => panic!("expected a batched InvalidValue, got {other:?}"),
+        SexpError::Elements { error, .. } => error.r_reason(false),
+        other => panic!("expected SexpError::Elements, got {other:?}"),
     }
 }
 

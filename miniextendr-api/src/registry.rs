@@ -3495,10 +3495,12 @@ pub(crate) const ARG_CHECK_HELPERS: [&str; 3] =
 /// author's message and a caller call, an S3 frame, or NULL for `call = none`.
 #[cfg(not(target_arch = "wasm32"))]
 const ARG_ERROR_HELPER: &str = r#"# Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what)) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what), index = NULL) {
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
+  fields <- list(message = message, call = call, kind = "conversion", param = param)
+  if (length(index)) fields$index <- unname(index)
   stop(structure(
-    list(message = message, call = call, kind = "conversion", param = param),
+    fields,
     class = c(.miniextendr_conversion_error_class, "rust_error", "simpleError", "error", "condition")
   ))
 }
@@ -3597,11 +3599,11 @@ const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
   bad <- which(is.na(i) | i == 0L)
   if (anyNA(arg[bad])) .miniextendr_arg_error(arg_name, ""#,
     crate::match_arg::match_arg_wording!(is_na),
-    r#"", call)
+    r#"", call, index = bad)
   if (length(bad)) {
     .miniextendr_arg_error(arg_name, sprintf("element %d (\"%s\") "#,
     crate::match_arg::match_arg_wording!(not_a_choice),
-    r#" %s%s", bad[[1L]], arg[[bad[[1L]]]], paste(dQuote(choices, FALSE), collapse = ", "), listed), call)
+    r#" %s%s", bad[[1L]], arg[[bad[[1L]]]], paste(dQuote(choices, FALSE), collapse = ", "), listed), call, index = bad)
   }
   choices[i]
 }

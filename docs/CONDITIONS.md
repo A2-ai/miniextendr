@@ -636,6 +636,15 @@ the condition class and inspect `e$param` to identify the argument. R-side
 argument checks use the same condition classes (#1591). See
 [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors).
 
+For batched argument conversions, `e$index` contains all failing positions,
+numbered from one. A numeric conversion can name ten failures and count the
+rest in its message. A multiple-choice argument can name just the first
+invalid choice. In both cases the field lists every failure. A nested list
+reports the failing outer positions. The field is an integer vector, or a
+double vector if a position exceeds R's integer range. A check that supplies
+its own `index` field keeps it. Checks on the whole argument, such as a
+wrong input type, do not add a position.
+
 It classes failed return conversions too: every `IntoR::Error` implements
 `RConditionData`, so a failed conversion raises its message, classes and
 fields with `kind = "result_err"` (#2272). `RSerdeError`, the error of

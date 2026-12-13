@@ -340,7 +340,10 @@ fn assert_element_refusal<T: std::fmt::Debug>(
     fields: &[&str],
 ) {
     match result {
-        Err(SexpError::Condition(e)) => {
+        Err(SexpError::Elements { error, .. }) => {
+            let SexpError::Condition(e) = *error else {
+                panic!("expected a classed batch");
+            };
             assert_eq!(e.message_str(), message);
             assert_eq!(e.classes(), classes);
             let names: Vec<&str> = e.fields().iter().map(|(name, _)| name.as_str()).collect();
@@ -389,8 +392,8 @@ fn vector_and_handle_newtypes_check_list_elements() {
                 unchecked,
             );
             assert!(
-                matches!(bad_rows, Err(SexpError::InvalidValue(ref message))
-                if message == "NA is not allowed (element 2) (rows 1, 3)"),
+                matches!(bad_rows, Err(SexpError::Elements { ref error, ref index })
+                if index == &[1, 3] && error.r_reason(false) == "NA is not allowed (element 2) (rows 1, 3)"),
                 "{bad_rows:?}"
             );
 
@@ -566,8 +569,8 @@ fn vec_of_list_reads_lists_only() {
             let (value, _) =
                 convert_elements::<Vec<List>>("list(list(1), 2, pairlist(a = 1), NULL)", unchecked);
             match value {
-                Err(SexpError::InvalidValue(message)) => assert_eq!(
-                    message,
+                Err(SexpError::Elements { error, .. }) => assert_eq!(
+                    error.r_reason(false),
                     "expected list, got numeric (element 2); expected list, got pairlist, \
                      convert it with as.list() (element 3); expected list, got NULL (element 4)"
                 ),
@@ -577,8 +580,11 @@ fn vec_of_list_reads_lists_only() {
             let (value, _) =
                 convert_elements::<Vec<Option<List>>>("list(NULL, list(), 'a')", unchecked);
             match value {
-                Err(SexpError::InvalidValue(message)) => {
-                    assert_eq!(message, "expected list, got character (element 3)")
+                Err(SexpError::Elements { error, .. }) => {
+                    assert_eq!(
+                        error.r_reason(false),
+                        "expected list, got character (element 3)"
+                    )
                 }
                 other => panic!("expected the type error, got {other:?}"),
             }
@@ -632,7 +638,9 @@ fn vec_of_list_newtype_argument_error() {
             .flatten()
             .map(|(name, _)| name.as_str())
             .collect();
-        assert_eq!(names, ["param", "rust_type", "what"]);
+        assert_eq!(names, ["param", "rust_type", "what", "index"]);
+        assert!(matches!(&parts.data.unwrap()[3].1,
+            miniextendr_api::RValue::Integer(v) if v == &[Some(1), Some(2)]));
     });
 }
 

@@ -579,6 +579,15 @@ pub enum SexpError {
     Na(SexpNaError),
     /// Value is syntactically valid but semantically invalid (e.g. parse error).
     InvalidValue(String),
+    /// A failed vector, list, tuple or row conversion. The message on
+    /// `error` lists at most ten failures. All positions are available in
+    /// `index`, numbered from one as in R.
+    Elements {
+        /// The aggregate reason, including a check's classes and fields.
+        error: Box<SexpError>,
+        /// Every failing position in input order.
+        index: Vec<usize>,
+    },
     /// A required field was missing from a named list.
     MissingField(String),
     /// A named list has duplicate non-empty names.
@@ -919,6 +928,7 @@ impl SexpError {
             SexpError::Length(e) => e.r_reason(expected_known),
             SexpError::Na(_) => "NA is not allowed".to_string(),
             SexpError::InvalidValue(msg) => msg.clone(),
+            SexpError::Elements { error, .. } => error.r_reason(expected_known),
             SexpError::MissingField(name) => format!("missing field '{name}'"),
             SexpError::DuplicateName(name) => format!("duplicate name '{name}'"),
             SexpError::MatchArg(e) => e.r_reason(expected_known),
@@ -948,6 +958,37 @@ impl SexpError {
         }
     }
 
+    /// The one-based positions to report on the R condition. A nested
+    /// collection reports its outer positions. An Either can fail on
+    /// distinct elements in both arms of the same input.
+    pub(crate) fn element_indices(&self) -> std::borrow::Cow<'_, [usize]> {
+        use std::borrow::Cow;
+        match self {
+            Self::Elements { index, .. } => Cow::Borrowed(index),
+            Self::MatchArg(e) => Cow::Borrowed(e.element_indices()),
+            #[cfg(feature = "either")]
+            Self::EitherConversion {
+                left_error,
+                right_error,
+            } => {
+                let left = left_error.element_indices();
+                let right = right_error.element_indices();
+                if left.is_empty() {
+                    return right;
+                }
+                if right.is_empty() {
+                    return left;
+                }
+                let mut both = left.into_owned();
+                both.extend_from_slice(&right);
+                both.sort_unstable();
+                both.dedup();
+                Cow::Owned(both)
+            }
+            _ => Cow::Borrowed(&[]),
+        }
+    }
+
     /// The [`SexpError::Condition`] refusals whose reasons
     /// [`r_reason`](Self::r_reason) reports, left arm first: the error itself
     /// when it is one, and inside an `Either` the refusals of the arm (or
@@ -956,6 +997,7 @@ impl SexpError {
     pub(crate) fn reported_conditions(&self) -> Vec<&crate::condition::RError> {
         match self {
             SexpError::Condition(e) => vec![e],
+            SexpError::Elements { error, .. } => error.reported_conditions(),
             #[cfg(feature = "either")]
             SexpError::EitherConversion {
                 left_error,
@@ -996,6 +1038,7 @@ impl std::fmt::Display for SexpError {
             SexpError::Class(e) => write!(f, "{}", e),
             SexpError::Length(e) => write!(f, "{}", e),
             SexpError::Na(e) => write!(f, "{}", e),
+            SexpError::Elements { error, .. } => write!(f, "{error}"),
             SexpError::InvalidValue(msg) => write!(f, "invalid value: {}", msg),
             SexpError::MissingField(name) => write!(f, "missing field: {}", name),
             SexpError::DuplicateName(name) => write!(f, "duplicate name in list: {:?}", name),
@@ -1022,6 +1065,7 @@ impl std::error::Error for SexpError {
             SexpError::Length(e) => Some(e),
             SexpError::Na(e) => Some(e),
             SexpError::InvalidValue(_) => None,
+            SexpError::Elements { error, .. } => Some(error.as_ref()),
             SexpError::MissingField(_) => None,
             SexpError::DuplicateName(_) => None,
             SexpError::MatchArg(e) => Some(e),
@@ -2562,7 +2606,7 @@ impl TryFromSexpCoerced for Vec<Option<f64>> {
 /// Helper to coerce a slice element-wise into a Vec.
 ///
 /// Walks the whole slice, accumulating every per-element coercion failure into
-/// one batched [`SexpError::InvalidValue`] via [`BatchedErrors`]
+/// one [`SexpError::Elements`] via [`BatchedErrors`]
 /// (`value out of range (elements 2, 3)`) instead of bailing on the first
 /// `Err`. The happy path allocates nothing for diagnostics, and a large
 /// all-failing slice never builds more than [`BATCHED_ERROR_CAP`] messages.
@@ -3397,8 +3441,8 @@ pub(crate) use impl_vec_option_try_from_sexp_list;
 /// drifting from the inbound [`BatchedErrors`] path.
 pub(crate) const BATCHED_ERROR_CAP: usize = 10;
 
-/// Bounded accumulator that folds per-element conversion failures into one
-/// batched [`SexpError::InvalidValue`], with the elements numbered as R
+/// Accumulator that folds per-element conversion failures into one
+/// [`SexpError::Elements`], with the elements numbered as R
 /// counts them (1-based).
 ///
 /// Backs every vector conversion that walks its input: `Vec<T>` /
@@ -3410,11 +3454,9 @@ pub(crate) const BATCHED_ERROR_CAP: usize = 10;
 /// each failure here with its 0-based index; the message says where each one
 /// is, `(element 2)`.
 ///
-/// Only the first [`BATCHED_ERROR_CAP`] failures are retained; every later
-/// failure is counted but its closure is never invoked. This keeps an
-/// all-failing N-element vector from materialising N `String`s just to
-/// discard all but 10: the memory held is bounded regardless of input size.
-/// The remainder is summarized as `"; and N more"`.
+/// Retain all one-based positions for `e$index`. Build reason strings only
+/// for the first [`BATCHED_ERROR_CAP`] failures, so even an all-failing vector
+/// needs at most ten formatted strings. The rest contribute to the count.
 ///
 /// Two foldings:
 /// - [`into_element_error`](Self::into_element_error): each entry is the
@@ -3430,10 +3472,10 @@ pub(crate) const BATCHED_ERROR_CAP: usize = 10;
 /// as `e$rust_type` (#1591).
 #[derive(Default)]
 pub(crate) struct BatchedErrors {
-    /// `(0-based index, reason or value)` of the first [`BATCHED_ERROR_CAP`]
-    /// failures.
-    listed: Vec<(usize, String)>,
-    total: usize,
+    /// One-based positions, including those omitted from the message.
+    index: Vec<usize>,
+    /// Reasons or values for the first positions, in the same order.
+    listed: Vec<String>,
 }
 
 impl BatchedErrors {
@@ -3444,29 +3486,37 @@ impl BatchedErrors {
     #[inline]
     pub fn push(&mut self, index: usize, item: impl FnOnce() -> String) {
         if self.listed.len() < BATCHED_ERROR_CAP {
-            self.listed.push((index, item()));
+            self.listed.push(item());
         }
-        self.total += 1;
+        self.index.push(index + 1);
     }
 
     /// Whether any failure has been recorded.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.total == 0
+        self.index.is_empty()
     }
 
     /// Append the `"; and N more"` tail when failures past the cap were counted.
     fn write_more_tail(&self, msg: &mut String) {
-        if self.total > self.listed.len() {
+        if self.index.len() > self.listed.len() {
             use std::fmt::Write;
-            let _ = write!(msg, "; and {} more", self.total - self.listed.len());
+            let _ = write!(msg, "; and {} more", self.index.len() - self.listed.len());
+        }
+    }
+
+    fn finish(self, error: SexpError) -> SexpError {
+        SexpError::Elements {
+            error: Box::new(error),
+            index: self.index,
         }
     }
 
     /// Fold the recorded `(index, reason)` failures into one
-    /// [`SexpError::InvalidValue`]; see [`element_message`](Self::element_message).
+    /// [`SexpError::Elements`]. See [`element_message`](Self::element_message).
     pub fn into_element_error(self) -> SexpError {
-        SexpError::InvalidValue(self.element_message())
+        let message = self.element_message();
+        self.finish(SexpError::InvalidValue(message))
     }
 
     /// The message behind [`into_element_error`](Self::into_element_error):
@@ -3479,9 +3529,9 @@ impl BatchedErrors {
     }
 
     fn position_message(&self, position: &str) -> String {
-        debug_assert!(self.total > 0, "batching zero conversion errors");
+        debug_assert!(!self.index.is_empty(), "batching zero conversion errors");
         let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
-        for (index, reason) in &self.listed {
+        for (index, reason) in self.index.iter().zip(&self.listed) {
             match groups.iter_mut().find(|(r, _)| *r == reason.as_str()) {
                 Some((_, indices)) => indices.push(*index),
                 None => groups.push((reason.as_str(), vec![*index])),
@@ -3500,7 +3550,7 @@ impl BatchedErrors {
     }
 
     /// Fold recorded `(0-based index, offending value)` pairs into one
-    /// [`SexpError::InvalidValue`] that shows the values and where they are:
+    /// [`SexpError::Elements`] that shows the values and where they are:
     ///
     /// `<what> value(s): "n/a", "<0.1" (elements 2, 5)`
     ///
@@ -3508,15 +3558,16 @@ impl BatchedErrors {
     /// and element numbers are 1-based, as R counts them. Past the cap, the
     /// `"; and N more"` tail matches [`into_element_error`](Self::into_element_error).
     pub fn into_value_error(self, what: &str) -> SexpError {
-        SexpError::InvalidValue(self.value_message(what))
+        let message = self.value_message(what);
+        self.finish(SexpError::InvalidValue(message))
     }
 
     /// The message behind [`into_value_error`](Self::into_value_error).
     fn value_message(&self, what: &str) -> String {
         use std::fmt::Write;
-        debug_assert!(self.total > 0, "batching zero rejected values");
+        debug_assert!(!self.index.is_empty(), "batching zero rejected values");
         let mut msg = format!("{what} value(s): ");
-        for (k, (_, value)) in self.listed.iter().enumerate() {
+        for (k, value) in self.listed.iter().enumerate() {
             if k > 0 {
                 msg.push_str(", ");
             }
@@ -3525,14 +3576,14 @@ impl BatchedErrors {
         push_positions(
             &mut msg,
             "element",
-            self.listed.iter().map(|(index, _)| *index),
+            self.index.iter().copied().take(self.listed.len()),
         );
         self.write_more_tail(&mut msg);
         msg
     }
 }
 
-/// Append ` (element 2)` / ` (elements 2, 5)` for the given 0-based indices,
+/// Append ` (element 2)` / ` (elements 2, 5)` for the given 1-based indices,
 /// numbered as R counts them. The one spelling of an element position in a
 /// conversion message.
 fn push_positions(msg: &mut String, position: &str, indices: impl ExactSizeIterator<Item = usize>) {
@@ -3544,7 +3595,7 @@ fn push_positions(msg: &mut String, position: &str, indices: impl ExactSizeItera
         if k > 0 {
             msg.push_str(", ");
         }
-        let _ = write!(msg, "{}", index + 1);
+        let _ = write!(msg, "{index}");
     }
     msg.push(')');
 }
@@ -3561,7 +3612,7 @@ fn push_positions(msg: &mut String, position: &str, indices: impl ExactSizeItera
 /// one (the type's own words for a value refused as an argument), else by its
 /// message; any other error by [`SexpError::r_reason`].
 ///
-/// With no refusal among the failures the error is the batch's
+/// Inside [`SexpError::Elements`], a batch with no refusal carries an
 /// [`SexpError::InvalidValue`]. With one, it is a [`SexpError::Condition`]
 /// with the batch's message, the classes of every refusal (in the order they
 /// first occur) and their fields (the first of each name), so a handler for a
@@ -3604,17 +3655,15 @@ impl ElementErrors {
         if self.batch.is_empty() {
             return Ok(values);
         }
+        let message = self.batch.position_message(position);
         if !self.refused {
-            return Err(SexpError::InvalidValue(
-                self.batch.position_message(position),
-            ));
+            return Err(self.batch.finish(SexpError::InvalidValue(message)));
         }
-        let mut error =
-            crate::condition::RError::new(self.batch.position_message(position)).class(self.class);
+        let mut error = crate::condition::RError::new(message).class(self.class);
         for (name, value) in self.data {
             error = error.data(name, value);
         }
-        Err(SexpError::Condition(error))
+        Err(self.batch.finish(SexpError::Condition(error)))
     }
 }
 
@@ -3660,7 +3709,7 @@ pub(crate) fn map_vecsxp_batched_as<U>(
 /// per-element failure, as [`BatchedErrors`] writes it.
 pub(crate) fn element_position(index: usize) -> String {
     let mut s = String::new();
-    push_positions(&mut s, "element", std::iter::once(index));
+    push_positions(&mut s, "element", std::iter::once(index + 1));
     s
 }
 
