@@ -519,7 +519,7 @@ pub use bitflags_impl::{Flags, RFlags};
 #[cfg(feature = "bitvec")]
 pub mod bitvec_impl;
 #[cfg(feature = "bitvec")]
-pub use bitvec_impl::{BitVec, Lsb0, Msb0, RBitVec};
+pub use bitvec_impl::{BitVec, Lsb0, Msb0, RBitVec, RBitVecNA};
 // endregion
 
 // region: Formatting

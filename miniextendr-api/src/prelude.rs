@@ -305,11 +305,12 @@ pub use crate::RFlags;
 #[cfg(feature = "bitflags")]
 pub use bitflags;
 
-// --- bitvec ---
+// region: bitvec
 #[cfg(feature = "bitvec")]
-pub use crate::RBitVec;
+pub use crate::{RBitVec, RBitVecNA};
 #[cfg(feature = "bitvec")]
 pub use bitvec;
+// endregion
 
 // --- borsh ---
 #[cfg(feature = "borsh")]

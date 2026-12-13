@@ -44,15 +44,16 @@
 //!
 //! # NA Handling
 //!
-//! NA values in logical vectors cause an error during conversion to `RBitVec`.
-//! Use `RBitVecNA` (with `Option<bool>` semantics) if you need to preserve NA values.
+//! [`RBitVec`] and `BitVec<u8, Msb0>` reject missing values. Use [`RBitVecNA`]
+//! to preserve each `NA` as `None`. With `Option<RBitVecNA>`, only R's `NULL`
+//! becomes an absent vector. A single `NA` is a vector of length one.
 
 pub use bitvec::order::{Lsb0, Msb0};
 pub use bitvec::vec::BitVec;
 
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp, impl_option_try_from_sexp};
-use crate::into_r::IntoR;
-use crate::{SEXP, SEXPTYPE, SexpExt};
+use crate::into_r::{IntoR, alloc_r_vector, into_r_infallible};
+use crate::{RLogical, SEXP, SEXPTYPE, SexpExt};
 
 /// Standard bit vector type for R interop.
 ///
@@ -212,6 +213,129 @@ impl IntoR for Option<BitVec<u8, Msb0>> {
         }
     }
 }
+// endregion
+
+// region: NA-preserving logical vectors
+
+/// A packed R logical vector with one value bit and one missingness bit per element.
+///
+/// Both bit vectors use [`RBitVec`] ordering and always have the same length.
+/// Collect `Option<bool>` values to build a vector and use [`iter`](Self::iter)
+/// to read them back. Each `None` corresponds to one R `NA`.
+///
+/// ```
+/// use miniextendr_api::prelude::RBitVecNA;
+///
+/// let mut bits: RBitVecNA = [Some(true), None, Some(false)].into_iter().collect();
+/// assert_eq!(bits.na_mask().count_ones(), 1);
+/// bits.set(1, Some(true));
+/// assert_eq!(bits.values().count_ones(), 2);
+/// assert_eq!(bits.iter().collect::<Vec<_>>(), [Some(true), Some(true), Some(false)]);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RBitVecNA {
+    values: RBitVec,
+    na_mask: RBitVec,
+}
+
+impl RBitVecNA {
+    /// Create an empty logical vector.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of elements, including missing values.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether this vector has no elements.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Packed values with a set bit for each `TRUE`. Missing values have a clear bit.
+    pub fn values(&self) -> &RBitVec {
+        &self.values
+    }
+
+    /// Packed mask with a set bit for each `NA`.
+    pub fn na_mask(&self) -> &RBitVec {
+        &self.na_mask
+    }
+
+    /// Append a logical value, using `None` for `NA`.
+    pub fn push(&mut self, value: Option<bool>) {
+        self.values.push(value.unwrap_or(false));
+        self.na_mask.push(value.is_none());
+    }
+
+    /// Replace the value at a zero-based index, using `None` for `NA`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index >= self.len()`.
+    pub fn set(&mut self, index: usize, value: Option<bool>) {
+        self.values.set(index, value.unwrap_or(false));
+        self.na_mask.set(index, value.is_none());
+    }
+
+    /// Read the logical values in order, yielding `None` for each `NA`.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<bool>> + DoubleEndedIterator {
+        self.values
+            .iter()
+            .by_vals()
+            .zip(self.na_mask.iter().by_vals())
+            .map(|(value, missing)| (!missing).then_some(value))
+    }
+}
+
+impl FromIterator<Option<bool>> for RBitVecNA {
+    fn from_iter<I: IntoIterator<Item = Option<bool>>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        let capacity = iter.size_hint().0;
+        let mut bits = Self {
+            values: RBitVec::with_capacity(capacity),
+            na_mask: RBitVec::with_capacity(capacity),
+        };
+        for value in iter {
+            bits.push(value);
+        }
+        bits
+    }
+}
+
+impl TryFromSexp for RBitVecNA {
+    type Error = SexpError;
+    const __MX_EXPECTATION: Option<&'static str> = Some("a logical vector");
+
+    fn __mx_has_na(&self) -> bool {
+        self.na_mask.any()
+    }
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        let slice = <&[RLogical]>::try_from_sexp(sexp)?;
+        Ok(slice
+            .iter()
+            .copied()
+            .map(RLogical::to_option_bool)
+            .collect())
+    }
+}
+
+impl_option_try_from_sexp!(RBitVecNA);
+
+into_r_infallible!(RBitVecNA, |bits| {
+    // Fill every slot from the two equal-length bit vectors without allocating in R.
+    let (sexp, dst) = unsafe { alloc_r_vector::<RLogical>(bits.len()) };
+    for (slot, value) in dst.iter_mut().zip(bits.iter()) {
+        slot.write(value.map_or(RLogical::NA, RLogical::from));
+    }
+    sexp
+});
+
+into_r_infallible!(Option<RBitVecNA>, |bits| bits
+    .map_or_else(SEXP::nil, IntoR::into_sexp));
 // endregion
 
 // region: Helper functions

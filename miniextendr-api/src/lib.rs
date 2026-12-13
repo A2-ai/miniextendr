@@ -146,7 +146,7 @@
 //! | `num-complex` | `Complex<f64>` | `complex` | Native R complex support |
 //! | `indexmap` | `IndexMap<String, T>` | named `list` | Preserves insertion order |
 //! | `bitflags` | `RFlags<T>` | `integer` | Bitflags ↔ integer |
-//! | `bitvec` | `RBitVec` | `logical` | Bit vectors ↔ logical |
+//! | `bitvec` | `RBitVec`, `RBitVecNA` | `logical` | Packed logical vectors, optionally preserving `NA` |
 //! | `tinyvec` | `TinyVec<[T; N]>`, `ArrayVec<[T; N]>` | vectors | Small-vector optimization |
 //!
 //! ### Matrix & Array Libraries
@@ -1196,7 +1196,7 @@ pub use optionals::{Flags, RFlags};
 #[cfg(feature = "bitvec")]
 pub use optionals::bitvec_impl;
 #[cfg(feature = "bitvec")]
-pub use optionals::{BitVec, Lsb0, Msb0, RBitVec};
+pub use optionals::{BitVec, Lsb0, Msb0, RBitVec, RBitVecNA};
 
 #[cfg(feature = "tabled")]
 pub use optionals::tabled_impl;
