@@ -1449,38 +1449,8 @@ crate::impl_altreal_from_data!(DVector<f64>, dataptr);
 crate::impl_altinteger_from_data!(DVector<i32>, dataptr);
 
 use crate::altrep::RegisterAltrep;
+use crate::altrep_impl::builtins::impl_register_altrep_builtin;
 
-impl RegisterAltrep for DVector<f64> {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <DVector<f64> as crate::altrep_data::InferBase>::make_class(
-                    c"nalgebra_DVector_f64".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe { <DVector<f64> as crate::altrep_data::InferBase>::install_methods(cls) };
-            cls
-        })
-    }
-}
-
-impl RegisterAltrep for DVector<i32> {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <DVector<i32> as crate::altrep_data::InferBase>::make_class(
-                    c"nalgebra_DVector_i32".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe { <DVector<i32> as crate::altrep_data::InferBase>::install_methods(cls) };
-            cls
-        })
-    }
-}
+impl_register_altrep_builtin!(DVector<f64>, "nalgebra_DVector_f64");
+impl_register_altrep_builtin!(DVector<i32>, "nalgebra_DVector_i32");
 // endregion

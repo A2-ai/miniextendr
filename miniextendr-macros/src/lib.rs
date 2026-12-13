@@ -4203,9 +4203,9 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             }
         }
 
-        /// R runs this hook during DLL removal, before releasing the library
-        /// to the system loader. Namespace unload reaches it when the package
-        /// or its loader explicitly unloads the DLL.
+        /// R can call this hook during explicit DLL removal, before asking
+        /// the system loader to release the image. Strict symbol lookup can
+        /// prevent R from finding the hook, so reloads must work without it.
         ///
         /// # Safety
         ///

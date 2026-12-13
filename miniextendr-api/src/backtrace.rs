@@ -4,8 +4,9 @@
 //! linked into this package. The closure lives in the package DLL. Remove it
 //! before the loader can unmap the image. Other DLLs can link their own runtime.
 //!
-//! Package initialization installs the hook and `R_unload_<pkg>` removes it
-//! through `thread::miniextendr_runtime_shutdown`. Both calls are idempotent.
+//! Package initialization installs the hook. If R resolves `R_unload_<pkg>`,
+//! it removes the hook through `thread::miniextendr_runtime_shutdown`. Both
+//! calls are idempotent. R can skip the unload hook with strict symbol lookup.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};

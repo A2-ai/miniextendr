@@ -4,7 +4,7 @@
 //! This file contains two crate-private declarative macros that are *not*
 //! `#[macro_export]`ed: `impl_builtin_altrep_family!` (emits the family impl
 //! plus linkme registration) and `impl_register_altrep_builtin!` (emits the
-//! `RegisterAltrep` impl with the cached `OnceLock` class handle).
+//! `RegisterAltrep` impl with a per-load `ClassCell`).
 //!
 //! User crates do not invoke these macros directly — they call
 //! `impl_alt<family>_from_data!` plus a hand-rolled `RegisterAltrep` impl, or
@@ -540,7 +540,7 @@ impl_builtin_altrep_family!(
 //   #[derive(miniextendr_api::Altrep)]
 //   pub struct MyVec(pub Vec<i32>);
 //
-// Each type uses a static OnceLock to cache the ALTREP class handle, which is
+// Each type uses a static ClassCell to cache the ALTREP class handle, which is
 // registered on first use with the current package's name (from `AltrepPkgName`).
 
 use crate::altrep::RegisterAltrep;
@@ -550,9 +550,9 @@ macro_rules! impl_register_altrep_builtin {
     ($ty:ty, $class_name:expr) => {
         impl RegisterAltrep for $ty {
             fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-                use std::sync::OnceLock;
-                static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-                *CLASS.get_or_init(|| {
+                use crate::altrep::ClassCell;
+                static CLASS: ClassCell = ClassCell::new();
+                CLASS.get_or_init(|| {
                     // Class name as null-terminated C string
                     const CLASS_NAME: &[u8] = concat!($class_name, "\0").as_bytes();
                     let cls = unsafe {
@@ -571,7 +571,7 @@ macro_rules! impl_register_altrep_builtin {
     };
 }
 
-pub(super) use impl_register_altrep_builtin;
+pub(crate) use impl_register_altrep_builtin;
 
 // Vec types - RegisterAltrep only (IntoR exists elsewhere, copies data)
 impl_register_altrep_builtin!(Vec<i32>, "Vec_i32");

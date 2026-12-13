@@ -44,7 +44,9 @@ use crate::sys::altrep::{
     R_make_altlogical_class, R_make_altraw_class, R_make_altreal_class, R_make_altstring_class,
 };
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::CStr;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// Base type for ALTREP vectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,9 +107,57 @@ pub trait RegisterAltrep {
     /// The implementation should:
     /// 1. Create the class handle via `R_make_alt*` (or via `InferBase::make_class`)
     /// 2. Install methods via `install_*` functions from `altrep_bridge`
-    /// 3. Cache the result: in a `static OnceLock` for a concrete type, through
+    /// 3. Cache the result in a static [`ClassCell`] for a concrete type or through
     ///    [`generic_altrep_class`] for a generic one
     fn get_or_init_class() -> R_altrep_class_t;
+}
+
+/// An ALTREP class cached for one load of this DLL.
+///
+/// Use one static cell per concrete class. R resets the methods on DLL
+/// removal even when the OS keeps the image mapped. Package initialization
+/// clears these cells before registering classes with the new `DllInfo`.
+#[derive(Default)]
+pub struct ClassCell(AtomicPtr<crate::sexp::SEXPREC>);
+
+impl ClassCell {
+    /// An empty class cache.
+    pub const fn new() -> Self {
+        Self(AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    /// The registered class, if this DLL load has registered it yet.
+    pub(crate) fn get(&self) -> Option<R_altrep_class_t> {
+        let ptr = self.0.load(Ordering::Acquire);
+        (!ptr.is_null()).then(|| R_altrep_class_t { ptr: ptr.into() })
+    }
+
+    /// Return the cached class or make it and install its methods on R's main
+    /// thread. R itself preserves every class returned by `R_make_alt*_class`.
+    pub fn get_or_init(&'static self, init: impl FnOnce() -> R_altrep_class_t) -> R_altrep_class_t {
+        crate::with_r_thread(|| {
+            if let Some(class) = self.get() {
+                return class;
+            }
+            // Registration can allocate in R. Hold no borrow across it.
+            let class = init();
+            CLASS_CELLS.with_borrow_mut(|cells| cells.push(self));
+            self.0.store(class.ptr.into(), Ordering::Release);
+            class
+        })
+    }
+}
+
+/// Forget the previous registration without altering any existing ALTREP
+/// object or releasing R's class roots. Safe to repeat on the first load.
+pub(crate) fn clear_class_caches() {
+    CLASS_CELLS.with_borrow_mut(|cells| {
+        for cell in cells.drain(..) {
+            cell.0.store(std::ptr::null_mut(), Ordering::Release);
+        }
+    });
+    GENERIC_CLASSES.with_borrow_mut(HashMap::clear);
+    REGISTERED_CLASS_NAMES.with_borrow_mut(Vec::clear);
 }
 
 /// The ALTREP class of one instantiation of a generic type, registered on
@@ -132,16 +182,9 @@ pub fn generic_altrep_class<T>(name: impl FnOnce() -> String) -> R_altrep_class_
 where
     T: crate::altrep_data::InferBase + 'static,
 {
-    use std::collections::HashMap;
-
-    thread_local! {
-        static CLASSES: RefCell<HashMap<core::any::TypeId, R_altrep_class_t>> =
-            RefCell::new(HashMap::new());
-    }
-
     crate::with_r_thread(|| {
         let key = core::any::TypeId::of::<T>();
-        if let Some(class) = CLASSES.with_borrow(|classes| classes.get(&key).copied()) {
+        if let Some(class) = GENERIC_CLASSES.with_borrow(|classes| classes.get(&key).copied()) {
             return class;
         }
         let name = name();
@@ -158,7 +201,7 @@ where
         // class is checked against this one too.
         let class = unsafe { T::make_class(c_name.as_ptr(), crate::AltrepPkgName::as_ptr()) };
         unsafe { T::install_methods(class) };
-        CLASSES.with_borrow_mut(|classes| classes.insert(key, class));
+        GENERIC_CLASSES.with_borrow_mut(|classes| classes.insert(key, class));
         class
     })
 }
@@ -166,6 +209,11 @@ where
 // region: Runtime dispatch helper for class creation
 
 thread_local! {
+    // Class registration and cache resets run on R's main thread.
+    static CLASS_CELLS: RefCell<Vec<&'static ClassCell>> = const { RefCell::new(Vec::new()) };
+    static GENERIC_CLASSES: RefCell<HashMap<core::any::TypeId, R_altrep_class_t>> =
+        RefCell::new(HashMap::new());
+
     /// Records every ALTREP class name registered during `package_init()`.
     ///
     /// After all registrations complete, [`assert_altrep_class_uniqueness`]

@@ -1,9 +1,9 @@
 # Cross-session ALTREP serialization round-trips (saveRDS → callr::r → readRDS)
 #
 # These tests verify that ALTREP objects serialized in one R session can be
-# deserialized in a fresh session where miniextendr is loaded (ALTREP classes
-# re-registered at init) AND in sessions without the package (falls back to
-# the serialized state, which is a plain R vector).
+# deserialized in a fresh session whether the caller attaches miniextendr
+# first or lets readRDS() load its namespace. Both require the installed
+# package so R can find the registered classes.
 #
 # Every ALTREP type with serialization support should have a test here.
 
@@ -24,8 +24,8 @@ cross_session_with_pkg <- function(value) {
   }, args = list(path = tmp))
 }
 
-# Helper: cross-session round-trip WITHOUT package (plain R fallback)
-cross_session_without_pkg <- function(value) {
+# Let readRDS() load the namespace to look up the class.
+cross_session_autoload <- function(value) {
   tmp <- tempfile(fileext = ".rds")
   on.exit(unlink(tmp))
   saveRDS(value, tmp)
@@ -42,9 +42,9 @@ test_that("Vec<i32> cross-session round-trip", {
   expect_equal(loaded, 1:5)
 })
 
-test_that("Vec<i32> cross-session without package", {
+test_that("Vec<i32> cross-session without library()", {
   original <- iter_int_range(1L, 6L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(loaded, 1:5)
 })
 
@@ -54,9 +54,9 @@ test_that("Vec<f64> cross-session round-trip", {
   expect_equal(loaded, c(0, 1, 4, 9, 16))
 })
 
-test_that("Vec<f64> cross-session without package", {
+test_that("Vec<f64> cross-session without library()", {
   original <- iter_real_squares(5L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(loaded, c(0, 1, 4, 9, 16))
 })
 
@@ -70,9 +70,9 @@ test_that("Vec<bool> cross-session round-trip", {
   expect_false(loaded[2])
 })
 
-test_that("Vec<bool> cross-session without package", {
+test_that("Vec<bool> cross-session without library()", {
   original <- iter_logical_alternating(4L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 4L)
   expect_true(loaded[1])
   expect_false(loaded[2])
@@ -86,9 +86,9 @@ test_that("Vec<u8> cross-session round-trip", {
   expect_equal(loaded[4], as.raw(3))
 })
 
-test_that("Vec<u8> cross-session without package", {
+test_that("Vec<u8> cross-session without library()", {
   original <- iter_raw_bytes(4L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 4L)
   expect_equal(loaded[1], as.raw(0))
   expect_equal(loaded[4], as.raw(3))
@@ -100,9 +100,9 @@ test_that("Vec<String> cross-session round-trip", {
   expect_equal(loaded, c("item_0", "item_1", "item_2"))
 })
 
-test_that("Vec<String> cross-session without package", {
+test_that("Vec<String> cross-session without library()", {
   original <- iter_string_items(3L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(loaded, c("item_0", "item_1", "item_2"))
 })
 
@@ -116,9 +116,9 @@ test_that("Vec<Rcomplex> cross-session round-trip", {
   expect_equal(Im(loaded[3]), -2)
 })
 
-test_that("Vec<Rcomplex> cross-session without package", {
+test_that("Vec<Rcomplex> cross-session without library()", {
   original <- vec_complex_altrep(3L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 3L)
   expect_equal(Re(loaded[3]), 2)
   expect_equal(Im(loaded[3]), -2)
@@ -164,9 +164,9 @@ test_that("Box<[i32]> cross-session round-trip", {
   expect_equal(loaded, 1:5)
 })
 
-test_that("Box<[i32]> cross-session without package", {
+test_that("Box<[i32]> cross-session without library()", {
   original <- boxed_ints(5L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(loaded, 1:5)
 })
 
@@ -220,9 +220,9 @@ test_that("Range<i32> cross-session round-trip", {
   expect_equal(loaded[5], 5L)
 })
 
-test_that("Range<i32> cross-session without package", {
+test_that("Range<i32> cross-session without library()", {
   original <- range_int_altrep(1L, 6L)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 5L)
   expect_equal(loaded[1], 1L)
   expect_equal(loaded[5], 5L)
@@ -244,9 +244,9 @@ test_that("Range<f64> cross-session round-trip", {
   expect_equal(loaded[5], 4.0)
 })
 
-test_that("Range<f64> cross-session without package", {
+test_that("Range<f64> cross-session without library()", {
   original <- range_real_altrep(0, 5)
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 5L)
   expect_equal(loaded[1], 0.0)
   expect_equal(loaded[5], 4.0)
@@ -254,10 +254,7 @@ test_that("Range<f64> cross-session without package", {
 
 # endregion
 
-# region: Proc-macro-derived ALTREP types (1-field struct via #[miniextendr])
-#
-# These test the proc-macro codegen path (explicit base= in altrep.rs) which
-# previously passed null DllInfo to R, breaking cross-session readRDS (#62).
+# region: Proc-macro-derived ALTREP types (#62)
 
 test_that("Proc-macro ALTREP (ConstantInt) cross-session round-trip", {
   original <- constant_int()  # 10 elements, all 42
@@ -268,9 +265,9 @@ test_that("Proc-macro ALTREP (ConstantInt) cross-session round-trip", {
   expect_equal(sum(loaded), 420L)
 })
 
-test_that("Proc-macro ALTREP (ConstantInt) cross-session without package", {
+test_that("Proc-macro ALTREP (ConstantInt) cross-session without library()", {
   original <- constant_int()
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(length(loaded), 10L)
   expect_equal(loaded[1], 42L)
   expect_equal(sum(loaded), 420L)
@@ -300,9 +297,9 @@ test_that("Int32Array cross-session round-trip", {
   expect_equal(loaded, c(101L, 102L, 103L))
 })
 
-test_that("Float64Array cross-session without package", {
+test_that("Float64Array cross-session without library()", {
   original <- zero_copy_arrow_f64_altrep(c(1.0, 2.0, 3.0))
-  loaded <- cross_session_without_pkg(original)
+  loaded <- cross_session_autoload(original)
   expect_equal(loaded, c(10.0, 20.0, 30.0))
 })
 

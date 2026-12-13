@@ -88,7 +88,7 @@ the full low-level trait hierarchy manually rather than using
    method tables.
 5. **`Altrep` + `AltVec` + `AltInteger`** — low-level method tables, each
    reading `data1` via `x.altrep_data1_raw_unchecked()`.
-6. **`RegisterAltrep`** — `OnceLock`-based class registration.
+6. **`RegisterAltrep`** — cache the handle in a static `ClassCell` for one DLL load.
 7. **`IntoR`** — allocate a plain `INTSXP`, fill it, and call
    `cls.new_altrep(data1, SEXP::nil())`.
 
