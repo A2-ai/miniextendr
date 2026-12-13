@@ -10,13 +10,20 @@
  * - Function signatures are stable
  * - ABI version is tracked for compatibility checking
  *
- * USAGE:
+ * USAGE FOR CONSUMER PACKAGES:
  *
- * Each package includes mx_abi.rs (from miniextendr-api) in its Rust staticlib.
- * The functions mx_wrap/mx_get/mx_query are linked directly — no
- * R_GetCCallable indirection needed. miniextendr_init!() calls
- * mx_abi_register() automatically to initialize the tag symbol and
- * register C-callables for cross-package interop.
+ * Add the producer to LinkingTo and Imports in DESCRIPTION. Import from it
+ * in NAMESPACE so its initialization runs before you look up its functions.
+ *
+ *      #include <mx_abi.h>
+ *      #include <R_ext/Rdynload.h>
+ *
+ * Set producer_name to the producer's R package name.
+ *
+ *      typedef mx_erased *(*mx_get_fn)(SEXP);
+ *      mx_get_fn get = (mx_get_fn) R_GetCCallable(producer_name, "mx_get");
+ *
+ * Package initialization registers mx_wrap, mx_get and mx_query automatically.
  *
  * THREAD SAFETY:
  * All functions must be called from R's main thread only.
@@ -29,7 +36,7 @@
 
 /* Suppress clang 21+'s -Wunknown-warning-option meta-warning for upstream R's
  * Boolean.h pragma. Out-of-PKG_CFLAGS scoped guard avoids R CMD check WARNING
- * on non-portable suppressor flags. See miniextendr issue #443. */
+ * on non-portable suppressor flags. See issue A2-ai/miniextendr#443. */
 #if defined(__clang__)
 #  pragma clang diagnostic push
 #  pragma clang diagnostic ignored "-Wunknown-warning-option"
@@ -160,9 +167,8 @@ typedef struct mx_base_vtable {
     /**
      * Byte offset from wrapper struct start to the data field.
      *
-     * The wrapper is laid out as: { mx_erased erased; T data; }.
-     * When T has stricter alignment than mx_erased, padding exists
-     * between erased and data. This field stores the correct offset.
+     * Padding may follow mx_erased. Pass the pointer at this offset to
+     * the producer's method shim. Only the producer knows its layout.
      */
     size_t data_offset;
 } mx_base_vtable;
@@ -197,7 +203,7 @@ struct mx_erased {
  * ============================================================================
  *
  * These functions are registered with R_RegisterCCallable and can be
- * obtained via R_GetCCallable("miniextendr", "mx_*").
+ * obtained via R_GetCCallable(producer_name, "mx_*").
  *
  * NOTE: Function bodies are defined in mx_abi.rs (miniextendr-api).
  */
@@ -242,18 +248,6 @@ mx_erased *mx_get(SEXP sexp);
  * - Returned pointer must be cast to correct vtable type
  */
 const void *mx_query(SEXP sexp, mx_tag tag);
-
-/* ============================================================================
- * Registration (called from R_init_*)
- * ============================================================================ */
-
-/**
- * Register the mx_* C-callables with R.
- *
- * Must be called from R_init_<pkg>() in the miniextendr base package.
- * Other packages load these via R_GetCCallable.
- */
-void mx_abi_register(void);
 
 #ifdef __cplusplus
 }

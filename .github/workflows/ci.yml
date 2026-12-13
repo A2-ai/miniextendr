@@ -1528,6 +1528,9 @@ jobs:
         # and lets cargo resolve deps normally (network or monorepo path overrides).
         run: R CMD INSTALL rpkg
 
+      - name: Exercise the installed trait ABI from C
+        run: Rscript --vanilla rpkg/dev/test-mx-abi.R
+
       - name: Run tests
         id: suite
         working-directory: rpkg

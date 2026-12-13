@@ -15,6 +15,10 @@ def package_sources():
         for path in (PACKAGE / "tools").rglob("*.R") if path.is_file()
     }
     sources = {}
+    # Installed C headers live one level below the top-level scaffold files.
+    header = PACKAGE / "inst/include/mx_abi.h"
+    if header.is_file():
+        sources[Path("inst_include/mx_abi.h")] = header
     for layout in LAYOUTS:
         for copy in (TEMPLATES / layout / "tools").rglob("*.R"):
             if copy.relative_to(TEMPLATES / layout) not in helpers:
