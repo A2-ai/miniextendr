@@ -5065,7 +5065,7 @@ fn check_dots_policies(parsed: &ParsedImpl) -> syn::Result<()> {
 /// Whether the class system gives `m`'s R wrapper a `...` formal the Rust
 /// method doesn't take: the dispatch `...` of an S3, S4 or S7 instance method
 /// (unless `no_dispatch_dots` / `s7(no_dots)`, or an S7 method on a
-/// two-operand operator), and of a vctrs protocol method. Env and R6 methods
+/// fixed-arity operator), and of a vctrs protocol method. Env and R6 methods
 /// and every other static method have only the formals of the Rust signature.
 fn has_dispatch_dots(class_system: ClassSystem, m: &ParsedMethod) -> bool {
     match class_system {
@@ -5078,8 +5078,7 @@ fn has_dispatch_dots(class_system: ClassSystem, m: &ParsedMethod) -> bool {
 }
 
 /// Validate the S7 dispatch arguments of every S7 instance method: an explicit
-/// `s7(dispatch = "...")`, and the pair S7 fixes for an `Ops` / `%*%`
-/// operator generic (`e1, e2` / `x, y`).
+/// `s7(dispatch = "...")`, and the formals S7 fixes for `Ops` and `%*%`.
 ///
 /// S7 registers a method only when its formals start with the generic's
 /// dispatch arguments, in order and without defaults, and it rejects the
@@ -5087,10 +5086,8 @@ fn has_dispatch_dots(class_system: ClassSystem, m: &ParsedMethod) -> bool {
 /// from loading. The generator names the receiver after the first dispatch
 /// argument and takes the others from the method's leading parameters, so the
 /// rules are checked here, where the error can name the fix. An `Ops` / `%*%`
-/// generic has no `...`, so a method on it cannot take R's dots. `!` is
-/// rejected outright: its S7 generic is unary, and only binary operator methods
-/// are generated. Non-S7 class systems, static methods and property accessors
-/// are a no-op.
+/// generic has no `...`, so a method on it cannot take R's dots. Unary
+/// `+` and `-` still dispatch on both arguments, with `e2` missing.
 fn check_s7_dispatch(parsed: &ParsedImpl) -> syn::Result<()> {
     if parsed.class_system != ClassSystem::S7 {
         return Ok(());
@@ -5114,16 +5111,6 @@ fn check_s7_method_dispatch(m: &ParsedMethod, params: &str) -> Result<(), String
     let rust_name = crate::naming::ident_name(&m.ident);
     let target = s7_method_target(m);
     let op = target.name();
-    if op == "!" {
-        return Err(
-            "S7 methods cannot be generated for the `!` operator: S7's `!` generic is unary \
-                    (`function(e1)`), and miniextendr generates methods for the binary \
-                    operators only. Keep this method under an ordinary name and call it \
-                    directly."
-                .to_string(),
-        );
-    }
-
     let dispatch = s7_dispatch_args(m, &target);
     let spec = m
         .method_attrs
@@ -5166,19 +5153,35 @@ fn check_s7_method_dispatch(m: &ParsedMethod, params: &str) -> Result<(), String
     }
 
     let is_base_operator = matches!(target, S7GenericTarget::BaseOperator(_));
-    if let Some(pair) = s7_class::s7_operator_dispatch_args(op).filter(|_| is_base_operator) {
-        let [left, right] = pair;
-        if dispatch != pair {
+    if let Some(args) = s7_class::s7_operator_dispatch_args(op).filter(|_| is_base_operator) {
+        if m.method_attrs.s7.fallback {
+            return Err(format!(
+                "`s7(fallback)` cannot be combined with the `{op}` operator on `{rust_name}`: \
+                 it would register the method for every receiver class"
+            ));
+        }
+        let &[left, right] = args else {
+            if dispatch != args {
+                return Err(format!(
+                    "S7 dispatches `!` on `e1` alone. Drop `s7(dispatch = \"{spec}\")` on `{rust_name}`."
+                ));
+            }
+            if !names.is_empty() {
+                return Err(format!(
+                    "S7's `!` generic is unary (`function(e1)`). Remove all parameters besides \
+                     the receiver from `{rust_name}`."
+                ));
+            }
+            return Ok(());
+        };
+        if dispatch != args {
             return Err(format!(
                 "S7 dispatches `{op}` on `{left}` and `{right}`, so `s7(dispatch = \"{spec}\")` \
                  cannot be used on `{rust_name}`: drop it (the pair is the default for `{op}`)"
             ));
         }
-        if m.method_attrs.s7.fallback {
-            return Err(format!(
-                "`s7(fallback)` cannot be combined with the `{op}` operator on `{rust_name}`: \
-                 it would register the method for every pair of operands, not for this class"
-            ));
+        if target.missing_operand(params) {
+            return Ok(());
         }
         if names.contains(&"...") {
             return Err(format!(

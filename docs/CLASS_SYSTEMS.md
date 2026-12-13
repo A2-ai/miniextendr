@@ -840,14 +840,12 @@ fast-path shortcut, because `Bag_[[` is not a syntactic R name; the
 `s7(generic = ...)` spelling on an ordinary Rust name keeps one (`Bag_subset()`
 and `Bag_concat()` above).
 
-R's `Ops` group (`+`, `-`, `*`, `/`, `^`, `%%`, `%/%`, `==`, `!=`, `<`, `<=`,
-`>=`, `>`, `&`, `|`) and `%*%` are dispatched by S7 on both operands, through
-its own `(e1, e2)` and `(x, y)` generics. A method on one of them
-dispatches on that pair without an `s7(dispatch = ...)`: the receiver becomes
-`e1` (`x` for `%*%`), and the method takes exactly one parameter, the right
-operand, which must be named `e2` (`y`). These generics have no `...`, and S7
-registers a method on them only when its formals are exactly the pair, so the
-generated method has no `...` either (its fast-path shortcut keeps one):
+S7 dispatches binary `Ops` operators (`+`, `-`, `*`, `/`, `^`, `%%`, `%/%`, `==`,
+`!=`, `<`, `<=`, `>=`, `>`, `&`, `|`) on `(e1, e2)` and `%*%` on `(x, y)`.
+The receiver becomes `e1` (`x` for `%*%`). Name the right operand `e2`
+(`y` for `%*%`). The macro supplies these dispatch names automatically.
+S7 requires each operator method to match its generic's formals exactly.
+The generated operator method omits `...`. Its fast-path shortcut keeps it.
 
 ```rust
 #[miniextendr(s7)]
@@ -859,21 +857,38 @@ impl Money {
     /// `a * k`
     #[miniextendr(r_name = "*")]
     pub fn times(&self, e2: f64) -> Self { ... }
+
+    /// `+a`
+    #[miniextendr(r_name = "+")]
+    pub fn positive(&self) -> Self { ... }
+
+    /// `-a`
+    #[miniextendr(r_name = "-")]
+    pub fn negate(&self) -> Self { ... }
+
+    /// `!a`
+    #[miniextendr(r_name = "!")]
+    pub fn is_zero(&self) -> bool { ... }
 }
 ```
 
+For unary `!`, `+` and `-`, write a Rust method with just the receiver.
+S7 dispatches `!` on `e1` alone. Unary signs use the binary generic with
+`e2` missing, so unary and binary methods can share an operator name.
+The generated unary method leaves `e2` out of the Rust call.
+
 ```r
 S7::method(`+`, list(Money, S7::class_any)) <- function(e1, e2) { ... }
+S7::method(`+`, list(Money, S7::class_missing)) <- function(e1, e2) { ... }
+S7::method(`-`, list(Money, S7::class_missing)) <- function(e1, e2) { ... }
+S7::method(`!`, Money) <- function(e1) { ... }
 ```
 
-A wrong operand name, a second parameter, a `...` parameter (`&Dots`,
-`LazyDots`), a conflicting `s7(dispatch = ...)` or `s7(fallback)` are compile
-errors, and so is `!`, whose S7 generic is unary: only methods for the binary
-operators are generated. Two limitations apply to these methods: only
-`Money + x` is registered, so `1 + money` needs a reversed method in R
-(`` S7::method(`+`, list(S7::class_any, Money)) ``), and unary `-money` finds
-no method, since S7 dispatches it on `list(Money, S7::class_missing)`
-(generating unary methods is #2385).
+A wrong operand name or count, a `...` parameter (`&Dots`, `LazyDots`),
+a conflicting `s7(dispatch = ...)` or `s7(fallback)` are compile errors.
+The receiver is always the left operand of a binary expression. For
+`1 + money`, register the reversed method in R with
+`` S7::method(`+`, list(S7::class_any, Money)) ``.
 
 ### Registering methods when the package loads
 

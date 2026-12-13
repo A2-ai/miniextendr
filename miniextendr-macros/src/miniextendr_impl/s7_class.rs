@@ -85,8 +85,8 @@ pub(crate) fn s7_shortcut_name(class_name: &str, method_name: &str) -> Option<St
 
 // region: S7 generic targets and dispatch arguments
 
-/// R's `Ops` group operators. S7 dispatches them on both operands through its
-/// own `(e1, e2)` generics.
+/// R's `Ops` operators with `(e1, e2)` generics. For unary `+` and `-`, `e2`
+/// is missing. S7 gives `!` its own one-argument generic.
 pub(crate) const S7_OPS_OPERATORS: &[&str] = &[
     "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=", ">", "&", "|",
 ];
@@ -95,20 +95,14 @@ pub(crate) const S7_OPS_OPERATORS: &[&str] = &[
 /// (through the base primitive as an S3 generic).
 const S7_BASE_S3_OPERATORS: &[&str] = &["[", "[[", "$"];
 
-/// The dispatch arguments S7 fixes for a two-operand operator generic:
-/// `(e1, e2)` for the `Ops` group, `(x, y)` for `%*%` (the `matrixOps` group).
-///
-/// They are the generic's only formals: S7 defines these generics without
-/// `...`, so a method's formals must be exactly the pair (S7 refuses any other
-/// method when the package loads under `R CMD check`, and skips it under
-/// `devtools::load_all()`).
-pub(crate) fn s7_operator_dispatch_args(op: &str) -> Option<[&'static str; 2]> {
-    if S7_OPS_OPERATORS.contains(&op) {
-        Some(["e1", "e2"])
-    } else if op == "%*%" {
-        Some(["x", "y"])
-    } else {
-        None
+/// The fixed formals of S7's `Ops` and `matrixOps` generics. S7 rejects
+/// methods with different formals, including an extra `...`.
+pub(crate) fn s7_operator_dispatch_args(op: &str) -> Option<&'static [&'static str]> {
+    match op {
+        "!" => Some(&["e1"]),
+        "%*%" => Some(&["x", "y"]),
+        _ if S7_OPS_OPERATORS.contains(&op) => Some(&["e1", "e2"]),
+        _ => None,
     }
 }
 
@@ -137,13 +131,18 @@ impl S7GenericTarget {
         }
     }
 
-    /// Whether the S7 method gets the dispatch `...` formal: unless
-    /// `s7(no_dots)`, and never on a two-operand operator, whose S7 generic
-    /// has no `...` ([`s7_operator_dispatch_args`]).
+    /// A receiver-only sign method dispatches on a missing right operand.
+    /// Use the R formals so a hidden parameter like `NArgs` does not count.
+    pub(crate) fn missing_operand(&self, params: &str) -> bool {
+        params.is_empty()
+            && matches!(self, Self::BaseOperator(op) if matches!(op.as_str(), "+" | "-"))
+    }
+
+    /// The fixed operator generics never accept the dispatch `...` formal.
     pub(crate) fn method_takes_dots(&self, method: &ParsedMethod) -> bool {
-        let two_operand_operator =
+        let fixed =
             matches!(self, Self::BaseOperator(op) if s7_operator_dispatch_args(op).is_some());
-        !method.method_attrs.s7.no_dots && !two_operand_operator
+        !method.method_attrs.s7.no_dots && !fixed
     }
 }
 
@@ -176,16 +175,16 @@ pub(crate) fn s7_method_target(method: &ParsedMethod) -> S7GenericTarget {
 }
 
 /// The S7 dispatch arguments of an instance method: `s7(dispatch = "a, b")`,
-/// else the pair an operator generic fixes (`e1, e2`), else `x`.
+/// else an operator generic's fixed formals, else `x`.
 ///
-/// The first argument names the receiver; the others are the method's
-/// leading parameters (validated by `check_s7_dispatch`).
+/// The first argument names the receiver. The others are the method's
+/// leading parameters, except for a missing `e2` on unary `+` or `-`.
 pub(crate) fn s7_dispatch_args(method: &ParsedMethod, target: &S7GenericTarget) -> Vec<String> {
     if let Some(dispatch) = method.method_attrs.s7.dispatch.as_deref() {
         return dispatch.split(',').map(|a| a.trim().to_string()).collect();
     }
     match s7_operator_dispatch_args(target.name()) {
-        Some(pair) => pair.iter().map(|a| a.to_string()).collect(),
+        Some(args) => args.iter().map(|a| a.to_string()).collect(),
         None => vec!["x".to_string()],
     }
 }
@@ -472,7 +471,7 @@ pub(super) fn rust_type_to_s7_class(ty: &syn::Type) -> Option<String> {
 /// - External generics: `S7::new_external_generic("pkg", "name", dispatch_args)`
 ///   for `s7(generic = "pkg::name")`
 /// - Multiple dispatch: via `#[miniextendr(s7(dispatch = "x, other"))]`, and on
-///   `(e1, e2)` for the `Ops` operators (formals without `...`)
+///   `(e1, e2)` for `Ops` except `!` (which dispatches on `e1` alone)
 /// - Fallback methods: `S7::method(generic, S7::class_any)` with `tryCatch` for
 ///   safe slot access on non-S7 objects
 /// - Static methods: regular functions named `ClassName_method(...)`
@@ -1040,16 +1039,22 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // Quote operator names when they appear as R symbols.
         let generic_symbol = crate::naming::r_def_name(&generic_name);
 
-        // The first dispatch argument names the receiver; the others are the
-        // method's leading parameters (`check_s7_dispatch` enforces this), so
-        // the method's formals start with exactly the generic's dispatch
-        // arguments, as S7 requires.
         let dispatch_args = s7_dispatch_args(ctx.method, &target);
         let receiver = dispatch_args[0].as_str();
         let include_dots = target.method_takes_dots(ctx.method);
-        let method_formals = ctx.instance_formals_with_receiver(receiver, include_dots);
-        let signature =
-            s7_method_signature(&class_name, dispatch_args.len(), method_attrs.s7.fallback);
+        let (method_formals, signature) = if target.missing_operand(&ctx.params) {
+            // S7 requires the binary generic's formals even for unary signs.
+            // Only dispatch sees the missing e2. The Rust call takes no operand.
+            (
+                dispatch_args.join(", "),
+                format!("list({class_name}, S7::class_missing)"),
+            )
+        } else {
+            (
+                ctx.instance_formals_with_receiver(receiver, include_dots),
+                s7_method_signature(&class_name, dispatch_args.len(), method_attrs.s7.fallback),
+            )
+        };
         w.member_names.push(format!(
             "the S7 method of `{generic_name}` for `{signature}`"
         ));

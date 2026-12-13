@@ -503,16 +503,17 @@ later, unpredictably.
   into the file, ensure the parent appears first.
 
 - **S7 operator methods**: `r_name = "[["` or `s7(generic = "[")` on an S7
-  instance method dispatches through `obj[[i]]` / `obj[i]`; the generated R
+  instance method dispatches through `obj[[i]]` / `obj[i]`. The generated R
   backtick-quotes the operator and an operator `r_name` gets no
-  `Type_<method>` shortcut. The `Ops` operators (`+`, `==`, ...) and `%*%`
-  dispatch on `(e1, e2)` / `(x, y)`: the method's single parameter must be
-  named `e2` / `y`, and it is registered as
+  `Type_<method>` shortcut. Binary `Ops` operators (`+`, `==`, ...) and `%*%`
+  dispatch on `(e1, e2)` and `(x, y)`, respectively. Name the right operand
+  `e2` or `y` accordingly. The `+` method registers as
   `` S7::method(`+`, list(Money, S7::class_any)) <- function(e1, e2) ``, with
   no `...` (S7 1.0's operator generics have none and refuse a method whose
-  formals differ, so a `&Dots` parameter is a compile error). `!` is a
-  compile error (its S7 generic is unary); `1 + money` and unary `-money` are
-  not covered.
+  formals differ, so a `&Dots` parameter is a compile error). For unary
+  `!`, `-` and `+`, take just the receiver. S7 dispatches `!` on `e1` alone
+  and unary signs on `list(Money, S7::class_missing)` with `e2` missing.
+  A reversed method for `1 + money` still needs a registration in R.
 
 - **S7 subclass constructor**: a class with `s7(parent = "P")` calls
   `S7::new_object(if (P@abstract) S7::S7_object() else P@constructor(.ptr = .val), .ptr = .val)`,
