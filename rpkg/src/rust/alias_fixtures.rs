@@ -198,7 +198,7 @@ pub fn alias_scalar_complex(
     1
 }
 
-type NestedScalarBorrow = Option<Vec<Vec<&'static mut i32>>>;
+type NestedScalarBorrow<'a> = Option<Vec<Vec<&'a mut i32>>>;
 
 /// Native scalar wrapped by a forwarding conversion.
 #[derive(miniextendr_api::TryFromSexp)]
@@ -247,10 +247,7 @@ pub fn alias_scalar_lists(a: Vec<&mut i32>, b: Vec<&i32>) -> i32 {
 /// @param b Second scalar, vector, or list.
 #[miniextendr]
 #[allow(clippy::boxed_local)] // Exercise the actual boxed conversion.
-pub fn alias_boxed_scalars(
-    a: Box<[Option<&'static mut i32>]>,
-    b: Box<[Option<&'static [i32]>]>,
-) -> i32 {
+pub fn alias_boxed_scalars(a: Box<[Option<&mut i32>]>, b: Box<[Option<&[i32]>]>) -> i32 {
     let value = read(b.into_vec().into_iter().flatten());
     for a in a.into_vec().into_iter().flatten() {
         *a = value;
@@ -263,7 +260,7 @@ pub fn alias_boxed_scalars(
 /// @param b Second scalar, vector, or list.
 #[miniextendr]
 #[allow(clippy::boxed_local)] // Exercise the actual boxed conversion.
-pub fn alias_boxed_slices(a: Box<[&'static mut [i32]]>, b: &i32) -> i32 {
+pub fn alias_boxed_slices(a: Box<[&mut [i32]]>, b: &i32) -> i32 {
     bump(a.into_vec()) + *b
 }
 
@@ -271,7 +268,7 @@ pub fn alias_boxed_slices(a: Box<[&'static mut [i32]]>, b: &i32) -> i32 {
 /// @param a First scalar, vector, or list.
 /// @param b Second scalar, vector, or list.
 #[miniextendr]
-pub fn alias_nested_scalars(a: NestedScalarBorrow, b: &i32) -> i32 {
+pub fn alias_nested_scalars(a: NestedScalarBorrow<'_>, b: &i32) -> i32 {
     for a in a.into_iter().flatten().flatten() {
         *a = *b;
     }
@@ -343,12 +340,12 @@ pub fn alias_tuple_nested(nested: ((i32, &mut i32), (&i32,))) -> i32 {
 }
 
 /// A tuple parameter spelled through a type alias.
-type AliasTuplePair = (&'static mut i32, &'static i32);
+type AliasTuplePair<'a> = (&'a mut i32, &'a i32);
 
 /// Reject tuple aliases through a type alias of the tuple.
 /// @param pair List of a mutable integer scalar and a shared one.
 #[miniextendr]
-pub fn alias_tuple_type_alias(pair: AliasTuplePair) -> i32 {
+pub fn alias_tuple_type_alias(pair: AliasTuplePair<'_>) -> i32 {
     *pair.0 += *pair.1;
     *pair.0
 }
@@ -359,10 +356,7 @@ pub fn alias_tuple_type_alias(pair: AliasTuplePair) -> i32 {
 ///   vector.
 /// @param other Mutable integer vector.
 #[miniextendr]
-pub fn alias_tuple_list_field(
-    pair: (Vec<&'static mut [i32]>, &'static [i32]),
-    other: &mut [i32],
-) -> i32 {
+pub fn alias_tuple_list_field(pair: (Vec<&mut [i32]>, &[i32]), other: &mut [i32]) -> i32 {
     let (targets, source) = pair;
     bump(targets) + read([source]) + bump([other])
 }

@@ -1586,7 +1586,7 @@ pub(crate) use coerced_scalars::{coerce_real_value, coerce_value};
 
 mod references;
 #[doc(hidden)]
-pub use references::bind_mutable as __mx_bind_mutable;
+pub use references::BindCall as __MxBindCall;
 
 // region: Blanket implementations for slices with arbitrary lifetimes
 

@@ -64,6 +64,9 @@ macro_rules! impl_tuple_vec_try_from_sexp {
 /// Reads an unnamed R list (VECSXP) positionally; mirrors `impl_tuple_into_r!`.
 macro_rules! impl_tuple_try_from_sexp {
     ($n:literal, $name:literal; $($T:ident $R:ident $idx:tt),+) => {
+        impl<'call, $($T: super::references::BorrowedArgument<'call>),+>
+            super::references::BorrowedArgument<'call> for ($($T,)+) {}
+
         impl<$($T: TryFromSexp),+> TryFromSexp for ($($T,)+)
         where
             $(<$T as TryFromSexp>::Error: Into<SexpError>,)+

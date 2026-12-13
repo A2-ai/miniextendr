@@ -1158,7 +1158,7 @@ fn parsed_fn_precondition_spelling_errors() {
 }
 
 /// A marker's rebinding follows the parameter's last statement: the
-/// conversion, and its `no_na` check.
+/// conversion, its `no_na` check and its lifetime binding.
 #[test]
 fn param_marker_rebind_follows_the_last_statement() {
     use crate::type_inspect::ParamMarker;
@@ -1175,9 +1175,10 @@ fn param_marker_rebind_follows_the_last_statement() {
     assert_eq!(main.last().unwrap().to_string(), rebind_s);
 
     let stmts = builder.build_conversion(&pat(quote::quote!(n: f64)), &sexp);
-    assert_eq!(stmts.len(), 3, "conversion, no_na check, rebind");
+    assert_eq!(stmts.len(), 4, "conversion, no_na check, lifetime, rebind");
     assert!(stmts[1].to_string().contains("__mx_has_na"));
-    assert_eq!(stmts[2].to_string(), rebind_n);
+    assert!(stmts[2].to_string().contains("__mx_bind_call"));
+    assert_eq!(stmts[3].to_string(), rebind_n);
     // The conversion names the inner type in `e$rust_type`.
     assert!(stmts[0].to_string().contains("\"f64\""), "{}", stmts[0]);
 

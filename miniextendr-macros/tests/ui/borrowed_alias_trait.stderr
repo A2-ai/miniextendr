@@ -1,0 +1,26 @@
+error[E0716]: temporary value dropped while borrowed
+ --> tests/ui/borrowed_alias_trait.rs:6:1
+  |
+6 | #[miniextendr]
+  | ^^^^^^^^^^^^^-
+  | |            |
+  | |            temporary value is freed at the end of this statement
+  | creates a temporary value which is freed while still in use
+  | argument requires that borrow lasts for `'static`
+  |
+  = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/borrowed_alias_trait.rs:6:1
+   |
+ 6 | #[miniextendr]
+   | ^^^^^^^^^^^^^-
+   | |            |
+   | |            temporary value is freed at the end of this statement
+   | creates a temporary value which is freed while still in use
+   | argument requires that borrow lasts for `'static`
+...
+23 | #[miniextendr(env)]
+   | ------------------- in this attribute macro expansion
+   |
+   = note: this error originates in the macro `::miniextendr_api::__mx_trait_impl_expand` which comes from the expansion of the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

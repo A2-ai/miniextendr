@@ -1215,13 +1215,19 @@ The macro recognizes these types by name. An alias or a newtype of a view has
 to take a `SEXP` and call `try_from_root` in the body; one of a reference
 converts through `TryFromSexp`.
 
-A generated wrapper or trait shim also limits explicit mutable scalar and
-slice references to the call, including optional arguments and lists such as
-`Vec<Option<&mut [i32]>>`. It checks for aliasing before conversion and ties
-the converted value to a local binding. This rules out a `'static` lifetime
-even when it comes from a generic bound. A direct `TryFromSexp` call or a
-reference hidden behind a type alias still requires the caller to keep the
-source alive and guarantee exclusive access (#1427).
+Generated wrappers and trait shims limit mutable scalar and slice references
+to the call. After alias preflight and conversion, a local binding constrains
+the reference lifetime. Rust checks the resolved argument type, so a type
+alias cannot turn a call-scoped reference into a `'static` one. This includes
+`Option`, `Nullable`, `Missing`, `Result<_, ()>`, vectors, boxed slices and
+tuples made entirely of those borrows. For example, use
+`type Rows<'a> = Vec<Option<&'a mut [i32]>>` with `rows: Rows<'_>`.
+
+The lifetime check itself keeps no R objects alive. Use the rooted forms
+above for accessors that can return transient children. Direct
+`TryFromSexp` calls, newtypes and containers that mix owned and borrowed
+fields still need the caller to guarantee liveness and exclusive access
+for mutable borrows (#1427).
 
 A `Missing<T>` parameter containing a view skips conversion when the caller
 omits the argument. A `Result<T, ()>` containing a view reads `NULL` as

@@ -24,7 +24,8 @@ fn test_basic_conversion() {
     if let syn::FnArg::Typed(pat_type) = param {
         let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
         let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-        assert_eq!(stmts.len(), 1);
+        assert_eq!(stmts.len(), 2);
+        assert!(stmts[1].to_string().contains("__mx_bind_call"));
         assert!(stmts[0].to_string().contains("TryFromSexp"));
     }
 }
@@ -1028,15 +1029,17 @@ fn no_na_check_follows_the_conversion() {
     };
     let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
     let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-    assert_eq!(stmts.len(), 2);
+    assert_eq!(stmts.len(), 3);
+    assert!(stmts[2].to_string().contains("__mx_bind_call"));
     assert!(stmts[1].to_string().contains(NO_NA_CHECK), "{}", stmts[1]);
 
-    // An `Either`: the input binding, the conversion and the check.
+    // An `Either`: the input binding, conversion, check and lifetime binding.
     let syn::FnArg::Typed(pat_type) = parse_param("x: Either<AsNumeric, DataFrame>") else {
         unreachable!()
     };
     let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-    assert_eq!(stmts.len(), 3);
+    assert_eq!(stmts.len(), 4);
+    assert!(stmts[3].to_string().contains("__mx_bind_call"));
     assert!(
         stmts[0].to_string().contains("let __no_na_input_x = arg_0"),
         "{}",
