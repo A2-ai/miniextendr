@@ -153,7 +153,9 @@ green `CI Success` therefore means only that nothing which ran failed:
 
 Run `gh workflow run pages.yml --ref <branch>` on a pull request branch in
 this repository to check nightly rustdoc for the workspace and `rpkg`, then
-build the Zola site. Check that the branch includes the build-only guard
+build the Zola site and add the R manual from the tracked Rd files.
+The build checks that both the API Docs page and the crate index link to
+the manual. Check that the branch includes the build-only guard
 in `pages.yml` before dispatching it. Older branches can still deploy.
 Only `main` uploads the site and deploys it, on a matching push or a manual
 dispatch. The `full-ci` label controls R versions and does not run Pages.

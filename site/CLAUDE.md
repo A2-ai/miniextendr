@@ -34,6 +34,8 @@ turns `SAFETY.md` and `./SAFETY.md` into `@/manual/safety.md` so Zola can
 check the page and its anchor. `README.md` points to the manual index.
 Links up to repository files or directories point to their GitHub locations.
 
+Pages builds Zola, copies nightly rustdoc into `site/public/rustdoc/`, then adds the R package manual from `rpkg/man/` to the crate index. To preview both references locally, run `just doc-all` **after** `just site-build`. Zola replaces `site/public/` on each build. The API Docs page links to `rustdoc/r/miniextendr.html`. The Pages build checks the link there and on the combined index.
+
 Verify links after editing:
 
 ```bash
