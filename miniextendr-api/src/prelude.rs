@@ -188,11 +188,12 @@ pub use crate::{Date, Duration, OffsetDateTime, RDuration};
 #[cfg(feature = "time")]
 pub use time;
 
-// --- ordered-float ---
+// region: ordered-float
 #[cfg(feature = "ordered-float")]
-pub use crate::{OrderedFloat, ROrderedFloatOps};
+pub use crate::{NotNan, OrderedFloat, ROrderedFloatOps};
 #[cfg(feature = "ordered-float")]
 pub use ordered_float;
+// endregion
 
 // --- num-bigint ---
 #[cfg(feature = "num-bigint")]
@@ -257,6 +258,8 @@ pub use crate::{Report, rootcause};
 // endregion
 
 // region: rand
+#[cfg(feature = "rand_distr")]
+pub use crate::RDistribution;
 #[cfg(feature = "rand")]
 pub use crate::{RDistributionOps, RDistributions, RRng, RRngOps};
 #[cfg(feature = "rand")]

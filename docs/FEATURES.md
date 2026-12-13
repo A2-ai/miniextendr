@@ -30,7 +30,7 @@ Only `default` features are enabled automatically.
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
-| `ordered-float` | NaN-orderable floats (`OrderedFloat<f64>`) | ordered-float |
+| `ordered-float` | Order or reject NaN values (`OrderedFloat`, `NotNan`) | ordered-float |
 | `num-complex` | Complex numbers (`Complex<f64>`) | num-complex |
 | **Adapter Traits** | | |
 | `num-traits` | Generic numeric operations (`RNum`, `RSigned`, `RFloat`) | num-traits |
@@ -46,7 +46,7 @@ Only `default` features are enabled automatically.
 | `jiff` | `Timestamp`/`Zoned`/`civil::Date`/`SignedDuration` conversions + ALTREP + vctrs | jiff 0.2 (bundled tzdb) |
 | **Random Number Generation** | | |
 | `rand` | Wraps R's RNG with `rand` traits (`RRng`) | rand |
-| `rand_distr` | Additional distributions (Normal, Exp, etc.) | rand, rand_distr |
+| `rand_distr` | Sample distributions with R's RNG and query moments | rand, rand_distr |
 | **Collections** | | |
 | `indexmap` | Order-preserving maps (`IndexMap<String, T>`) | indexmap |
 | `tinyvec` | Small-vector optimization (`TinyVec`, `ArrayVec`) | tinyvec (with `alloc`) |
@@ -454,11 +454,19 @@ decimal_round("3.14159", 2L)
 
 ### `ordered-float`
 
-NaN-orderable floating-point wrapper.
+Choose how your numeric input handles `NaN`. Both wrappers support scalars
+and vectors and return R doubles.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `OrderedFloat<f64>` | `numeric` | NaN sorts after all other values |
+| `OrderedFloat<f64>`, `OrderedFloat<f32>` | `numeric` | NaN sorts after all other values |
+| `NotNan<f64>` | `numeric` | Rejects NA and NaN, accepts both infinities |
+| `NotNan<f32>` | `numeric` | Also requires exact representation as an f32 |
+| `Vec<Option<NotNan<f64>>>` | `numeric` | Preserves NA positions, rejects NaN |
+
+Use `Option<NotNan<f64>>` for a scalar that may be missing. The same optional
+forms work with `f32`. If multiple elements fail conversion, one error reports
+their one-based positions.
 
 **Adapter trait:** `ROrderedFloatOps`, with explicit Rust helper names such as
 `r_round()` and `r_inner()`. Ordinary `.round()` still returns the inner float
@@ -909,8 +917,39 @@ any `rand`-compatible distribution with R's RNG state.
 
 ### `rand_distr`
 
-Re-exports the `rand_distr` crate for additional probability distributions
-(Normal, Exponential, Gamma, etc.) that work with `RRng`. Implies `rand`.
+This feature enables `rand` and re-exports `rand_distr`. Inside a
+`#[miniextendr(rng)]` function, use `guard.distribution(dist)` with any
+owned or borrowed `Distribution<T>`. The adapter borrows the active guard,
+so successive draws advance the same R stream.
+
+```rust
+use miniextendr_api::{RDistributionOps, RngGuard, miniextendr, rand_distr::Bernoulli};
+
+#[miniextendr(rng)]
+pub fn tosses(n: i32, p: f64, guard: &RngGuard) -> Result<Vec<bool>, String> {
+    let coin = Bernoulli::new(p).map_err(|e| e.to_string())?;
+    Ok(guard.distribution(coin).sample_n(n))
+}
+```
+
+```r
+set.seed(42)
+first <- tosses(10L, 0.25)
+set.seed(42)
+identical(first, c(tosses(4L, 0.25), tosses(6L, 0.25)))
+#> [1] TRUE
+```
+
+`RDistributionOps` provides `sample()` for one draw and `sample_n(n)` for
+a vector. A nonpositive count gives an empty vector. R's `set.seed()` controls
+reproducibility. The sampling algorithms can differ from R's native functions.
+
+For theoretical moments, use `RDistribution::normal(guard, mean, scale)`,
+`RDistribution::exponential(guard, rate)` or
+`RDistribution::poisson(guard, lambda)`. Their `mean()`, `variance()` and
+`std_dev()` methods return `Some(value)` without drawing any samples.
+The generic `guard.distribution(dist)` returns `None` for these methods
+because the upstream `Distribution` trait only specifies sampling.
 
 ---
 

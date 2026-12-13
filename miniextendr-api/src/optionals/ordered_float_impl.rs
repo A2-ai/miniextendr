@@ -1,6 +1,26 @@
 //! Integration with the `ordered-float` crate.
 //!
-//! Provides conversions for `OrderedFloat<f64>` and `OrderedFloat<f32>`.
+//! [`OrderedFloat`] and [`NotNan`] read and write R doubles as scalars,
+//! vectors, optional scalars, and vectors of optional values. Both accept
+//! positive and negative infinity.
+//!
+//! `OrderedFloat` accepts NaN and rounds R doubles to the requested precision.
+//! `NotNan` rejects NaN, and `NotNan<f32>` requires an exact conversion.
+//! `NA_real_` becomes `None` in optional values and is an error for a
+//! required `NotNan`. An optional scalar also accepts `NULL` and plain `NA`.
+//!
+//! ```
+//! use miniextendr_api::prelude::*;
+//!
+//! #[miniextendr]
+//! pub fn smallest(x: Vec<Option<NotNan<f64>>>) -> Option<NotNan<f64>> {
+//!     x.into_iter().flatten().min()
+//! }
+//!
+//! let value = NotNan::new(1.25).unwrap();
+//! assert_eq!(smallest(vec![None, Some(value)]), Some(value));
+//! assert_eq!(smallest(vec![None]), None);
+//! ```
 //!
 //! # Features
 //!
@@ -11,12 +31,12 @@
 //! miniextendr-api = { version = "0.1", features = ["ordered-float"] }
 //! ```
 
-pub use ordered_float::OrderedFloat;
+pub use ordered_float::{NotNan, OrderedFloat};
 
 use crate::coerce::{Coerce, CoerceError, TryCoerce};
-use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
+use crate::from_r::{SexpError, SexpTypeError, TryFromSexp, coerce_real_value, collect_coerced};
 use crate::into_r::into_r_infallible;
-use crate::{SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 
 // region: Coerce/TryCoerce impls for OrderedFloat
 
@@ -252,6 +272,105 @@ into_r_infallible!(Vec<Option<OrderedFloat<f32>>>, |this| this
     .map(|v| v.map(|val| f64::from(val.0)))
     .collect::<Vec<_>>()
     .into_sexp());
+// endregion
+
+// region: NotNan conversions
+
+impl TryCoerce<NotNan<f64>> for f64 {
+    type Error = CoerceError;
+
+    fn try_coerce(self) -> Result<NotNan<f64>, CoerceError> {
+        NotNan::new(self).map_err(|_| CoerceError::NaN)
+    }
+}
+
+impl TryCoerce<NotNan<f32>> for f64 {
+    type Error = CoerceError;
+
+    fn try_coerce(self) -> Result<NotNan<f32>, CoerceError> {
+        let value: NotNan<f64> = self.try_coerce()?;
+        if self.is_finite() && self.abs() > f64::from(f32::MAX) {
+            return Err(CoerceError::Overflow);
+        }
+        let narrowed = value.as_f32();
+        // An exact round trip catches underflow to zero as well as rounding.
+        if f64::from(narrowed.into_inner()) != self {
+            return Err(CoerceError::PrecisionLoss);
+        }
+        Ok(narrowed)
+    }
+}
+
+macro_rules! impl_not_nan {
+    ($float:ty) => {
+        impl Coerce<f64> for NotNan<$float> {
+            fn coerce(self) -> f64 {
+                self.into_inner().coerce()
+            }
+        }
+
+        impl TryFromSexp for NotNan<$float> {
+            type Error = SexpError;
+
+            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+                coerce_real_value(f64::try_from_sexp(sexp)?)
+            }
+        }
+
+        impl TryFromSexp for Option<NotNan<$float>> {
+            type Error = SexpError;
+
+            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+                Option::<f64>::try_from_sexp(sexp)?
+                    .map(coerce_real_value)
+                    .transpose()
+            }
+        }
+
+        impl TryFromSexp for Vec<NotNan<$float>> {
+            type Error = SexpError;
+
+            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+                let values = <&[f64]>::try_from_sexp(sexp)?;
+                collect_coerced(values.len(), values.iter().copied().map(coerce_real_value))
+            }
+        }
+
+        impl TryFromSexp for Vec<Option<NotNan<$float>>> {
+            type Error = SexpError;
+
+            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+                let values = <&[f64]>::try_from_sexp(sexp)?;
+                collect_coerced(
+                    values.len(),
+                    values.iter().map(|&value| {
+                        if value.is_na() {
+                            Ok(None)
+                        } else {
+                            coerce_real_value(value).map(Some)
+                        }
+                    }),
+                )
+            }
+        }
+
+        into_r_infallible!(NotNan<$float>, |this| this.coerce().into_sexp());
+        into_r_infallible!(Option<NotNan<$float>>, |this| this
+            .map(Coerce::<f64>::coerce)
+            .into_sexp());
+        into_r_infallible!(Vec<NotNan<$float>>, |this| Coerce::<Vec<f64>>::coerce(this)
+            .into_sexp());
+        into_r_infallible!(Vec<Option<NotNan<$float>>>, |this| this
+            .into_iter()
+            .map(|value| value.map(Coerce::<f64>::coerce))
+            .collect::<Vec<_>>()
+            .into_sexp());
+    };
+}
+
+impl_not_nan!(f64);
+impl_not_nan!(f32);
+
 // endregion
 
 // region: ROrderedFloatOps adapter trait

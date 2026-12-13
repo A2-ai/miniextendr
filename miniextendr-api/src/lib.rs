@@ -140,7 +140,7 @@
 //! | `url` | `Url`, `Vec<Url>` | `character` | Validated URLs |
 //! | `time` | `OffsetDateTime`, `Date` | `POSIXct`, `Date` | Date/time conversions |
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
-//! | `ordered-float` | `OrderedFloat<f64>` | `numeric` | NaN-orderable floats |
+//! | `ordered-float` | `OrderedFloat`, `NotNan` | `numeric` | Order or reject NaN values |
 //! | `num-bigint` | `BigInt`, `BigUint` | `character` | Arbitrary precision via strings |
 //! | `rust_decimal` | `Decimal` | `character` | Fixed-point decimals |
 //! | `num-complex` | `Complex<f64>` | `complex` | Native R complex support |
@@ -198,7 +198,7 @@
 //! | Feature | Types | Description |
 //! |---------|-------|-------------|
 //! | `rand` | `RRng`, `RDistributions` | Wraps R's RNG with `rand` traits |
-//! | `rand_distr` | Re-exports `rand_distr` | Additional distributions (Normal, Exp, etc.) |
+//! | `rand_distr` | `RDistribution` | Repeated draws with R's RNG and distribution moments |
 //!
 //! ### Binary Data
 //!
@@ -1029,10 +1029,10 @@ pub use optionals::{Report, rootcause};
 
 #[cfg(feature = "rand")]
 pub use optionals::rand;
-#[cfg(feature = "rand_distr")]
-pub use optionals::rand_distr;
 #[cfg(feature = "rand")]
 pub use optionals::rand_impl;
+#[cfg(feature = "rand_distr")]
+pub use optionals::{RDistribution, rand_distr};
 #[cfg(feature = "rand")]
 pub use optionals::{RDistributionOps, RDistributions, RRng, RRngOps};
 
@@ -1070,7 +1070,7 @@ pub use optionals::{Decimal, RDecimalOps};
 #[cfg(feature = "ordered-float")]
 pub use optionals::ordered_float_impl;
 #[cfg(feature = "ordered-float")]
-pub use optionals::{OrderedFloat, ROrderedFloatOps};
+pub use optionals::{NotNan, OrderedFloat, ROrderedFloatOps};
 
 #[cfg(feature = "num-complex")]
 pub use optionals::num_complex_impl;

@@ -2486,7 +2486,7 @@ where
 /// for an NA. The happy path allocates nothing for diagnostics, and a large
 /// all-failing vector never builds more than [`BATCHED_ERROR_CAP`] messages.
 #[inline]
-fn collect_coerced<U>(
+pub(crate) fn collect_coerced<U>(
     len: usize,
     iter: impl Iterator<Item = Result<U, SexpError>>,
 ) -> Result<Vec<U>, SexpError> {
