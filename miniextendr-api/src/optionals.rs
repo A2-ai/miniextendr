@@ -483,15 +483,16 @@ pub mod md5_impl;
 #[cfg(feature = "md5")]
 pub use md5_impl::{md5_bytes, md5_hex, md5_str};
 
-/// Integration with the `zstd` crate for whole-buffer compression.
-///
-/// Provides `zstd_compress` / `zstd_decompress` (R raw in / raw out).
+/// Whole-buffer and streaming zstd compression with bounded decompression.
 ///
 /// Enable with `features = ["zstd"]`.
 #[cfg(feature = "zstd")]
 pub mod zstd_impl;
 #[cfg(feature = "zstd")]
-pub use zstd_impl::{zstd_compress, zstd_decompress};
+pub use zstd_impl::{
+    zstd_compress, zstd_compress_stream, zstd_decompress, zstd_decompress_bounded,
+    zstd_decompress_stream,
+};
 
 /// Generate temporary names and own scratch resources in the current R session.
 #[cfg(feature = "tempfile")]
@@ -520,7 +521,7 @@ pub use bitflags_impl::{Flags, RFlags};
 #[cfg(feature = "bitvec")]
 pub mod bitvec_impl;
 #[cfg(feature = "bitvec")]
-pub use bitvec_impl::{BitVec, Lsb0, Msb0, RBitVec};
+pub use bitvec_impl::{BitVec, Lsb0, Msb0, RBitVec, RBitVecNA};
 // endregion
 
 // region: Formatting

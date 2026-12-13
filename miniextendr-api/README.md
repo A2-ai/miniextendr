@@ -235,12 +235,12 @@ Default features:
 | `time` | `OffsetDateTime`, `Date` | `POSIXct` / `Date` conversions. |
 | `jiff` | `Timestamp`, `Zoned`, civil types | Date/time conversions with first-class IANA timezone support. |
 | `ordered-float` | `OrderedFloat<f64>` | Total ordering for floats. |
-| `num-bigint` | `BigInt`, `BigUint` | Arbitrary-precision integer conversion via strings. |
+| `num-bigint` | `BigInt`, `BigUint` | Exact decimal strings, arithmetic, integer roots, binomial coefficients and bit operations. |
 | `rust_decimal` | `Decimal` | Fixed-point decimal conversion. |
 | `num-complex` | `Complex<f64>` | Native R complex support. |
 | `indexmap` | `IndexMap<String, T>` | Named list conversion with stable insertion order. |
 | `bitflags` | `RFlags<T>` | Bitflags <-> integer helpers. |
-| `bitvec` | `RBitVec` | Bit vectors <-> logical vectors. |
+| `bitvec` | `RBitVec`, `RBitVecNA` | Packed logical vectors that reject or preserve missing values. |
 | `ndarray` | `Array*`, `ArrayView*` | R arrays/matrices <-> ndarray. |
 | `nalgebra` | `DVector`, `DMatrix` | R vectors/matrices <-> nalgebra. |
 | `tinyvec` | `TinyVec`, `ArrayVec` | Compact vector conversions. |
@@ -256,7 +256,7 @@ Default features:
 | `blake3` | Hash helpers | BLAKE3 hex and raw digests. |
 | `md5` | Hash helpers | MD5 hex and raw digests for legacy checksums/interoperability. |
 | `globset` | `GlobSet`, helpers | Compiled shell-style glob matching. |
-| `zstd` | Compression helpers | Whole-buffer zstd compression and decompression. |
+| `zstd` | Compression helpers | Buffer and stream compression with output limits for decompression. |
 | `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | Ask base R for candidate names or create owned files and directories in the session directory. |
 | `rootcause` | `rootcause::Result<T>`, `Report` | Classed R errors with causes and visible attachments. Requires Rust 1.89 or later. |
 | `exn` | `exn::Result<T, E>`, `Exn<E>` | Classed R errors with causes and frame locations. |

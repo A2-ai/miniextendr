@@ -1,6 +1,6 @@
 //! num-bigint adapter tests
 use miniextendr_api::miniextendr;
-use miniextendr_api::num_bigint_impl::BigInt;
+use miniextendr_api::num_bigint_impl::{BigInt, BigUint, RBigIntOps, RBigUintOps};
 use std::str::FromStr;
 
 /// Test BigInt string roundtrip via parsing and formatting.
@@ -54,6 +54,24 @@ pub fn bigint_is_positive(s: &str) -> bool {
 
 // region: RBigIntOps / RBigUintOps adapter traits
 
+/// Compute an exact binomial coefficient, including for negative n.
+/// @param n Signed integer as a decimal string.
+/// @param k Nonnegative integer as a decimal string.
+/// @return The binomial coefficient as a decimal string.
+#[miniextendr]
+pub fn bigint_choose(n: BigInt, k: &str) -> Result<BigInt, String> {
+    n.binomial_str(k)
+}
+
+/// Compute the integer root of an unsigned integer.
+/// @param n Nonnegative integer as a decimal string.
+/// @param degree Positive integer root degree.
+/// @return The root rounded down, as a decimal string.
+#[miniextendr]
+pub fn biguint_root(n: BigUint, degree: u32) -> Result<BigUint, String> {
+    n.integer_root(degree)
+}
+
 /// Drive `BigInt` through the `RBigIntOps` adapter trait (audit A7 — the
 /// conversion is tested above; the trait methods were not). Calls are
 /// trait-qualified so they cannot resolve to inherent `BigInt` methods.
@@ -61,8 +79,6 @@ pub fn bigint_is_positive(s: &str) -> bool {
 /// @param b Big integer as string (second operand).
 #[miniextendr]
 pub fn bigint_ops_via_trait(a: &str, b: &str) -> Vec<String> {
-    use miniextendr_api::num_bigint_impl::RBigIntOps;
-
     let x = BigInt::from_str(a).unwrap_or_default();
     vec![
         RBigIntOps::as_string(&x),
@@ -82,8 +98,6 @@ pub fn bigint_ops_via_trait(a: &str, b: &str) -> Vec<String> {
 /// @param b Unsigned big integer as string (second operand).
 #[miniextendr]
 pub fn biguint_ops_via_trait(a: &str, b: &str) -> Vec<String> {
-    use miniextendr_api::num_bigint_impl::{BigUint, RBigUintOps};
-
     let x = a.parse::<BigUint>().unwrap_or_default();
     vec![
         RBigUintOps::as_string(&x),
@@ -100,8 +114,6 @@ pub fn biguint_ops_via_trait(a: &str, b: &str) -> Vec<String> {
 /// @param a Big integer as string.
 #[miniextendr]
 pub fn bigint_ops_bytes(a: &str) -> Vec<i32> {
-    use miniextendr_api::num_bigint_impl::RBigIntOps;
-
     let x = BigInt::from_str(a).unwrap_or_default();
     let be = RBigIntOps::to_bytes_be(&x);
     let le = RBigIntOps::to_bytes_le(&x);

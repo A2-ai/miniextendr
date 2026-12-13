@@ -9,7 +9,7 @@ zstd_compress(data, level)
 \arguments{
 \item{data}{Raw vector to compress.}
 
-\item{level}{Compression level (1-22); 0 or NA selects the default (3).}
+\item{level}{Compression level. Negative values favor speed. Zero or NA selects the default (3).}
 }
 \description{
 Compress a raw vector with zstd.

@@ -286,6 +286,23 @@ test_that("bigint_add adds large integers", {
   expect_equal(result, "1000000000000000001")
 })
 
+test_that("bigint_choose preserves exact and signed binomial coefficients", {
+  skip_if_missing_feature("num-bigint")
+  expect_identical(bigint_choose("100", "50"), "100891344545564193334812497256")
+  expect_identical(bigint_choose("-5", "3"), "-35")
+  expect_identical(bigint_choose("3", "100000000000000000000"), "0")
+  expect_error(bigint_choose("5", "-1"))
+})
+
+test_that("biguint_root floors exact character input without rounding through double", {
+  skip_if_missing_feature("num-bigint")
+  # 2^128 - 1 rounds up to 2^128 in double precision.
+  n <- "340282366920938463463374607431768211455"
+  expect_identical(biguint_root(n, 2L), "18446744073709551615")
+  expect_error(biguint_root(n, 0L), "degree must be positive")
+  expect_error(biguint_root("-1", 3L))
+})
+
 test_that("bigint_mul multiplies large integers", {
   skip_if_missing_feature("num-bigint")
   result <- bigint_mul("1000000000", "1000000000")
@@ -596,6 +613,16 @@ test_that("bitvec_roundtrip preserves logical vector", {
   bits <- c(TRUE, FALSE, TRUE, TRUE, FALSE)
   result <- bitvec_roundtrip(bits)
   expect_equal(result, bits)
+})
+
+test_that("packed logical vectors distinguish missing bits, empty vectors and NULL", {
+  skip_if_missing_feature("bitvec")
+  bits <- c(TRUE, NA, FALSE, rep(NA, 5), TRUE, NA)
+  expect_identical(bitvec_na_roundtrip(bits), bits)
+  expect_identical(bitvec_na_roundtrip(NA), NA)
+  expect_identical(bitvec_na_roundtrip(logical()), logical())
+  expect_null(bitvec_na_roundtrip(NULL))
+  expect_error(bitvec_roundtrip(bits), "NA is not allowed")
 })
 
 test_that("bitvec_ones counts TRUE values", {
@@ -1822,6 +1849,17 @@ test_that("zstd compresses repetitive data smaller than input", {
   skip_if_missing_feature("zstd")
   data <- rep(as.raw(7L), 10000)
   expect_lt(length(zstd_compress(data, 3L)), length(data))
+})
+
+test_that("bounded zstd decoding counts bytes across frames", {
+  skip_if_missing_feature("zstd")
+  data <- charToRaw("abc")
+  frame <- zstd_compress(data, 3L)
+  both <- c(frame, frame)
+  expect_identical(zstd_decompress_bounded(both, 6L), c(data, data))
+  expect_error(zstd_decompress_bounded(both, 5L), "limit of 5 bytes")
+  expect_error(zstd_decompress_bounded(frame, -1L))
+  expect_identical(zstd_decompress_bounded(zstd_compress(raw(), 0L), 0L), raw())
 })
 
 test_that("zstd_roundtrip returns the input unchanged", {
