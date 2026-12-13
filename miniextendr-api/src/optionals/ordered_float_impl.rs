@@ -9,6 +9,19 @@
 //! `NA_real_` becomes `None` in optional values and is an error for a
 //! required `NotNan`. An optional scalar also accepts `NULL` and plain `NA`.
 //!
+//! ```
+//! use miniextendr_api::prelude::*;
+//!
+//! #[miniextendr]
+//! pub fn smallest(x: Vec<Option<NotNan<f64>>>) -> Option<NotNan<f64>> {
+//!     x.into_iter().flatten().min()
+//! }
+//!
+//! let value = NotNan::new(1.25).unwrap();
+//! assert_eq!(smallest(vec![None, Some(value)]), Some(value));
+//! assert_eq!(smallest(vec![None]), None);
+//! ```
+//!
 //! # Features
 //!
 //! Enable this module with the `ordered-float` feature:

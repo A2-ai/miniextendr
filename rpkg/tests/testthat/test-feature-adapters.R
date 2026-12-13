@@ -221,6 +221,27 @@ test_that("ordered_float_roundtrip_vec preserves vector", {
   expect_equal(ordered_float_roundtrip_vec(x), x)
 })
 
+test_that("optional NotNan preserves NA and rejects every NaN", {
+  skip_if_missing_feature("ordered-float")
+  x <- c(NA_real_, -Inf, 0.1, Inf)
+  expect_identical(miniextendr:::not_nan_roundtrip(x), x)
+  expect_identical(miniextendr:::not_nan_roundtrip(numeric()), numeric())
+  expect_error(
+    miniextendr:::not_nan_roundtrip(c(NA_real_, NaN, 0, NaN)),
+    "NaN cannot be converted (elements 2, 4)", fixed = TRUE
+  )
+})
+
+test_that("NotNan f32 reports missing values and inexact inputs together", {
+  skip_if_missing_feature("ordered-float")
+  x <- c(-Inf, -1.25, 0, Inf)
+  expect_identical(miniextendr:::not_nan_f32_roundtrip(x), x)
+  expect_error(
+    miniextendr:::not_nan_f32_roundtrip(c(NA_real_, 0.1, 0.5, 1e-300)),
+    "NA is not allowed (element 1); precision loss (elements 2, 4)", fixed = TRUE
+  )
+})
+
 test_that("ordered_float_sort handles NaN correctly", {
   skip_if_missing_feature("ordered-float")
   # In OrderedFloat's total ordering, NaN is greater than all values

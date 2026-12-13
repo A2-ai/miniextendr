@@ -21,9 +21,8 @@
 //! `#[miniextendr(rng)]`, take the guard as a `&RngGuard` parameter (it is no R
 //! argument):
 //!
-//! ```ignore
-//! use miniextendr_api::RngGuard;
-//! use rand::RngExt;
+//! ```no_run
+//! use miniextendr_api::{RngGuard, miniextendr, rand::RngExt};
 //!
 //! #[miniextendr(rng)]
 //! fn random_uniform(n: i32, guard: &RngGuard) -> Vec<f64> {
@@ -45,9 +44,8 @@
 //! For maximum efficiency, this module also provides direct access to R's
 //! native distribution functions via the [`RDistributions`] trait:
 //!
-//! ```ignore
-//! use miniextendr_api::RngGuard;
-//! use miniextendr_api::rand_impl::RDistributions;
+//! ```no_run
+//! use miniextendr_api::{RDistributions, RngGuard, miniextendr};
 //!
 //! #[miniextendr(rng)]
 //! fn efficient_normal(n: i32, guard: &RngGuard) -> Vec<f64> {
@@ -91,9 +89,8 @@ pub use distribution::RDistribution;
 ///
 /// # Example
 ///
-/// ```ignore
-/// use miniextendr_api::RngGuard;
-/// use rand::RngExt;
+/// ```no_run
+/// use miniextendr_api::{RngGuard, miniextendr, rand::RngExt};
 ///
 /// #[miniextendr(rng)]
 /// fn random_sample(n: i32, guard: &RngGuard) -> Vec<f64> {
@@ -179,9 +176,8 @@ impl TryRng for RRng<'_> {
 ///
 /// # Example
 ///
-/// ```ignore
-/// use miniextendr_api::RngGuard;
-/// use miniextendr_api::rand_impl::RDistributions;
+/// ```no_run
+/// use miniextendr_api::{RDistributions, RngGuard, miniextendr};
 ///
 /// #[miniextendr(rng)]
 /// fn sample_distributions(guard: &RngGuard) -> Vec<f64> {
@@ -383,48 +379,26 @@ pub trait RRngOps {
 /// - `sample_vec(n)` - Alias for sample_n
 /// - `mean()` / `variance()` / `std_dev()` - Known statistics (default `None`)
 ///
-/// # Example
+/// # Example with the `rand_distr` feature
 ///
-/// ```ignore
-/// use std::cell::RefCell;
-/// use miniextendr_api::rand::rngs::SmallRng;
-/// use miniextendr_api::rand::SeedableRng;
-/// use miniextendr_api::rand_distr::{Distribution, Normal};
+/// ```no_run
+/// # miniextendr_api::miniextendr_init!(pkg);
+/// # #[cfg(feature = "rand_distr")]
+/// # mod example {
+/// use miniextendr_api::{RDistributionOps, RngGuard, miniextendr, rand_distr::Bernoulli};
 ///
-/// #[derive(ExternalPtr)]
-/// struct NormalDist {
-///     dist: Normal<f64>,
-///     rng: RefCell<SmallRng>,
+/// #[miniextendr(rng)]
+/// pub fn tosses(n: i32, p: f64, guard: &RngGuard) -> Result<Vec<bool>, String> {
+///     let coin = Bernoulli::new(p).map_err(|e| e.to_string())?;
+///     Ok(guard.distribution(coin).sample_n(n))
 /// }
-///
-/// #[miniextendr]
-/// impl NormalDist {
-///     fn new(mean: f64, std_dev: f64, seed: i32) -> Self {
-///         Self {
-///             dist: Normal::new(mean, std_dev).unwrap(),
-///             rng: RefCell::new(SmallRng::seed_from_u64(u64::from(seed.unsigned_abs()))),
-///         }
-///     }
-/// }
-///
-/// /// RDistributionOps trait implementation for NormalDist.
-/// #[miniextendr]
-/// impl miniextendr_api::rand_impl::RDistributionOps<f64> for NormalDist {
-///     fn sample(&self) -> f64 {
-///         self.dist.sample(&mut *self.rng.borrow_mut())
-///     }
-///     // ... implement ALL trait methods (including defaults) — the trait
-///     // vtable requires every method. Use #[miniextendr(skip)] on a method
-///     // to keep it out of R while still filling the vtable slot.
-/// }
+/// # }
+/// # fn main() {}
 /// ```
 ///
-/// In R (trait methods live under the trait's namespace):
-/// ```r
-/// dist <- NormalDist$new(mean = 0, std_dev = 1, seed = 42L)
-/// dist$RDistributionOps$sample()        # Single sample
-/// dist$RDistributionOps$sample_n(100L)  # 100 samples
-/// ```
+/// For a persistent class using an independent RNG, see the `SeededNormal`
+/// example in `rpkg/src/rust/rand_adapter_tests.rs`. Its trait implementation
+/// supplies every method for the R trait vtable, including those with defaults.
 #[miniextendr]
 pub trait RDistributionOps<T> {
     /// Draw a single sample from the distribution.

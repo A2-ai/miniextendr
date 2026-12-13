@@ -127,6 +127,18 @@ test_that("rand_distr_normal samples via R's RNG with sane moments", {
   expect_identical(rand_distr_normal(2000L, 5, 2), x)
 })
 
+test_that("split batches and empty draws preserve the seeded stream", {
+  skip_if_missing_feature("rand_distr")
+  set.seed(42)
+  whole <- rand_distr_normal(10L, 5, 2)
+  next_draw <- runif(1L)
+  set.seed(42)
+  first <- rand_distr_normal(4L, 5, 2)
+  expect_identical(rand_distr_normal(0L, 5, 2), numeric())
+  expect_identical(c(first, rand_distr_normal(6L, 5, 2)), whole)
+  expect_identical(runif(1L), next_draw)
+})
+
 test_that("rand_distr_normal rejects invalid parameters with an R error", {
   skip_if_missing_feature("rand_distr")
   # rand_distr's Normal::new only rejects non-finite sd (negative sd is

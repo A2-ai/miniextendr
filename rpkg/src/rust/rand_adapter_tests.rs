@@ -156,10 +156,10 @@ impl miniextendr_api::rand_impl::RRngOps for SeededRng {
 #[cfg(feature = "rand_distr")]
 #[miniextendr(rng)]
 pub fn rand_distr_normal(n: i32, mean: f64, sd: f64, guard: &RngGuard) -> Result<Vec<f64>, String> {
-    use miniextendr_api::rand_distr::{Distribution, Normal};
-    let normal = Normal::new(mean, sd).map_err(|e| format!("invalid normal parameters: {e}"))?;
-    let mut rng = guard.rng();
-    Ok((0..n).map(|_| normal.sample(&mut rng)).collect())
+    use miniextendr_api::{RDistribution, RDistributionOps};
+    let normal = RDistribution::normal(guard, mean, sd)
+        .map_err(|e| format!("invalid normal parameters: {e}"))?;
+    Ok(normal.sample_n(n))
 }
 // endregion
 

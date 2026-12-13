@@ -234,7 +234,7 @@ Default features:
 | `url` | `Url`, `Vec<Url>` | Strict URL validation. |
 | `time` | `OffsetDateTime`, `Date` | `POSIXct` / `Date` conversions. |
 | `jiff` | `Timestamp`, `Zoned`, civil types | Date/time conversions with first-class IANA timezone support. |
-| `ordered-float` | `OrderedFloat<f64>` | Total ordering for floats. |
+| `ordered-float` | `OrderedFloat`, `NotNan` | Order or reject NaN values in numeric inputs. |
 | `num-bigint` | `BigInt`, `BigUint` | Arbitrary-precision integer conversion via strings. |
 | `rust_decimal` | `Decimal` | Fixed-point decimal conversion. |
 | `num-complex` | `Complex<f64>` | Native R complex support. |
@@ -247,7 +247,7 @@ Default features:
 | `num-traits` | `RNum`, `RSigned`, `RFloat` | Numeric adapter traits. |
 | `bytes` | `RBuf`, `RBufMut` | Byte-buffer helpers. |
 | `rand` | `RRng`, `RDistributions` | Wraps R's RNG with rand traits. |
-| `rand_distr` | Re-export of `rand_distr` | Extra distributions; requires `rand`. |
+| `rand_distr` | `RDistribution` | Draw samples with R's RNG and query distribution moments. |
 | `aho-corasick` | `AhoCorasick`, helpers | Multi-pattern search. |
 | `toml` | `TomlValue`, helpers | TOML parsing/serialization. |
 | `tabled` | `table_to_string` | Table formatting helpers. |
