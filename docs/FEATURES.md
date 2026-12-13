@@ -28,7 +28,7 @@ Only `default` features are enabled automatically.
 | `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra |
 | `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
-| `num-bigint` | Arbitrary-precision integers (`BigInt`, `BigUint`) | num-bigint, num-integer |
+| `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
 | `ordered-float` | NaN-orderable floats (`OrderedFloat<f64>`) | ordered-float |
 | `num-complex` | Complex numbers (`Complex<f64>`) | num-complex |
@@ -56,13 +56,13 @@ Only `default` features are enabled automatically.
 | `borsh` | Borsh binary serialization (`Borsh<T>` wrapper) | borsh (with `derive`) |
 | **Bit Manipulation** | | |
 | `bitflags` | Bitflags-integer conversions (`RFlags<T>`) | bitflags |
-| `bitvec` | Bit vector-logical conversions (`RBitVec`) | bitvec |
+| `bitvec` | Packed logical vectors (`RBitVec`, `RBitVecNA`) | bitvec |
 | **Binary Data** | | |
 | `raw_conversions` | POD types via bytemuck (`Raw<T>`, `RawSlice<T>`) | bytemuck (with `derive`) |
 | `sha2` | SHA-256/SHA-512 hashing helpers | sha2 |
 | `blake3` | BLAKE3 hashing helpers (hex + 32-byte digest) | blake3 (default-features off) |
 | `md5` | MD5 hashing helpers (interop only — broken crypto) | md5 |
-| `zstd` | Whole-buffer zstd compress/decompress | zstd (bundled C via zstd-sys) |
+| `zstd` | Buffer and stream compression, bounded decompression | zstd (bundled C via zstd-sys) |
 | **Temporary storage** | | |
 | `tempfile` | R session temporary names, files and directories | tempfile |
 | **Formatting** | | |
@@ -369,19 +369,35 @@ Arbitrary-precision integers via character string representation.
 
 **Adapter traits:** `RBigIntOps`, `RBigIntBitOps`, `RBigUintOps`, `RBigUintBitOps`
 
+Pass large integers as decimal strings in R to keep every digit. Both
+`RBigIntOps` and `RBigUintOps` provide these exact operations.
+
+| Method | Result |
+|--------|--------|
+| `gcd_str(b)`, `lcm_str(b)` | Nonnegative greatest common divisor or least common multiple |
+| `extended_gcd_str(b)` | Signed `(gcd, x, y)` satisfying `a * x + b * y == gcd`, even for unsigned inputs |
+| `integer_root(degree)` | Root rounded toward zero. The degree must be positive. Negative inputs require an odd degree. |
+| `binomial_str(k)` | Exact binomial coefficient for nonnegative decimal `k`. Negative upper arguments use the generalized coefficient. |
+
 #### Example
 
+<!-- docs-examples-check -->
 ```rust
-use num_bigint::BigInt;
+use miniextendr_api::prelude::*;
 
 #[miniextendr]
-fn factorial_big(n: i32) -> BigInt {
+pub fn factorial_big(n: i32) -> BigInt {
     (1..=n).fold(BigInt::from(1), |acc, x| acc * BigInt::from(x))
 }
 
 #[miniextendr]
-fn bigint_add(a: BigInt, b: BigInt) -> BigInt {
+pub fn bigint_add(a: BigInt, b: BigInt) -> BigInt {
     a + b
+}
+
+#[miniextendr]
+pub fn bigint_choose(n: BigInt, k: &str) -> Result<BigInt, String> {
+    n.binomial_str(k)
 }
 ```
 
@@ -393,6 +409,9 @@ factorial_big(50)
 
 bigint_add("12345678901234567890", "98765432109876543210")
 #> [1] "111111111011111111100"
+
+bigint_choose("100", "50")
+#> [1] "100891344545564193334812497256"
 ```
 
 ### `rust_decimal`
@@ -955,11 +974,18 @@ Integer-bitflag conversions via the `bitflags` crate.
 
 ### `bitvec`
 
-Bit vector to logical vector conversions.
+Choose how to handle missing values when packing an R logical vector.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `RBitVec` | `logical` | Backed by `BitVec` |
+| `RBitVec` | `logical` | One bit per value. Rejects any `NA`. |
+| `RBitVecNA` | `logical` | One value bit and one missingness bit per element. |
+| `Option<RBitVecNA>` | `logical` or `NULL` | Only `NULL` means the vector is absent. |
+
+`RBitVecNA::iter()` yields `Option<bool>` with `None` at each `NA`. Collect
+the same items into `RBitVecNA` to build a vector. To count missing values
+directly, use `bits.na_mask().count_ones()`. For example, `c(TRUE, NA, FALSE)`
+has one set bit in `values()` and one in `na_mask()`.
 
 **Types:** `BitVec`, `Lsb0`, `Msb0`
 
@@ -1102,12 +1128,20 @@ retried names. `tempfile-default` enables its upstream defaults.
 
 ### `zstd`
 
-Whole-buffer zstd compression — fills the gap left by `memCompress()` (which
-covers gzip/bzip2/xz only).
+Use `zstd_compress(data, level)` for a byte buffer. Level `0` selects the
+default (3). Negative levels favor speed. See
+`zstd_impl::compression_level_range()` for the supported range.
 
-**Provides:**
-- `zstd_compress(data, level) -> Result<Vec<u8>, String>` -- level `0` = default (3); valid levels `1..=22`
-- `zstd_decompress(data) -> Result<Vec<u8>, String>`
+Use `zstd_decompress_bounded(data, max_output)` to cap the total number of
+decoded bytes across all frames. An exact fit succeeds. Exceeding the limit
+returns an error and discards the buffer. The limit covers decoded output
+only, so the decoder can still use additional working memory.
+`zstd_decompress(data)` has no output limit.
+
+For files and other Rust streams, use `zstd_compress_stream(reader, &mut writer, level)`
+and `zstd_decompress_stream(reader, &mut writer, max_output)`. Both return
+the byte count written on success. A failure may leave partial output in
+the writer. Flush buffered writers after the call.
 
 Builds the bundled zstd C library via `zstd-sys` (`cc` crate, pregenerated
 bindings) — no cmake or pkg-config needed.
@@ -1115,8 +1149,9 @@ bindings) — no cmake or pkg-config needed.
 #### Example
 
 ```r
-compressed <- zstd_compress(serialize(mtcars, NULL), 3L)
-identical(unserialize(zstd_decompress(compressed)), mtcars)
+data <- serialize(mtcars, NULL)
+compressed <- zstd_compress(data, 3L)
+identical(unserialize(zstd_decompress_bounded(compressed, length(data))), mtcars)
 #> [1] TRUE
 ```
 
