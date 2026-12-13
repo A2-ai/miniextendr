@@ -831,7 +831,13 @@ pub fn label_grid(x: Array2<Option<String>>) -> Array2<Option<String>> {
 ```
 
 `Array<String, D>` (without `Option`) mirrors `Vec<String>`: reading maps
-`NA_character_` to `""` (lossy); writing never produces NA.
+`NA_character_` to `""` (lossy). Writing never produces NA.
+
+You can also convert a read-only string view (`ArrayView1`, `ArrayView2`,
+`ArrayView3` or `ArrayViewD`) or a shared string array (`ArcArray1` or
+`ArcArray2`) directly to R. For example, `labels.t().into_sexp()` writes
+a transposed character matrix without cloning the Rust strings. R owns
+the returned character data. Use an owned array for the reverse conversion.
 
 ---
 

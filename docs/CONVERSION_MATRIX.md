@@ -618,8 +618,11 @@ array's memory layout. `Array1` converts to/from a plain vector (no `dim`);
 | `String` | Character array/matrix (STRSXP) | Inbound NA becomes `""` (lossy, mirrors `Vec<String>`); never produces NA outbound | Explicit element-wise impls (STRSXP is not contiguous) |
 | `Option<String>` | Character array/matrix (STRSXP) | `None` <-> `NA_character_` | Explicit element-wise impls; preferred for NA-carrying data |
 
-Owned arrays (`Array0`..`Array6`, `ArrayD`) convert in both directions;
-views (`ArrayView*`) convert Rust-to-R only (numeric element types).
+Owned arrays (`Array0`..`Array6`, `ArrayD`) of native and string elements
+convert in both directions. Read-only views (`ArrayView1`, `ArrayView2`,
+`ArrayView3`, `ArrayViewD`) and shared arrays (`ArcArray1`, `ArcArray2`)
+convert Rust-to-R only. String conversions read each element directly from
+the source, including strided views. No owned copy of the Rust strings is needed.
 
 ---
 

@@ -11,8 +11,10 @@
 //!
 //! Supported element types: `i32`, `f64`, `u8` (raw), `RLogical`, `Rcomplex`
 //! (contiguous R-native storage), plus `String` / `Option<String>` for R
-//! character arrays (explicit element-wise impls over STRSXP;
-//! `Option<String>::None` maps to `NA_character_`).
+//! character arrays. `None` maps to `NA_character_`. String views
+//! (`ArrayView1`, `ArrayView2`, `ArrayView3`, `ArrayViewD`) and shared arrays
+//! (`ArcArray1`, `ArcArray2`) can be written directly to R without cloning
+//! the Rust strings. Reading an R character array produces an owned array.
 //!
 //! # Features
 //!
@@ -34,7 +36,7 @@
 //!   but means `array.is_standard_layout()` returns `false`.
 //! - **ndarray → R**: Data is copied into column-major R storage.
 //!
-//! For zero-copy access, use `ArrayView` types:
+//! For zero-copy access to R-native storage, use `ArrayView` types:
 //! - [`from_r_slice`] - 1D view
 //! - [`from_r_matrix`] - 2D view
 //! - [`from_r_array3`] - 3D view
@@ -929,8 +931,8 @@ fn str_array_to_sexp<'a>(
     }
 }
 
-/// Implement `IntoR` for every owned array dimensionality of `String` and
-/// `Option<String>` elements.
+/// Write owned arrays, shared arrays and borrowed views through the same
+/// string iterator. The optional lifetime belongs to the view aliases.
 ///
 /// Elements are visited via `self.t().iter()`: `t()` reverses the axes, and
 /// ndarray's `iter()` walks a view in *logical* (row-major) order regardless
@@ -939,15 +941,15 @@ fn str_array_to_sexp<'a>(
 /// order — for standard-layout and non-standard-layout arrays alike. This is
 /// the same layout contract as the numeric array conversions.
 macro_rules! impl_string_arrays_into_r {
-    ($array:ident) => {
-        /// Convert an owned string array to an R character array.
+    ($array:ident $(, $lt:lifetime)?) => {
+        /// Convert a string array to an R character array.
         ///
         /// Elements are written in column-major (R) order regardless of the
         /// array's internal layout, and the shape becomes R's `dim`
         /// attribute for two or more axes. Empty strings stay `""`; this
         /// direction never produces `NA_character_` (use
         /// `Option<String>` elements for NA).
-        impl IntoR for $array<String> {
+        impl IntoR for $array<$($lt,)? String> {
             type Error = IntoRError;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -955,13 +957,13 @@ macro_rules! impl_string_arrays_into_r {
             }
         }
 
-        /// Convert an owned optional-string array to an R character array
+        /// Convert an optional-string array to an R character array
         /// with NA support.
         ///
         /// `None` elements become `NA_character_`. Elements are written in
         /// column-major (R) order regardless of the array's internal layout,
         /// and the shape becomes R's `dim` attribute for two or more axes.
-        impl IntoR for $array<Option<String>> {
+        impl IntoR for $array<$($lt,)? Option<String>> {
             type Error = IntoRError;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -979,6 +981,12 @@ impl_string_arrays_into_r!(Array4);
 impl_string_arrays_into_r!(Array5);
 impl_string_arrays_into_r!(Array6);
 impl_string_arrays_into_r!(ArrayD);
+impl_string_arrays_into_r!(ArrayView1, '_);
+impl_string_arrays_into_r!(ArrayView2, '_);
+impl_string_arrays_into_r!(ArrayView3, '_);
+impl_string_arrays_into_r!(ArrayViewD, '_);
+impl_string_arrays_into_r!(ArcArray1);
+impl_string_arrays_into_r!(ArcArray2);
 // endregion
 
 // region: ArcArray conversions (shared ownership)
@@ -1498,6 +1506,12 @@ use crate::externalptr::TypedExternal;
 // For these well-known library types, we use the descriptive name as both
 // the display name and the type ID (they're already unique as "ndarray::Array1<i32>").
 macro_rules! impl_te_ndarray {
+    (strings: $($array:ident),+) => {
+        $(
+            impl_te_ndarray!($array<String>, concat!("ndarray::", stringify!($array), "<String>"));
+            impl_te_ndarray!($array<Option<String>>, concat!("ndarray::", stringify!($array), "<Option<String>>"));
+        )+
+    };
     ($ty:ty, $name:expr) => {
         impl TypedExternal for $ty {
             const TYPE_NAME: &'static str = $name;
@@ -1507,60 +1521,59 @@ macro_rules! impl_te_ndarray {
     };
 }
 
-// --- Array1 TypedExternal (all R native types) ---
+// Views borrow their elements. TypedExternal requires 'static ownership.
+impl_te_ndarray!(strings: Array0, Array1, Array2, Array3, Array4, Array5, Array6, ArrayD, ArcArray1, ArcArray2);
+
+// region: Native arrays
 impl_te_ndarray!(Array1<i32>, "ndarray::Array1<i32>");
 impl_te_ndarray!(Array1<f64>, "ndarray::Array1<f64>");
 impl_te_ndarray!(Array1<u8>, "ndarray::Array1<u8>");
 impl_te_ndarray!(Array1<RLogical>, "ndarray::Array1<RLogical>");
 impl_te_ndarray!(Array1<Rcomplex>, "ndarray::Array1<Rcomplex>");
 
-// --- Array2 TypedExternal (all R native types) ---
 impl_te_ndarray!(Array2<i32>, "ndarray::Array2<i32>");
 impl_te_ndarray!(Array2<f64>, "ndarray::Array2<f64>");
 impl_te_ndarray!(Array2<u8>, "ndarray::Array2<u8>");
 impl_te_ndarray!(Array2<RLogical>, "ndarray::Array2<RLogical>");
 impl_te_ndarray!(Array2<Rcomplex>, "ndarray::Array2<Rcomplex>");
 
-// --- Array3 TypedExternal (all R native types) ---
 impl_te_ndarray!(Array3<i32>, "ndarray::Array3<i32>");
 impl_te_ndarray!(Array3<f64>, "ndarray::Array3<f64>");
 impl_te_ndarray!(Array3<u8>, "ndarray::Array3<u8>");
 impl_te_ndarray!(Array3<RLogical>, "ndarray::Array3<RLogical>");
 impl_te_ndarray!(Array3<Rcomplex>, "ndarray::Array3<Rcomplex>");
 
-// --- Array4 TypedExternal (all R native types) ---
 impl_te_ndarray!(Array4<i32>, "ndarray::Array4<i32>");
 impl_te_ndarray!(Array4<f64>, "ndarray::Array4<f64>");
 impl_te_ndarray!(Array4<u8>, "ndarray::Array4<u8>");
 impl_te_ndarray!(Array4<RLogical>, "ndarray::Array4<RLogical>");
 impl_te_ndarray!(Array4<Rcomplex>, "ndarray::Array4<Rcomplex>");
 
-// --- Array5 TypedExternal (all R native types) ---
 impl_te_ndarray!(Array5<i32>, "ndarray::Array5<i32>");
 impl_te_ndarray!(Array5<f64>, "ndarray::Array5<f64>");
 impl_te_ndarray!(Array5<u8>, "ndarray::Array5<u8>");
 impl_te_ndarray!(Array5<RLogical>, "ndarray::Array5<RLogical>");
 impl_te_ndarray!(Array5<Rcomplex>, "ndarray::Array5<Rcomplex>");
 
-// --- Array6 TypedExternal (all R native types) ---
 impl_te_ndarray!(Array6<i32>, "ndarray::Array6<i32>");
 impl_te_ndarray!(Array6<f64>, "ndarray::Array6<f64>");
 impl_te_ndarray!(Array6<u8>, "ndarray::Array6<u8>");
 impl_te_ndarray!(Array6<RLogical>, "ndarray::Array6<RLogical>");
 impl_te_ndarray!(Array6<Rcomplex>, "ndarray::Array6<Rcomplex>");
 
-// --- ArrayD TypedExternal (all R native types) ---
 impl_te_ndarray!(ArrayD<i32>, "ndarray::ArrayD<i32>");
 impl_te_ndarray!(ArrayD<f64>, "ndarray::ArrayD<f64>");
 impl_te_ndarray!(ArrayD<u8>, "ndarray::ArrayD<u8>");
 impl_te_ndarray!(ArrayD<RLogical>, "ndarray::ArrayD<RLogical>");
 impl_te_ndarray!(ArrayD<Rcomplex>, "ndarray::ArrayD<Rcomplex>");
 
-// --- ArcArray TypedExternal (common types) ---
+// endregion
+// region: Shared numeric arrays
 impl_te_ndarray!(ArcArray1<f64>, "ndarray::ArcArray1<f64>");
 impl_te_ndarray!(ArcArray1<i32>, "ndarray::ArcArray1<i32>");
 impl_te_ndarray!(ArcArray2<f64>, "ndarray::ArcArray2<f64>");
 impl_te_ndarray!(ArcArray2<i32>, "ndarray::ArcArray2<i32>");
+// endregion
 // endregion
 
 // region: RNdArrayOps adapter trait
@@ -1787,7 +1800,7 @@ impl RNdArrayOps for ArrayD<f64> {
     }
 }
 
-// --- RNdArrayOps for i32 arrays (convert to f64 for stats) ---
+// region: RNdArrayOps for i32 arrays (convert to f64 for stats)
 
 impl RNdArrayOps for Array1<i32> {
     fn len(&self) -> i32 {
@@ -1983,6 +1996,7 @@ impl RNdArrayOps for ArrayD<i32> {
         self.var().sqrt()
     }
 }
+// endregion
 // endregion
 
 // region: RNdSlice adapter trait for array indexing/slicing
