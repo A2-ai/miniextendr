@@ -30,6 +30,23 @@ use crate::from_r::{
 };
 use crate::{RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
+/// A mutable argument with each reference at the same call lifetime.
+pub trait MutableArgument<'call> {}
+
+impl<'call, T: ?Sized> MutableArgument<'call> for &'call mut T {}
+impl<'call, T: MutableArgument<'call>> MutableArgument<'call> for Option<T> {}
+impl<'call, T: MutableArgument<'call>> MutableArgument<'call> for crate::Nullable<T> {}
+impl<'call, T: MutableArgument<'call>> MutableArgument<'call> for Vec<T> {}
+
+/// Bind an already converted mutable argument to a local in the wrapper.
+/// The call frame keeps the argument alive. The alias preflight runs before
+/// conversion and establishes exclusivity. This function only constrains the
+/// lifetime, including references inside a container, without another pass.
+#[inline]
+pub fn bind_mutable<'call, T: MutableArgument<'call>>(_scope: &'call (), value: T) -> T {
+    value
+}
+
 /// An unborrowed native buffer. No Rust reference exists during list preflight.
 #[derive(Clone, Copy)]
 struct MutableRange<T> {

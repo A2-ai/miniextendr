@@ -190,6 +190,14 @@ pub(crate) fn argument(
         }
         None => {}
     }
+    let bind = if crate::type_inspect::is_mutable_reference(ty, convert) {
+        if let Some(stmt) = crate::type_inspect::static_rooted_view_binding(name, ty) {
+            return stmt;
+        }
+        Some(crate::rust_conversion_builder::bind_mutable(name))
+    } else {
+        None
+    };
     let (setup, binding, mut read_ty, mut conversion, rooted) = if let Some(mutable) =
         crate::type_inspect::self_ref_mutability(ty)
     {
@@ -271,6 +279,7 @@ pub(crate) fn argument(
             ::core::result::Result::Ok(value) => value,
             #err_arm
         };
+        #bind
     }
 }
 

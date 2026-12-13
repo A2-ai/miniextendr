@@ -1,0 +1,11 @@
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+ --> tests/ui/mutable_argument_trait.rs:8:41
+  |
+8 |     fn change(&self, _other: &Self, x: &'static mut [i32]);
+  |                                         ^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+  --> tests/ui/mutable_argument_trait.rs:23:41
+   |
+23 |     fn change(&self, _other: &Self, x: &'static mut [i32]) {
+   |                                         ^^^^^^^

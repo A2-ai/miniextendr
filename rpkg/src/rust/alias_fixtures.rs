@@ -21,7 +21,7 @@ fn read<'a>(slices: impl IntoIterator<Item = &'a [i32]>) -> i32 {
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_mut_direct_mut(a: Vec<&'static mut [i32]>, b: &'static mut [i32]) -> i32 {
+pub fn alias_list_mut_direct_mut(a: Vec<&mut [i32]>, b: &mut [i32]) -> i32 {
     bump(a) + bump([b])
 }
 
@@ -29,7 +29,7 @@ pub fn alias_list_mut_direct_mut(a: Vec<&'static mut [i32]>, b: &'static mut [i3
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_mut_direct_shared(a: Vec<&'static mut [i32]>, b: &[i32]) -> i32 {
+pub fn alias_list_mut_direct_shared(a: Vec<&mut [i32]>, b: &[i32]) -> i32 {
     bump(a) + read([b])
 }
 
@@ -37,7 +37,7 @@ pub fn alias_list_mut_direct_shared(a: Vec<&'static mut [i32]>, b: &[i32]) -> i3
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_shared_direct_mut(a: Vec<&[i32]>, b: &'static mut [i32]) -> i32 {
+pub fn alias_list_shared_direct_mut(a: Vec<&[i32]>, b: &mut [i32]) -> i32 {
     read(a) + bump([b])
 }
 
@@ -45,7 +45,7 @@ pub fn alias_list_shared_direct_mut(a: Vec<&[i32]>, b: &'static mut [i32]) -> i3
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_mut_list_mut(a: Vec<&'static mut [i32]>, b: Vec<&'static mut [i32]>) -> i32 {
+pub fn alias_list_mut_list_mut(a: Vec<&mut [i32]>, b: Vec<&mut [i32]>) -> i32 {
     bump(a) + bump(b)
 }
 
@@ -53,7 +53,7 @@ pub fn alias_list_mut_list_mut(a: Vec<&'static mut [i32]>, b: Vec<&'static mut [
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_mut_list_shared(a: Vec<&'static mut [i32]>, b: Vec<&[i32]>) -> i32 {
+pub fn alias_list_mut_list_shared(a: Vec<&mut [i32]>, b: Vec<&[i32]>) -> i32 {
     bump(a) + read(b)
 }
 
@@ -61,7 +61,7 @@ pub fn alias_list_mut_list_shared(a: Vec<&'static mut [i32]>, b: Vec<&[i32]>) ->
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_list_shared_list_mut(a: Vec<&[i32]>, b: Vec<&'static mut [i32]>) -> i32 {
+pub fn alias_list_shared_list_mut(a: Vec<&[i32]>, b: Vec<&mut [i32]>) -> i32 {
     read(a) + bump(b)
 }
 
@@ -77,7 +77,7 @@ pub fn alias_list_shared_list_shared(a: Vec<&[i32]>, b: Vec<&[i32]>) -> i32 {
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_optional_lists(a: Option<Vec<Option<&'static mut [i32]>>>, b: Option<&[i32]>) -> i32 {
+pub fn alias_optional_lists(a: Option<Vec<Option<&mut [i32]>>>, b: Option<&[i32]>) -> i32 {
     bump(a.into_iter().flatten().flatten()) + read(b)
 }
 
@@ -85,7 +85,7 @@ pub fn alias_optional_lists(a: Option<Vec<Option<&'static mut [i32]>>>, b: Optio
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_nested_lists(a: Vec<Vec<&'static mut [i32]>>, b: Vec<&[i32]>) -> i32 {
+pub fn alias_nested_lists(a: Vec<Vec<&mut [i32]>>, b: Vec<&[i32]>) -> i32 {
     bump(a.into_iter().flatten()) + read(b)
 }
 
@@ -93,7 +93,7 @@ pub fn alias_nested_lists(a: Vec<Vec<&'static mut [i32]>>, b: Vec<&[i32]>) -> i3
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr]
-pub fn alias_owned_and_list(a: Vec<i32>, b: Vec<&'static mut [i32]>) -> i32 {
+pub fn alias_owned_and_list(a: Vec<i32>, b: Vec<&mut [i32]>) -> i32 {
     a.into_iter().sum::<i32>() + bump(b)
 }
 
@@ -101,7 +101,7 @@ pub fn alias_owned_and_list(a: Vec<i32>, b: Vec<&'static mut [i32]>) -> i32 {
 /// @param a First vector or list of vectors.
 /// @param b Second vector or list of vectors.
 #[miniextendr(rng)]
-pub fn alias_rng_lists(a: Vec<&'static mut [i32]>, b: &[i32]) -> i32 {
+pub fn alias_rng_lists(a: Vec<&mut [i32]>, b: &[i32]) -> i32 {
     bump(a) + read([b])
 }
 
@@ -110,11 +110,7 @@ pub fn alias_rng_lists(a: Vec<&'static mut [i32]>, b: &[i32]) -> i32 {
 /// @param b Shared integer vector.
 /// @param c Second list of integer vectors.
 #[miniextendr]
-pub fn alias_three_arguments(
-    a: Vec<&'static mut [i32]>,
-    b: &[i32],
-    c: Vec<&'static mut [i32]>,
-) -> i32 {
+pub fn alias_three_arguments(a: Vec<&mut [i32]>, b: &[i32], c: Vec<&mut [i32]>) -> i32 {
     bump(a) + read([b]) + bump(c)
 }
 
@@ -132,7 +128,7 @@ impl AliasGuardProbe {
     /// Check list and direct-slice arguments through an instance method.
     /// @param a List of integer vectors.
     /// @param b Shared integer vector.
-    pub fn check(&self, a: Vec<&'static mut [i32]>, b: &[i32]) -> i32 {
+    pub fn check(&self, a: Vec<&mut [i32]>, b: &[i32]) -> i32 {
         bump(a) + read([b])
     }
 }
@@ -238,7 +234,7 @@ pub fn alias_slice_scalar(a: &mut [i32], b: &i32) -> i32 {
 /// @param a First scalar, vector, or list.
 /// @param b Second scalar, vector, or list.
 #[miniextendr]
-pub fn alias_scalar_lists(a: Vec<&'static mut i32>, b: Vec<&i32>) -> i32 {
+pub fn alias_scalar_lists(a: Vec<&mut i32>, b: Vec<&i32>) -> i32 {
     let value = b.into_iter().copied().sum();
     for a in a {
         *a = value;
@@ -365,7 +361,7 @@ pub fn alias_tuple_type_alias(pair: AliasTuplePair) -> i32 {
 #[miniextendr]
 pub fn alias_tuple_list_field(
     pair: (Vec<&'static mut [i32]>, &'static [i32]),
-    other: &'static mut [i32],
+    other: &mut [i32],
 ) -> i32 {
     let (targets, source) = pair;
     bump(targets) + read([source]) + bump([other])

@@ -592,9 +592,24 @@ impl RustConversionBuilder {
         pat_type: &syn::PatType,
         sexp_ident: &syn::Ident,
     ) -> Vec<TokenStream> {
+        let mut bind = None;
+        if let syn::Pat::Ident(pat) = pat_type.pat.as_ref()
+            && crate::type_inspect::is_mutable_reference(
+                &pat_type.ty,
+                self.explicit_conversion(pat_type),
+            )
+        {
+            if let Some(stmt) =
+                crate::type_inspect::static_rooted_view_binding(&pat.ident, &pat_type.ty)
+            {
+                return vec![stmt];
+            }
+            bind = Some(bind_mutable(&pat.ident));
+        }
         self.non_na_check(pat_type, sexp_ident)
             .into_iter()
             .chain(self.conversion_stmts(pat_type, sexp_ident))
+            .chain(bind)
             .chain(self.marker_rebind(pat_type))
             .collect()
     }
@@ -1304,6 +1319,21 @@ pub(crate) fn two_pass_alias_guard(
                 }
             }
         }
+    }
+}
+
+/// Limit an inferred mutable borrow to this wrapper. In particular a generic
+/// parameter with a `'static` bound must fail even without a literal `'static`
+/// in its argument type. A named local avoids promotion of `&()` to static.
+pub(crate) fn bind_mutable(ident: &syn::Ident) -> TokenStream {
+    let scope = quote::format_ident!(
+        "__mx_scope_{}",
+        crate::naming::unraw(ident),
+        span = proc_macro2::Span::mixed_site()
+    );
+    quote! {
+        let #scope = ();
+        let #ident = ::miniextendr_api::from_r::__mx_bind_mutable(&#scope, #ident);
     }
 }
 

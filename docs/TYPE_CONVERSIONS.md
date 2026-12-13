@@ -1213,9 +1213,16 @@ keep the data.
 
 The macro recognizes these types by name. An alias or a newtype of a view has
 to take a `SEXP` and call `try_from_root` in the body; one of a reference
-converts through `TryFromSexp`. Mutable references (`&mut [T]`, `Option<&mut [T]>`) and reference
-containers other than `Vec` still convert through `TryFromSexp` with an
-unconstrained lifetime (#1427).
+converts through `TryFromSexp`.
+
+A generated wrapper or trait shim also limits explicit mutable scalar and
+slice references to the call, including optional arguments and lists such as
+`Vec<Option<&mut [i32]>>`. It checks for aliasing before conversion and ties
+the converted value to a local binding. This rules out a `'static` lifetime
+even when it comes from a generic bound. A direct `TryFromSexp` call or a
+reference hidden behind a type alias still requires the caller to keep the
+source alive and guarantee exclusive access (#1427).
+
 A `Missing<T>` parameter containing a view skips conversion when the caller
 omits the argument. A `Result<T, ()>` containing a view reads `NULL` as
 `Err(())`. Supplied values borrow from the original argument in both cases.
