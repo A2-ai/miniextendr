@@ -205,6 +205,20 @@ async function main() {
   const version = unwrapScalar(await versionResult.toJs());
   console.log(`[tier3] miniextendr version: ${version}`);
 
+  // An exiting handler leaves the trait shim through R_ContinueUnwind.
+  // webR implements this jump with a wasm exception. A non-unwinding slot
+  // would trap here before R could reach the handler (#1377).
+  await webR.evalR(`
+    local({
+      caught <- tryCatch(miniextendr:::trait_view_calls_r(function() 41L, TRUE),
+                         warning = identity)
+      stopifnot(inherits(caught, "warning"),
+                identical(conditionMessage(caught), "before the trait call"),
+                identical(miniextendr:::trait_view_calls_r(function() 42L), 42L))
+    })
+  `);
+  console.log("[tier3] OK: caught a trait warning and called the View again.");
+
   // R's BLAS/LAPACK (`blas-lapack` feature): the side module's dgemm_ /
   // dgesv_ imports must resolve to webR's own wasm libRblas / libRlapack
   // (Phase 2 points BLAS_LIBS / LAPACK_LIBS at them) and compute what R's
