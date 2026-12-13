@@ -1,9 +1,12 @@
-//! Integration tests for RefCountedArena.
+//! Integration tests for RefCountedArena and ThreadLocalArena.
 
+#[path = "refcount/gc.rs"]
+mod gc;
 mod r_test_utils;
 
+use gc::check_insertion;
 use miniextendr_api::prelude::SEXP;
-use miniextendr_api::refcount_protect::RefCountedArena;
+use miniextendr_api::refcount_protect::{RefCountedArena, ThreadLocalArena};
 use miniextendr_api::sys::Rf_allocVector;
 use miniextendr_api::{OwnedProtect, SEXPTYPE};
 
@@ -202,6 +205,23 @@ fn multiple_guards_for_same_value() {
 // endregion
 
 // region: Capacity and growth tests
+
+// Use a separate R process from the lazy initialization test in refcount_growth.
+#[test]
+fn fast_growth_keeps_the_incoming_value_alive() {
+    r_test_utils::with_r_thread(|| unsafe {
+        ThreadLocalArena::init_with_capacity(1);
+        let first = ThreadLocalArena::protect_fast(SEXP::scalar_integer(1));
+        assert_eq!(ThreadLocalArena::capacity(), 1);
+        check_insertion(
+            |x| ThreadLocalArena::protect_fast(x),
+            |x| ThreadLocalArena::unprotect_fast(x),
+        );
+        assert!(ThreadLocalArena::capacity() > 1);
+        ThreadLocalArena::unprotect_fast(first);
+        assert!(ThreadLocalArena::is_empty());
+    });
+}
 
 #[test]
 fn arena_grows_when_full() {

@@ -448,9 +448,12 @@ impl RefCountedArena {
 
     /// Protect a SEXP, incrementing its reference count.
     ///
+    /// You can pass a freshly allocated, unprotected `x`. The arena keeps it
+    /// rooted even if insertion requires growing the backing list.
+    ///
     /// # Safety
     ///
-    /// Must be called from the R main thread.
+    /// Call on R's main thread with a valid `x` at entry.
     #[inline]
     pub unsafe fn protect(&self, x: SEXP) -> SEXP {
         unsafe { self.state.borrow_mut().protect(x) }
@@ -703,9 +706,12 @@ impl ThreadLocalArena {
 
     /// Protect a SEXP, incrementing its reference count.
     ///
+    /// You can pass a freshly allocated, unprotected `x`. The arena keeps it
+    /// rooted through lazy initialization and growth of the backing list.
+    ///
     /// # Safety
     ///
-    /// Must be called from the R main thread.
+    /// Call on R's main thread with a valid `x` at entry.
     #[inline]
     pub unsafe fn protect(x: SEXP) -> SEXP {
         Self::with_state(|s| {
@@ -755,12 +761,13 @@ impl ThreadLocalArena {
 
     /// Protect without checking initialization.
     ///
-    /// For hot loops where `init()` or `init_with_capacity()` has already been called.
+    /// You can pass a freshly allocated, unprotected `x`. The arena keeps it
+    /// rooted even if insertion requires growing the backing list.
     ///
     /// # Safety
     ///
-    /// - Must be called from the R main thread.
-    /// - The arena must have been initialized via `init()` or `init_with_capacity()`.
+    /// - Call on R's main thread with a valid `x` at entry.
+    /// - Initialize the arena first with [`Self::init`] or [`Self::init_with_capacity`].
     #[inline]
     pub unsafe fn protect_fast(x: SEXP) -> SEXP {
         Self::with_state(|s| {
