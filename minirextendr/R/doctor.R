@@ -67,9 +67,13 @@
 #' @param path Path to the R package root, or `"."` to use the current directory.
 #'   From a monorepo workspace root the miniextendr package subdirectory is
 #'   checked; any other directory without a `DESCRIPTION` is an error.
-#' @param webr Also lint namespace-level imports for webR compatibility (see
-#'   [miniextendr_webr_import_lint()]). Off by default so packages that never
-#'   target webR see no noise.
+#' @param webr Also check namespace-level imports for webR compatibility
+#'   (see [miniextendr_webr_import_lint()]) and warn about registered
+#'   `.Call` symbols without the R package prefix. For `my.pkg`, the
+#'   accepted prefixes are `C_my_pkg_` and `my_pkg_`. This checks the
+#'   `src/rust/wasm_registry.rs` snapshot from the last native install.
+#'   Reinstall after changing Rust code, features or the crate name.
+#'   Matching prefixes alone cannot guarantee uniqueness across packages.
 #' @return Invisibly returns a list with `pass`, `warn`, and `fail` entries.
 #' @export
 miniextendr_doctor <- function(path = ".", webr = FALSE) {
@@ -662,7 +666,7 @@ definition in {.path R/} or the generated wrappers (stale-export drift):"
     results$warn <- c(results$warn, "git hooks missing")
   }
 
-  # -- webR namespace imports (opt-in) --
+  # -- webR (opt-in) --
   if (isTRUE(webr)) {
     cli::cli_h2("webR namespace imports")
     webr_results <- webr_report_findings(
@@ -671,6 +675,40 @@ definition in {.path R/} or the generated wrappers (stale-export drift):"
     results$pass <- c(results$pass, webr_results$pass)
     results$warn <- c(results$warn, webr_results$warn)
     results$fail <- c(results$fail, webr_results$fail)
+
+    cli::cli_h2("webR .Call symbols")
+    symbols <- webr_call_symbols(usethis::proj_get())
+    if (is.null(symbols)) {
+      cli::cli_alert_info(
+        "Skipped the prefix check. No complete .Call table found in \
+{.path src/rust/wasm_registry.rs}. Run a native install to generate it."
+      )
+    } else {
+      package <- to_rust_name(get_package_name())
+      prefix <- paste0(package, "_")
+      generated <- paste0("C_", prefix)
+      risky <- symbols[!startsWith(symbols, generated) & !startsWith(symbols, prefix)]
+      if (length(risky)) {
+        examples <- risky[seq_len(min(5L, length(risky)))]
+        cli::cli_alert_warning(
+          "{length(risky)} registered .Call symbol{?s} without a package prefix \
+could collide in webR, including {.val {examples}}."
+        )
+        cli::cli_alert_info(
+          "Use {.code {generated}} or {.code {prefix}} for {.code c_symbol}, \
+{.code export_name} and registered extern functions. For generated names, \
+check {.code [lib] name} or its default, {.code [package] name}, in {.file Cargo.toml}."
+        )
+        results$warn <- c(results$warn, paste("webR .Call symbol without package prefix", risky))
+      } else {
+        cli::cli_alert_success("All registered .Call symbols in the snapshot have a package prefix")
+        results$pass <- c(results$pass, "webR .Call symbols have a package prefix")
+      }
+      cli::cli_alert_info(
+        "The snapshot reflects the last native install. Reinstall after changing \
+Rust code, features or the crate name."
+      )
+    }
   }
 
   # -- Summary --

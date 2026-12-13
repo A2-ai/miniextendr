@@ -16,7 +16,7 @@
 # stringr -> stringi) are still caught. Dependencies that are not installed
 # locally fall back to a curated list of well-known compiled packages.
 
-#' Internals of the webR import lint
+#' Internals of the webR diagnostics
 #'
 #' The helpers behind [miniextendr_webr_import_lint()] (and the
 #' `webr = TRUE` part of [miniextendr_doctor()]). Detection is purely
@@ -24,11 +24,39 @@
 #'
 #' @param pkg Name of a dependency package.
 #' @param lib_paths Library paths to probe for installed packages.
-#' @param pkg_dir Directory of the package whose `NAMESPACE` is linted.
+#' @param pkg_dir Directory of the R package to check.
 #' @param findings Data frame from `webr_import_findings()`.
 #' @name webr_lint_internals
 #' @keywords internal
 NULL
+
+#' @rdname webr_lint_internals
+#' @details `webr_call_symbols()` reads only the generated `MX_CALL_DEFS_WASM`
+#'   table in `src/rust/wasm_registry.rs`. Its names are the symbols referenced
+#'   by the webR build, including explicit overrides and registered extern
+#'   functions. No Rust source analysis or package loading is needed.
+#' @return `webr_call_symbols()` returns the registered names, or `NULL` if
+#'   the snapshot is missing or the table cannot be read in full.
+webr_call_symbols <- function(pkg_dir) {
+  path <- file.path(pkg_dir, "src", "rust", "wasm_registry.rs")
+  if (file.access(path, 4L) != 0L) return(NULL)
+
+  # wasm_registry_writer::format_call_defs_slice emits one name per row.
+  # Skip an unfamiliar or incomplete table to avoid reporting a clean scan.
+  lines <- trimws(readLines(path, warn = FALSE, encoding = "UTF-8"))
+  start <- match("pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[", lines)
+  if (is.na(start)) return(NULL)
+  lines <- lines[-seq_len(start)]
+  end <- match("];", lines)
+  if (is.na(end)) return(NULL)
+  table <- lines[seq_len(end - 1L)]
+  rows <- which(table == "R_CallMethodDef {")
+  if (!length(rows) || length(rows) != sum(table == "},")) return(NULL)
+  names <- table[rows + 1L]
+  pattern <- '^name: c"([^"]+)"\\.as_ptr\\(\\),$'
+  if (!all(grepl(pattern, names))) return(NULL)
+  sub(pattern, "\\1", names)
+}
 
 #' @rdname webr_lint_internals
 #' @details `webr_base_priority_pkgs()`: base-priority packages are exempt

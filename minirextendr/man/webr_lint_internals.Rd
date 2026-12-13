@@ -2,6 +2,7 @@
 % Please edit documentation in R/webr-lint.R
 \name{webr_lint_internals}
 \alias{webr_lint_internals}
+\alias{webr_call_symbols}
 \alias{webr_base_priority_pkgs}
 \alias{webr_known_compiled_pkgs}
 \alias{webr_pkg_compiled_status}
@@ -9,8 +10,10 @@
 \alias{webr_load_graph_status}
 \alias{webr_import_findings}
 \alias{webr_report_findings}
-\title{Internals of the webR import lint}
+\title{Internals of the webR diagnostics}
 \usage{
+webr_call_symbols(pkg_dir)
+
 webr_base_priority_pkgs()
 
 webr_known_compiled_pkgs()
@@ -26,15 +29,18 @@ webr_import_findings(pkg_dir, lib_paths = .libPaths())
 webr_report_findings(findings)
 }
 \arguments{
+\item{pkg_dir}{Directory of the R package to check.}
+
 \item{pkg}{Name of a dependency package.}
 
 \item{lib_paths}{Library paths to probe for installed packages.}
 
-\item{pkg_dir}{Directory of the package whose \code{NAMESPACE} is linted.}
-
 \item{findings}{Data frame from \code{webr_import_findings()}.}
 }
 \value{
+\code{webr_call_symbols()} returns the registered names, or \code{NULL} if
+the snapshot is missing or the table cannot be read in full.
+
 \code{webr_base_priority_pkgs()}: character vector of the
 base-priority package names.
 
@@ -75,6 +81,11 @@ The helpers behind \code{\link[=miniextendr_webr_import_lint]{miniextendr_webr_i
 static: no \code{loadNamespace()}, no network.
 }
 \details{
+\code{webr_call_symbols()} reads only the generated \code{MX_CALL_DEFS_WASM}
+table in \code{src/rust/wasm_registry.rs}. Its names are the symbols referenced
+by the webR build, including explicit overrides and registered extern
+functions. No Rust source analysis or package loading is needed.
+
 \code{webr_base_priority_pkgs()}: base-priority packages are exempt
 from the lint. The host R resolves them from its own
 \code{R.home("library")}, never from the wasm library tree, so their (native)

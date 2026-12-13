@@ -571,11 +571,10 @@ RSCRIPT
         # the monorepo rpkg template ships the same stock add/hello, and
         # rpkg + mxsmoke are loaded first in the tier-3 webR session — an
         # *intentional* name collision: since #1273 the generated C wrapper
-        # symbols are crate-prefixed (C_mxmono_core_add here — the prefix
-        # is the CRATE name, mxmono-core per the create step above — vs
-        # C_mxsmoke_add / C_miniextendr_add), so all three packages sharing
-        # one Emscripten side-module GOT must dispatch to their own
-        # implementations. Phase 3 asserts exactly that.
+        # symbols are crate-prefixed (C_mxmono_add from the R-facing library
+        # target mxmono, plus C_mxsmoke_add and C_miniextendr_add).
+        # All three packages sharing one Emscripten side-module GOT must
+        # dispatch to their own implementations. Phase 3 asserts exactly that.
         # Source-mode guard: unlike create_miniextendr_package() (which
         # needs the explicit git init above for mxsmoke), the monorepo
         # scaffolder git-inits the workspace root itself

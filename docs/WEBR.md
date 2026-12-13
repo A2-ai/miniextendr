@@ -381,10 +381,20 @@ rig-installed arm64 `R` on `PATH` (see "arm64-native dev image" below).
   **Hand-written `extern "C-unwind"` fns, `#[export_name = "..."]`, and
   `c_symbol = "..."` overrides pass through verbatim**, so if you use them, you
   own their cross-package uniqueness on webR (prefix them with your package
-  name). Two R packages whose *crates* share a name still collide, but that
-  would take a deliberate `[lib] name` mismatch, since the scaffold derives crate
-  name from package name, and R refuses to load two same-named packages
-  anyway. On wasm, Rust calls the runtime initialization and registration
+  name). Two R packages whose library targets have the same name can
+  still collide. The scaffold derives the target name from the R package
+  name. When copying a template, check the `[lib] name` in `Cargo.toml`, or
+  `[package] name` if no library name is set.
+
+  Run `minirextendr::miniextendr_doctor(webr = TRUE)` after a native install
+  to check the registered `.Call` names in `src/rust/wasm_registry.rs`
+  (#1312). For `my.pkg`, it accepts `C_my_pkg_` and `my_pkg_` as prefixes.
+  A warning about `C_add` or `C_rust_add` points to a possible collision.
+  A matching prefix cannot guarantee uniqueness across packages. The
+  check skips a missing or unreadable table. Reinstall after changing
+  Rust code, features or the library name to refresh the snapshot.
+
+  On wasm, Rust calls the runtime initialization and registration
   functions directly. R's per-package C-callable table stores the addresses
   of `mx_wrap`, `mx_get` and `mx_query` (#1310).
 - **`linkme` does not support `wasm32-*` targets.** `linkme-impl` emits a
@@ -674,12 +684,12 @@ on the scaffolded rpkg crate: no emcc link, no webR container, but it covers
 the template `build.rs`/cfg-gating drift class. On main-push and
 `workflow_dispatch`, the `webr-install` job additionally runs the full
 **monorepo scaffold leg**: the same native → roxygenise → native → `CC=emcc`
-sequence on the monorepo scaffold (`mxmono`, whose stock `add()`/`hello()` are
-kept as-is, extending the intentional #1273 collision to a third package with
-a crate name, `mxmono-core`, that differs from the package name, so the leg
-also proves the prefix is the *crate* name: `C_mxmono_core_add`), installed
-into the same `/tmp/wasm-lib`; tier 3 then loads it alongside `miniextendr`
-and `mxsmoke` (`SMOKE_SCAFFOLD_PKG` is a comma-separated list). Local smoke parity for
+sequence installs the monorepo scaffold `mxmono` into the same `/tmp/wasm-lib`.
+Its stock `add()` and `hello()` extend the intentional #1273 collision to a
+third package. The R-facing library target `mxmono` generates `C_mxmono_add`.
+The workspace library `mxmono-core` is a dependency. Tier 3 loads `mxmono`
+alongside `miniextendr` and `mxsmoke` (`SMOKE_SCAFFOLD_PKG` is a comma-separated
+list). Local smoke parity for
 both legs is `tests/webr-smoke.sh --scaffold` (#1270, above).
 
 ## See also
