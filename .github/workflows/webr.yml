@@ -549,7 +549,7 @@ jobs:
             minirextendr::create_miniextendr_package("/tmp/scaffold/mxsmoke", open = FALSE)
             minirextendr::use_local_miniextendr(Sys.getenv("GITHUB_WORKSPACE"), path = "/tmp/scaffold/mxsmoke")
           '
-          bash tests/webr-node-smoke/add-conversion-probe.sh /tmp/scaffold/mxsmoke
+          bash tests/webr-node-smoke/add-scaffold-probes.sh /tmp/scaffold/mxsmoke
           # The template's stock fns are kept as-is. rpkg (loaded first in
           # the tier-3 webR session) also exports an `add`
           # (rpkg/src/rust/panic_tests.rs) — an *intentional* name collision:

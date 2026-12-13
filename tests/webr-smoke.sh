@@ -475,7 +475,7 @@ minirextendr::create_miniextendr_package(Sys.getenv("SCAFFOLD_PKG_DIR"), open = 
 minirextendr::use_local_miniextendr("/work", path = Sys.getenv("SCAFFOLD_PKG_DIR"))
 RSCRIPT
         "$R_NATIVE_RSCRIPT" /tmp/scaffold-step2.R
-        bash tests/webr-node-smoke/add-conversion-probe.sh "$SCAFFOLD_PKG_DIR"
+        bash tests/webr-node-smoke/add-scaffold-probes.sh "$SCAFFOLD_PKG_DIR"
         # The template stock fns are kept as-is (NB: this whole phase body
         # is a single-quoted docker_run argument — no apostrophes in
         # comments here). rpkg (loaded first in the tier-3 webR session)

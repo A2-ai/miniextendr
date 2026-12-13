@@ -671,6 +671,11 @@ the export count for each package and every shared export with its owners
 and WebAssembly kinds in the `webr-export-inventory` JSON artifact (#1310).
 Built-in ALTREP registrations must be absent from the export tables. Each
 package’s snapshot refers to those functions by their Rust module paths.
+Once both packages are loaded, the smoke creates a built-in `Vec<i32>`
+ALTREP vector in each. It checks that only the scaffold's vector inherits
+its `Vec_i32` class and that both vectors retain their values. It repeats
+the checks after an R serialization round trip to exercise class lookup
+by package name.
 
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage
