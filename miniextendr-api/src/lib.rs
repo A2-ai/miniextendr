@@ -184,6 +184,7 @@
 //! | `md5` | `md5_str`, `md5_bytes` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `GlobSet`, `build_globset` | Shell-style glob matching (path-aware) |
 //! | `zstd` | `zstd_compress`, `zstd_decompress` | zstd whole-buffer compression |
+//! | `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | R session names and scratch storage |
 //!
 //! ### Random Number Generation
 //!
@@ -1159,6 +1160,11 @@ pub use optionals::{
 pub use optionals::zstd_impl;
 #[cfg(feature = "zstd")]
 pub use optionals::{zstd_compress, zstd_decompress};
+
+#[cfg(feature = "tempfile")]
+pub use optionals::tempfile_impl;
+#[cfg(feature = "tempfile")]
+pub use optionals::{NamedTempFile, TempDir, r_tempdir, r_tempfile, scratch_dir, scratch_file};
 
 #[cfg(feature = "borsh")]
 pub use optionals::borsh_impl;

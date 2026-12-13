@@ -177,6 +177,10 @@ zstd-legacy = ["zstd", "zstd/legacy"]
 zstd-arrays = ["zstd", "zstd/arrays"]
 zstd-zdict-builder = ["zstd", "zstd/zdict_builder"]
 zstd-default = ["zstd", "zstd/default"]
+## Create scratch files and directories under the current R session directory.
+tempfile = ["dep:tempfile"]
+tempfile-getrandom = ["tempfile", "tempfile/getrandom"]
+tempfile-default = ["tempfile", "tempfile/default"]
 ## Enable bitflags integration. Provides RFlags<T> wrapper for bitflags ↔ integer conversions.
 bitflags = ["dep:bitflags"]
 ## Enable bitvec integration. Provides BitVec ↔ logical vector conversions.
@@ -272,6 +276,7 @@ full-integrations = [
     "vctrs", "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr", "either",
     "log", "blake3", "md5", "globset", "zstd", "tokio-io", "tokio-sync", "tokio-macros",
+    "tempfile",
 ]
 
 ## Every codegen selector / runtime-surface feature that CI wants linted:
@@ -356,6 +361,7 @@ blake3 = { version = "1.8", optional = true, default-features = false }
 md5 = { version = "0.8", optional = true, default-features = false }
 globset = { version = "0.4", optional = true, default-features = false }
 zstd = { version = "0.13", optional = true, default-features = false }
+tempfile = { version = "3.27", optional = true, default-features = false }
 
 [dev-dependencies]
 miniextendr-engine = { workspace = true }
