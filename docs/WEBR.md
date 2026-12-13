@@ -591,6 +591,24 @@ host's native copy (see "Two R installations" above). A package built with S7
 fails with `Can't find property <S7_generic>@dispatch_args`. The floor turns
 that into a clean refusal to load. Keep the host's S7 at 1.0.0 or later too.
 
+## GitHub Actions for your monorepo
+
+Run `minirextendr::use_webr_workflow()` at the workspace root and commit
+`.github/workflows/webr.yml`. Set `rpkg_subdir` for nested bindings and
+`crate_name` to choose between library packages in a virtual workspace.
+
+The workflow checks your core Rust library for `wasm32-unknown-emscripten`
+on pull requests. Add the `webr` label, push to `main` or dispatch the
+workflow manually to run the full build in the public webR container.
+The native install writes the registry and R wrappers. The same container
+cross-compiles the package and loads it in a fresh Node session.
+
+The smoke test installs non-base Imports and Depends from the wasm
+repositories. If you have `tests/testthat`, it also installs testthat
+and runs the suite against the installed package with `NOT_CRAN=true`.
+Test failures fail the job. Add any extra system libraries or test-only
+dependencies your package needs to the workflow.
+
 ## CI
 
 `.github/workflows/webr.yml` runs three tiers plus two scaffold legs (#1259
@@ -666,21 +684,21 @@ package’s snapshot refers to those functions by their Rust module paths.
 
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage
-(#1271). Per-PR, the cheap `monorepo-wasm-check` job scaffolds a fresh
+(#1271). On labeled PRs, the `monorepo-wasm-check` job scaffolds a fresh
 monorepo with `create_miniextendr_monorepo()`, runs one native
 `R CMD INSTALL` (to regenerate `wasm_registry.rs`, since the wasm build hard-fails
 on a missing/stub copy), then `cargo check --target wasm32-unknown-emscripten`
 on the scaffolded rpkg crate: no emcc link, no webR container, but it covers
 the template `build.rs`/cfg-gating drift class. On main-push and
-`workflow_dispatch`, the `webr-install` job additionally runs the full
-**monorepo scaffold leg**: the same native → roxygenise → native → `CC=emcc`
-sequence on the monorepo scaffold (`mxmono`, whose stock `add()`/`hello()` are
-kept as-is, extending the intentional #1273 collision to a third package with
-a crate name, `mxmono-core`, that differs from the package name, so the leg
-also proves the prefix is the *crate* name: `C_mxmono_core_add`), installed
-into the same `/tmp/wasm-lib`; tier 3 then loads it alongside `miniextendr`
-and `mxsmoke` (`SMOKE_SCAFFOLD_PKG` is a comma-separated list). Local smoke parity for
-both legs is `tests/webr-smoke.sh --scaffold` (#1270, above).
+`workflow_dispatch`, `webr-install` also runs the native install, wasm
+install and Node smoke steps from the `use_webr_workflow()` output for a
+fresh `mxmono` scaffold, including a testthat check of `mxmono::add()`.
+Tier 3 then loads `mxmono` alongside `miniextendr` and `mxsmoke` from
+`/tmp/wasm-lib`. Their stock `add()` and `hello()` functions exercise the
+intentional name collision (#1273). The `mxmono-core` library name differs
+from the R package name, so this also checks the crate prefix on
+`C_mxmono_core_add`. Run `tests/webr-smoke.sh --scaffold` for the local
+native and wasm installs and combined smoke test (#1270).
 
 ## See also
 

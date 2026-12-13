@@ -84,12 +84,12 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # The webR base-image digest is pinned in three places that must stay
+  # The webR base-image digest is pinned in four places that must stay
   # identical: Dockerfile.webr's WEBR_BASE (the source of truth —
   # mirror-webr.yml reads that pin to mirror upstream), Dockerfile.webr-arm64's
   # WEBR_AMD64_DONOR (the copied wasm sysroot must come from the same image
-  # bytes), and this workflow's tier-2 container image. "Bump in lockstep" was
-  # previously a comment-only invariant; this job enforces it.
+  # bytes), this workflow's container and the downstream workflow template.
+  # Downstream projects use the same digest from the public upstream image.
   pin-lockstep:
     name: webR image pin lockstep
     runs-on: ubuntu-slim
@@ -108,21 +108,22 @@ jobs:
           echo "names=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
 
-      - name: Compare the three pinned digests
+      - name: Compare the four pinned digests
         run: |
           set -euo pipefail
           base=$(grep -E '^ARG WEBR_BASE=' Dockerfile.webr | grep -Eo 'sha256:[0-9a-f]{64}' | sort -u)
           donor=$(grep -E '^ARG WEBR_AMD64_DONOR=' Dockerfile.webr-arm64 | grep -Eo 'sha256:[0-9a-f]{64}' | sort -u)
           ci=$(grep -E 'image: ghcr\.io/a2-ai/webr-mirror@' .github/workflows/webr.yml | grep -Eo 'sha256:[0-9a-f]{64}' | sort -u)
+          template=$(grep -E 'image: ghcr\.io/r-wasm/webr@' minirextendr/inst/templates/webr.yml | grep -Eo 'sha256:[0-9a-f]{64}' | sort -u)
           echo "Dockerfile.webr WEBR_BASE:        $base"
           echo "Dockerfile.webr-arm64 donor pin:  $donor"
           echo "webr.yml tier-2 container:        $ci"
-          test -n "$base" && test -n "$donor" && test -n "$ci"
-          if [ "$base" != "$donor" ] || [ "$base" != "$ci" ]; then
-            echo "::error::webR base-image digests are out of lockstep — bump all three together: Dockerfile.webr (WEBR_BASE), Dockerfile.webr-arm64 (WEBR_AMD64_DONOR), .github/workflows/webr.yml (tier-2 container image)."
+          echo "webr.yml downstream template:     $template"
+          if [[ -z "$base" || "$base" != "$donor" || "$base" != "$ci" || "$base" != "$template" ]]; then
+            echo "::error::Update Dockerfile.webr, Dockerfile.webr-arm64 and both webr.yml image digests together."
             exit 1
           fi
-          echo "All three pins agree."
+          echo "All four pins agree."
 
   cargo-check:
     needs: pin-lockstep
@@ -531,7 +532,7 @@ jobs:
             imports <- trimws(strsplit(read.dcf("minirextendr/DESCRIPTION")[1, "Imports"], ",")[[1]])
             imports <- sub("\\s*\\(.*\\)$", "", imports)
             imports <- setdiff(imports, rownames(installed.packages(priority = "base")))
-            pkgs <- union(imports, c("roxygen2", "pkgload", "pkgbuild"))
+            pkgs <- union(imports, c("roxygen2", "pkgload", "pkgbuild", "jsonlite", "yaml"))
             cat("Installing:", paste(pkgs, collapse = ", "), "\n")
             install.packages(pkgs, dependencies = c("Depends", "Imports", "LinkingTo"),
                              repos = "https://packagemanager.posit.co/cran/__linux__/noble/latest",
@@ -657,12 +658,22 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/scaffold-mono && mkdir -p /tmp/scaffold-mono
-          /opt/R/current/bin/Rscript -e '
-            minirextendr::create_miniextendr_monorepo("/tmp/scaffold-mono/monorepo",
-              package = "mxmono", crate_name = "mxmono-core", open = FALSE)
-            minirextendr::use_local_miniextendr(Sys.getenv("GITHUB_WORKSPACE"),
-              path = "/tmp/scaffold-mono/monorepo/mxmono")
-          '
+          /opt/R/current/bin/Rscript --vanilla - <<'RS'
+          minirextendr::create_miniextendr_monorepo("/tmp/scaffold-mono/monorepo",
+            package = "mxmono", crate_name = "mxmono-core", open = FALSE)
+          minirextendr::use_local_miniextendr(Sys.getenv("GITHUB_WORKSPACE"),
+            path = "/tmp/scaffold-mono/monorepo/mxmono")
+          # Run the rendered steps below, so this leg also tests the workflow
+          # downstream packages receive. The image and tooling are already set up.
+          workflow <- minirextendr::use_webr_workflow("/tmp/scaffold-mono/monorepo")
+          job <- yaml::read_yaml(workflow)$jobs$webr
+          stopifnot(job$defaults$run[["working-directory"]] == "mxmono")
+          for (id in c("native", "wasm", "smoke")) {
+            step <- Filter(function(s) identical(s$id, id), job$steps)
+            stopifnot(length(step) == 1L)
+            writeLines(step[[1]]$run, file.path("/tmp/scaffold-mono", paste0(id, ".sh")))
+          }
+          RS
           # The template's stock fns are kept as-is. rpkg (loaded first in
           # tier 3) and mxsmoke both export an add / hello — an *intentional*
           # name collision: since #1273 the generated C wrapper symbols are
@@ -696,17 +707,12 @@ jobs:
             cat "$cfg" || true
             exit 1
           fi
-          mkdir -p /tmp/scaffold-mono-native-lib
-          /opt/R/current/bin/R CMD INSTALL --no-test-load --library=/tmp/scaffold-mono-native-lib /tmp/scaffold-mono/monorepo/mxmono
-          ch=$(grep 'content-hash:' /tmp/scaffold-mono/monorepo/mxmono/src/rust/wasm_registry.rs | awk '{print $NF}')
-          echo "monorepo scaffold wasm_registry content-hash=$ch"
-          test "$ch" != "0000000000000000"
-          test -s /tmp/scaffold-mono/monorepo/mxmono/R/mxmono-wrappers.R
-          /opt/R/current/bin/Rscript -e 'roxygen2::roxygenise("/tmp/scaffold-mono/monorepo/mxmono")'
-          grep -q "useDynLib(mxmono" /tmp/scaffold-mono/monorepo/mxmono/NAMESPACE
-          /opt/R/current/bin/R CMD INSTALL --no-test-load --library=/tmp/scaffold-mono-native-lib /tmp/scaffold-mono/monorepo/mxmono
+          cd /tmp/scaffold-mono/monorepo/mxmono
+          bash -eo pipefail /tmp/scaffold-mono/native.sh
+          test -s R/mxmono-wrappers.R
+          grep -q "useDynLib(mxmono" NAMESPACE
           /opt/R/current/bin/Rscript -e '
-            library(mxmono, lib.loc = "/tmp/scaffold-mono-native-lib")
+            library(mxmono, lib.loc = "/tmp/bridge-native-lib")
             stopifnot(identical(mxmono::add(2, 3), 5))
             stopifnot(identical(mxmono::hello("webR"), "Hello, webR!"))
             cat("monorepo scaffold native runtime sanity OK\n")
@@ -716,25 +722,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          rm -f /tmp/scaffold-mono/monorepo/mxmono/src/*.o /tmp/scaffold-mono/monorepo/mxmono/src/*.so
-          ( cd /tmp/scaffold-mono/monorepo/mxmono && CC=emcc bash ./configure )
-          WASM_TOOLS=/opt/webr/tools \
-          R_SOURCE=/opt/webr/R/build/R-4.6.0 \
-          R_MAKEVARS_USER=/opt/webr/packages/webr-vars.mk \
-          /opt/webr/host/R-4.6.0/bin/R CMD INSTALL \
-              --library=/tmp/wasm-lib \
-              --no-docs --no-test-load --no-staged-install --no-byte-compile \
-              /tmp/scaffold-mono/monorepo/mxmono
-
-      - name: Monorepo scaffold leg — verify wasm side-module landed
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          libdir=/tmp/wasm-lib/mxmono
-          test -d "$libdir"
-          ls -la "$libdir/libs/"
-          file "$libdir/libs/mxmono.so"
-          file "$libdir/libs/mxmono.so" | grep -i "WebAssembly\|wasm"
+          cd /tmp/scaffold-mono/monorepo/mxmono
+          bash -eo pipefail /tmp/scaffold-mono/wasm.sh
 
       # ── Tier 3 (#492): Node + webR runtime smoke ─────────────────────────────
       # Drives library(miniextendr) inside a webR Node session against the
@@ -780,6 +769,14 @@ jobs:
           test -f /opt/webr/src/dist/webr.cjs
           test -f /opt/webr/src/dist/R.wasm  # asset copy step ran
           ls -la /opt/webr/src/dist/
+
+      - name: Test the downstream Node workflow against the monorepo install
+        if: github.event_name != 'pull_request'
+        run: |
+          cd /tmp/scaffold-mono/monorepo/mxmono
+          mkdir -p tests/testthat
+          echo 'testthat::test_that("wasm add", testthat::expect_identical(mxmono::add(2, 3), 5))' > tests/testthat/test-add.R
+          bash -eo pipefail /tmp/scaffold-mono/smoke.sh
 
       - name: Tier 3 — run Node + webR smoke (library(miniextendr) + scaffold pkg)
         id: smoke

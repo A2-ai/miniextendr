@@ -13,16 +13,18 @@ test_that("a monorepo gets separate R and Rust checks with both workspaces", {
     selected <- if (subdir != "my.pkg") subdir
     expect_error(use_check_workflow(root, selected), "rproject.toml")
     rust <- use_rust_workflow(root, selected)
+    webr <- use_webr_workflow(root, selected)
     project <- file.path(root, "rproject.toml")
     config <- c("[project]", 'r_version = "4.4"', 'dependencies = ["rcmdcheck"]')
     writeLines(config, project)
     check <- use_check_workflow(root, selected)
     expect_identical(readLines(project), config)
     expect_identical(basename(rust), "rust.yml")
+    expect_identical(basename(webr), "webr.yml")
     expect_identical(basename(check), "R-CMD-check.yaml")
 
     if (nzchar(Sys.which("actionlint"))) {
-      expect_equal(system2("actionlint", shQuote(c(check, rust))), 0L)
+      expect_equal(system2("actionlint", shQuote(c(check, rust, webr))), 0L)
     }
     for (path in c(check, rust)) {
       workflow <- yaml::read_yaml(path)
@@ -64,6 +66,32 @@ test_that("a monorepo gets separate R and Rust checks with both workspaces", {
     expect_identical(prepare[["working-directory"]], "${{ env.R_PACKAGE_DIR }}")
     expect_identical(step("r-lib/actions/check-r-package")$with[["working-directory"]],
                      "${{ env.R_PACKAGE_DIR }}")
+
+    jobs <- yaml::read_yaml(webr)$jobs
+    core <- vapply(jobs$check$steps, function(s) s$run %||% "", "")
+    expect_true(any(grepl("cargo check --package 'core-lib' --target wasm32-unknown-emscripten",
+                          core, fixed = TRUE)))
+    bridge <- jobs$webr
+    expect_identical(bridge$needs, "check")
+    expect_identical(bridge$defaults$run[["working-directory"]], subdir)
+    expect_match(bridge$container$image, "^ghcr.io/r-wasm/webr@sha256:[a-f0-9]{64}$")
+    expect_match(bridge[["if"]], "needs.check.outputs.labels", fixed = TRUE)
+    # The upstream monorepo smoke runs these exact step IDs from the rendered file.
+    steps <- Filter(function(s) !is.null(s$id), bridge$steps)
+    expect_identical(vapply(steps, `[[`, "", "id"), c("native", "wasm", "smoke"))
+    expect_match(steps[[1]]$run, "R CMD INSTALL", fixed = TRUE)
+    expect_match(steps[[1]]$run, "src/rust/wasm_registry.rs", fixed = TRUE)
+    expect_match(steps[[2]]$run, "CC=emcc bash ./configure", fixed = TRUE)
+    expect_match(steps[[2]]$run, "--library=/tmp/wasm-lib", fixed = TRUE)
+    smoke <- steps[[3]]$run
+    expect_match(smoke, "library(pkg, character.only = TRUE)", fixed = TRUE)
+    expect_match(smoke, 'NOT_CRAN = "true"', fixed = TRUE)
+    expect_match(smoke, 'load_package = "installed", stop_on_failure = TRUE', fixed = TRUE)
+    if (nzchar(Sys.which("node"))) {
+      module <- tempfile(tmpdir = root, fileext = ".mjs")
+      writeLines(sub("(?s).*<<'JS'\\n(.*)\\nJS\\n.*", "\\1", smoke, perl = TRUE), module)
+      expect_equal(system2("node", c("--check", shQuote(module))), 0L)
+    }
 
     writeLines("custom", rust)
     expect_error(use_rust_workflow(root, selected), "already exists")

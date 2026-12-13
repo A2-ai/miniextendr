@@ -118,7 +118,13 @@ project, resolves system requirements from `rv plan --json` and the local
 DESCRIPTION, and runs `rv sync`. It then generates the wrappers and vendors
 the Rust dependencies for R CMD check.
 
-Both helpers find a single package directly under the root. For nested
+For WebAssembly, run `minirextendr::use_webr_workflow()` at the root.
+`webr.yml` checks the core Rust library for wasm32 on pull requests.
+Add the `webr` label for a full install and Node smoke test. Pushes to
+`main` and manual runs include the smoke test automatically. See
+[webR support](WEBR.md) for dependency and test requirements.
+
+All three helpers find a single package directly under the root. For nested
 bindings pass `rpkg_subdir = "bindings/rpkg"`. If a virtual workspace
 contains multiple libraries, choose one with `crate_name = "my-core"`.
 
@@ -663,7 +669,7 @@ Cache location: `rappdirs::user_cache_dir("minirextendr")`.
 |----------|-----------|
 | **Project creation** | `create_miniextendr_package`, `create_miniextendr_monorepo` |
 | **Build workflow** | `miniextendr_autoconf`, `miniextendr_configure`, `miniextendr_build`, `miniextendr_build_tarball`, `miniextendr_sync` |
-| **GitHub Actions** | `use_rust_workflow`, `use_check_workflow`, `use_release_workflow` |
+| **GitHub Actions** | `use_rust_workflow`, `use_check_workflow`, `use_webr_workflow`, `use_release_workflow` |
 | **Inline compilation** | `rust_source`, `rust_function`, `rust_source_clean` |
 | **Cargo wrappers** | `cargo_add`, `cargo_rm`, `cargo_build`, `cargo_check`, `cargo_test`, `cargo_clippy`, `cargo_fmt`, `cargo_doc`, `cargo_search`, `cargo_deps`, `cargo_update`, `cargo_init`, `cargo_new` |
 | **Feature scaffolding** | `use_miniextendr`, `use_rayon`, `use_serde`, `use_vctrs`, `use_r6`, `use_s3`, `use_s4`, `use_s7`, `use_feature_detection`, `update_feature_detection`, `use_configure_feature_detection`, `add_feature_rule`, `remove_feature_rule`, `list_feature_rules`, `use_vendor_lib` |

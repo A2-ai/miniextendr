@@ -10,6 +10,12 @@
 #' formatting in both Cargo workspaces and runs Clippy and tests on the
 #' root workspace. It does not need rv.
 #'
+#' `use_webr_workflow()` writes `.github/workflows/webr.yml`. It checks
+#' the Rust library for wasm32 on pull requests. Add the `webr` label to
+#' run the native and WebAssembly installs and the Node smoke test, including
+#' any `tests/testthat` suite. Pushes to `main` and manual runs do both.
+#' The workflow uses the public webR image and does not need rv.
+#'
 #' @param path Repository root containing the Rust workspace.
 #' @param rpkg_subdir Relative path to the R package. By default, find a
 #'   single miniextendr package directly under `path`.
@@ -32,6 +38,13 @@ use_check_workflow <- function(path = ".", rpkg_subdir = NULL, crate_name = NULL
 use_rust_workflow <- function(path = ".", rpkg_subdir = NULL, crate_name = NULL,
                               overwrite = FALSE) {
   write_monorepo_workflow("rust.yml", path, rpkg_subdir, crate_name, overwrite)
+}
+
+#' @rdname use_check_workflow
+#' @export
+use_webr_workflow <- function(path = ".", rpkg_subdir = NULL, crate_name = NULL,
+                              overwrite = FALSE) {
+  write_monorepo_workflow("webr.yml", path, rpkg_subdir, crate_name, overwrite)
 }
 
 #' Render a monorepo workflow without expanding GitHub Actions expressions
