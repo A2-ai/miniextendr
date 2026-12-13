@@ -22,25 +22,18 @@
 //! cross path separators. `backslash_escape` is pinned to `true` on all
 //! platforms (raw globset disables it on Windows).
 //!
-//! # Example
+//! # Matching paths
 //!
-//! ```ignore
-//! use miniextendr_api::globset_impl::{GlobOptions, build_globset};
-//!
-//! #[miniextendr]
-//! fn match_r_files(paths: Vec<String>) -> Result<Vec<bool>, String> {
-//!     let set = build_globset(&["*.R".to_string()], GlobOptions::default())
-//!         .map_err(|e| e.to_string())?;
-//!     Ok(paths.iter().map(|p| set.is_match(p)).collect())
-//! }
-//! ```
+//! Use [`globset_is_match`] to test many paths against one set. To test one
+//! path against several sets, prepare it once with [`GlobCandidate::new`]
+//! and reuse it as shown in [`globset_matches_candidate`].
 
-pub use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+pub use globset::{Candidate as GlobCandidate, Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::SEXP;
 use crate::from_r::{
     SexpError, TryFromSexp, impl_option_try_from_sexp, impl_vec_option_try_from_sexp_list,
-    impl_vec_try_from_sexp_list,
+    impl_vec_try_from_sexp_list, map_strsxp_with, try_charsxp_to_str,
 };
 
 // region: Build options
@@ -67,6 +60,16 @@ impl Default for GlobOptions {
         }
     }
 }
+
+impl GlobOptions {
+    fn compile(self, pattern: &str) -> Result<Glob, globset::Error> {
+        GlobBuilder::new(pattern)
+            .literal_separator(self.literal_separator)
+            .case_insensitive(self.case_insensitive)
+            .backslash_escape(self.backslash_escape)
+            .build()
+    }
+}
 // endregion
 
 // region: Helper functions
@@ -79,12 +82,7 @@ impl Default for GlobOptions {
 pub fn build_globset(patterns: &[String], opts: GlobOptions) -> Result<GlobSet, globset::Error> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let glob = GlobBuilder::new(pattern)
-            .literal_separator(opts.literal_separator)
-            .case_insensitive(opts.case_insensitive)
-            .backslash_escape(opts.backslash_escape)
-            .build()?;
-        builder.add(glob);
+        builder.add(opts.compile(pattern)?);
     }
     builder.build()
 }
@@ -95,8 +93,35 @@ pub fn globset_is_match(set: &GlobSet, paths: &[String]) -> Vec<bool> {
 }
 
 /// Indices (1-based, for R) of the patterns that match `path`.
+///
+/// See [`globset_matches_candidate`] to reuse a path across sets.
 pub fn globset_matches(set: &GlobSet, path: &str) -> Vec<i32> {
-    set.matches(path)
+    globset_matches_candidate(set, &GlobCandidate::new(path))
+}
+
+/// Return the 1-based indices of patterns that match a prepared path, in
+/// pattern order. Each [`GlobSet`] applies its own [`GlobOptions`].
+///
+/// A [`GlobCandidate`] can borrow the path and caches its basename and
+/// extension. Use [`GlobSet::is_match_candidate`] for a boolean result.
+///
+/// # Example
+///
+/// ```
+/// use miniextendr_api::globset_impl::{
+///     GlobCandidate, GlobOptions, build_globset, globset_matches_candidate,
+/// };
+///
+/// let opts = GlobOptions::default();
+/// let sources = build_globset(&["*.R".into(), "**/*.rs".into()], opts).unwrap();
+/// let ignored = build_globset(&["target/**".into()], opts).unwrap();
+///
+/// let path = GlobCandidate::new("src/lib.rs");
+/// assert!(!ignored.is_match_candidate(&path));
+/// assert_eq!(globset_matches_candidate(&sources, &path), [2]);
+/// ```
+pub fn globset_matches_candidate(set: &GlobSet, path: &GlobCandidate<'_>) -> Vec<i32> {
+    set.matches_candidate(path)
         .into_iter()
         .map(|i| i32::try_from(i + 1).expect("pattern index exceeds i32"))
         .collect()
@@ -111,20 +136,32 @@ pub fn globset_matches(set: &GlobSet, path: &str) -> Vec<i32> {
 /// # Errors
 ///
 /// Returns an error if the input is not a character vector, is empty,
-/// contains `NA`, or any pattern is an invalid glob.
+/// contains `NA`, or any pattern is an invalid glob. Element errors are
+/// reported together with their 1-based positions.
 impl TryFromSexp for GlobSet {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let patterns: Vec<String> = TryFromSexp::try_from_sexp(sexp)?;
-        if patterns.is_empty() {
+        let opts = GlobOptions::default();
+        let invalid = |e| SexpError::InvalidValue(format!("invalid glob pattern: {e}"));
+        let globs = map_strsxp_with(sexp, |charsxp, _| {
+            if charsxp == SEXP::na_string() {
+                return Err(SexpError::InvalidValue(
+                    "NA is not allowed as a pattern".into(),
+                ));
+            }
+            // SAFETY: The element is a non-NA CHARSXP. Compile it into an
+            // owned Glob before reading the next element can trigger GC.
+            let pattern = unsafe { try_charsxp_to_str(charsxp) }?;
+            opts.compile(pattern).map_err(invalid)
+        })?;
+        if globs.is_empty() {
             return Err(SexpError::InvalidValue(
                 "globset requires at least one pattern".to_string(),
             ));
         }
-        build_globset(&patterns, GlobOptions::default())
-            .map_err(|e| SexpError::InvalidValue(format!("invalid glob pattern: {e}")))
+        GlobSet::new(globs).map_err(invalid)
     }
 }
 
