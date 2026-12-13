@@ -129,9 +129,12 @@ green `CI Success` therefore means only that nothing which ran failed:
 - **Path filters.** On a pull request or a push to `main`, the `changes` job
   skips jobs whose inputs did not change. The Rust jobs need Rust, Cargo,
   workflow or `justfile` changes; the R jobs need R, package, scaffolding or
-  framework-crate changes; Docs Link Check needs docs, README, site or rustdoc
-  inputs. Scheduled, dispatched and tag runs skip the filter and run every
-  path-filtered job.
+  framework-crate changes. The minirextendr job checks its own inputs,
+  including template sources, the CLI, cargo-revendor and the framework
+  crates its scaffold tests build from the checkout. Changes confined to
+  `rpkg` examples or tests skip that job. Docs Link Check needs docs, README,
+  site or rustdoc inputs. Scheduled, dispatched and tag runs skip the filter
+  and run every path-filtered job.
 - **R versions.** R CMD check / Linux checks R 4.4 on every run, and the
   CRAN-like check covers the current release (it replaced a `release` leg that
   ran the same check, #2343). Pushes, tags, the schedule and dispatched runs

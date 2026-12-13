@@ -227,6 +227,7 @@ jobs:
       labels: ${{ steps.labels.outputs.names || '[]' }}
       rust: ${{ steps.filter.outputs.rust || 'true' }}
       r: ${{ steps.filter.outputs.r || 'true' }}
+      minirextendr: ${{ steps.filter.outputs.minirextendr || 'true' }}
       docs: ${{ steps.filter.outputs.docs || 'true' }}
       r_check_matrix: ${{ steps.r-check-matrix.outputs.matrix }}
     steps:
@@ -332,6 +333,40 @@ jobs:
               - '.cargo/**'
               - '.github/workflows/**'
               - 'justfile'
+            minirextendr:
+              - 'minirextendr/**'
+              - 'justfile'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/setup-vendor/**'
+              - '.Rprofile'
+              - 'rv/scripts/**'
+              - 'rproject.toml'
+              # The CLI build uses the locked workspace. Bootstrap tests pin
+              # this checkout (#2559), and the cache probes compile its API
+              # by path. Keep the framework sources, even on Rust-only PRs.
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'rust-toolchain.toml'
+              - 'miniextendr-*/Cargo.toml'
+              - 'miniextendr-{api,macros,lint,cli}/src/**'
+              - 'miniextendr-{api,macros,lint,cli}/build.rs'
+              - 'miniextendr-cli/template-sources.tsv'
+              - 'cargo-revendor/{Cargo.toml,Cargo.lock,build.rs}'
+              - 'cargo-revendor/src/**'
+              # test-templates runs just templates-check. Cover its shared
+              # sources (just templates-sources) and newly discovered helpers.
+              - 'patches/templates.patch'
+              - 'scripts/template-sources.py'
+              - 'rpkg/{.Rbuildignore,.gitattributes,.gitignore,bootstrap.R}'
+              - 'rpkg/{cleanup*,configure.ac,configure.ucrt,configure.win}'
+              - 'rpkg/src/{Makevars.in,Makevars.win,r_shim.h,stub.c,win.def.in}'
+              - 'rpkg/src/rust/build.rs'
+              - 'rpkg/tools/**/*.R'
+              # The R version tests and the cached-feature-relink probe.
+              - 'rpkg/DESCRIPTION'
+              - 'tests/model_project/src/Makevars.in'
+              - 'tests/cross-package/*/src/Makevars.in'
             docs:
               - 'rpkg/man/**'
               - '**/*.rs'
@@ -1949,7 +1984,7 @@ jobs:
     # run on #2598 needed 44.3 min for the whole job.
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.r == 'true' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.minirextendr == 'true'
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
