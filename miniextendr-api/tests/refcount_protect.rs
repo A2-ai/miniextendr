@@ -2,10 +2,10 @@
 
 mod r_test_utils;
 
-use miniextendr_api::SEXPTYPE;
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::refcount_protect::RefCountedArena;
 use miniextendr_api::sys::Rf_allocVector;
+use miniextendr_api::{OwnedProtect, SEXPTYPE};
 
 // region: Basic protection tests
 
@@ -325,15 +325,15 @@ fn allocate_slot_unique_across_release_cycles() {
         let arena = RefCountedArena::with_capacity(8);
 
         // Protect three distinct SEXPs (a, b, c) — uses fresh slots 0, 1, 2.
-        let a = SEXP::scalar_integer(1);
-        let b = SEXP::scalar_integer(2);
-        let c = SEXP::scalar_integer(3);
-        arena.protect(a);
-        arena.protect(b);
-        arena.protect(c);
+        let a = arena.protect(SEXP::scalar_integer(1));
+        let b = arena.protect(SEXP::scalar_integer(2));
+        let c = arena.protect(SEXP::scalar_integer(3));
         assert_eq!(arena.len(), 3);
 
         // Unprotect the middle one — its slot goes onto the free-list; len → 2.
+        // We check b again after allocating d and e. Keep R from reusing
+        // its address once the arena has released it.
+        let _keep_b = OwnedProtect::new(b);
         arena.unprotect(b);
         assert_eq!(arena.len(), 2);
         assert!(!arena.is_protected(b));
@@ -346,10 +346,8 @@ fn allocate_slot_unique_across_release_cycles() {
         //       adversarial ordering `self.len` could alias an already-live slot,
         //       but the `next_slot` cursor correctly always advances past the
         //       highest previously-allocated index.
-        let d = SEXP::scalar_integer(4);
-        let e = SEXP::scalar_integer(5);
-        arena.protect(d);
-        arena.protect(e);
+        let d = arena.protect(SEXP::scalar_integer(4));
+        let e = arena.protect(SEXP::scalar_integer(5));
         assert_eq!(arena.len(), 4);
 
         // All four live SEXPs must be individually protected.
