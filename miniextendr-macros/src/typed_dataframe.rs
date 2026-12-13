@@ -221,7 +221,7 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
                             let actual = ::miniextendr_api::SexpExt::type_of(&col);
                             let expected = <#elem_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
                             if actual != expected {
-                                __errs.push(::std::format!(
+                                ::std::vec::Vec::push(&mut __errs, ::std::format!(
                                     "column `{}`: expected {} ({:?}), got {:?}",
                                     #name_str,
                                     ::std::stringify!(#elem_ty),
@@ -241,7 +241,7 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
                 let #col_ident: ::miniextendr_api::SEXP = {
                     match view.column_raw(#name_str) {
                         ::std::option::Option::None => {
-                            __errs.push(::std::format!(
+                            ::std::vec::Vec::push(&mut __errs, ::std::format!(
                                 "missing required column `{}` (expected {} / {:?})",
                                 #name_str,
                                 ::std::stringify!(#elem_ty),
@@ -253,7 +253,7 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
                             let actual = ::miniextendr_api::SexpExt::type_of(&col);
                             let expected = <#elem_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
                             if actual != expected {
-                                __errs.push(::std::format!(
+                                ::std::vec::Vec::push(&mut __errs, ::std::format!(
                                     "column `{}`: expected {} ({:?}), got {:?}",
                                     #name_str,
                                     ::std::stringify!(#elem_ty),
@@ -290,16 +290,16 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
                 ::core::result::Result::Ok(__names) => {
                     for col_name in __names {
                         if !__DECLARED.contains(&col_name.as_str()) {
-                            __extras.push(col_name);
+                            ::std::vec::Vec::push(&mut __extras, col_name);
                         }
                     }
                 }
                 ::core::result::Result::Err(__e) => {
-                    __errs.push(::std::format!("column names: {}", __e));
+                    ::std::vec::Vec::push(&mut __errs, ::std::format!("column names: {}", __e));
                 }
             }
             if !__extras.is_empty() {
-                __errs.push(::std::format!(
+                ::std::vec::Vec::push(&mut __errs, ::std::format!(
                     "unexpected extra columns: {:?}",
                     __extras
                 ));
@@ -338,16 +338,14 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
             fn try_from_sexp(
                 sexp: ::miniextendr_api::SEXP,
             ) -> ::std::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
-                use ::miniextendr_api::SexpExt as _;
-
                 // 1. Must be a data.frame.
-                if !sexp.is_data_frame() {
+                if !::miniextendr_api::SexpExt::is_data_frame(&sexp) {
                     return ::std::result::Result::Err(
                         ::miniextendr_api::from_r::SexpError::InvalidValue(
                             ::std::format!(
                                 "{}: expected a data.frame, got {:?}",
                                 #struct_name_str,
-                                sexp.type_of(),
+                                ::miniextendr_api::SexpExt::type_of(&sexp),
                             )
                         )
                     );
@@ -374,7 +372,7 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
                             ::std::format!(
                                 "{}: {}",
                                 #struct_name_str,
-                                __errs.join("; ")
+                                <[_]>::join(&__errs, "; ")
                             )
                         )
                     );

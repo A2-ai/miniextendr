@@ -3849,7 +3849,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                         };
                     },
                     quote! {
-                        let #taken = match #self_ptr.take_for_consuming::<#type_ident>() {
+                        let #taken = match ::miniextendr_api::externalptr::ErasedExternalPtr::take_for_consuming::<#type_ident>(&mut #self_ptr) {
                             ::core::option::Option::Some(v) => v,
                             ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed::<#type_ident>(&#self_ptr),
                         };
@@ -3922,7 +3922,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                     unwrap_marker(quote! { #type_ident::#method_ident(#taken, #(#rust_args),*) });
                 quote! {{
                     let __mx_out = #call;
-                    #self_ptr.restore_after_consuming::<#type_ident>(__mx_out);
+                    ::miniextendr_api::externalptr::ErasedExternalPtr::restore_after_consuming::<#type_ident>(&mut #self_ptr, __mx_out);
                 }}
             }
             ValueMode::Fallible => {

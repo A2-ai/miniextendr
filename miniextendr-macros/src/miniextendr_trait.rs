@@ -821,7 +821,7 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
             quote::quote! {
                 let args: [::miniextendr_api::SEXP; #argc as usize] =
                     [#(__mx_roots.protect_raw(#arg_conversions)),*];
-                let __mx_argv = args.as_ptr();
+                let __mx_argv = <[_]>::as_ptr(&args);
             },
             quote::quote! { __mx_argv },
         )
