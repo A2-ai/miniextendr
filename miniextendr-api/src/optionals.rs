@@ -32,6 +32,7 @@
 //! | `md5` | `md5_impl` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `globset_impl` | Shell-style glob matching |
 //! | `zstd` | `zstd_impl` | zstd compression |
+//! | `tempfile` | `tempfile_impl` | R session scratch files and directories |
 //! | `bitflags` | `bitflags_impl` | Bitflag conversions |
 //! | `bitvec` | `bitvec_impl` | Bit vector conversions |
 //! | `aho-corasick` | `aho_corasick_impl` | Multi-pattern string search |
@@ -474,6 +475,12 @@ pub use md5_impl::{md5_bytes, md5_hex, md5_str};
 pub mod zstd_impl;
 #[cfg(feature = "zstd")]
 pub use zstd_impl::{zstd_compress, zstd_decompress};
+
+/// Generate temporary names and own scratch resources in the current R session.
+#[cfg(feature = "tempfile")]
+pub mod tempfile_impl;
+#[cfg(feature = "tempfile")]
+pub use tempfile_impl::{NamedTempFile, TempDir, r_tempdir, r_tempfile, scratch_dir, scratch_file};
 // endregion
 
 // region: Bit manipulation

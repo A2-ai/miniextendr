@@ -60,6 +60,8 @@ Only `default` features are enabled automatically.
 | `blake3` | BLAKE3 hashing helpers (hex + 32-byte digest) | blake3 (default-features off) |
 | `md5` | MD5 hashing helpers (interop only — broken crypto) | md5 |
 | `zstd` | Whole-buffer zstd compress/decompress | zstd (bundled C via zstd-sys) |
+| **Temporary storage** | | |
+| `tempfile` | R session temporary names, files and directories | tempfile |
 | **Formatting** | | |
 | `tabled` | ASCII/Unicode table formatting | tabled |
 | **Arrow / DataFusion** | | |
@@ -1039,6 +1041,27 @@ md5_str("")
 md5_str("abc")
 #> [1] "900150983cd24fb0d6963f7d28e17f72"
 ```
+
+---
+
+### `tempfile`
+
+Call these helpers on R's main thread. `r_tempdir(false)` returns the current
+session's temporary directory as a `PathBuf`. Pass `true` to ask R to check
+the directory and recreate it if necessary.
+
+`r_tempfile(&["part-"], None, &[".bin"])` asks base R for candidate names.
+R recycles the pattern, directory and extension vectors. A candidate name
+does not reserve a file.
+
+Use `scratch_file("part-")` or `scratch_dir("part-")` to create a resource
+under the session's temporary directory. The prefix must be a single name
+component. Keep the returned owner alive while using the resource. It can
+move to another thread. Drop attempts cleanup, and `close()` reports any
+cleanup errors. Finish using the resource before R exits.
+
+`tempfile-getrandom` enables the crate's optional system randomness for
+retried names. `tempfile-default` enables its upstream defaults.
 
 ---
 

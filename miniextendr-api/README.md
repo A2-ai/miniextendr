@@ -257,6 +257,7 @@ Default features:
 | `md5` | Hash helpers | MD5 hex and raw digests for legacy checksums/interoperability. |
 | `globset` | `GlobSet`, helpers | Compiled shell-style glob matching. |
 | `zstd` | Compression helpers | Whole-buffer zstd compression and decompression. |
+| `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | Ask base R for candidate names or create owned files and directories in the session directory. |
 
 ### Diagnostics and developer support
 
