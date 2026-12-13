@@ -9,6 +9,8 @@
 //! |---------|--------|-------------|
 //! | `rayon` | `rayon_bridge` | Parallel computation with R interop |
 //! | `tokio` | `tokio_bridge` | Interruptible async calls on the R thread |
+//! | `rootcause` | `error_reports` | Classed R errors from `rootcause::Report` |
+//! | `exn` | `error_reports` | Classed R errors from `exn::Exn` |
 //! | `rand` | `rand_impl` | R's RNG wrapped for `rand` crate |
 //! | `rand_distr` | - | Re-exports `rand_distr` distributions |
 //! | `either` | `either_impl` | `Either<L, R>` conversions |
@@ -103,6 +105,19 @@ pub mod tokio_bridge;
 /// Tokio at the version used by the runtime driving async exports.
 #[cfg(feature = "tokio")]
 pub use tokio;
+// endregion
+
+// region: Error reports
+
+#[cfg(any(feature = "rootcause", feature = "exn"))]
+mod error_reports;
+
+/// Return `exn::Result<T, E>` to raise a condition of class `miniextendr_exn_error`.
+#[cfg(feature = "exn")]
+pub use exn::{self, Exn};
+/// Return `rootcause::Result<T>` to raise a condition of class `miniextendr_rootcause_error`.
+#[cfg(feature = "rootcause")]
+pub use rootcause::{self, Report};
 // endregion
 
 // region: Parallel - thread pool control

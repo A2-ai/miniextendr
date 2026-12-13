@@ -14,6 +14,8 @@ mod altrep_extract_subset;
 mod condition_roundtrip;
 #[cfg(not(miri))]
 mod deferred_conditions;
+#[cfg(all(not(miri), any(feature = "rootcause", feature = "exn")))]
+mod error_reports;
 #[cfg(not(miri))]
 mod externalptr_foreign;
 #[cfg(not(miri))]

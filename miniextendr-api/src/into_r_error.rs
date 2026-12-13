@@ -98,17 +98,11 @@ impl RConditionData for IntoRError {
         match self {
             IntoRError::Elements(failed) => {
                 let entries = failed.elements.iter().map(|element| {
-                    let mut entry = vec![
-                        (Some("index".into()), index_rvalue(&element.index)),
-                        (
-                            Some("condition".into()),
-                            RValue::TaggedCondition(Box::new(element.condition.clone())),
-                        ),
-                    ];
-                    if let Some(key) = &element.key {
-                        entry.push((Some("key".into()), RValue::from(key.as_str())));
-                    }
-                    (None, RValue::List(entry))
+                    error_entry(
+                        &element.index,
+                        element.key.as_deref(),
+                        element.condition.clone(),
+                    )
                 });
                 Some(vec![(
                     crate::condition::ERRORS_FIELD.to_owned(),
@@ -210,6 +204,25 @@ impl FailedElement {
     pub fn data(&self) -> Option<&ConditionData> {
         self.condition.data.as_ref()
     }
+}
+
+/// One entry in `e$errors`, shared by failed conversions and sibling causes.
+pub(crate) fn error_entry(
+    index: &[usize],
+    key: Option<&str>,
+    condition: RCondition,
+) -> (Option<String>, RValue) {
+    let mut entry = vec![
+        (Some("index".into()), index_rvalue(index)),
+        (
+            Some("condition".into()),
+            RValue::TaggedCondition(Box::new(condition)),
+        ),
+    ];
+    if let Some(key) = key {
+        entry.push((Some("key".into()), RValue::from(key)));
+    }
+    (None, RValue::List(entry))
 }
 
 /// A position path as R numbers it: an integer vector, or a double vector

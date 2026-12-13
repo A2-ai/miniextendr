@@ -142,6 +142,59 @@ pub fn validate(x: i32) -> Result<i32, MyError> {
 }
 ```
 
+### Error reports in R
+
+Enable `rootcause` or `exn` on `miniextendr-api` to return that crate's
+`Result` directly. Both features can be enabled together. The `rootcause`
+feature requires Rust 1.89 or later.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{miniextendr, rootcause};
+use rootcause::prelude::ResultExt;
+
+#[miniextendr]
+pub fn parse_count(text: &str) -> rootcause::Result<i32> {
+    Ok(text.parse::<i32>().context("invalid count").attach("column n")?)
+}
+```
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{exn, miniextendr};
+use exn::ResultExt;
+
+#[miniextendr]
+pub fn read_count(text: &str) -> exn::Result<i32, std::io::Error> {
+    text.parse::<i32>().or_raise(|| std::io::Error::other("invalid count"))
+}
+```
+
+Both functions return an integer on success. On failure R signals one
+`rust_error` with `kind = "result_err"` and the outer context as its message.
+Catch the report by its specific class to inspect the cause.
+
+```r
+e <- tryCatch(parse_count("bad"), miniextendr_rootcause_error = identity)
+conditionMessage(e)         # "invalid count"
+conditionMessage(e$parent)  # "invalid digit found in string"
+e$attachments               # includes "column n"
+
+e <- tryCatch(read_count("bad"), miniextendr_exn_error = identity)
+e$location                  # file, line and column of the outer frame
+```
+
+Each level has its own fields. A single cause is a condition in `e$parent`.
+When several causes share a level, `e$errors` lists all of them in order.
+Each entry has a one-based `index` and a `condition`, so
+`conditionMessage(e$errors[[2]]$condition)` reads the second cause.
+For `rootcause`, a context's standard error source precedes any child reports.
+Visible attachments are formatted as text. Hidden and opaque attachments
+stay out of the R condition.
+
+To combine different error types in a function returning `Result<T, RError>`,
+use `.map_err(RError::from_condition)?` to keep the report's class and fields.
+
 ### Using `anyhow` or `thiserror`
 
 For complex error handling, use standard error crates:

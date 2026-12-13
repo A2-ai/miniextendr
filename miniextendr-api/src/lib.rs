@@ -186,6 +186,13 @@
 //! | `zstd` | `zstd_compress`, `zstd_decompress` | zstd whole-buffer compression |
 //! | `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | R session names and scratch storage |
 //!
+//! ### Error reports
+//!
+//! | Feature | Error type | R condition class |
+//! |---------|------------|-------------------|
+//! | `rootcause` | `rootcause::Report` | `miniextendr_rootcause_error` |
+//! | `exn` | `exn::Exn<E>` | `miniextendr_exn_error` |
+//!
 //! ### Random Number Generation
 //!
 //! | Feature | Types | Description |
@@ -987,9 +994,9 @@ mod tests;
 mod macro_coverage;
 
 /// The crate-root marker `miniextendr_init!` defines in a package crate, for
-/// the `#[miniextendr]` items of `macro_coverage`: under `serde` their `Err`
+/// the `#[miniextendr]` items of `macro_coverage` and tests. Under `serde` their `Err`
 /// arms look up `serde_error_shape!` declarations by it. None is declared.
-#[cfg(all(feature = "macro-coverage", feature = "serde"))]
+#[cfg(all(any(feature = "macro-coverage", test), feature = "serde"))]
 enum __MiniextendrInitMarker {}
 // endregion
 
@@ -1014,6 +1021,11 @@ pub use optionals::rayon_bridge;
 pub use optionals::{RParallelExtend, RParallelIterator};
 #[cfg(feature = "tokio")]
 pub use optionals::{tokio, tokio_bridge};
+
+#[cfg(feature = "exn")]
+pub use optionals::{Exn, exn};
+#[cfg(feature = "rootcause")]
+pub use optionals::{Report, rootcause};
 
 #[cfg(feature = "rand")]
 pub use optionals::rand;
