@@ -50,12 +50,9 @@ pub fn test_list_set_elt() -> List {
         let scope = ProtectScope::new();
         let list = List::from_raw(scope.protect_raw(Rf_allocVector(SEXPTYPE::VECSXP, 2)));
 
-        // These children are unprotected - set_elt should handle protection
-        let child1 = Rf_allocVector(SEXPTYPE::INTSXP, 5);
-        let child2 = Rf_allocVector(SEXPTYPE::REALSXP, 10);
-
-        list.set_elt(0, child1);
-        list.set_elt(1, child2);
+        // Attach each fresh child before allocating the next.
+        list.set_elt(0, Rf_allocVector(SEXPTYPE::INTSXP, 5));
+        list.set_elt(1, Rf_allocVector(SEXPTYPE::REALSXP, 10));
 
         list
     }

@@ -456,15 +456,12 @@ fn reprotect_slot_old_value_unprotected() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
 
-        // Allocate two distinct vectors
         let vec_a = Rf_allocVector(SEXPTYPE::REALSXP, 10);
-        let vec_b = Rf_allocVector(SEXPTYPE::INTSXP, 5);
-
-        // Protect vec_a in a reprotect slot
         let slot = scope.protect_with_index(vec_a);
         assert!(std::ptr::eq(slot.get().0, vec_a.0));
 
-        // Replace with vec_b
+        // The slot keeps vec_a alive during this allocation.
+        let vec_b = Rf_allocVector(SEXPTYPE::INTSXP, 5);
         slot.set(vec_b);
 
         // Now vec_b is protected, vec_a is NOT protected by this slot anymore
@@ -486,27 +483,17 @@ fn reprotect_slot_multiple_replacements() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
 
-        let values: Vec<_> = (0..5)
-            .map(|i| Rf_allocVector(SEXPTYPE::INTSXP, i + 1))
-            .collect();
-
-        let slot = scope.protect_with_index(values[0]);
-
-        for (i, &val) in values.iter().enumerate().skip(1) {
-            // Before set: slot points to previous value
-            let prev = slot.get();
-            assert!(std::ptr::eq(prev.0, values[i - 1].0));
-
-            // After set: slot points to new value
+        let mut current = Rf_allocVector(SEXPTYPE::INTSXP, 1);
+        let slot = scope.protect_with_index(current);
+        for len in 2..=5 {
+            let val = Rf_allocVector(SEXPTYPE::INTSXP, len);
+            assert!(std::ptr::eq(slot.get().0, current.0));
             slot.set(val);
             assert!(std::ptr::eq(slot.get().0, val.0));
-
-            // Count stays at 1 throughout
             assert_eq!(scope.count(), 1);
+            current = val;
         }
-
-        // Final value should be the last one
-        assert!(std::ptr::eq(slot.get().0, values[4].0));
+        assert_eq!(slot.get().len(), 5);
     });
 }
 // endregion

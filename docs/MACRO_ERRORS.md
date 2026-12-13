@@ -55,7 +55,7 @@ written.
 | **MXL302** | `into_sexp()` inside a `vec!`/array literal (unprotected SEXPs across allocations) | Protect each element through a `ProtectScope`, or use the `IntoList` / `DataFrameRow` derives |
 | **MXL304** | Call to, or declaration of, R's non-API `ATTRIB` / `SET_ATTRIB` | `SexpExt::has_attributes()`, `is_identical()`, `get_attr()` / `set_attr()`, or `DUPLICATE_ATTRIB` |
 | **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts at entry with `#[miniextendr(check_interrupt)]` or inside a loop with `miniextendr_api::check_user_interrupt()` |
-| **MXL306** | A local CHARSXP crosses an R allocation before its first use | Protect the parent vector before creating the string, or protect the string immediately |
+| **MXL306** | A raw SEXP is still needed after another R allocation | Protect it when you create it, or immediately insert it into a protected destination |
 
 #### MXL300: Direct Rf_error calls
 
@@ -94,21 +94,48 @@ For interrupts, `#[miniextendr(check_interrupt)]` checks once, before the argume
 
 **When the jump is intentional** (a fixture that tests R's own longjmp), suppress with `// mxl::allow(MXL305)`.
 
-#### MXL306 prevents transient string loss
+#### MXL306 warns about unprotected R values
 
-R can reclaim a string held only in its string cache. Allocate and protect
-the containing vector before making the string, then attach it immediately.
+A Rust variable holding a raw `SEXP` does not keep the R object alive.
+Even an allocation that protects its own result can collect an earlier
+object. For example, allocating `y` here can invalidate `x`.
+
+```rust
+let x = SEXP::scalar_real(42.0);
+let y = SEXP::scalar_integer(1);
+consume(x, y);
+```
+
+Use a scope to protect each value as you create it.
+
+```rust
+let scope = unsafe { ProtectScope::new() };
+let x = unsafe { scope.scalar_real(42.0) };
+let y = unsafe { scope.scalar_integer(1) };
+consume(x.get(), y.get());
+```
+
+For a container, protect the destination first and insert each new value
+immediately. This also applies to strings because R can reclaim a
+`CHARSXP` held only in its string cache.
 
 ```rust
 let vector = unsafe { OwnedProtect::new(sys::Rf_allocVector(SEXPTYPE::STRSXP, 1)) };
 vector.get().set_string_elt(0, SEXP::charsxp(text));
 ```
 
-The warning points at a local bound directly to `SEXP::charsxp` or
-`Rf_mkChar*`. It looks for a separate allocation or `R_gc()` before
-the first use of that binding in the same block. It stops at branching,
-shadowing or macros. A clean lint run cannot establish GC safety for code
-that allocates indirectly, for example through a helper.
+The warning points at the local binding. It recognizes direct calls to
+raw constructors for scalars, strings, vectors, matrices, lists and calls,
+as well as duplication and `.into_sexp()` conversions. It checks for a
+separate allocation or `R_gc()` before a later use. Reading the length,
+type or an element does not root the value. Installed symbols and R's
+logical singletons do not need this protection.
+
+The check uses syntax. It stops at a use that might protect or attach
+the value, or at a branch, reassignment, shadowing or macro. It cannot
+follow aliases or prove what a helper allocates. If a conversion returns
+a value you know is already rooted, document the root and suppress the
+warning on that binding.
 
 ## Inline Suppression
 

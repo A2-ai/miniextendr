@@ -45,11 +45,8 @@ fn pool_protects_from_gc() {
     r_test_utils::with_r_thread(|| {
         let mut pool = ProtectPool::new(4);
 
-        // Insert some SEXPs
-        let s1 = SEXP::scalar_integer(42);
-        let s2 = SEXP::scalar_integer(99);
-        let k1 = pool.insert(s1);
-        let k2 = pool.insert(s2);
+        let k1 = pool.insert(SEXP::scalar_integer(42));
+        let k2 = pool.insert(SEXP::scalar_integer(99));
 
         // Force GC
         unsafe { sys::R_gc() };

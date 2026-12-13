@@ -1982,7 +1982,124 @@ pub fn fixture(f: SEXP) {
 
 // endregion
 
-// region: MXL306 — transient CHARSXP
+// region: MXL306 — transient SEXP
+
+fn mxl306_lines(src: &str) -> Vec<usize> {
+    diagnostics_for(src, miniextendr_lint::LintCode::MXL306)
+        .iter()
+        .map(|d| d.line)
+        .collect()
+}
+
+#[test]
+fn mxl306_raw_values_are_both_candidates_and_allocation_sites() {
+    for allocation in [
+        "SEXP::scalar_integer(1)",
+        "crate::SEXP::scalar_real_unchecked(1.0)",
+        "sys::Rf_ScalarString(ch)",
+        "SEXP::alloc_list(2)",
+        "SEXP::alloc(ty, 2)",
+        "unsafe { sys::Rf_allocVector_unchecked(ty, n) }",
+        "Rf_allocMatrix(ty, rows, cols)",
+        "Rf_duplicate(x)",
+        "Rf_shallow_duplicate(x)",
+        "Rf_cons(x, y)",
+        "Rf_lang3(fun, x, y)",
+        "x.into_sexp()",
+        "x.into_sexp_unchecked()",
+        "IntoR::into_sexp(x)",
+    ] {
+        let src = format!(
+            "fn example() {{
+                let first = SEXP::scalar_real(42.0);
+                let second = {allocation};
+                let third = scope.alloc_vector(ty, n);
+                consume(first, second, third);
+            }}"
+        );
+        assert_eq!(mxl306_lines(&src), [2, 3], "{allocation}");
+    }
+}
+
+#[test]
+fn mxl306_reading_does_not_root_a_value() {
+    let src = r#"
+fn inspect() {
+    let x = Rf_allocVector(INTSXP, 1);
+    let n = x.len();
+    let _ = TYPEOF(x);
+    let _ = x.integer_elt(0);
+    let _ = Rf_protect(Rf_allocMatrix(REALSXP, n, 1));
+    let _ = Rf_xlength(x);
+}
+fn use_after_gc() {
+    let y = unsafe { SEXP::scalar_integer_unchecked(7) };
+    unsafe { sys::R_gc_unchecked() };
+    return y;
+}
+"#;
+    assert_eq!(mxl306_lines(src), [3, 11]);
+}
+
+#[test]
+fn mxl306_protected_allocations_can_collect_earlier_values() {
+    let src = r#"
+fn pool() {
+    let raw = SEXP::scalar_integer(1);
+    let root = scope.scalar_real(2.0);
+    let guard = OwnedProtect::new(raw);
+    consume(root, guard);
+}
+fn symbols() {
+    let vec = Rf_allocVector(INTSXP, 1);
+    let sym = SEXP::symbol(name);
+    consume(vec, sym);
+}
+"#;
+    assert_eq!(mxl306_lines(src), [3, 9]);
+}
+
+#[test]
+fn mxl306_skips_roots_attachments_singletons_and_lookalikes() {
+    let src = r#"
+fn safe() {
+    let a = scope.alloc_vector(ty, 1);
+    let b = scope.protect_raw(x.into_sexp());
+    let c = Rf_protect(Rf_lang1(fun));
+    let d = SEXP::scalar_real(1.0);
+    let _ = d.type_of();
+    let _guard = OwnedProtect::new(d);
+    let e = Rf_duplicate(y);
+    list.set_elt(0, e);
+    let f = SEXP::symbol(name);
+    let g = Rf_install(name);
+    let h = SEXP::scalar_logical(true);
+    let i = Rf_ScalarLogical(NA_LOGICAL);
+    let j = SEXP::na_string();
+    let k = Other::scalar_real(0.0);
+    let l = SEXP::nil();
+    R_gc();
+    consume(a, b, c, d, e, f, g, h, i, j, k, l);
+}
+"#;
+    assert!(mxl306_lines(src).is_empty());
+}
+
+#[test]
+fn mxl306_stops_at_ambiguous_flow_and_requires_a_later_use() {
+    for statement in [
+        "if cond { attach(x); }",
+        "let x = other;",
+        "x = other;",
+        "attach!(x);",
+        "maybe_protect(x);",
+    ] {
+        let src =
+            format!("fn test() {{ let mut x = x.into_sexp(); {statement} R_gc(); use_it(x); }}");
+        assert!(mxl306_lines(&src).is_empty(), "{statement}");
+    }
+    assert!(mxl306_lines("fn test() { let x = Rf_duplicate(y); x.len(); R_gc(); }").is_empty());
+}
 
 #[test]
 fn mxl306_reports_the_binding_before_the_vector_allocation() {

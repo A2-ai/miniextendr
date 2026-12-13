@@ -14,7 +14,7 @@ pub mod r_reserved_params;
 pub mod raw_r_eval;
 pub mod rf_error;
 pub mod s4_method_prefix;
-pub mod transient_charsxp;
+pub mod transient_sexp;
 pub mod vctrs_self_ctor;
 pub mod vec_into_sexp;
 
@@ -52,8 +52,8 @@ pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
     // Per-file: raw R evaluation (Rf_eval, R_CheckUserInterrupt, ...) in a #[miniextendr] body (MXL305)
     raw_r_eval::check(index, &mut diagnostics);
 
-    // Per-file: unrooted CHARSXP across an R allocation (MXL306)
-    transient_charsxp::check(index, &mut diagnostics);
+    // Per-file: unrooted SEXP across an R allocation (MXL306)
+    transient_sexp::check(index, &mut diagnostics);
 
     // Per-file: s4_* method name on #[miniextendr(s4)] impl (MXL111)
     s4_method_prefix::check(index, &mut diagnostics);

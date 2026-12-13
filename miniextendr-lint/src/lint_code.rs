@@ -48,7 +48,7 @@ pub enum LintCode {
     /// `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a
     /// `#[miniextendr]` body: an R error or interrupt there longjmps over the body's Rust frames.
     MXL305,
-    /// A locally bound CHARSXP crosses an R allocation before its first use.
+    /// A locally bound raw SEXP crosses an R allocation before its next use.
     MXL306,
     // endregion
 }
