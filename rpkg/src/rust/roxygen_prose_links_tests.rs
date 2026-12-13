@@ -2,9 +2,10 @@
 //! `roxygen_prose_links = "strip"`.
 //!
 //! rpkg's doc comments are written for rustdoc (`` [`Type`] `` links abound),
-//! so it keeps the default: leading prose loses its link brackets, and an
-//! explicit tag keeps them. `man/roxygen_prose_links_tests.Rd` pins both, and
-//! `tests/testthat/test-roxygen-carry.R` reads it back. The `"keep"` side is
+//! so it sets the default explicitly to silence MXL206. Leading prose
+//! loses its link brackets and an explicit tag keeps them. See
+//! `man/roxygen_prose_links_demo.Rd` and `tests/testthat/test-roxygen-carry.R`.
+//! The `"keep"` side is
 //! `producer_prose_links_probe` in `tests/cross-package/producer.pkg`.
 
 use miniextendr_api::miniextendr;

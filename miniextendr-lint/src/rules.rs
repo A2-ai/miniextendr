@@ -14,6 +14,7 @@ pub mod r_reserved_params;
 pub mod raw_r_eval;
 pub mod rf_error;
 pub mod s4_method_prefix;
+pub mod stripped_prose_links;
 pub mod transient_sexp;
 pub mod vctrs_self_ctor;
 pub mod vec_into_sexp;
@@ -33,6 +34,9 @@ pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
 
     // Per-file: doc links into undeclared R packages (MXL204)
     doc_pkg_links::check(index, &mut diagnostics);
+
+    // Per-file: R function links stripped from leading prose (MXL206)
+    stripped_prose_links::check(index, &mut diagnostics);
 
     // Per-file: R reserved words as parameter names (MXL110)
     r_reserved_params::check(index, &mut diagnostics);

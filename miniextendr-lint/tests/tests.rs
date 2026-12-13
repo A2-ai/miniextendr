@@ -3097,6 +3097,144 @@ fn mxl204_description_is_watched_when_present() {
 
 // endregion
 
+// region: MXL206 — R function links stripped from leading prose
+
+#[test]
+fn mxl206_reports_the_link_and_remedies_at_the_source_line() {
+    let (_dir, crate_dir) = r_package(
+        None,
+        "[package]\nname = \"x\"\n",
+        r#"/// First paragraph.
+///
+/// See [other_fn()] or [stats::median()].
+/// @param x Also see [helper()].
+#[miniextendr]
+pub fn f(x: i32) {}
+"#,
+    );
+    let report = run(&crate_dir).unwrap();
+    assert!(report.errors.is_empty());
+    assert_eq!(report.diagnostics.len(), 2, "{:?}", report.diagnostics);
+    for (d, link) in report
+        .diagnostics
+        .iter()
+        .zip(["[other_fn()]", "[stats::median()]"])
+    {
+        assert_eq!(d.code, miniextendr_lint::LintCode::MXL206);
+        assert_eq!(d.severity, miniextendr_lint::Severity::Info);
+        assert_eq!(d.line, 3);
+        assert!(d.message.contains(link));
+        let help = d.help.as_deref().unwrap();
+        assert!(help.contains("[package.metadata.miniextendr]"));
+        assert!(help.contains(r#"roxygen_prose_links = "keep""#));
+        assert!(help.contains("@description"));
+    }
+    let directives = build_directives(&crate_dir);
+    assert_eq!(
+        directives
+            .iter()
+            .filter(|s| s.starts_with("cargo::warning=[MXL206]"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn mxl206_an_explicit_policy_silences_the_note_without_hiding_mxl204() {
+    let lib = "/// See [other()] and [undeclared::helper()].\n#[miniextendr]\npub fn f() {}";
+    for (manifest, expected) in [
+        (
+            "[package.metadata.miniextendr]\nroxygen_prose_links = \"strip\" # intended",
+            0,
+        ),
+        (
+            "[package]\nmetadata.miniextendr.roxygen_prose_links = 'keep'",
+            1,
+        ),
+    ] {
+        let (_dir, crate_dir) = r_package(Some(DESCRIPTION), manifest, lib);
+        let report = run(&crate_dir).unwrap();
+        assert_eq!(
+            report.diagnostics.len(),
+            expected,
+            "{:?}",
+            report.diagnostics
+        );
+        assert_eq!(mxl204_links(&report).len(), expected);
+    }
+}
+
+#[test]
+fn mxl206_checks_promoted_class_and_method_prose_only() {
+    let (_dir, crate_dir) = r_package(
+        Some(DESCRIPTION),
+        "[package]\nname = \"x\"\n",
+        r#"
+/// See [on_class()].
+#[miniextendr(r6)]
+impl Widget {
+    pub fn new() -> Self { Widget }
+    /// See [in_method()].
+    pub fn method(&self) {}
+    /// [ignored()]
+    #[miniextendr(r6(ignore))]
+    pub fn ignored(&self) {}
+    /// [no_rd()]
+    /// @noRd
+    pub fn hidden(&self) {}
+}
+
+#[miniextendr]
+impl Compute for Widget {
+    /// See [in_trait_impl()].
+    fn compute(&self) {}
+    /// [skipped()]
+    #[miniextendr(skip)]
+    fn skip(&self) {}
+}
+
+/// [suppressed()]
+#[miniextendr(noexport)]
+pub fn hidden() {}
+
+/// [overridden()]
+/// @description [explicit()]
+#[miniextendr]
+pub fn explicit() {}
+
+/// [override()]
+#[miniextendr(doc = "@description Custom")]
+pub fn custom() {}
+
+/// [no_page()]
+/// @noRd
+#[miniextendr(r6)]
+impl Hidden {
+    /// [also_hidden()]
+    pub fn hidden(&self) {}
+}
+
+/// [rust_only()]
+pub fn plain() {}
+"#,
+    );
+    let report = run(&crate_dir).unwrap();
+    let notes: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == miniextendr_lint::LintCode::MXL206)
+        .collect();
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    for (d, link) in notes
+        .iter()
+        .zip(["[on_class()]", "[in_method()]", "[in_trait_impl()]"])
+    {
+        assert!(d.message.contains(link), "{d}");
+    }
+}
+
+// endregion
+
 // region: R-version cfgs passed on from miniextendr-api
 
 #[test]
