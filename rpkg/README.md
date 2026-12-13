@@ -79,11 +79,12 @@ When you change the exported Rust API (add/remove/rename exported functions or
 methods), regenerate the wrappers:
 
 ```sh
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
-The install rewrites the gitignored wrapper and wasm registry; the documentation
-pass refreshes the tracked `NAMESPACE` and `man/*.Rd` output.
+The recipe generates the gitignored wrapper and wasm registry in the source
+tree, refreshes the tracked `NAMESPACE` and `man/*.Rd`, then installs the
+package. Use `just gen-wrappers devtools-document` to skip the final install.
 
 ## Source vs tarball install
 
