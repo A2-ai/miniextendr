@@ -1356,6 +1356,37 @@ fn mxl302_into_sexp_inside_vec_literal_fires() {
     );
 }
 
+/// Even the safe, generic builders accept a prebuilt vector of raw SEXPs.
+/// Its values can be collected before the builder gets a chance to root them.
+#[test]
+fn mxl302_catches_raw_values_before_deferred_and_generic_list_builds() {
+    let diagnostics = diagnostics_for(
+        r#"fn deferred() -> AsNamedList<Vec<(&'static str, SEXP)>> {
+    AsNamedList(vec![
+        ("a", 1_i32.into_sexp()),
+        ("b", 2_i32.into_sexp()),
+    ])
+}
+fn eager() {
+    List::from_values(vec![1_i32.into_sexp(), 2_i32.into_sexp()]);
+    List::from_pairs(vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())]);
+}
+fn typed() -> AsNamedList<Vec<(&'static str, RValue)>> {
+    AsNamedList(vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))])
+}
+fn incremental() -> NamedListBuilder {
+    let mut list = NamedListBuilder::new();
+    list.push_sexp("a", 1_i32.into_sexp());
+    list.push_sexp("b", 2_i32.into_sexp());
+    list
+}
+"#,
+        miniextendr_lint::LintCode::MXL302,
+    );
+    let lines: Vec<_> = diagnostics.iter().map(|d| d.line).collect();
+    assert_eq!(lines, [3, 4, 8, 8, 9, 9]);
+}
+
 #[test]
 fn mxl302_single_line_pair_literal_fires() {
     let dir = tempfile::tempdir().unwrap();

@@ -553,6 +553,18 @@ for item in items {
 let list = acc.into_list(); // a rooted `BuiltList`
 ```
 
+Use typed values or a lazy iterator with `List::from_values` and
+`List::from_pairs`. If you already have raw SEXPs, keep each one rooted from
+its creation through the call. Even the allocation of the destination list
+can trigger collection before the first value is read.
+
+MXL302 flags patterns like `AsNamedList(vec![("a", a.into_sexp()), ("b", b.into_sexp())])`.
+Converting `b` can collect the result for `a` before the builder sees the vector.
+When you return `AsNamedList`, the wrapper runs the conversion after local
+protect scopes have ended. For mixed values, use `RValue`. For fresh raw
+values, create a `NamedListBuilder` first and call `push_sexp` as each value
+is created. You can return that builder directly.
+
 The list grows by doubling and is rooted by the accumulator, so a pushed
 value needs no root of its own, and a fresh value nothing else roots yet is
 safe to push: it is rooted before the list grows (#1907).

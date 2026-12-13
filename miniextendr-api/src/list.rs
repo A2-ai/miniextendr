@@ -12,7 +12,7 @@
 //!
 //! # Core Types
 //!
-//! - [`List`] — owned handle to an R list (VECSXP)
+//! - [`List`] — unrooted view of an R list (VECSXP)
 //! - [`ListMut`] — mutable view for in-place element replacement
 //! - [`ListBuilder`] — fixed-size batch construction
 //! - [`NamedListBuilder`] — owned, GC-rooted named lists and data frames
@@ -34,7 +34,9 @@ use crate::{SEXP, SexpExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-/// Owned handle to an R list (`VECSXP`).
+/// A view of an R list (`VECSXP`). Copying it does not keep the list alive.
+/// Keep its root alive across R allocations, or finish a [`ListAccumulator`]
+/// or [`NamedListBuilder`] with `into_list()` for a rooted [`BuiltList`].
 ///
 /// # Examples
 ///
@@ -1131,9 +1133,13 @@ impl List {
     /// iterator.
     ///
     /// Each value is converted as the iterator yields it and stored straight
-    /// into the list, which this call roots, so neither a value nor the
-    /// iterator's own allocations need a root, however long the list. An
-    /// empty input gives `names = character(0)`.
+    /// into the rooted list. An empty input gives `names = character(0)`.
+    ///
+    /// Pass typed values such as `i32` or [`crate::RValue`]. If you already
+    /// have raw [`SEXP`]s, keep each one rooted from its creation through
+    /// this call. Building the input and allocating the destination can both
+    /// trigger GC before the first pair is read. To add fresh raw values
+    /// one at a time, use [`NamedListBuilder::push_sexp`].
     ///
     /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
     /// is built, not on the protect stack: the iterator may be the caller's
@@ -1162,14 +1168,18 @@ impl List {
     /// Build an unnamed list from values: a `Vec`, a set, or any iterator.
     ///
     /// Each value is converted as the iterator yields it and stored straight
-    /// into the list, which this call roots, so neither a value nor the
-    /// iterator's own allocations need a root, however long the list. Build
-    /// one element per input row as a lazy iterator:
+    /// into the rooted list. Pass typed values or build one element per
+    /// input row with a lazy iterator.
     ///
     /// ```ignore
     /// let list = List::from_values(rows.iter().map(|row| row_to_list(row)));
     /// // R: list(<row 1>, <row 2>, ...)
     /// ```
+    ///
+    /// If you already have a `Vec<SEXP>`, keep each element rooted from
+    /// its creation through this call. Even allocating the destination can
+    /// trigger GC before the first element is read. To add fresh raw values
+    /// one at a time, use [`ListAccumulator::push`].
     ///
     /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
     /// is built, not on the protect stack: the iterator may be the caller's
