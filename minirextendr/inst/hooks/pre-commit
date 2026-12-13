@@ -101,6 +101,8 @@ miniextendr_pre_commit() {
             # a call (`setMethod(...)`), or the block's @name for `NULL`.
             # Comment lines between a block and its code (the moving source
             # locations) are skipped. q is the quote of the `#'` prefix.
+            # awk must receive $0 literally.
+            # shellcheck disable=SC2016
             NS_TAGS_AWK='
                 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
                 BEGIN { roxy = "^[ \t]*#" q }
@@ -268,14 +270,14 @@ miniextendr_pre_commit() {
                 RV_SHA="${BASH_REMATCH[1]}"
             fi
         fi
-        # One "<crate> <sha> <rev|ref>" line per git-sourced miniextendr-* crate.
+        # One "<crate> <sha> <fixed|ref>" line per git-sourced miniextendr-* crate.
         CARGO_PINS=""
         if [ -n "$RV_SHA" ] && git cat-file -e ":${CARGO_LOCK_REL}" 2>/dev/null; then
             CARGO_PINS=$(git show ":${CARGO_LOCK_REL}" | awk '
                 function flush() {
                     if (pkg && name ~ /^miniextendr-/ && src ~ /^"git[+][^#]*#[0-9a-f]+"$/) {
                         sha = src; sub(/^[^#]*#/, "", sha); sub(/"$/, "", sha)
-                        if (length(sha) == 40) print name, sha, (src ~ /[?&]rev=/ ? "rev" : "ref")
+                        if (length(sha) == 40) print name, sha, (src ~ /[?&](rev|tag)=/ ? "fixed" : "ref")
                     }
                 }
                 /^\[/ { flush(); pkg = ($0 == "[[package]]"); name = ""; src = ""; next }
@@ -316,9 +318,11 @@ miniextendr_pre_commit() {
                 echo "  The package's build files (src/rust/build.rs, Makevars.in, mx_abi.h, ...)"
                 echo "  follow miniextendr-api, so both locks must name the same commit."
                 echo "  Move Rust to the R pin:"
-                if grep -q ' rev$' <<<"$CARGO_PINS"; then
+                # --precise can override a tag in the lock, but regenerating
+                # the lock resolves the original tag again.
+                if grep -q ' fixed$' <<<"$CARGO_PINS"; then
                     echo "    set rev = \"${RV_SHA}\" on the miniextendr-* dependencies in"
-                    echo "    ${RUST_DIR}/Cargo.toml, then run"
+                    echo "    ${RUST_DIR}/Cargo.toml, removing any tag or branch, then run"
                     echo "    (cd ${RUST_DIR} && cargo update -p ${FIRST_CRATE})"
                 else
                     echo "    (cd ${RUST_DIR} && cargo update -p ${FIRST_CRATE} --precise ${RV_SHA})"
