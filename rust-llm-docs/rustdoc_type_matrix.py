@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from rustdoc_common import format_generics, format_type  # noqa: E402
+from rustdoc_paths import canonical_path, reachable_items  # noqa: E402
 
 REPO_URL = "https://github.com/A2-ai/miniextendr"
 SCHEMA_VERSION = 1
@@ -539,58 +540,6 @@ class Crate:
                 if best is None or (end - begin) < (best[1] - best[0]):
                     best = (begin, end, mid)
         return best[2] if best else None
-
-
-def reachable_items(crate: Crate) -> dict:
-    """Map item id -> set of public paths (tuples, without the crate name).
-
-    Walks public modules and public ``use`` items (globs included) from the
-    crate root. ``--document-private-items`` puts ``pub`` items of private
-    modules in the index, so visibility alone does not make an item public API.
-    """
-    found = defaultdict(set)
-    stack = []
-
-    def walk(mod_id, prefix):
-        if mod_id in stack:
-            return
-        mod = crate.item(mod_id)
-        if mod is None or kind_of(mod) != "module":
-            return
-        stack.append(mod_id)
-        for cid in mod["inner"]["module"]["items"]:
-            child = crate.item(cid)
-            if child is None or child.get("visibility") != "public":
-                continue
-            k = kind_of(child)
-            if k == "module":
-                walk(cid, prefix + (child["name"],))
-            elif k in TYPE_KINDS:
-                found[cid].add(prefix + (child["name"],))
-            elif k == "use":
-                u = child["inner"]["use"]
-                target = crate.item(u.get("id"))
-                if target is None:
-                    continue
-                tk = kind_of(target)
-                if u.get("is_glob"):
-                    if tk == "module":
-                        walk(target["id"], prefix)
-                elif tk == "module":
-                    walk(target["id"], prefix + (u["name"],))
-                elif tk in TYPE_KINDS and target.get("crate_id") == 0:
-                    found[target["id"]].add(prefix + (u["name"],))
-        stack.pop()
-
-    walk(crate.data["root"], ())
-    return found
-
-
-def canonical_path(crate: Crate, item_id, public_paths: set) -> tuple:
-    fp = crate.full_path(item_id)
-    if fp is not None and tuple(fp[1]) in public_paths:
-        return tuple(fp[1])
-    return min(public_paths, key=lambda p: (len(p), p))
 
 
 # endregion
@@ -1832,10 +1781,10 @@ def build_types_tab(crates: list[Crate], impls: list[ImplRecord], scans: SourceS
     # name -> how many tab-1 items carry it (ambiguity for name-based scans)
     entries = []
     for crate in crates:
-        reach = reachable_items(crate)
+        reach = reachable_items(crate.data)
         for item_id, public_paths in reach.items():
             item = crate.item(item_id)
-            if item is None or item.get("crate_id") != 0:
+            if item is None or item.get("crate_id") != 0 or kind_of(item) not in TYPE_KINDS:
                 continue
             entries.append((crate, item, public_paths))
     name_count = defaultdict(int)
@@ -1875,7 +1824,7 @@ def build_types_tab(crates: list[Crate], impls: list[ImplRecord], scans: SourceS
     row_cells_by_key = {}
     for crate, item, public_paths in entries:
         k = kind_of(item)
-        canon = canonical_path(crate, item["id"], public_paths)
+        canon = canonical_path(crate.data, item["id"], public_paths)
         key = (crate.label, item["id"])
         name = item["name"]
         path, line = span_of(item)

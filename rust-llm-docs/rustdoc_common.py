@@ -202,6 +202,17 @@ def format_generics(generics: dict, index: dict) -> tuple[str, str]:
     return params_text, where_text
 
 
+def format_impl(impl: dict, index: dict) -> str:
+    """Render a full impl header, including the trait inputs and specialization."""
+    params, where = format_generics(impl.get("generics", {}), index)
+    prefix = "unsafe " if impl.get("is_unsafe") else ""
+    trait = ""
+    if impl.get("trait"):
+        neg = "!" if impl.get("is_negative") else ""
+        trait = f"{neg}{format_path(impl['trait'], index)} for "
+    return f"{prefix}impl{params} {trait}{format_type(impl['for'], index)}{where}"
+
+
 def format_abi(abi: Any) -> str:
     """Render a rustdoc ABI value as an ``extern`` qualifier."""
     if not abi or abi == "Rust":

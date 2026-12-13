@@ -63,6 +63,22 @@ def run_renderer(script, items):
 
 
 class InventoryOrderingTests(unittest.TestCase):
+    def test_inventory_preserves_trait_inputs_and_predicates(self):
+        record = impl_item(1, "From", {"generic": "T"}, "/cache/pkg/src/lib.rs", 12)
+        impl = record["inner"]["impl"]
+        impl["trait"] = path_type("From", {"generic": "E"})["resolved_path"]
+        impl["generics"] = {
+            "params": [{"name": "E", "kind": {"type": {}}}],
+            "where_predicates": [{"bound_predicate": {
+                "type": {"generic": "E"},
+                "bounds": [{"trait_bound": {"trait": {"path": "Error"}}}],
+            }}],
+        }
+        rendered = run_renderer("rustdoc_impl_inventory.py", {"1": record})
+        self.assertIn("impl<E> From<E> for T where E: Error", rendered)
+        self.assertIn("src/lib.rs:12", rendered)
+        self.assertNotIn("/cache/", rendered)
+
     def test_impl_inventory_does_not_depend_on_json_object_order(self):
         records = [
             impl_item(1, "TryFromSexp", {"primitive": "u8"}, "a.rs", 10),
