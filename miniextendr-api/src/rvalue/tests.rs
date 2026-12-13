@@ -74,14 +74,18 @@ fn tuple_values_batch_failures_and_keep_classed_fields() {
     }
 
     let values = RValue::from((true, 7, false));
-    let Err(SexpError::InvalidValue(message)) = <(i32, i32, i32)>::try_from(values) else {
-        panic!("expected both wrong types in one error");
-    };
+    let error = <(i32, i32, i32)>::try_from(values).unwrap_err();
+    assert!(error.reported_conditions().is_empty());
+    let message = error.r_reason(false);
     assert!(message.contains("elements 1, 3"), "{message}");
 
     let values = RValue::from((true, 7, false));
-    let Err(SexpError::Condition(error)) = <(i32, i32, Refused)>::try_from(values) else {
+    let Err(error) = <(i32, i32, Refused)>::try_from(values) else {
         panic!("expected the classed refusal");
+    };
+    let refusals = error.reported_conditions();
+    let [error] = refusals.as_slice() else {
+        panic!("expected one aggregated refusal, got {refusals:?}");
     };
     assert_eq!(error.classes(), ["refused"]);
     assert_eq!(error.fields()[0].0, "limit");
