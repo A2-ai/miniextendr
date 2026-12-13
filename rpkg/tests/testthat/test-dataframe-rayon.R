@@ -10,11 +10,10 @@ test_that("parallel struct fill (above threshold)", {
   expect_equal(df$label[5000], "pt_4999")
 })
 
-test_that("parallel enum fill (above threshold)", {
-  df <- create_large_par_events(6000L)
-  expect_equal(nrow(df), 6000)
-  expect_equal(df$`_kind`[1], "A")
-  expect_equal(df$`_kind`[2], "B")
+test_that("alternating enum tags stay character at 100,000 rows", {
+  df <- create_large_par_events(100000L)
+  expect_equal(nrow(df), 100000L)
+  expect_identical(df$`_kind`, rep(c("A", "B"), 50000L))
   expect_equal(df$value[1], 0)
   expect_true(is.na(df$value[2]))
   expect_true(is.na(df$name[1]))
