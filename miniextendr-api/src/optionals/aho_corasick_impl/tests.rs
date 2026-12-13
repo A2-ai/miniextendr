@@ -33,6 +33,65 @@ fn test_aho_find_all_flat() {
 }
 
 #[test]
+fn character_ranges_count_unicode_scalars_and_preserve_byte_apis() {
+    let ac = aho_compile(&["e\u{301}".into(), "猫".into()]).unwrap();
+    let text = "🦀猫åe\u{301}猫";
+    let chars = [2, 2, 2, 1, 4, 5, 2, 6, 6];
+    assert_eq!(aho_find_all_chars(&ac, text).unwrap(), chars);
+    assert_eq!(ac.find_all_chars(text).unwrap(), chars);
+    assert_eq!(
+        aho_find_all(&ac, text),
+        [(1, 4, 7), (0, 9, 12), (1, 12, 15)]
+    );
+    assert_eq!(
+        aho_find_all_flat(&ac, text),
+        [2, 5, 7, 1, 10, 12, 2, 13, 15]
+    );
+    assert_eq!(ac.find_first(text), [2, 5, 7]);
+}
+
+#[test]
+fn character_ranges_follow_non_overlapping_match_kind() {
+    let ac = aho_builder(&["a".into(), "aa".into()], false, "leftmost-longest").unwrap();
+    assert_eq!(aho_find_all_chars(&ac, "aaa").unwrap(), [2, 1, 2, 1, 3, 3]);
+    assert!(aho_find_all_chars(&ac, "xyz").unwrap().is_empty());
+}
+
+#[test]
+fn empty_matches_only_count_character_boundaries() {
+    let ac = aho_compile(&["".into()]).unwrap();
+    assert_eq!(aho_find_all_chars(&ac, "").unwrap(), [1, 1, 0]);
+    assert_eq!(
+        aho_find_all_chars(&ac, "é猫").unwrap(),
+        [1, 1, 0, 1, 2, 1, 1, 3, 2]
+    );
+    assert_eq!(aho_count_matches(&ac, "é猫"), "é猫".len() + 1);
+}
+
+#[test]
+fn byte_patterns_splitting_a_character_are_skipped() {
+    let ac = AhoCorasick::new([[0xC3], [0xA9], [b'x']]).unwrap();
+    assert_eq!(aho_find_all_chars(&ac, "éx").unwrap(), [3, 2, 2]);
+}
+
+#[test]
+fn character_search_rejects_anchored_only_automata() {
+    let ac = AhoCorasick::builder()
+        .start_kind(aho_corasick::StartKind::Anchored)
+        .build(["x"])
+        .unwrap();
+    assert!(aho_find_all_chars(&ac, "x").is_err());
+}
+
+#[test]
+fn character_range_checks_both_r_integer_limits() {
+    let max = usize::try_from(i32::MAX).unwrap();
+    assert_eq!(r_char_range(max - 1, max), Some([i32::MAX, i32::MAX]));
+    assert_eq!(r_char_range(max, max), None);
+    assert_eq!(r_char_range(0, max + 1), None);
+}
+
+#[test]
 fn test_aho_is_match() {
     let ac = aho_compile(&["needle".to_string()]).unwrap();
     assert!(aho_is_match(&ac, "haystack needle haystack"));
