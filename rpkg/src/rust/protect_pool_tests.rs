@@ -28,13 +28,9 @@ pub fn protect_pool_roundtrip() -> bool {
 #[miniextendr]
 pub fn protect_pool_multi() -> i32 {
     let mut pool = ProtectPool::new(8);
-    let s1 = SEXP::scalar_integer(1);
-    let s2 = SEXP::scalar_integer(2);
-    let s3 = SEXP::scalar_integer(3);
-
-    let k1 = pool.insert(s1);
-    let k2 = pool.insert(s2);
-    let k3 = pool.insert(s3);
+    let k1 = pool.insert(SEXP::scalar_integer(1));
+    let k2 = pool.insert(SEXP::scalar_integer(2));
+    let k3 = pool.insert(SEXP::scalar_integer(3));
 
     // Release middle one
     pool.release(k2);
