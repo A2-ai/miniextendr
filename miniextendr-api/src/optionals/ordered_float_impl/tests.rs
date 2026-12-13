@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(not(miri))]
+mod not_nan;
+
 #[test]
 fn ordered_float_basic() {
     let of = OrderedFloat(std::f64::consts::PI);

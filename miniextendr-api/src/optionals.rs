@@ -12,13 +12,13 @@
 //! | `rootcause` | `error_reports` | Classed R errors from `rootcause::Report` |
 //! | `exn` | `error_reports` | Classed R errors from `exn::Exn` |
 //! | `rand` | `rand_impl` | R's RNG wrapped for `rand` crate |
-//! | `rand_distr` | - | Re-exports `rand_distr` distributions |
+//! | `rand_distr` | `rand_impl` | Sample distributions with R's RNG and query moments |
 //! | `either` | `either_impl` | `Either<L, R>` conversions |
 //! | `ndarray` | `ndarray_impl` | N-dimensional array conversions |
 //! | `nalgebra` | `nalgebra_impl` | Linear algebra type conversions |
 //! | `num-bigint` | `num_bigint_impl` | Big integer support |
 //! | `rust_decimal` | `rust_decimal_impl` | Decimal number support |
-//! | `ordered-float` | `ordered_float_impl` | Ordered floats for sorting |
+//! | `ordered-float` | `ordered_float_impl` | Order or reject NaN values |
 //! | `uuid` | `uuid_impl` | UUID conversions |
 //! | `regex` | `regex_impl` | Compiled regex from R strings |
 //! | `indexmap` | `indexmap_impl` | Order-preserving maps |
@@ -143,6 +143,8 @@ pub mod parallel;
 /// Enable with `features = ["rand"]`.
 #[cfg(feature = "rand")]
 pub mod rand_impl;
+#[cfg(feature = "rand_distr")]
+pub use rand_impl::RDistribution;
 #[cfg(feature = "rand")]
 pub use rand_impl::{RDistributionOps, RDistributions, RRng, RRngOps};
 
@@ -268,13 +270,13 @@ pub use rust_decimal_impl::{Decimal, RDecimalOps};
 
 /// Integration with the `ordered-float` crate.
 ///
-/// Provides conversions for `OrderedFloat<f64>` and `OrderedFloat<f32>`.
+/// Provides conversions for `OrderedFloat` and `NotNan` with `f64` or `f32`.
 ///
 /// Enable with `features = ["ordered-float"]`.
 #[cfg(feature = "ordered-float")]
 pub mod ordered_float_impl;
 #[cfg(feature = "ordered-float")]
-pub use ordered_float_impl::{OrderedFloat, ROrderedFloatOps};
+pub use ordered_float_impl::{NotNan, OrderedFloat, ROrderedFloatOps};
 
 /// Integration with the `num-complex` crate for complex number operations.
 ///

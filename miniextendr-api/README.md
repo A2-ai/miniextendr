@@ -261,6 +261,12 @@ Default features:
 | `rootcause` | `rootcause::Result<T>`, `Report` | Classed R errors with causes and visible attachments. Requires Rust 1.89 or later. |
 | `exn` | `exn::Result<T, E>`, `Exn<E>` | Classed R errors with causes and frame locations. |
 
+With `ordered-float` and `rand_distr` enabled, a sampler can take a
+`rate: NotNan<f64>` argument and call
+`RDistribution::exponential(guard, rate.into_inner())`. The conversion
+rejects missing values and NaN before sampling. The constructor checks
+the rate, and `RDistributionOps::sample_n` draws from R's seeded stream.
+
 ### Diagnostics and developer support
 
 | Feature | Description |

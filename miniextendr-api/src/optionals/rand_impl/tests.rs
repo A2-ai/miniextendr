@@ -1,8 +1,8 @@
 use super::*;
 use std::cell::RefCell;
 
-// Note: These tests require R to be initialized and RNG state loaded.
-// They're primarily for documentation/coverage purposes.
+#[cfg(all(feature = "rand_distr", not(miri)))]
+mod distribution;
 
 /// Compiles only for a type that is not `Send`: for a `Send` type both
 /// impls apply and the call below is ambiguous.
@@ -25,6 +25,14 @@ impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
 fn rrng_is_neither_send_nor_sync() {
     let _ = <RRng<'static> as AmbiguousIfSend<_>>::some_item;
     let _ = <RRng<'static> as AmbiguousIfSync<_>>::some_item;
+}
+
+#[cfg(feature = "rand_distr")]
+#[test]
+fn distribution_stays_on_the_guards_thread() {
+    type Normal = RDistribution<'static, rand_distr::Normal<f64>>;
+    let _ = <Normal as AmbiguousIfSend<_>>::some_item;
+    let _ = <Normal as AmbiguousIfSync<_>>::some_item;
 }
 
 // Test RRngOps with a mock implementation

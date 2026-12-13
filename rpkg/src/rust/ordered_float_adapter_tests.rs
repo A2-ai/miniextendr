@@ -1,6 +1,6 @@
 //! OrderedFloat adapter tests
 use miniextendr_api::miniextendr;
-use miniextendr_api::ordered_float_impl::OrderedFloat;
+use miniextendr_api::{NotNan, OrderedFloat};
 
 /// Test OrderedFloat<f64> scalar roundtrip through R.
 /// @param x Numeric scalar.
@@ -13,6 +13,18 @@ pub fn ordered_float_roundtrip(x: OrderedFloat<f64>) -> OrderedFloat<f64> {
 /// @param x Numeric vector.
 #[miniextendr]
 pub fn ordered_float_roundtrip_vec(x: Vec<OrderedFloat<f64>>) -> Vec<OrderedFloat<f64>> {
+    x
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn not_nan_roundtrip(x: Vec<Option<NotNan<f64>>>) -> Vec<Option<NotNan<f64>>> {
+    x
+}
+
+/// @noRd
+#[miniextendr(noexport)]
+pub fn not_nan_f32_roundtrip(x: Vec<NotNan<f32>>) -> Vec<NotNan<f32>> {
     x
 }
 
