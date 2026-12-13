@@ -1042,12 +1042,15 @@ The constructor is decided for the Rust type, across all its impl blocks:
 
 1. The method marked `#[miniextendr(<system>(constructor))]`
    (`r6(constructor)`, `s7(constructor)`, ...).
-2. Otherwise a receiver-less method named `new` that returns `Self`. A vctrs
-   `new` is the constructor whatever it returns, since it returns the payload.
-3. Otherwise the type's one receiver-less method returning `Self`, whatever its
-   name. `Result<Self, E>` and `Option<Self>` don't make a method a candidate:
-   a fallible constructor is marked with rule 1. An S7 `convert_from` method
-   isn't a candidate either, and a vctrs class never infers its constructor.
+2. Otherwise a receiver-less method named `new` that returns `Self` or
+   `ExternalPtr<Self>`. If `new` builds its own pointer, the generated wrapper
+   passes that pointer directly to R. A vctrs `new` returns the vector payload.
+3. Otherwise the type's one receiver-less method returning bare `Self`,
+   whatever its name. S7 `convert_from` methods are excluded, and a vctrs
+   class never infers its constructor.
+
+Mark a fallible constructor with rule 1, even for `new` returning a `Result`
+or `Option` of either `Self` or `ExternalPtr<Self>`.
 
 ```rust
 #[miniextendr(r6)]

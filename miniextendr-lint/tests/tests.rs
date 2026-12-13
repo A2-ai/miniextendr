@@ -481,6 +481,41 @@ fn mxl120_vctrs_ctor_returns_self() {
 }
 
 #[test]
+fn mxl120_pointer_constructor_only_fails_on_vctrs() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("src");
+    fs::create_dir(&src_dir).unwrap();
+
+    fs::write(
+        src_dir.join("lib.rs"),
+        r#"
+        #[miniextendr(vctrs(vctr))]
+        impl MyVec {
+            pub fn new() -> miniextendr_api::ExternalPtr<Self> { unimplemented!() }
+        }
+
+        #[miniextendr(r6)]
+        impl Widget {
+            pub fn new() -> ExternalPtr<Self> { unimplemented!() }
+        }
+        "#,
+    )
+    .unwrap();
+
+    use miniextendr_lint::LintCode;
+
+    let report = run(dir.path()).unwrap();
+    let diags: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| matches!(d.code, LintCode::MXL120 | LintCode::MXL121))
+        .collect();
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, LintCode::MXL120);
+    assert!(diags[0].message.contains("MyVec"));
+}
+
+#[test]
 fn mxl120_vctrs_ctor_returns_result_self() {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");

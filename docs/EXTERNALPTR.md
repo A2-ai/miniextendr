@@ -62,6 +62,11 @@ let ptr = ExternalPtr::new(MyData { value: 3.14 });
 `new()` works on R's main thread. It panics on a spawned or Rayon thread rather
 than calling R off-main.
 
+An env, R6, S3, S4 or S7 class can build the pointer in a receiver-less
+`fn new(...) -> ExternalPtr<Self>`. The macro recognizes this signature as
+the [constructor](CLASS_SYSTEMS.md#constructor-patterns) and passes the
+pointer straight to R.
+
 ### Unchecked construction (ALTREP callbacks, main-thread-only code)
 
 ```rust

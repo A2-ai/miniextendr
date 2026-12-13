@@ -1,8 +1,9 @@
 # A type's methods split across two `#[miniextendr]` impl blocks: the class is
 # defined once and the methods of both blocks attach to it (#1776). Fixtures in
 # src/rust/split_impl_tests.rs; the first block of each type has the
-# constructor, the second adds methods, among them `from_half`, which returns
-# `Self` and stays a static method; both blocks have doc comments.
+# constructor. Where the second block has a `from_half` returning `Self`,
+# `new(value) -> ExternalPtr<Self>` must still win (#1849). Reading the exact
+# initial value checks both constructor selection and the pointer's type.
 
 test_that("an env class keeps the methods of both impl blocks", {
   obj <- SplitEnv$new(5L)

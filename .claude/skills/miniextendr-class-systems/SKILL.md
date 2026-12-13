@@ -49,7 +49,7 @@ Every class system maps Rust method receivers to R dispatch differently.
 | `&mut self` | Instance (mutable) | Instance method, chainable (returns `self` visibly; `Invisible<()>` / `invisible` option for silence) |
 | `self: ExternalPtrRef<'_, Self>` / `mut self: ExternalPtrMut<'_, Self>` | Instance, borrowed like `&self` / `&mut self`, with the R object (sidecar accessors, identity) | Same |
 | `self: ExternalPtr<Self>` | Instance, the unborrowed handle | Same |
-| (none) / returns `Self` | Static or constructor | `Type$method()` or `new_type()` |
+| (none) / returns `Self` or `ExternalPtr<Self>` | Static or constructor | `Type$method()` or `new_type()` |
 
 Static methods for Env/S4/S7/S3 are named `<Class>_<method>(...)` or `<Class>$<method>(...)`.
 
@@ -404,8 +404,8 @@ Start with the intended R API surface:
 
 1. Write `#[miniextendr(r6)] impl MyStruct { ... }` in your Rust crate.
 2. Ensure the impl block is in a module reachable from `lib.rs`.
-3. Include a `pub fn new(...) -> Self` method, mark one with
-   `#[miniextendr(r6(constructor))]`, or have exactly one receiver-less method
+3. Include a `pub fn new(...) -> Self` or `pub fn new(...) -> ExternalPtr<Self>`
+   method, mark one with `#[miniextendr(r6(constructor))]`, or have one receiver-less method
    returning `Self` (it is inferred as the constructor; a constructor not named
    `new` is also a static method under its own name). Without any, the class
    has no constructor and its objects come from static factories returning

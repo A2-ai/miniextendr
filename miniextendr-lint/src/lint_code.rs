@@ -16,7 +16,7 @@ pub enum LintCode {
     MXL110,
     /// `s4_*` method name on `#[miniextendr(s4)]` impl — codegen auto-prepends `s4_`.
     MXL111,
-    /// vctrs constructor returns `Self` / named type, or impl has an instance-method receiver.
+    /// vctrs constructor returns `Self`, the named type or an `ExternalPtr`, or impl has an instance-method receiver.
     ///
     /// Mirror: `miniextendr-macros/src/miniextendr_impl.rs` (proc-macro hard error).
     /// Both checks must fire on the same source; keep them in sync.
