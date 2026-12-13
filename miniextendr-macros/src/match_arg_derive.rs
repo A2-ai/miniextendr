@@ -143,6 +143,38 @@ fn parse_match_arg_attrs(attrs: &[syn::Attribute]) -> syn::Result<MatchArgAttrs>
     Ok(result)
 }
 
+/// The scalar conversion shared by `#[derive(MatchArg)]` and a hand-written
+/// `MatchArg` implementation with `#[derive(MatchArgIntoR)]` (#1568).
+/// A blanket `IntoR for T: MatchArg` would overlap the `IntoExternalPtr` blanket.
+pub fn derive_match_arg_into_r(input: &DeriveInput) -> TokenStream {
+    let name = &input.ident;
+    let mut generics = input.generics.clone();
+    if !generics.params.is_empty() {
+        // A wrapper may implement MatchArg for only some instantiations.
+        generics
+            .make_where_clause()
+            .predicates
+            .push(syn::parse_quote!(
+                Self: ::miniextendr_api::match_arg::MatchArg
+            ));
+    }
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
+    quote! {
+        impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #where_clause {
+            type Error = ::core::convert::Infallible;
+
+            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
+            }
+
+            fn into_sexp(self) -> ::miniextendr_api::SEXP {
+                ::miniextendr_api::IntoR::into_sexp(<Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(self))
+            }
+        }
+    }
+}
+
 /// Main entry point for `#[derive(MatchArg)]`.
 ///
 /// Generates three trait implementations:
@@ -151,10 +183,8 @@ fn parse_match_arg_attrs(attrs: &[syn::Attribute]) -> syn::Result<MatchArgAttrs>
 /// - `impl TryFromSexp` -- converts R character scalar to enum variant via `match_arg_from_sexp`
 /// - `impl IntoR` -- converts enum variant to R character scalar via `to_choice().into_sexp()`
 ///
-/// `impl IntoR for Vec<Self>` is provided automatically by the blanket
-/// `impl<T: MatchArg> IntoR for Vec<T>` in `miniextendr-api::match_arg`,
-/// so returning `Vec<EnumName>` from a `#[miniextendr]` function works
-/// without any extra code in the user's crate.
+/// `MatchArg` supplies `IntoRVecElement` for the shared `Vec<T>` conversion,
+/// so a `#[miniextendr]` function can also return `Vec<EnumName>`.
 ///
 /// Validates:
 /// - Only enums are accepted (not structs or unions)
@@ -274,6 +304,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
         }
     });
 
+    let into_r = derive_match_arg_into_r(&input);
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::match_arg::MatchArg for #name #ty_generics #where_clause {
             const CHOICES: &'static [&'static str] = &[#(#choice_strs),*];
@@ -303,17 +334,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #where_clause {
-            type Error = ::core::convert::Infallible;
-
-            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
-            }
-
-            fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::IntoR::into_sexp(<Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(self))
-            }
-        }
+        #into_r
 
         // The element's R form in a `#[derive(Altrep)]` slice (#2363): the
         // choice name.

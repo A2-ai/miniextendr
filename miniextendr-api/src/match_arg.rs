@@ -74,7 +74,9 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 /// Implementors provide a fixed set of choice strings and bidirectional
 /// conversion between enum variants and their string representations.
 ///
-/// Use `#[derive(MatchArg)]` to auto-generate this implementation.
+/// Use `#[derive(MatchArg)]` to auto-generate this implementation. A wrapper
+/// that implements `MatchArg` by hand can derive [`MatchArgIntoR`](crate::MatchArgIntoR)
+/// to return its [`to_choice`](Self::to_choice) string to R.
 pub trait MatchArg: Sized + Copy + 'static {
     /// The canonical choice strings, in variant declaration order.
     ///

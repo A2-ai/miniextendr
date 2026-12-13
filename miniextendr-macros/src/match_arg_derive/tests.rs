@@ -88,8 +88,7 @@ fn test_reject_empty() {
 #[test]
 fn test_into_r_impl_present() {
     // The derive emits IntoR for the scalar EnumName.
-    // Vec<EnumName> IntoR is covered by the blanket impl<T: MatchArg> IntoR for Vec<T>
-    // in miniextendr-api — it is NOT emitted by the derive.
+    // MatchArg supplies IntoRVecElement for the shared Vec<T> conversion.
     let input: DeriveInput = syn::parse_quote! {
         enum Mode {
             Fast,
@@ -105,6 +104,32 @@ fn test_into_r_impl_present() {
     // Vec<Mode> IntoR must NOT be emitted by the derive (covered by blanket in miniextendr-api)
     assert!(!code.contains("IntoR for :: std :: vec :: Vec < Mode >"));
     assert!(!code.contains("match_arg_vec_into_sexp"));
+}
+
+#[test]
+fn match_arg_into_r_only_emits_the_scalar_conversion() {
+    let wrapper = syn::parse_quote! { struct Mode(ForeignMode); };
+    let scalar = derive_match_arg_into_r(&wrapper);
+    let item: syn::ItemImpl = syn::parse2(scalar.clone()).unwrap();
+    assert_eq!(
+        item.trait_.unwrap().1,
+        syn::parse_quote!(::miniextendr_api::IntoR)
+    );
+    let derived = derive_match_arg(syn::parse_quote! { enum Mode { Fast, Safe } }).unwrap();
+    assert!(derived.to_string().contains(&scalar.to_string()));
+}
+
+#[test]
+fn match_arg_into_r_bounds_the_wrapper_and_preserves_its_predicates() {
+    let wrapper = syn::parse_quote! { struct Choice<T>(T) where T: Copy; };
+    let item: syn::ItemImpl = syn::parse2(derive_match_arg_into_r(&wrapper)).unwrap();
+    let predicates = item.generics.where_clause.unwrap().predicates;
+    assert_eq!(predicates.len(), 2);
+    assert_eq!(predicates[0], syn::parse_quote!(T: Copy));
+    assert_eq!(
+        predicates[1],
+        syn::parse_quote!(Self: ::miniextendr_api::match_arg::MatchArg)
+    );
 }
 
 /// `alias = "..."` fills `ALIASES` with (alias, the variant's choice after

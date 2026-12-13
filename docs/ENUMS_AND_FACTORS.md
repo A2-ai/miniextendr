@@ -852,18 +852,17 @@ pub enum Mode { Fast, Safe, Debug }
 `#[derive(MatchArg)]` has to sit on the enum's declaration, so it cannot be
 attached to an enum from a crate that does not depend on miniextendr (the
 usual shape when an R package wraps an existing Rust library). Wrap the
-foreign enum in a newtype and implement the three traits the derive would
-have emitted. `MatchArg` (`miniextendr_api::match_arg::MatchArg`) is
-public, and so are the helpers the derive leans on:
+foreign enum in a newtype. Implement `MatchArg` to define the choices and
+`TryFromSexp` to read them. Derive `MatchArgIntoR` to return the canonical
+string from `to_choice` as an R character scalar.
 
 ```rust
-use miniextendr_api::match_arg::MatchArg;
-use miniextendr_api::{IntoR, SEXP, SexpError, TryFromSexp};
+use miniextendr_api::{MatchArg, MatchArgIntoR, SEXP, SexpError, TryFromSexp, miniextendr};
 
 // Owned by the wrapped library; no miniextendr types anywhere near it.
 use wrapped::Interp;
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, MatchArgIntoR)]
 pub struct InterpChoice(pub Interp);
 
 impl MatchArg for InterpChoice {
@@ -895,27 +894,25 @@ impl TryFromSexp for InterpChoice {
     }
 }
 
-impl IntoR for InterpChoice {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> { Ok(self.into_sexp()) }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> { self.try_into_sexp() }
-    fn into_sexp(self) -> SEXP { self.to_choice().into_sexp() }
-}
-
 #[miniextendr]
 pub fn interpolate(#[miniextendr(match_arg)] method: InterpChoice) -> f64 {
     wrapped::run(method.0)
 }
 ```
 
-Everything downstream of the trait is shared with derived enums: the
-`match.arg()` prelude, the choices spliced into the formal default
+A wrapper around `Option<Interp>` can add `"auto"` to `CHOICES` and map it to
+`Self(None)` in `from_choice`. Return `"auto"` from `to_choice` for that value
+to preserve the explicit reset token. Omission and `NULL` still select the
+first entry in `CHOICES`.
+
+Derived enums and wrappers share the `match.arg()` prelude, the choices
+spliced into the formal default
 (`function(method = c("linear", "cubic", "nearest"))`), partial matching,
 factor input, `several_ok` (`Vec<InterpChoice>`), the `Vec<T>` return path
 (via the blanket `IntoRVecElement` bridge), impl-block `match_arg(param)`
 attributes, and the auto-injected `@param` choices text. `to_choice` is an
-exhaustive `match`, so adding a variant to the wrapped enum without updating
-the newtype is a compile error rather than silent drift.
+exhaustive `match`, so adding a variant to the wrapped enum requires updating
+the newtype before the code will compile.
 `CHARACTER_ONLY = true` says the conversion reads only character or factor
 input, as a derived enum's does, so `Either<InterpChoice, String>` is refused
 like `Either<Route, String>` (see [Choice or Another
