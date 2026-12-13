@@ -463,7 +463,10 @@ these same positional conversions and batched field errors. Element-wise
 `Coerce` covers all twelve arities, including the singleton; the existing
 blanket supplies its infallible `TryCoerce`. `()` remains R NULL. Fields that
 implement `Into<RValue>` also give the tuple an owned unnamed-list conversion
-for condition data. Heterogeneous tuples have no single native atomic layout
+for condition data. In reverse, `TryFrom<RValue>` reads a list of the same
+length by position when every field has `TryFrom<RValue, Error = SexpError>`.
+It reports field errors together, including classed refusals.
+Heterogeneous tuples have no single native atomic layout
 or missing-value sentinel, so they do not implement `RNativeType` or `IsNA`.
 
 #### Optional collections as vector elements

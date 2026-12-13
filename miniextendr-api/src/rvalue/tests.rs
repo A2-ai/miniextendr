@@ -23,6 +23,74 @@ fn as_scalar_accessors() {
 }
 
 #[test]
+fn tuple_values_round_trip_by_position() {
+    assert_eq!(<(bool,)>::try_from(RValue::from((true,))).unwrap(), (true,));
+    let pair = RValue::List(vec![
+        (Some("second".into()), 3.into()),
+        (Some("first".into()), "value".into()),
+    ]);
+    assert_eq!(
+        <(i32, String)>::try_from(pair).unwrap(),
+        (3, "value".into())
+    );
+
+    let nested = (true, (5, 2.5));
+    assert_eq!(
+        <(bool, (i32, f64))>::try_from(RValue::from(nested)).unwrap(),
+        nested
+    );
+    let dozen = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    type Dozen = (i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32);
+    assert_eq!(Dozen::try_from(RValue::from(dozen)).unwrap(), dozen);
+}
+
+#[test]
+fn tuple_values_require_a_list_of_the_right_length() {
+    assert!(matches!(
+        <(i32,)>::try_from(RValue::from(1)),
+        Err(SexpError::Type(SexpTypeError {
+            expected: SEXPTYPE::VECSXP,
+            actual: SEXPTYPE::INTSXP
+        }))
+    ));
+    for (input, len) in [(RValue::List(vec![]), 0), (RValue::from((true, 2)), 2)] {
+        assert!(matches!(<(i32,)>::try_from(input),
+            Err(SexpError::Length(SexpLengthError { expected: 1, actual })) if actual == len));
+    }
+}
+
+#[test]
+fn tuple_values_batch_failures_and_keep_classed_fields() {
+    struct Refused;
+    impl TryFrom<RValue> for Refused {
+        type Error = SexpError;
+        fn try_from(_: RValue) -> Result<Self, Self::Error> {
+            Err(SexpError::Condition(
+                crate::condition::RError::new("not allowed")
+                    .class("refused")
+                    .data("limit", 5),
+            ))
+        }
+    }
+
+    let values = RValue::from((true, 7, false));
+    let Err(SexpError::InvalidValue(message)) = <(i32, i32, i32)>::try_from(values) else {
+        panic!("expected both wrong types in one error");
+    };
+    assert!(message.contains("elements 1, 3"), "{message}");
+
+    let values = RValue::from((true, 7, false));
+    let Err(SexpError::Condition(error)) = <(i32, i32, Refused)>::try_from(values) else {
+        panic!("expected the classed refusal");
+    };
+    assert_eq!(error.classes(), ["refused"]);
+    assert_eq!(error.fields()[0].0, "limit");
+    assert_eq!(error.fields()[0].1.as_i32(), Some(5));
+    assert!(error.message_str().contains("element 1"));
+    assert!(error.message_str().contains("not allowed (element 3)"));
+}
+
+#[test]
 fn try_from_scalar_ok_and_errors() {
     assert_eq!(i32::try_from(RValue::from(7i32)).unwrap(), 7);
     assert_eq!(f64::try_from(RValue::from(2.5)).unwrap(), 2.5);
