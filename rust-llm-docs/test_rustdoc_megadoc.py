@@ -131,6 +131,41 @@ class RustdocFormattingTests(unittest.TestCase):
             'extern "C" fn(u8) -> bool',
         )
 
+    def test_associated_type_with_implicit_or_explicit_trait(self):
+        # exn::Exn::raise_all uses I::Item. rustdoc retains the trait id.
+        item = {"self_type": {"generic": "I"}, "name": "Item", "args": None}
+        for path, expected in [
+            ("", "I::Item"),
+            ("IntoIterator", "<I as IntoIterator>::Item"),
+        ]:
+            trait = {"path": path, "id": 42, "args": None}
+            ty = {"qualified_path": {**item, "trait": trait}}
+            self.assertEqual(format_type(ty, {}), expected)
+
+    def test_trait_bounds_under_references_and_pointers(self):
+        error = {"trait": {"path": "Error"}}
+        send = {"trait": {"path": "Send"}}
+        for ty, expected in [
+            ({"dyn_trait": {"traits": [error]}}, "dyn Error"),
+            ({"dyn_trait": {"traits": [error, send]}}, "(dyn Error + Send)"),
+            (
+                {"dyn_trait": {"traits": [error], "lifetime": "'static"}},
+                "(dyn Error + 'static)",
+            ),
+            ({"impl_trait": [{"trait_bound": error}]}, "impl Error"),
+            (
+                {"impl_trait": [{"trait_bound": error}, {"trait_bound": send}]},
+                "(impl Error + Send)",
+            ),
+        ]:
+            with self.subTest(expected=expected):
+                ref = {
+                    "borrowed_ref": {"type": ty, "lifetime": "'a", "is_mutable": True}
+                }
+                ptr = {"raw_pointer": {"type": ty, "is_mutable": False}}
+                self.assertEqual(format_type(ref, {}), f"&'a mut {expected}")
+                self.assertEqual(format_type(ptr, {}), f"*const {expected}")
+
     def test_unknown_type_shape_fails_instead_of_leaking_python_repr(self):
         with self.assertRaisesRegex(ValueError, "future_type"):
             format_type({"future_type": {}}, {})
