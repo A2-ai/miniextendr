@@ -609,6 +609,10 @@ and runs the suite against the installed package with `NOT_CRAN=true`.
 Test failures fail the job. Add any extra system libraries or test-only
 dependencies your package needs to the workflow.
 
+On pushes to `main` and manual runs, miniextendr's own CI scaffolds a fresh
+`mxmono` package and runs the native install, wasm install and Node smoke
+steps from the generated workflow, including a testthat check of `mxmono::add()`.
+
 ## CI
 
 `.github/workflows/webr.yml` runs three tiers plus two scaffold legs (#1259
@@ -690,15 +694,15 @@ monorepo with `create_miniextendr_monorepo()`, runs one native
 on a missing/stub copy), then `cargo check --target wasm32-unknown-emscripten`
 on the scaffolded rpkg crate: no emcc link, no webR container, but it covers
 the template `build.rs`/cfg-gating drift class. On main-push and
-`workflow_dispatch`, `webr-install` also runs the native install, wasm
-install and Node smoke steps from the `use_webr_workflow()` output for a
-fresh `mxmono` scaffold, including a testthat check of `mxmono::add()`.
-Tier 3 then loads `mxmono` alongside `miniextendr` and `mxsmoke` from
-`/tmp/wasm-lib`. Their stock `add()` and `hello()` functions exercise the
-intentional name collision (#1273). The `mxmono-core` library name differs
-from the R package name, so this also checks the crate prefix on
-`C_mxmono_core_add`. Run `tests/webr-smoke.sh --scaffold` for the local
-native and wasm installs and combined smoke test (#1270).
+`workflow_dispatch`, the `webr-install` job additionally runs the full
+**monorepo scaffold leg**: the same native → roxygenise → native → `CC=emcc`
+sequence installs the monorepo scaffold `mxmono` into the same `/tmp/wasm-lib`.
+Its stock `add()` and `hello()` extend the intentional #1273 collision to a
+third package. The R-facing library target `mxmono` generates `C_mxmono_add`.
+The workspace library `mxmono-core` is a dependency. Tier 3 loads `mxmono`
+alongside `miniextendr` and `mxsmoke` (`SMOKE_SCAFFOLD_PKG` is a comma-separated
+list). Local smoke parity for
+both legs is `tests/webr-smoke.sh --scaffold` (#1270, above).
 
 ## See also
 
