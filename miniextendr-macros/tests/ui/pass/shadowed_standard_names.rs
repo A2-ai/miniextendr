@@ -14,6 +14,9 @@
 
 // region: shadows
 
+// The source test in src/tests/generated_std_names.rs reads these top-level
+// declarations too. Keep generated examples in common/every_macro.rs.
+
 // `macro_rules!` scoping is textual: these shadow the std macros for the rest
 // of the file. A shadow that expanded to valid code would detect nothing.
 macro_rules! vec { ($($t:tt)*) => { ::core::compile_error!("shadowed `vec!` reached") }; }
@@ -36,6 +39,10 @@ macro_rules! println { ($($t:tt)*) => { ::core::compile_error!("shadowed `printl
 macro_rules! eprint { ($($t:tt)*) => { ::core::compile_error!("shadowed `eprint!` reached") }; }
 macro_rules! eprintln { ($($t:tt)*) => { ::core::compile_error!("shadowed `eprintln!` reached") }; }
 macro_rules! dbg { ($($t:tt)*) => { ::core::compile_error!("shadowed `dbg!` reached") }; }
+macro_rules! cfg { ($($t:tt)*) => { ::core::compile_error!("shadowed `cfg!` reached") }; }
+macro_rules! cfg_select { ($($t:tt)*) => { ::core::compile_error!("shadowed `cfg_select!` reached") }; }
+macro_rules! thread_local { ($($t:tt)*) => { ::core::compile_error!("shadowed `thread_local!` reached") }; }
+macro_rules! is_x86_feature_detected { ($($t:tt)*) => { ::core::compile_error!("shadowed `is_x86_feature_detected!` reached") }; }
 macro_rules! concat { ($($t:tt)*) => { ::core::compile_error!("shadowed `concat!` reached") }; }
 macro_rules! stringify { ($($t:tt)*) => { ::core::compile_error!("shadowed `stringify!` reached") }; }
 macro_rules! matches { ($($t:tt)*) => { ::core::compile_error!("shadowed `matches!` reached") }; }
@@ -62,14 +69,23 @@ struct Box;
 struct Vec;
 struct String;
 fn drop(_: u8) {}
+fn align_of() {}
+fn align_of_val() {}
+fn size_of() {}
+fn size_of_val() {}
 
 // Prelude traits. A bare `Default::default()` or `impl Iterator for` in an
 // expansion names one of these instead.
 trait Default {}
+trait Debug {}
+trait Hash {}
 trait Clone {}
 trait Copy {}
 trait Iterator {}
 trait IntoIterator {}
+trait FromIterator {}
+trait Future {}
+trait IntoFuture {}
 trait DoubleEndedIterator {}
 trait ExactSizeIterator {}
 trait Extend {}
@@ -93,6 +109,9 @@ trait Unpin {}
 trait Fn {}
 trait FnMut {}
 trait FnOnce {}
+trait AsyncFn {}
+trait AsyncFnMut {}
+trait AsyncFnOnce {}
 
 // A path such as `std::vec::Vec` without the leading `::` starts here.
 mod std {}
