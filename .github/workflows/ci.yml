@@ -312,11 +312,11 @@ jobs:
               - 'tests/cross-package/**'
               # The webR smoke's Rosetta rerun helper is tested in Sync Checks.
               - 'tests/webr-smoke*.sh'
-              # So is the recipes' Cargo.lock guard (#1992).
+              # Sync Checks also runs wrapper generation and lock preservation.
+              - 'tests/gen-wrappers.R'
               - 'scripts/with-rpkg-lock.sh'
               - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
-              - 'tests/gen-wrappers.R'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'
               - 'miniextendr-engine/**'
