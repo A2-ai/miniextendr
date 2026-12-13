@@ -19,24 +19,20 @@
 //!
 //! # Example
 //!
-//! ```ignore
-//! use miniextendr_api::aho_corasick_impl::{aho_compile, aho_find_all};
+//! ```
+//! use miniextendr_api::aho_corasick_impl::{aho_compile, aho_find_all_chars};
 //!
-//! #[miniextendr]
-//! fn find_keywords(patterns: Vec<String>, text: &str) -> Vec<(i32, i32, i32)> {
-//!     let ac = aho_compile(&patterns).unwrap();
-//!     aho_find_all(&ac, text)
-//!         .into_iter()
-//!         .map(|(pid, start, end)| ((pid + 1) as i32, start as i32, end as i32))
-//!         .collect()
-//! }
+//! let ac = aho_compile(&["cat".into(), "猫".into()]).unwrap();
+//! assert_eq!(aho_find_all_chars(&ac, "猫 cat").unwrap(), [2, 1, 1, 1, 3, 5]);
 //! ```
 //!
 //! # Match Representation
 //!
-//! - Pattern IDs are **0-based** in Rust; convert to **1-based** for R wrappers
-//! - `start`/`end` are **byte offsets** (not character indices)
-//! - For UTF-8 text, character indices require additional conversion
+//! - [`aho_find_first`] and [`aho_find_all`] use zero-based pattern IDs and
+//!   half-open byte ranges, as in Rust string slices.
+//! - [`aho_find_all_flat`] uses one-based pattern IDs and inclusive byte ranges.
+//! - [`aho_find_all_chars`] uses one-based pattern IDs and inclusive character
+//!   ranges for R's `substr()`.
 
 pub use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -118,8 +114,10 @@ impl_vec_option_try_from_sexp_list!(AhoCorasick);
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_compile(&["foo".to_string(), "bar".to_string()])?;
+/// ```
+/// use miniextendr_api::aho_compile;
+/// let ac = aho_compile(&["foo".into(), "bar".into()]).unwrap();
+/// assert!(ac.is_match("foobar"));
 /// ```
 #[inline]
 pub fn aho_compile(patterns: &[String]) -> Result<AhoCorasick, SexpError> {
@@ -149,8 +147,10 @@ pub fn aho_compile(patterns: &[String]) -> Result<AhoCorasick, SexpError> {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_builder(&["Foo".to_string()], true, "leftmost-longest")?;
+/// ```
+/// use miniextendr_api::aho_corasick_impl::aho_builder;
+/// let ac = aho_builder(&["Foo".into()], true, "leftmost-longest").unwrap();
+/// assert!(ac.is_match("foo"));
 /// ```
 pub fn aho_builder(
     patterns: &[String],
@@ -182,18 +182,18 @@ pub fn aho_builder(
         .map_err(|e| SexpError::InvalidValue(format!("failed to build AhoCorasick: {}", e)))
 }
 
-/// Find all matches in a haystack.
+/// Find all non-overlapping matches in a haystack.
 ///
 /// Returns a vector of `(pattern_id, start, end)` tuples where:
 /// - `pattern_id` is 0-based (convert to 1-based for R)
-/// - `start` and `end` are byte offsets into the haystack
+/// - `start..end` is a zero-based, half-open byte range in the haystack
 ///
 /// # Example
 ///
-/// ```ignore
-/// let ac = aho_compile(&["foo".to_string(), "bar".to_string()])?;
-/// let matches = aho_find_all(&ac, "foo and bar");
-/// // matches: [(0, 0, 3), (1, 8, 11)]
+/// ```
+/// use miniextendr_api::{aho_compile, aho_find_all};
+/// let ac = aho_compile(&["foo".into(), "bar".into()]).unwrap();
+/// assert_eq!(aho_find_all(&ac, "foo and bar"), [(0, 0, 3), (1, 8, 11)]);
 /// ```
 #[inline]
 pub fn aho_find_all(ac: &AhoCorasick, haystack: &str) -> Vec<(usize, usize, usize)> {
@@ -202,10 +202,11 @@ pub fn aho_find_all(ac: &AhoCorasick, haystack: &str) -> Vec<(usize, usize, usiz
         .collect()
 }
 
-/// Find all matches and return as a flattened vector suitable for R.
+/// Find all non-overlapping matches as a flat vector of byte ranges.
 ///
-/// Returns a flat vector: `[pid1, start1, end1, pid2, start2, end2, ...]`
-/// where pattern IDs are **1-based** for R compatibility.
+/// Each `[pattern_id, start, end]` triple uses a one-based pattern ID and
+/// one-based inclusive **byte** positions, capped at `i32::MAX`. For R's
+/// `substr()`, use [`aho_find_all_chars`] to get character positions.
 ///
 /// This format can be easily reshaped to a matrix in R:
 /// ```r
@@ -224,6 +225,52 @@ pub fn aho_find_all_flat(ac: &AhoCorasick, haystack: &str) -> Vec<i32> {
     result
 }
 
+/// Find all non-overlapping matches as a flat vector of character ranges.
+///
+/// Each `[pattern_id, start, end]` triple uses a one-based pattern ID and
+/// one-based inclusive Unicode scalar positions for R's `substr()`. An empty
+/// match has `end = start - 1`, including `[1, 0]` before the first character.
+/// As in string replacement, matches with either endpoint inside a UTF-8
+/// character are skipped. This includes empty matches between its bytes.
+///
+/// # Errors
+///
+/// Returns an error if the automaton requires anchored searches or a
+/// character position exceeds R's integer range.
+pub fn aho_find_all_chars(ac: &AhoCorasick, haystack: &str) -> Result<Vec<i32>, SexpError> {
+    let matches = ac
+        .try_find_iter(haystack)
+        .map_err(|e| SexpError::InvalidValue(e.to_string()))?
+        .filter_map(|m| haystack.get(m.range()).map(|text| (m, text)));
+    let mut result = Vec::new();
+    let mut errors = crate::from_r::BatchedErrors::default();
+    let (mut byte_end, mut char_end) = (0, 0);
+    for (i, (m, text)) in matches.enumerate() {
+        // Non-overlapping matches let us count each gap and match just once.
+        let char_start = char_end + haystack[byte_end..m.start()].chars().count();
+        char_end = char_start + text.chars().count();
+        byte_end = m.end();
+
+        if let Some([start, end]) = r_char_range(char_start, char_end) {
+            // PatternID guarantees that even the one-based ID fits in i32.
+            result.extend([m.pattern().as_i32() + 1, start, end]);
+        } else {
+            errors.push(i, || "match position exceeds R's integer range".into());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.into_element_error());
+    }
+    Ok(result)
+}
+
+fn r_char_range(start: usize, end: usize) -> Option<[i32; 2]> {
+    Some([
+        i32::try_from(start).ok()?.checked_add(1)?,
+        i32::try_from(end).ok()?,
+    ])
+}
+
 /// Check if any pattern matches in the haystack.
 #[inline]
 pub fn aho_is_match(ac: &AhoCorasick, haystack: &str) -> bool {
@@ -236,10 +283,10 @@ pub fn aho_count_matches(ac: &AhoCorasick, haystack: &str) -> usize {
     ac.find_iter(haystack).count()
 }
 
-/// Find the first (leftmost) match.
+/// Find the first match according to the automaton's match kind.
 ///
 /// Returns `Some((pattern_id, start, end))` or `None` if no match.
-/// Pattern ID is 0-based.
+/// The pattern ID is zero-based and `start..end` is a half-open byte range.
 #[inline]
 pub fn aho_find_first(ac: &AhoCorasick, haystack: &str) -> Option<(usize, usize, usize)> {
     ac.find(haystack)
@@ -277,13 +324,8 @@ pub fn aho_replace_all_with(
 
 /// Adapter trait for exposing `AhoCorasick` operations to R.
 ///
-/// Since `AhoCorasick` doesn't implement `Clone` or `Copy`, it's typically
-/// wrapped in an `ExternalPtr` for reuse across R calls.
-///
-/// # Registration
-///
-/// Registration is automatic when you annotate `impl RAhoCorasickOps for AhoCorasick`
-/// with `#[miniextendr]`.
+/// Use [`Self::find_all_chars`] with R's `substr()`. [`Self::find_all_flat`]
+/// and [`Self::find_first`] return byte positions.
 pub trait RAhoCorasickOps {
     /// Number of patterns in the automaton.
     fn patterns_len(&self) -> i32;
@@ -294,12 +336,13 @@ pub trait RAhoCorasickOps {
     /// Count total matches in haystack.
     fn count_matches(&self, haystack: &str) -> i32;
 
-    /// Find all matches, returning flat vec: [pid, start, end, ...]
-    /// Pattern IDs are 1-based, positions are 1-based (R convention).
+    /// Return one-based pattern IDs and inclusive byte ranges, as in [`aho_find_all_flat`].
     fn find_all_flat(&self, haystack: &str) -> Vec<i32>;
 
-    /// Find first match, returning [pid, start, end] or empty vec.
-    /// Pattern ID is 1-based, positions are 1-based (R convention).
+    /// Return one-based pattern IDs and inclusive character ranges, as in [`aho_find_all_chars`].
+    fn find_all_chars(&self, haystack: &str) -> Result<Vec<i32>, SexpError>;
+
+    /// Return the first one-based pattern ID and inclusive byte range, or an empty vector.
     fn find_first(&self, haystack: &str) -> Vec<i32>;
 
     /// Replace all matches with a single replacement.
@@ -321,6 +364,10 @@ impl RAhoCorasickOps for AhoCorasick {
 
     fn find_all_flat(&self, haystack: &str) -> Vec<i32> {
         aho_find_all_flat(self, haystack)
+    }
+
+    fn find_all_chars(&self, haystack: &str) -> Result<Vec<i32>, SexpError> {
+        aho_find_all_chars(self, haystack)
     }
 
     fn find_first(&self, haystack: &str) -> Vec<i32> {

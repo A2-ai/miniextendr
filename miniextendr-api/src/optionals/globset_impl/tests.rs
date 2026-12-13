@@ -47,8 +47,64 @@ fn multi_pattern_indices() {
 }
 
 #[test]
+fn candidate_respects_each_sets_options() {
+    let path = "src/lib.rs";
+    let candidate = GlobCandidate::new(path);
+    let patterns = ["**/*.rs".into(), "*.RS".into(), "src/lib.rs".into()];
+    let default = build_globset(&patterns, GlobOptions::default()).unwrap();
+    let relaxed = build_globset(
+        &patterns,
+        GlobOptions {
+            literal_separator: false,
+            case_insensitive: true,
+            ..GlobOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(globset_matches_candidate(&default, &candidate), [1, 3]);
+    assert_eq!(globset_matches_candidate(&relaxed, &candidate), [1, 2, 3]);
+    assert_eq!(globset_matches(&default, path), [1, 3]);
+}
+
+#[test]
+fn candidate_keeps_duplicates_and_returns_no_ids_for_a_miss() {
+    let set = build_globset(&["*.R".into(), "*.R".into()], GlobOptions::default()).unwrap();
+    let hit = GlobCandidate::new("a.R");
+    let miss = GlobCandidate::new("sub/a.R");
+    assert_eq!(globset_matches_candidate(&set, &hit), [1, 2]);
+    assert!(globset_matches_candidate(&set, &miss).is_empty());
+}
+
+#[test]
 fn invalid_glob_errors() {
     assert!(build_globset(&["a[".to_string()], GlobOptions::default()).is_err());
+}
+
+#[cfg(not(miri))]
+#[test]
+fn r_patterns_report_missing_and_malformed_globs_together() {
+    crate::tests::with_r_thread(|| {
+        let patterns = crate::Preserved::new(vec![Some("*.R"), None, Some("a["), None]);
+        let error = GlobSet::try_from_sexp(*patterns)
+            .unwrap_err()
+            .r_reason(false);
+        assert!(error.contains("NA is not allowed as a pattern (elements 2, 4)"));
+        assert!(error.contains("invalid glob pattern"));
+        assert!(error.contains("(element 3)"));
+    });
+}
+
+#[cfg(not(miri))]
+#[test]
+fn r_patterns_accept_empty_strings_and_keep_path_aware_defaults() {
+    crate::tests::with_r_thread(|| {
+        let patterns = crate::Preserved::new(vec!["", "*.R", "**/*.R"]);
+        let set = GlobSet::try_from_sexp(*patterns).unwrap();
+        assert_eq!(globset_matches(&set, "sub/a.R"), [3]);
+        let empty = crate::Preserved::new(Vec::<String>::new());
+        assert!(GlobSet::try_from_sexp(*empty).is_err());
+    });
 }
 
 #[test]
