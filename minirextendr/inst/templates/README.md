@@ -91,6 +91,14 @@ minirextendr::use_miniextendr()
 minirextendr::use_miniextendr(rpkg_name = "r-bindings")
 ```
 
+## GitHub Actions workflows
+
+`use_check_workflow()` and `use_rust_workflow()` render `R-CMD-check.yaml`
+and `rust.yml` at the monorepo root. The R check needs a root rv project.
+These helpers replace only `{{rpkg_name}}` and `{{crate_name}}` to leave
+GitHub Actions expressions intact. `use_release_workflow()` also supports
+standalone packages.
+
 ## Template placeholders
 
 Templates use mustache-style `{{variable}}` substitution:

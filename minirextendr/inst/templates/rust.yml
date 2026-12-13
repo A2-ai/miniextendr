@@ -1,0 +1,33 @@
+name: Rust
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  R_PACKAGE_DIR: '{{rpkg_name}}'
+
+jobs:
+  rust:
+    name: '{{crate_name}} / Rust'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ${{ env.R_PACKAGE_DIR }}/src/rust -> ../../rust-target
+
+      - name: Check formatting in both workspaces
+        run: |
+          cargo fmt --all --check
+          cargo fmt --check --manifest-path "$R_PACKAGE_DIR/src/rust/Cargo.toml"
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace

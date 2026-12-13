@@ -80,6 +80,48 @@ create_miniextendr_monorepo("myproject",
 )
 ```
 
+### GitHub Actions for a monorepo
+
+Run the workflow helpers at the repository root with Cargo and the
+jsonlite R package available. Each helper writes one file under
+`.github/workflows/` and preserves it on subsequent calls unless you
+pass `overwrite = TRUE`.
+
+```r
+minirextendr::use_rust_workflow()
+```
+
+`rust.yml` runs Clippy and tests on the Rust workspace. It checks formatting
+there and again in the R bridge, which has its own Cargo workspace.
+
+For R checks, use an existing rv project or run `rv init` (rv 0.23.0 or
+newer) at the root. Include the following entries in the `dependencies`
+array under `[project]` in `rproject.toml`. Replace `mypkg` with the package
+name in DESCRIPTION and `rpkg` with the directory that holds it. Keeping
+`path = "."` makes sibling crates available during installation.
+
+```toml
+dependencies = [
+  "devtools", "testthat", "rcmdcheck",
+  { name = "minirextendr", git = "https://github.com/A2-ai/miniextendr.git", directory = "minirextendr", branch = "main" },
+  { name = "mypkg", path = ".", directory = "rpkg", install_suggestions = true },
+]
+```
+
+```r
+minirextendr::use_check_workflow()
+```
+
+Commit the workflow files and rv configuration. For `R-CMD-check.yaml`,
+each Linux runner selects the installed R version in its copy of the
+project, resolves system requirements from `rv plan --json` and the local
+DESCRIPTION, and runs `rv sync`. It then generates the wrappers and vendors
+the Rust dependencies for R CMD check.
+
+Both helpers find a single package directly under the root. For nested
+bindings pass `rpkg_subdir = "bindings/rpkg"`. If a virtual workspace
+contains multiple libraries, choose one with `crate_name = "my-core"`.
+
 ## Build Workflow
 
 ### Recommended: `miniextendr_build()`
@@ -621,6 +663,7 @@ Cache location: `rappdirs::user_cache_dir("minirextendr")`.
 |----------|-----------|
 | **Project creation** | `create_miniextendr_package`, `create_miniextendr_monorepo` |
 | **Build workflow** | `miniextendr_autoconf`, `miniextendr_configure`, `miniextendr_build`, `miniextendr_build_tarball`, `miniextendr_sync` |
+| **GitHub Actions** | `use_rust_workflow`, `use_check_workflow`, `use_release_workflow` |
 | **Inline compilation** | `rust_source`, `rust_function`, `rust_source_clean` |
 | **Cargo wrappers** | `cargo_add`, `cargo_rm`, `cargo_build`, `cargo_check`, `cargo_test`, `cargo_clippy`, `cargo_fmt`, `cargo_doc`, `cargo_search`, `cargo_deps`, `cargo_update`, `cargo_init`, `cargo_new` |
 | **Feature scaffolding** | `use_miniextendr`, `use_rayon`, `use_serde`, `use_vctrs`, `use_r6`, `use_s3`, `use_s4`, `use_s7`, `use_feature_detection`, `update_feature_detection`, `use_configure_feature_detection`, `add_feature_rule`, `remove_feature_rule`, `list_feature_rules`, `use_vendor_lib` |
