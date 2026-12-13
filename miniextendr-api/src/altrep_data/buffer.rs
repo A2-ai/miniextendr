@@ -9,12 +9,13 @@ use crate::{IntoR, RNativeType, SEXP, TryFromSexp};
 /// values. An edit through the owner of an R object changes that object in
 /// place, for every binding R has of it.
 ///
-/// [`edit`](Self::edit) detaches first if R has requested a data pointer, and
-/// keeps the old allocation until this owner is dropped. Previously returned
-/// pointers then refer to the prior values; subsequent callbacks see the new
-/// values. R provides no pointer-release notification, so repeated exposure
-/// followed by editing retains one buffer per such edit. No buffer is copied
-/// when it has only been read through `Elt` or `Get_region`.
+/// [`edit`](Self::edit) detaches first if R has requested a data pointer.
+/// Earlier pointers still refer to the prior values. Subsequent callbacks
+/// see the new values. R provides no pointer-release notification, so an
+/// edit after each exposure retains one buffer per round until this owner
+/// is dropped. A caller that controls all pointer users can explicitly
+/// [release old allocations](Self::release_exposed). Reads through `Elt` or
+/// `Get_region` alone never trigger a copy.
 ///
 /// This type deliberately has no `DerefMut` or method returning `&mut Vec<T>`:
 /// growth must pass through the edit boundary.
@@ -50,6 +51,25 @@ impl<T: RNativeType> AltrepBuffer<T> {
             self.exposed = false;
         }
         edit(&mut self.values)
+    }
+
+    /// Free old allocations and allow in-place edits of the current values
+    /// until the next data pointer request.
+    ///
+    /// The current values, including writes through a writable pointer,
+    /// are preserved. Future pointer requests get the usual protection.
+    ///
+    /// # Safety
+    ///
+    /// No pointer or reference obtained from any prior data pointer request
+    /// may still be in use or be used again. This includes the current buffer,
+    /// older allocations and pointers retained by R or native code. Returning
+    /// from an R call or running the garbage collector does not establish this.
+    /// If this cannot be proved, leave the allocations alone. For repeated
+    /// edits, clone the buffer, edit the clone and return a new ALTREP object.
+    pub unsafe fn release_exposed(&mut self) {
+        self.retired = Vec::new();
+        self.exposed = false;
     }
 
     /// Current number of elements.
