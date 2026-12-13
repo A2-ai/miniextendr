@@ -24,6 +24,13 @@ mod externalptr_reentry;
 mod match_arg_param;
 #[cfg(not(miri))]
 mod newtype_check;
+#[cfg(all(
+    not(miri),
+    feature = "regex",
+    feature = "globset",
+    feature = "aho-corasick"
+))]
+mod pattern_adapters;
 #[cfg(not(miri))]
 mod plain_na_optional;
 #[cfg(not(miri))]

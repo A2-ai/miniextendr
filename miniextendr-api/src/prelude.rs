@@ -169,11 +169,12 @@ pub use crate::{RUuidOps, Uuid};
 #[cfg(feature = "uuid")]
 pub use uuid;
 
-// --- regex ---
+// region: regex
 #[cfg(feature = "regex")]
-pub use crate::{CaptureGroups, RRegexOps, Regex};
+pub use crate::{CaptureGroups, RRegexOps, Regex, RegexSet, regexset_is_match, regexset_matches};
 #[cfg(feature = "regex")]
 pub use regex;
+// endregion
 
 // --- url ---
 #[cfg(feature = "url")]
@@ -293,11 +294,22 @@ pub use crate::{Bytes, BytesMut, RBuf, RBufMut};
 #[cfg(feature = "bytes")]
 pub use bytes;
 
-// --- aho-corasick ---
+// region: aho-corasick
 #[cfg(feature = "aho-corasick")]
-pub use crate::{AhoCorasick, aho_compile};
+pub use crate::{AhoCorasick, aho_compile, aho_find_all_chars};
 #[cfg(feature = "aho-corasick")]
 pub use aho_corasick;
+// endregion
+
+// region: globset
+#[cfg(feature = "globset")]
+pub use crate::{
+    GlobCandidate, GlobOptions, GlobSet, build_globset, globset_is_match, globset_matches,
+    globset_matches_candidate,
+};
+#[cfg(feature = "globset")]
+pub use globset;
+// endregion
 
 // --- bitflags ---
 #[cfg(feature = "bitflags")]
