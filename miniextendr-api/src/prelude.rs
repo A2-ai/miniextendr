@@ -329,6 +329,16 @@ pub use crate::{sha256_bytes, sha256_str, sha512_bytes, sha512_str};
 #[cfg(feature = "sha2")]
 pub use sha2;
 
+// region: zstd
+#[cfg(feature = "zstd")]
+pub use crate::{
+    zstd_compress, zstd_compress_stream, zstd_decompress, zstd_decompress_bounded,
+    zstd_decompress_stream,
+};
+#[cfg(feature = "zstd")]
+pub use zstd;
+// endregion
+
 // --- tabled ---
 #[cfg(feature = "tabled")]
 pub use crate::{Table, Tabled, table_to_string};

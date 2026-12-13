@@ -183,7 +183,7 @@
 //! | `blake3` | `blake3_str`, `blake3_bytes` | BLAKE3 hashing (fast, 32-byte digests) |
 //! | `md5` | `md5_str`, `md5_bytes` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `GlobSet`, `build_globset` | Shell-style glob matching (path-aware) |
-//! | `zstd` | `zstd_compress`, `zstd_decompress` | zstd whole-buffer compression |
+//! | `zstd` | `zstd_compress`, `zstd_decompress`, `zstd_decompress_bounded`, `zstd_compress_stream`, `zstd_decompress_stream` | Buffer and stream compression with optional output limits on decompression |
 //! | `tempfile` | `r_tempdir`, `r_tempfile`, `scratch_file`, `scratch_dir` | R session names and scratch storage |
 //!
 //! ### Error reports
@@ -1171,7 +1171,10 @@ pub use optionals::{
 #[cfg(feature = "zstd")]
 pub use optionals::zstd_impl;
 #[cfg(feature = "zstd")]
-pub use optionals::{zstd_compress, zstd_decompress};
+pub use optionals::{
+    zstd_compress, zstd_compress_stream, zstd_decompress, zstd_decompress_bounded,
+    zstd_decompress_stream,
+};
 
 #[cfg(feature = "tempfile")]
 pub use optionals::tempfile_impl;
