@@ -437,8 +437,19 @@ fn check_trait_method_formals(
                 "`receiver` and `no_dots` require an explicit S3/S4 `generic = \"...\"`",
             ));
         }
+        let dispatches =
+            method.has_self && !matches!(class_system, ClassSystem::Env | ClassSystem::R6);
+        if let Some(policy) = &method.dots_policy {
+            // `no_dots` omits only the dispatch dots. An explicit `&Dots`
+            // still has a formal at the position of that parameter.
+            let rust_dots = crate::miniextendr_fn::dots_index(&method.sig.inputs).is_some();
+            policy.check_signature(
+                rust_dots,
+                rust_dots || (dispatches && !method.no_dispatch_dots),
+            )?;
+        }
         let mut reserved = Vec::new();
-        if method.has_self && !matches!(class_system, ClassSystem::Env | ClassSystem::R6) {
+        if dispatches {
             reserved.push((
                 method.receiver.as_deref().unwrap_or("x").to_string(),
                 format!("is the receiver of the generated {system} trait method"),
@@ -601,7 +612,7 @@ fn generate_trait_env_r_wrapper(
 
         // Generate method wrapper (R-facing name)
         lines.push(format!("{symbol} <- function({full_params}) {{"));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name);
+        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &full_params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::Env));
         if method.has_self {
             finish_instance_body(&mut lines, method, ".mx_self");
@@ -814,7 +825,7 @@ fn generate_trait_s3_r_wrapper(
             crate::naming::r_def_name(&s3_method_name),
             full_params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", generic_name);
+        ctx.emit_method_prelude(&mut lines, "  ", generic_name, &full_params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S3));
         finish_instance_body(&mut lines, method, receiver);
         lines.push("}".to_string());
@@ -871,7 +882,7 @@ fn generate_trait_s3_r_wrapper(
             ctx.namespace_symbol(ClassSystem::S3),
             ctx.params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name);
+        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S3));
         lines.push("}".to_string());
         lines.push(String::new());
@@ -1050,7 +1061,7 @@ fn generate_trait_s4_r_wrapper(
         // S4 objects store the ExternalPtr in x@ptr — extract it for .Call()
         lines.push(format!("  .ptr <- {receiver}@ptr"));
         let s4_call = ctx.instance_call(".ptr");
-        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name());
+        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name(), &full_params);
         lines.extend(ctx.method_body_lines(&s4_call, ClassSystem::S4));
         finish_instance_body(&mut lines, method, receiver);
         lines.push("})".to_string());
@@ -1096,7 +1107,7 @@ fn generate_trait_s4_r_wrapper(
             ctx.namespace_symbol(ClassSystem::S4),
             ctx.params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name);
+        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S4));
         lines.push("}".to_string());
         lines.push(String::new());
@@ -1191,11 +1202,7 @@ fn generate_trait_s7_r_wrapper(
         lines.push(member_line(trait_name, &method.ident));
 
         // Build full parameter list (x first, then others, then ...)
-        let full_params = if ctx.params.is_empty() {
-            "x, ...".to_string()
-        } else {
-            format!("x, {}, ...", ctx.params)
-        };
+        let full_params = crate::r_class_formatter::instance_formals(&ctx.params, "x", true);
 
         // S7 generic roxygen
         // Note: Don't include method-specific @param tags here since S7 methods
@@ -1239,7 +1246,7 @@ fn generate_trait_s7_r_wrapper(
         // S7 objects store the ExternalPtr in x@.ptr — extract it for .Call()
         lines.push("  .ptr <- x@.ptr".to_string());
         let s7_call = ctx.instance_call(".ptr");
-        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name());
+        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name(), &full_params);
         lines.extend(ctx.method_body_lines(&s7_call, ClassSystem::S7));
         finish_instance_body(&mut lines, method, "x");
         lines.push("})".to_string());
@@ -1261,11 +1268,8 @@ fn generate_trait_s7_r_wrapper(
             crate::miniextendr_impl::s7_class::s7_shortcut_name(&r_class, &method.r_method_name())
         };
         if let Some(shortcut_name) = shortcut_name {
-            let shortcut_formals = if ctx.params.is_empty() {
-                ".mx_self, ...".to_string()
-            } else {
-                format!(".mx_self, {}, ...", ctx.params)
-            };
+            let shortcut_formals =
+                crate::r_class_formatter::instance_formals(&ctx.params, ".mx_self", true);
             let shortcut_call = ctx.instance_call(".mx_self@.ptr");
 
             // Roxygen: shared advisory prose + scaffolding. The shared @rdname
@@ -1318,9 +1322,14 @@ fn generate_trait_s7_r_wrapper(
                     continue;
                 }
                 if pname == "..." {
-                    lines.push(member_default(
-                        "#' @param ... Additional arguments; ignored by the fast-path shortcut.",
-                    ));
+                    let doc = if method.dots_policy.is_some() {
+                        "#' @param ... Additional arguments checked by the method."
+                    } else if crate::miniextendr_fn::dots_index(&method.sig.inputs).is_some() {
+                        "#' @param ... Additional arguments passed to the method."
+                    } else {
+                        "#' @param ... Additional arguments; ignored by the fast-path shortcut."
+                    };
+                    lines.push(member_default(doc));
                 } else if fillers {
                     let body = choice_docs
                         .get(pname)
@@ -1346,7 +1355,7 @@ fn generate_trait_s7_r_wrapper(
                 "{} <- function({}) {{",
                 shortcut_name, shortcut_formals
             ));
-            ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name());
+            ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name(), &shortcut_formals);
             lines.extend(ctx.method_body_lines(&shortcut_call, ClassSystem::S7));
             finish_instance_body(&mut lines, method, ".mx_self");
             lines.push("}".to_string());
@@ -1386,7 +1395,7 @@ fn generate_trait_s7_r_wrapper(
             ctx.namespace_symbol(ClassSystem::S7),
             ctx.params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name);
+        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S7));
         lines.push("}".to_string());
         lines.push(String::new());
@@ -1527,7 +1536,7 @@ fn generate_trait_r6_r_wrapper(
         ));
         // R6 objects store the ExternalPtr in private$.ptr — extract it for .Call()
         lines.push("  .ptr <- .mx_self$.__enclos_env__$private$.ptr".to_string());
-        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name());
+        ctx.emit_method_prelude(&mut lines, "  ", &method.r_method_name(), &full_params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::R6));
         finish_instance_body(&mut lines, method, ".mx_self");
         lines.push("}".to_string());
@@ -1554,7 +1563,7 @@ fn generate_trait_r6_r_wrapper(
             ctx.namespace_symbol(ClassSystem::R6),
             ctx.params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name);
+        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::R6));
         lines.push("}".to_string());
         lines.push(String::new());

@@ -177,11 +177,13 @@ impl Counter for S3TraitCounter {
         self.value
     }
 
+    #[miniextendr(dots = empty)]
     fn increment(&mut self) {
         self.value += 1;
     }
 
     /// @param n Amount to add.
+    #[miniextendr(dots = empty(allow = ["verbose"], class = "counter_unused"))]
     fn checked_add(&mut self, n: i32) {
         self.value += n;
     }

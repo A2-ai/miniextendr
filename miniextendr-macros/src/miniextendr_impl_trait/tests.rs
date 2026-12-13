@@ -166,6 +166,7 @@ fn make_test_method(name: &str, has_self: bool) -> TraitMethod {
         generic: None,
         receiver: None,
         no_dispatch_dots: false,
+        dots_policy: None,
         owns_s4_generic: false,
         per_param: Default::default(),
         preconditions: None,
@@ -3475,6 +3476,115 @@ fn trait_s3_s4_methods_match_existing_generic_formals() {
         no_added_dots.contains("function(object, ...)"),
         "{no_added_dots}"
     );
+}
+
+#[test]
+fn trait_dots_check_uses_the_wrapper_formals_and_call() {
+    let source: syn::ItemImpl = syn::parse_quote! {
+        impl Operations for Foo {
+            #[miniextendr(
+                s3(generic = "predict", receiver = "object"),
+                dots = empty(allow = ["verbose"], class = "pkg_unused"),
+                no_na(values)
+            )]
+            fn predict_value(&self, values: i32) -> i32 { values }
+        }
+    };
+    let methods =
+        super::vtable::extract_methods(&source, crate::roxygen::RdPage::Rendered, &[]).unwrap();
+    let r = render_trait_r_wrapper(
+        &format_ident!("Foo"),
+        &format_ident!("Operations"),
+        &methods,
+        &[],
+        opts(ClassSystem::S3, false, false, false),
+    )
+    .unwrap();
+    let check = r#"if (...length()) .miniextendr_check_dots(...names(), ...length(), c("object", "values"), allow = "verbose", class = "pkg_unused", call = environment())"#;
+    assert!(r.contains(check), "{r}");
+    assert!(
+        r.find(check).unwrap() < r.find("anyNA(values)").unwrap(),
+        "{r}"
+    );
+}
+
+#[test]
+fn trait_dots_check_requires_a_dots_formal() {
+    let source: syn::ItemImpl = syn::parse_quote! {
+        impl Operations for Foo {
+            #[miniextendr(dots = empty)]
+            fn report(&self) {}
+            #[miniextendr(dots = empty)]
+            fn make() {}
+            #[miniextendr(s3(generic = "show", no_dots), dots = empty)]
+            fn show_value(&self) {}
+        }
+    };
+    let methods =
+        super::vtable::extract_methods(&source, crate::roxygen::RdPage::Rendered, &[]).unwrap();
+    let generate = |method: &TraitMethod, system| {
+        render_trait_r_wrapper(
+            &format_ident!("Foo"),
+            &format_ident!("Operations"),
+            std::slice::from_ref(method),
+            &[],
+            opts(system, false, false, false),
+        )
+    };
+    for (method, system) in [
+        (&methods[0], ClassSystem::Env),
+        (&methods[0], ClassSystem::R6),
+        (&methods[1], ClassSystem::S3),
+        (&methods[2], ClassSystem::S3),
+    ] {
+        let error = generate(method, system).unwrap_err().to_string();
+        assert!(error.contains("this one has none"), "{error}");
+    }
+
+    // Only the dispatch dots can be suppressed. Explicit dots stay in
+    // place and reach Rust after the check, even on an S7 shortcut.
+    let mut method = methods[2].clone();
+    method.sig = syn::parse_quote!(fn show_value(&self, rest: &Dots, flag: bool));
+    for system in [ClassSystem::S3, ClassSystem::S4] {
+        let r = generate(&method, system).unwrap();
+        assert!(r.contains("function(x, ..., flag)"), "{r}");
+        assert!(r.contains(".miniextendr_check_dots("), "{r}");
+        assert!(r.contains("list(...), flag"), "{r}");
+    }
+    method.generic = None;
+    method.no_dispatch_dots = false;
+    let r = generate(&method, ClassSystem::S7).unwrap();
+    assert!(r.contains("function(x, ..., flag)"), "{r}");
+    assert!(r.contains("function(.mx_self, ..., flag)"), "{r}");
+    assert_eq!(r.matches(".miniextendr_check_dots(").count(), 2, "{r}");
+    assert!(r.contains("@param ... Additional arguments checked"), "{r}");
+    method.dots_policy = None;
+    let r = generate(&method, ClassSystem::S7).unwrap();
+    assert!(r.contains("@param ... Additional arguments passed"), "{r}");
+    assert!(!r.contains(".miniextendr_check_dots("), "{r}");
+}
+
+#[test]
+fn trait_dots_refuses_other_roles_and_typed_lists() {
+    for value in [
+        quote::quote!(forward(allow = ["width"])),
+        quote::quote!(data),
+        quote::quote!(typed_list!(width: i32)),
+    ] {
+        let source: syn::ItemImpl = syn::parse_quote! {
+            impl Operations for Foo {
+                #[miniextendr(dots = #value)]
+                fn report(&self, rest: &Dots) {}
+            }
+        };
+        let error = super::vtable::extract_methods(&source, crate::roxygen::RdPage::Rendered, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("trait impl methods accept only `dots = empty`"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

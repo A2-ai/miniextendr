@@ -315,6 +315,14 @@ holds (`dots.inner`), so a View caller builds `Dots { inner: list }` or passes
 `&Dots::empty()`. `LazyDots` stays refused: its frame is no value that can
 cross.
 
+An impl method can check its R wrapper's `...` with
+`#[miniextendr(dots = empty)]` or
+`#[miniextendr(dots = empty(allow = ["verbose"], class = "pkg_unused"))]`.
+For example, an S3 method can reject a misspelt argument in the generic's
+dispatch `...` before calling Rust. An explicit `&Dots` still receives
+`list(...)` after the check. A View calls the vtable directly and bypasses
+the R wrapper's checks. See [Refusing unused arguments](DOTS_TYPED_LIST.md#refusing-unused-arguments-the-dots-role).
+
 The macro tells an external `&T` from a reference that converts through its
 own `TryFromSexp` by the type as written, and can't see through an alias
 (`type Values = [i32]`). The declaration names such a parameter

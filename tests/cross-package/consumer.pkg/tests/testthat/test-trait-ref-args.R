@@ -23,6 +23,20 @@ test_that("a View passes the dots as their list", {
   expect_identical(count_dots(counter), 0L)
 })
 
+test_that("a trait impl's dots policy checks only its R wrapper", {
+  skip_if_not_installed("producer.pkg")
+  counter <- producer.pkg::new_counter_external(3L)
+  checked <- producer.pkg::SimpleCounter$Weighs$count_dots
+  expect_identical(checked(counter, trace = TRUE), 1L)
+  e <- tryCatch(checked(counter, trcae = stop("forced")), error = identity)
+  expect_s3_class(e, "miniextendr_error_unused_argument")
+  expect_identical(e$argument, "trcae")
+  expect_identical(e$suggestion, "trace")
+  # The consumer's View calls the vtable on an erased counter.
+  erased <- producer.pkg::new_counter(3L)
+  expect_identical(count_dots(erased, trcae = TRUE, other = 1L), 2L)
+})
+
 test_that("a wrong object is the producer's argument conversion error", {
   skip_if_not_installed("producer.pkg")
   library(producer.pkg)

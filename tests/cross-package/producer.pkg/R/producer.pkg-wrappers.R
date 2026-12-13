@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 2cb03e9b0f30d9f9
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 120dddf4f22f921d
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -1581,7 +1581,7 @@ new_counter_external <- function(initial) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_weight` (lib.rs:1066:8)
+# Generated from Rust fn `new_weight` (lib.rs:1069:8)
 #' @title new_weight
 #' @description Make a weight, the value the Weighs trait's methods borrow
 #' @param value Integer scalar.
@@ -1593,7 +1593,7 @@ new_weight <- function(value) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `weight_value` (lib.rs:1075:8)
+# Generated from Rust fn `weight_value` (lib.rs:1078:8)
 #' @title weight_value
 #' @description Read a weight's value
 #' @param weight A weight from new_weight()
@@ -2078,6 +2078,7 @@ attr(SimpleCounter$Weighs$load, ".__mx_instance__") <- TRUE
 #' @name SimpleCounter$Weighs$count_dots
 #' @rdname SimpleCounter
 SimpleCounter$Weighs$count_dots <- function(.mx_self, ...) {
+  if (...length()) .miniextendr_check_dots(...names(), ...length(), character(), allow = "trace")
   .val <- .Call(C_producer_pkg_SimpleCounter__Weighs__count_dots, .call = sys.call(), .mx_self, list(...))
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
