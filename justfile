@@ -1681,6 +1681,15 @@ wrappers-sync-check: _assert-no-vendor-leak configure
       exit 1
     fi
 
+    # A nonempty snapshot can still lose entire archive members if the API
+    # spans multiple codegen units. Check the unconditional ALTREP modules (#1554).
+    for class in Vec_i32 Arc_i32 Buffer_i32; do
+      if ! grep -Fq "::__mx_altrep_reg_builtin_${class}," rpkg/src/rust/wasm_registry.rs; then
+        echo "Missing native ALTREP registration for $class. Check miniextendr-api codegen-units." >&2
+        exit 1
+      fi
+    done
+
     echo "Wrappers sync check passed."
 
 # Show diff between workspace and vendored crates

@@ -99,7 +99,7 @@ linker. Since all entry points are now defined in Rust, we include a minimal
 ```
 
 The `extern` reference to `miniextendr_force_link` forces the linker to pull
-in the Rust archive member containing `R_init_<pkg>` and all linkme entries.
+in the archive member containing `R_init_<pkg>` and the bridge’s linkme entries.
 Without it, the linker would extract nothing from the staticlib.
 
 ## Linkme Distributed Slices
@@ -120,12 +120,50 @@ slice. During `package_init()`, this slice is iterated to build the
 
 ### Linker Anchor (`codegen-units = 1`)
 
-Static libraries (`.a`) strip unreferenced archive members during linking.
-With `codegen-units = 1` in `Cargo.toml`, the entire user crate compiles
-into a single `.o` file inside the staticlib archive. `stub.c` references
-`miniextendr_force_link` (emitted by `miniextendr_init!`), which forces the
-linker to pull in that single archive member, bringing all linkme
-distributed_slice entries along. No platform-specific force-load flags needed.
+A native linker extracts archive members to satisfy symbol references.
+The reference from `stub.c` pulls in the bridge’s `miniextendr_force_link`.
+The bridge in turn references `miniextendr-api`. Both crates contribute
+linkme entries, including the API’s built-in ALTREP registrations. If either
+crate spans multiple object files, the linker can skip an object whose
+only contribution is a distributed slice entry.
+
+In `src/rust/Cargo.toml`, the scaffold sets `codegen-units = 1` for both
+packages in the dev and release profiles. The monorepo scaffold also keeps
+the core library together for inlining. Other dependencies use Cargo’s
+defaults. The dev profile sets `debug = 0` to omit Rust debug information
+while preserving debug assertions. For source-level debugging, set
+`CARGO_PROFILE_DEV_DEBUG=2` when building. The macOS exemplar still
+sets `opt-level = 1` in its dev configuration to keep compact-unwind
+offsets in range (#1505). Omitting debugger information leaves the
+unwind tables in use.
+
+Existing packages own their Cargo manifests. To adopt these settings,
+remove the profile-wide `codegen-units` keys and add an override for each
+package in both profiles. Use the Cargo package name, even if the R-facing
+library or dependency alias differs. For example, a standalone `my.pkg`
+has the following settings.
+
+```toml
+[profile.dev]
+debug = 0
+
+[profile.dev.package."my_pkg"]
+codegen-units = 1
+
+[profile.dev.package."miniextendr-api"]
+codegen-units = 1
+
+[profile.release.package."my_pkg"]
+codegen-units = 1
+
+[profile.release.package."miniextendr-api"]
+codegen-units = 1
+```
+
+For the monorepo layout the bridge is `my_pkg-r`. Add the core library’s
+Cargo package name to both profiles as well. The wasm32 build reads the
+registry generated from the host library, so native registration also
+determines which classes are available on webR.
 
 ## R Wrapper Generation
 
