@@ -30,6 +30,30 @@ skip_if_no_local_repo <- function() {
   )
 }
 
+git_fixture <- function(repo, ...) {
+  status <- system2("git", c("-C", shQuote(repo), "-c", "user.name=test", "-c", "user.email=test@example.com",
+                             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...),
+                    stdout = TRUE, stderr = TRUE)
+  stopifnot(is.null(attr(status, "status")))
+  status
+}
+
+# A real Git dependency of a staged sibling, with no external network access.
+local_bootstrap_remote <- function(env = parent.frame()) {
+  repo <- normalizePath(withr::local_tempdir(.local_envir = env), winslash = "/")
+  writeLines(c("[package]", 'name = "remote"', 'version = "0.1.0"', 'edition = "2021"',
+               "[lib]", 'path = "lib.rs"'), file.path(repo, "Cargo.toml"))
+  writeLines("pub fn value() -> i32 { 4 }", file.path(repo, "lib.rs"))
+  git_fixture(repo, "init", "-q")
+  git_fixture(repo, "add", "Cargo.toml", "lib.rs")
+  git_fixture(repo, "commit", "-q", "-m", "fixture")
+  git_fixture(repo, "branch", "feature/keep")
+  git_fixture(repo, "tag", "--no-sign", "v0.1.0")
+  encoded <- utils::URLencode(repo, reserved = TRUE, repeated = TRUE)
+  list(url = paste0("file://", gsub("%2F", "/", encoded, fixed = TRUE)),
+       revision = git_fixture(repo, "rev-parse", "HEAD"))
+}
+
 # The bootstrap probes run outside the checkout, including from a tarball.
 # Keep the framework a git dependency through staging and install, pinned to
 # the tested commit even when the checkout is a detached CI merge commit.

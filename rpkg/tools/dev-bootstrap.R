@@ -152,14 +152,11 @@ dependency_table <- function(section) {
 }
 
 # Path-dependency closure of the R crate. Every root edge ships (R builds the
-# root as a workspace member, dev-dependencies included); siblings ship only
-# their normal/build edges. `cargo package` re-resolves each sibling's
-# normalized manifest, so its versioned path edges (dev ones too) also need a
-# patch entry; unversioned dev edges are stripped by cargo and need nothing.
+# root as a workspace member, dev-dependencies included). For siblings, only
+# normal/build edges participate in the R crate's dependency graph.
 path_dependency_closure <- function(paths) {
   root <- cargo_manifest(paths$manifest)
   nodes <- list()
-  patches <- character()
   problems <- character()
   dangling <- character()
   pending <- list(root)
@@ -170,9 +167,10 @@ path_dependency_closure <- function(paths) {
     for (i in seq_len(nrow(info$deps))) {
       dep <- info$deps[i, ]
       dev <- identical(dep$kind, "dev")
-      if (sibling && !dev && !is.na(dep$source) && startsWith(dep$source, "git+")) {
-        problems <- c(problems, sprintf("%s: `%s` is a git dependency, which `cargo package` cannot keep",
-                                        info$manifest, dep$alias))
+      if (sibling && !dev && is_git_source(dep$source) && dep$req == "*") {
+        problems <- c(problems, sprintf(
+          "%s: Git dependency `%s` has no version requirement; add `version` matching the Git package",
+          info$manifest, dep$alias))
       }
       if (is.na(dep$path)) next
       dir <- normalizePath(dep$path, winslash = "/", mustWork = FALSE)
@@ -183,16 +181,12 @@ path_dependency_closure <- function(paths) {
                                         info$manifest, dep$alias, dir))
         next
       }
-      if (sibling && dev) {
-        if (dep$req != "*") patches[[dep$name]] <- dir
-        next
-      }
+      if (sibling && dev) next
       if (is.null(nodes[[dir]])) {
         nodes[[dir]] <- cargo_manifest(file.path(dir, "Cargo.toml"))
         pending <- c(pending, list(nodes[[dir]]))
       }
       if (!sibling) next
-      patches[[dep$name]] <- dir
       if (dep$req == "*") {
         problems <- c(problems, sprintf("%s: path dependency `%s` has no version requirement; add `version = \"%s\"`%s",
           info$manifest, dep$alias, nodes[[dir]]$version,
@@ -201,7 +195,7 @@ path_dependency_closure <- function(paths) {
       }
     }
   }
-  list(root = root, nodes = nodes, patches = patches, problems = problems, dangling = dangling)
+  list(root = root, nodes = nodes, problems = problems, dangling = dangling)
 }
 
 # The staging plan, or NULL when no path in the manifest or its dependency
@@ -235,12 +229,24 @@ path_dependency_plan <- function(paths) {
   plan
 }
 
-# `cargo package` rewrites a nested path dependency to a version-only
-# [<kind>.<alias>] table; point it back at its staged sibling slot.
-restore_sibling_paths <- function(node, lines, slots) {
-  deps <- node$deps[!is.na(node$deps$path) & !node$deps$kind %in% "dev", ]
+is_git_source <- function(source) !is.na(source) & startsWith(source, "git+")
+
+# Cargo metadata supplies the original selector. Keep it with the Git URL
+# so the source identity matches the commit pinned by the R crate's lockfile.
+git_source_lines <- function(source) {
+  parts <- regmatches(source, regexec("^git\\+(.+?)(?:\\?(branch|tag|rev)=(.+))?$", source, perl = TRUE))[[1L]]
+  c(paste("git =", encodeString(parts[[2L]], quote = '"')),
+    if (nzchar(parts[[3L]])) paste(parts[[3L]], "=", encodeString(parts[[4L]], quote = '"')))
+}
+
+# `cargo package` rewrites nested path and Git dependencies to version-only
+# [<kind>.<alias>] tables. Restore each source on its own dependency, so two
+# edges with the same package name can still use different Git revisions.
+restore_sibling_sources <- function(node, lines, slots) {
+  deps <- node$deps
+  deps <- deps[(!is.na(deps$path) | is_git_source(deps$source)) & !deps$kind %in% "dev", ]
   at <- integer()
-  add <- character()
+  add <- list()
   for (i in seq_len(nrow(deps))) {
     dep <- deps[i, ]
     section <- if (identical(dep$kind, "build")) "build-dependencies" else "dependencies"
@@ -252,7 +258,11 @@ restore_sibling_paths <- function(node, lines, slots) {
       stop("Cannot locate ", heads[[1L]], " in the packaged manifest of ", node$name, call. = FALSE)
     }
     at <- c(at, hit)
-    add <- c(add, sprintf('path = "../%s"', slots[[normalizePath(dep$path, winslash = "/")]]))
+    add[[i]] <- if (is_git_source(dep$source)) {
+      git_source_lines(dep$source)
+    } else {
+      sprintf('path = "../%s"', slots[[normalizePath(dep$path, winslash = "/")]])
+    }
   }
   for (j in order(at, decreasing = TRUE)) lines <- append(lines, add[[j]], after = at[[j]])
   lines
@@ -322,19 +332,19 @@ stage_path_dependencies <- function(paths, plan) {
   tree <- file.path(stage, "vendor")
   dir.create(tree, recursive = TRUE)
   on.exit(unlink(stage, recursive = TRUE), add = TRUE)
-  config <- unlist(lapply(names(plan$patches), function(name) {
-    c("--config", shQuote(sprintf('patch.crates-io.%s.path="%s"', name, plan$patches[[name]])))
-  }))
+  # As in cargo-revendor, skip generating a per-sibling lockfile. It would
+  # resolve the normalized dependencies against crates.io before we can
+  # restore their sources. The R crate already owns the graph's Cargo.lock.
   for (dir in names(plan$nodes)) {
     node <- plan$nodes[[dir]]
-    status <- system2("cargo", c("package", "--quiet", "--no-verify", "--allow-dirty", "--manifest-path",
-      shQuote(node$manifest), "--target-dir", shQuote(file.path(stage, "target")), config))
+    status <- system2("cargo", c("package", "--quiet", "--no-verify", "--allow-dirty", "--exclude-lockfile",
+      "--manifest-path", shQuote(node$manifest), "--target-dir", shQuote(file.path(stage, "target"))))
     if (status != 0L) stop("cargo package failed for ", node$name, " (exit ", status, ").", call. = FALSE)
     if (utils::untar(file.path(stage, "target/package", paste0(plan$slots[[dir]], ".crate")), exdir = tree) != 0L) {
       stop("Unable to unpack the packaged ", node$name, call. = FALSE)
     }
     manifest <- file.path(tree, plan$slots[[dir]], "Cargo.toml")
-    writeLines(restore_sibling_paths(node, readLines(manifest, warn = FALSE), plan$slots), manifest)
+    writeLines(restore_sibling_sources(node, readLines(manifest, warn = FALSE), plan$slots), manifest)
   }
   if (!file.rename(tree, paths$vendor)) stop("Unable to publish ", paths$vendor, call. = FALSE)
   writeLines(plan$portable, paths$portable)
