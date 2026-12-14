@@ -3600,9 +3600,9 @@ pub fn derive_try_from_sexp(input: proc_macro::TokenStream) -> proc_macro::Token
 /// Derive `IntoR` for a single-field newtype: forward the Rust → R conversion to
 /// the inner type.
 ///
-/// Generates a scalar `IntoR` impl that delegates to the inner type, plus an
-/// `IntoRNewtype` marker (powering the `Option<T>` / `Vec<Option<T>>` container
-/// blankets) and a concrete `IntoRVecElement` impl (powering `Vec<T>`). See
+/// Generates a scalar `IntoR` impl and the element impls for `Option<T>`,
+/// `Vec<Option<T>>` and `Vec<T>`. Each conversion delegates to the
+/// corresponding shape of the inner type. See
 /// `#[derive(TryFromSexp)]` for usage.
 ///
 /// Do not derive both `IntoR` and `MatchArg` on the same type: both feed the

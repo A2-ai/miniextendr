@@ -187,6 +187,19 @@ pub fn factor_outcome_stage_levels() -> Vec<&'static str> {
 
 // region: Containers of an RFactor enum are factors (#2365)
 
+// Fixed-size and optional factor values retain their levels (#2367).
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_color_optional(color: Option<Color>) -> Option<Color> {
+    color
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_color_array(colors: [Color; 3]) -> [Color; 3] {
+    colors
+}
+
 /// Test returning a `Vec<Color>`: a factor with Color's levels, like a scalar Color.
 #[miniextendr_api::miniextendr]
 pub fn factor_colors_vec() -> Vec<Color> {

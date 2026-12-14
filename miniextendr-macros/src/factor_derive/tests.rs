@@ -86,6 +86,8 @@ fn both_paths_emit_the_container_impls() {
         assert!(code.contains("FactorVec (values)"), "{code}");
         assert!(code.contains("TryFromSexpElement for"), "{code}");
         assert!(code.contains("IntoRNewtype for"), "{code}");
+        assert!(code.contains("IntoROptionElement for"), "{code}");
+        assert!(code.contains("ArrayElement for"), "{code}");
         assert!(code.contains("FactorValue < Self >"), "{code}");
     }
 }

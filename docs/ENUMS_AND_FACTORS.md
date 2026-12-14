@@ -108,11 +108,15 @@ third level.
 
 ### Factor Vectors
 
-The containers of an `RFactor` enum convert as the enum does: `Vec<T>`,
-`Box<[T]>` and `Vec<Option<T>>` are factors with the type's levels, `NA` for
-`None`, both as arguments and as return values (`Option<Vec<T>>` returns `NULL`
-for `None`). An `Option<T>` argument reads a length-one factor, and `NULL`, `NA`
-or a factor `NA` read as `None`.
+With `#[derive(RFactor)]`, `Vec<T>`, `Box<[T]>`, `[T; N]` and `Vec<Option<T>>`
+read and return factors with the enum's levels. An array requires exactly
+`N` elements. The empty array retains all levels.
+
+`Option<T>` reads a length-one factor, with `NULL`, `NA` or a factor `NA`
+read as `None`. Returning `None` gives a length-one factor with an `NA` code
+and all levels, just like a missing element of `Vec<Option<T>>`. For an
+optional container such as `Option<Vec<T>>` or `Option<[T; N]>`, returning
+`None` gives `NULL`.
 
 ```rust
 #[miniextendr]
@@ -144,9 +148,8 @@ parse_colors(x)
 ```
 
 An argument has to be a factor with exactly the type's levels, in order, as for
-the scalar; a `Vec<T>` (or `Box<[T]>`) argument also refuses `NA`, naming every
-refused element in one error. `[T; N]` and an `Option<T>` return have no
-conversion (#2367).
+the scalar. A `Vec<T>`, `Box<[T]>` or `[T; N]` argument also refuses `NA`,
+naming every refused element in one error.
 
 `FactorVec<T>` and `FactorOptionVec<T>` convert the same way. They also accept
 a unit-only `#[derive(DataFrameRow)]` enum (a `UnitEnumFactor` without
@@ -203,6 +206,12 @@ Maps a Rust enum to R character strings with `match.arg()` validation. Supports
 partial matching and defaults to the first variant when `NULL` is passed (an
 `Option<T>` parameter is the exception; see "Optional Choice" below). The enum
 must be `Copy` (`MatchArg: Copy`).
+
+With `#[derive(MatchArg)]`, an `Option<T>` return gives a single choice or
+`NA_character_`. A plain `[T; N]` argument matches exactly `N` strings or
+factor labels individually. It accepts a typed empty vector for `N = 0`.
+Only an explicit `match_arg` parameter with `several_ok` expands `NULL` to
+all choices. A returned array contains the canonical choice strings.
 
 ```rust
 #[derive(Copy, Clone, MatchArg)]

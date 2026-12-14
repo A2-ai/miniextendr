@@ -1897,30 +1897,24 @@ mod tuples;
 
 // region: Fixed-size array conversions
 
-/// Blanket impl: Convert R vector to `[T; N]` where T: RNativeType.
-///
-/// Returns an error if the R vector length doesn't match N.
-/// Useful for SHA hashes ([u8; 32]), fixed-size patterns, etc.
-impl<T, const N: usize> TryFromSexp for [T; N]
-where
-    T: crate::RNativeType + Copy,
-{
+/// Copy an R-native vector or read a derived enum array of exactly `N` elements.
+impl<T: crate::newtype::ArrayElement, const N: usize> TryFromSexp for [T; N] {
     type Error = SexpError;
+    const CHARACTER_ONLY: bool = T::CHARACTER_ONLY;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
-        <[T; N]>::try_from(slice).map_err(|_| {
-            SexpLengthError {
-                expected: N,
-                actual: slice.len(),
-            }
-            .into()
-        })
+        T::array_from_sexp(sexp)
     }
+}
 
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::try_from_sexp(sexp)
-    }
+pub(crate) fn array_from_slice<T: Copy, const N: usize>(slice: &[T]) -> Result<[T; N], SexpError> {
+    <[T; N]>::try_from(slice).map_err(|_| {
+        SexpLengthError {
+            expected: N,
+            actual: slice.len(),
+        }
+        .into()
+    })
 }
 // endregion
 
