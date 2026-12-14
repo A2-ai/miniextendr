@@ -9,6 +9,9 @@ on:
       - 'scripts/**'
       - '*/src/**'
       - 'rpkg/src/rust/**'
+      - 'rpkg/DESCRIPTION'
+      - 'rpkg/man/**'
+      - 'rpkg/tools/build-html-reference.R'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -39,13 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # miniextendr-api/build.rs calls `R RHOME` to resolve libR for linking.
-      # Rustdoc-only builds don't link — build.rs just has to not panic, and
-      # its `r_home` existence check accepts any valid directory. Dummy with
-      # $RUNNER_TEMP (same pattern as dvs2's CI). Must be set from a step —
-      # the `runner` context is not available in job-level `env:`.
-      - name: Set dummy R_HOME
-        run: echo "R_HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # Base R builds the reference from the tracked Rd files. The Rust
+      # build scripts can also use its R_HOME during the rustdoc passes.
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
 
       - uses: dtolnay/rust-toolchain@nightly
 
@@ -116,6 +117,15 @@ jobs:
         run: |
           cp -R target/doc site/public/rustdoc
           rm -f site/public/rustdoc/.lock
+
+      # Like just doc-all, register the manual after rustdoc writes the
+      # combined index. Zola rebuilds public/ from scratch, so it runs first.
+      - name: Build and verify the R package reference
+        run: |
+          Rscript --vanilla rpkg/tools/build-html-reference.R site/public/rustdoc/r
+          test -s site/public/rustdoc/r/miniextendr.html
+          grep -Fq 'href="r/miniextendr.html"' site/public/rustdoc/index.html
+          grep -Fq '/rustdoc/r/miniextendr.html"' site/public/api/index.html
 
       - name: Prepare site for publication
         id: publish

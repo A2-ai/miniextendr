@@ -390,7 +390,13 @@ rejects this marker in `docs/`. Both directories are visible on GitHub.
 
 Zola static site in `site/` → GitHub Pages at `https://a2-ai.github.io/miniextendr/`. Content pages are TOML-frontmatter markdown (`+++`). `weight` controls sort order.
 
-GitHub Actions auto-deploys on push to `main` when `site/**`, `docs/**`, or `*/src/**` changes: runs `scripts/docs-to-site.sh` → builds nightly rustdoc (`--document-private-items --document-hidden-items --show-type-layout --enable-index-page --generate-link-to-definition -Z rustdoc-map`) → builds Zola → copies rustdoc to `site/public/rustdoc/` → deploys. Rustdoc index at `.../rustdoc/`; individual crates at `.../rustdoc/miniextendr_api/` etc.
+Pages builds Zola and copies nightly rustdoc into `site/public/rustdoc/`.
+Rustdoc includes private and hidden items, type layouts, links to definitions
+and macro expansions. The build then adds the R manual from `rpkg/man/` to the
+crate index at `rustdoc/`. Pages deploys only from `main`.
+
+To preview both references locally, run `just doc-all` **after**
+`just site-build`. Zola replaces `site/public/` on each build.
 
 `site/content/manual/` is **auto-generated from `docs/`** by `scripts/docs-to-site.sh` (1:1 conversion, not curated summaries). Edit `docs/*.md` only — never edit `site/content/manual/*.md` directly. The generator derives frontmatter (title + description) from each doc's `# Heading` and first paragraph. `site/content/_index.md` and anything outside `manual/` are hand-authored and must be edited directly.
 

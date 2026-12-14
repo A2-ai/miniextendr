@@ -564,9 +564,16 @@ rejects this marker in `docs/`. Both directories are visible on GitHub.
 — and is **gitignored** (along with the `site/public/` Zola build) since #593.
 So edit `docs/*.md` only; there is **nothing to commit on the site side**. The
 Pages workflow (`.github/workflows/pages.yml`) regenerates the manual and rebuilds
-the site from `docs/` on every push to `main`, so the live site stays current
-automatically. To preview locally, run `just site-docs` (+ `just site-build`) —
+the site from `docs/` on matching pushes to `main`. To preview locally, run `just site-docs` (+ `just site-build`) —
 but don't `git add` the output. See `site/CLAUDE.md` for the full pipeline.
+
+Pages builds Zola and copies nightly rustdoc into `site/public/rustdoc/`.
+Rustdoc includes private and hidden items, type layouts, links to definitions
+and macro expansions. The build then adds the R manual from `rpkg/man/` to the
+crate index at `rustdoc/`. Pages deploys only from `main`.
+
+To preview both references locally, run `just doc-all` **after**
+`just site-build`. Zola replaces `site/public/` on each build.
 
 ## Common issues
 
