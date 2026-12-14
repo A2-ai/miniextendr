@@ -280,6 +280,48 @@ pub fn rdata_sidecar_r6_new(value: i32, label: String) -> ExternalPtr<SidecarR6>
 }
 // endregion
 
+// region: S3 bulk reads of direct slots (#2807)
+
+/// A hidden slot separates public slots. The R name of the first differs
+/// from its Rust name, and the second can be NULL.
+#[derive(miniextendr_api::ExternalPtr)]
+#[externalptr(s3, restored(class = "batch_saved", refuse = "every_read"))]
+pub struct SidecarBatch {
+    #[r_data]
+    _r: RSidecar,
+    #[r_data(name = "items")]
+    pub r_items: Sidecar<SEXP>,
+    #[r_data]
+    hidden: Sidecar<i32>,
+    #[r_data]
+    pub extra: Sidecar<SEXP>,
+    #[r_data(read_only)]
+    pub version: Sidecar<i32>,
+}
+
+/// @noRd
+#[miniextendr(s3(r_data_accessors = "get"), internal)]
+impl SidecarBatch {
+    pub fn new(items: SEXP) -> Self {
+        Self {
+            _r: RSidecar,
+            r_items: Sidecar::new(items),
+            hidden: Sidecar::new(-1),
+            extra: Sidecar::new(SEXP::nil()),
+            version: Sidecar::new(1),
+        }
+    }
+}
+
+/// Leave pending replacements in two slots for the next field read.
+#[miniextendr(noexport)]
+pub fn sidecar_batch_replace(x: &mut SidecarBatch, items: SEXP) {
+    x.r_items = Sidecar::new(items);
+    x.version = Sidecar::new(2);
+}
+
+// endregion
+
 // region: S3 - standalone accessors: SidecarS3_get_data(x), SidecarS3_set_data(x, value)
 
 /// Demonstrates S3 class system.

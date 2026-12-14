@@ -1029,7 +1029,7 @@ fn sidecar_fields_number_their_own_positions() {
     // pointer is read or refused (#1891).
     assert!(
         getter.contains(
-            "SidecarReceiver :: < Engine > :: resolve (x) . get (0usize , :: miniextendr_api :: externalptr :: sidecar_require_live (require_live) ,)"
+            "SidecarReceiver :: < Engine > :: resolve (x) . get (0usize , :: miniextendr_api :: externalptr :: sidecar_require_live (require_live) , | data | & data . keys ,)"
         ),
         "{getter}"
     );
@@ -1817,5 +1817,38 @@ fn no_into_r_leaves_out_the_into_r_impls() {
         assert!(!out.contains("IntoRVecElement for P"), "{out}");
         assert!(!out.contains("IntoROptionVecElement for P"), "{out}");
         assert!(out.contains("TypedExternal for P"), "{out}");
+    }
+}
+
+#[test]
+fn s3_bulk_reader_projects_only_public_sidecars_in_order() {
+    let source = r#"struct Projected {
+        #[r_data] r: RSidecar,
+        #[r_data(name = "ids")] pub r_ids: Sidecar<Vec<i32>>,
+        #[r_data] hidden: Sidecar<String>,
+        #[r_data(read_only)] pub extra: Sidecar<SEXP>
+    }"#;
+    let entry = crate::naming::sidecar_list_c_name("Projected");
+    let expand = |source: &str| {
+        super::derive_external_ptr(syn::parse_str(source).unwrap())
+            .unwrap()
+            .to_string()
+    };
+    let out = expand(source);
+    assert!(out.contains(&format!("fn {entry}")), "{out}");
+    assert!(out.contains(". get_all (& [0usize , 2usize])"), "{out}");
+    assert!(
+        out.contains(&format!(
+            ".rdata_list_Projected <- function(x) .Call({entry}, x)"
+        )),
+        "{out}"
+    );
+    for other in [
+        "#[r_data] pub extra: i32",
+        r#"#[r_data(get = "Self::peek")] pub extra: Computed"#,
+    ] {
+        let out = expand(&source.replace("#[r_data(read_only)] pub extra: Sidecar<SEXP>", other));
+        assert!(!out.contains(&entry), "{out}");
+        assert!(out.contains(".rdata_list_Projected <- NULL"), "{out}");
     }
 }

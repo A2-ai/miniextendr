@@ -2040,9 +2040,13 @@ exactly. A second index (even `x[[field, ]]`) or another argument raises
 
 **`names()`, `as.list()` and `.DollarNames()`.** On an S3 bare pointer,
 `names(x)` is the field names in declared order (computed fields included)
-and `as.list(x)` a named list of every field read through the getters, so
-`lapply(x, f)` and `vapply(x, f, ...)` iterate the fields; a `NULL` field is
-kept (`length(x)` stays a pointer's `1`). On a list or environment receiver
+and `as.list(x)` returns a named list in that order. When all exposed
+fields are `Sidecar<T>` slots, one native call checks the pointer, flushes
+pending values and copies the public slots into a new list. If any exposed
+field needs conversion or a computed getter, the method reads the fields
+individually in declaration order. Both paths keep `NULL` elements and omit
+private fields. `lapply(x, f)` and `vapply(x, f, ...)` iterate these values
+(`length(x)` stays a pointer's `1`). On a list or environment receiver
 both are R's own, so `names(x)` agrees with `length(x)` and `x[[i]]` there
 (`.DollarNames()` still lists both); an environment gets
 `as.list.environment()` by name, since its class attribute would otherwise

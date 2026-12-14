@@ -896,7 +896,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
     }
 
     /// Read the live or saved slot, flushing any pending value first.
-    pub fn get(&self, index: usize, require_live: bool) -> SEXP {
+    pub fn get<V>(&self, index: usize, require_live: bool, field: fn(&T) -> &Sidecar<V>) -> SEXP {
         assert!(index < T::R_SLOT_COUNT, "sidecar index out of bounds");
         let (prot, live) = self.checked_prot(require_live);
         let Some(cell) = live else {
@@ -907,12 +907,37 @@ impl<T: TypedExternal> SidecarReceiver<T> {
                 None => missing_slot::<T>(name),
             };
         };
-        super::borrow_value(cell).__mx_visit_sidecars(&mut |i, _, field| {
-            if i == index {
-                field.__mx_flush(prot, i);
-            }
-        });
+        field(&super::borrow_value(cell)).flush_into(prot, index);
         prot.vector_elt(prot_index(index))
+    }
+
+    /// The S3 `as.list` reader when every exposed field is a sidecar. The
+    /// derive supplies the public slot indices in declaration order. The
+    /// caller attaches its existing field names after checking for errors.
+    pub fn get_all(&self, indices: &[usize]) -> SEXP {
+        let n = R_xlen_t::try_from(indices.len()).expect("too many sidecar fields");
+        // SAFETY: resolve requires the main thread and a rooted receiver.
+        // Allocate before borrowing. The output needs just one protect entry,
+        // and the live pointer owns every slot, including pending replacements
+        // once they have been flushed.
+        let out = unsafe { crate::gc_protect::OwnedProtect::new(SEXP::alloc_list(n)) };
+        let (prot, live) = self.checked_prot(true);
+        let value = super::borrow_value(live.expect("a live receiver was required"));
+        flush_sidecars(&*value, prot);
+        for (at, &index) in (0..n).zip(indices) {
+            assert!(index < T::R_SLOT_COUNT, "sidecar index out of bounds");
+            let field = prot.vector_elt(prot_index(index));
+            // Preserve the per-field transport guard for a stored condition.
+            // A user object with the class alone is an ordinary field value.
+            if field.inherits_class(c"rust_condition_value") {
+                let marker = field.get_attr(crate::cached_class::rust_condition_attr_symbol());
+                if marker.is_logical() && marker.xlength() == 1 && marker.logical_elt(0) == 1 {
+                    return field;
+                }
+            }
+            out.set_vector_elt(at, field);
+        }
+        *out
     }
 
     /// Write to the same resolved receiver that was checked before conversion.
