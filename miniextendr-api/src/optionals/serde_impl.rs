@@ -872,7 +872,7 @@ pub trait RJsonValueOps {
     /// Get as string if this is a string.
     fn as_str(&self) -> Option<String>;
     /// Get array length if this is an array.
-    fn array_len(&self) -> Option<i32>;
+    fn array_len(&self) -> Option<usize>;
     /// Get object keys if this is an object.
     fn object_keys(&self) -> Vec<String>;
 }
@@ -924,9 +924,8 @@ impl RJsonValueOps for JsonValue {
     fn as_str(&self) -> Option<String> {
         JsonValue::as_str(self).map(|s| s.to_string())
     }
-    fn array_len(&self) -> Option<i32> {
-        JsonValue::as_array(self)
-            .map(|arr| i32::try_from(arr.len()).expect("array length exceeds i32"))
+    fn array_len(&self) -> Option<usize> {
+        JsonValue::as_array(self).map(Vec::len)
     }
     fn object_keys(&self) -> Vec<String> {
         JsonValue::as_object(self)
@@ -959,7 +958,7 @@ impl RJsonValueOps for JsonValue {
 /// }
 ///
 /// // The blanket impl provides to_r_list() and from_r_list() automatically.
-/// fn export_config(cfg: &Config) -> SEXP {
+/// fn export_config(cfg: &Config) -> Result<SEXP, String> {
 ///     cfg.to_r_list()
 /// }
 ///
@@ -980,7 +979,9 @@ pub trait RJsonBridge: Serialize + for<'de> Deserialize<'de> {
     ///
     /// The struct is first serialized to a `serde_json::Value` (no string
     /// intermediate), then that value is converted to the appropriate R type.
-    fn to_r_list(&self) -> SEXP;
+    /// Serialization errors, including map keys JSON cannot represent, return
+    /// the serializer's message before any R object is allocated.
+    fn to_r_list(&self) -> Result<SEXP, String>;
 
     /// Create a value of this type from an R object via `serde_json::Value`.
     ///
@@ -990,10 +991,9 @@ pub trait RJsonBridge: Serialize + for<'de> Deserialize<'de> {
 }
 
 impl<T: Serialize + for<'de> Deserialize<'de>> RJsonBridge for T {
-    fn to_r_list(&self) -> SEXP {
-        // Serialize to serde_json::Value (in-memory, no string intermediate)
-        let value = serde_json::to_value(self).expect("serde_json::to_value failed");
-        json_value_to_sexp(&value)
+    fn to_r_list(&self) -> Result<SEXP, String> {
+        let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        Ok(json_value_to_sexp(&value))
     }
 
     fn from_r_list(sexp: SEXP) -> Result<Self, String> {

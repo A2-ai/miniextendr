@@ -59,7 +59,9 @@ fn test_adapter_trait_array() {
         TomlValue::Integer(3),
     ]);
     assert!(RTomlOps::is_array(&arr));
-    assert_eq!(RTomlOps::array_len(&arr), Some(3));
+    assert_eq!(RTomlOps::array_len(&arr), Some(3_usize));
+    assert_eq!(RTomlOps::array_len(&TomlValue::Array(Vec::new())), Some(0));
+    assert_eq!(RTomlOps::array_len(&TomlValue::String(String::new())), None);
 }
 
 #[test]

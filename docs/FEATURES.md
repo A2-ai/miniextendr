@@ -295,6 +295,13 @@ JSON string serialization via `serde_json`. Implies `serde`.
 - `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling` configuration
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
+- `RJsonBridge` converts serializable structs to native R values and back.
+  Use `value.to_r_list()?` to propagate serialization errors, including
+  unsupported map keys. Both directions return the error message as a string.
+
+The JSON and TOML adapters return `Option<usize>` from `array_len()`.
+An empty array gives `Some(0)`. Other shapes give `None`. Returning the
+length to R uses an integer when it fits and a double for a longer array.
 
 ### `toml`
 

@@ -605,7 +605,7 @@ pub trait RTomlOps {
     fn as_bool(&self) -> Option<bool>;
 
     /// Get array length if this is an array.
-    fn array_len(&self) -> Option<i32>;
+    fn array_len(&self) -> Option<usize>;
 
     /// Get table keys if this is a table.
     fn table_keys(&self) -> Vec<String>;
@@ -676,9 +676,8 @@ impl RTomlOps for TomlValue {
         TomlValue::as_bool(self)
     }
 
-    fn array_len(&self) -> Option<i32> {
-        TomlValue::as_array(self)
-            .map(|arr| i32::try_from(arr.len()).expect("array length exceeds i32"))
+    fn array_len(&self) -> Option<usize> {
+        TomlValue::as_array(self).map(Vec::len)
     }
 
     fn table_keys(&self) -> Vec<String> {

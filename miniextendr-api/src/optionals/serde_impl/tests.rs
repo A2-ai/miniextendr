@@ -185,7 +185,15 @@ fn json_value_adapter_string() {
 fn json_value_adapter_array() {
     let v = serde_json::json!([1, 2, 3]);
     assert!(RJsonValueOps::is_array(&v));
-    assert_eq!(RJsonValueOps::array_len(&v), Some(3));
+    assert_eq!(RJsonValueOps::array_len(&v), Some(3_usize));
+    assert_eq!(
+        RJsonValueOps::array_len(&JsonValue::Array(Vec::new())),
+        Some(0)
+    );
+    assert_eq!(
+        RJsonValueOps::array_len(&JsonValue::String(String::new())),
+        None
+    );
 }
 
 #[test]
@@ -298,7 +306,42 @@ fn discriminant_coverage() {
 }
 // endregion
 
-// region: RJsonBridge roundtrip tests (pure Rust, no R runtime)
+// region: RJsonBridge roundtrip tests
+
+#[test]
+fn bridge_returns_the_serializers_error_for_non_string_keys() {
+    let bad_keys = std::collections::BTreeMap::from([((3, 5), 6)]);
+    let error = serde_json::to_value(&bad_keys).unwrap_err();
+    assert_eq!(bad_keys.to_r_list().unwrap_err(), error.to_string());
+}
+
+#[test]
+fn bridge_preserves_custom_serialization_errors() {
+    #[derive(Deserialize)]
+    struct Refuse;
+
+    impl Serialize for Refuse {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("deliberate refusal"))
+        }
+    }
+
+    assert_eq!(Refuse.to_r_list().unwrap_err(), "deliberate refusal");
+}
+
+#[cfg(not(miri))]
+#[test]
+fn bridge_roundtrips_a_named_r_list() {
+    crate::tests::with_r_thread(|| {
+        let original = TestStruct {
+            name: "bridge".into(),
+            value: 42,
+            enabled: true,
+        };
+        let list = crate::Preserved::new(original.to_r_list().unwrap());
+        assert_eq!(TestStruct::from_r_list(*list).unwrap(), original);
+    });
+}
 
 #[test]
 fn bridge_to_value_roundtrip() {
