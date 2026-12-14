@@ -19,6 +19,10 @@ macro_rules! probe {
             type Error = SexpError;
             const NATIVE_BORROW: Option<NativeBorrow> = <$borrow>::NATIVE_BORROW;
 
+            // This probe advertises a borrow to exercise preflight but
+            // never returns a value containing a reference.
+            fn __mx_call_witness(_: &()) -> impl Sized {}
+
             fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
                 panic!("argument conversion reached");
             }

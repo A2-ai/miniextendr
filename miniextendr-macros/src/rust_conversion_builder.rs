@@ -592,9 +592,26 @@ impl RustConversionBuilder {
         pat_type: &syn::PatType,
         sexp_ident: &syn::Ident,
     ) -> Vec<TokenStream> {
+        let mut bind = None;
+        if let syn::Pat::Ident(pat) = pat_type.pat.as_ref() {
+            let mutable = crate::type_inspect::is_mutable_reference(
+                &pat_type.ty,
+                self.explicit_conversion(pat_type),
+            );
+            if mutable
+                && let Some(stmt) =
+                    crate::type_inspect::static_rooted_view_binding(&pat.ident, &pat_type.ty)
+            {
+                return vec![stmt];
+            }
+            if mutable || self.converts_plainly(pat_type) {
+                bind = Some(bind_call(&pat.ident));
+            }
+        }
         self.non_na_check(pat_type, sexp_ident)
             .into_iter()
             .chain(self.conversion_stmts(pat_type, sexp_ident))
+            .chain(bind)
             .chain(self.marker_rebind(pat_type))
             .collect()
     }
@@ -951,6 +968,13 @@ impl RustConversionBuilder {
                         span,
                     );
                     let mut stmts = either_arm_guards(&param_name, ty);
+                    if crate::type_inspect::choice_layers(ty)
+                        .either_right
+                        .is_some()
+                    {
+                        let scope = choice_scope();
+                        stmts.push(quote! { let #scope = (); });
+                    }
                     stmts.push(stmt);
                     return stmts;
                 }
@@ -1041,10 +1065,17 @@ impl RustConversionBuilder {
                 let stmt = match coercion_mapping {
                     Some(mapping) => {
                         let try_expr = match mapping.coerced_type() {
-                            // `Missing<T>` included: its own impl reads the sentinel.
-                            None => quote_spanned! {span=>
-                                ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
-                            },
+                            // Numeric coercion uses the regular converter, including
+                            // for Missing<T>. A numeric name may resolve to an alias.
+                            None => {
+                                let read = quote_spanned! {span=>
+                                    ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
+                                };
+                                return vec![
+                                    Self::conversion_stmt(read, &ctx, ident, ty, span),
+                                    bind_call(ident),
+                                ];
+                            }
                             Some(coerced) => {
                                 let read = quote_spanned! {span=>
                                     <#coerced as ::miniextendr_api::from_r::TryFromSexpCoerced>::try_from_sexp_coerced
@@ -1307,6 +1338,43 @@ pub(crate) fn two_pass_alias_guard(
     }
 }
 
+/// Limit an inferred or aliased borrow to this wrapper. In particular a generic
+/// parameter with a `'static` bound must fail even without a literal `'static`
+/// in its argument type. A named local avoids promotion of `&()` to static.
+pub(crate) fn bind_call(ident: &syn::Ident) -> TokenStream {
+    let scope = quote::format_ident!(
+        "__mx_scope_{}",
+        crate::naming::unraw(ident),
+        span = proc_macro2::Span::mixed_site()
+    );
+    let expr = bind_call_expr(
+        ident,
+        &scope,
+        quote!(::miniextendr_api::trait_abi::signature::Argument),
+    );
+    quote! {
+        let #scope = ();
+        let #ident = #expr;
+    }
+}
+
+/// Bind a value and check its conversion proof together, so no unconstrained
+/// copy of the value reaches the user function.
+fn bind_call_expr(ident: &syn::Ident, scope: &syn::Ident, argument: TokenStream) -> TokenStream {
+    quote! {{
+        #[allow(unused_imports)]
+        use ::miniextendr_api::from_r::__MxBindCall as _;
+        ::miniextendr_api::from_r::__mx_require_call(
+            #argument::of(&#ident)
+                .__mx_bind_call(&#scope, #ident)
+        )
+    }}
+}
+
+fn choice_scope() -> syn::Ident {
+    quote::format_ident!("__mx_choice_scope", span = proc_macro2::Span::mixed_site())
+}
+
 /// [`try_from_sexp`] of an argument whose alias check may have prepared it
 /// (#1504): the conversion reads the [`prepared_binding`] the check left.
 fn prepared_conversion(
@@ -1492,6 +1560,36 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
     )
 }
 
+/// Use precisely the same leaves for the assertions and the borrow binder.
+/// The whole nested `Either` reads only character input if both sides do,
+/// but the guard rejects even a single character-only leaf.
+fn either_arm_leaves(ty: &syn::Type) -> Vec<&syn::Type> {
+    fn leaves<'a>(ty: &'a syn::Type, out: &mut Vec<&'a syn::Type>) {
+        match crate::type_inspect::either_arms(ty) {
+            Some((left, right)) => {
+                leaves(left, out);
+                leaves(right, out);
+            }
+            None => out.push(ty),
+        }
+    }
+
+    let mut arms = Vec::new();
+    leaves(ty, &mut arms);
+    arms
+}
+
+fn choice_argument(right: &syn::Type) -> TokenStream {
+    let arms = either_arm_leaves(right);
+    quote! {
+        ::miniextendr_api::match_arg::ChoiceArgument::<{
+            #[allow(unused_imports)]
+            use ::miniextendr_api::match_arg::EitherArmProbeFallback as _;
+            #(::miniextendr_api::match_arg::EitherArmProbe::<#arms>::CHARACTER_ONLY)||*
+        }>
+    }
+}
+
 /// One compile-time assertion per leaf of the `R` arm of an `Either` choice
 /// parameter `param` of type `ty` (nested `Either`s on the `R` side peeled):
 /// compilation fails when the leaf's `TryFromSexp` is `CHARACTER_ONLY`, since
@@ -1503,23 +1601,12 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
 /// `const _` assertion), spanned on the leaf: the assertion is evaluated by
 /// `cargo check` too, and the error points at the arm.
 fn either_arm_guards(param: &str, ty: &syn::Type) -> Vec<TokenStream> {
-    fn leaves<'a>(ty: &'a syn::Type, out: &mut Vec<&'a syn::Type>) {
-        match crate::type_inspect::either_arms(ty) {
-            Some((left, right)) => {
-                leaves(left, out);
-                leaves(right, out);
-            }
-            None => out.push(ty),
-        }
-    }
-
     let Some(right) = crate::type_inspect::choice_layers(ty).either_right else {
         return Vec::new();
     };
     let nested = crate::type_inspect::either_arms(right).is_some();
-    let mut arms = Vec::new();
-    leaves(right, &mut arms);
-    arms.into_iter()
+    either_arm_leaves(right)
+        .into_iter()
         .map(|leaf| {
             let shown = crate::type_inspect::type_display(leaf);
             let arm = if nested {
@@ -1608,8 +1695,16 @@ impl LayeredValue {
                         .wrap_ok(quote! { ::miniextendr_api::match_arg_null_or(#sexp, #inner) }),
                     ChoiceLayer::Either(right) => {
                         let right = crate::type_inspect::erase_lifetimes(right);
+                        // Only the right arm uses TryFromSexp. The chosen
+                        // left side may not even implement that trait.
+                        let value = quote::format_ident!(
+                            "__mx_right",
+                            span = proc_macro2::Span::mixed_site()
+                        );
+                        let bind = bind_call_expr(&value, &choice_scope(), choice_argument(&right));
                         quote! {
                             ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
+                                .map(|either| either.map_right(|#value| #bind))
                         }
                     }
                 }

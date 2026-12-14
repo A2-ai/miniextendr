@@ -190,6 +190,11 @@ pub(crate) fn argument(
         }
         None => {}
     }
+    if crate::type_inspect::is_mutable_reference(ty, convert)
+        && let Some(stmt) = crate::type_inspect::static_rooted_view_binding(name, ty)
+    {
+        return stmt;
+    }
     let (setup, binding, mut read_ty, mut conversion, rooted) = if let Some(mutable) =
         crate::type_inspect::self_ref_mutability(ty)
     {
@@ -259,6 +264,8 @@ pub(crate) fn argument(
             quote! { #target.convert_prepared(#prepared, #input) }
         };
     }
+    let bind = (!rooted && crate::type_inspect::self_ref_mutability(ty).is_none())
+        .then(|| crate::rust_conversion_builder::bind_call(name));
     let err_arm = crate::rust_conversion_builder::shim_conversion_err_arm(
         &r_name,
         ty,
@@ -271,6 +278,7 @@ pub(crate) fn argument(
             ::core::result::Result::Ok(value) => value,
             #err_arm
         };
+        #bind
     }
 }
 

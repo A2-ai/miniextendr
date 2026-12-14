@@ -1015,6 +1015,27 @@ where
     }
 }
 
+/// Select the argument witness after the `Either` choice guard. A rejected
+/// arm, including one with a rejected nested leaf, already fails its const
+/// assertion. Use the same fallback as a missing conversion to avoid a second
+/// error from binding an impossible borrow (such as `&'static str`).
+#[doc(hidden)]
+pub struct ChoiceArgument<const REJECTED: bool>;
+
+impl ChoiceArgument<false> {
+    /// Bind an accepted arm exactly like any other converted argument.
+    pub fn of<T>(value: &T) -> crate::trait_abi::signature::Argument<T> {
+        crate::trait_abi::signature::Argument::of(value)
+    }
+}
+
+impl ChoiceArgument<true> {
+    /// Select `BindCall`'s fallback for `&Argument<T>`.
+    pub fn of<'a, T>(_: &T) -> &'a crate::trait_abi::signature::Argument<T> {
+        &crate::trait_abi::signature::Argument::NEW
+    }
+}
+
 /// Reads [`TryFromSexp::CHARACTER_ONLY`] of the `R` arm of an `Either<T, R>`
 /// choice parameter without requiring `R: TryFromSexp`.
 ///

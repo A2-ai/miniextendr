@@ -115,6 +115,10 @@ impl TryFromSexp for Vec<String> {
 ///
 /// **Warning:** `NA_character_` values are converted to empty string `""`.
 impl TryFromSexp for Vec<&'static str> {
+    fn __mx_call_witness(_: &()) -> impl Sized {
+        super::references::UNROOTED_STRING
+    }
+
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -130,6 +134,10 @@ impl TryFromSexp for Vec<&'static str> {
 
 /// Convert R character vector to `Vec<Option<&str>>`.
 impl TryFromSexp for Vec<Option<&'static str>> {
+    fn __mx_call_witness(_: &()) -> impl Sized {
+        super::references::UNROOTED_STRING
+    }
+
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 

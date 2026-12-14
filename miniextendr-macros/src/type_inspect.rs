@@ -315,9 +315,19 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
 /// the references, their `Option`s, and `Vec`s of either (nested `Vec`s too).
 /// An explicit shared `convert` reference, including a type alias, also borrows its root.
 pub(crate) fn is_rooted_reference(ty: &syn::Type, convert: bool) -> bool {
+    native_reference(ty, convert, false)
+}
+
+/// Mutable references still require the wrapper's alias preflight. Tie
+/// the result of that conversion to the call separately from shared roots.
+pub(crate) fn is_mutable_reference(ty: &syn::Type, convert: bool) -> bool {
+    native_reference(ty, convert, true)
+}
+
+fn native_reference(ty: &syn::Type, convert: bool, mutable: bool) -> bool {
     if convert {
         return crate::externalptr_args::conversion_reference(ty)
-            .is_some_and(|reference| reference.mutability.is_none());
+            .is_some_and(|reference| reference.mutability.is_some() == mutable);
     }
     let mut ty = optional_inner_type(ty).unwrap_or(ty);
     while let syn::Type::Path(path) = ty
@@ -334,7 +344,7 @@ pub(crate) fn is_rooted_reference(ty: &syn::Type, convert: bool) -> bool {
     let syn::Type::Reference(reference) = ty else {
         return false;
     };
-    if reference.mutability.is_some() {
+    if reference.mutability.is_some() != mutable {
         return false;
     }
     match reference.elem.as_ref() {

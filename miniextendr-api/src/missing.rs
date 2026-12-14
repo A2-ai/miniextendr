@@ -300,6 +300,7 @@ where
     T: TryFromSexp,
     <T as TryFromSexp>::Error: Into<SexpError>,
 {
+    crate::from_r::forward_call_witness!(T);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = T::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = T::CHARACTER_ONLY;
 
