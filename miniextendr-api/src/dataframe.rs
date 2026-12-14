@@ -47,9 +47,12 @@ mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
 mod borrowed;
+#[cfg(feature = "rayon")]
 #[doc(hidden)]
-pub use borrowed::StringColumn;
+pub use borrowed::{BorrowedRowsProbe, BorrowedRowsSequential, ParallelBorrowedRows};
 pub use borrowed::{DataFrameRowBorrow, DataFrameRowSplitBorrow};
+#[doc(hidden)]
+pub use borrowed::{StringColumn, adopt_column_list};
 
 /// The generated struct tag is constant. The string writer interns it on
 /// the first row and reuses the character in the protected output vector.
@@ -57,9 +60,6 @@ pub use borrowed::{DataFrameRowBorrow, DataFrameRowSplitBorrow};
 pub fn repeated_tag(tag: &'static str, len: usize) -> SEXP {
     crate::into_r::str_iter_to_strsxp(std::iter::repeat_n(tag, len))
 }
-#[cfg(feature = "rayon")]
-#[doc(hidden)]
-pub use borrowed::{BorrowedRowsProbe, BorrowedRowsSequential, ParallelBorrowedRows};
 
 // region: Error type
 

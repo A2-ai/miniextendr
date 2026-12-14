@@ -1,0 +1,17 @@
+error: expected a Rust type path in `remote`
+ --> tests/ui/derive_dataframe_remote_invalid.rs:5:22
+  |
+5 | #[dataframe(remote = "not a type")]
+  |                      ^^^^^^^^^^^^
+
+error: expected a type path in a string literal for `remote`
+ --> tests/ui/derive_dataframe_remote_invalid.rs:9:22
+  |
+9 | #[dataframe(remote = std::ops::Range)]
+  |                      ^^^^^^^^^^^^^^^
+
+error: duplicate `remote`
+  --> tests/ui/derive_dataframe_remote_invalid.rs:13:29
+   |
+13 | #[dataframe(remote = "Foo", remote = "Bar")]
+   |                             ^^^^^^^^^^^^^^
