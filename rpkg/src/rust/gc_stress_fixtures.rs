@@ -6778,6 +6778,27 @@ fn check_pending_list(list: SEXP, tag: i32, path: &str) {
     }
 }
 
+/// Bulk field reads keep the new list alive after its owner goes away.
+#[miniextendr(noexport)]
+pub fn gc_stress_sidecar_list() {
+    use miniextendr_api::externalptr::{ExternalPtr, Sidecar, SidecarReceiver};
+
+    let ptr = ExternalPtr::new(SidecarPendingHost {
+        items: Sidecar::new(SEXP::nil()),
+        tag: Sidecar::new(41),
+    });
+    ptr.borrow_mut().items = Sidecar::new(pending_list(42));
+    // SAFETY: the owner roots its pointer through the synchronous read.
+    let out = unsafe {
+        let receiver = SidecarReceiver::<SidecarPendingHost>::resolve(ptr.as_sexp());
+        OwnedProtect::new(receiver.get_all(&[0, 1]))
+    };
+    drop(ptr);
+    churn_pending_shapes();
+    check_pending_list(out.vector_elt(0), 42, "as.list");
+    assert_eq!(out.vector_elt(1).integer_elt(0), 41);
+}
+
 /// Builds `SidecarPendingHost`s whose `Sidecar<SEXP>` holds a fresh list,
 /// churns the GC, wraps them and reads the list back. Each pending list is
 /// reachable only through its `Sidecar` until it sits in a slot:

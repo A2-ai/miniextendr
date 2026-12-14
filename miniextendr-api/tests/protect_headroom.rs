@@ -263,6 +263,33 @@ fn named_ints() -> Vec<(String, i32)> {
 }
 
 #[test]
+fn sidecar_list() {
+    use miniextendr_api::externalptr::{ExternalPtr, Sidecar, SidecarReceiver};
+
+    #[derive(miniextendr_api::ExternalPtr)]
+    struct Host {
+        #[r_data]
+        item: Sidecar<i32>,
+    }
+
+    with_r(|| {
+        let ptr = ExternalPtr::new(Host {
+            item: Sidecar::new(42),
+        });
+        // Repeat a slot to exercise N output writes without generating N
+        // accessors. The owner and index list are built outside the harness.
+        let indices = vec![0; N];
+        let count = under_headroom(|| {
+            let receiver = unsafe { SidecarReceiver::<Host>::resolve(ptr.as_sexp()) };
+            let list = receiver.get_all(&indices);
+            assert_eq!(list.vector_elt(list.xlength() - 1).integer_elt(0), 42);
+            list.len()
+        });
+        assert_eq!(count, N);
+    });
+}
+
+#[test]
 fn list_from_values() {
     with_r(|| {
         let values = ints();
