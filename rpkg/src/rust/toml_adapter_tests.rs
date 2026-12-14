@@ -127,13 +127,12 @@ pub fn toml_get_string(input: String, key: &str) -> Option<String> {
 /// @param input TOML string containing an array of tables.
 /// @param key Key name of the array of tables.
 #[miniextendr]
-pub fn toml_array_count(input: String, key: &str) -> i32 {
-    let v = toml_from_str(&input).unwrap();
-    v.as_table()
+pub fn toml_array_count(input: String, key: &str) -> Result<usize, miniextendr_api::SexpError> {
+    let v = toml_from_str(&input)?;
+    Ok(v.as_table()
         .and_then(|t| t.get(key))
-        .and_then(|v| v.as_array())
-        .map(|a| a.len() as i32)
-        .unwrap_or(0)
+        .and_then(RTomlOps::array_len)
+        .unwrap_or(0))
 }
 
 // endregion

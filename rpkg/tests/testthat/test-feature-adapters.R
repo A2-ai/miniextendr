@@ -1028,7 +1028,12 @@ test_that("toml_get_string extracts string by key", {
 test_that("toml_array_count counts array entries", {
   skip_if_missing_feature("toml")
   input <- '[[items]]\nname = "a"\n\n[[items]]\nname = "b"\n\n[[items]]\nname = "c"'
-  expect_equal(toml_array_count(input, "items"), 3L)
+  expect_identical(toml_array_count(input, "items"), 3L)
+  expect_identical(toml_array_count(input, "missing"), 0L)
+  err <- tryCatch(toml_array_count("invalid =", "items"), error = identity)
+  expect_s3_class(err, "rust_error")
+  expect_identical(err$kind, "result_err")
+  expect_match(conditionMessage(err), "invalid TOML")
 })
 
 # =============================================================================
@@ -1423,9 +1428,9 @@ test_that("json_is_null identifies null", {
 
 test_that("json_array_len returns array length", {
   skip_if_missing_feature("serde_json")
-  expect_equal(json_array_len(list(1L, 2L, 3L)), 3L)
+  expect_identical(json_array_len(list(1L, 2L, 3L)), 3L)
   # Non-array returns 0
-  expect_equal(json_array_len(list(a = 1L)), 0L)
+  expect_identical(json_array_len(list(a = 1L)), 0L)
 })
 
 test_that("json_from_key_values builds JSON object string", {

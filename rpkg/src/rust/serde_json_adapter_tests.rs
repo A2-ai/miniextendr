@@ -87,8 +87,8 @@ pub fn json_is_null(value: JsonValue) -> bool {
 /// Get the length of a JSON array, or 0 if not an array.
 /// @param value JSON value from R.
 #[miniextendr]
-pub fn json_array_len(value: JsonValue) -> i32 {
-    value.as_array().map(|a| a.len() as i32).unwrap_or(0)
+pub fn json_array_len(value: JsonValue) -> usize {
+    value.array_len().unwrap_or(0)
 }
 
 /// Serialize a map from key-value pairs to JSON string.
