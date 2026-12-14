@@ -1733,23 +1733,62 @@ pub fn derive_dataframe_row(input: DeriveInput) -> syn::Result<TokenStream> {
 // behind `from_rows_par` carry conditional bounds
 // (`crate::naming::conditional_bound_lifetime`) instead.
 
-/// `where` clause: `where_clause`'s predicates, then `for<'__mx_cond> ty: bound`
-/// for each `(ty, bound)` pair.
+/// Keep the user's predicates and defer each conditional bound to use.
 pub(super) fn conditional_where(
-    where_clause: Option<&syn::WhereClause>,
+    generics: &syn::Generics,
     bounds: &[(TokenStream, TokenStream)],
 ) -> TokenStream {
-    let binder = crate::naming::conditional_bound_lifetime();
-    let mut preds: Vec<TokenStream> = where_clause
+    let mut preds: Vec<TokenStream> = generics
+        .where_clause
+        .as_ref()
         .into_iter()
         .flat_map(|wc| wc.predicates.iter())
         .map(|p| quote! { #p })
         .collect();
-    preds.extend(
-        bounds
-            .iter()
-            .map(|(ty, bound)| quote! { for<#binder> #ty: #bound }),
-    );
+    // Obligations on &'a str and &'b str confuse trait selection (E0283),
+    // even behind type aliases. Bind the row lifetimes locally in each
+    // predicate, preserving distinct lifetimes within one type. Leave
+    // the actual columns, arguments and results alone.
+    struct BindLifetimes<'a> {
+        generics: &'a syn::Generics,
+        binders: Vec<syn::Lifetime>,
+    }
+    impl syn::visit_mut::VisitMut for BindLifetimes<'_> {
+        fn visit_lifetime_mut(&mut self, lifetime: &mut syn::Lifetime) {
+            if let Some(i) = self
+                .generics
+                .lifetimes()
+                .position(|p| p.lifetime == *lifetime)
+            {
+                *lifetime = self.binders[i].clone();
+            }
+        }
+    }
+
+    // Even a concrete type needs one binder to defer its bound.
+    let count = generics.lifetimes().count();
+    let binders = (0usize..)
+        .map(|i| {
+            let mut binder = crate::naming::conditional_bound_lifetime();
+            if i != 0 {
+                binder.ident = format_ident!("{}_{}", binder.ident, i);
+            }
+            binder
+        })
+        .filter(|binder| !generics.lifetimes().any(|p| p.lifetime == *binder))
+        .take(count.max(1))
+        .collect();
+    let mut lifetimes = BindLifetimes { generics, binders };
+    let binders = &lifetimes.binders;
+    let prefix = quote! { for<#(#binders),*> };
+    preds.extend(bounds.iter().map(|(ty, bound)| {
+        if count == 0 {
+            return quote! { #prefix #ty: #bound };
+        }
+        let mut ty: syn::Type = syn::parse_quote!(#ty);
+        syn::visit_mut::VisitMut::visit_type_mut(&mut lifetimes, &mut ty);
+        quote! { #prefix #ty: #bound }
+    }));
     if preds.is_empty() {
         TokenStream::new()
     } else {
@@ -1805,15 +1844,15 @@ pub(super) fn companion_debug_clone(
     generics: &syn::Generics,
     fields: &[(syn::Ident, TokenStream)],
 ) -> TokenStream {
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    let (impl_generics, ty_generics, _) = generics.split_for_impl();
     let bounds = |bound: TokenStream| -> Vec<(TokenStream, TokenStream)> {
         fields
             .iter()
             .map(|(_, ty)| (ty.clone(), bound.clone()))
             .collect()
     };
-    let debug_where = conditional_where(where_clause, &bounds(quote! { ::core::fmt::Debug }));
-    let clone_where = conditional_where(where_clause, &bounds(quote! { ::core::clone::Clone }));
+    let debug_where = conditional_where(generics, &bounds(quote! { ::core::fmt::Debug }));
+    let clone_where = conditional_where(generics, &bounds(quote! { ::core::clone::Clone }));
     let df_name_str = df_name.to_string();
     let idents: Vec<&syn::Ident> = fields.iter().map(|(ident, _)| ident).collect();
     let names: Vec<String> = idents
@@ -1852,8 +1891,8 @@ pub(super) fn parallel_columns_impl(
     bounds: &[(TokenStream, TokenStream)],
     body: TokenStream,
 ) -> TokenStream {
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
-    let where_tokens = conditional_where(where_clause, bounds);
+    let (impl_generics, ty_generics, _) = generics.split_for_impl();
+    let where_tokens = conditional_where(generics, bounds);
     quote! {
         // The `#[cfg(feature = "rayon")]` gate lives on the api-side macro
         // (evaluated against miniextendr-api's own features), not here —
@@ -2874,7 +2913,7 @@ fn derive_struct_dataframe(
         }
     }
     let borrowed_column_list = column_list_body(&borrowed_local, quote! { __mx_len }, true);
-    let borrow_where = conditional_where(where_clause, &borrow_bounds);
+    let borrow_where = conditional_where(&input.generics, &borrow_bounds);
     let borrow_impl = quote! {
         #[automatically_derived]
         #[allow(unused_lifetimes)]
@@ -3513,7 +3552,7 @@ fn derive_struct_dataframe(
             .iter()
             .map(|(_, ty)| (quote! { #ty }, quote! { ::core::default::Default }))
             .collect();
-        let iter_where = conditional_where(where_clause, &skip_bounds);
+        let iter_where = conditional_where(&input.generics, &skip_bounds);
 
         quote! {
             #vis struct #iterator_name #impl_generics #where_clause {
