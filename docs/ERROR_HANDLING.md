@@ -101,7 +101,10 @@ parse_number("abc")   # Error: "Parse error: invalid digit found in string"
 By default an `Err` is a bare `rust_error` whose message is the error's
 `Debug` rendering. Implement `RConditionData` on the error type (or return
 `RError`) to raise a custom class vector plus structured fields (`e$value`)
-that `tryCatch()` can dispatch on, while keeping `?` composition in Rust. See
+that `tryCatch()` can dispatch on, while keeping `?` composition in Rust.
+With `#[derive(RCondition)]` and `#[condition(message = "...")]`, an error
+type can supply its own message for both a `Result` return and an argument
+conversion without implementing `Debug` or `Display`. See
 [CONDITIONS.md](CONDITIONS.md#classed-result-errors-with-rconditiondata-and-rerror).
 
 ### Custom Error Types

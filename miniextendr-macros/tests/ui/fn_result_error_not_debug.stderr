@@ -1,0 +1,9 @@
+error[E0277]: the `Result` error `OpaqueError` has no message for R
+ --> tests/ui/fn_result_error_not_debug.rs:7:1
+  |
+7 | #[miniextendr]
+  | ^^^^^^^^^^^^^^ derive `Debug` or implement `RConditionData` for `OpaqueError`
+  |
+  = help: the trait `ResultError<OpaqueError>` is not implemented for `&OpaqueError`
+  = note: the `serde` feature also accepts errors implementing both `Serialize` and `Display`
+  = note: this error originates in the macro `::miniextendr_api::__mx_result_err_parts` which comes from the expansion of the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
