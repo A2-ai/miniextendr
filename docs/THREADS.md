@@ -176,6 +176,32 @@ threads at compile time.
 
 See [Receiving ALTREP from R](ALTREP_SEXP.md) for the full guide.
 
+## Checking for interrupts
+
+In a long-running `#[miniextendr]` function or method, call
+`miniextendr_api::check_user_interrupt()` **on R's main thread** between
+bounded chunks of work. The `#[miniextendr(check_interrupt)]` attribute
+checks once before the body takes borrows. For work on another thread, check
+in the main-thread pump and have the worker stop on a failed send.
+
+Choose a chunk by the longest time you can spend away from R. For example,
+polling every 10 ms of work gives R about 100 chances per second to process
+a pending interrupt. Measure the slowest chunk, including blocking calls.
+One idle poll took about 23 ns on an M3 Max with R 4.6.1
+([measurement and host checks](../miniextendr-bench/BENCH_RESULTS_2026-12-14-interrupt.md)).
+Processing events, unwinding and joining a worker can take longer.
+
+R owns interrupt delivery. Its calling handlers can run **while Rust borrows
+are still active**. If the check leaves the call, the Rust frames unwind
+before the caller's exiting `tryCatch(interrupt = ...)` handler or restart
+runs. R can defer delivery under `suspendInterrupts()` until a later check.
+An R error raised during event processing follows the error path. Neither
+package in a cross-package View call needs a special interrupt feature.
+
+Use the protected check in Rust. Calling `R_CheckUserInterrupt` directly
+can jump past destructors. In standalone embeddings without a miniextendr
+unwind boundary the protected check turns an R exit into a Rust panic.
+
 ## Progress from a worker thread (`WorkerPump`)
 
 A long computation that should report as it goes (a progress bar, a log

@@ -12,6 +12,22 @@ use miniextendr_api::miniextendr;
 
 // region: Standalone functions
 
+// The parent sends SIGINT after we enter Rust and before the first check.
+// R's evaluator cannot consume the signal between those two events.
+#[miniextendr(noexport)]
+pub fn checkpoint_after_signal(ready: &str, sent: &str) {
+    std::fs::write(ready, []).expect("create interrupt-test marker");
+    let start = std::time::Instant::now();
+    while !std::path::Path::new(sent).exists() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "timed out waiting for SIGINT"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    miniextendr_api::check_user_interrupt();
+}
+
 /// Standalone function that panics -- error_in_r catches this.
 ///
 /// @export
