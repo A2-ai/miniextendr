@@ -507,7 +507,7 @@ fn test_layered_choice_decoders() {
     let decoder = |ty: &str, leaf: ChoiceLeaf| {
         let ty: syn::Type = syn::parse_str(ty).unwrap();
         let sexp = syn::Ident::new("s", proc_macro2::Span::call_site());
-        layered_choice_expr(&ty, leaf, &sexp, proc_macro2::Span::call_site())
+        layered_choice_expr(&ty, leaf, &sexp, proc_macro2::Span::call_site(), None)
             .to_string()
             .replace(' ', "")
     };

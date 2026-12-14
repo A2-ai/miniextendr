@@ -112,11 +112,19 @@ impl<T> Argument<T> {
     }
 
     /// Convert an argument the alias check may have prepared.
-    pub fn convert_prepared(&self, prepared: Prepared<'_, T>, input: SEXP) -> Result<T, T::Error>
+    ///
+    /// # Safety
+    ///
+    /// Same rooting and alias requirements as [`crate::from_r::prepared::convert`].
+    pub unsafe fn convert_prepared(
+        &self,
+        prepared: Prepared<'_, T>,
+        input: SEXP,
+    ) -> Result<T, T::Error>
     where
         T: TryFromSexp,
     {
-        crate::from_r::prepared::convert(prepared, input)
+        unsafe { crate::from_r::prepared::convert(prepared, input) }
     }
 
     /// Convert a borrow whose lifetime is tied to the wrapper's root.
@@ -125,6 +133,30 @@ impl<T> Argument<T> {
         T: TryFromRoot<'a>,
     {
         T::try_from_root(input)
+    }
+
+    /// Retain the children of an inferred shared list before alias checks.
+    pub fn retain<'a>(&self, input: Root<'a>) -> Prepared<'a, T, T::Error>
+    where
+        T: TryFromRoot<'a> + 'a,
+    {
+        crate::from_r::prepared::retain(input)
+    }
+
+    /// Convert that list after the retained children have been checked.
+    ///
+    /// # Safety
+    ///
+    /// Same requirements as [`crate::from_r::prepared::convert_rooted`].
+    pub unsafe fn convert_rooted<'a>(
+        &self,
+        prepared: Prepared<'_, T, T::Error>,
+        input: Root<'a>,
+    ) -> Result<T, T::Error>
+    where
+        T: TryFromRoot<'a>,
+    {
+        unsafe { crate::from_r::prepared::convert_rooted(prepared, input) }
     }
 
     /// Refuse, when the wrapper is compiled, a `convert` argument taken as

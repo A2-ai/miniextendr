@@ -150,6 +150,17 @@ where
     fn try_from_root(root: crate::Root<'a>) -> Result<Self, Self::Error> {
         <Option<T> as crate::TryFromRoot<'a>>::try_from_root(root).map(Self)
     }
+
+    fn __mx_retain(
+        root: crate::Root<'a>,
+        elements: &mut crate::from_r::prepared::Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, T>
+    where
+        Self: 'a,
+    {
+        let finish = <Option<T> as crate::TryFromRoot<'a>>::__mx_retain(root, elements);
+        move || finish().map(Self)
+    }
 }
 
 // region: serde

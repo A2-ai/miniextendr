@@ -18,7 +18,7 @@
 //! `Either` paths need neither the closure nor the list.
 
 use crate::from_r::{NativeBorrow, SexpError, TryFromSexp};
-use crate::{Root, SEXP};
+use crate::{Root, SEXP, TryFromRoot};
 
 /// The arms a prepared conversion took through nested `Either`s, outermost
 /// first: bit `k` is the arm at depth `k` (set for the right arm).
@@ -84,16 +84,19 @@ pub enum Prepared<'call, T, E = <T as TryFromSexp>::Error> {
     },
     /// A container with borrowing elements. Each element keeps its own
     /// preparation until the second pass has checked the selected inputs.
-    Container {
-        /// The remaining borrows, flattened in position order.
-        elements: Elements<'call>,
-        /// Build the container once all its borrows have been checked.
-        finish: Box<dyn FnOnce() -> Result<T, E> + 'call>,
-    },
+    Container(Container<'call, T, E>),
     /// The arm could not be learned without building a reference: it
     /// converts after the check, which takes `borrow` (every arm it may
     /// still take).
     Undecided(Option<NativeBorrow>),
+}
+
+/// Keep the materializer inseparable from the inputs it will borrow.
+/// Only this crate may invoke it, after checking those inputs.
+#[doc(hidden)]
+pub struct Container<'call, T, E> {
+    pub(crate) elements: Elements<'call>,
+    pub(crate) finish: Box<dyn FnOnce() -> Result<T, E> + 'call>,
 }
 
 impl<T: TryFromSexp> Prepared<'_, T> {
@@ -120,7 +123,7 @@ impl<'call, T, E> Prepared<'call, T, E> {
     /// declared metadata.
     pub fn borrow(&self, declared: Option<NativeBorrow>) -> Option<NativeBorrow> {
         match self {
-            Self::Unprepared | Self::Container { .. } => declared,
+            Self::Unprepared | Self::Container(_) => declared,
             Self::Ready(_) | Self::Failed(_) => None,
             Self::Deferred { borrow, .. } | Self::Undecided(borrow) => *borrow,
         }
@@ -130,7 +133,7 @@ impl<'call, T, E> Prepared<'call, T, E> {
     /// container's declared shape. Each position represents one conversion.
     pub fn selected(&self) -> Option<&[Input<'call>]> {
         match self {
-            Self::Container { elements, .. } => Some(&elements.inputs),
+            Self::Container(container) => Some(&container.elements.inputs),
             _ => None,
         }
     }
@@ -151,10 +154,10 @@ impl<'call, T, E> Prepared<'call, T, E> {
             Self::Unprepared => Prepared::Unprepared,
             Self::Ready(v) => Prepared::Ready(value(v)),
             Self::Failed(e) => Prepared::Failed(error(e)),
-            Self::Container { elements, finish } => Prepared::Container {
+            Self::Container(Container { elements, finish }) => Prepared::Container(Container {
                 elements,
                 finish: Box::new(move || finish().map(value).map_err(error)),
-            },
+            }),
             Self::Deferred { borrow, arms } => Prepared::Deferred { borrow, arms },
             Self::Undecided(borrow) => Prepared::Undecided(borrow),
         }
@@ -175,7 +178,7 @@ impl<'call, T, E> Prepared<'call, T, E> {
                 None => Prepared::Undecided(either),
             },
             Self::Undecided(borrow) => Prepared::Undecided(borrow),
-            Self::Unprepared | Self::Failed(_) | Self::Container { .. } => {
+            Self::Unprepared | Self::Failed(_) | Self::Container(_) => {
                 unreachable!("only a ready or deferred arm records a path")
             }
         }
@@ -183,17 +186,61 @@ impl<'call, T, E> Prepared<'call, T, E> {
 }
 
 /// Convert an argument that a generated wrapper's alias check may have
-/// prepared. Call it only after the check: a deferred arm builds its
-/// reference here.
+/// prepared. A deferred arm builds its reference here.
+///
+/// # Safety
+///
+/// Use the original argument on R's main thread. Keep it and the preparation
+/// roots live through the last use of every resulting borrow. Check this
+/// preparation's inputs against one another and all competing borrows before
+/// conversion, and preserve exclusive access to mutable storage throughout.
+///
+/// ```compile_fail,E0133
+/// use miniextendr_api::{SEXP, from_r::prepared::{Prepared, convert}};
+/// fn bypass(input: SEXP) {
+///     let _ = convert::<Vec<&mut i32>>(Prepared::Unprepared, input);
+/// }
+/// ```
 #[doc(hidden)]
 #[inline]
-pub fn convert<T: TryFromSexp>(prepared: Prepared<'_, T>, sexp: SEXP) -> Result<T, T::Error> {
+pub unsafe fn convert<T: TryFromSexp>(
+    prepared: Prepared<'_, T>,
+    sexp: SEXP,
+) -> Result<T, T::Error> {
     match prepared {
         Prepared::Unprepared | Prepared::Undecided(_) => T::try_from_sexp(sexp),
         Prepared::Ready(value) => Ok(value),
-        Prepared::Container { finish, .. } => finish(),
+        Prepared::Container(container) => (container.finish)(),
         Prepared::Failed(error) => Err(error),
         Prepared::Deferred { arms, .. } => T::__mx_materialize(sexp, arms),
+    }
+}
+
+/// Retain a shared list's original children for both preflight and its
+/// lifetime-bound conversion. A `Root` alone never grants mutable access.
+#[doc(hidden)]
+pub fn retain<'a, T: TryFromRoot<'a> + 'a>(input: Root<'a>) -> Prepared<'a, T, T::Error> {
+    let mut elements = Elements::default();
+    let finish = Box::new(T::__mx_retain(input, &mut elements));
+    Prepared::Container(Container { elements, finish })
+}
+
+/// A rooted conversion can either use its retained inputs or start with
+/// the original call root, as it does for an ordinary list.
+///
+/// # Safety
+///
+/// As for [`convert`]. The preparation must be the one returned by [`retain`]
+/// for this root, or [`Prepared::Unprepared`] for an unselected argument.
+#[doc(hidden)]
+pub unsafe fn convert_rooted<'a, T: TryFromRoot<'a>>(
+    prepared: Prepared<'_, T, T::Error>,
+    input: Root<'a>,
+) -> Result<T, T::Error> {
+    match prepared {
+        Prepared::Container(container) => (container.finish)(),
+        Prepared::Unprepared => T::try_from_root(input),
+        _ => unreachable!("a rooted argument only retains children"),
     }
 }
 
@@ -299,11 +346,23 @@ where
     T::Error: Into<SexpError>,
 {
     pub(crate) fn finish(self) -> Result<T, SexpError> {
-        convert(self.prepared, self.input.get()).map_err(Into::into)
+        // SAFETY: the enclosing container retains this input and checks
+        // all of its borrows before invoking the materializer.
+        unsafe { convert(self.prepared, self.input.get()) }.map_err(Into::into)
     }
 }
 
 impl<'call> Elements<'call> {
+    pub(crate) fn retain(&mut self, root: Root<'call>, borrow: Option<NativeBorrow>) {
+        if let Some(borrow) = borrow {
+            self.inputs.push(Input {
+                root,
+                borrow,
+                excludes_previous: 0,
+            });
+        }
+    }
+
     /// An outer Either still has both choices when a borrowing field of
     /// its left container needs the actual conversion to decide.
     #[cfg(feature = "either")]
@@ -331,21 +390,15 @@ impl<'call> Elements<'call> {
         let mut prepared = T::__mx_prepare(input);
         match prepared {
             Prepared::Failed(error) => return Err(error.into()),
-            Prepared::Container {
+            Prepared::Container(Container {
                 ref mut elements, ..
-            } => {
+            }) => {
                 self.inputs.append(&mut elements.inputs);
                 self.undecided |= elements.undecided;
             }
             _ => {
                 self.undecided |= matches!(prepared, Prepared::Unprepared | Prepared::Undecided(_));
-                if let Some(borrow) = prepared.borrow(T::NATIVE_BORROW) {
-                    self.inputs.push(Input {
-                        root: input,
-                        borrow,
-                        excludes_previous: 0,
-                    });
-                }
+                self.retain(input, prepared.borrow(T::NATIVE_BORROW));
             }
         }
         Ok(Element { input, prepared })
@@ -377,10 +430,10 @@ impl<'call> Elements<'call> {
         if self.inputs.is_empty() && !self.undecided {
             Prepared::from_result(finish())
         } else {
-            Prepared::Container {
+            Prepared::Container(Container {
                 elements: self,
                 finish: Box::new(finish),
-            }
+            })
         }
     }
 }

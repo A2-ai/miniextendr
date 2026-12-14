@@ -134,7 +134,7 @@ fn alias_guard_emission() {
         ctx.build_alias_guard(&sexp_idents)
             .0
             .to_string()
-            .contains("needs_check")
+            .contains("needs_guard")
     );
 
     // A single parameter can hide a mutable list behind a type alias.
@@ -255,7 +255,7 @@ fn alias_guard_prepares_plainly_converted_parameters() {
     let guard = guard.to_string();
     for part in [
         "assert_or_select",
-        "NativeBorrow :: selects",
+        "NativeBorrow :: may_prepare",
         "__mx_prepare (unsafe { __mx_preparation_roots . rooted (arg_0) })",
         "assert_prepared",
         "Prepared :: Unprepared",
@@ -661,8 +661,8 @@ fn convert_on_a_native_reference_keeps_its_conversion() {
         // Without `convert` a mutable reference converts plainly, from the
         // state the alias check prepared (#1504); with it, directly.
         let mut plain = conversion_of_x(&ty, false);
-        let prepared_call = ":: miniextendr_api :: from_r :: prepared :: convert :: <";
-        let prepared_args = "(__mx_prepared_x , arg_0)";
+        let prepared_call = "unsafe { :: miniextendr_api :: from_r :: prepared :: convert :: <";
+        let prepared_args = "(__mx_prepared_x , arg_0) }";
         if let Some(start) = plain.find(prepared_call) {
             let end = start + plain[start..].find(prepared_args).unwrap() + prepared_args.len();
             plain.replace_range(

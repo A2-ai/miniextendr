@@ -25,6 +25,169 @@ impl AltListData for TransientList {
     }
 }
 
+/// Return different children every time, or repeat one rooted child.
+/// The alias test only runs preflight, so even a regression never creates
+/// two mutable Rust references to the repeated storage.
+#[derive(miniextendr_api::AltrepList)]
+#[altrep(manual, class = "ChangingBorrowList")]
+pub struct ChangingList {
+    len: usize,
+    reads: std::rc::Rc<std::cell::Cell<i32>>,
+    repeat: Option<miniextendr_api::Preserved>,
+}
+
+impl AltrepLen for ChangingList {
+    fn altrep_len(&self) -> usize {
+        self.len
+    }
+}
+
+impl AltListData for ChangingList {
+    fn elt(&self, _: usize) -> SEXP {
+        let n = self.reads.get() + 1;
+        self.reads.set(n);
+        match &self.repeat {
+            Some(value) => value.as_sexp(),
+            None => n.into_sexp(),
+        }
+    }
+}
+
+#[test]
+fn shared_tuple_without_alias_check_retains_its_children() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::from_r::borrow::{
+        assert_or_select, assert_prepared, needs_check, needs_guard,
+    };
+    use miniextendr_api::from_r::prepared::convert;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        type Pair<'a> = (i32, &'a i32);
+        let scope = ProtectScope::new();
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let list = scope.protect(
+            ChangingList {
+                len: 2,
+                reads: reads.clone(),
+                repeat: None,
+            }
+            .into_sexp(),
+        );
+        let args = [(list.get(), "pair")];
+        let declared = Pair::NATIVE_BORROW;
+        assert!(!needs_check(&[declared]));
+        assert!(needs_guard(&[declared]));
+        assert_eq!(assert_or_select(args, [declared]), [true]);
+        assert_eq!(reads.get(), 0);
+        let prepared = Pair::__mx_prepare(list);
+        assert_eq!(reads.get(), 2);
+        assert_prepared(args, [prepared.borrow(declared)], [prepared.selected()]);
+        miniextendr_api::sys::R_gc();
+        let pair = convert(prepared, list.get()).unwrap();
+        assert_eq!(reads.get(), 2);
+        assert_eq!(pair, (1, &2));
+    });
+}
+
+#[test]
+#[should_panic(expected = "duplicate elements")]
+fn repeated_mutable_children_are_rejected_before_materialization() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        type Rows<'a> = Vec<Option<&'a mut i32>>;
+        let scope = ProtectScope::new();
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let list = scope.protect(
+            ChangingList {
+                len: 2,
+                reads: reads.clone(),
+                repeat: Some(miniextendr_api::Preserved::new(7_i32)),
+            }
+            .into_sexp(),
+        );
+        let args = [(list.get(), "rows")];
+        let declared = Rows::NATIVE_BORROW;
+        assert_eq!(assert_or_select(args, [declared]), [true]);
+        let prepared = Rows::__mx_prepare(list);
+        assert_eq!(reads.get(), 2);
+        assert_prepared(args, [prepared.borrow(declared)], [prepared.selected()]);
+    });
+}
+
+#[test]
+fn nested_rooted_list_and_mutable_list_read_each_position_once() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared};
+    use miniextendr_api::from_r::prepared::{convert, convert_rooted, retain};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        type Shared<'a> = Vec<Option<Vec<&'a i32>>>;
+        type Mutable<'a> = Box<[&'a mut i32]>;
+        let scope = ProtectScope::new();
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let list = scope.protect(
+            ChangingList {
+                len: 2,
+                reads: reads.clone(),
+                repeat: None,
+            }
+            .into_sexp(),
+        );
+        let outer = scope.alloc_vecsxp(1);
+        outer.get().set_vector_elt(0, list.get());
+        let args = [(outer.get(), "shared"), (list.get(), "mutable")];
+        let declared = [
+            <Shared as TryFromRoot>::NATIVE_BORROW,
+            Mutable::NATIVE_BORROW,
+        ];
+        assert_eq!(assert_or_select(args, declared), [true, true]);
+        assert_eq!(reads.get(), 0);
+        let shared = retain::<Shared>(outer);
+        let mutable = Mutable::__mx_prepare(list);
+        assert_eq!(reads.get(), 4);
+        assert_prepared(args, declared, [shared.selected(), mutable.selected()]);
+        miniextendr_api::sys::R_gc();
+        let left = convert_rooted(shared, outer).unwrap();
+        let right = convert(mutable, list.get()).unwrap();
+        miniextendr_api::sys::R_gc();
+        assert_eq!(reads.get(), 4);
+        assert_eq!(left, [Some(vec![&1, &2])]);
+        assert_eq!((*right[0], *right[1]), (3, 4));
+    });
+}
+
+#[test]
+fn retaining_many_transient_children_uses_bounded_protect_headroom() {
+    use miniextendr_api::from_r::borrow::assert_prepared;
+    use miniextendr_api::from_r::prepared::{convert_rooted, retain};
+    use miniextendr_api::protect_headroom::with_protect_headroom;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let list = scope.protect(
+            ChangingList {
+                len: 5_000,
+                reads: Default::default(),
+                repeat: None,
+            }
+            .into_sexp(),
+        );
+        with_protect_headroom(1_000, || {
+            let prepared = retain::<Vec<&i32>>(list);
+            assert_prepared(
+                [(list.get(), "rows")],
+                [<Vec<&i32> as TryFromRoot>::NATIVE_BORROW],
+                [prepared.selected()],
+            );
+            let rows = convert_rooted(prepared, list).unwrap();
+            assert_eq!(rows.len(), 5_000);
+            assert_eq!(*rows[4_999], 5_000);
+        });
+    });
+}
+
 #[test]
 fn native_list_children_survive_later_uncached_elt_calls_and_gc() {
     r_test_utils::with_r_thread(|| unsafe {
