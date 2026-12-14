@@ -582,6 +582,36 @@ fn dataframe_row_derive() {
     });
 }
 
+#[derive(DataFrameRow)]
+struct BorrowedMaps {
+    event: Option<Event>,
+    named: HashMap<String, String>,
+    numbers: BTreeMap<i32, String>,
+}
+
+#[test]
+fn borrowed_maps_and_nested_rows_use_constant_headroom() {
+    with_r(|| {
+        let frame = {
+            let rows: Vec<_> = ints()
+                .into_iter()
+                .map(|id| BorrowedMaps {
+                    event: (id % 2 == 0).then(|| Event::Stop {
+                        id,
+                        reason: id.to_string(),
+                    }),
+                    named: HashMap::from([("name".to_owned(), id.to_string())]),
+                    numbers: BTreeMap::from([(id, id.to_string())]),
+                })
+                .collect();
+            under_headroom(|| rows.as_slice().into_dataframe().unwrap())
+        };
+        assert_eq!(frame.nrow(), N);
+        let reason = frame.column::<Vec<Option<String>>>("event_reason").unwrap();
+        assert_eq!(reason.iter().flatten().count(), N / 2);
+    });
+}
+
 #[test]
 fn dataframe_row_derive_auto_expand() {
     with_r(|| {

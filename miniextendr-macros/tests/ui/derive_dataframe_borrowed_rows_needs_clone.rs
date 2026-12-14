@@ -1,9 +1,9 @@
-//! Test: borrowed rows (`&[Row]` / `&Vec<Row>`) clone each value they don't
-//! write by reference, so a row with a field type that is not `Clone` has no
-//! borrowed conversion, and the error names that field type (#2307). The row
-//! derives, and its owned conversion compiles: only the borrowed one is
-//! refused. A type that does not derive `DataFrameRow` gets the trait's own
-//! message.
+//! Test: the borrowed fill can flatten a child without cloning it, but a
+//! child written with `as_list` still needs `Clone`. Asking for the borrowed
+//! conversion names the cell type with the missing bound (#2307, #2327).
+//! The same row derives and converts from an owned vector. This applies
+//! to struct and enum rows. A type that does not derive `DataFrameRow`
+//! gets the trait's own message.
 //!
 //! (`(&rows).into_dataframe()` on a `&Vec<Row>` falls through to the owned
 //! `Vec<Row>` impl instead, and borrowck reports the move, E0507; borrowck does
@@ -11,7 +11,7 @@
 
 use miniextendr_api::{DataFrameRow, IntoDataFrame};
 
-#[derive(DataFrameRow)]
+#[derive(DataFrameRow, miniextendr_api::IntoList)]
 struct Inner {
     q: i32,
 }
@@ -19,13 +19,14 @@ struct Inner {
 #[derive(DataFrameRow)]
 struct Row {
     id: i32,
+    #[dataframe(as_list)]
     inner: Inner,
 }
 
 #[derive(DataFrameRow)]
 #[dataframe(tag = "kind")]
 enum Event {
-    A { inner: Inner },
+    A { #[dataframe(as_list)] inner: Inner },
     B { id: i32 },
 }
 
