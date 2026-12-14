@@ -157,7 +157,7 @@ See [TYPE_CONVERSIONS.md](TYPE_CONVERSIONS.md) for slice lifetime details and [S
 **Status:** Complete (`ndarray` feature)
 **Impact:** Low
 **Location:** `miniextendr-api/src/optionals/ndarray_impl.rs`
-**Tracking:** [#1348](https://github.com/A2-ai/miniextendr/issues/1348) (implemented)
+**Tracking:** [#1348](https://github.com/A2-ai/miniextendr/issues/1348), [#1364](https://github.com/A2-ai/miniextendr/issues/1364)
 
 All owned ndarray dimensionalities (`Array0`..`Array6`, `ArrayD`) of `String`
 and `Option<String>` convert directly to and from R character arrays:
@@ -168,11 +168,11 @@ and `Option<String>` convert directly to and from R character arrays:
 - Shape is preserved as R's `dim` attribute with the same column-major
   contract as the numeric ndarray conversions, independent of the array's
   memory layout (standard or Fortran order).
-- R's STRSXP is a vector of CHARSXP pointers, not contiguous memory, so these
-  are explicit element-wise impls (each CHARSXP is created and installed on
-  the R thread while the parent STRSXP stays protected), not `RNativeType`
-  blanket impls. Consequently views (`ArrayView*`) of string elements are not
-  convertible — convert an owned array instead.
+- Read-only views (`ArrayView1`, `ArrayView2`, `ArrayView3`, `ArrayViewD`)
+  and shared arrays (`ArcArray1`, `ArcArray2`) can be returned directly.
+  The converter visits each string in column-major order and writes it
+  into the protected R character vector. This also handles strided views
+  without an intermediate owned array.
 
 See [TYPE_CONVERSIONS.md](TYPE_CONVERSIONS.md) for supported matrix types and [FEATURES.md](FEATURES.md#ndarray) for the `ndarray` feature flag.
 
