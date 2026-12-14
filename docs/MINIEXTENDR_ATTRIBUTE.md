@@ -1407,6 +1407,11 @@ impl MyClass { /* ... */ }
 impl MyClass { /* ... */ }
 ```
 
+For a hand-written parent with required constructor arguments, supply the
+complete R argument list with `s7(parent = "pkg::Base", parent_args = "label = 'child'")`.
+The argument expressions can use `.ptr` for both a new object and a returned
+Rust pointer. See [S7 subclass constructors](CLASS_SYSTEMS.md#s7-subclass-constructors) for examples.
+
 ### S3, S4 and env Options
 
 ```rust

@@ -13,6 +13,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         r6_lock_objects: None,
         r6_lock_class: None,
         s7_parent: None,
+        s7_parent_args: None,
         s7_abstract: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
@@ -5565,6 +5566,61 @@ fn s7_wrapper_parent() {
         "{wrapper}"
     );
     assert!(wrapper.contains(".mx_class <- otherpkg::Base"), "{wrapper}");
+}
+
+#[test]
+fn s7_parent_arguments_apply_to_both_constructor_paths() {
+    // Argument order in the attribute does not matter. The class settings
+    // must include both keys so that split impls agree on the initializer.
+    let attrs = syn::parse_str(
+        r#"s7(parent_args = "label = 'child', source = .ptr", parent = "otherpkg::Base")"#,
+    )
+    .unwrap();
+    let parsed = ParsedImpl::parse(
+        attrs,
+        syn::parse_quote! {
+            impl Child {
+                pub fn new() -> Self { unimplemented!() }
+            }
+        },
+    )
+    .unwrap();
+    assert!(
+        parsed.class_settings().contains(
+            r#"parent = "otherpkg::Base", parent_args = "label = 'child', source = .ptr""#
+        )
+    );
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    for expected in [
+        ".mx_class <- otherpkg::Base",
+        ".mx_parent_part <- function(.ptr) .mx_class@constructor(label = 'child', source = .ptr)",
+        "S7::new_object(.mx_parent_part(.ptr = .ptr), .ptr = .ptr)",
+        "S7::new_object(.mx_parent_part(.ptr = .val), .ptr = .val)",
+    ] {
+        assert!(
+            wrapper.contains(expected),
+            "missing {expected} in {wrapper}"
+        );
+    }
+    assert!(!wrapper.contains("S7::prop_info("));
+}
+
+#[test]
+fn s7_parent_arguments_require_one_nonempty_value_and_a_parent() {
+    for (input, message) in [
+        (r#"s7(parent_args = "x = 1")"#, "requires a parent"),
+        (
+            r#"s7(parent = "Base", parent_args = " ")"#,
+            "must not be empty",
+        ),
+        (
+            r#"s7(parent = "Base", parent_args = "x = 1", parent_args = "y = 2")"#,
+            "duplicate",
+        ),
+    ] {
+        let err = syn::parse_str::<ImplAttrs>(input).unwrap_err();
+        assert!(err.to_string().contains(message), "{err}");
+    }
 }
 
 #[test]

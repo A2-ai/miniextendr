@@ -434,6 +434,21 @@ test_that("an S7 class's abstract parent can be written in R (#2387)", {
   expect_error(MxS7HandShape(), "abstract")
 })
 
+test_that("a generated S7 subclass supplies required parent arguments (#2387)", {
+  x <- MxS7Tagged()
+  expect_true(S7::S7_inherits(x, MxS7HandTag))
+  expect_identical(x@label, "child")
+  expect_type(x@.ptr, "externalptr")
+  expect_identical(x@source, x@.ptr)
+
+  # A returned Self enters through .ptr, with a different Rust allocation.
+  y <- copy_tagged(x)
+  expect_true(S7::S7_inherits(y, MxS7HandTag))
+  expect_identical(y@label, "child")
+  expect_false(identical(x@.ptr, y@.ptr))
+  expect_identical(y@source, y@.ptr)
+})
+
 # =============================================================================
 # R6 Inheritance tests
 # =============================================================================

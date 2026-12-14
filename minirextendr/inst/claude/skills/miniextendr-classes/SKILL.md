@@ -145,6 +145,11 @@ otherwise.
   field, R sources the files in name order. A parent constructor that takes
   `.ptr` or runs with no arguments initializes its stored properties. An
   abstract parent with only dynamic getters needs no constructor call.
+  For required arguments, use
+  `s7(parent = "pkg::Base", parent_args = "label = 'child', source = .ptr")`.
+  Supply the full R argument list, using `.ptr` to refer to the new pointer.
+  The same expressions run when wrapping a returned `Self`, so the child's
+  constructor formals are unavailable.
 - **vctrs load order**: the generated `@importFrom vctrs ...` lines in
   NAMESPACE force the vctrs DLL to load first. If vctrs dispatch fails,
   check those lines survived your last `document()` run.

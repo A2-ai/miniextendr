@@ -666,6 +666,8 @@ S7::method(print, Point) <- function(x, ...) {
 }
 ```
 
+### S7 subclass constructors
+
 An S7 subclass declared with `s7(parent = "Shape")` chooses how to build
 its parent part when the subclass is defined. Both the Rust constructor and
 the `.ptr` shortcut for a returned object initialize that part inside
@@ -680,11 +682,32 @@ the `.ptr` shortcut for a returned object initialize that part inside
 - An abstract parent with only read-only dynamic properties or the shared
   `.ptr` starts from `S7::S7_object()` and needs no parent constructor.
 
-A parent that requires additional arguments still needs an adapter (#2387).
-Use a bare name for a class in the same package or `pkg::Class` for one
-from another package. Define a hand-written parent before the generated
-wrappers file in R's collation order. The wrapper writer checks that a bare
-parent is either registered by Rust or bound in one of the package's R files.
+For a parent that requires arguments, use `parent_args` to supply all the R
+arguments inside the call to its constructor. For example, a hand-written
+`shapes::Base` might require a label and a reference to the underlying
+object (#2387).
+
+```rust
+#[miniextendr(s7(
+    parent = "shapes::Base",
+    parent_args = "label = 'circle', source = .ptr"
+))]
+impl Circle { /* ... */ }
+```
+
+This calls `shapes::Base@constructor(label = 'circle', source = .ptr)` for
+each object. The arguments replace automatic parent initialization. Include
+`.ptr = .ptr` if the parent also needs a formal named `.ptr`. The argument
+expressions run in a helper with access to the package namespace and the
+new pointer as `.ptr`. The child's constructor arguments are unavailable in
+that helper because a returned Rust object has only the pointer. To compute
+a value, call a package helper such as `label_for(.ptr)`.
+
+For a parent from another package, list that package in `Imports` and use
+`pkg::Class` for its exported S7 class. Use a bare name for a class in the
+same package. Define a hand-written parent before the generated wrappers
+file in R's collation order. The wrapper writer checks that a bare parent
+is either registered by Rust or bound in one of the package's R files.
 
 The generated S7 code needs S7 1.0.0 or later, so `minirextendr::use_s7()`
 adds `S7 (>= 1.0.0)` to `Imports`.

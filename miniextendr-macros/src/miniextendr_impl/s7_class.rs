@@ -461,8 +461,8 @@ pub(super) fn rust_type_to_s7_class(ty: &syn::Type) -> Option<String> {
 ///   of `class_any` holding the `ExternalPtr`, plus optional computed properties
 /// - Constructor: inline in `new_class(constructor = function(...) ...)`, supports
 ///   `.ptr` shortcut parameter for wrapping pre-built ExternalPtr returns; a
-///   subclass's `new_object()` starts from `Parent(.ptr = ...)`
-///   (`S7::S7_object()` without a parent)
+///   subclass's `new_object()` calls its parent initializer with that pointer.
+///   Explicit `parent_args` override the automatic choice of constructor arguments.
 /// - Properties: `S7::new_property(...)` for each getter/setter/validator annotated
 ///   with `#[miniextendr(s7(getter))]` etc., with support for class constraints,
 ///   defaults, required, frozen, and deprecated modifiers
@@ -1004,16 +1004,24 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             parent.clone()
         };
         lines.push(format!("    .mx_class <- {parent_ref}"));
-        lines.extend([
-            "    .mx_props <- S7::prop_info(.mx_class)",
-            "    .mx_parent_part <- if (.mx_class@abstract && !any(.mx_props$name != \".ptr\" & (!.mx_props$getter | .mx_props$setter))) {",
-            "      function(.ptr) S7::S7_object()",
-            "    } else if (\".ptr\" %in% names(formals(.mx_class@constructor))) {",
-            "      .mx_class@constructor",
-            "    } else {",
-            "      function(.ptr) .mx_class@constructor()",
-            "    }",
-        ].map(str::to_string));
+        if let Some(args) = &parsed_impl.s7_parent_args {
+            // The initializer sees the same .ptr on both paths. A returned
+            // object has no Rust constructor arguments to forward.
+            lines.push(format!(
+                "    .mx_parent_part <- function(.ptr) .mx_class@constructor({args})"
+            ));
+        } else {
+            lines.extend([
+                "    .mx_props <- S7::prop_info(.mx_class)",
+                "    .mx_parent_part <- if (.mx_class@abstract && !any(.mx_props$name != \".ptr\" & (!.mx_props$getter | .mx_props$setter))) {",
+                "      function(.ptr) S7::S7_object()",
+                "    } else if (\".ptr\" %in% names(formals(.mx_class@constructor))) {",
+                "      .mx_class@constructor",
+                "    } else {",
+                "      function(.ptr) .mx_class@constructor()",
+                "    }",
+            ].map(str::to_string));
+        }
         lines.extend(constructor.into_iter().map(|line| format!("    {line}")));
         lines.push("  })".to_string());
     } else {
