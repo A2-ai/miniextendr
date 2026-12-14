@@ -621,11 +621,13 @@ pub trait RIterator {
 
     /// Consume the iterator and count remaining elements.
     ///
+    /// Raises an R error if the count exceeds `i64::MAX`.
+    ///
     /// **Warning:** This exhausts the iterator.
     fn count(&self) -> i64 {
         let mut count = 0i64;
         while self.next().0.is_some() {
-            count += 1;
+            count = increment_count(count);
         }
         count
     }
@@ -676,6 +678,12 @@ pub trait RIterator {
     }
 }
 
+fn increment_count(count: i64) -> i64 {
+    count
+        .checked_add(1)
+        .unwrap_or_else(|| crate::error!("iterator count exceeds i64::MAX"))
+}
+
 impl<I: Iterator> RIterator for std::cell::RefCell<I> {
     type Item = I::Item;
 
@@ -695,7 +703,10 @@ impl<I: Iterator> RIterator for std::cell::RefCell<I> {
     }
 
     fn count(&self) -> i64 {
-        i64::try_from(self.borrow_mut().by_ref().count()).expect("iterator count exceeds i64::MAX")
+        // Count in the return type. Iterator::count can overflow usize first on 32-bit R.
+        self.borrow_mut()
+            .by_ref()
+            .fold(0, |n, _| increment_count(n))
     }
 
     fn collect_n(&self, n: i32) -> Vec<Self::Item> {
@@ -923,6 +934,8 @@ pub trait RToVec<T> {
     fn r_to_vec(&self) -> Vec<T>;
 
     /// Get the number of elements in the collection.
+    ///
+    /// Raises an R error if the length exceeds `i64::MAX`.
     #[miniextendr(r_name = "len")]
     fn r_len(&self) -> i64;
 
@@ -951,7 +964,8 @@ where
     }
 
     fn r_len(&self) -> i64 {
-        i64::try_from(self.into_iter().len()).expect("collection length exceeds i64::MAX")
+        i64::try_from(self.into_iter().len())
+            .unwrap_or_else(|_| crate::error!("collection length exceeds i64::MAX"))
     }
 }
 
