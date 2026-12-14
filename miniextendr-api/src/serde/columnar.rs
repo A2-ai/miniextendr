@@ -2528,24 +2528,26 @@ unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nro
 unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: i32) -> SEXP {
     use crate::into_r::alloc_r_vector;
 
+    // The checked non-negative row count fits both usize and R_xlen_t.
+    let nrow = nrow as usize;
     unsafe {
         match col {
             ColumnBuffer::Logical(v) => {
-                let (sexp, dst) = alloc_r_vector::<crate::RLogical>(v.len());
+                let (sexp, dst) = alloc_r_vector::<crate::RLogical>(nrow);
                 for (slot, &value) in dst.iter_mut().zip(v) {
                     slot.write(crate::RLogical::from_i32(value));
                 }
                 sexp
             }
             ColumnBuffer::Integer(v) => {
-                let (sexp, dst) = alloc_r_vector::<i32>(v.len());
+                let (sexp, dst) = alloc_r_vector::<i32>(nrow);
                 for (slot, &value) in dst.iter_mut().zip(v) {
                     slot.write(value);
                 }
                 sexp
             }
             ColumnBuffer::Real(v) => {
-                let (sexp, dst) = alloc_r_vector::<f64>(v.len());
+                let (sexp, dst) = alloc_r_vector::<f64>(nrow);
                 for (slot, &value) in dst.iter_mut().zip(v) {
                     slot.write(value);
                 }
@@ -2592,7 +2594,7 @@ unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: i32) -> SEXP {
                     Some(s) => s.is_nil(),
                 });
                 if all_null {
-                    let (sexp, dst) = alloc_r_vector::<crate::RLogical>(v.len());
+                    let (sexp, dst) = alloc_r_vector::<crate::RLogical>(nrow);
                     for slot in dst.iter_mut() {
                         slot.write(crate::RLogical::NA);
                     }
