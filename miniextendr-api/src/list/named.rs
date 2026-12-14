@@ -48,14 +48,11 @@ impl NamedList {
     pub fn new(list: List) -> Option<Self> {
         // No `names` attribute, no `NamedList`.
         list.names()?;
-        let n: usize = list
-            .len()
-            .try_into()
-            .expect("list length must be non-negative");
-        let mut index = HashMap::with_capacity(n);
+        let mut index = HashMap::with_capacity(list.as_sexp().len());
 
         for (i, s) in list.text_names() {
             if !s.is_empty() && !index.contains_key(s) {
+                // text_names yields only positions in 0..list.len().
                 let i: usize = i.try_into().expect("list position is non-negative");
                 index.insert(s.to_owned(), i);
             }

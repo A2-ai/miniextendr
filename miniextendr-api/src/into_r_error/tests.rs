@@ -9,6 +9,18 @@ fn display_string_too_long() {
 }
 
 #[test]
+fn r_length_checks_the_vector_limit_before_allocation() {
+    let max = usize::try_from(crate::sexp_types::R_XLEN_T_MAX).unwrap();
+    assert_eq!(r_length(0).unwrap(), 0);
+    assert_eq!(r_length(max).unwrap(), isize::try_from(max).unwrap());
+    for length in [max + 1, usize::MAX] {
+        assert!(
+            matches!(r_length(length), Err(IntoRError::LengthOverflow { len }) if len == length)
+        );
+    }
+}
+
+#[test]
 fn display_length_overflow() {
     let e = IntoRError::LengthOverflow { len: 42 };
     assert!(e.to_string().contains("42"));
