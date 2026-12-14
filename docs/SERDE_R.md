@@ -14,6 +14,12 @@ R objects without an intermediate format such as JSON. The API lives in
 | Performance | Extra parse/stringify | Direct conversion |
 | Smart Vec dispatch | No | Yes, homogeneous scalars become an atomic vector |
 
+For sequences, tuples, maps and structs, a declared length above R's vector
+limit returns `RSerdeError::Overflow` in the native, `RValue` and snapshot
+serializers. The limit is 2^52 elements on 64-bit R and 2^31 − 1 on 32-bit R.
+Each buffer initially reserves at most 1 MiB from the declared length and
+grows as values arrive.
+
 ## Enabling the Feature
 
 ```toml

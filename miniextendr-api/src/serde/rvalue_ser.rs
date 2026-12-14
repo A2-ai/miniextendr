@@ -34,8 +34,8 @@
 //!
 //! [`RSerializer::to_sexp`]: super::ser::RSerializer::to_sexp
 
-use super::Position;
 use super::error::RSerdeError;
+use super::{Position, container_vec};
 use crate::IsNA;
 use crate::rvalue::RValue;
 use serde::ser::{self, Serialize};
@@ -532,12 +532,13 @@ impl ser::Serializer for RValueSerializer<'_> {
     }
 
     fn serialize_seq(self, len: Option<usize>) -> Result<RValueSeq, RSerdeError> {
+        let seq = RValueSeq::new(len.unwrap_or(0))?;
         self.0.require_list();
-        Ok(RValueSeq::with_capacity(len.unwrap_or(0)))
+        Ok(seq)
     }
 
     fn serialize_tuple(self, len: usize) -> Result<RValueSeq, RSerdeError> {
-        Ok(RValueSeq::with_capacity(len))
+        RValueSeq::new(len)
     }
 
     fn serialize_tuple_struct(
@@ -545,7 +546,7 @@ impl ser::Serializer for RValueSerializer<'_> {
         _name: &'static str,
         len: usize,
     ) -> Result<RValueSeq, RSerdeError> {
-        Ok(RValueSeq::with_capacity(len))
+        RValueSeq::new(len)
     }
 
     fn serialize_tuple_variant(
@@ -557,14 +558,14 @@ impl ser::Serializer for RValueSerializer<'_> {
     ) -> Result<RValueTupleVariant, RSerdeError> {
         Ok(RValueTupleVariant {
             variant,
-            elements: Vec::with_capacity(len),
+            elements: container_vec(len)?,
         })
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<RValueMap, RSerdeError> {
         Ok(RValueMap {
             pending_key: None,
-            fields: Vec::with_capacity(len.unwrap_or(0)),
+            fields: container_vec(len.unwrap_or(0))?,
         })
     }
 
@@ -574,7 +575,7 @@ impl ser::Serializer for RValueSerializer<'_> {
         len: usize,
     ) -> Result<RValueStruct, RSerdeError> {
         Ok(RValueStruct {
-            fields: Vec::with_capacity(len),
+            fields: container_vec(len)?,
         })
     }
 
@@ -588,7 +589,7 @@ impl ser::Serializer for RValueSerializer<'_> {
         Ok(RValueStructVariant {
             variant,
             inner: RValueStruct {
-                fields: Vec::with_capacity(len),
+                fields: container_vec(len)?,
             },
         })
     }
@@ -602,11 +603,11 @@ pub struct RValueSeq {
 }
 
 impl RValueSeq {
-    fn with_capacity(n: usize) -> Self {
-        RValueSeq {
-            elements: Vec::with_capacity(n),
+    fn new(len: usize) -> Result<Self, RSerdeError> {
+        Ok(Self {
+            elements: container_vec(len)?,
             needs_list: false,
-        }
+        })
     }
 }
 
@@ -955,7 +956,7 @@ impl<'a> ser::Serializer for TaggedSerializer<'a> {
     ) -> Result<TaggedTupleVariant, RSerdeError> {
         Ok(TaggedTupleVariant {
             variant,
-            elements: Vec::with_capacity(len),
+            elements: container_vec(len)?,
         })
     }
 
@@ -963,7 +964,7 @@ impl<'a> ser::Serializer for TaggedSerializer<'a> {
         Ok(TaggedFields {
             tag: self.tag,
             pending_key: None,
-            fields: Vec::with_capacity(len.unwrap_or(0)),
+            fields: container_vec(len.unwrap_or(0))?,
         })
     }
 
@@ -975,7 +976,7 @@ impl<'a> ser::Serializer for TaggedSerializer<'a> {
         Ok(TaggedFields {
             tag: self.tag,
             pending_key: None,
-            fields: Vec::with_capacity(len),
+            fields: container_vec(len)?,
         })
     }
 
@@ -988,7 +989,7 @@ impl<'a> ser::Serializer for TaggedSerializer<'a> {
     ) -> Result<TaggedStructVariant, RSerdeError> {
         Ok(TaggedStructVariant {
             variant,
-            fields: Vec::with_capacity(len),
+            fields: container_vec(len)?,
         })
     }
 }
