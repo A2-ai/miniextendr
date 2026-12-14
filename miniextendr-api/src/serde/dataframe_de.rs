@@ -9,6 +9,7 @@
 //! - [`dataframe_to_vec_borrowed`] — RAII handle keeping the source SEXP
 //!   rooted while the caller holds the rows.
 //! - [`dataframe_to_vec_collated`] — top-level enum rows (Collated shape).
+//! - [`dataframe_to_vec_split`] and [`dataframe_to_results_split`] — grouped frames.
 //! - [`dataframe_to_vec_with_enum_tags`] — caller-chosen variant-tag column
 //!   names for nested enum fields.
 //! - [`dataframe_to_vec_with_struct_fields`] — per-field opt-out from the
@@ -70,6 +71,9 @@ use crate::{IsNA, OwnedProtect, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
+
+mod split;
+pub use split::{dataframe_to_results_split, dataframe_to_vec_split};
 
 // region: public API
 
