@@ -712,6 +712,29 @@ fn as_numeric_markers_admit_numbers_text_and_factors() {
 }
 
 #[test]
+fn dense_numeric_value_guards_keep_class_dispatch_and_error_order() {
+    let ty = parse_type("miniextendr_api::AsDenseNumericVec");
+    let checks = ExplicitChecks::default();
+    let [guard] = &checks.value_assertions("x", &ty, false)[..] else {
+        panic!("one missingness guard");
+    };
+    assert_eq!(guard.message(), "'x' must not contain NA");
+    assert!(guard.condition.contains("!is.object(x)"));
+    assert!(guard.condition.ends_with("|| !anyNA(x)"));
+    let checks = ExplicitChecks {
+        inherits: Some(vec!["class".to_owned()]),
+        ..checks
+    };
+    assert_eq!(
+        checks.value_assertions("x", &ty, false)[0].condition,
+        "!anyNA(x)"
+    );
+    let optional = parse_type("Missing<Option<AsDenseNumericVec>>");
+    assert!(is_dense_numeric(&optional));
+    assert!(!is_dense_numeric(&parse_type("AsNumericVec")));
+}
+
+#[test]
 fn optional_as_numeric_is_nullable() {
     let asserts = assertions_for("Option<AsNumeric>", "x");
     assert_eq!(asserts.len(), 2);

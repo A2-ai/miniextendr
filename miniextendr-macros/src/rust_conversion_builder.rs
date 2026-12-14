@@ -1131,15 +1131,39 @@ impl RustConversionBuilder {
                             Some(target) => ctx.with_inferred(target),
                             None => ctx.with_declared(ty),
                         };
+                        // A dense numeric reader cannot hand the body a
+                        // missing value. Translate its NA failure to the
+                        // ordinary `no_na` condition, keeping custom text
+                        // and the formal and call of this entry.
+                        let no_na = self
+                            .no_na_params
+                            .iter()
+                            .find(|(name, _)| *name == param_name);
+                        let try_expr = if crate::r_preconditions::is_dense_numeric(ty) {
+                            let message = crate::r_preconditions::no_na_message(
+                                &r_name,
+                                ty,
+                                no_na.and_then(|(_, message)| message.as_deref()),
+                            );
+                            let missing = quote_spanned! {span=>
+                                ::core::matches!(&__mx_dense_result, ::core::result::Result::Err(
+                                    ::miniextendr_api::from_r::SexpError::Na(_)
+                                ))
+                            };
+                            let check = na_refusal_stmt(missing, &r_name, &message, span);
+                            quote_spanned! {span=> {
+                                let __mx_dense_result = #try_expr;
+                                #check
+                                __mx_dense_result
+                            }}
+                        } else {
+                            try_expr
+                        };
                         let stmt =
                             Self::conversion_stmt(try_expr, &declared, ident, &binding_ty, span);
                         // `ty: TryFromSexp` is proven here, so a `no_na`
                         // parameter's value can be asked after the binding.
-                        if let Some((_, message)) = self
-                            .no_na_params
-                            .iter()
-                            .find(|(name, _)| *name == param_name)
-                        {
+                        if let Some((_, message)) = no_na {
                             let message = crate::r_preconditions::no_na_message(
                                 &r_name,
                                 ty,
