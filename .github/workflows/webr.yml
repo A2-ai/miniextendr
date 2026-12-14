@@ -668,9 +668,8 @@ jobs:
           # The template's stock fns are kept as-is. rpkg (loaded first in
           # tier 3) and mxsmoke both export an add / hello — an *intentional*
           # name collision: since #1273 the generated C wrapper symbols are
-          # crate-prefixed (`C_mxmono_core_add` here — the prefix is the
-          # CRATE name, `mxmono-core` per the create step above, not the
-          # package name — vs `C_mxsmoke_add` / `C_miniextendr_add`), so all
+          # crate-prefixed (`C_mxmono_add` from the R-facing library target
+          # `mxmono`, plus `C_mxsmoke_add` and `C_miniextendr_add`). All
           # three packages sharing one Emscripten side-module GOT must
           # dispatch to their own implementations. Tier 3 asserts exactly
           # that.

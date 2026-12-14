@@ -260,11 +260,10 @@ async function main() {
   // stock add()/hello() (byte-identical in the standalone and monorepo rpkg
   // templates), *intentionally* colliding by name with miniextendr's add
   // (loaded above) and with each other: since #1273 the generated C wrapper
-  // symbols are crate-prefixed (C_mxsmoke_add / C_mxmono_core_add — the
-  // prefix is the CRATE name, and the monorepo scaffold's crate is
-  // mxmono-core — vs C_miniextendr_add), so even under Emscripten's
-  // shared-GOT side-module
-  // linking each package must dispatch into its own implementation —
+  // symbols are crate-prefixed (C_mxsmoke_add, C_mxmono_add from the
+  // R-facing library target mxmono, and C_miniextendr_add). Even under
+  // Emscripten's shared-GOT side-module linking each package must
+  // dispatch into its own implementation —
   // asserted here in both directions (each scaffold's f64 add AND rpkg's i32
   // add). Loading the packages sequentially in ONE session is deliberate: it
   // is exactly the multi-package shared-GOT scenario #1273 describes, so
