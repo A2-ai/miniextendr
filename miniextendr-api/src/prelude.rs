@@ -60,6 +60,7 @@ pub use crate::{
     list,
     miniextendr,
     reexport,
+    rfactor_conversions,
     typed_dataframe,
     typed_list,
 };

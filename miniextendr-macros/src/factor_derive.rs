@@ -15,8 +15,8 @@
 //! }
 //!
 //! // Generates impl RFactor for Color, IntoR for Color, TryFromSexp for Color,
-//! // and makes Vec<Color>, Box<[Color]> and Vec<Option<Color>> convert to and
-//! // from factors too (Option<Color> reads one).
+//! // and makes Vec<Color>, Box<[Color]>, [Color; N], Option<Color> and
+//! // Vec<Option<Color>> convert to and from factors too.
 //! ```
 //!
 //! ## Attributes
@@ -124,9 +124,8 @@ fn parse_r_factor_attrs(attrs: &[syn::Attribute]) -> syn::Result<RFactorAttrs> {
 /// - `impl RFactor` (1-based level index conversion)
 /// - `impl IntoR` (Rust enum -> R factor SEXP)
 /// - `impl TryFromSexp` (R factor SEXP -> Rust enum)
-/// - `impl TryFromSexpElement` and `impl IntoRNewtype`, plus a `MatchArg`
-///   hook override, so `Vec<T>`, `Box<[T]>` and `Vec<Option<T>>` convert to
-///   and from factors too, and `Option<T>` reads one (#2365)
+/// - The same factor containers as `#[rfactor_conversions]`, via
+///   [`conversion_impls`] and [`vec_into_sexp_override`]
 ///
 /// Returns `Err` for structs, unions, or invalid attribute combinations.
 pub fn derive_r_factor(input: DeriveInput) -> syn::Result<TokenStream> {
@@ -169,9 +168,11 @@ pub fn derive_r_factor(input: DeriveInput) -> syn::Result<TokenStream> {
             attrs.rename_all.as_deref(),
         )?
     };
+    let conversions = conversion_impls(&quote!(#name #ty_generics), &input.generics);
     let altrep_element = altrep_element_impl(name, &impl_generics, &ty_generics, where_clause);
     Ok(quote! {
         #factor
+        #conversions
         #altrep_element
     })
 }
@@ -207,14 +208,12 @@ fn altrep_element_impl(
     }
 }
 
-/// Generate `RFactor`, `MatchArg`, `IntoR`, and `TryFromSexp` impls for simple
+/// Generate `RFactor` and `MatchArg` impls for simple
 /// (unit variant) enums.
 ///
 /// Each variant maps to a 1-based level index and a level name string.
 /// Level names are determined by variant ident, optionally transformed by
 /// `rename_all` or overridden by per-variant `#[r_factor(rename = "...")]`.
-///
-/// Uses a `OnceLock`-cached levels SEXP for efficient repeated conversion.
 ///
 /// Returns `Err` if any variant has fields (only C-style enums are supported
 /// in the simple path).
@@ -257,7 +256,6 @@ fn derive_simple_factor(
     let indices: Vec<i32> = (1..=variant_idents.len() as i32).collect();
     let level_name_strs: Vec<&str> = level_names.iter().map(|s| s.as_str()).collect();
     let vec_into_sexp = vec_into_sexp_override();
-    let containers = container_impls(name, impl_generics, ty_generics, where_clause);
 
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::match_arg::MatchArg for #name #ty_generics #where_clause {
@@ -293,40 +291,10 @@ fn derive_simple_factor(
                 }
             }
         }
-
-        impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #where_clause {
-            type Error = ::core::convert::Infallible;
-
-            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
-            }
-
-            fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                static LEVELS_CACHE: ::std::sync::OnceLock<::miniextendr_api::SEXP> =
-                    ::std::sync::OnceLock::new();
-                let levels = *LEVELS_CACHE.get_or_init(|| {
-                    ::miniextendr_api::build_levels_sexp_cached(
-                        <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES
-                    )
-                });
-                ::miniextendr_api::build_factor(&[<Self as ::miniextendr_api::RFactor>::to_level_index(self)], levels)
-            }
-        }
-
-        impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #where_clause {
-            type Error = ::miniextendr_api::SexpError;
-            const CHARACTER_ONLY: bool = true;
-
-            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
-                ::miniextendr_api::factor_from_sexp(sexp)
-            }
-        }
-
-        #containers
     })
 }
 
-/// Generate `RFactor`, `MatchArg`, `IntoR`, and `TryFromSexp` impls for interaction
+/// Generate `RFactor` and `MatchArg` impls for interaction
 /// (tuple variant) enums.
 ///
 /// Interaction factors combine an outer enum (the variant) with an inner `RFactor`
@@ -455,7 +423,6 @@ fn derive_interaction_factor(
     // Generate inner level strings for the const assertion
     let inner_level_strs: Vec<&str> = inner_levels.iter().map(|s| s.as_str()).collect();
     let vec_into_sexp = vec_into_sexp_override();
-    let containers = container_impls(name, impl_generics, ty_generics, where_clause);
 
     Ok(quote! {
         // Compile-time assertion: verify specified inner levels match the actual inner type's CHOICES.
@@ -522,36 +489,6 @@ fn derive_interaction_factor(
                 }
             }
         }
-
-        impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #where_clause {
-            type Error = ::core::convert::Infallible;
-
-            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
-            }
-
-            fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                static LEVELS_CACHE: ::std::sync::OnceLock<::miniextendr_api::SEXP> =
-                    ::std::sync::OnceLock::new();
-                let levels = *LEVELS_CACHE.get_or_init(|| {
-                    ::miniextendr_api::build_levels_sexp_cached(
-                        <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES
-                    )
-                });
-                ::miniextendr_api::build_factor(&[<Self as ::miniextendr_api::RFactor>::to_level_index(self)], levels)
-            }
-        }
-
-        impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #where_clause {
-            type Error = ::miniextendr_api::SexpError;
-            const CHARACTER_ONLY: bool = true;
-
-            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
-                ::miniextendr_api::factor_from_sexp(sexp)
-            }
-        }
-
-        #containers
     })
 }
 
@@ -567,39 +504,93 @@ fn vec_into_sexp_override() -> TokenStream {
     }
 }
 
-/// The element impls behind the container blankets in
-/// `miniextendr_api::newtype`, with `FactorValue<T>` as the inner type:
-/// `TryFromSexpElement` reads `Vec<T>`, `Box<[T]>`, `Option<T>` and
-/// `Vec<Option<T>>` from a factor, `IntoRNewtype` writes `Vec<Option<T>>` as
-/// one, `NA` for `None` (#2365). `IntoROptionElement` and `ArrayElement`
-/// keep optional returns and arrays on the same factor path (#2367).
-fn container_impls(
-    name: &syn::Ident,
-    impl_generics: &syn::ImplGenerics,
-    ty_generics: &syn::TypeGenerics,
-    where_clause: Option<&syn::WhereClause>,
-) -> TokenStream {
+/// Add the vector writer to the user's `MatchArg` implementation itself.
+/// The shared `Vec<T>` blanket dispatches there. A separate impl on `T`
+/// cannot change the default character writer (#2370).
+pub fn rfactor_conversions(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
+    if !matches!(&item.trait_, Some((None, path, _))
+        if path.segments.last().is_some_and(|s| s.ident == "MatchArg"))
+    {
+        return Err(syn::Error::new(
+            item.impl_token.span,
+            "put `#[rfactor_conversions]` on `impl MatchArg for T` and implement `RFactor` separately",
+        ));
+    }
+    item.items.push(syn::parse2(vec_into_sexp_override())?);
+    let target = &item.self_ty;
+    let conversions = conversion_impls(&quote!(#target), &item.generics);
+    let cfg = crate::util::extract_cfg_attrs(&item.attrs);
+    Ok(quote! {
+        #item
+        #(#cfg)*
+        const _: () = { #conversions };
+    })
+}
+
+/// Shared by both forms of `#[derive(RFactor)]` and hand-written factors.
+/// `FactorValue<Self>` supplies the factor representation to the container
+/// blankets (#2365). The scalar reader is also required by `Option<Self>`.
+fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStream {
+    let (impl_generics, _, where_clause) = generics.split_for_impl();
+    let write_scalar = if generics.params.is_empty() {
+        quote! {
+            static LEVELS_CACHE: ::std::sync::OnceLock<::miniextendr_api::SEXP> =
+                ::std::sync::OnceLock::new();
+            let levels = *LEVELS_CACHE.get_or_init(|| {
+                ::miniextendr_api::build_levels_sexp_cached(
+                    <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES
+                )
+            });
+            ::miniextendr_api::build_factor(&[<Self as ::miniextendr_api::RFactor>::to_level_index(self)], levels)
+        }
+    } else {
+        // A static in a generic impl is shared by every instantiation,
+        // whose choices can differ. Keep these levels local to the build.
+        quote! {
+            ::miniextendr_api::factor::build_factor_with_levels(
+                &[<Self as ::miniextendr_api::RFactor>::to_level_index(self)],
+                <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES,
+            )
+        }
+    };
     let array_element = crate::newtype_derive::array_element_impl(
-        name,
-        impl_generics,
-        ty_generics,
-        where_clause,
+        target,
+        generics,
         &quote!(::miniextendr_api::factor::factor_array_from_sexp),
         &quote!(::miniextendr_api::factor::factor_elements_into_sexp),
     );
     let option_element = crate::newtype_derive::option_element_impl(
-        name,
-        impl_generics,
-        ty_generics,
-        where_clause,
+        target,
+        generics,
         &quote!(::miniextendr_api::factor::FactorValue<Self>),
         &quote!(::miniextendr_api::IntoRNewtype::into_inner),
     );
     quote! {
+        impl #impl_generics ::miniextendr_api::IntoR for #target #where_clause {
+            type Error = ::core::convert::Infallible;
+
+            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
+            }
+
+            fn into_sexp(self) -> ::miniextendr_api::SEXP {
+                #write_scalar
+            }
+        }
+
+        impl #impl_generics ::miniextendr_api::TryFromSexp for #target #where_clause {
+            type Error = ::miniextendr_api::SexpError;
+            const CHARACTER_ONLY: bool = true;
+
+            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+                ::miniextendr_api::factor_from_sexp(sexp)
+            }
+        }
+
         #array_element
         #option_element
 
-        impl #impl_generics ::miniextendr_api::TryFromSexpElement for #name #ty_generics #where_clause {
+        impl #impl_generics ::miniextendr_api::TryFromSexpElement for #target #where_clause {
             type Inner = ::miniextendr_api::factor::FactorValue<Self>;
 
             fn from_inner(inner: ::miniextendr_api::factor::FactorValue<Self>) -> Self {
@@ -607,7 +598,7 @@ fn container_impls(
             }
         }
 
-        impl #impl_generics ::miniextendr_api::IntoRNewtype for #name #ty_generics #where_clause {
+        impl #impl_generics ::miniextendr_api::IntoRNewtype for #target #where_clause {
             type Inner = ::miniextendr_api::factor::FactorValue<Self>;
 
             fn into_inner(self) -> ::miniextendr_api::factor::FactorValue<Self> {

@@ -11,9 +11,10 @@
 //! [`try_from_sexp_via_str_parse!`](crate::try_from_sexp_via_str_parse), which
 //! implements [`TryFromSexpElement`] with
 //! [`ParsedRStr`](crate::from_r::ParsedRStr) as the inner type (#1766).
-//! `#[derive(RFactor)]` implements [`TryFromSexpElement`] and
-//! [`IntoRNewtype`] with [`FactorValue`](crate::factor::FactorValue) as the
-//! inner type, so an `RFactor` enum's containers are factors (#2365).
+//! `#[derive(RFactor)]` and [`#[rfactor_conversions]`](crate::rfactor_conversions)
+//! implement [`TryFromSexpElement`] and [`IntoRNewtype`] with
+//! [`FactorValue`](crate::factor::FactorValue) as the inner type, so the
+//! containers read and write factors (#2365, #2370).
 //!
 //! # The containers forward; a check refuses
 //!
@@ -235,9 +236,9 @@ pub trait IntoROptionElement: Sized {
 /// allocating an intermediate `Vec<T>`. Only native arrays read borrowed
 /// storage. A factor's integer codes are never reinterpreted as Rust enums.
 ///
-/// Implemented for every `RNativeType` and concretely by `#[derive(MatchArg)]`
-/// and `#[derive(RFactor)]`. A second blanket on `MatchArg` would overlap
-/// the native one for a type implementing both traits.
+/// Implemented for every `RNativeType` and concretely by `#[derive(MatchArg)]`,
+/// `#[derive(RFactor)]` and `#[rfactor_conversions]`. A second blanket on
+/// `MatchArg` would overlap the native one for a type implementing both traits.
 #[doc(hidden)]
 pub trait ArrayElement: Copy + 'static {
     /// Whether the array accepts only character or factor input.
@@ -260,8 +261,8 @@ pub trait ArrayElement: Copy + 'static {
 /// Vec<T>` blanket slot. Implemented concretely per type — by `#[derive(IntoR)]`
 /// for newtypes (forwarding to `Vec<Inner>`), and by the `MatchArg` bridge in
 /// `match_arg.rs` for `match.arg` enums (STRSXP by variant name; a factor for
-/// a `#[derive(RFactor)]` enum, whose `MatchArg` impl overrides the hook the
-/// bridge calls, #2365). See the module docs for why this cannot be two
+/// `#[derive(RFactor)]` and `#[rfactor_conversions]`, which override the
+/// hook the bridge calls, #2365). See the module docs for why this cannot be two
 /// competing blankets.
 pub trait IntoRVecElement: Sized {
     /// Convert all elements into one R vector SEXP.
