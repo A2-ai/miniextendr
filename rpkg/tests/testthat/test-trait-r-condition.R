@@ -19,6 +19,14 @@ test_that("a View signals the original R condition after deferred warnings", {
   }
 })
 
+test_that("an exiting warning handler leaves the shim and the View remains usable", {
+  caught <- tryCatch(miniextendr:::trait_view_calls_r(function() 41L, TRUE),
+                     warning = identity)
+  expect_s3_class(caught, "warning")
+  expect_identical(conditionMessage(caught), "before the trait call")
+  expect_identical(miniextendr:::trait_view_calls_r(function() 42L), 42L)
+})
+
 test_that("a View preserves an environment-backed R error", {
   original <- list2env(list(message = "refused by R", call = quote(fit(x))))
   class(original) <- c("mx_refused", "error", "condition")

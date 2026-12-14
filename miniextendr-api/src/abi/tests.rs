@@ -1,6 +1,17 @@
 use super::*;
 use std::mem::{align_of, size_of};
 
+// Compile-time regression for #1377. Both vtable slots must accept shims
+// that can resume an R exit. Native longjmp alone cannot detect this mismatch.
+unsafe extern "C-unwind" fn method(_: *mut c_void, _: i32, _: *const SEXP) -> SEXP {
+    unreachable!()
+}
+unsafe extern "C-unwind" fn owner_method(_: *mut c_void, _: SEXP, _: i32, _: *const SEXP) -> SEXP {
+    unreachable!()
+}
+const _: mx_meth = method;
+const _: mx_owner_meth = owner_method;
+
 /// Ensure ABI types have expected sizes and alignments.
 ///
 /// These tests catch accidental ABI breakage.
