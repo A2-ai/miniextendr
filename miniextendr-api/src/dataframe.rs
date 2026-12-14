@@ -928,10 +928,11 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
             let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(ncol));
 
             for col_j in 0..ncol {
-                let src_col = frame.vector_elt(col_j);
+                // An ALTREP frame can produce a fresh column on each read.
+                let src_col = crate::OwnedProtect::new(frame.vector_elt(col_j));
                 // Protected on return; rooted in the protected `new_list` before
                 // its guard (the top of the protect stack) drops.
-                let new_col = select_column_rows(src_col, idx);
+                let new_col = select_column_rows(*src_col, idx);
                 new_list.set_vector_elt(col_j, *new_col);
                 drop(new_col);
                 if names_sexp != SEXP::nil() {
@@ -1006,13 +1007,20 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 
         // A matrix or array column: a row is one index of the first dimension,
         // taken at every position of the trailing dimensions (column-major).
-        let dims: Vec<usize> = dim
-            .as_slice::<i32>()
-            .iter()
-            .map(|&d| usize::try_from(d).expect("dim entries are non-negative"))
-            .collect();
-        let nrow = dims[0];
-        let trailing: usize = dims[1..].iter().product();
+        let dims = dim.as_slice::<i32>();
+        let rows = i32::try_from(idx.len())
+            .unwrap_or_else(|_| crate::error!("row count {} exceeds i32::MAX", idx.len()));
+        // A zero extent permits arbitrarily large trailing dimensions. Their
+        // product can overflow even though there are no elements to copy.
+        let nrow = usize::try_from(dims[0])
+            .unwrap_or_else(|_| crate::error!("negative first array dimension"));
+        let trailing = if idx.is_empty() {
+            0
+        } else {
+            col.len()
+                .checked_div(nrow)
+                .unwrap_or_else(|| crate::error!("cannot select rows from an array with no rows"))
+        };
         let flat: Vec<usize> = (0..trailing)
             .flat_map(|k| idx.iter().map(move |&row| row + k * nrow))
             .collect();
@@ -1023,8 +1031,8 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
         {
             let (new_dim, dim_vals) = crate::into_r::alloc_r_vector::<i32>(dims.len());
             let _dim_guard = crate::OwnedProtect::new(new_dim);
-            dim_vals[0].write(i32::try_from(idx.len()).expect("row count exceeds i32::MAX"));
-            for (slot, &extent) in dim_vals[1..].iter_mut().zip(&dim.as_slice::<i32>()[1..]) {
+            dim_vals[0].write(rows);
+            for (slot, &extent) in dim_vals[1..].iter_mut().zip(&dims[1..]) {
                 slot.write(extent);
             }
             out.set_dim(new_dim);
@@ -1034,11 +1042,11 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
         if dimnames != SEXP::nil() {
             let n = dimnames.xlength();
             let new_dimnames = crate::OwnedProtect::new(SEXP::alloc_list(n));
-            let row_names = dimnames.vector_elt(0);
-            if row_names != SEXP::nil() {
+            let row_names = crate::OwnedProtect::new(dimnames.vector_elt(0));
+            if *row_names != SEXP::nil() {
                 // Unprotected until the `set_vector_elt` right after, which does
                 // not allocate.
-                new_dimnames.set_vector_elt(0, crate::convert::gather_column(row_names, idx));
+                new_dimnames.set_vector_elt(0, crate::convert::gather_column(*row_names, idx));
             }
             for i in 1..n {
                 new_dimnames.set_vector_elt(i, dimnames.vector_elt(i));

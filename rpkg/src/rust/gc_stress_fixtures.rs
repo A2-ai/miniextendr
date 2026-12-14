@@ -6703,6 +6703,37 @@ pub fn gc_stress_uncached_string_borrows() {
 
 // endregion
 
+/// Keep the destination rooted while a lazy column allocates its elements.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn gc_stress_dataframe_lazy_columns() {
+    use miniextendr_api::{NamedListBuilder, convert::scatter_column};
+
+    let mut columns = NamedListBuilder::new();
+    columns.push("items", GcTransientBorrowList);
+    let frame = columns.into_data_frame().unwrap();
+    let subset = frame.select_rows(&[7, 0, 7]);
+    // SAFETY: the live frame and subset root the integer list columns,
+    // and all source and destination positions are in bounds.
+    unsafe {
+        let items = subset.column_raw("items").unwrap();
+        for (i, expected) in [(0, 7), (1, 0), (2, 7)] {
+            assert_eq!(items.vector_elt(i).as_slice::<i32>(), &[expected; 3]);
+        }
+
+        let source = frame.column_raw("items").unwrap();
+        let scattered = OwnedProtect::new(scatter_column(source, &[2, 0], 4));
+        assert_eq!(scattered.vector_elt(0).as_slice::<i32>(), &[1; 3]);
+        assert!(scattered.vector_elt(1).is_nil());
+        assert_eq!(scattered.vector_elt(2).as_slice::<i32>(), &[0; 3]);
+
+        let text = OwnedProtect::new(GcTransientBorrowString.into_sexp());
+        let strings = OwnedProtect::new(scatter_column(*text, &[1], 2));
+        assert_eq!(strings.string_elt(0), SEXP::na_string());
+        assert_ne!(strings.string_elt(1), SEXP::na_string());
+    }
+}
+
 /// Keep struct factor columns alive across later columns and nested subframes.
 #[miniextendr(noexport)]
 pub fn gc_stress_struct_factor() {

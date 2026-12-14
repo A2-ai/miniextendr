@@ -165,8 +165,10 @@ test_that("RCall and RCallValue with n arguments", {
 
 test_that("select_rows gathers and repairs character row names within fixed headroom", {
   df <- data.frame(value = seq_len(n), row.names = as.character(seq_len(n)))
+  df$items <- as.list(seq_len(n))
   idx <- c(seq_len(n), 1L)
   out <- fits_headroom(function() miniextendr:::dataframe_select_rows(df, idx))
+  expect_identical(out$items, df$items[idx])
   expect_identical(rownames(out), make.unique(rownames(df)[idx]))
 })
 
