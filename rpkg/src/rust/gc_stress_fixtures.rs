@@ -4205,18 +4205,22 @@ pub fn gc_stress_reader_enum_map() {
 /// Keep R-backed Arrow buffers reachable while their worker releases await the next call.
 #[cfg(feature = "arrow")]
 #[miniextendr(noexport)]
-pub fn gc_stress_arrow_worker_release() {
+pub fn gc_stress_arrow_worker_release() -> Result<(), miniextendr_api::condition::RError> {
     // webR runs without native worker threads.
     #[cfg(not(target_arch = "wasm32"))]
     {
         use miniextendr_api::arrow_impl::alloc_r_backed_buffer;
-        let buffers: Vec<_> = (0..70)
-            .map(|_| unsafe { alloc_r_backed_buffer::<i32>(4).0 })
-            .collect();
+        let mut buffers = Vec::with_capacity(70);
+        for i in 0..70 {
+            let len = if i % 2 == 0 { 0 } else { 4 };
+            let (buffer, _) = unsafe { alloc_r_backed_buffer::<i32>(len)? };
+            buffers.push(buffer);
+        }
         std::thread::spawn(move || drop(buffers)).join().unwrap();
         unsafe { miniextendr_api::sys::R_gc() };
         miniextendr_api::unwind_protect::with_r_unwind_protect(SEXP::nil, None);
     }
+    Ok(())
 }
 
 /// Materialize a `RecordBatch` whose columns are *sliced views* of R-backed

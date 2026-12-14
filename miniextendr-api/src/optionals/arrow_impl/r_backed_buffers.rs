@@ -14,7 +14,7 @@
 //! `Vec`, and when they looked like a header the data.frame got a SEXP
 //! pointing into Rust memory freed with the batch.
 //!
-//! Only standard (non-ALTREP) vectors are registered. A standard vector's
+//! Only nonempty standard (non-ALTREP) vectors are registered. A standard vector's
 //! data lies inside its own allocation, so while it is preserved no other
 //! live vector has that data address, and a key names exactly one SEXP. An
 //! ALTREP vector's data pointer can be another object's memory: the vector R's
@@ -46,7 +46,7 @@ struct Entry {
 }
 
 /// (data address, byte length) of every buffer `sexp_to_arrow_buffer` made
-/// over a standard R vector → that vector.
+/// over a nonempty standard R vector → that vector.
 #[derive(Default)]
 struct RBackedBuffers {
     entries: HashMap<BufferKey, Entry>,

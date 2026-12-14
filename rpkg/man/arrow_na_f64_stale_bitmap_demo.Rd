@@ -7,7 +7,7 @@
 arrow_na_f64_stale_bitmap_demo(n)
 }
 \arguments{
-\item{n}{length}
+\item{n}{Number of elements, at least two so the second can be changed.}
 }
 \description{
 Allocate an R-backed Arrow buffer, fill with non-NA values, then

@@ -222,21 +222,28 @@ mod arrow {
 
     /// Allocate an R-backed Arrow buffer, fill it, return as Float64Array.
     /// Tests the alloc_r_backed_buffer → registry recovery round-trip.
+    /// @param n Number of elements, a nonnegative integer.
     /// @export
     #[miniextendr]
-    pub fn zero_copy_alloc_r_backed(n: i32) -> miniextendr_api::SEXP {
+    pub fn zero_copy_alloc_r_backed(
+        n: i32,
+    ) -> Result<miniextendr_api::SEXP, miniextendr_api::condition::RError> {
+        use miniextendr_api::condition::RError;
         use miniextendr_api::into_r::IntoR;
         use miniextendr_api::optionals::arrow_impl::alloc_r_backed_buffer;
-        let n = n as usize;
-        let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(n) };
-        // Fill via SexpExt element setters
+        let len = usize::try_from(n).map_err(|_| RError::new("n must be nonnegative"))?;
+        let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(len)? };
         for i in 0..n {
-            miniextendr_api::SexpExt::set_real_elt(&sexp, i as isize, (i + 1) as f64 * 100.0);
+            miniextendr_api::SexpExt::set_real_elt(
+                &sexp,
+                isize::try_from(i)?,
+                f64::from(i + 1) * 100.0,
+            );
         }
         let values =
             miniextendr_api::optionals::arrow_impl::arrow_buffer::ScalarBuffer::<f64>::from(buffer);
         let array = miniextendr_api::optionals::arrow_impl::Float64Array::new(values, None);
-        array.into_sexp()
+        Ok(array.into_sexp())
     }
 
     /// Slice a Float64Array and return it — recovery should fail (different pointer).

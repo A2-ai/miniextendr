@@ -113,9 +113,42 @@ fn nalgebra_storage_starts_as_na() {
 fn an_r_backed_arrow_buffer_starts_as_na() {
     use miniextendr_api::optionals::arrow_impl::alloc_r_backed_buffer;
     r_test_utils::with_r_thread(|| unsafe {
-        let (buffer, sexp) = alloc_r_backed_buffer::<i32>(3);
+        let (buffer, sexp) = alloc_r_backed_buffer::<i32>(3).unwrap();
         let _root = OwnedProtect::new(sexp);
         assert_eq!(buffer.typed_data::<i32>(), &[i32::R_NA; 3]);
         assert_eq!(sexp.as_slice::<i32>(), &[i32::R_NA; 3]);
+    });
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn r_backed_arrow_buffers_check_lengths_and_align_empty_storage() {
+    use miniextendr_api::arrow_impl::{alloc_r_backed_buffer, arrow_buffer::ScalarBuffer};
+    r_test_utils::with_r_thread(|| unsafe {
+        // On 32-bit R this also checks a legal element count whose f64
+        // payload is too large to represent as a contiguous Rust slice.
+        let limit = if usize::BITS > 32 {
+            1_u64 << 52
+        } else {
+            i32::MAX as u64
+        };
+        for len in [
+            usize::MAX,
+            usize::try_from(limit + 1).unwrap(),
+            (isize::MAX as usize / size_of::<f64>()) + 1,
+        ] {
+            let error = alloc_r_backed_buffer::<f64>(len).unwrap_err();
+            assert!(error.message_str().contains("Arrow buffer length"));
+        }
+        let (empty, real) = alloc_r_backed_buffer::<f64>(0).unwrap();
+        let (other, integer) = alloc_r_backed_buffer::<i32>(0).unwrap();
+        let real_values = ScalarBuffer::<f64>::from(empty);
+        let int_values = ScalarBuffer::<i32>::from(other);
+        miniextendr_api::sys::R_gc();
+        assert_eq!(real.type_of(), f64::SEXP_TYPE);
+        assert_eq!(integer.type_of(), i32::SEXP_TYPE);
+        assert_eq!(real.len(), 0);
+        assert_eq!(integer.len(), 0);
+        assert!(real_values.is_empty() && int_values.is_empty());
     });
 }
