@@ -737,11 +737,11 @@ pub enum ExpectedArm<'a> {
     /// The macro's text for a type it knows (`a single number`).
     Known(&'a str),
     /// A type the macro does not know: what its
-    /// [`TryFromSexp::__MX_EXPECTATION`] declares, else what the arm's own
+    /// [`TryFromSexp::R_EXPECTATION`] declares, else what the arm's own
     /// error says it expected, else `noun`, the arm's `@param` noun (the
     /// type's name in code format for a type without an R name).
     Opaque {
-        /// `<T as TryFromSexp>::__MX_EXPECTATION`.
+        /// `<T as TryFromSexp>::R_EXPECTATION`.
         declared: Option<&'a str>,
         /// The fallback name of the arm.
         noun: &'a str,
@@ -1171,18 +1171,39 @@ pub trait TryFromSexp: Sized {
     /// ```
     const CHARACTER_ONLY: bool = false;
 
-    /// What an argument of this type must be, in R terms, when
-    /// `#[miniextendr]` cannot tell from the type as written: the
-    /// `<expected>` of a failed conversion's `'<p>' must be <expected>: ...`.
+    /// What an R argument must be, as a phrase after `'<name>' must be`.
     ///
-    /// `#[derive(TryFromSexp)]` sets it from the newtype's inner type
-    /// (`struct Dose(AsNumeric)` says `a single number`, as `AsNumeric`
-    /// does) or forwards the inner type's. The generated wrapper reads it on
-    /// the failure path of a parameter whose type the macro does not know,
-    /// alone or as an arm of an `Either`. `None` (the default) leaves the
-    /// expectation to the conversion error, else `invalid '<p>' argument`.
-    #[doc(hidden)]
-    const __MX_EXPECTATION: Option<&'static str> = None;
+    /// Use R terms and include any required length, such as `a single string`
+    /// or `a list of length 2`. The conversion error supplies the reason after
+    /// the colon. For example, a type mismatch adds `got integer` and a length
+    /// mismatch adds `got length 3`. Leave this as `None` when the error must
+    /// state its own expectation, such as a set of choices.
+    ///
+    /// The wrapper consults this constant on failure when it has no wording
+    /// for the parameter or an `Either` arm. With `None` it asks the error,
+    /// falling back to `invalid '<name>' argument` or the arm's parameter
+    /// description. The constant changes neither conversion nor R-side checks.
+    /// A derived newtype inherits its inner type's wording. Its vectors use
+    /// the corresponding inner **vector** conversion's expectation.
+    ///
+    /// ```
+    /// use miniextendr_api::{SEXP, TryFromSexp};
+    /// use miniextendr_api::from_r::SexpError;
+    ///
+    /// struct Label(String);
+    ///
+    /// impl TryFromSexp for Label {
+    ///     type Error = SexpError;
+    ///     const R_EXPECTATION: Option<&'static str> = Some("a single string");
+    ///
+    ///     fn try_from_sexp(x: SEXP) -> Result<Self, SexpError> {
+    ///         String::try_from_sexp(x).map(Label)
+    ///     }
+    /// }
+    ///
+    /// assert_eq!(Label::R_EXPECTATION, Some("a single string"));
+    /// ```
+    const R_EXPECTATION: Option<&'static str> = None;
 
     /// The error type returned when conversion fails.
     type Error;
@@ -1401,6 +1422,7 @@ where
     Vec<T>: TryFromSexp,
 {
     crate::from_r::forward_call_witness!(Vec<T>);
+    const R_EXPECTATION: Option<&'static str> = <Vec<T> as TryFromSexp>::R_EXPECTATION;
     const NATIVE_BORROW: Option<NativeBorrow> = <Vec<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
@@ -1670,6 +1692,14 @@ where
     T: crate::RNativeType + Copy,
 {
     references::call_borrow!();
+    const R_EXPECTATION: Option<&'static str> = match T::SEXP_TYPE {
+        SEXPTYPE::INTSXP => Some("integer"),
+        SEXPTYPE::REALSXP => Some("double"),
+        SEXPTYPE::LGLSXP => Some("logical"),
+        SEXPTYPE::RAWSXP => Some("raw"),
+        SEXPTYPE::CPLXSXP => Some("complex"),
+        _ => None,
+    };
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::slice(T::SEXP_TYPE, false));
 
     type Error = SexpError;
@@ -1712,6 +1742,7 @@ where
     T: crate::RNativeType + Copy,
 {
     references::call_borrow!();
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::slice(T::SEXP_TYPE, true));
 
     type Error = SexpError;
@@ -1927,6 +1958,7 @@ impl<T> TryFromSexp for VecDeque<T>
 where
     T: crate::RNativeType + Copy,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1952,6 +1984,7 @@ impl<T> TryFromSexp for BinaryHeap<T>
 where
     T: crate::RNativeType + Copy + Ord,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -2859,8 +2892,9 @@ where
 
 /// Implement `TryFromSexp for Vec<$target>` by coercing from integer/real/logical/raw.
 macro_rules! impl_vec_try_from_sexp_numeric {
-    ($target:ty) => {
+    ($target:ty, $expected:literal) => {
         impl TryFromSexp for Vec<$target> {
+            const R_EXPECTATION: Option<&'static str> = Some($expected);
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -2874,18 +2908,19 @@ macro_rules! impl_vec_try_from_sexp_numeric {
     };
 }
 
-impl_vec_try_from_sexp_numeric!(i8);
-impl_vec_try_from_sexp_numeric!(i16);
-impl_vec_try_from_sexp_numeric!(i64);
-impl_vec_try_from_sexp_numeric!(isize);
-impl_vec_try_from_sexp_numeric!(u16);
-impl_vec_try_from_sexp_numeric!(u32);
-impl_vec_try_from_sexp_numeric!(u64);
-impl_vec_try_from_sexp_numeric!(usize);
-impl_vec_try_from_sexp_numeric!(f32);
+impl_vec_try_from_sexp_numeric!(i8, "integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(i16, "integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(i64, "integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(isize, "integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(u16, "non-negative integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(u32, "non-negative integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(u64, "non-negative integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(usize, "non-negative integer or whole-number numeric");
+impl_vec_try_from_sexp_numeric!(f32, "numeric");
 
 /// Convert R logical vector (LGLSXP) to `Vec<bool>` (errors on NA).
 impl TryFromSexp for Vec<bool> {
+    const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -2930,6 +2965,8 @@ where
 macro_rules! impl_set_try_from_sexp_numeric {
     ($set_ty:ident, $target:ty) => {
         impl TryFromSexp for $set_ty<$target> {
+            const R_EXPECTATION: Option<&'static str> =
+                <Vec<$target> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -2964,6 +3001,7 @@ impl_set_try_from_sexp_numeric!(BTreeSet, usize);
 macro_rules! impl_set_try_from_sexp_bool {
     ($set_ty:ident) => {
         impl TryFromSexp for $set_ty<bool> {
+            const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -3022,15 +3060,18 @@ fn type_mismatch_to_sexp_error(e: TypeMismatchError) -> SexpError {
     }
 }
 
+const HANDLE_EXPECTATION: &str = "an external pointer or a miniextendr class object wrapping one";
+
 /// Error for an `ExternalPtr<T>` argument that is neither a bare `EXTPTRSXP`
 /// nor a class handle wrapping one (audit A9 — class-wrapped handles like
 /// `Foo$new(...)` are unwrapped automatically; this fires only when *no*
 /// `.ptr`/slot/attribute could be recovered at all).
 fn not_a_handle_error(actual: SEXPTYPE) -> SexpError {
-    SexpError::InvalidValue(format!(
-        "expected an external pointer or a miniextendr class object wrapping one, got {:?}",
-        actual
-    ))
+    SexpClassError {
+        expected: HANDLE_EXPECTATION,
+        actual,
+    }
+    .into()
 }
 
 /// Convert a bare EXTPTRSXP or a class handle carrying one. The Rust handle
@@ -3092,6 +3133,7 @@ pub fn __mx_optional_external_arg<T: TypedExternal>(
 /// }
 /// ```
 impl<T: TypedExternal> TryFromSexp for ExternalPtr<T> {
+    const R_EXPECTATION: Option<&'static str> = Some(HANDLE_EXPECTATION);
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -3117,6 +3159,8 @@ impl<T: TypedExternal> TryFromSexp for ExternalPtr<T> {
 }
 
 impl<T: TypedExternal> TryFromSexp for Option<ExternalPtr<T>> {
+    const R_EXPECTATION: Option<&'static str> =
+        Some("NULL or an external pointer or a miniextendr class object wrapping one");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -3146,6 +3190,8 @@ impl<T: TypedExternal> TryFromSexp for Option<ExternalPtr<T>> {
 /// `TryFromSexp` are foreign — so it lives here, keyed on `ExternalPtr<T>` to
 /// avoid colliding with the atomic-vector impls.
 impl<T: TypedExternal> TryFromSexp for Vec<ExternalPtr<T>> {
+    const R_EXPECTATION: Option<&'static str> =
+        Some("a list of external pointers or miniextendr class objects");
     type Error = SexpError;
 
     list_element_conversions!(ExternalPtr<T>, false, "element");
@@ -3155,6 +3201,8 @@ impl<T: TypedExternal> TryFromSexp for Vec<ExternalPtr<T>> {
 /// `Vec<Option<ExternalPtr<T>>>`. `NULL` elements map to `None`; every other
 /// element must be an `EXTPTRSXP` carrying a `T` (issue #827).
 impl<T: TypedExternal> TryFromSexp for Vec<Option<ExternalPtr<T>>> {
+    const R_EXPECTATION: Option<&'static str> =
+        Some("a list of external pointers, miniextendr class objects or NULLs");
     type Error = SexpError;
 
     list_element_conversions!(Option<ExternalPtr<T>>, true, "element");
@@ -3350,6 +3398,7 @@ macro_rules! impl_vec_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<$t> {
             $crate::from_r::forward_call_witness!($t);
+            const R_EXPECTATION: Option<&'static str> = Some("a list");
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(
                     <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW,
@@ -3374,6 +3423,7 @@ macro_rules! impl_vec_option_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<Option<$t>> {
             $crate::from_r::forward_call_witness!($t);
+            const R_EXPECTATION: Option<&'static str> = Some("a list");
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(
                     <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW,

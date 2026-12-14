@@ -80,6 +80,7 @@ where
     T: RNativeType + Copy,
     [T; N]: tinyvec::Array<Item = T>,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -104,6 +105,7 @@ where
     T: RNativeType + Copy,
     [T; N]: tinyvec::Array<Item = T>,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -320,6 +322,7 @@ where
     <R as TryCoerce<T>>::Error: std::fmt::Display,
     [Coerced<T, R>; N]: tinyvec::Array<Item = Coerced<T, R>>,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -354,6 +357,7 @@ where
     <R as TryCoerce<T>>::Error: std::fmt::Display,
     [Coerced<T, R>; N]: tinyvec::Array<Item = Coerced<T, R>>,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

@@ -127,6 +127,7 @@ impl_realsxp_datetime!(
 // base-map, so impl_realsxp_datetime! does not apply. See datetime_realsxp.rs.
 
 impl TryFromSexp for Zoned {
+    const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -205,6 +206,7 @@ impl IntoR for Zoned {
 
 /// `NULL`, an `NA` time and a plain `NA` (#2305) read as `None`.
 impl TryFromSexp for Option<Zoned> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -260,6 +262,7 @@ impl IntoR for Option<Zoned> {
 // region: Vec<Zoned>
 
 impl TryFromSexp for Vec<Zoned> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -373,6 +376,7 @@ impl IntoR for Vec<Zoned> {
 // region: Vec<Option<Zoned>>
 
 impl TryFromSexp for Vec<Option<Zoned>> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -993,6 +997,7 @@ impl JiffZonedVec {
 }
 
 impl crate::from_r::TryFromSexp for JiffZonedVec {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = crate::from_r::SexpError;
 
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {

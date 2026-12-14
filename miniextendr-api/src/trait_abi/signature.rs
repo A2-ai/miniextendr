@@ -197,6 +197,6 @@ impl<T> Argument<T> {
     where
         T: TryFromSexp,
     {
-        T::__MX_EXPECTATION
+        T::R_EXPECTATION
     }
 }

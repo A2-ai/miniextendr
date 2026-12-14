@@ -338,7 +338,7 @@ where
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <Either<L, R> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Either<L, R> as TryFromSexp>::CHARACTER_ONLY;
-    // `__MX_EXPECTATION` keeps its `None`: the inner text without `NULL or`
+    // `R_EXPECTATION` keeps its `None`: the inner text without `NULL or`
     // would be wrong, and `#[miniextendr]` words an `Option<_>` parameter or
     // arm itself (`NULL or <T>`).
 

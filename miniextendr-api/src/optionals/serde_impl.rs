@@ -531,6 +531,7 @@ fn real_to_json(val: f64, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
 // region: TryFromSexp for JsonValue
 
 impl TryFromSexp for JsonValue {
+    const R_EXPECTATION: Option<&'static str> = Some("a JSON-compatible R value");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

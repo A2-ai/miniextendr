@@ -55,6 +55,7 @@ macro_rules! impl_realsxp_datetime {
         // region: $ty scalar TryFromSexp
 
         impl $crate::from_r::TryFromSexp for $ty {
+            const R_EXPECTATION: Option<&'static str> = Some("a single double");
             type Error = $crate::from_r::SexpError;
 
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
@@ -92,6 +93,7 @@ macro_rules! impl_realsxp_datetime {
         // region: Option<$ty> scalar TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Option<$ty> {
+            const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
             type Error = $crate::from_r::SexpError;
 
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
@@ -130,6 +132,7 @@ macro_rules! impl_realsxp_datetime {
         // region: Vec<$ty> TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Vec<$ty> {
+            const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = $crate::from_r::SexpError;
 
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
@@ -172,6 +175,7 @@ macro_rules! impl_realsxp_datetime {
         // region: Vec<Option<$ty>> TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Vec<Option<$ty>> {
+            const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = $crate::from_r::SexpError;
 
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {

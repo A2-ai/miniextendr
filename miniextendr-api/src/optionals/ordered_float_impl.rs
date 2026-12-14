@@ -146,6 +146,7 @@ fn parse_f32(sexp: SEXP) -> Result<f32, SexpError> {
 }
 
 impl TryFromSexp for OrderedFloat<f64> {
+    const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -154,6 +155,7 @@ impl TryFromSexp for OrderedFloat<f64> {
 }
 
 impl TryFromSexp for OrderedFloat<f32> {
+    const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -162,6 +164,7 @@ impl TryFromSexp for OrderedFloat<f32> {
 }
 
 impl TryFromSexp for Option<OrderedFloat<f64>> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -171,6 +174,7 @@ impl TryFromSexp for Option<OrderedFloat<f64>> {
 }
 
 impl TryFromSexp for Option<OrderedFloat<f32>> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -182,6 +186,7 @@ impl TryFromSexp for Option<OrderedFloat<f32>> {
 }
 
 impl TryFromSexp for Vec<OrderedFloat<f64>> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -200,6 +205,7 @@ impl TryFromSexp for Vec<OrderedFloat<f64>> {
 }
 
 impl TryFromSexp for Vec<OrderedFloat<f32>> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -221,6 +227,7 @@ impl TryFromSexp for Vec<OrderedFloat<f32>> {
 }
 
 impl TryFromSexp for Vec<Option<OrderedFloat<f64>>> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -230,6 +237,7 @@ impl TryFromSexp for Vec<Option<OrderedFloat<f64>>> {
 }
 
 impl TryFromSexp for Vec<Option<OrderedFloat<f32>>> {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -310,6 +318,7 @@ macro_rules! impl_not_nan {
         }
 
         impl TryFromSexp for NotNan<$float> {
+            const R_EXPECTATION: Option<&'static str> = Some("a single double");
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -318,6 +327,7 @@ macro_rules! impl_not_nan {
         }
 
         impl TryFromSexp for Option<NotNan<$float>> {
+            const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -328,6 +338,7 @@ macro_rules! impl_not_nan {
         }
 
         impl TryFromSexp for Vec<NotNan<$float>> {
+            const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -337,6 +348,7 @@ macro_rules! impl_not_nan {
         }
 
         impl TryFromSexp for Vec<Option<NotNan<$float>>> {
+            const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

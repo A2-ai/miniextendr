@@ -89,7 +89,7 @@ mod choice_arm {
     pub struct Table;
     impl TryFromSexp for Table {
         type Error = SexpError;
-        const __MX_EXPECTATION: Option<&'static str> = Some("a table of values");
+        const R_EXPECTATION: Option<&'static str> = Some("a table of values");
 
         fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
             DataFrame::try_from_sexp(value).map(|_| Self)

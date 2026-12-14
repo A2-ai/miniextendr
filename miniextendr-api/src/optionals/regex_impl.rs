@@ -101,6 +101,7 @@ crate::try_from_sexp_via_str_parse!(Regex, "regex pattern", |s| Regex::new(s));
 /// Rejects non-character or empty inputs, missing or invalid patterns, and
 /// sets that exceed the compiler's size limit.
 impl TryFromSexp for RegexSet {
+    const R_EXPECTATION: Option<&'static str> = Some("a non-empty character vector");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 

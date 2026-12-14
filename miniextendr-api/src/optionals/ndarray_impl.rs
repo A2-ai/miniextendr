@@ -150,6 +150,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array0<T> {
 
 /// Blanket impl for `Array1<T>` (1-dimensional arrays)
 impl<T: RNativeType + Copy> TryFromSexp for Array1<T> {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -355,6 +356,7 @@ where
 macro_rules! impl_array1_try_from_sexp_coerce {
     ($source:ty => $target:ty) => {
         impl TryFromSexp for Array1<$target> {
+            const R_EXPECTATION: Option<&'static str> = <&[$source] as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -666,6 +668,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
         /// Any `dim` attribute is ignored (same contract as the numeric
         /// `Array1` conversion).
         impl TryFromSexp for Array1<$elem> {
+            const R_EXPECTATION: Option<&'static str> = <Vec<$elem> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -2788,6 +2791,7 @@ impl<T: RNativeType> Drop for RndVec<T> {
 }
 
 impl<T: RNativeType> TryFromSexp for RndVec<T> {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

@@ -45,6 +45,7 @@ fn invalid<T: ParseRStr>(err: impl std::fmt::Display) -> String {
 /// `NA_character_` / `NULL` → `SexpError::Na`; a parse failure →
 /// `InvalidValue("invalid <label>: <error>")`.
 impl<T: ParseRStr> TryFromSexp for ParsedRStr<T> {
+    const R_EXPECTATION: Option<&'static str> = Some("a single string");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -61,6 +62,7 @@ impl<T: ParseRStr> TryFromSexp for ParsedRStr<T> {
 
 /// `NA_character_` / `NULL` → `None`; a parse failure as for the scalar.
 impl<T: ParseRStr> TryFromSexp for Option<ParsedRStr<T>> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single string");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -80,6 +82,7 @@ impl<T: ParseRStr> TryFromSexp for Option<ParsedRStr<T>> {
 /// 1-based positions that failed with it:
 /// `NA is not allowed (element 2); invalid <label>: <error> (elements 3, 5)`.
 impl<T: ParseRStr> TryFromSexp for Vec<ParsedRStr<T>> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -106,6 +109,7 @@ impl<T: ParseRStr> TryFromSexp for Vec<ParsedRStr<T>> {
 
 /// `NA` elements → `None`; parse failures batch as for `Vec<T>`.
 impl<T: ParseRStr> TryFromSexp for Vec<Option<ParsedRStr<T>>> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -194,6 +198,8 @@ macro_rules! try_from_sexp_via_str_parse {
         }
 
         impl $crate::from_r::TryFromSexp for $ty {
+            const R_EXPECTATION: ::core::option::Option<&'static str> =
+                <$crate::from_r::ParsedRStr<$ty> as $crate::from_r::TryFromSexp>::R_EXPECTATION;
             type Error = $crate::from_r::SexpError;
             const CHARACTER_ONLY: bool = true;
 

@@ -55,11 +55,16 @@ test_that("Option<T> runs the check on a value, never on NULL", {
 test_that("Vec<T> runs the check on the whole vector", {
   expect_identical(miniextendr:::newtype_check_vec(c(1, 2)), 3)
 
+  expect_identical(
+    conditionMessage(refused(miniextendr:::newtype_check_vec(1L))),
+    "'x' must be double: got integer"
+  )
+
   e <- refused(miniextendr:::newtype_check_vec(dates))
   expect_identical(class(e), unit_classes)
   expect_identical(
     conditionMessage(e),
-    paste0("invalid 'x' argument: ", reason("Date"))
+    paste0("'x' must be double: ", reason("Date"))
   )
   expect_identical(e$param, "x")
   expect_identical(e$rust_type, "Vec<Elapsed>")
@@ -70,11 +75,16 @@ test_that("Vec<T> runs the check on the whole vector", {
 test_that("Vec<Option<T>> runs the check on the whole vector", {
   expect_identical(miniextendr:::newtype_check_vec_option(c(1, NA)), 1L)
 
+  expect_identical(
+    conditionMessage(refused(miniextendr:::newtype_check_vec_option(1L))),
+    "'x' must be double: got integer"
+  )
+
   e <- refused(miniextendr:::newtype_check_vec_option(times))
   expect_identical(class(e), unit_classes)
   expect_identical(
     conditionMessage(e),
-    paste0("invalid 'x' argument: ", reason("POSIXt"))
+    paste0("'x' must be double: ", reason("POSIXt"))
   )
   expect_identical(e$param, "x")
   expect_identical(e$rust_type, "Vec<Option<Elapsed>>")

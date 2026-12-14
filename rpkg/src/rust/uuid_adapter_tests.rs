@@ -13,9 +13,8 @@ use miniextendr_api::{IntoR, TryFromSexp, miniextendr};
 #[derive(TryFromSexp, IntoR)]
 pub struct DocId(Uuid);
 
-/// A `DocId` or a count: the `DocId` arm declares nothing (its inner `Uuid`
-/// has no R-facing wording), so a string that is not a UUID is refused with
-/// the arm's `@param` noun beside the count's expectation.
+/// A `DocId` or a count. The newtype inherits `Uuid`'s expectation of a
+/// single string, including when parsing fails inside an `Either` arm.
 /// @param x A UUID string, or a whole number.
 /// @noRd
 #[cfg(feature = "either")]

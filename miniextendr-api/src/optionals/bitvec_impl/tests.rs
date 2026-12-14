@@ -132,7 +132,7 @@ fn optional_nullable_bits_distinguish_null_and_na() {
 #[test]
 fn bit_vectors_keep_strict_type_and_missingness_checks() {
     with_r_thread(|| {
-        assert_eq!(RBitVecNA::__MX_EXPECTATION, Some("a logical vector"));
+        assert_eq!(RBitVecNA::R_EXPECTATION, Some("a logical vector"));
         let integers = Preserved::new(crate::r_str!("c(1L, 0L)").unwrap());
         assert!(matches!(
             RBitVecNA::try_from_sexp(*integers),

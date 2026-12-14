@@ -118,7 +118,7 @@ fn test_opaque_type_failure_asks_the_type_first() {
         let s = conversion_text(&RustConversionBuilder::new(), src);
         assert!(
             s.contains(&format!(
-                "(< {value} as :: miniextendr_api :: TryFromSexp > :: __MX_EXPECTATION \
+                "(< {value} as :: miniextendr_api :: TryFromSexp > :: R_EXPECTATION \
                  . map (:: std :: string :: ToString :: to_string)) \
                  . or_else (|| :: miniextendr_api :: __mx_conversion_expectation ! (e))"
             )),
@@ -135,7 +135,7 @@ fn test_opaque_type_failure_asks_the_type_first() {
 
 /// An `Either` the macro cannot word as a whole is worded side by side at
 /// run time (`from_r::either_expectation`): a side it knows by its text, an
-/// opaque side by its type's `__MX_EXPECTATION` and its `@param` noun, an
+/// opaque side by its type's `R_EXPECTATION` and its `@param` noun, an
 /// `Option` / `Result<_, ()>` side as `NULL or` its value, a nested
 /// `Either` side by side. So one opaque side no longer leaves the parameter
 /// without an expectation.
@@ -145,7 +145,7 @@ fn test_either_with_an_opaque_side_is_worded_side_by_side() {
     let opaque = |ty: &str, noun: &str| {
         format!(
             "{arm} :: Opaque {{ declared : < {ty} as :: miniextendr_api :: TryFromSexp > \
-             :: __MX_EXPECTATION , noun : \"{noun}\" , }}"
+             :: R_EXPECTATION , noun : \"{noun}\" , }}"
         )
     };
     for (src, arms) in [
@@ -214,7 +214,7 @@ fn test_either_with_an_opaque_side_is_worded_side_by_side() {
 fn test_impl_trait_parameter_does_not_ask_the_type() {
     for src in ["x: impl AsRef<str>", "x: Vec<impl Display>"] {
         let s = conversion_text(&RustConversionBuilder::new(), src);
-        assert!(!s.contains("__MX_EXPECTATION"), "{src}: {s}");
+        assert!(!s.contains("R_EXPECTATION"), "{src}: {s}");
         assert!(
             s.contains("__mx_conversion_expectation ! (e)"),
             "{src}: {s}"
@@ -238,7 +238,7 @@ fn test_other_conversion_paths_do_not_ask_the_type() {
         (&choice_either, "modes: Either<Mode, DataFrame>"),
     ] {
         let s = conversion_text(builder, src);
-        assert!(!s.contains("__MX_EXPECTATION"), "{src}: {s}");
+        assert!(!s.contains("R_EXPECTATION"), "{src}: {s}");
         assert!(!s.contains("either_expectation"), "{src}: {s}");
     }
 }
