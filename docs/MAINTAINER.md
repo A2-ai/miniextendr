@@ -60,11 +60,13 @@ apt-get install autoconf automake
 When changing proc-macros, the full sequence is:
 
 ```bash
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
-`just devtools-document` always runs roxygen2; run it after `rcmdinstall` so it
-sees the regenerated wrappers. For pure R/roxygen changes it can run on its own.
+`just build-rpkg` uses a temporary install to refresh the source wrappers.
+It then runs roxygen2 and installs the package with the updated exports.
+Use `just gen-wrappers devtools-document` to skip the final install.
+Pure R/roxygen changes need only `just devtools-document`.
 
 ### Quick Iteration
 

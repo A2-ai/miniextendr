@@ -145,14 +145,14 @@ in `miniextendr-api/src/init.rs` consolidates the init steps.
 - `rpkg/R/miniextendr-wrappers.R` (~32K lines) — the R-callable layer, generated
   by the same host pass. **Gitignored** for the same reason. Every native
   install, tarball installs included, regenerates it from the `.so` it links;
-  `just r-cmd-build` ships it for wasm. Regenerate locally with `just rcmdinstall`.
+  `just r-cmd-build` ships it for wasm. Regenerate locally with `just gen-wrappers`.
 - `rpkg/tools/cargo-features` — the Cargo features the wrappers were generated
   with, written by `tools/write-wrappers.R` in the same pass (not in a release
   tarball install). **Gitignored**, ships in the tarball from disk; a release
   tarball's `configure` builds with it when `CARGO_FEATURES` is unset (#1664).
 - `NAMESPACE` + `man/*.Rd` — derived (by roxygen2) from the regenerated
   wrappers.R + hand-written R. **Still tracked** (small, low-conflict). Run
-  `just configure && just rcmdinstall && just devtools-document` after macro changes
+  `just build-rpkg` after macro changes
   and commit them. CI's `just wrappers-sync-check` regenerates wrappers.R then
   git-diffs NAMESPACE + man to catch drift (the former git-diff on the now-untracked
   wrappers.R / wasm_registry.rs is replaced by a non-stub assertion).
@@ -219,10 +219,10 @@ workspace (root, `rpkg/src/rust`, `tests/cross-package/*`) with the correct
 manifest. If a recipe doesn't exist, say so and fall back — don't invent
 shortcuts.
 
-`just --list` prints every recipe with its description. The three you need
-most: `just configure` (required before any R CMD operation), `just rcmdinstall`
-(build + install, regenerates the R wrappers), `just devtools-document` (roxygen2
-→ `NAMESPACE` + `man/`). `just vendor` is the only CRAN release-prep step.
+`just --list` prints every recipe with its description. `just build-rpkg`
+runs `just configure` (required before R CMD operations), regenerates wrappers
+and docs and installs rpkg. For a quick install with current docs, use
+`just rcmdinstall`. `just vendor` is the only CRAN release-prep step.
 
 Development recipes that can rewrite `rpkg/src/rust/Cargo.lock` use
 `[script("bash", "scripts/with-rpkg-lock.sh", "bash")]` to restore their exact
@@ -256,7 +256,7 @@ explicit vendor step creates it: `just vendor` / `miniextendr_vendor()`, run by
 artifact stays a source-mode artifact and is not CRAN-ready; only the release
 tarball has to pass `R CMD check --as-cran`. Recipes
 that **produce** it (`r-cmd-build`, `r-cmd-check`, `devtools-build`) restore
-their original release inputs on exit. Recipes that **consume** configure state (`rcmdinstall`,
+their original release inputs on exit. Recipes that **consume** configure state (`gen-wrappers`, `build-rpkg`, `rcmdinstall`,
 `devtools-test`, `devtools-load`, `devtools-install`) or check the unvendored
 built tarball (`devtools-check`) refuse to run while it is present (#441). Symptom of a leaked tarball: workspace-crate edits silently
 ignored, or `Cargo.lock` mismatch errors. Fix: `just clean-vendor-leak` (safe,
@@ -275,23 +275,19 @@ canary rationale: the `miniextendr-build` skill and
 ### After Rust changes (especially macro changes)
 
 ```bash
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
-`just devtools-document` always runs roxygen2. After **anything** that affects
-R wrapper output (proc-macro roxygen, `r_wrappers.rs` / class-system codegen,
-adding/removing `#[miniextendr]` functions), run it after `rcmdinstall`, which
-regenerates the `R/miniextendr-wrappers.R` it reads. Pure R/roxygen edits need
-only `just devtools-document`.
+Run `just build-rpkg` whenever Rust changes the R wrappers, including
+proc-macro roxygen edits and added, removed or renamed exports. It configures
+the package and runs `gen-wrappers`, a temporary install with
+`--no-R --no-test-load`. This refreshes the source wrappers and wasm registry
+without loading the old `NAMESPACE`. Then `devtools-document` runs roxygen2 and
+`rcmdinstall` installs the package once with its new exports and help.
 
-**A new export needs a *second* install to be runtime-callable.** `just
-rcmdinstall` regenerates `wrappers.R` but installs against the *existing*
-`NAMESPACE`; `just devtools-document` then writes the new export into `NAMESPACE`
-on disk but does **not** reinstall. So a freshly added `#[miniextendr]` fn is
-absent from the *installed* package until you install again. To gctorture /
-testthat a new export, run the loop twice:
-`rcmdinstall && devtools-document && rcmdinstall`. (Committing the regenerated
-`NAMESPACE` / `man` only needs the single pass.)
+To update only the generated files, run `just gen-wrappers devtools-document`.
+For pure R/roxygen edits use `just devtools-document`. Use `just rcmdinstall`
+for a quick install when the namespace and docs are current.
 
 Generated documentation (`NAMESPACE`, `man/*.Rd`) must be committed in sync
 with the Rust changes that produced it. `rpkg/R/miniextendr-wrappers.R` and
@@ -308,7 +304,7 @@ Enable once per clone: `git config core.hooksPath .githooks`.
 
 1. `pub fn` with `#[miniextendr]` — registration is automatic via linkme `#[distributed_slice]`, no module macro needed.
 2. Module must be reachable via `mod` from `lib.rs` (`#[cfg(feature = "foo")]` on `mod` declaration is sufficient for feature-gated modules).
-3. `just configure && just rcmdinstall && just devtools-document`.
+3. `just build-rpkg`.
 
 ### Adding a new conversion type
 
@@ -577,7 +573,7 @@ To preview both references locally, run `just doc-all` **after**
 
 ## Common issues
 
-- **"could not find function"**: check `#[miniextendr]` + `pub`, module reachable from `lib.rs`, then `just configure && just rcmdinstall && just devtools-document`.
+- **"could not find function"**: check `#[miniextendr]` + `pub`, module reachable from `lib.rs`, then `just build-rpkg`.
 - **"configure: command not found"**: `cd rpkg && autoconf && bash ./configure`.
 - **Permission errors installing**: `R CMD INSTALL --library=/tmp/claude/R_lib rpkg` (rv drops `R_LIBS`) or `just devtools-install`. `/tmp/claude/` is writable in sandboxes.
 - **Segfaults**: `R -d lldb -e '…'`; at `(lldb)` type `run`, then `bt` / `frame select` / `p`.
@@ -620,7 +616,7 @@ Claude Code sandbox blocks compilation. For any compiling command
 - **Worktree R library: `rv sync` per worktree, then install** (never symlink to main). `rv/library/` is gitignored, so a fresh worktree's library is empty. Populate it from rv's shared global cache (`~/.cache/rv`, already warm from main — same `rproject.toml` → same cache), then install the dev packages:
   ```bash
   just worktree-sync   # = RV_LINK_MODE=symlink rv sync — symlinks the ~110 cached deps into this worktree's OWN rv/library (~8s)
-  just configure && just rcmdinstall && just devtools-document
+  just build-rpkg
   ```
   `RV_LINK_MODE=symlink` (baked into `just worktree-sync`) links each dependency as a symlink into `~/.cache/rv` (zero-copy, no recompile or download) rather than the macOS copy-on-write default — either works, symlink is cheapest across many worktrees. Each worktree then gets its **own real `rv/library`** (deps = symlinks to the shared read-only cache; `miniextendr`/`minirextendr` = real dirs installed into it), so parallel worktrees **never race** on a shared install and main's library is untouched. This is rv's native cross-project cache model — see [rv-docs: cache](https://a2-ai.github.io/rv-docs/concepts/cache/) and [env vars](https://a2-ai.github.io/rv-docs/reference/env_vars/).
   - **Order matters**: `rv sync` "replaces the library with exactly the lockfile", so it *prunes* anything not listed — including `miniextendr`/`minirextendr` (they're `dependencies_only` in `rproject.toml`). Sync **first**, install the dev packages **second**. Re-running `rv sync` wipes the installed dev packages → re-install after.
@@ -633,7 +629,7 @@ Claude Code sandbox blocks compilation. For any compiling command
 - **Clean up after push**: `git worktree remove -f -f .claude/worktrees/<name>` + `git worktree prune`. Each worktree holds a full `target/` (2–3 GB/agent).
 - **Rebase conflicts**: plain `git rebase origin/main`. NEVER `-X theirs` blanket — drops main's changes to shared files (justfile, lockfiles, etc.). Resolve everything by hand **except regenerated artifacts** — never hand-merge their hunks; take either side (`git checkout --theirs` / `git add`) then regenerate:
   - `patches/templates.patch` (rpkg→templates delta, a generated diff) → `just templates-approve`, then verify with `just templates-check`.
-  - `rpkg/NAMESPACE`, `rpkg/man/*.Rd`, `rpkg/configure` (marked `-merge` in `rpkg/.gitattributes` since #1497: on a both-sides change git keeps the current side with no conflict markers and leaves the file unmerged in the index) → `just configure && just rcmdinstall && just devtools-document` (or `autoconf` in `rpkg/` for `configure`), then `git add`.
+  - `rpkg/NAMESPACE`, `rpkg/man/*.Rd`, `rpkg/configure` (marked `-merge` in `rpkg/.gitattributes` since #1497: on a both-sides change git keeps the current side with no conflict markers and leaves the file unmerged in the index) → `just gen-wrappers devtools-document` (or `autoconf` in `rpkg/` for `configure`), then `git add`.
   - `tests/cross-package/{producer,consumer}.pkg/` `NAMESPACE`, `R/*-wrappers.R`, `man/*.Rd`, `configure` (tracked there, marked `-merge` in each package's `.gitattributes` the same way) → `just cross-install && just cross-document` (or `autoconf` in that package's directory for `configure`), then `git add`.
   - `rpkg/src/rust/Cargo.lock` pin-only (`#<sha>`) churn → `cargo revendor --manifest-path rpkg/src/rust/Cargo.toml --stamp-lock` after `just configure`.
   - A branch from before `rust-llm-docs/generated/` was untracked hits a modify/delete conflict on those files: `git rm -r --cached rust-llm-docs/generated`, then continue (regenerate locally with `just llm-docs` if you want them).

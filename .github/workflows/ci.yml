@@ -313,7 +313,8 @@ jobs:
               - 'tests/cross-package/**'
               # The webR smoke's Rosetta rerun helper is tested in Sync Checks.
               - 'tests/webr-smoke*.sh'
-              # So is the recipes' Cargo.lock guard (#1992).
+              # Sync Checks also runs wrapper generation and lock preservation.
+              - 'tests/gen-wrappers.R'
               - 'scripts/with-rpkg-lock.sh'
               - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
@@ -517,8 +518,7 @@ jobs:
         run: just configure
 
       - name: Check R wrappers / NAMESPACE / man sync
-        # Runs before `just vendor`: the check installs rpkg, and the dev-consume
-        # recipes refuse to run while inst/vendor.tar.xz exists.
+        # Generate the wrappers in source mode before sealing inst/vendor.tar.xz.
         run: just wrappers-sync-check
 
       - name: Vendor
@@ -538,6 +538,9 @@ jobs:
 
       - name: Merge driver for regenerated files
         run: just test-merge-drivers
+
+      - name: Regenerate wrappers before installing renamed exports
+        run: just test-gen-wrappers
 
       - name: Recipes keep the starting Cargo.lock
         run: just test-lock-preservation

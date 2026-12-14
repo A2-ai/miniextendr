@@ -378,9 +378,10 @@ R CMD INSTALL:
 ```
 
 The wrapper and wasm registry writers are registered routines in
-`miniextendr-api`. Roxygen2 runs separately (`just devtools-document` after
-macro/wrapper changes) and derives the tracked `NAMESPACE` and `man/*.Rd` files
-from the generated R wrapper.
+`miniextendr-api`. For changes to exported functions, `just build-rpkg` runs
+the native build first in a temporary library (`just gen-wrappers`). Then
+`just devtools-document` derives the tracked `NAMESPACE` and `man/*.Rd` from
+the generated wrappers before the package is installed and test-loaded.
 
 ## Build Contexts
 

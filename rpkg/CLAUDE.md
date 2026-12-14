@@ -7,14 +7,14 @@ Package loads as `library(miniextendr)`, not `library(rpkg)` (DESCRIPTION's `Pac
 
 ## Dev loop
 ```bash
-just configure          # REQUIRED before any R CMD op in dev mode
-just rcmdinstall        # build + install; compiles Rust, generates R wrappers
-just devtools-document  # roxygen2 → NAMESPACE + man/
+just build-rpkg         # configure, generate wrappers, document, install
+just gen-wrappers devtools-document  # same without the final install
+just rcmdinstall        # quick install when NAMESPACE and docs are current
 just devtools-test      # testthat (skips the opt-in gctorture blocks)
 just devtools-test-stress  # testthat + the gctorture blocks (MINIEXTENDR_STRESS=true)
 just r-cmd-build / r-cmd-check  # tarball + check
 ```
-After **anything** that affects R wrapper output (proc-macro roxygen, `r_wrappers.rs`, adding `#[miniextendr]` fns) run `just rcmdinstall && just devtools-document`, then commit `NAMESPACE` + `man/*.Rd` in the same PR. `R/miniextendr-wrappers.R` and `src/rust/wasm_registry.rs` are **gitignored** (regenerated on every install, like `inst/vendor.tar.xz`) — nothing to commit there. CI's `just wrappers-sync-check` regenerates wrappers.R and git-diffs NAMESPACE + man to catch drift.
+After **anything** that affects R wrapper output (proc-macro roxygen, `r_wrappers.rs`, adding `#[miniextendr]` fns) run `just build-rpkg`, then commit `NAMESPACE` + `man/*.Rd` in the same PR. `R/miniextendr-wrappers.R` and `src/rust/wasm_registry.rs` are **gitignored** (regenerated on every install, like `inst/vendor.tar.xz`) — nothing to commit there. CI's `just wrappers-sync-check` regenerates wrappers.R and git-diffs NAMESPACE + man to catch drift.
 
 ## Where installs land (main vs worktree)
 `just rcmdinstall` / `R CMD INSTALL` deposit `miniextendr` into `.libPaths()[1]`,
@@ -36,7 +36,7 @@ which rv's `activate.R` sets to this checkout's own `rv/library/<ver>/<arch>`.
 - Absent → source mode (workspace `[patch."git+url"]`).
 - Present → tarball mode (offline build from `vendored-sources`).
 
-The tarball is **gitignored** (since 2026-04-18) — CI regenerates per-build. Locally, recipes that produce the tarball (`r-cmd-build`, `r-cmd-check`, `devtools-build`) trap-clean on exit; recipes that consume configure state (`rcmdinstall`, `devtools-test/-load/-install`) refuse to run if it's present. If you ever see "monorepo edits silently ignored" → `just clean-vendor-leak`.
+The tarball is **gitignored** (since 2026-04-18) — CI regenerates per-build. Locally, recipes that produce the tarball (`r-cmd-build`, `r-cmd-check`, `devtools-build`) restore the original release inputs on exit. Recipes that consume configure state (`gen-wrappers`, `build-rpkg`, `rcmdinstall`, `devtools-test/-load/-install`) refuse to run if it's present. If you ever see "monorepo edits silently ignored" → `just clean-vendor-leak`.
 
 ## Sandbox compilation
 Any compiling command (`devtools-document`, `rcmdinstall`, `cargo build`, `R CMD INSTALL/check`) needs `dangerouslyDisableSandbox: true` when invoked via the Bash tool.

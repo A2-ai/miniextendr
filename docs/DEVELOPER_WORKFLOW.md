@@ -101,13 +101,14 @@ same script as `tools/build-html-reference.R`, callable from R through
 ### After changing proc macros or `#[miniextendr]` attributes
 
 ```bash
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
-`rcmdinstall` regenerates `R/miniextendr-wrappers.R` from the new macro
-output; `just devtools-document` then runs roxygen2 over it to regenerate
-`NAMESPACE` and `man/`. For pure R/roxygen changes, `just devtools-document`
-alone is enough.
+`just gen-wrappers` runs a temporary install with `--no-R --no-test-load`.
+This refreshes the source wrappers even if `NAMESPACE` still exports a
+deleted or renamed function. `just build-rpkg` runs that step,
+regenerates `NAMESPACE` and `man/` with roxygen2, then installs the package.
+For pure R/roxygen changes, `just devtools-document` alone is enough.
 
 ### Adding a new `#[miniextendr]` function
 
@@ -176,12 +177,12 @@ The function exists in Rust but isn't callable from R. Check:
 
 1. Function is `pub`
 2. Function has the `#[miniextendr]` attribute
-3. Run [`just devtools-document`](https://github.com/A2-ai/miniextendr/blob/main/justfile) to regenerate NAMESPACE
+3. Run [`just build-rpkg`](https://github.com/A2-ai/miniextendr/blob/main/justfile) to refresh and install the exports
 
 Quick fix:
 
 ```bash
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
 ### Stale R wrappers after macro changes
@@ -189,7 +190,7 @@ just configure && just rcmdinstall && just devtools-document
 Same fix:
 
 ```bash
-just configure && just rcmdinstall && just devtools-document
+just build-rpkg
 ```
 
 ### Permission errors during install
