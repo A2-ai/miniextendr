@@ -256,6 +256,15 @@ fn monorepo_scaffold_matches_canonical_templates() {
         disk_template("templates/monorepo/rpkg/gitattributes")
     );
 
+    let workspace: toml::Value = toml::from_str(&read(&root, "Cargo.toml")).unwrap();
+    let floor = workspace["workspace"]["package"]["rust-version"]
+        .as_str()
+        .unwrap();
+    assert!(
+        read(&root, "my.proj/DESCRIPTION")
+            .contains(&format!("SystemRequirements: Rust (>= {floor})\n"))
+    );
+
     // Embedded R package uses the monorepo/rpkg templates (sibling path
     // dependency present, monorepo-flavored configure.ac).
     let rpkg_cargo = read(&root, "my.proj/src/rust/Cargo.toml");

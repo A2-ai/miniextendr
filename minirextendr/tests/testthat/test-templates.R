@@ -138,6 +138,24 @@ local({
     expect_true(grepl('version = "0\\.1\\.0"', cargo_text))
   })
 
+  test_that("the monorepo core inherits its Rust floor and publication policy", {
+    skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
+    skip_if_not_installed("jsonlite")
+    tmp <- get_fixture()
+    root <- file.path(tmp, "Cargo.toml")
+    manifest <- readLines(root)
+    core <- minirextendr:::get_monorepo_crate(root)
+    desc <- read.dcf(file.path(tmp, "testpkg", "DESCRIPTION"))
+
+    expect_identical(core$rust_version, minirextendr:::MX_RUST_FLOOR)
+    expect_true(sprintf('rust-version = "%s"', core$rust_version) %in% manifest)
+    expect_true("publish = false" %in% manifest)
+    expect_false('panic = "abort"' %in% manifest)
+    expect_identical(core$publish, list()) # Cargo reports no allowed registries.
+    expect_identical(unname(desc[1L, "SystemRequirements"]),
+                     sprintf("Rust (>= %s)", core$rust_version))
+  })
+
   test_that("monorepo rpkg DESCRIPTION has correct miniextendr config", {
     tmp <- get_fixture()
 
