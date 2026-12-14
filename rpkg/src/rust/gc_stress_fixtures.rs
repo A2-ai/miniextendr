@@ -3512,6 +3512,29 @@ pub fn gc_stress_dataframe_shape_held() {
 
 // region: factor-label dataframe_to_vec GC stress (issue #689)
 
+/// Read a deferred string and a deferred factor label through the scalar
+/// markers. Both inputs can allocate a CHARSXP on element access.
+#[miniextendr(noexport)]
+pub fn gc_stress_scalar_numeric() {
+    use miniextendr_api::{AsInteger, AsNumeric, TryFromSexp};
+
+    for source in [
+        "as.character(42L)",
+        "structure(2L, levels = as.character(41:44), class = 'factor')",
+    ] {
+        let value = miniextendr_api::r_str!(source).expect("deferred character input");
+        let value = unsafe { OwnedProtect::new(value) };
+        assert_eq!(
+            AsNumeric::try_from_sexp(value.get()).expect("number").0,
+            Some(42.0)
+        );
+        assert_eq!(
+            AsInteger::try_from_sexp(value.get()).expect("integer").0,
+            Some(42)
+        );
+    }
+}
+
 /// Exercise the factor-label path through `dataframe_to_vec` under GC
 /// pressure.
 ///

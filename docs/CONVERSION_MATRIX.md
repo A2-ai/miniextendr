@@ -208,6 +208,11 @@ value as returning `.0`; for these, returning `.0` stays the idiom.
 | `AsFromStrVec<T: FromStr>` | STRSXP only | `str::parse` per element | One batched `InvalidValue`, 1-based: `"n/a": <err> (element 2); NA is not allowed (element 3)` |
 | `AsFromStr<T: FromStr>` | STRSXP, length 1 | `str::parse` | `"n/a": <err>`; `NA_character_` → `SexpError::Na` |
 
+`AsNumeric` and `AsInteger` read the single element directly, so an ALTREP
+that supplies elements without a data pointer works too. For a factor they
+parse only the label selected by its code. The scalar and vector markers
+share the same rules for coercion, missing values and refused elements.
+
 The generated R precondition for `AsNumeric` / `AsNumericVec` (and
 `AsInteger` / `AsIntegerVec`, which read the same inputs) is
 `is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` ("'x' must

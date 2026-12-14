@@ -1502,6 +1502,17 @@ where
 /// `RArray<i32>`, and the numeric coercions of an integer input. R code gets
 /// the codes with `as.integer(f)`; the `AsNumeric` markers read the labels.
 ///
+/// # Safety
+///
+/// R's main thread. `sexp` is a rooted `INTSXP`.
+pub(crate) unsafe fn refuse_factor(sexp: SEXP) -> Result<(), SexpError> {
+    if unsafe { checked_is_factor(sexp)? } {
+        Err(SexpError::InvalidValue("got a factor".to_string()))
+    } else {
+        Ok(())
+    }
+}
+
 /// Only a classed value can be a factor. An S3 class held in an ordinary
 /// character vector is read in place. For an S4 object, or a class attribute
 /// that is itself ALTREP, `inherits()` can run R code, so the check goes
@@ -1512,21 +1523,16 @@ where
 ///
 /// R's main thread; `sexp` is a valid `INTSXP` that stays reachable for the
 /// call (a `.Call()` argument or a rooted value).
-pub(crate) unsafe fn refuse_factor(sexp: SEXP) -> Result<(), SexpError> {
+pub(crate) unsafe fn checked_is_factor(sexp: SEXP) -> Result<bool, SexpError> {
     if !sexp.is_object() {
-        return Ok(());
+        return Ok(false);
     }
     let is_factor = || sexp.is_factor();
-    let factor = if sexp.is_s4() || sexp.get_class().is_altrep() {
+    if sexp.is_s4() || sexp.get_class().is_altrep() {
         let _root = unsafe { crate::gc_protect::OwnedProtect::new(sexp) };
-        unsafe { crate::unwind_protect::call_r_callback(is_factor)? }
+        Ok(unsafe { crate::unwind_protect::call_r_callback(is_factor)? })
     } else {
-        is_factor()
-    };
-    if factor {
-        Err(SexpError::InvalidValue("got a factor".to_string()))
-    } else {
-        Ok(())
+        Ok(is_factor())
     }
 }
 
