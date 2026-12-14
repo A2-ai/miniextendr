@@ -634,6 +634,20 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
                     numbers: BTreeMap::from([(id, id.to_string())]),
                 })
                 .collect();
+            #[cfg(feature = "rayon")]
+            {
+                let parallel = under_headroom(|| rows.as_slice().into_dataframe_par().unwrap());
+                assert_eq!(parallel.nrow(), N);
+                assert_eq!(
+                    parallel
+                        .column::<Vec<Option<String>>>("event_reason")
+                        .unwrap()
+                        .iter()
+                        .flatten()
+                        .count(),
+                    N / 2
+                );
+            }
             under_headroom(|| rows.as_slice().into_dataframe().unwrap())
         };
         assert_eq!(frame.nrow(), N);
