@@ -227,6 +227,10 @@ test-lock-preservation:
 test-gen-wrappers:
     Rscript tests/gen-wrappers.R
 
+# Verify quiet logs, test counts and failure propagation without compiling Rust.
+test-reports:
+    bash tests/test-reports.sh
+
 # Check all crates
 alias cargo-check := check
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
@@ -411,7 +415,7 @@ fmt *cargo_flags:
 # `&&`-chained lines that a failing leg skipped: the lock stayed dirty and the
 # UI snapshots went unchecked locally while CI ran them.)
 alias cargo-test := test
-[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+[script("bash", "scripts/test-report.sh", "Rust", "bash", "scripts/with-rpkg-lock.sh", "bash")]
 test *args:
     set -uo pipefail
     cargo_flags=""
@@ -424,6 +428,7 @@ test *args:
     root="$(pwd)"
 
     nfail=0
+    npass=0
     failed=""
     leg() {
         local name="$1"; shift
@@ -431,6 +436,7 @@ test *args:
         echo "==> just test: $name"
         "$@" || status=$?
         if [ "$status" -eq 0 ]; then
+            npass=$((npass + 1))
             echo "<== just test: $name ok"
         else
             echo "<== just test: $name FAILED (exit $status)"
@@ -480,6 +486,7 @@ test *args:
     leg "test-ui" leg_ui
 
     echo
+    echo "legs FAIL $nfail | PASS $npass" > "$MX_TEST_COUNTS"
     if [ "$nfail" -eq 0 ]; then
         echo "just test: all legs passed"
     else
@@ -918,7 +925,7 @@ gctorture-full STEP="100": _assert-no-vendor-leak configure
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
 devtools-test FILTER="": _assert-no-vendor-leak devtools-document
     set -euo pipefail
-    Rscript scripts/r-test.R rpkg "{{FILTER}}"
+    bash scripts/test-report.sh rpkg Rscript scripts/r-test.R rpkg "{{FILTER}}"
 
 # The plain suite skips the gctorture-heavy blocks (~32 of ~34 min); they run
 # only when MINIEXTENDR_STRESS is true (rpkg/tests/testthat/helper-gc-stress.R).
@@ -929,7 +936,7 @@ devtools-test FILTER="": _assert-no-vendor-leak devtools-document
 devtools-test-stress FILTER="": _assert-no-vendor-leak devtools-document
     set -euo pipefail
     export MINIEXTENDR_STRESS=true
-    Rscript scripts/r-test.R rpkg "{{FILTER}}"
+    bash scripts/test-report.sh rpkg Rscript scripts/r-test.R rpkg "{{FILTER}}"
 
 # Load rpkg with devtools::load_all
 alias devtools-load_all := devtools-load
@@ -1145,7 +1152,7 @@ minirextendr-document:
 [script("bash")]
 minirextendr-test FILTER="":
     export MINIEXTENDR_LOCAL_PATH="$(pwd)"
-    Rscript scripts/r-test.R minirextendr "{{FILTER}}"
+    bash scripts/test-report.sh minirextendr Rscript scripts/r-test.R minirextendr "{{FILTER}}"
 
 # Check minirextendr R package with devtools::check
 minirextendr-check:
@@ -1180,7 +1187,7 @@ minirextendr-rcmdcheck:
 minirextendr-roundtrip: cli-scaffold-test
     export MINIEXTENDR_LOCAL_PATH="$(pwd)"
     export MINIEXTENDR_RUN_E2E=1
-    Rscript scripts/r-test.R minirextendr 'templates|scaffold-smoke|monorepo-existing|use-native'
+    bash scripts/test-report.sh minirextendr Rscript scripts/r-test.R minirextendr 'templates|scaffold-smoke|monorepo-existing|use-native'
 
 # Full development cycle for minirextendr: document, test, check
 minirextendr-dev: minirextendr-document minirextendr-test minirextendr-check

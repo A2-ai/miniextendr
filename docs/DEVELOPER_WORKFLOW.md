@@ -77,6 +77,27 @@ just rcmdinstall        # 2. Compile Rust + install R package
 just devtools-test      # 3. Run R tests
 ```
 
+### Test output and logs
+
+`just test`, `just devtools-test`, `just devtools-test-stress`,
+`just minirextendr-test`, `just minirextendr-roundtrip` and the two
+`just cross-test` suites save their test output under `$TMPDIR` (or
+`/tmp`). Each run prints the log path, elapsed seconds and exit status.
+Preparation steps such as configure and documentation still print normally.
+
+The R totals count expectations, with errors included in failures, and
+list skips and warnings separately. Rust counts the eight test legs.
+Each R suite runs every test before returning a failed status. All Rust
+legs run even if an earlier one fails. A startup error can leave the
+runner without counts. Failed runs replay their log, including output
+from child processes.
+
+To stream the output as well as saving it, set `MINIEXTENDR_TEST_VERBOSE=1`.
+
+```bash
+MINIEXTENDR_TEST_VERBOSE=1 just minirextendr-test gitattributes
+```
+
 ### Browsing the R reference manual
 
 ```bash
