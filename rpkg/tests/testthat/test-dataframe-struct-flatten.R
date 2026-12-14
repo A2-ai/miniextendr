@@ -241,3 +241,30 @@ test_that("flat_nested_par produces flattened nested columns", {
   expect_equal(df$inner_a, c(10.0, 20.0))
   expect_equal(df$inner_sub_depth, c(100.0, 200.0))
 })
+
+test_that("flatten keeps inner names, outer order and unrelated siblings", {
+  for (borrowed in c(FALSE, TRUE)) {
+    out <- miniextendr:::flat_bare_rows(borrowed, FALSE)
+    expect_identical(out, data.frame(
+      id = 7L, x = 1, y = 2, label = "sample", samples_1 = 3, samples_2 = 4,
+      samples_note = "ok", end_x = 5, end_y = 6
+    ))
+    expect_identical(miniextendr:::flat_bare_roundtrip(out), out)
+    extra <- out
+    extra$other <- TRUE
+    expect_identical(miniextendr:::flat_bare_roundtrip(extra), out)
+    empty <- miniextendr:::flat_bare_rows(borrowed, TRUE)
+    expect_identical(names(empty), c("id", "x", "y", "label", "samples_note", "end_x", "end_y"))
+    expect_identical(miniextendr:::flat_bare_roundtrip(empty), empty)
+  }
+})
+
+test_that("flatten applies to aligned and split enum data frames", {
+  out <- miniextendr:::flat_bare_events()
+  expect_identical(out$x, c(4, NA))
+  expect_identical(out$y, c(5, NA))
+  expect_identical(miniextendr:::flat_bare_events_roundtrip(out), out)
+  split <- miniextendr:::flat_bare_events_split()
+  expect_identical(split$start, data.frame(x = 4, y = 5))
+  expect_identical(names(split$end), "_0")
+})
