@@ -60,8 +60,9 @@ pub fn time_distant_past() -> Date {
 /// @param date Date from R.
 #[miniextendr]
 pub fn time_format_date(date: Date) -> String {
-    let fmt = time::format_description::parse("[year]-[month]-[day]").expect("valid format");
-    date.format(&fmt).unwrap_or_else(|e| e.to_string())
+    use miniextendr_api::time_impl::RDateTimeFormat;
+
+    RDateTimeFormat::format(&date, "[year]-[month]-[day]").unwrap_or_else(|e| e)
 }
 
 // region: RDuration adapter trait
