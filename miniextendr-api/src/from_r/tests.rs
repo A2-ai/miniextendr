@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn string_parse_macro_describes_each_input_shape() {
+    struct Code;
+    crate::try_from_sexp_via_str_parse!(Code, "code", |_s| Ok::<_, &'static str>(Code));
+
+    assert_eq!(Code::R_EXPECTATION, Some("a single string"));
+    assert_eq!(
+        Option::<Code>::R_EXPECTATION,
+        Some("NULL or a single string")
+    );
+    assert_eq!(Vec::<Code>::R_EXPECTATION, Some("character"));
+    assert_eq!(Vec::<Option<Code>>::R_EXPECTATION, Some("character"));
+}
+
+#[test]
+fn vector_expectations_match_the_storage_of_the_inner_conversion() {
+    assert_eq!(Vec::<f64>::R_EXPECTATION, Some("double"));
+    assert_eq!(Vec::<Option<f64>>::R_EXPECTATION, Some("double"));
+    assert_eq!(Vec::<i32>::R_EXPECTATION, Some("integer"));
+    assert_eq!(
+        Vec::<Option<i64>>::R_EXPECTATION,
+        Some("integer or whole-number numeric")
+    );
+    assert_eq!(
+        Vec::<Option<u16>>::R_EXPECTATION,
+        Some("non-negative integer or whole-number numeric")
+    );
+    #[cfg(feature = "ndarray")]
+    {
+        assert_eq!(ndarray::Array1::<String>::R_EXPECTATION, Some("character"));
+        assert_eq!(ndarray::Array1::<i32>::R_EXPECTATION, Some("integer"));
+    }
+    #[cfg(feature = "tinyvec")]
+    assert_eq!(tinyvec::ArrayVec::<[u8; 4]>::R_EXPECTATION, Some("raw"));
+    #[cfg(feature = "nalgebra")]
+    assert_eq!(
+        nalgebra::DVector::<Coerced<f32, f64>>::R_EXPECTATION,
+        Some("double")
+    );
+    #[cfg(feature = "time")]
+    {
+        assert_eq!(time::OffsetDateTime::R_EXPECTATION, Some("a single double"));
+        assert_eq!(Vec::<Option<time::Date>>::R_EXPECTATION, Some("double"));
+    }
+    #[cfg(feature = "jiff")]
+    {
+        assert_eq!(jiff::Timestamp::R_EXPECTATION, Some("a single double"));
+        assert_eq!(Vec::<jiff::Zoned>::R_EXPECTATION, Some("double"));
+    }
+    #[cfg(feature = "rust_decimal")]
+    assert_eq!(
+        Vec::<rust_decimal::Decimal>::R_EXPECTATION,
+        Some("numeric or character")
+    );
+    #[cfg(feature = "regex")]
+    assert_eq!(Vec::<regex::RegexSet>::R_EXPECTATION, Some("a list"));
+}
+
+#[test]
 fn lossy_character_conversion_accepts_null_and_nil() {
     crate::tests::with_r_thread(|| {
         // SAFETY: this conversion explicitly accepts C null and R's nil singleton.

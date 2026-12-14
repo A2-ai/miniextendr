@@ -64,6 +64,7 @@ pub type RBitVec = BitVec<u8, Lsb0>;
 // region: TryFromSexp for RBitVec
 
 impl TryFromSexp for RBitVec {
+    const R_EXPECTATION: Option<&'static str> = Some("a logical vector");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -143,6 +144,7 @@ impl IntoR for Option<RBitVec> {
 // region: TryFromSexp / IntoR for BitVec<u8, Msb0>
 
 impl TryFromSexp for BitVec<u8, Msb0> {
+    const R_EXPECTATION: Option<&'static str> = Some("a logical vector");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -308,7 +310,7 @@ impl FromIterator<Option<bool>> for RBitVecNA {
 
 impl TryFromSexp for RBitVecNA {
     type Error = SexpError;
-    const __MX_EXPECTATION: Option<&'static str> = Some("a logical vector");
+    const R_EXPECTATION: Option<&'static str> = Some("a logical vector");
 
     fn __mx_has_na(&self) -> bool {
         self.na_mask.any()

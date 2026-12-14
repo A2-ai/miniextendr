@@ -178,6 +178,7 @@ where
     T: Flags,
     T::Bits: TryFrom<i32>,
 {
+    const R_EXPECTATION: Option<&'static str> = Some("a single integer");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -222,6 +223,7 @@ where
     T: Flags,
     T::Bits: TryFrom<i32>,
 {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single integer");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -308,6 +310,7 @@ where
     T: Flags,
     T::Bits: TryFrom<i32>,
 {
+    const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -325,6 +328,7 @@ where
     T: Flags,
     T::Bits: TryFrom<i32>,
 {
+    const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

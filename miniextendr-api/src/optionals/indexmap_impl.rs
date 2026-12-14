@@ -65,6 +65,7 @@ where
     T: TryFromSexp<Error = SexpError>,
 {
     crate::from_r::forward_call_witness!(T);
+    const R_EXPECTATION: Option<&'static str> = Some("a list");
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         crate::from_r::NativeBorrow::in_list(T::NATIVE_BORROW);
 

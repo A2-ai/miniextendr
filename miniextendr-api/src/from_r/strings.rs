@@ -301,6 +301,7 @@ macro_rules! impl_owned_str_from_r {
             }
         }
         impl TryFromSexp for Vec<$owner<str>> {
+            const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -313,6 +314,7 @@ macro_rules! impl_owned_str_from_r {
             }
         }
         impl TryFromSexp for Vec<Option<$owner<str>>> {
+            const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

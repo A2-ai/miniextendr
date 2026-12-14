@@ -80,6 +80,7 @@ pub fn is_na_complex(c: &Complex<f64>) -> bool {
 // region: Scalar conversions
 
 impl TryFromSexp for Complex<f64> {
+    const R_EXPECTATION: Option<&'static str> = Some("a single complex value");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -118,6 +119,7 @@ into_r_infallible!(Complex<f64>, |this| SEXP::scalar_complex(to_rcomplex(this)))
 
 /// `NULL`, `NA_complex_` and a plain `NA` (#2305) read as `None`.
 impl TryFromSexp for Option<Complex<f64>> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or a single complex value");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -159,6 +161,7 @@ into_r_infallible!(Option<Complex<f64>>, |this| match this {
 // region: Vector conversions
 
 impl TryFromSexp for Vec<Complex<f64>> {
+    const R_EXPECTATION: Option<&'static str> = Some("complex");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -202,6 +205,7 @@ into_r_infallible!(Vec<Complex<f64>>, |this| {
 // region: Vec<Option<Complex>> conversions (NA-aware vectors)
 
 impl TryFromSexp for Vec<Option<Complex<f64>>> {
+    const R_EXPECTATION: Option<&'static str> = Some("complex");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

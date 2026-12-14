@@ -26,6 +26,7 @@ use crate::from_r::{SexpError, TryFromSexp, map_strsxp_with, try_charsxp_to_str}
 /// A raw SEXP carries no borrow lifetime. Use [`super::TryFromRoot`] to borrow
 /// without copying; generated wrappers select that path for `Cow<'_, [T]>`.
 impl<T: crate::RNativeType> TryFromSexp for Cow<'_, [T]> {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -59,6 +60,7 @@ impl TryFromSexp for Cow<'_, str> {
 /// Convert a character vector to owned strings; NA becomes an empty string.
 /// Generated wrappers borrow instead through [`super::TryFromRoot`].
 impl TryFromSexp for Vec<Cow<'_, str>> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -71,6 +73,7 @@ impl TryFromSexp for Vec<Cow<'_, str>> {
 /// Convert a character vector to owned strings, preserving NA as `None`.
 /// Generated wrappers borrow instead through [`super::TryFromRoot`].
 impl TryFromSexp for Vec<Option<Cow<'_, str>>> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -97,6 +100,7 @@ impl TryFromSexp for Vec<Option<Cow<'_, str>>> {
 /// that are not valid UTF-8, are refused, all of them in one error that
 /// lists their positions (`marked as bytes, not text (elements 2, 4)`).
 impl TryFromSexp for Vec<String> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -119,6 +123,7 @@ impl TryFromSexp for Vec<&'static str> {
         super::references::UNROOTED_STRING
     }
 
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -138,6 +143,7 @@ impl TryFromSexp for Vec<Option<&'static str>> {
         super::references::UNROOTED_STRING
     }
 
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -158,6 +164,7 @@ macro_rules! impl_set_string_try_from_sexp {
     ($(#[$meta:meta])* $set_ty:ident) => {
         $(#[$meta])*
         impl TryFromSexp for $set_ty<String> {
+            const R_EXPECTATION: Option<&'static str> = <Vec<String> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
@@ -232,6 +239,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
 
         $(#[$vec_meta])*
         impl TryFromSexp for Vec<$ty> {
+            const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
@@ -248,6 +256,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
 
         $(#[$vec_option_meta])*
         impl TryFromSexp for Vec<Option<$ty>> {
+            const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 

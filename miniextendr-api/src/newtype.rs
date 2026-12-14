@@ -282,6 +282,8 @@ pub(crate) trait VecInner: Sized {
     const VEC_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Self> as TryFromSexp>::CHARACTER_ONLY`.
     const VEC_CHARACTER_ONLY: bool;
+    /// `<Vec<Self> as TryFromSexp>::R_EXPECTATION`.
+    const VEC_EXPECTATION: Option<&'static str>;
     /// `<Vec<Self> as TryFromSexp>::__mx_try_from_sexp_with_check`: the
     /// vector, with `check` run where `Vec<Self>` keeps an element's class.
     fn vec_try_from_sexp(sexp: SEXP, check: &ElementCheck<'_>) -> Result<Vec<Self>, SexpError>;
@@ -308,6 +310,7 @@ where
 
     const VEC_NATIVE_BORROW: Option<NativeBorrow> = <Vec<I> as TryFromSexp>::NATIVE_BORROW;
     const VEC_CHARACTER_ONLY: bool = <Vec<I> as TryFromSexp>::CHARACTER_ONLY;
+    const VEC_EXPECTATION: Option<&'static str> = <Vec<I> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
     fn vec_try_from_sexp(sexp: SEXP, check: &ElementCheck<'_>) -> Result<Vec<Self>, SexpError> {
@@ -333,6 +336,8 @@ pub(crate) trait OptionInner: Sized {
     const OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Option<Self> as TryFromSexp>::CHARACTER_ONLY`.
     const OPTION_CHARACTER_ONLY: bool;
+    /// `<Option<Self> as TryFromSexp>::R_EXPECTATION`.
+    const OPTION_EXPECTATION: Option<&'static str>;
     /// `<Option<Self> as TryFromSexp>::try_from_sexp`, its error as a
     /// [`SexpError`].
     fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError>;
@@ -357,6 +362,7 @@ where
 
     const OPTION_NATIVE_BORROW: Option<NativeBorrow> = <Option<I> as TryFromSexp>::NATIVE_BORROW;
     const OPTION_CHARACTER_ONLY: bool = <Option<I> as TryFromSexp>::CHARACTER_ONLY;
+    const OPTION_EXPECTATION: Option<&'static str> = <Option<I> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
     fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError> {
@@ -380,6 +386,8 @@ pub(crate) trait VecOptionInner: Sized {
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Option<Self>> as TryFromSexp>::CHARACTER_ONLY`.
     const VEC_OPTION_CHARACTER_ONLY: bool;
+    /// `<Vec<Option<Self>> as TryFromSexp>::R_EXPECTATION`.
+    const VEC_OPTION_EXPECTATION: Option<&'static str>;
     /// `<Vec<Option<Self>> as TryFromSexp>::__mx_try_from_sexp_with_check`:
     /// the vector, with `check` run where `Vec<Option<Self>>` keeps an
     /// element's class.
@@ -411,6 +419,8 @@ where
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow> =
         <Vec<Option<I>> as TryFromSexp>::NATIVE_BORROW;
     const VEC_OPTION_CHARACTER_ONLY: bool = <Vec<Option<I>> as TryFromSexp>::CHARACTER_ONLY;
+    const VEC_OPTION_EXPECTATION: Option<&'static str> =
+        <Vec<Option<I>> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
     fn vec_option_try_from_sexp(
@@ -483,6 +493,7 @@ where
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as VecInner>::VEC_NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <T::Inner as VecInner>::VEC_CHARACTER_ONLY;
+    const R_EXPECTATION: Option<&'static str> = <T::Inner as VecInner>::VEC_EXPECTATION;
 
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -542,6 +553,7 @@ where
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as OptionInner>::OPTION_NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <T::Inner as OptionInner>::OPTION_CHARACTER_ONLY;
+    const R_EXPECTATION: Option<&'static str> = <T::Inner as OptionInner>::OPTION_EXPECTATION;
     // `NULL` (`None`) is "not given" and passes `no_na`.
     #[inline]
     fn __mx_has_na(&self) -> bool {
@@ -584,6 +596,8 @@ where
     const NATIVE_BORROW: Option<NativeBorrow> =
         <T::Inner as VecOptionInner>::VEC_OPTION_NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <T::Inner as VecOptionInner>::VEC_OPTION_CHARACTER_ONLY;
+    const R_EXPECTATION: Option<&'static str> =
+        <T::Inner as VecOptionInner>::VEC_OPTION_EXPECTATION;
 
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

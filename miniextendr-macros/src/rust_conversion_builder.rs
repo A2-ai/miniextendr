@@ -1931,7 +1931,7 @@ impl ArgContext {
             let template = alternatives("{}");
             quote! {
                 &::std::format!(#template,
-                    <#right as ::miniextendr_api::TryFromSexp>::__MX_EXPECTATION.unwrap_or(#noun))
+                    <#right as ::miniextendr_api::TryFromSexp>::R_EXPECTATION.unwrap_or(#noun))
             }
         };
         let (choices, aliases, several) = match leaf {
@@ -2205,12 +2205,12 @@ pub(crate) fn conversion_value_tokens(
 /// The expression, on a conversion failure's path, for what a parameter of
 /// type `ty` declares when the macro has no wording for it: an
 /// `Option<String>`, with the error bound as `e`. Only for a type the binding
-/// converts with `TryFromSexp`, whose `__MX_EXPECTATION` it reads.
+/// converts with `TryFromSexp`, whose `R_EXPECTATION` it reads.
 ///
 /// An `Either` (also under `Missing`) is worded side by side
 /// (`from_r::either_expectation`, [`expected_arm`]), so one side the macro
 /// does not know no longer leaves the whole parameter without an
-/// expectation; any other type is asked for its `__MX_EXPECTATION` (a
+/// expectation; any other type is asked for its `R_EXPECTATION` (a
 /// `#[derive(TryFromSexp)]` newtype says what its inner type does). The
 /// `NULL or` of an `Option<_>` (or `Nullable<_>`) parameter is the prefix's
 /// (`nullable`).
@@ -2224,7 +2224,7 @@ pub(crate) fn declared_expectation(ty: &syn::Type) -> TokenStream {
     } else {
         let value = crate::type_inspect::erase_lifetimes(value);
         quote! {
-            <#value as ::miniextendr_api::TryFromSexp>::__MX_EXPECTATION
+            <#value as ::miniextendr_api::TryFromSexp>::R_EXPECTATION
                 .map(::std::string::ToString::to_string)
         }
     }
@@ -2234,7 +2234,7 @@ pub(crate) fn declared_expectation(ty: &syn::Type) -> TokenStream {
 /// macro's wording when it has one
 /// ([`crate::r_preconditions::conversion_expectation`]), a nested `Either`
 /// side by side, `NULL or <T>` for an `Option<T>` (or `Nullable<T>`) or
-/// `Result<T, ()>` side, else the type's `__MX_EXPECTATION`, with its
+/// `Result<T, ()>` side, else the type's `R_EXPECTATION`, with its
 /// `@param` noun ([`crate::type_inspect::r_value_noun`]) for when neither the
 /// type nor its error names it. Every side is a `TryFromSexp` type, as
 /// `Either`'s own impl requires (and the `Option` / `Nullable` / `Result`
@@ -2258,7 +2258,7 @@ fn expected_arm(ty: &syn::Type) -> TokenStream {
     let ty = crate::type_inspect::erase_lifetimes(ty);
     quote! {
         #arm::Opaque {
-            declared: <#ty as ::miniextendr_api::TryFromSexp>::__MX_EXPECTATION,
+            declared: <#ty as ::miniextendr_api::TryFromSexp>::R_EXPECTATION,
             noun: #noun,
         }
     }

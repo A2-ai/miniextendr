@@ -103,7 +103,7 @@ impl TryFromSexp for RFunction {
 /// (`newtype.rs`), which `RFunction` does not match.
 impl TryFromSexp for Option<RFunction> {
     type Error = <RFunction as TryFromSexp>::Error;
-    // `__MX_EXPECTATION` keeps its `None`: `#[miniextendr]` words an
+    // `R_EXPECTATION` keeps its `None`: `#[miniextendr]` words an
     // `Option<_>` parameter itself (`NULL or a function`).
 
     #[inline]

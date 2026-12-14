@@ -34,6 +34,7 @@ use crate::{IsNA, RLogical, Rboolean, SEXP, SEXPTYPE, SexpExt};
 macro_rules! impl_vec_option_try_from_sexp {
     ($t:ty, $sexptype:ident, $dataptr:ident) => {
         impl TryFromSexp for Vec<Option<$t>> {
+            const R_EXPECTATION: Option<&'static str> = <Vec<$t> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -58,6 +59,7 @@ impl_vec_option_try_from_sexp!(i32, INTSXP, INTEGER);
 
 /// Convert R logical vector (LGLSXP) to `Vec<Option<bool>>` with NA support.
 impl TryFromSexp for Vec<Option<bool>> {
+    const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -93,6 +95,7 @@ impl TryFromSexp for Vec<Option<bool>> {
 
 /// Convert R logical vector (LGLSXP) to `Vec<Rboolean>` (errors on NA).
 impl TryFromSexp for Vec<Rboolean> {
+    const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -123,6 +126,7 @@ impl TryFromSexp for Vec<Rboolean> {
 
 /// Convert R logical vector (LGLSXP) to `Vec<Option<Rboolean>>` with NA support.
 impl TryFromSexp for Vec<Option<Rboolean>> {
+    const R_EXPECTATION: Option<&'static str> = <Vec<Rboolean> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -154,6 +158,7 @@ impl TryFromSexp for Vec<Option<Rboolean>> {
 /// which is the native representation used by ALTREP logical vectors.
 /// Unlike `Vec<bool>`, this preserves NA values.
 impl TryFromSexp for Vec<crate::altrep_data::Logical> {
+    const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -177,6 +182,7 @@ impl TryFromSexp for Vec<crate::altrep_data::Logical> {
 
 /// Convert R logical vector (LGLSXP) to `Vec<Option<RLogical>>` with NA support.
 impl TryFromSexp for Vec<Option<RLogical>> {
+    const R_EXPECTATION: Option<&'static str> = <Vec<RLogical> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -202,6 +208,7 @@ impl TryFromSexp for Vec<Option<RLogical>> {
 ///
 /// `NA_character_` elements are converted to `None`.
 impl TryFromSexp for Vec<Option<String>> {
+    const R_EXPECTATION: Option<&'static str> = <Vec<String> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -218,6 +225,7 @@ impl TryFromSexp for Vec<Option<String>> {
 
 /// Convert R raw vector (RAWSXP) to `Vec<Option<u8>>`.
 impl TryFromSexp for Vec<Option<u8>> {
+    const R_EXPECTATION: Option<&'static str> = <Vec<u8> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -277,6 +285,7 @@ where
 macro_rules! impl_vec_option_try_from_sexp_numeric {
     ($t:ty) => {
         impl TryFromSexp for Vec<Option<$t>> {
+            const R_EXPECTATION: Option<&'static str> = <Vec<$t> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

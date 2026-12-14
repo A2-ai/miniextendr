@@ -1357,9 +1357,9 @@ fn either_expectation_words_each_side() {
         declared: None,
         noun: "a `Route`",
     };
-    let doc_id = ExpectedArm::Opaque {
+    let record = ExpectedArm::Opaque {
         declared: None,
-        noun: "a `DocId`",
+        noun: "a `Record`",
     };
     let pattern = ExpectedArm::Opaque {
         declared: None,
@@ -1386,7 +1386,7 @@ fn either_expectation_words_each_side() {
     );
     // An opaque side named by its error: a type error's kind, a
     // `match_arg` enum's choices whether or not the value was a string.
-    let by_kind = ExpectedArm::Either(&doc_id, &number);
+    let by_kind = ExpectedArm::Either(&record, &number);
     assert_eq!(
         words(&by_kind, either(ty(STRSXP, VECSXP), length())).as_deref(),
         Some("character or a single number")
@@ -1402,7 +1402,7 @@ fn either_expectation_words_each_side() {
     // that is known.
     assert_eq!(
         words(&by_kind, either(bad_value(), ty(REALSXP, STRSXP))).as_deref(),
-        Some("a `DocId` or a single number")
+        Some("a `Record` or a single number")
     );
     // `NULL or` an optional side, and a nested `Either` side by side.
     let optional = ExpectedArm::Nullable(&table);
@@ -1418,7 +1418,7 @@ fn either_expectation_words_each_side() {
         Some(r#"a single number or one of "oral", "bolus", or a data frame"#)
     );
     // No side named by more than its noun: no expectation.
-    let opaque = ExpectedArm::Either(&doc_id, &pattern);
+    let opaque = ExpectedArm::Either(&record, &pattern);
     assert_eq!(words(&opaque, either(bad_value(), length())), None);
     // An error that is not an `Either` one does not fit the sides.
     assert_eq!(words(&plain, length()), None);

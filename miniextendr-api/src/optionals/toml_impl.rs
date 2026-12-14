@@ -121,6 +121,7 @@ pub fn toml_to_string_pretty(v: &TomlValue) -> String {
 // region: TryFromSexp for TomlValue
 
 impl TryFromSexp for TomlValue {
+    const R_EXPECTATION: Option<&'static str> = Some("a single string");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -192,6 +193,7 @@ fn parse_toml_elements<U>(
 
 // Vec conversions have custom logic (parse from Vec<String>, not VECSXP)
 impl TryFromSexp for Vec<TomlValue> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -204,6 +206,7 @@ impl TryFromSexp for Vec<TomlValue> {
 }
 
 impl TryFromSexp for Vec<Option<TomlValue>> {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 

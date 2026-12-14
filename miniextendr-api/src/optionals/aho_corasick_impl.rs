@@ -53,6 +53,7 @@ use crate::{SEXP, SEXPTYPE, SexpExt};
 /// - Pattern vector is empty
 /// - Building the automaton fails (e.g., invalid patterns)
 impl TryFromSexp for AhoCorasick {
+    const R_EXPECTATION: Option<&'static str> = Some("a non-empty character vector");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
