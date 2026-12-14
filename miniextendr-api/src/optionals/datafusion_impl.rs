@@ -147,6 +147,7 @@ impl Default for RSessionContext {
 /// This allows `#[miniextendr]` functions to accept `RSessionContext`
 /// parameters — passing NULL creates a fresh session.
 impl TryFromSexp for RSessionContext {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

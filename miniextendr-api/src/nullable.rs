@@ -95,8 +95,7 @@ where
     crate::from_r::forward_call_witness!(Option<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Option<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Option<T> as TryFromSexp>::CHARACTER_ONLY;
-    #[doc(hidden)]
-    const __MX_EXPECTATION: Option<&'static str> = <Option<T> as TryFromSexp>::__MX_EXPECTATION;
+    const R_EXPECTATION: Option<&'static str> = <Option<T> as TryFromSexp>::R_EXPECTATION;
 
     type Error = <Option<T> as TryFromSexp>::Error;
 

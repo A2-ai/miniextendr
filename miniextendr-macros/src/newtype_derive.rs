@@ -277,7 +277,7 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
             const NATIVE_BORROW: ::core::option::Option<::miniextendr_api::from_r::NativeBorrow> =
                 <#inner as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW;
             const CHARACTER_ONLY: bool = <#inner as ::miniextendr_api::TryFromSexp>::CHARACTER_ONLY;
-            const __MX_EXPECTATION: ::core::option::Option<&'static str> = #expectation;
+            const R_EXPECTATION: ::core::option::Option<&'static str> = #expectation;
             #[inline]
             fn __mx_has_na(&self) -> bool {
                 <#inner as ::miniextendr_api::TryFromSexp>::__mx_has_na(&#field)
@@ -320,7 +320,7 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// The newtype's `TryFromSexp::__MX_EXPECTATION`: what an argument of the
+/// The newtype's `TryFromSexp::R_EXPECTATION`: what an argument of the
 /// inner type must be, in R terms, so a newtype parameter or `Either` arm
 /// reads as its inner type does (`struct Dose(AsNumeric)`: `a single
 /// number`). The macro's own wording when it knows the inner type
@@ -329,7 +329,7 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
 fn expectation_const(inner: &Type) -> TokenStream {
     match crate::r_preconditions::conversion_expectation(inner, false) {
         Some(expected) => quote! { ::core::option::Option::Some(#expected) },
-        None => quote! { <#inner as ::miniextendr_api::TryFromSexp>::__MX_EXPECTATION },
+        None => quote! { <#inner as ::miniextendr_api::TryFromSexp>::R_EXPECTATION },
     }
 }
 

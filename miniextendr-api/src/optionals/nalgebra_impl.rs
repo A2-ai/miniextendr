@@ -80,6 +80,7 @@ impl<T> TryFromSexp for DVector<T>
 where
     T: RNativeType + Scalar + Copy,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -838,6 +839,7 @@ where
     Coerced<T, R>: Scalar,
     <R as TryCoerce<T>>::Error: std::fmt::Debug,
 {
+    const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1305,6 +1307,7 @@ unsafe impl<T: RNativeType, C: Dim> IsContiguous for RVecStorage<T, Dyn, C> {}
 // region: TryFromSexp / IntoR for RDVector and RDMatrix
 
 impl<T: RNativeType + Scalar + Copy> TryFromSexp for RDVector<T> {
+    const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

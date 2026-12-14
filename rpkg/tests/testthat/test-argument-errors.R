@@ -640,29 +640,58 @@ test_that("an Either with a newtype arm is refused in the words of the type it w
   )
 })
 
-test_that("an Either arm that declares nothing is named by its noun beside the other arm", {
+test_that("a parsed newtype describes its R input even when parsing fails", {
+  skip_if_not(miniextendr_has_feature("uuid"), "uuid feature not compiled in")
+  e <- caught(docid_roundtrip("not-a-uuid"))
+  expect_identical(class(e), layers)
+  expect_identical(e$kind, "conversion")
+  expect_identical(e$param, "id")
+  expect_identical(e$rust_type, "DocId")
+  expect_identical(conditionCall(e), quote(docid_roundtrip("not-a-uuid")))
+  expect_identical(
+    conditionMessage(e),
+    "'id' must be a single string: invalid UUID: invalid character: found `n` at 1"
+  )
+  expect_identical(
+    conditionMessage(caught(docid_roundtrip(1))),
+    "'id' must be a single string: got numeric"
+  )
+  expect_identical(
+    conditionMessage(caught(docid_is_present("not-a-uuid"))),
+    "'id' must be NULL or a single string: invalid UUID: invalid character: found `n` at 1"
+  )
+  expect_identical(
+    conditionMessage(caught(docid_roundtrip_vec(1L))),
+    "'ids' must be character: got integer"
+  )
+  expect_identical(
+    conditionMessage(caught(docid_roundtrip_opt_vec(c(NA, "not-a-uuid")))),
+    "'ids' must be character: invalid UUID: invalid character: found `n` at 1 (element 2)"
+  )
+})
+
+test_that("an Either arm keeps the adapter's expectation for every kind of failure", {
   skip_if_not(miniextendr_has_feature("either"), "either feature not compiled in")
   skip_if_not(miniextendr_has_feature("uuid"), "uuid feature not compiled in")
   id <- "550e8400-e29b-41d4-a716-446655440000"
   expect_identical(miniextendr:::docid_or_count(id), paste0("id:", id))
   expect_identical(miniextendr:::docid_or_count(3L), "count:3")
-  # Not a UUID: the `DocId` arm (a newtype of `Uuid`, which has no R-facing
-  # wording) got further, and its error names no expectation.
+  # The string reached the parser. Its specific reason survives the join.
   e <- caught(miniextendr:::docid_or_count("not-a-uuid"))
   expect_identical(e$param, "x")
   expect_identical(e$rust_type, "Either<DocId, i32>")
   expect_identical(
     conditionMessage(e),
-    "'x' must be a `DocId` or a single integer: invalid UUID: invalid character: found `n` at 1"
+    "'x' must be a single string or a single integer: invalid UUID: invalid character: found `n` at 1"
   )
   expect_identical(
     conditionMessage(caught(miniextendr:::docid_or_count(c("a", "b")))),
-    "'x' must be a `DocId` or a single integer: got length 2"
+    "'x' must be a single string or a single integer: got length 2"
   )
-  # Neither kind: the arm's own error names it (`character`).
+  # A list reaches neither parser, but both expectations still apply.
   expect_identical(
     conditionMessage(caught(miniextendr:::docid_or_count(list()))),
-    "'x' must be character or a single integer: got list"
+    "'x' must be a single string or a single integer: got list"
   )
 })
 

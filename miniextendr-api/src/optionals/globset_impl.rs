@@ -139,6 +139,7 @@ pub fn globset_matches_candidate(set: &GlobSet, path: &GlobCandidate<'_>) -> Vec
 /// contains `NA`, or any pattern is an invalid glob. Element errors are
 /// reported together with their 1-based positions.
 impl TryFromSexp for GlobSet {
+    const R_EXPECTATION: Option<&'static str> = Some("a non-empty character vector");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 

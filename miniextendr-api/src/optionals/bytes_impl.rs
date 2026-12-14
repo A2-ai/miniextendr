@@ -355,6 +355,7 @@ impl IntoR for Bytes {
 
 /// Convert R raw vector (RAWSXP) to `Bytes`.
 impl TryFromSexp for Bytes {
+    const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = crate::from_r::SexpError;
 
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
@@ -389,6 +390,7 @@ impl IntoR for BytesMut {
 
 /// Convert R raw vector (RAWSXP) to `BytesMut`.
 impl TryFromSexp for BytesMut {
+    const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = crate::from_r::SexpError;
 
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
@@ -404,6 +406,7 @@ impl TryFromSexp for BytesMut {
 
 /// Convert R to `Option<Bytes>`: NULL → None, raw vector → Some.
 impl TryFromSexp for Option<Bytes> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or raw");
     type Error = crate::from_r::SexpError;
 
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
@@ -425,6 +428,7 @@ impl TryFromSexp for Option<Bytes> {
 
 /// Convert R to `Option<BytesMut>`: NULL → None, raw vector → Some.
 impl TryFromSexp for Option<BytesMut> {
+    const R_EXPECTATION: Option<&'static str> = Some("NULL or raw");
     type Error = crate::from_r::SexpError;
 
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {

@@ -819,10 +819,10 @@ registered for `S7::class_any` (`s7(fallback)`) raises the same condition on
 
 ### Conversion wording
 
-The `<expected>` part comes from the same type table as the R-side checks
-(with `coerce` widening it the same way), and the built-in conversion errors
-(`SexpError` and its parts) give the `<reason>` in R terms rather than as
-`SEXPTYPE` names:
+The wrapper gets `<expected>` from the same type table as the R-side checks
+(with `coerce` widening it the same way). When the table has no entry, it asks
+the type and then the error. The built-in errors (`SexpError` and its parts)
+give the `<reason>` in R terms.
 
 | Argument type | `<expected>` |
 |---------------|--------------|
@@ -837,7 +837,7 @@ The `<expected>` part comes from the same type table as the R-side checks
 | `AsNumericVec` / `AsIntegerVec` | `numeric` / `integer` |
 | `AsCharacter` / `AsCharacterVec` | `coercible to a single string` / `coercible to character` |
 | `AsFromStr<T>` / `AsFromStrVec<T>` | `a single string` / `character` (what `T` is parsed from) |
-| `Either<L, R>` | `<expected of L> or <expected of R>` (`a single integer or a single string`), the same whichever arm got further. An arm with no entry here is named by what its type declares (a `#[derive(TryFromSexp)]` newtype), else by its own error at run time (`numeric` for a type error, the choices of a `match_arg` enum: `one of "fast", "slow", or a single double`), else by its `@param` noun (``a `DocId` ``) when the other arm is named. An `Option<T>` or `Result<T, ()>` arm reads `NULL or <expected of T>` |
+| `Either<L, R>` | `<expected of L> or <expected of R>` (`a single integer or a single string`), the same whichever arm got further. An arm with no entry here is named by its `TryFromSexp::R_EXPECTATION`, else by its own error at run time (`numeric` for a type error, the choices of a `match_arg` enum: `one of "fast", "slow", or a single double`), else by its `@param` noun when the other arm is named. An `Option<T>` or `Result<T, ()>` arm reads `NULL or <expected of T>` |
 | `(A, B, ...)` | `a list of length N` |
 | `DataFrame` | `a data frame` |
 | a `#[derive(TryFromSexp)]` newtype | the inner type's (`struct Dose(AsNumeric)`: `a single number`), declared by the derive; none for an inner type that has none |
@@ -846,7 +846,10 @@ The `<expected>` part comes from the same type table as the R-side checks
 | `RFunction` | `a function` |
 | `Option<T>` (or `Nullable<T>`, which reads as `Option<T>`, #2294) | `NULL or <expected of T>` |
 | `i64`, `u64`, `isize`, `usize` under `strict` | `a single whole number` / `a single non-negative whole number` |
-| an opaque custom `TryFromSexp` type | none: `invalid '<p>' argument: <reason>` |
+| `Uuid`, `Url`, `Regex`, `BigInt`, `BigUint` | `a single string`, or `character` for their `Vec<T>` and `Vec<Option<T>>` conversions |
+| `time` and `jiff` date and timestamp adapters | `a single double`, or `double` for vectors. The conversion reads the double storage and does not require an R class |
+| `ExternalPtr<T>` | `an external pointer or a miniextendr class object wrapping one` |
+| a custom `TryFromSexp` type | its `R_EXPECTATION` if declared, else the expectation supplied by the error, if any |
 
 | Built-in error | `<reason>` |
 |----------------|------------|
@@ -927,9 +930,25 @@ When one arm took the kind of value and failed later, its reason is the
 message's: `either_route_or_number("zzz")` reads `'x' must be one of "oral",
 "bolus", "infusion", or a single double: got "zzz"`.
 
-`invalid '<p>' argument` is left for a type whose expectation neither the
-macro nor the error knows, such as an opaque custom type, with the error's own
-message (its `Display` text, or its `RConditionData` message) as the reason.
+A hand-written `TryFromSexp` implementation can describe its input to R callers.
+Set `R_EXPECTATION` to the words that follow `must be`, including any required
+length. For example, a type parsed from one string can declare
+
+```rust
+const R_EXPECTATION: Option<&'static str> = Some("a single string");
+```
+
+The wrapper uses the declaration when it lacks wording for that parameter or
+`Either` arm. This changes only the message. The error still supplies the reason,
+classes and fields. Leave the default `None` for an expectation known only on
+failure, such as a set of choices. With no wording from the wrapper, type or
+error, the message starts with `invalid '<p>' argument`.
+
+A derived `struct DocId(Uuid)` inherits `a single string`. In `Either<DocId, i32>`
+the message starts with `'x' must be a single string or a single integer` even
+if the string fails to parse. The container conversions `Vec<DocId>` and
+`Vec<Option<DocId>>` use their inner vector conversions' wording, `character`.
+They keep the failing elements' positions.
 
 ### NA Handling
 

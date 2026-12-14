@@ -112,14 +112,14 @@ fn try_from_sexp_derive_declares_the_inner_expectation() {
     let expectation = |input: syn::DeriveInput| {
         let out = super::derive_try_from_sexp(input).unwrap().to_string();
         let start = out
-            .find("const __MX_EXPECTATION")
+            .find("const R_EXPECTATION")
             .unwrap_or_else(|| panic!("no expectation constant: {out}"));
         let end = start + out[start..].find(';').unwrap();
         out[start..end].trim_end().to_string()
     };
     let declares = |text: &str| {
         format!(
-            "const __MX_EXPECTATION : :: core :: option :: Option < & 'static str > = \
+            "const R_EXPECTATION : :: core :: option :: Option < & 'static str > = \
                  :: core :: option :: Option :: Some ({text:?})"
         )
     };
@@ -143,8 +143,8 @@ fn try_from_sexp_derive_declares_the_inner_expectation() {
         assert_eq!(
             expectation(input),
             format!(
-                "const __MX_EXPECTATION : :: core :: option :: Option < & 'static str > = \
-                     < {inner} as :: miniextendr_api :: TryFromSexp > :: __MX_EXPECTATION"
+                "const R_EXPECTATION : :: core :: option :: Option < & 'static str > = \
+                     < {inner} as :: miniextendr_api :: TryFromSexp > :: R_EXPECTATION"
             )
         );
     }

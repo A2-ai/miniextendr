@@ -483,6 +483,7 @@ fn build_null_buffer<T: IsNA>(slice: &[T]) -> Option<arrow_buffer::NullBuffer> {
 // region: TryFromSexp — zero-copy primitives (R → Arrow)
 
 impl TryFromSexp for Float64Array {
+    const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -530,6 +531,7 @@ impl TryFromSexp for Float64Array {
 }
 
 impl TryFromSexp for Int32Array {
+    const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -574,6 +576,7 @@ impl TryFromSexp for Int32Array {
 }
 
 impl TryFromSexp for UInt8Array {
+    const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -612,6 +615,7 @@ impl TryFromSexp for UInt8Array {
 // region: TryFromSexp — copy conversions (BooleanArray, StringArray)
 
 impl TryFromSexp for BooleanArray {
+    const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -646,6 +650,7 @@ impl TryFromSexp for BooleanArray {
 }
 
 impl TryFromSexp for StringArray {
+    const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -715,6 +720,7 @@ fn is_posixct(sexp: SEXP) -> bool {
 /// Arrow DictionaryArray uses 0-based indices, so we subtract 1.
 /// NA in factor (NA_integer_) → null in the dictionary keys.
 impl TryFromSexp for StringDictionaryArray {
+    const R_EXPECTATION: Option<&'static str> = Some("a factor");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -775,6 +781,7 @@ impl TryFromSexp for StringDictionaryArray {
 ///
 /// R Date values are doubles (days since 1970-01-01). Arrow Date32 is i32 (same epoch).
 impl TryFromSexp for Date32Array {
+    const R_EXPECTATION: Option<&'static str> = Some("a double vector of class 'Date'");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1076,6 +1083,7 @@ fn sexp_column_to_arrow(col_sexp: SEXP, col_name: &str) -> Result<(Field, ArrayR
 }
 
 impl TryFromSexp for RecordBatch {
+    const R_EXPECTATION: Option<&'static str> = Some("a list of equal-length columns");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1143,6 +1151,8 @@ impl TryFromSexp for RecordBatch {
 // region: TryFromSexp — ArrayRef dynamic dispatch
 
 impl TryFromSexp for ArrayRef {
+    const R_EXPECTATION: Option<&'static str> =
+        Some("a double, integer, logical, character or raw vector");
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1324,6 +1334,7 @@ impl IntoR for StringArray {
 // RPrimitive<Float64Type>
 
 impl TryFromSexp for RPrimitive<Float64Type> {
+    const R_EXPECTATION: Option<&'static str> = <Float64Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1365,6 +1376,7 @@ impl_rprimitive_into_r!(UInt8Type);
 // RPrimitive TryFromSexp
 
 impl TryFromSexp for RPrimitive<Int32Type> {
+    const R_EXPECTATION: Option<&'static str> = <Int32Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1378,6 +1390,7 @@ impl TryFromSexp for RPrimitive<Int32Type> {
 }
 
 impl TryFromSexp for RPrimitive<UInt8Type> {
+    const R_EXPECTATION: Option<&'static str> = <UInt8Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1393,6 +1406,7 @@ impl TryFromSexp for RPrimitive<UInt8Type> {
 // RStringArray
 
 impl TryFromSexp for RStringArray {
+    const R_EXPECTATION: Option<&'static str> = <StringArray as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
