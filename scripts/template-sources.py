@@ -46,6 +46,10 @@ def main():
     for layout in LAYOUTS:
         for relative, source in sorted(sources.items()):
             print(f"{(layout / relative).as_posix()}\t{source.as_posix()}")
+    # use_rayon() copies this optional module into either layout.
+    controls = PACKAGE / "src/rust/thread_control.rs"
+    if controls.is_file() or (TEMPLATES / controls.name).is_file():
+        print(f"{controls.name}\t{controls.as_posix()}")
     if (TEMPLATES / "monorepo/gitattributes").is_file():
         print("monorepo/gitattributes\trpkg/.gitattributes")
 

@@ -776,6 +776,9 @@ test_that("miniextendr_build() exports a newly added function in a single pass (
                                 local_path = miniextendr_path, open = FALSE)
   })
   rpkg_path <- file.path(tmp, "spexport")
+  # Exercise the optional thread controls in this same build (#1132).
+  suppressMessages(use_rayon(rpkg_path))
+  withr::local_envvar(c(CARGO_FEATURES = "rayon"))
 
   # Configure stays in source mode while no vendor tarball exists, but the
   # monorepo's crates.io deps still need vendoring for the offline build (mirrors
@@ -830,6 +833,15 @@ test_that("miniextendr_build() exports a newly added function in a single pass (
     # And it actually resolves + runs (the wrapper is wired, not just named).
     expect_true(exists("mx_new_fn", envir = asNamespace("spexport")))
     expect_equal(getExportedValue("spexport", "mx_new_fn")(21), 42)
+
+    # A query initializes the global pool. Set the size first, in a fresh
+    # process so the parent never unloads the package with live workers.
+    count <- callr::r(function(lib) {
+      .libPaths(c(lib, .libPaths()))
+      getExportedValue("spexport", "miniextendr_set_threads")(2L)
+      getExportedValue("spexport", "miniextendr_num_threads")()
+    }, args = list(lib = templib))
+    expect_equal(count, 2L)
 
     # getNamespaceExports() loaded the installed namespace without attaching
     # it (the build unloaded document()'s dev namespace), so unload by name.
@@ -1099,7 +1111,7 @@ test_that("the configure.ac leaked-tarball guard leads with miniextendr_clean_ve
 test_that("templates cite published docs, not repository docs/ paths (#1790)", {
   root <- system.file("templates", package = "minirextendr")
   skip_if(!nzchar(root), "templates not installed")
-  for (f in c("r-release.yml", "rpkg/configure.ac", "monorepo/rpkg/configure.ac")) {
+  for (f in c("r-release.yml", "thread_control.rs", "rpkg/configure.ac", "monorepo/rpkg/configure.ac")) {
     expect_no_match(readLines(file.path(root, f), warn = FALSE), "docs/[A-Z_]+\\.md")
   }
 })

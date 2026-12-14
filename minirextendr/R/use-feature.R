@@ -425,17 +425,25 @@ use_s4 <- function(path = ".") {
 
 #' Enable rayon parallel processing support
 #'
-#' Configures your package to use rayon for parallel iterators.
-#' This is an optional feature that adds compile-time cost but enables
-#' easy parallelization of Rust code.
+#' Adds `rayon = ["miniextendr-api/rayon"]` to the package's Cargo features
+#' and copies the example package's R-callable thread controls to
+#' `src/rust/thread_control.rs`. The module is enabled only with the `rayon`
+#' feature. Include it in `CARGO_FEATURES` or your crate's default features
+#' and run [miniextendr_build()] to generate and export the R wrappers.
 #'
-#' Thread count is CRAN- and cgroup-aware by default: call
-#' `miniextendr_api::optionals::parallel::ensure_pool()` at the top of your
-#' rayon-backed functions (the bundled `rayon_bridge` helpers already do this).
-#' See `docs/RAYON.md` ("Controlling parallelism from R") for the thread-count
-#' precedence table.
+#' `miniextendr_num_threads()` reports the size of the Rayon pool, creating it
+#' on first use. To request a specific size, call `miniextendr_set_threads(n)`
+#' before the first parallel operation or query. The pool cannot be resized.
+#' The bundled `rayon_bridge` helpers already respect the CRAN core limit by
+#' default. Before using raw Rayon iterators, call
+#' `miniextendr_api::optionals::parallel::ensure_pool()`.
 #'
-#' @param path Path to the R package root, or `"."` to use the current directory.
+#' Run this again to add the controls to a package with an existing
+#' `miniextendr-api/rayon` feature pass-through. Existing modules and
+#' hand-written controls are left in place. The helper uses `cargo metadata
+#' --no-deps` and `jsonlite` to check the crate's features and library target.
+#'
+#' @param path Path to the R package or a workspace with one R package.
 #' @return Invisibly returns TRUE
 #' @export
 #'
@@ -445,14 +453,74 @@ use_s4 <- function(path = ".") {
 #' }
 use_rayon <- function(path = ".") {
   with_project(path)
-  add_cargo_feature("rayon", "miniextendr-api/rayon")
+  manifest <- normalizePath(cargo_toml_path(), winslash = "/")
+  workspace <- read_workspace_metadata(manifest)
+  pkg <- Filter(function(pkg) identical(normalizePath(pkg$manifest_path, winslash = "/"), manifest),
+                workspace$packages)[[1L]]
+  feature <- pkg$features[["rayon"]]
+  if (is.null(feature)) {
+    add_cargo_feature("rayon", "miniextendr-api/rayon")
+  } else if (!"miniextendr-api/rayon" %in% feature) {
+    cli::cli_abort(c(
+      "The existing {.val rayon} feature does not list {.val miniextendr-api/rayon}.",
+      "i" = "Add it to the feature in {.path src/rust/Cargo.toml} and run {.fn use_rayon} again."
+    ))
+  }
+  if (use_rayon_controls(pkg$targets)) {
+    cli::cli_alert_info("Include {.val rayon} in {.envvar CARGO_FEATURES} and run {.fn miniextendr_build} to export the controls.")
+  }
+  cli::cli_alert_info("Use {.code miniextendr_api::rayon_bridge::rayon::prelude::*} for parallel iterators.")
+  invisible(TRUE)
+}
 
-  cli::cli_alert_info("Use {.code rayon::prelude::*} for parallel iterators")
-  cli::cli_alert_info(paste(
-    "Thread count is configurable and CRAN-aware:",
-    "{.code miniextendr_api::optionals::parallel::ensure_pool()}"
-  ))
+#' Add the optional Rayon controls to a package's Rust crate
+#'
+#' @param targets The package's targets from `cargo metadata --no-deps`.
+#' @return Invisibly, whether the module was added.
+#' @keywords internal
+use_rayon_controls <- function(targets) {
+  rust <- usethis::proj_path("src", "rust")
+  lib <- file.path(rust, "lib.rs")
+  dest <- file.path(rust, "thread_control.rs")
+  if (!file.exists(lib) || !any(vapply(targets, function(t) {
+    "staticlib" %in% t$crate_types && fs::path_norm(t$src_path) == fs::path_norm(lib)
+  }, logical(1)))) {
+    cli::cli_alert_info("The crate uses a custom layout. Add the thread controls to its library manually.")
+    return(invisible(FALSE))
+  }
+  if (file.exists(dest) || fs::link_exists(dest) || dir.exists(file.path(rust, "thread_control"))) {
+    cli::cli_alert_info("Keeping the existing thread_control module. Check {.path src/rust/lib.rs} for {.code mod thread_control;}.")
+    return(invisible(FALSE))
+  }
 
+  # Packages may already have copied the wrappers or declared an inline
+  # module. Avoid duplicate exports and respect custom #[path] attributes.
+  files <- list.files(rust, pattern = "\\.rs$", recursive = TRUE)
+  files <- files[!grepl("^(target|vendor)/", files)]
+  for (file in file.path(rust, files)) {
+    lines <- sub("//.*", "", readLines(file, warn = FALSE))
+    if (grepl("\\b(mod\\s+(r#)?thread_control|fn\\s+(r#)?miniextendr_(num|set)_threads)\\b",
+              paste(lines, collapse = "\n"), perl = TRUE)) {
+      cli::cli_alert_info("Keeping existing thread controls or module in {.path {file}}.")
+      return(invisible(FALSE))
+    }
+  }
+  r_files <- list.files(usethis::proj_path("R"), pattern = "\\.[RrSsq]$", full.names = TRUE)
+  for (file in r_files[!grepl("-wrappers\\.R$", r_files)]) {
+    if (any(grepl("^\\s*miniextendr_(num|set)_threads\\s*(<-|=)", readLines(file, warn = FALSE)))) {
+      cli::cli_alert_info("Keeping existing thread controls in {.path {file}}.")
+      return(invisible(FALSE))
+    }
+  }
+
+  template <- system.file("templates", "thread_control.rs", package = "minirextendr",
+                          mustWork = TRUE)
+  # Open for append first so a read-only crate root leaves no orphan module.
+  out <- file(lib, open = "a")
+  on.exit(close(out), add = TRUE)
+  fs::file_copy(template, dest)
+  cat('\n#[cfg(feature = "rayon")]\nmod thread_control;\n', file = out)
+  cli::cli_alert_success("Added {.path src/rust/thread_control.rs} and declared it in {.path src/rust/lib.rs}.")
   invisible(TRUE)
 }
 
