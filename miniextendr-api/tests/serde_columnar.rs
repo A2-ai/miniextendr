@@ -12,9 +12,10 @@ use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::into_r::IntoR as _;
 use miniextendr_api::prelude::SexpExt as _;
 use miniextendr_api::serde::{
-    RSerdeError, ResultShape, SplitShape, dataframe_to_vec, dataframe_to_vec_collated,
-    dataframe_to_vec_with_enum_tags, dataframe_to_vec_with_struct_fields, hashmap_to_dataframe,
-    map_to_dataframe, result_to_dataframe, vec_to_dataframe, vec_to_dataframe_flatten_enums,
+    RSerdeError, ResultShape, SplitShape, dataframe_to_results_split, dataframe_to_vec,
+    dataframe_to_vec_collated, dataframe_to_vec_split, dataframe_to_vec_with_enum_tags,
+    dataframe_to_vec_with_struct_fields, hashmap_to_dataframe, map_to_dataframe,
+    result_to_dataframe, vec_to_dataframe, vec_to_dataframe_flatten_enums,
     vec_to_dataframe_flatten_enums_with_tags, vec_to_dataframe_split,
 };
 use serde::{Deserialize, Serialize};
@@ -348,13 +349,13 @@ fn hashmap_to_dataframe_sorted_keys() {
 
 // region: result_to_dataframe regression
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Obs {
     id: i32,
     value: f64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct ErrRow {
     id: i32,
     reason: String,
@@ -565,6 +566,176 @@ fn per_variant_frames_lose_interleaving_even_with_a_tag_column() {
         }
     });
 }
+
+// region: reading grouped outputs (#1321)
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Grouped {
+    Click { x: i32 },
+    Reset,
+    Open { file: String },
+}
+
+#[test]
+fn split_readers_keep_list_order_and_count_unit_rows() {
+    r_test_utils::with_r_thread(|| {
+        use Grouped::*;
+        let rows = [
+            Reset,
+            Click { x: 2 },
+            Reset,
+            Open { file: "a".into() },
+            Click { x: 5 },
+        ];
+        for tagged in [false, true] {
+            let shape = || {
+                if tagged {
+                    SplitShape::PerVariantListWithTag {
+                        column: "kind".into(),
+                    }
+                } else {
+                    SplitShape::PerVariantList
+                }
+            };
+            let parts = vec_to_dataframe_split(&rows, shape()).unwrap();
+            let round: Vec<Grouped> =
+                dataframe_to_vec_split(parts.into_sexp(), shape(), None).unwrap();
+            assert_eq!(
+                round,
+                [
+                    Reset,
+                    Reset,
+                    Click { x: 2 },
+                    Click { x: 5 },
+                    Open { file: "a".into() }
+                ]
+            );
+
+            let empty = vec_to_dataframe_split::<Grouped>(&[], shape()).unwrap();
+            assert!(
+                dataframe_to_vec_split::<Grouped>(empty.into_sexp(), shape(), None)
+                    .unwrap()
+                    .is_empty()
+            );
+            for one in [Reset, Click { x: 3 }] {
+                let single = vec_to_dataframe_split(&[one.clone(), one.clone()], shape()).unwrap();
+                let input = unsafe { miniextendr_api::OwnedProtect::new(single.into_sexp()) };
+                let hint = if tagged {
+                    None
+                } else {
+                    let err = dataframe_to_vec_split::<Grouped>(*input, shape(), None).unwrap_err();
+                    assert!(err.to_string().contains("bare_variant"));
+                    Some(if one == Reset { "reset" } else { "click" })
+                };
+                let round: Vec<Grouped> = dataframe_to_vec_split(*input, shape(), hint).unwrap();
+                assert_eq!(round, [one.clone(), one]);
+            }
+        }
+        let collated = || SplitShape::Collated {
+            column: "kind".into(),
+        };
+        let merged = vec_to_dataframe_split(&rows, collated()).unwrap();
+        let round: Vec<Grouped> =
+            dataframe_to_vec_split(merged.into_sexp(), collated(), None).unwrap();
+        assert_eq!(round, rows);
+    });
+}
+
+#[test]
+fn split_readers_reject_wrong_tags_and_bad_partition_names() {
+    r_test_utils::with_r_thread(|| {
+        let shape = || SplitShape::PerVariantListWithTag {
+            column: "kind".into(),
+        };
+        let group = || vec_to_dataframe_split(&[Grouped::Reset, Grouped::Reset], shape()).unwrap();
+        let mut wrong = NamedListBuilder::with_capacity(2);
+        wrong.push("click", group());
+        wrong.push("open", group());
+        let err = dataframe_to_vec_split::<Grouped>(wrong.into_sexp(), shape(), None)
+            .unwrap_err()
+            .to_string();
+        for word in ["click", "open", "reset", "row 1", "row 2"] {
+            assert!(err.contains(word), "{err}");
+        }
+        for name in ["reset", ""] {
+            let mut list = NamedListBuilder::with_capacity(2);
+            list.push("reset", group());
+            list.push(name, group());
+            let err =
+                dataframe_to_vec_split::<Grouped>(list.into_sexp(), shape(), None).unwrap_err();
+            assert!(err.to_string().contains("unique"));
+        }
+        let mut invalid = NamedListBuilder::with_capacity(1);
+        invalid.push("reset", 1_i32);
+        assert!(dataframe_to_vec_split::<Grouped>(invalid.into_sexp(), shape(), None).is_err());
+    });
+}
+
+#[test]
+fn result_reader_keeps_both_groups_and_validates_the_sentinel() {
+    r_test_utils::with_r_thread(|| {
+        let ok = || Ok(Obs { id: 2, value: 3.5 });
+        let err = || {
+            Err(ErrRow {
+                id: 1,
+                reason: "a".into(),
+            })
+        };
+        let shape = || ResultShape::Split {
+            empty_ok_sentinel: "empty",
+        };
+        for rows in [vec![], vec![ok()], vec![err()], vec![err(), ok(), err()]] {
+            let shape = result_to_dataframe(&rows, shape()).unwrap();
+            let split = unsafe { miniextendr_api::OwnedProtect::new(shape.into_sexp()) };
+            let mut expected = rows;
+            if !expected.iter().any(Result::is_ok) {
+                assert!(dataframe_to_results_split::<Obs, ErrRow>(*split, ()).is_err());
+            }
+            expected.sort_by_key(Result::is_err);
+            let actual: Vec<Result<Obs, ErrRow>> =
+                dataframe_to_results_split(*split, "empty").unwrap();
+            assert_eq!(actual, expected);
+        }
+        let mut reversed = NamedListBuilder::with_capacity(2);
+        reversed.push("error", vec_to_dataframe(&[err().unwrap_err()]).unwrap());
+        reversed.push("results", ());
+        let actual: Vec<Result<Obs, ErrRow>> =
+            dataframe_to_results_split(reversed.into_sexp(), ()).unwrap();
+        assert_eq!(actual, [err()]);
+        let mut malformed = NamedListBuilder::with_capacity(1);
+        malformed.push("error", ());
+        assert!(dataframe_to_results_split::<Obs, ErrRow>(malformed.into_sexp(), ()).is_err());
+        let mut swapped = NamedListBuilder::with_capacity(2);
+        swapped.push(
+            "results",
+            vec_to_dataframe(&[err().unwrap_err(), err().unwrap_err()]).unwrap(),
+        );
+        swapped.push("error", vec_to_dataframe(&[ok().unwrap()]).unwrap());
+        let message = dataframe_to_results_split::<Obs, ErrRow>(swapped.into_sexp(), ())
+            .unwrap_err()
+            .to_string();
+        for word in ["results: row 1", "row 2", "error: row 1"] {
+            assert!(message.contains(word), "{message}");
+        }
+    });
+}
+
+#[test]
+fn split_reader_stack_use_is_independent_of_row_count() {
+    r_test_utils::with_r_thread(|| {
+        let rows: Vec<_> = (0..5_000).map(|x| Grouped::Click { x }).collect();
+        let df = vec_to_dataframe_split(&rows, SplitShape::PerVariantList).unwrap();
+        let input = unsafe { miniextendr_api::OwnedProtect::new(df.into_sexp()) };
+        let round: Vec<Grouped> =
+            miniextendr_api::protect_headroom::with_protect_headroom(1_000, || {
+                dataframe_to_vec_split(*input, SplitShape::PerVariantList, Some("click")).unwrap()
+            });
+        assert_eq!(round, rows);
+    });
+}
+
+// endregion
 
 #[test]
 fn split_collated_emits_single_df_with_tag() {
