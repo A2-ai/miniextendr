@@ -348,18 +348,14 @@ pub fn check_input(x: i32) -> Result<i32, String> {
 
 ## Never Call Rf_error / Rf_errorcall Directly
 
-**Calling `Rf_error()` or `Rf_errorcall()` from Rust is forbidden.**
+`miniextendr_api::sys` omits both error functions, including their
+`_unchecked` forms. Declaring the symbols yourself bypasses the normal
+condition path. A direct `longjmp` skips Rust destructors between the
+call and R's jump target. An outer `R_UnwindProtect` can resume the
+exit, but the jump has already skipped any local resources, locks, or
+borrow guards in those frames.
 
-### Why it is forbidden
-
-`Rf_error` and `Rf_errorcall` raise an R error by executing a `longjmp`. That jump
-unwinds the C call stack directly, bypassing every Rust stack frame between your code
-and the `setjmp` point in R's evaluator. The consequence is that Rust destructors never
-run -- any heap allocations, file handles, locks, or `Box<T>` values held by those
-frames leak or remain poisoned forever.
-
-An outer `R_UnwindProtect` sees the jump only after it has skipped those
-frames. To evaluate R while holding Rust values, use `RCall::eval_with_handlers`
+To evaluate R while holding Rust values, use `RCall::eval_with_handlers`
 or `expression::eval_with_handlers`. For a lower-level operation, use
 `unwind_protect::call_unwinding` with a callback that holds nothing to drop
 across the R call. A thread check alone gives no protection against a jump.
@@ -368,6 +364,8 @@ These operations catch the exit immediately and carry its private, rooted
 continuation through the surrounding Rust frames. After their destructors
 run, the original boundary resumes the R exit. The caller's condition or
 restart survives even if cleanup triggers another protected call and GC.
+
+Use `RCall::eval` to receive an R error as a Rust result.
 
 ### Use panic!() or Err(...) instead
 
@@ -398,19 +396,6 @@ tryCatch(check(-1L), error = function(e) cat("caught:", conditionMessage(e), "\n
 # caught: x must be non-negative
 ```
 
-### MXL300 lint
-
-miniextendr-lint (MXL300) scans your crate for direct `Rf_error()` and `Rf_errorcall()`
-call sites and emits a build-time warning. If you see MXL300, replace the call with
-`panic!()` or `Err(...)`.
-
-To suppress a false positive on a single line (e.g., inside the framework itself):
-
-```rust
-// miniextendr-lint: suppress MXL300
-unsafe { Rf_error(...) }
-```
-
 ### Resources skipped by a raw R exit
 
 The outer guard's cleanup marker accounts only for its own bookkeeping.
@@ -421,15 +406,17 @@ tagged condition to R.
 
 ### Warnings
 
-Issue warnings without stopping execution:
+`r_warning` calls R immediately. A handler can exit, and `options(warn = 2)`
+turns a warning into an error. Use `defer_warning!` to finish the Rust
+body before signalling.
 
 ```rust
-use miniextendr_api::error::r_warning;
+use miniextendr_api::defer_warning;
 
 #[miniextendr]
 pub fn risky_operation(x: i32) -> i32 {
     if x > 1000 {
-        r_warning("Large value may cause performance issues");
+        defer_warning!("Large value may cause performance issues");
     }
     expensive_computation(x)
 }

@@ -2,7 +2,6 @@
 
 use miniextendr_api::miniextendr;
 use miniextendr_api::prelude::SEXP;
-use miniextendr_api::sys::Rf_error;
 
 // region: MsgOnDrop for testing drop behavior
 
@@ -33,12 +32,12 @@ pub fn drop_on_panic() {
     panic!()
 }
 
-/// Test that MsgOnDrop runs its destructor when an Rf_error (R longjmp) occurs.
+/// Trigger an R error that jumps past the local MsgOnDrop destructor.
 #[miniextendr]
 pub fn drop_on_panic_with_move() {
     let _a = MsgOnDrop;
     unsafe {
-        Rf_error(c"%s".as_ptr(), c"an r error occurred".as_ptr()); // mxl::allow(MXL300)
+        crate::raw_ffi::Rf_error(c"%s".as_ptr(), c"an r error occurred".as_ptr());
     }
 }
 
@@ -135,10 +134,7 @@ pub fn add_panic(_left: i32, _right: i32) -> i32 {
 #[miniextendr]
 pub fn add_r_error(_left: i32, _right: i32) -> i32 {
     let _a = MsgOnDrop;
-    unsafe {
-        // mxl::allow(MXL300)
-        ::miniextendr_api::sys::Rf_error(c"%s".as_ptr(), c"r error in `add_r_error`".as_ptr())
-    }
+    unsafe { crate::raw_ffi::Rf_error(c"%s".as_ptr(), c"r error in `add_r_error`".as_ptr()) }
 }
 
 /// Test that a panic drops a heap-allocated (Box) MsgOnDrop.
@@ -156,10 +152,7 @@ pub fn add_panic_heap(_left: i32, _right: i32) -> i32 {
 #[miniextendr]
 pub fn add_r_error_heap(_left: i32, _right: i32) -> i32 {
     let _a = Box::new(MsgOnDrop);
-    unsafe {
-        // mxl::allow(MXL300)
-        ::miniextendr_api::sys::Rf_error(c"%s".as_ptr(), c"r error in `add_r_error`".as_ptr())
-    }
+    unsafe { crate::raw_ffi::Rf_error(c"%s".as_ptr(), c"r error in `add_r_error`".as_ptr()) }
 }
 
 // endregion
@@ -220,7 +213,6 @@ pub extern "C-unwind" fn C_panic_and_catch() -> SEXP {
 #[allow(non_snake_case)]
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn C_r_error() -> SEXP {
-    // mxl::allow(MXL300, MXL301)
     unsafe { crate::raw_ffi::Rf_error(c"arg1".as_ptr()) }
 }
 
@@ -232,7 +224,6 @@ pub extern "C-unwind" fn C_r_error() -> SEXP {
 pub extern "C-unwind" fn C_r_error_in_catch() -> SEXP {
     unsafe {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // mxl::allow(MXL300, MXL301)
             crate::raw_ffi::Rf_error(c"arg1".as_ptr())
         }))
         .unwrap();
@@ -240,12 +231,11 @@ pub extern "C-unwind" fn C_r_error_in_catch() -> SEXP {
     }
 }
 
-/// Return the checked Rf_error thread diagnostic to R through the ordinary wrapper.
+/// Return the main-thread guard's diagnostic before the raw R call can run.
 #[miniextendr(noexport, r_name = "unsafe_C_r_error_in_thread")]
 pub fn r_error_in_thread() -> Result<(), String> {
-    let worker = std::thread::spawn(|| unsafe {
-        // The checked wrapper rejects the thread before entering R.
-        miniextendr_api::sys::Rf_error(c"%s".as_ptr(), c"arg1".as_ptr()) // mxl::allow(MXL300)
+    let worker = std::thread::spawn(|| {
+        miniextendr_api::with_r_thread(|| unsafe { crate::raw_ffi::Rf_error(c"arg1".as_ptr()) })
     });
     miniextendr_api::thread::join_result(worker.join())
 }

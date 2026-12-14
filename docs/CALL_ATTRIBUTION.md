@@ -4,11 +4,11 @@ Generated R wrappers pass `.call = sys.call()` into every `.Call()` so that erro
 
 ## The fixture
 
-`rpkg/src/rust/call_attribution_demo.rs` defines two functions that raise the same error message. Only the wrapper differs.
+`rpkg/src/rust/call_attribution_demo.rs` defines two functions that raise the same error message. The unwrapped fixture uses the test package’s own raw binding to trigger an R exit.
 
 ```rust
 // Wrapped path. Generated R wrapper passes `.call = sys.call()` into the
-// C entry; on panic, `Rf_errorcall(call, msg)` shows the user's call.
+// C entry. The wrapper raises the tagged condition with the captured call.
 #[miniextendr]
 pub fn call_attr_with(_left: i32, _right: i32) -> i32 {
     panic!("left + right is too risky")
@@ -22,7 +22,7 @@ pub fn call_attr_with(_left: i32, _right: i32) -> i32 {
 #[allow(non_snake_case)]
 pub extern "C-unwind" fn C_call_attr_without(_left: SEXP, _right: SEXP) -> SEXP {
     unsafe {
-        ::miniextendr_api::sys::Rf_error(
+        crate::raw_ffi::Rf_error(
             c"%s".as_ptr(),
             c"left + right is too risky".as_ptr(),
         )
@@ -141,13 +141,17 @@ C wrapper:     extern "C-unwind" fn(__miniextendr_call: SEXP, left: SEXP, right:
                      Rust panic caught
                           │
                           ▼
-                     Rf_errorcall(__miniextendr_call, "left + right is too risky")
+                     Return tagged condition with __miniextendr_call
+                          │
+                          ▼
+                     R wrapper raises the condition
                           │
                           ▼
                      R error: "Error in call_attr_with(1L, 2L) : ..."
 ```
 
-For the unwrapped extern `"C-unwind"` path, the call slot does not exist, so the panic-to-error path becomes `Rf_error(msg)` and R falls back to `sys.call()` of the wrapper frame.
+The `extern "C-unwind"` fixture has no call slot. It calls R's `Rf_error`
+directly, so R supplies the call from the wrapper frame.
 
 ## Internal entry points: caller attribution
 

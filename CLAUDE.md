@@ -529,8 +529,6 @@ checks. Keep the call even then, because it forwards R-version cfgs
 from `miniextendr-api` to the package. See `miniextendr-lint/CLAUDE.md`
 for the rule catalogue.
 
-The two agents trip on most:
-- **MXL300**: direct `Rf_error`/`Rf_errorcall` → replace with `panic!()` (framework converts to R error).
 - **MXL301**: `_unchecked` FFI outside known-safe contexts (ALTREP callbacks, `with_r_unwind_protect`, `with_r_thread`).
 
 ## Sync checks

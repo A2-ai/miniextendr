@@ -31,16 +31,32 @@
 //!     3. Inside a [`crate::with_r_thread`] body — the check would be
 //!        redundant.
 //!
-//! The build-time lint **MXL301** enforces this: any `*_unchecked` call
-//! outside those contexts is a compile-time error.
+//! The build-time lint **MXL301** warns about unchecked calls outside
+//! known main-thread contexts.
 //!
 //! # Don't raise R errors directly
 //!
-//! `Rf_error`, `Rf_errorcall`, and their `_unchecked` siblings longjmp,
-//! which **skips Rust destructors** and leaks resources. The lint **MXL300**
-//! forbids them in user code. Use `panic!()` instead; the framework converts
-//! the panic into a structured R condition with `rust_*` class layering via
-//! the tagged-SEXP transport (see [`crate::error_value`]).
+//! R's `Rf_error` and `Rf_errorcall` jump past Rust destructors. This
+//! module keeps the error binding private to the runtime. In a
+//! `#[miniextendr]` function, return `Err(...)`, invoke [`crate::error!`]
+//! or panic. The wrapper raises the condition after Rust cleanup
+//! (see [`crate::error_value`]).
+//!
+//! ```compile_fail,E0432
+//! use miniextendr_api::sys::Rf_error;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use miniextendr_api::sys::Rf_errorcall;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use miniextendr_api::sys::Rf_error_unchecked;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use miniextendr_api::sys::Rf_errorcall_unchecked;
+//! ```
 //!
 //! # Cross references
 //!
@@ -102,15 +118,12 @@ pub const R_CONNECTIONS_VERSION: ::std::os::raw::c_int = 1;
 
 use miniextendr_macros::r_ffi_checked;
 
-// Unchecked variadic functions (internal use only, no thread check)
+// Variadic functions bypass the thread check.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    /// Unchecked variadic `Rf_error`; call checked wrapper when possible.
+    /// Only for runtime boundaries that cannot return a tagged condition.
     #[link_name = "Rf_error"]
-    pub fn Rf_error_unchecked(arg1: *const ::std::os::raw::c_char, ...) -> !;
-    /// Unchecked variadic `Rf_errorcall`; call checked wrapper when possible.
-    #[link_name = "Rf_errorcall"]
-    pub fn Rf_errorcall_unchecked(arg1: SEXP, arg2: *const ::std::os::raw::c_char, ...) -> !;
+    pub(crate) fn Rf_error_unchecked(fmt: *const ::std::os::raw::c_char, ...) -> !;
     /// Unchecked variadic `Rf_warning`; call checked wrapper when possible.
     #[link_name = "Rf_warning"]
     pub fn Rf_warning_unchecked(arg1: *const ::std::os::raw::c_char, ...);
@@ -135,46 +148,9 @@ unsafe extern "C-unwind" {
     >;
 }
 
-/// Checked wrapper for `Rf_error` - panics if called from non-main thread.
-/// Common usage: `Rf_error(c"%s".as_ptr(), message.as_ptr())`
-///
-/// # Safety
-///
-/// - Must be called from the R main thread
-/// - `fmt` and `arg1` must be valid null-terminated C strings
-#[inline(always)]
-#[allow(non_snake_case)]
-pub unsafe fn Rf_error(
-    fmt: *const ::std::os::raw::c_char,
-    arg1: *const ::std::os::raw::c_char,
-) -> ! {
-    if !crate::is_r_main_thread() {
-        panic!("Rf_error called from non-main thread");
-    }
-    unsafe { Rf_error_unchecked(fmt, arg1) }
-}
-
-/// Checked wrapper for `Rf_errorcall` - panics if called from non-main thread.
-///
-/// # Safety
-///
-/// - Must be called from the R main thread
-/// - `call` must be a valid SEXP or R_NilValue
-/// - `fmt` and `arg1` must be valid null-terminated C strings
-#[inline(always)]
-#[allow(non_snake_case)]
-pub unsafe fn Rf_errorcall(
-    call: SEXP,
-    fmt: *const ::std::os::raw::c_char,
-    arg1: *const ::std::os::raw::c_char,
-) -> ! {
-    if !crate::is_r_main_thread() {
-        panic!("Rf_errorcall called from non-main thread");
-    }
-    unsafe { Rf_errorcall_unchecked(call, fmt, arg1) }
-}
-
-/// Checked wrapper for `Rf_warning` - panics if called from non-main thread.
+/// Emit a warning on R's main thread. A calling handler can exit, and
+/// `options(warn = 2)` turns the warning into an error. Prefer
+/// [`crate::defer_warning!`] to finish Rust work before signalling.
 ///
 /// # Safety
 ///

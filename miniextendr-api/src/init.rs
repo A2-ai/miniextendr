@@ -44,6 +44,24 @@ pub(crate) fn wrapper_gen_mode() -> bool {
     std::env::var_os(WRAPPER_GEN_ENV).is_some()
 }
 
+/// Last resort for a panic caught by the generated `R_init_*` entry point.
+///
+/// The runtime or its guard may not have initialized yet. Use a static
+/// message and call R directly without checking the recorded thread ID.
+///
+/// # Safety
+///
+/// Only call on R's main thread during package loading, after dropping
+/// the panic payload and anything else that needs a destructor.
+#[doc(hidden)]
+pub unsafe fn raise_init_panic() -> ! {
+    unsafe {
+        crate::sys::Rf_error_unchecked(
+            c"miniextendr package initialization panicked before completing".as_ptr(),
+        )
+    }
+}
+
 /// Initialize a miniextendr R package.
 ///
 /// This performs all initialization steps in the correct order:

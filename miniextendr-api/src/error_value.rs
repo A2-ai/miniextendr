@@ -17,18 +17,10 @@
 //! The framework instead catches every Rust panic (and every `RCondition`
 //! `panic_any` payload) at the boundary inside
 //! [`crate::unwind_protect::with_r_unwind_protect`], encodes it as the
-//! 4-element list described below, and *returns* that SEXP normally. The
-//! generated R wrapper then re-raises with `stop(structure(..., class =
-//! c("rust_*", ...)))`. Destructors run; `tryCatch` sees the right class.
-//!
-//! There is one accepted leak: on the R-longjmp branch inside
-//! `with_r_unwind_protect` (when an R-origin error is propagated through via
-//! `R_ContinueUnwind`), the `RErrorMarker` panic payload — about 8 bytes plus
-//! `Box` header — escapes Rust drop ordering. This is the price we pay for
-//! routing Rust failures through real R conditions instead of
-//! `Rf_error`-via-longjmp, and is exactly why lint MXL300 forbids direct
-//! `Rf_error` / `Rf_errorcall` in user code: every `Rf_error` skips Rust
-//! destructors unconditionally, not just on the (rare) R-longjmp path.
+//! five-element list described below, and returns it to R. The wrapper
+//! raises the condition after Rust destructors have run. The runtime keeps
+//! `Rf_error` private because even an outer `R_UnwindProtect` cannot recover
+//! values skipped by a direct jump from the function body.
 //!
 //! # The three error-emission entry points
 //!
@@ -49,24 +41,12 @@
 //!    code. Converts at the boundary using `kind = "result_err"`.
 //!    `Option::None` follows the same path with `kind = "none_err"`.
 //!
-//! # `error_in_r` is the default
+//! # Generated wrappers
 //!
-//! For every `#[miniextendr]` fn / method, the proc macro emits a wrapper that
-//! routes through this tagged-SEXP transport — i.e. `error_in_r = true` is the
-//! default. The opt-outs are documented on the macro:
-//!
-//! - `#[miniextendr(no_error_in_r)]` — bypass the tagged-SEXP path entirely.
-//!   Useful for trait-ABI vtable shims and benchmarks; Rust panics become
-//!   classic `Rf_error` longjmps. Drops the leak above at the cost of skipping
-//!   Rust destructors universally.
-//! - `#[miniextendr(unwrap_in_r)]` — `Result<T, E>` returns are unwrapped on
-//!   the R side rather than encoded as `kind = "result_err"`. Orthogonal to
-//!   the transport: still rides this SEXP path, just changes how `Err` is
-//!   stringified.
-//!
-//! Older comments suggesting `Rf_error` is the user-facing path predate PR
-//! #344 and are wrong. The wrapper preambles now consistently use this
-//! transport.
+//! Generated functions and methods use this transport. With
+//! `#[miniextendr(unwrap_in_r)]`, the wrapper returns a `Result` error as
+//! a value. Panics and explicitly raised conditions still use the tagged
+//! condition path.
 //!
 //! # Condition value structure (`make_rust_condition_value`)
 //!

@@ -2,7 +2,7 @@
 //!
 //! Two functions raise the same error message. One goes through the standard
 //! `#[miniextendr]` wrapper (which emits `.call = sys.call()`); the other is
-//! `extern "C-unwind"`, which has no generated R wrapper and so no call slot.
+//! `extern "C-unwind"`, whose R wrapper has no call slot.
 //! The R-side error rendering is dramatically different.
 
 use miniextendr_api::dots::Dots;
@@ -12,7 +12,7 @@ use miniextendr_api::{Call, CallerCall, Missing, defer_warning, miniextendr};
 use crate::match_arg_tests::Mode;
 
 /// Wrapped path. The generated R wrapper passes `.call = sys.call()` into the
-/// C entry; on panic, `Rf_errorcall(call, msg)` shows the user's call frame.
+/// C entry. The wrapper raises the tagged condition with the captured call.
 ///
 /// @param left Ignored.
 /// @param right Ignored.
@@ -33,9 +33,7 @@ pub fn call_attr_with(_left: i32, _right: i32) -> i32 {
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C-unwind" fn C_call_attr_without(_left: SEXP, _right: SEXP) -> SEXP {
-    unsafe {
-        ::miniextendr_api::sys::Rf_error(c"%s".as_ptr(), c"left + right is too risky".as_ptr()) // mxl::allow(MXL300)
-    }
+    unsafe { crate::raw_ffi::Rf_error(c"%s".as_ptr(), c"left + right is too risky".as_ptr()) }
 }
 
 // region: call = caller — internal entry points behind a hand-written R function (#1450)

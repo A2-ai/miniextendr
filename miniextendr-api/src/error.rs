@@ -16,15 +16,15 @@
 //!   R conditions (see [`mod@crate::condition`])
 //!
 //! See [`crate::error_value`] for the tagged-SEXP layout, the
-//! `error_in_r` default + `no_error_in_r` / `unwrap_in_r` opt-outs, and the
+//! `unwrap_in_r` option for `Result` values, and the
 //! PROTECT-discipline gotcha that R-devel surfaces.
 //!
 //! ## When `Rf_error` still fires (framework-internal)
 //!
-//! `Rf_error` (longjmp via `r_stop`) survives only at the FFI guard site where
-//! there is no SEXP slot to return through:
-//! **`ffi_guard::guarded_ffi_call(GuardMode::CatchUnwind, …)`**, the guard of
-//! ALTREP `RustUnwind` callbacks.
+//! The runtime calls `Rf_error` in two places. ALTREP `RustUnwind` callbacks
+//! have no SEXP return slot for a panic, so their `GuardMode::CatchUnwind`
+//! guard calls `r_stop`. The loader also has a fixed-message fallback for a
+//! panic that escapes the normal package initialization guard.
 //!
 //! Trait-ABI vtable shims panic on arity, borrow and conversion failures inside
 //! `with_r_unwind_protect_shim`, which returns a tagged condition SEXP.
@@ -70,8 +70,9 @@ pub(crate) fn r_stop(msg: &str) -> ! {
 
 /// Raise an R warning with the given message.
 ///
-/// Unlike `r_stop`, this returns normally after issuing the warning.
-/// Panics off R's main thread.
+/// Panics off R's main thread. A handler can exit and `options(warn = 2)`
+/// turns the warning into an error, skipping Rust destructors. Prefer
+/// [`crate::defer_warning!`] to finish Rust work before signalling.
 #[inline]
 pub fn r_warning(msg: &str) {
     // NUL-safe (see r_stop)
