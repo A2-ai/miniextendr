@@ -70,21 +70,27 @@ fn scalar_option_i32_na() {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn slice_i32(size_idx: usize) {
     let sexp = fixtures().int_vec(size_idx);
-    let val: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let val: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(val);
 }
 
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn slice_f64(size_idx: usize) {
     let sexp = fixtures().real_vec(size_idx);
-    let val: &[f64] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let val: &[f64] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(val);
 }
 
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn slice_u8(size_idx: usize) {
     let sexp = fixtures().raw_vec(size_idx);
-    let val: &[u8] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let val: &[u8] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(val);
 }
 // endregion
@@ -174,7 +180,9 @@ fn iterate_int_ptr(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn iterate_int_slice(size_idx: usize) {
     let sexp = fixtures().int_vec(size_idx);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     let sum: i64 = slice.iter().map(|&x| x as i64).sum();
     divan::black_box(sum);
 }

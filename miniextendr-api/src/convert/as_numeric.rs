@@ -127,6 +127,7 @@ impl TryFromSexp for AsNumericVec {
         self.0.iter().copied().any(refused_by_no_na)
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_numeric::<f64>(sexp).map(AsNumericVec)
     }
@@ -139,6 +140,7 @@ impl TryFromSexp for AsNumeric {
         refused_by_no_na(self.0)
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // The type is checked before the length, so a length-1 list reports
         // its type rather than passing the length check.

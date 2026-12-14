@@ -97,6 +97,7 @@ use miniextendr_api::into_r::IntoR;
 pub struct Username(String);
 
 impl TryFromSexp for Username {
+    miniextendr_api::owned_sexp!();
     type Error = SexpError;
     // Reads what `String` reads: only character input.
     const CHARACTER_ONLY: bool = <String as TryFromSexp>::CHARACTER_ONLY;

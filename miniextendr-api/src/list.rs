@@ -126,7 +126,7 @@ impl List {
     #[inline]
     pub fn get_index<T>(self, idx: isize) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         let sexp = self.get(idx)?;
         T::try_from_sexp(sexp).ok()
@@ -235,7 +235,7 @@ impl List {
     /// directly when you need to inspect the conversion failure.
     pub fn get_named<T>(self, name: &str) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         let sexp = self.get_named_sexp(name)?;
         T::try_from_sexp(sexp).ok()
@@ -845,7 +845,7 @@ macro_rules! impl_tuple_list {
             }
         }
 
-        impl<$($T: TryFromSexp),+> TryFromList for ($($T,)+)
+        impl<$($T: TryFromSexp<Access: crate::from_r::access::RawReadable>),+> TryFromList for ($($T,)+)
         where
             $($T::Error: Into<SexpError>,)+
         {
@@ -883,7 +883,7 @@ impl<T: IntoR> IntoList for Vec<T> {
 
 impl<T> TryFromList for Vec<T>
 where
-    T: TryFromSexp<Error = SexpError>,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
@@ -948,7 +948,7 @@ where
 /// ([`SexpError::DuplicateName`]).
 impl<V> TryFromList for HashMap<String, V>
 where
-    V: TryFromSexp<Error = SexpError>,
+    V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
@@ -1033,7 +1033,7 @@ where
 /// ([`SexpError::DuplicateName`]).
 impl<V> TryFromList for BTreeMap<String, V>
 where
-    V: TryFromSexp<Error = SexpError>,
+    V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
@@ -1093,7 +1093,7 @@ where
 
 impl<T> TryFromList for HashSet<T>
 where
-    T: TryFromSexp<Error = SexpError> + Eq + Hash,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Eq + Hash,
 {
     type Error = SexpError;
 
@@ -1118,7 +1118,7 @@ where
 
 impl<T> TryFromList for BTreeSet<T>
 where
-    T: TryFromSexp<Error = SexpError> + Ord,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Ord,
 {
     type Error = SexpError;
 
@@ -1562,6 +1562,7 @@ impl IntoR for Vec<Option<List>> {
 impl TryFromSexp for List {
     type Error = SexpTypeError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual == VECSXP {
@@ -1578,6 +1579,7 @@ impl TryFromSexp for List {
 impl TryFromSexp for Option<List> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp == SEXP::nil() {
             return Ok(None);
@@ -1617,9 +1619,10 @@ fn list_element(elem: SEXP) -> Result<List, SexpError> {
 impl TryFromSexp for Vec<List> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::__mx_try_from_sexp_with_check(sexp, &no_element_check)
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, &no_element_check) }
     }
 
     #[inline]
@@ -1628,7 +1631,7 @@ impl TryFromSexp for Vec<List> {
     }
 
     /// `check` runs on each element, before the element is read.
-    fn __mx_try_from_sexp_with_check(
+    unsafe fn __mx_try_from_sexp_with_check(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
@@ -1643,7 +1646,7 @@ impl TryFromSexp for Vec<List> {
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
-        Self::__mx_try_from_sexp_with_check(sexp, check)
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, check) }
     }
 }
 
@@ -1656,9 +1659,10 @@ impl TryFromSexp for Vec<List> {
 impl TryFromSexp for Vec<Option<List>> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::__mx_try_from_sexp_with_check(sexp, &no_element_check)
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, &no_element_check) }
     }
 
     #[inline]
@@ -1667,7 +1671,7 @@ impl TryFromSexp for Vec<Option<List>> {
     }
 
     /// `check` runs on each element but `NULL`, before the element is read.
-    fn __mx_try_from_sexp_with_check(
+    unsafe fn __mx_try_from_sexp_with_check(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
@@ -1685,13 +1689,14 @@ impl TryFromSexp for Vec<Option<List>> {
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
-        Self::__mx_try_from_sexp_with_check(sexp, check)
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, check) }
     }
 }
 
 impl TryFromSexp for Option<ListMut> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp == SEXP::nil() {
             return Ok(None);
@@ -1704,6 +1709,7 @@ impl TryFromSexp for Option<ListMut> {
 impl TryFromSexp for ListMut {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != VECSXP {

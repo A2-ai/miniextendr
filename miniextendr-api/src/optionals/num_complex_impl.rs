@@ -83,6 +83,7 @@ impl TryFromSexp for Complex<f64> {
     const R_EXPECTATION: Option<&'static str> = Some("a single complex value");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::CPLXSXP {
@@ -122,6 +123,7 @@ impl TryFromSexp for Option<Complex<f64>> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single complex value");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if crate::from_r::is_null_or_plain_na(sexp) {
             return Ok(None);
@@ -164,6 +166,7 @@ impl TryFromSexp for Vec<Complex<f64>> {
     const R_EXPECTATION: Option<&'static str> = Some("complex");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::CPLXSXP {
@@ -208,6 +211,7 @@ impl TryFromSexp for Vec<Option<Complex<f64>>> {
     const R_EXPECTATION: Option<&'static str> = Some("complex");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::CPLXSXP {

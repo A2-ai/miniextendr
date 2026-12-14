@@ -64,7 +64,7 @@ impl<T> TryFromSexp for IndexMap<String, T>
 where
     T: TryFromSexp<Error = SexpError>,
 {
-    crate::from_r::forward_call_witness!(T);
+    crate::from_r::forward_access!(T);
     const R_EXPECTATION: Option<&'static str> = Some("a list");
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         crate::from_r::NativeBorrow::in_list(T::NATIVE_BORROW);
@@ -77,18 +77,18 @@ where
         self.values().any(T::__mx_has_na)
     }
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         let len = vecsxp_len(sexp)?;
         let mut map = IndexMap::with_capacity(len);
         visit_indexed_values(sexp, len, |name, elem| {
-            let value = T::try_from_sexp(elem).map_err(|e| element_error(&name, &e))?;
+            let value = unsafe { T::__mx_read(elem) }.map_err(|e| element_error(&name, &e))?;
             map.insert(name, value);
             Ok(())
         })?;
         Ok(map)
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {

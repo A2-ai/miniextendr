@@ -862,6 +862,7 @@ pub enum ProducerCountError {
 impl miniextendr_api::TryFromSexp for ProducerCount {
     type Error = ProducerCountError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let value = <i32 as miniextendr_api::TryFromSexp>::try_from_sexp(sexp).map_err(|e| {
             ProducerCountError::NotInteger {

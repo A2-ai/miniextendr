@@ -10,23 +10,31 @@ pub type Integers = [i32];
 #[repr(transparent)]
 pub struct ConvertedIntegers([i32]);
 
-impl TryFromSexp for &ConvertedIntegers {
+impl<'a> TryFromSexp for &'a ConvertedIntegers {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <&[i32] as TryFromSexp>::NATIVE_BORROW;
 
+    type Access = miniextendr_api::from_r::access::Borrowed<'a>;
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice = <&[i32]>::try_from_sexp(sexp)?;
+        unsafe { Self::__mx_read(sexp) }
+    }
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        let slice = unsafe { <&[i32]>::__mx_read(sexp)? };
         // SAFETY: transparent over [i32], preserving the slice's metadata.
         Ok(unsafe { &*(std::ptr::from_ref(slice) as *const ConvertedIntegers) })
     }
 }
 
-impl TryFromSexp for &mut ConvertedIntegers {
+impl<'a> TryFromSexp for &'a mut ConvertedIntegers {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <&mut [i32] as TryFromSexp>::NATIVE_BORROW;
 
+    type Access = miniextendr_api::from_r::access::Borrowed<'a>;
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice = <&mut [i32]>::try_from_sexp(sexp)?;
+        unsafe { Self::__mx_read(sexp) }
+    }
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        let slice = unsafe { <&mut [i32]>::__mx_read(sexp)? };
         // SAFETY: transparent over [i32]; retain mutable pointer provenance.
         Ok(unsafe { &mut *(std::ptr::from_mut(slice) as *mut ConvertedIntegers) })
     }

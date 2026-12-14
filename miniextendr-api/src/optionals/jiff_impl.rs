@@ -130,6 +130,7 @@ impl TryFromSexp for Zoned {
     const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::REALSXP {
@@ -209,6 +210,7 @@ impl TryFromSexp for Option<Zoned> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if crate::from_r::is_null_or_plain_na(sexp) {
             return Ok(None);
@@ -265,6 +267,7 @@ impl TryFromSexp for Vec<Zoned> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::REALSXP {
@@ -379,6 +382,7 @@ impl TryFromSexp for Vec<Option<Zoned>> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::REALSXP {
@@ -1000,6 +1004,7 @@ impl crate::from_r::TryFromSexp for JiffZonedVec {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         use crate::SexpExt as _;
         let actual = sexp.type_of();

@@ -1101,6 +1101,7 @@ where
     type Error = crate::from_r::SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         let charsxp = crate::from_r::scalar_charsxp(sexp)?;
         if charsxp == crate::SEXP::na_string() {
@@ -1178,8 +1179,12 @@ where
     type Error = crate::from_r::SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
-        let strings: Vec<Option<&str>> = crate::from_r::TryFromSexp::try_from_sexp(sexp)?;
+        // Keep transient ALTSTRING values rooted through user-defined parsing.
+        let scope = unsafe { crate::ProtectScope::new() };
+        let strings: Vec<Option<&str>> =
+            crate::TryFromRoot::try_from_root(unsafe { scope.protect(sexp) })?;
         let mut result = Vec::with_capacity(strings.len());
         let mut errors = crate::from_r::BatchedErrors::default();
         for (i, s) in strings.into_iter().enumerate() {

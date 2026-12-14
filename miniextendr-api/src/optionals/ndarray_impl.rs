@@ -131,8 +131,10 @@ impl From<ndarray::ShapeError> for SexpError {
 impl<T: RNativeType + Copy> TryFromSexp for Array0<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         if slice.len() != 1 {
             return Err(SexpLengthError {
                 expected: 1,
@@ -153,8 +155,10 @@ impl<T: RNativeType + Copy> TryFromSexp for Array1<T> {
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(Array1::from_vec(slice.to_vec()))
     }
 
@@ -168,9 +172,11 @@ impl<T: RNativeType + Copy> TryFromSexp for Array1<T> {
 impl<T: RNativeType + Copy> TryFromSexp for Array2<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (nrow, ncol) = get_matrix_dims(sexp)?;
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Array2::from_shape_vec((nrow, ncol).f(), slice.to_vec()).map_err(SexpError::from)
     }
 
@@ -183,9 +189,11 @@ impl<T: RNativeType + Copy> TryFromSexp for Array2<T> {
 impl<T: RNativeType + Copy> TryFromSexp for Array3<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (d0, d1, d2) = get_array3_dims(sexp)?;
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Array3::from_shape_vec((d0, d1, d2).f(), slice.to_vec()).map_err(SexpError::from)
     }
 
@@ -198,6 +206,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array3<T> {
 impl<T: RNativeType + Copy> TryFromSexp for Array4<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let dims = get_array_dims(sexp).ok_or(SexpLengthError {
             expected: 4,
@@ -210,7 +219,8 @@ impl<T: RNativeType + Copy> TryFromSexp for Array4<T> {
             }
             .into());
         }
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Array4::from_shape_vec((dims[0], dims[1], dims[2], dims[3]).f(), slice.to_vec())
             .map_err(SexpError::from)
     }
@@ -224,6 +234,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array4<T> {
 impl<T: RNativeType + Copy> TryFromSexp for Array5<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let dims = get_array_dims(sexp).ok_or(SexpLengthError {
             expected: 5,
@@ -236,7 +247,8 @@ impl<T: RNativeType + Copy> TryFromSexp for Array5<T> {
             }
             .into());
         }
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Array5::from_shape_vec(
             (dims[0], dims[1], dims[2], dims[3], dims[4]).f(),
             slice.to_vec(),
@@ -253,6 +265,7 @@ impl<T: RNativeType + Copy> TryFromSexp for Array5<T> {
 impl<T: RNativeType + Copy> TryFromSexp for Array6<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let dims = get_array_dims(sexp).ok_or(SexpLengthError {
             expected: 6,
@@ -265,7 +278,8 @@ impl<T: RNativeType + Copy> TryFromSexp for Array6<T> {
             }
             .into());
         }
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Array6::from_shape_vec(
             (dims[0], dims[1], dims[2], dims[3], dims[4], dims[5]).f(),
             slice.to_vec(),
@@ -282,9 +296,11 @@ impl<T: RNativeType + Copy> TryFromSexp for Array6<T> {
 impl<T: RNativeType + Copy> TryFromSexp for ArrayD<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let dims = get_array_dims(sexp).unwrap_or_else(|| vec![sexp.len()]);
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         let shape = IxDyn(&dims);
         ArrayD::from_shape_vec(shape.f(), slice.to_vec()).map_err(SexpError::from)
     }
@@ -359,6 +375,7 @@ macro_rules! impl_array1_try_from_sexp_coerce {
             const R_EXPECTATION: Option<&'static str> = <&[$source] as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -386,6 +403,7 @@ macro_rules! impl_array2_try_from_sexp_coerce {
         impl TryFromSexp for Array2<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -414,6 +432,7 @@ macro_rules! impl_array3_try_from_sexp_coerce {
         impl TryFromSexp for Array3<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -442,6 +461,7 @@ macro_rules! impl_array4_try_from_sexp_coerce {
         impl TryFromSexp for Array4<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -481,6 +501,7 @@ macro_rules! impl_array5_try_from_sexp_coerce {
         impl TryFromSexp for Array5<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -520,6 +541,7 @@ macro_rules! impl_array6_try_from_sexp_coerce {
         impl TryFromSexp for Array6<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -562,6 +584,7 @@ macro_rules! impl_arrayd_try_from_sexp_coerce {
         impl TryFromSexp for ArrayD<$target> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let actual = sexp.type_of();
                 if actual != <$source as RNativeType>::SEXP_TYPE {
@@ -643,6 +666,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
         impl TryFromSexp for Array0<$elem> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let mut data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
                 if data.len() != 1 {
@@ -671,6 +695,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
             const R_EXPECTATION: Option<&'static str> = <Vec<$elem> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
                 Ok(Array1::from_vec(data))
@@ -688,6 +713,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
         impl TryFromSexp for Array2<$elem> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let (nrow, ncol) = get_matrix_dims(sexp)?;
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
@@ -704,6 +730,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
         impl TryFromSexp for Array3<$elem> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let (d0, d1, d2) = get_array3_dims(sexp)?;
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
@@ -727,6 +754,7 @@ macro_rules! impl_string_arrays_try_from_sexp {
         impl TryFromSexp for ArrayD<$elem> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let dims = get_array_dims(sexp).unwrap_or_else(|| vec![sexp.len()]);
                 let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
@@ -751,6 +779,7 @@ macro_rules! impl_string_array_try_from_sexp_fixed {
         impl TryFromSexp for $array<$elem> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let dims = get_array_dims(sexp).ok_or(SexpLengthError {
                     expected: $ndim,
@@ -2784,6 +2813,7 @@ impl<T: RNativeType> TryFromSexp for RndVec<T> {
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         unsafe { Self::from_sexp(sexp) }
     }
@@ -2926,6 +2956,7 @@ impl<T: RNativeType> RndMat<T> {
 impl<T: RNativeType> TryFromSexp for RndMat<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         unsafe { Self::from_sexp(sexp) }
     }

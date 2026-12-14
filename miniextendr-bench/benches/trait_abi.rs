@@ -224,7 +224,7 @@ pub trait MathOps {
     fn subtract(&self, a: i32, b: i32) -> i32;
     fn multiply(&self, a: i32, b: i32) -> i32;
     fn negate(&self, a: i32) -> i32;
-    fn description(&self) -> &str;
+    fn description(&self) -> String;
 }
 
 #[miniextendr]
@@ -241,8 +241,8 @@ impl MathOps for SimpleCounter {
     fn negate(&self, a: i32) -> i32 {
         -a + self.value
     }
-    fn description(&self) -> &str {
-        "simple_counter"
+    fn description(&self) -> String {
+        "simple_counter".to_owned()
     }
 }
 

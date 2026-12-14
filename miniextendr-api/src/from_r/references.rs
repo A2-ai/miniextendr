@@ -18,9 +18,9 @@
 //! For NA-aware reads use [`crate::from_r::na_vectors`] (`Vec<Option<T>>`) —
 //! borrowed slices cannot express NA without losing the sentinel encoding.
 //! Outbound borrowed slices copy into R-owned storage through [`crate::IntoR`].
-//! Mutable list inputs preflight all raw ranges before creating any references;
-//! this does not establish the root lifetime or exclude borrows held elsewhere
-//! by a direct caller (the remaining lifetime-boundary work is #1427).
+//! Mutable list inputs preflight all raw ranges before creating references.
+//! Generated wrappers bind those references to the call. A bare SEXP cannot
+//! supply the required borrow lifetime or establish exclusive access.
 
 use crate::from_r::borrow::BufferRange;
 use crate::from_r::prepared::{Prepared, native_leaf};
@@ -44,103 +44,53 @@ impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Result<T, ()
 impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Vec<T> {}
 impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Box<[T]> {}
 
-/// A reference must live no longer than the generated call. The witness
-/// records just the lifetimes: it contains no value, pointer or GC root.
-///
-/// Rust propagates auto traits through opaque return types, including
-/// nested tuples of them. Use a safe, explicitly conditional auto trait
-/// on this zero-sized witness to carry each lifetime inequality back to
-/// the concrete wrapper. No bound is placed on the converted value itself
-/// (even an owned Rc<Cell<_>> is fine). A normal trait bound on the return
-/// type would have to hold for every possible call, before the wrapper
-/// supplied its scope, or require exposing a new associated type on every
-/// user conversion. The marker opts out of the automatic implementation.
-pub(super) struct CallBorrow<'call, 'value> {
-    _scope: core::marker::PhantomData<&'call ()>,
-    _value: core::marker::PhantomData<&'value mut ()>,
-}
+use super::access::{CallReadable, Mode, Owned};
+use crate::trait_abi::signature::Argument;
 
-impl<'call: 'value, 'value> core::panic::UnwindSafe for CallBorrow<'call, 'value> {}
+type CallMode<'scope, A> = core::marker::PhantomData<fn(A) -> (&'scope (), A)>;
 
-pub(super) fn borrow_in_call<'call, 'value, T: BorrowedArgument<'value>>(
-    _: &'call (),
-) -> CallBorrow<'call, 'value> {
-    CallBorrow {
-        _scope: core::marker::PhantomData,
-        _value: core::marker::PhantomData,
-    }
-}
+/// Carry the whole value through the check so a reborrow cannot constrain
+/// just a temporary copy. Neither the scope nor the mode holds R storage.
+/// Keep A invariant so its lifetimes cannot shorten separately from T.
+pub struct CallValue<'scope, T, A>(T, CallMode<'scope, A>);
 
-/// Keep each raw reference leaf's lifetime in composite conversions.
-macro_rules! call_borrow {
-    () => {
-        #[inline]
-        fn __mx_call_witness(scope: &()) -> impl Sized {
-            $crate::from_r::references::borrow_in_call::<Self>(scope)
-        }
-    };
-}
-
-pub(super) use call_borrow;
-
-/// A raw string converter cannot retain a transient ALTSTRING element.
-/// Explicit string inputs use TryFromRoot and never take this path.
-pub(super) struct UnrootedString(core::marker::PhantomData<&'static mut ()>);
-
-pub(super) const UNROOTED_STRING: UnrootedString = UnrootedString(core::marker::PhantomData);
-
-#[diagnostic::on_unimplemented(
-    message = "the conversion contains a borrow with no call-scoped root",
-    note = "use String or Cow<'_, str> in mixed containers, or use an explicit `&str` or TryFromRoot to retain an ALTREP string"
-)]
-pub trait CallWitness {}
-
-#[diagnostic::do_not_recommend]
-impl<T: core::panic::UnwindSafe> CallWitness for T {}
-
-/// Check the witness at the concrete call site, where aliases are resolved.
 #[inline]
-pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
+pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+    CallValue(value, _): CallValue<'scope, T, A>,
+) -> T {
     value
 }
 
-/// Bind direct references (including custom converters) by their type.
-/// For a composite input, each conversion contributes its own lifetime
-/// witness. Return the value *with* its witness: only borrowing the value
-/// for the check would permit a temporary reborrow, leaving the original
-/// free to escape. Neither path traverses the value or converts it again.
-pub trait BindCall<'call, T>: Sized {
-    fn __mx_bind_call(self, scope: &'call (), value: T) -> (T, impl Sized);
+/// Check the resolved conversion, including every arm of a composite.
+pub trait BindCall<'scope, T>: Sized {
+    type Access: Mode;
+
+    #[inline]
+    fn __mx_bind_call(self, _: &'scope (), value: T) -> CallValue<'scope, T, Self::Access> {
+        CallValue(value, core::marker::PhantomData)
+    }
 }
 
-use crate::trait_abi::signature::Argument;
-
 impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
-    /// Direct borrows take precedence over a converter's default proof.
+    /// Bind direct references by type, including custom reference converters.
     #[expect(
         clippy::unused_self,
         reason = "method resolution selects this receiver before the composite fallback"
     )]
     #[inline]
-    pub fn __mx_bind_call(self, _: &'call (), value: T) -> (T, ()) {
-        (value, ())
+    pub fn __mx_bind_call(self, _: &'call (), value: T) -> CallValue<'call, T, Owned> {
+        CallValue(value, core::marker::PhantomData)
     }
 }
 
-impl<'call, T: TryFromSexp> BindCall<'call, T> for Argument<T> {
-    #[inline]
-    fn __mx_bind_call(self, scope: &'call (), value: T) -> (T, impl Sized) {
-        (value, T::__mx_call_witness(scope))
-    }
+impl<T: TryFromSexp> BindCall<'_, T> for Argument<T> {
+    type Access = T::Access;
 }
 
-// Missing TryFromSexp: the conversion already fails. Avoid a second
+// Missing TryFromSexp already fails at the conversion. Avoid a second
 // diagnostic about a binding helper the author did not write.
-impl<'call, T> BindCall<'call, T> for &Argument<T> {
-    #[inline]
-    fn __mx_bind_call(self, _: &'call (), value: T) -> (T, impl Sized) {
-        (value, ())
-    }
+impl<T> BindCall<'_, T> for &Argument<T> {
+    type Access = Owned;
 }
 
 /// An unborrowed native buffer. No Rust reference exists during list preflight.
@@ -246,7 +196,7 @@ fn optional_native_scalar<'call, T: RNativeType, R: TryFromSexp<Error = SexpErro
 // vector each time. Retain the checked children and materialize only those.
 macro_rules! prepare_reference_list {
     ($element:ty) => {
-        fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+        unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
         where
             Self: 'call,
         {
@@ -262,14 +212,14 @@ macro_rules! prepare_reference_list {
 macro_rules! impl_ref_conversions_for {
     ($t:ty) => {
         impl<'a> TryFromSexp for &'a $t {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 Some(NativeBorrow::scalar(<$t as RNativeType>::SEXP_TYPE, false));
 
             type Error = SexpError;
 
             #[inline]
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 native_scalar::<$t>(sexp, || sexp.len())?;
                 unsafe { sexp.as_slice::<$t>() }.first().ok_or_else(|| {
                     SexpLengthError {
@@ -294,7 +244,7 @@ macro_rules! impl_ref_conversions_for {
                     })
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where
                 Self: 'call,
             {
@@ -310,14 +260,14 @@ macro_rules! impl_ref_conversions_for {
         /// rejects overlapping native mutable/shared borrows before conversion.
         /// Direct conversion callers must enforce this borrowing contract themselves.
         impl<'a> TryFromSexp for &'a mut $t {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 Some(NativeBorrow::scalar(<$t as RNativeType>::SEXP_TYPE, true));
 
             type Error = SexpError;
 
             #[inline]
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 native_scalar::<$t>(sexp, || sexp.len())?;
                 let ptr = unsafe { <$t as RNativeType>::dataptr_mut(sexp) };
                 Ok(unsafe { &mut *ptr })
@@ -330,7 +280,7 @@ macro_rules! impl_ref_conversions_for {
                 Ok(unsafe { &mut *ptr })
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where
                 Self: 'call,
             {
@@ -340,17 +290,17 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Option<&'a $t> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             const NATIVE_BORROW: Option<NativeBorrow> = <&'a $t as TryFromSexp>::NATIVE_BORROW;
 
             type Error = SexpError;
 
             #[inline]
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 if sexp.type_of() == SEXPTYPE::NILSXP {
                     return Ok(None);
                 }
-                let value: &'a $t = TryFromSexp::try_from_sexp(sexp)?;
+                let value: &'a $t = unsafe { TryFromSexp::__mx_read(sexp) }?;
                 Ok(Some(value))
             }
 
@@ -363,7 +313,7 @@ macro_rules! impl_ref_conversions_for {
                 Ok(Some(value))
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where
                 Self: 'call,
             {
@@ -373,17 +323,17 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Option<&'a mut $t> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             const NATIVE_BORROW: Option<NativeBorrow> = <&'a mut $t as TryFromSexp>::NATIVE_BORROW;
 
             type Error = SexpError;
 
             #[inline]
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 if sexp.type_of() == SEXPTYPE::NILSXP {
                     return Ok(None);
                 }
-                let value: &'a mut $t = TryFromSexp::try_from_sexp(sexp)?;
+                let value: &'a mut $t = unsafe { TryFromSexp::__mx_read(sexp) }?;
                 Ok(Some(value))
             }
 
@@ -396,7 +346,7 @@ macro_rules! impl_ref_conversions_for {
                 Ok(Some(value))
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where
                 Self: 'call,
             {
@@ -408,32 +358,32 @@ macro_rules! impl_ref_conversions_for {
         // Option<&[T]> and Option<&mut [T]> impls removed - now use blanket impls
 
         impl<'a> TryFromSexp for Vec<&'a $t> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(&'a $t);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a $t as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                map_vecsxp_with(sexp, |_i, elem| TryFromSexp::try_from_sexp(elem))
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+                map_vecsxp_with(sexp, |_i, elem| unsafe { TryFromSexp::__mx_read(elem) })
             }
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a $t>> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(Option<&'a $t>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a $t> as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_vecsxp_with(sexp, |_i, elem| {
                     if elem.type_of() == SEXPTYPE::NILSXP {
                         Ok(None)
                     } else {
-                        let value: &'a $t = TryFromSexp::try_from_sexp(elem)?;
+                        let value: &'a $t = unsafe { TryFromSexp::__mx_read(elem) }?;
                         Ok(Some(value))
                     }
                 })
@@ -441,14 +391,14 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a mut $t> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(&'a mut $t);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut $t as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, true, false, |range| {
                     // Non-optional scalar ranges were checked above.
                     unsafe { &mut *range.unwrap().data }
@@ -457,14 +407,14 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut $t>> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(Option<&'a mut $t>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut $t> as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, true, true, |range| {
                     range.map(|range| unsafe { &mut *range.data })
                 })
@@ -472,35 +422,35 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a [$t]> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(&'a [$t]);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a [$t] as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_vecsxp_with(sexp, |_i, elem| {
-                    TryFromSexp::try_from_sexp(elem).map_err(SexpError::from)
+                    unsafe { TryFromSexp::__mx_read(elem) }.map_err(SexpError::from)
                 })
             }
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a [$t]>> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(Option<&'a [$t]>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a [$t]> as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_vecsxp_with(sexp, |_i, elem| {
                     if elem.type_of() == SEXPTYPE::NILSXP {
                         Ok(None)
                     } else {
                         let slice: &'a [$t] =
-                            TryFromSexp::try_from_sexp(elem).map_err(SexpError::from)?;
+                            unsafe { TryFromSexp::__mx_read(elem) }.map_err(SexpError::from)?;
                         Ok(Some(slice))
                     }
                 })
@@ -508,14 +458,14 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a mut [$t]> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(&'a mut [$t]);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut [$t] as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, false, false, |range| {
                     let range = range.unwrap();
                     unsafe { r_slice_mut(range.data, range.len) }
@@ -524,14 +474,14 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut [$t]>> {
-            call_borrow!();
+            crate::from_r::access::scoped!(crate::from_r::access::Borrowed<'a>);
             prepare_reference_list!(Option<&'a mut [$t]>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut [$t]> as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, false, true, |range| {
                     range.map(|range| unsafe { r_slice_mut(range.data, range.len) })
                 })

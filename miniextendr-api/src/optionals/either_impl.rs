@@ -139,7 +139,7 @@ where
     L::Error: Into<SexpError>,
     R::Error: Into<SexpError>,
 {
-    crate::from_r::forward_call_witness!(L, R);
+    crate::from_r::forward_access!(L, R);
     type Error = SexpError;
     // Either arm may borrow: the alias check takes both, then the arm the
     // conversion takes when it matters (#1504).
@@ -167,15 +167,15 @@ where
     }
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         // Try L first
-        let left_err = match L::try_from_sexp(sexp) {
+        let left_err = match unsafe { L::__mx_read(sexp) } {
             Ok(left) => return Ok(Either::Left(left)),
             Err(e) => e.into(),
         };
 
         // Fall back to R
-        match R::try_from_sexp(sexp) {
+        match unsafe { R::__mx_read(sexp) } {
             Ok(right) => Ok(Either::Right(right)),
             Err(right_err) => Err(SexpError::EitherConversion {
                 left_error: Box::new(left_err),
@@ -206,11 +206,11 @@ where
     // first, as `try_from_sexp`. An owned arm's value is kept, so it converts
     // once; a borrowing arm is deferred with its path. An arm that can't tell
     // leaves the `Either` undecided, checked against every arm it may take.
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
-        let left_error = match L::__mx_prepare(root) {
+        let left_error = match unsafe { L::__mx_prepare(root) } {
             Prepared::Failed(e) => e.into(),
             Prepared::Container(crate::from_r::prepared::Container {
                 mut elements,
@@ -221,7 +221,7 @@ where
                 elements.include_fallback(root, R::NATIVE_BORROW);
                 return elements.build(move || match finish() {
                     Ok(left) => Ok(Either::Left(left)),
-                    Err(left) => R::try_from_sexp(root.get())
+                    Err(left) => unsafe { R::__mx_read(root.get()) }
                         .map(Either::Right)
                         .map_err(|right| SexpError::EitherConversion {
                             left_error: Box::new(left.into()),
@@ -239,7 +239,7 @@ where
         };
         // The left arm failed. A decided right arm is materialized on its
         // own, so the left arm never runs again.
-        match R::__mx_prepare(root) {
+        match unsafe { R::__mx_prepare(root) } {
             Prepared::Failed(right_error) => Prepared::Failed(SexpError::EitherConversion {
                 left_error: Box::new(left_error),
                 right_error: Box::new(right_error.into()),
@@ -262,12 +262,12 @@ where
         }
     }
 
-    fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
+    unsafe fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
         match arms.pop() {
-            (false, arms) => L::__mx_materialize(sexp, arms)
+            (false, arms) => unsafe { L::__mx_materialize(sexp, arms) }
                 .map(Either::Left)
                 .map_err(Into::into),
-            (true, arms) => R::__mx_materialize(sexp, arms)
+            (true, arms) => unsafe { R::__mx_materialize(sexp, arms) }
                 .map(Either::Right)
                 .map_err(Into::into),
         }
@@ -333,7 +333,7 @@ impl<L, R> TryFromSexp for Option<Either<L, R>>
 where
     Either<L, R>: TryFromSexp,
 {
-    crate::from_r::forward_call_witness!(Either<L, R>);
+    crate::from_r::forward_access!(Either<L, R>);
     type Error = <Either<L, R> as TryFromSexp>::Error;
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <Either<L, R> as TryFromSexp>::NATIVE_BORROW;
@@ -360,11 +360,11 @@ where
     }
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             Ok(None)
         } else {
-            <Either<L, R> as TryFromSexp>::try_from_sexp(sexp).map(Some)
+            unsafe { <Either<L, R> as TryFromSexp>::__mx_read(sexp) }.map(Some)
         }
     }
 
@@ -379,7 +379,7 @@ where
 
     // `NULL` is `None` before either arm is tried; anything else prepares
     // as the `Either`.
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -387,12 +387,12 @@ where
         if sexp.type_of() == SEXPTYPE::NILSXP {
             Prepared::Ready(None)
         } else {
-            <Either<L, R> as TryFromSexp>::__mx_prepare(root).map(Some, |e| e)
+            unsafe { <Either<L, R> as TryFromSexp>::__mx_prepare(root) }.map(Some, |e| e)
         }
     }
 
-    fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
-        <Either<L, R> as TryFromSexp>::__mx_materialize(sexp, arms).map(Some)
+    unsafe fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
+        unsafe { <Either<L, R> as TryFromSexp>::__mx_materialize(sexp, arms) }.map(Some)
     }
 }
 

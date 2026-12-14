@@ -9,6 +9,7 @@ pub struct Custom;
 
 impl TryFromSexp for Custom {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> { Ok(Custom) }
 }
 
@@ -48,12 +49,14 @@ impl<'a> TryFromSexp for Manual<'a> {
     const NATIVE_BORROW: Option<miniextendr_api::from_r::NativeBorrow> =
         <&mut i32>::NATIVE_BORROW;
 
-    fn __mx_call_witness(scope: &()) -> impl Sized {
-        <&'a mut i32>::__mx_call_witness(scope)
+
+    type Access = <&'a mut i32 as TryFromSexp>::Access;
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { Self::__mx_read(sexp) }
     }
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        <&mut i32>::try_from_sexp(sexp).map(Self)
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { <&mut i32>::__mx_read(sexp) }.map(Self)
     }
 }
 

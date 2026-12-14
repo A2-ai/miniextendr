@@ -23,6 +23,7 @@ impl IntoR for CallsR {
 impl TryFromSexp for CallsR {
     type Error = std::convert::Infallible;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, std::convert::Infallible> {
         Ok(CallsR(sexp))
     }

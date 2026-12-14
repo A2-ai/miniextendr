@@ -345,7 +345,12 @@ impl<T> fmt::Debug for Sidecar<T> {
 
 /// The element of `prot` at `at`, the slot of `Sidecar` field `name`,
 /// converted to `T`.
-fn convert_slot<T: TryFromSexp>(prot: SEXP, at: R_xlen_t, name: &str, owner_type: &str) -> T
+fn convert_slot<T: TryFromSexp<Access: crate::from_r::access::RawReadable>>(
+    prot: SEXP,
+    at: R_xlen_t,
+    name: &str,
+    owner_type: &str,
+) -> T
 where
     <T as TryFromSexp>::Error: fmt::Display,
 {
@@ -499,7 +504,7 @@ pub fn sidecar_get<O, T>(
 ) -> T
 where
     O: TypedExternal,
-    T: IntoR + TryFromSexp,
+    T: IntoR + TryFromSexp<Access: crate::from_r::access::RawReadable>,
     <T as TryFromSexp>::Error: fmt::Display,
 {
     assert_main_thread(name, O::TYPE_NAME);

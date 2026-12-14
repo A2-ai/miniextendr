@@ -80,6 +80,7 @@ impl RFunction {
 impl TryFromSexp for RFunction {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.is_function() {
             Ok(RFunction {
@@ -106,6 +107,7 @@ impl TryFromSexp for Option<RFunction> {
     // `R_EXPECTATION` keeps its `None`: `#[miniextendr]` words an
     // `Option<_>` parameter itself (`NULL or a function`).
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {

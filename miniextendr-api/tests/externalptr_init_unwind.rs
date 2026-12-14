@@ -30,6 +30,7 @@ impl IntoR for InitialValue {
 impl TryFromSexp for InitialValue {
     type Error = &'static str;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Err("test only exercises construction")
     }

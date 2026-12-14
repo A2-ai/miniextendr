@@ -91,6 +91,7 @@ pub struct RaisedElapsed(f64);
 impl TryFromSexp for RaisedElapsed {
     type Error = SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         if sexp.inherits_class(c"difftime") {
             miniextendr_api::rust_error!(class = "mx_unit_refused", "got a difftime");

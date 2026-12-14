@@ -95,20 +95,24 @@ impl<T> Argument<T> {
     }
 
     /// Convert through the inferred type's ordinary converter.
-    pub fn convert(&self, input: SEXP) -> Result<T, T::Error>
+    ///
+    /// # Safety
+    /// The caller must uphold the corresponding checked wrapper contract
+    /// on [`TryFromSexp`], including storage lifetime and alias checks.
+    pub unsafe fn convert(&self, input: SEXP) -> Result<T, T::Error>
     where
         T: TryFromSexp,
     {
-        T::try_from_sexp(input)
+        unsafe { T::__mx_read(input) }
     }
 
     /// Prepare the conversion for the second pass of the alias check, which
     /// learns the arm an `Either` takes (#1504).
-    pub fn prepare<'call>(&self, input: Root<'call>) -> Prepared<'call, T>
+    pub unsafe fn prepare<'call>(&self, input: Root<'call>) -> Prepared<'call, T>
     where
         T: TryFromSexp + 'call,
     {
-        T::__mx_prepare(input)
+        unsafe { T::__mx_prepare(input) }
     }
 
     /// Convert an argument the alias check may have prepared.

@@ -135,6 +135,7 @@ impl TryFromSexp for AsCharacterVec {
         self.0.iter().any(Option::is_none)
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_character(sexp).map(AsCharacterVec)
     }
@@ -147,6 +148,7 @@ impl TryFromSexp for AsCharacter {
         self.0.is_none()
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // The type is checked before the length, so a length-1 list reports
         // its type rather than passing the length check.

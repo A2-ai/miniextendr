@@ -514,6 +514,7 @@ impl<T: Pod> IntoR for RawSliceTagged<T> {
 impl<T: Pod> TryFromSexp for Raw<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let bytes = get_raw_bytes(sexp)?;
         let value = align_bytes::<T>(bytes)
@@ -525,6 +526,7 @@ impl<T: Pod> TryFromSexp for Raw<T> {
 impl<T: Pod> TryFromSexp for RawSlice<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let bytes = get_raw_bytes(sexp)?;
         let values = align_slice::<T>(bytes, 0)
@@ -536,6 +538,7 @@ impl<T: Pod> TryFromSexp for RawSlice<T> {
 impl<T: Pod> TryFromSexp for RawTagged<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         // Validate type tag attribute
         validate_raw_type_tag::<T>(sexp)?;
@@ -572,6 +575,7 @@ impl<T: Pod> TryFromSexp for RawTagged<T> {
 impl<T: Pod> TryFromSexp for RawSliceTagged<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         // Validate type tag attribute
         validate_raw_type_tag::<T>(sexp)?;

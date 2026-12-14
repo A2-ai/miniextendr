@@ -778,6 +778,7 @@ impl TryFromSexp for ProtectedStrVec {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != STRSXP {

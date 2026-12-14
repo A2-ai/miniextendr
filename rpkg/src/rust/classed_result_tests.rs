@@ -253,6 +253,7 @@ pub enum HyperparamError {
 impl miniextendr_api::TryFromSexp for Hyperparams {
     type Error = HyperparamError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: miniextendr_api::SEXP) -> Result<Self, Self::Error> {
         use miniextendr_api::named_vector::NamedVector;
         let NamedVector(map) =

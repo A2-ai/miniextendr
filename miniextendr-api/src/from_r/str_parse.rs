@@ -49,6 +49,7 @@ impl<T: ParseRStr> TryFromSexp for ParsedRStr<T> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let s: Option<String> = TryFromSexp::try_from_sexp(sexp)?;
         let s = s.ok_or(SexpError::Na(SexpNaError {
@@ -66,6 +67,7 @@ impl<T: ParseRStr> TryFromSexp for Option<ParsedRStr<T>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let s: Option<String> = TryFromSexp::try_from_sexp(sexp)?;
         match s {
@@ -86,6 +88,7 @@ impl<T: ParseRStr> TryFromSexp for Vec<ParsedRStr<T>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let values: Vec<Option<String>> = TryFromSexp::try_from_sexp(sexp)?;
         let mut result = Vec::with_capacity(values.len());
@@ -113,6 +116,7 @@ impl<T: ParseRStr> TryFromSexp for Vec<Option<ParsedRStr<T>>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let values: Vec<Option<String>> = TryFromSexp::try_from_sexp(sexp)?;
         let mut result = Vec::with_capacity(values.len());
@@ -203,6 +207,7 @@ macro_rules! try_from_sexp_via_str_parse {
             type Error = $crate::from_r::SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            $crate::owned_sexp!();
             fn try_from_sexp(
                 sexp: $crate::SEXP,
             ) -> ::core::result::Result<$ty, $crate::from_r::SexpError> {

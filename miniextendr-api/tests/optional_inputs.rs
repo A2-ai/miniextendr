@@ -179,7 +179,9 @@ mod either {
 
     /// `src`'s conversion error as `T`, `Debug` then `Display`; `None` when
     /// it converts.
-    fn error_of<T: TryFromSexp>(src: &str) -> Option<(String, String)>
+    fn error_of<T: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>>(
+        src: &str,
+    ) -> Option<(String, String)>
     where
         T::Error: std::fmt::Debug + std::fmt::Display,
     {

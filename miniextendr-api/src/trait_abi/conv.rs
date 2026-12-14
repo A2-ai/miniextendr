@@ -90,7 +90,7 @@ pub unsafe fn nil() -> SEXP {
 #[inline]
 pub unsafe fn from_sexp<T>(x: SEXP) -> T
 where
-    T: crate::TryFromSexp,
+    T: crate::TryFromSexp<Access: crate::from_r::access::RawReadable>,
     T::Error: std::fmt::Display,
 {
     match T::try_from_sexp(x) {
@@ -211,7 +211,7 @@ where
 #[inline]
 pub unsafe fn try_from_sexp<T>(x: SEXP) -> Result<T, T::Error>
 where
-    T: crate::TryFromSexp,
+    T: crate::TryFromSexp<Access: crate::from_r::access::RawReadable>,
 {
     T::try_from_sexp(x)
 }

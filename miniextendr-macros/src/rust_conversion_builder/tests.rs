@@ -443,7 +443,7 @@ fn test_coercion_of_optional_types() {
     for ty in ["Option<u16>", "Vec<Option<i64>>", "Option<f32>"] {
         let s = conversion_text(&builder, &format!("x: {ty}"));
         assert!(!s.contains("TryFromSexpCoerced"), "{ty}: {s}");
-        assert!(s.contains("TryFromSexp :: try_from_sexp"), "{ty}: {s}");
+        assert!(s.contains("TryFromSexp :: __mx_read"), "{ty}: {s}");
     }
     // Without `coerce`, the bare conversion.
     let s = conversion_text(&RustConversionBuilder::new(), "x: Option<i32>");
@@ -489,7 +489,7 @@ fn test_coercion_of_nullable_types() {
     );
     let s = conversion_text(&builder, "x: Nullable<u16>");
     assert!(!s.contains("TryFromSexpCoerced"), "{s}");
-    assert!(s.contains("TryFromSexp :: try_from_sexp (arg_0)"), "{s}");
+    assert!(s.contains("TryFromSexp :: __mx_read (arg_0)"), "{s}");
     // `Vec<Nullable<T>>` has no conversion, so no mapping either.
     assert!(
         crate::miniextendr_fn::CoercionMapping::from_type(
@@ -549,21 +549,21 @@ fn test_layered_choice_decoders() {
             "Either<Route, DataFrame>",
             ChoiceLeaf::MatchArg,
             format!(
-                "{api}match_arg_either_or::<_,DataFrame,_>(s,{api}match_arg_from_sexp::<Route>)"
+                "unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(s,{api}match_arg_from_sexp::<Route>)}}"
             ),
         ),
         (
             "Option<Either<Route, DataFrame>>",
             ChoiceLeaf::MatchArg,
             format!(
-                "{api}match_arg_null_or(s,|__mx_sexp|{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_from_sexp::<Route>))"
+                "{api}match_arg_null_or(s,|__mx_sexp|unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_from_sexp::<Route>)}})"
             ),
         ),
         (
             "Either<String, f64>",
             literal.clone(),
             format!(
-                "{api}match_arg_either_or::<_,f64,_>(s,<Stringas::miniextendr_api::TryFromSexp>::try_from_sexp)"
+                "unsafe{{{api}match_arg_either_or::<_,f64,_>(s,<Stringas::miniextendr_api::TryFromSexp>::try_from_sexp)}}"
             ),
         ),
         // `several_ok` lists with another kind of value (#1612).
@@ -571,35 +571,35 @@ fn test_layered_choice_decoders() {
             "Either<Vec<Route>, DataFrame>",
             ChoiceLeaf::MatchArgSeveral,
             format!(
-                "{api}match_arg_either_or::<_,DataFrame,_>(s,{api}match_arg_vec_from_sexp::<Route>)"
+                "unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(s,{api}match_arg_vec_from_sexp::<Route>)}}"
             ),
         ),
         (
             "Either<Box<[Route]>, DataFrame>",
             ChoiceLeaf::MatchArgSeveral,
             format!(
-                "{api}match_arg_either_or::<_,DataFrame,_>(s,|__mx_sexp|{api}match_arg_vec_from_sexp::<Route>(__mx_sexp).map(::std::vec::Vec::into_boxed_slice))"
+                "unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(s,|__mx_sexp|{api}match_arg_vec_from_sexp::<Route>(__mx_sexp).map(::std::vec::Vec::into_boxed_slice))}}"
             ),
         ),
         (
             "Missing<Either<Vec<Route>, DataFrame>>",
             ChoiceLeaf::MatchArgSeveral,
             format!(
-                "{api}match_arg_missing_or(s,|__mx_sexp|{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_vec_from_sexp::<Route>))"
+                "{api}match_arg_missing_or(s,|__mx_sexp|unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_vec_from_sexp::<Route>)}})"
             ),
         ),
         (
             "Option<Either<Vec<Route>, DataFrame>>",
             ChoiceLeaf::MatchArgSeveral,
             format!(
-                "{api}match_arg_null_or(s,|__mx_sexp|{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_vec_from_sexp::<Route>))"
+                "{api}match_arg_null_or(s,|__mx_sexp|unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_vec_from_sexp::<Route>)}})"
             ),
         ),
         (
             "Either<Vec<String>, f64>",
             literal.clone(),
             format!(
-                "{api}match_arg_either_or::<_,f64,_>(s,<Vec<String>as::miniextendr_api::TryFromSexp>::try_from_sexp)"
+                "unsafe{{{api}match_arg_either_or::<_,f64,_>(s,<Vec<String>as::miniextendr_api::TryFromSexp>::try_from_sexp)}}"
             ),
         ),
         // `Nullable<..>` decodes as the `Option` layer, then wraps the value
@@ -622,7 +622,7 @@ fn test_layered_choice_decoders() {
             "Nullable<Either<Route, DataFrame>>",
             ChoiceLeaf::MatchArg,
             format!(
-                "::core::result::Result::map({api}match_arg_null_or(s,|__mx_sexp|{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_from_sexp::<Route>)),{api}Nullable)"
+                "::core::result::Result::map({api}match_arg_null_or(s,|__mx_sexp|unsafe{{{api}match_arg_either_or::<_,DataFrame,_>(__mx_sexp,{api}match_arg_from_sexp::<Route>)}}),{api}Nullable)"
             ),
         ),
     ];
@@ -1187,7 +1187,7 @@ fn coerced_missing_wraps_the_helper() {
     }
     let s = conversion_text(&builder, "x: Missing<u16>");
     assert!(!s.contains("__mx_missing_or"), "{s}");
-    assert!(s.contains("TryFromSexp :: try_from_sexp (arg_0)"), "{s}");
+    assert!(s.contains("TryFromSexp :: __mx_read (arg_0)"), "{s}");
     // `Missing<T>` of a type without a mapping keeps its plain conversion.
     let s = conversion_text(&builder, "x: Missing<String>");
     assert!(!s.contains("__mx_missing_or"), "{s}");

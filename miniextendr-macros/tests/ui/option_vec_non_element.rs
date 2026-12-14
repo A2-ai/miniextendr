@@ -12,6 +12,7 @@ pub struct Local;
 
 impl TryFromSexp for Local {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, SexpError> {
         Ok(Local)
     }

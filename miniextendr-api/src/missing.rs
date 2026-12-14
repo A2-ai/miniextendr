@@ -300,7 +300,7 @@ where
     T: TryFromSexp,
     <T as TryFromSexp>::Error: Into<SexpError>,
 {
-    crate::from_r::forward_call_witness!(T);
+    crate::from_r::forward_access!(T);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = T::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = T::CHARACTER_ONLY;
 
@@ -318,11 +318,11 @@ where
         matches!(self, Missing::Present(v) if v.__mx_input_has_na(input))
     }
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_missing_arg(sexp) {
             Ok(Missing::Absent)
         } else {
-            T::try_from_sexp(sexp)
+            unsafe { T::__mx_read(sexp) }
                 .map(Missing::Present)
                 .map_err(Into::into)
         }
@@ -340,7 +340,7 @@ where
 
     // An omitted argument is ready; a given one prepares as `T`, so an
     // `Either` inside learns its arm (#1504).
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -348,12 +348,12 @@ where
         if is_missing_arg(sexp) {
             Prepared::Ready(Missing::Absent)
         } else {
-            T::__mx_prepare(root).map(Missing::Present, Into::into)
+            unsafe { T::__mx_prepare(root) }.map(Missing::Present, Into::into)
         }
     }
 
-    fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
-        T::__mx_materialize(sexp, arms)
+    unsafe fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
+        unsafe { T::__mx_materialize(sexp, arms) }
             .map(Missing::Present)
             .map_err(Into::into)
     }

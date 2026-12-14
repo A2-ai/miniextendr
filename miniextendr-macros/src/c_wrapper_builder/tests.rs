@@ -256,7 +256,8 @@ fn alias_guard_prepares_plainly_converted_parameters() {
     for part in [
         "assert_or_select",
         "NativeBorrow :: may_prepare",
-        "__mx_prepare (unsafe { __mx_preparation_roots . rooted (arg_0) })",
+        "__mx_prepared_a = unsafe {",
+        "__mx_prepare (__mx_preparation_roots . rooted (arg_0)) }",
         "assert_prepared",
         "Prepared :: Unprepared",
         "Prepared :: borrow",
@@ -655,7 +656,7 @@ fn convert_on_a_native_reference_keeps_its_conversion() {
     ] {
         let ty: syn::Type = syn::parse_str(ty).unwrap();
         let qualified = format!(
-            "< {} as :: miniextendr_api :: TryFromSexp > :: try_from_sexp",
+            "< {} as :: miniextendr_api :: TryFromSexp > :: __mx_read",
             quote::quote!(#ty)
         );
         // Without `convert` a mutable reference converts plainly, from the
@@ -667,14 +668,12 @@ fn convert_on_a_native_reference_keeps_its_conversion() {
             let end = start + plain[start..].find(prepared_args).unwrap() + prepared_args.len();
             plain.replace_range(
                 start..end,
-                ":: miniextendr_api :: TryFromSexp :: try_from_sexp (arg_0)",
+                "unsafe { :: miniextendr_api :: TryFromSexp :: __mx_read (arg_0) }",
             );
         }
         assert_eq!(
-            conversion_of_x(&ty, true).replace(
-                &qualified,
-                ":: miniextendr_api :: TryFromSexp :: try_from_sexp"
-            ),
+            conversion_of_x(&ty, true)
+                .replace(&qualified, ":: miniextendr_api :: TryFromSexp :: __mx_read"),
             plain,
             "{}",
             quote::quote!(#ty)

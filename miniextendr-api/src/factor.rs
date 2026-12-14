@@ -208,6 +208,7 @@ pub struct FactorCodes(pub Vec<Option<i32>>);
 impl TryFromSexp for FactorCodes {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::INTSXP {
@@ -424,6 +425,7 @@ pub fn factor_array_from_sexp<T: RFactor, const N: usize>(sexp: SEXP) -> Result<
 impl<T: UnitEnumFactor> TryFromSexp for FactorVec<T> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         factor_vec_from_sexp(sexp).map(FactorVec)
     }
@@ -478,6 +480,7 @@ impl<T: RFactor + crate::match_arg::MatchArg> UnitEnumFactor for T {
 impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         factor_option_vec_from_sexp(sexp).map(FactorOptionVec)
     }
@@ -557,6 +560,7 @@ impl<T: RFactor> TryFromSexp for Vec<FactorValue<T>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Ok(factor_vec_from_sexp::<T>(sexp)?
             .into_iter()
@@ -571,6 +575,7 @@ impl<T: RFactor> TryFromSexp for Option<FactorValue<T>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if crate::from_r::is_null_or_plain_na(sexp) {
             return Ok(None);
@@ -585,6 +590,7 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Ok(factor_option_vec_from_sexp::<T>(sexp)?
             .into_iter()

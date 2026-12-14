@@ -65,6 +65,7 @@ impl TryFromSexp for InterpChoice {
     // Reads only character or factor input, like a derived `MatchArg` enum.
     const CHARACTER_ONLY: bool = true;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         miniextendr_api::match_arg_from_sexp(sexp).map_err(Into::into)
     }
@@ -94,6 +95,7 @@ impl TryFromSexp for ResetChoice {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         miniextendr_api::match_arg_from_sexp(sexp).map_err(Into::into)
     }

@@ -1,0 +1,231 @@
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:13:13
+   |
+13 |     let _ = T::try_from_sexp(input);
+   |             ^ the trait `RawReadable` is not implemented for `<T as TryFromSexp>::Access`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+note: required by a bound in `miniextendr_api::TryFromSexp::try_from_sexp`
+  --> $WORKSPACE/miniextendr-api/src/from_r.rs
+   |
+   | pub trait TryFromSexp: Sized {
+...
+   |     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error>
+   |     where
+   |         Self::Access: access::RawReadable;
+   |                       ^^^^^^^^^^^^^^^^^^^ required by this bound in `TryFromSexp::try_from_sexp`
+help: consider further restricting the associated type
+   |
+12 | fn needs_a_bound<T: TryFromSexp>(input: SEXP) where <T as TryFromSexp>::Access: RawReadable {
+   |                                               +++++++++++++++++++++++++++++++++++++++++++++
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:17:11
+   |
+17 |     raw::<&[i32]>();
+   |           ^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:18:11
+   |
+18 |     raw::<&mut i32>();
+   |           ^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:19:11
+   |
+19 |     raw::<Vec<Option<&str>>>();
+   |           ^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `NeedsRoot`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:20:11
+   |
+20 |     raw::<Wrapper<&[f64]>>();
+   |           ^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:21:11
+   |
+21 |     raw::<Option<Wrapper<&mut i32>>>();
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:22:11
+   |
+22 |     raw::<Box<[(i32, &mut i32)]>>();
+   |           ^^^^^^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+   = note: required for `(miniextendr_api::from_r::access::Owned, miniextendr_api::from_r::access::Borrowed<'_>)` to implement `RawReadable`
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:23:11
+   |
+23 |     raw::<BTreeMap<String, &i32>>();
+   |           ^^^^^^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:24:11
+   |
+24 |     raw::<Either<String, &[f64]>>();
+   |           ^^^^^^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'_>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+   = note: required for `(miniextendr_api::from_r::access::Owned, miniextendr_api::from_r::access::Borrowed<'_>)` to implement `RawReadable`
+note: required by a bound in `raw`
+  --> tests/ui/raw_conversion_access.rs:10:31
+   |
+10 | fn raw<T: TryFromSexp<Access: RawReadable>>() {}
+   |                               ^^^^^^^^^^^ required by this bound in `raw`
+
+error[E0277]: this conversion requires rooted R storage
+  --> tests/ui/raw_conversion_access.rs:29:43
+   |
+29 |     fn reference(&self, present: bool) -> Option<&'static i32>;
+   |                                           ^^^^^^^^^^^^^^^^^^^^ the trait `RawReadable` is not implemented for `miniextendr_api::from_r::access::Borrowed<'static>`
+   |
+   = note: use TryFromRoot for borrowed input, or convert to an owned value
+   = help: the following other types implement trait `RawReadable`:
+             (A,)
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `from_sexp`
+  --> $WORKSPACE/miniextendr-api/src/trait_abi/conv.rs
+   |
+   | pub unsafe fn from_sexp<T>(x: SEXP) -> T
+   | where
+   |     T: crate::TryFromSexp<Access: crate::from_r::access::RawReadable>,
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `from_sexp`

@@ -237,6 +237,7 @@ impl IntoR for RCallValue {
 impl TryFromSexp for RCallValue {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() != SEXPTYPE::LANGSXP {
             return Err(SexpError::Type(SexpTypeError {
@@ -267,6 +268,7 @@ impl TryFromSexp for RCallValue {
 impl TryFromSexp for RCallPart {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp.type_of() {
             // R's empty argument is the symbol with the empty name.

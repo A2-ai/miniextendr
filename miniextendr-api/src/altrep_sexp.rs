@@ -276,6 +276,7 @@ impl AltrepSexp {
 impl crate::from_r::TryFromSexp for AltrepSexp {
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         AltrepSexp::try_wrap(sexp).ok_or_else(|| {

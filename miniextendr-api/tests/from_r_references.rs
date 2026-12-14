@@ -5,7 +5,7 @@
 //! `impl_ref_conversions_for!` for every `RNativeType`: `i32`, `f64`, `u8`,
 //! `RLogical`, `Rcomplex`) were at 0% region coverage — only exercised
 //! indirectly when the proc-macro called into them. These tests construct R
-//! SEXPs directly and drive both the checked (`try_from_sexp`) and unchecked
+//! SEXPs directly and drive both the rooted (`try_from_root`) and unchecked
 //! (`try_from_sexp_unchecked`) entry points, asserting the exact error variants
 //! on the type-mismatch and length-mismatch branches.
 //!
@@ -17,6 +17,8 @@
 //! issue lists them.
 
 mod r_test_utils;
+
+use miniextendr_api::TryFromRoot;
 
 use miniextendr_api::RLogical;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
@@ -89,9 +91,12 @@ fn ref_scalar_ok() {
         let real_sexp = guard.protect(SEXP::scalar_real(2.5));
         let log_sexp = guard.protect(SEXP::scalar_logical(true));
 
-        let int_ref: &'static i32 = TryFromSexp::try_from_sexp(int_sexp).unwrap();
-        let real_ref: &'static f64 = TryFromSexp::try_from_sexp(real_sexp).unwrap();
-        let log_ref: &'static RLogical = TryFromSexp::try_from_sexp(log_sexp).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let int_ref: &i32 = TryFromRoot::try_from_root(roots.protect(int_sexp)).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let real_ref: &f64 = TryFromRoot::try_from_root(roots.protect(real_sexp)).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let log_ref: &RLogical = TryFromRoot::try_from_root(roots.protect(log_sexp)).unwrap();
 
         assert_eq!(*int_ref, 7);
         assert_eq!(*real_ref, 2.5);
@@ -107,13 +112,15 @@ fn ref_scalar_type_mismatch() {
         let real_sexp = guard.protect(SEXP::scalar_real(1.0));
         let int_sexp = guard.protect(SEXP::scalar_integer(1));
 
-        let err = <&'static i32 as TryFromSexp>::try_from_sexp(real_sexp).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&i32 as TryFromRoot>::try_from_root(roots.protect(real_sexp)).unwrap_err();
         assert!(
             matches!(err, SexpError::Type(_)),
             "&i32 from REALSXP: {err:?}"
         );
 
-        let err = <&'static f64 as TryFromSexp>::try_from_sexp(int_sexp).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&f64 as TryFromRoot>::try_from_root(roots.protect(int_sexp)).unwrap_err();
         assert!(
             matches!(err, SexpError::Type(_)),
             "&f64 from INTSXP: {err:?}"
@@ -129,13 +136,15 @@ fn ref_scalar_length_mismatch() {
         let multi = make_int_vec(&[1, 2, 3], &mut guard);
         let empty = guard.protect(Rf_allocVector(SEXPTYPE::INTSXP, 0));
 
-        let err = <&'static i32 as TryFromSexp>::try_from_sexp(multi).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&i32 as TryFromRoot>::try_from_root(roots.protect(multi)).unwrap_err();
         assert!(
             matches!(err, SexpError::Length(_)),
             "&i32 from len-3: {err:?}"
         );
 
-        let err = <&'static i32 as TryFromSexp>::try_from_sexp(empty).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&i32 as TryFromRoot>::try_from_root(roots.protect(empty)).unwrap_err();
         assert!(
             matches!(err, SexpError::Length(_)),
             "&i32 from len-0: {err:?}"
@@ -149,11 +158,13 @@ fn ref_mut_scalar_ok_and_writes_through() {
     unsafe {
         let int_sexp = guard.protect(SEXP::scalar_integer(10));
 
-        let int_mut: &'static mut i32 = TryFromSexp::try_from_sexp(int_sexp).unwrap();
+        // SAFETY: this test owns the only live borrow of the protected input.
+        let int_mut: &mut i32 = TryFromSexp::__mx_read(int_sexp).unwrap();
         *int_mut = 99;
 
         // Read it back through a fresh borrow — the write hit R-owned storage.
-        let int_ref: &'static i32 = TryFromSexp::try_from_sexp(int_sexp).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let int_ref: &i32 = TryFromRoot::try_from_root(roots.protect(int_sexp)).unwrap();
         assert_eq!(*int_ref, 99);
     }
 }
@@ -163,7 +174,8 @@ fn ref_mut_scalar_type_mismatch() {
     let mut guard = ProtectCount::default();
     unsafe {
         let real_sexp = guard.protect(SEXP::scalar_real(1.0));
-        let err = <&'static mut i32 as TryFromSexp>::try_from_sexp(real_sexp).unwrap_err();
+        // SAFETY: this test owns the only live borrow of the protected input.
+        let err = <&mut i32 as TryFromSexp>::__mx_read(real_sexp).unwrap_err();
         assert!(
             matches!(err, SexpError::Type(_)),
             "&mut i32 from REALSXP: {err:?}"
@@ -171,7 +183,8 @@ fn ref_mut_scalar_type_mismatch() {
 
         // and the &mut length branch
         let multi = make_int_vec(&[1, 2], &mut guard);
-        let err = <&'static mut i32 as TryFromSexp>::try_from_sexp(multi).unwrap_err();
+        // SAFETY: this test owns the only live borrow of the protected input.
+        let err = <&mut i32 as TryFromSexp>::__mx_read(multi).unwrap_err();
         assert!(
             matches!(err, SexpError::Length(_)),
             "&mut i32 from len-2: {err:?}"
@@ -206,7 +219,8 @@ fn ref_scalar_unchecked() {
         let int_sexp2 = guard.protect(SEXP::scalar_integer(5));
         let int_mut: &'static mut i32 = TryFromSexp::try_from_sexp_unchecked(int_sexp2).unwrap();
         *int_mut = 6;
-        let int_ref2: &'static i32 = TryFromSexp::try_from_sexp(int_sexp2).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let int_ref2: &i32 = TryFromRoot::try_from_root(roots.protect(int_sexp2)).unwrap();
         assert_eq!(*int_ref2, 6);
     }
 }
@@ -229,7 +243,8 @@ fn str_single_element_ok() {
     let mut guard = ProtectCount::default();
     unsafe {
         let str_sexp = make_str_vec(&["hello"], &mut guard);
-        let as_str: &'static str = TryFromSexp::try_from_sexp(str_sexp).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let as_str: &str = TryFromRoot::try_from_root(roots.protect(str_sexp)).unwrap();
         assert_eq!(as_str, "hello");
     }
 }
@@ -239,7 +254,8 @@ fn str_multi_element_length_error() {
     let mut guard = ProtectCount::default();
     unsafe {
         let str_sexp = make_str_vec(&["a", "b"], &mut guard);
-        let err = <&'static str as TryFromSexp>::try_from_sexp(str_sexp).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&str as TryFromRoot>::try_from_root(roots.protect(str_sexp)).unwrap_err();
         assert!(
             matches!(err, SexpError::Length(_)),
             "&str from len-2: {err:?}"
@@ -252,7 +268,8 @@ fn str_type_mismatch() {
     let mut guard = ProtectCount::default();
     unsafe {
         let int_sexp = guard.protect(SEXP::scalar_integer(1));
-        let err = <&'static str as TryFromSexp>::try_from_sexp(int_sexp).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <&str as TryFromRoot>::try_from_root(roots.protect(int_sexp)).unwrap_err();
         assert!(
             matches!(err, SexpError::Type(_)),
             "&str from INTSXP: {err:?}"
@@ -319,7 +336,8 @@ fn vec_ref_list_ok() {
         let c = guard.protect(SEXP::scalar_integer(3));
         let list = make_list(&[a, b, c], &mut guard);
 
-        let refs: Vec<&'static i32> = TryFromSexp::try_from_sexp(list).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let refs: Vec<&i32> = TryFromRoot::try_from_root(roots.protect(list)).unwrap();
         assert_eq!(refs.into_iter().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
     }
 }
@@ -330,7 +348,8 @@ fn vec_ref_list_type_mismatch() {
     let mut guard = ProtectCount::default();
     unsafe {
         let int_sexp = guard.protect(SEXP::scalar_integer(1));
-        let err = <Vec<&'static i32> as TryFromSexp>::try_from_sexp(int_sexp).unwrap_err();
+        let roots = miniextendr_api::ProtectScope::new();
+        let err = <Vec<&i32> as TryFromRoot>::try_from_root(roots.protect(int_sexp)).unwrap_err();
         match err {
             SexpError::Type(e) => assert_eq!(e.expected, SEXPTYPE::VECSXP),
             other => panic!("expected SexpError::Type, got {other:?}"),
@@ -343,7 +362,8 @@ fn vec_ref_list_empty() {
     let mut guard = ProtectCount::default();
     unsafe {
         let empty_list = guard.protect(Rf_allocVector(SEXPTYPE::VECSXP, 0));
-        let refs: Vec<&'static i32> = TryFromSexp::try_from_sexp(empty_list).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let refs: Vec<&i32> = TryFromRoot::try_from_root(roots.protect(empty_list)).unwrap();
         assert!(refs.is_empty());
     }
 }
@@ -356,7 +376,8 @@ fn vec_option_ref_list_null_elements() {
         let c = guard.protect(SEXP::scalar_integer(3));
         let list = make_list(&[a, SEXP::nil(), c], &mut guard);
 
-        let opts: Vec<Option<&'static i32>> = TryFromSexp::try_from_sexp(list).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let opts: Vec<Option<&i32>> = TryFromRoot::try_from_root(roots.protect(list)).unwrap();
         assert_eq!(opts.len(), 3);
         assert_eq!(opts[0].copied(), Some(1));
         assert_eq!(opts[1], None);
@@ -373,7 +394,8 @@ fn vec_ref_mut_list_duplicate_detection() {
         let shared = guard.protect(SEXP::scalar_integer(1));
         let list = make_list(&[shared, shared], &mut guard);
 
-        let err = <Vec<&'static mut i32> as TryFromSexp>::try_from_sexp(list).unwrap_err();
+        // SAFETY: this test owns the only live borrow of the protected input.
+        let err = <Vec<&mut i32> as TryFromSexp>::__mx_read(list).unwrap_err();
         assert!(
             matches!(&err, SexpError::Elements { index, .. } if index == &[2]),
             "expected duplicate-element position, got {err:?}"
@@ -389,7 +411,8 @@ fn vec_ref_slice_list_ok() {
         let v2 = make_int_vec(&[3, 4, 5], &mut guard);
         let list = make_list(&[v1, v2], &mut guard);
 
-        let slices: Vec<&'static [i32]> = TryFromSexp::try_from_sexp(list).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let slices: Vec<&[i32]> = TryFromRoot::try_from_root(roots.protect(list)).unwrap();
         assert_eq!(slices, vec![&[1, 2][..], &[3, 4, 5][..]]);
     }
 }

@@ -119,6 +119,7 @@ pub struct FromJson<T>(pub T);
 impl<T: for<'de> serde::Deserialize<'de>> TryFromSexp for FromJson<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let s: String = TryFromSexp::try_from_sexp(sexp)?;
         let value: T = serde_json::from_str(&s)

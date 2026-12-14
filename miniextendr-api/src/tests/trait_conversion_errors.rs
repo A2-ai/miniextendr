@@ -40,6 +40,7 @@ pub struct RefusingValue;
 impl TryFromSexp for RefusingValue {
     type Error = Refusal;
 
+    crate::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Err(Refusal)
     }
@@ -128,6 +129,7 @@ impl Drop for Tracked {
 }
 impl TryFromSexp for Tracked {
     type Error = std::convert::Infallible;
+    crate::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Ok(Self)
     }

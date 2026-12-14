@@ -72,7 +72,7 @@ impl NamedList {
     #[inline]
     pub fn get<T>(&self, name: &str) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         let &idx = self.index.get(name)?;
         let idx_isize: isize = idx.try_into().ok()?;
@@ -94,7 +94,7 @@ impl NamedList {
     #[inline]
     pub fn get_index<T>(&self, idx: isize) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         self.list.get_index(idx)
     }
@@ -163,6 +163,7 @@ impl IntoR for NamedList {
 impl TryFromSexp for NamedList {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let list = List::try_from_sexp(sexp)?;
         NamedList::new(list)
@@ -173,6 +174,7 @@ impl TryFromSexp for NamedList {
 impl TryFromSexp for Option<NamedList> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp == SEXP::nil() {
             return Ok(None);

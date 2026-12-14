@@ -137,6 +137,7 @@ struct RejectReload;
 
 impl miniextendr_api::TryFromSexp for RejectReload {
     type Error = &'static str;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Err("intentional reload failure")
     }

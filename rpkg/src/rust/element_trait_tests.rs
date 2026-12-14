@@ -40,6 +40,7 @@ impl TryFromSexpElement for Celsius {
 impl TryFromSexp for Celsius {
     type Error = SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         Self::check_sexp(sexp)?;
         f64::try_from_sexp(sexp).map(Self::from_inner)
