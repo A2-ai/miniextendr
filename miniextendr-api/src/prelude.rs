@@ -77,6 +77,7 @@ pub use crate::{
 // region: Types
 #[cfg(r_4_6)]
 pub use crate::DotState;
+pub use crate::coerce::Coerced;
 pub use crate::{
     BuiltList, Call, CallerCall, Checked, ExternalPtrMut, ExternalPtrRef, IntoList, Invisible,
     Lazy, LazyDots, List, ListBuilder, ListMut, Missing, NArgs, NamedListBuilder, NamedVec,

@@ -611,6 +611,35 @@ hex <- bigint_from_str("0xDEADBEEF")
 
 ### Container Types with `Coerced<T, R>`
 
+The prelude exports `Coerced<T, R>`. The second parameter selects the
+source reader. Its value is then converted to `T` with `TryCoerce`.
+
+| Parameter | R input | Rust value |
+|---|---|---|
+| `Coerced<i32, bool>` | `TRUE` | `1_i32` |
+| `Coerced<i32, f64>` | `1.0` | `1_i32` |
+| `Vec<Coerced<i64, i32>>` | `1:3` | Three widened integers |
+
+There is no default for `R`. The first two inputs produce the same target,
+but each reader refuses the other's R input. A package author who wants
+one parameter to accept several numeric sources can use
+`#[miniextendr(coerce)]` or the `Lax<T>` signature marker from #1214.
+
+```rust
+use miniextendr_api::prelude::*;
+
+#[miniextendr]
+pub fn from_logical(x: Coerced<i32, bool>) -> i32 {
+    x.into_inner()
+}
+```
+
+For `Vec<Coerced<T, R>>`, use `i32` for integer, `f64` for double, `u8`
+for raw, or `bool`, `Rboolean` or `RLogical` for logical. Integers exclude
+factor codes. As for scalars, `i32`, `bool` and `Rboolean` reject `NA`,
+while `f64` and `RLogical` pass their missing values to the coercion.
+These readers report failures together with R's one-based positions.
+
 #### `tinyvec` Feature
 
 | Target Type | Accepts | Behavior |
@@ -621,9 +650,11 @@ hex <- bigint_from_str("0xDEADBEEF")
 
 **`Coerced<T, R>` pattern:** Wraps each element to apply `TryCoerce` during conversion:
 ```rust
-// Accepts R integer, coerces each element to u16
+use miniextendr_api::prelude::*;
+
+// Reads an R integer vector, converting each element to u16.
 fn process(values: TinyVec<[Coerced<u16, i32>; 8]>) -> i32 {
-    values.iter().map(|c| c.0 as i32).sum()
+    values.iter().map(|c| i32::from(*c.as_inner())).sum()
 }
 ```
 
@@ -638,9 +669,11 @@ fn process(values: TinyVec<[Coerced<u16, i32>; 8]>) -> i32 {
 
 **Matrix coercion example:**
 ```rust
-// Accepts R integer matrix, coerces to f32 elements
+use miniextendr_api::prelude::*;
+
+// Reads an R double matrix, converting each element to f32.
 fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
-    m.iter().map(|c| c.0 as f64).sum()
+    m.iter().map(|c| f64::from(*c.as_inner())).sum()
 }
 ```
 
@@ -685,8 +718,14 @@ let exact = Decimal::from_str("1.1")?;           // Exact
 let approx = Decimal::from_f64_retain(1.1)?;    // May have artifacts
 ```
 
-**With `Coerced<T, R>`:** Coercion errors become function errors:
+**With `Coerced<T, R>`**, conversion failures are argument errors. In this
+example any missing, negative or oversized integer prevents the body from
+running.
 ```rust
-// Returns Err if any element overflows u16
-fn coerced_sum(values: Vec<Coerced<u16, i32>>) -> Result<u32, CoerceError> { ... }
+use miniextendr_api::prelude::*;
+
+#[miniextendr]
+pub fn coerced_sum(values: Vec<Coerced<u16, i32>>) -> f64 {
+    values.into_iter().map(|value| f64::from(*value)).sum()
+}
 ```

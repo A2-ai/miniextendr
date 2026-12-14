@@ -2092,9 +2092,8 @@ use crate::coerce::Coerced;
 /// let val: Coerced<i64, i32> = TryFromSexp::try_from_sexp(sexp)?;
 /// let i64_val: i64 = val.into_inner();
 ///
-/// // Works with collections too:
-/// let vec: Vec<Coerced<i64, i32>> = ...;
-/// let set: HashSet<Coerced<NonZeroU32, i32>> = ...;
+/// // Read only an R integer vector, widening each value to i64.
+/// let vec: Vec<Coerced<i64, i32>> = TryFromSexp::try_from_sexp(sexp)?;
 /// ```
 impl<T, R> TryFromSexp for Coerced<T, R>
 where
@@ -2123,6 +2122,50 @@ where
         Ok(Coerced::new(value))
     }
 }
+
+// Each supported source is owned. Read all the values before running
+// user TryCoerce code so no reference into R storage survives a callback.
+// Sources whose scalar reader refuses NA use the optional vector reader
+// to report missing values together with other failing positions.
+macro_rules! impl_coerced_vec {
+    ($source:ty, $element:ty, |$item:ident| $read:expr) => {
+        impl<T> TryFromSexp for Vec<Coerced<T, $source>>
+        where
+            $source: TryCoerce<T>,
+            <$source as TryCoerce<T>>::Error: std::fmt::Display,
+        {
+            type Error = SexpError;
+
+            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+                let values = Vec::<$element>::try_from_sexp(sexp)?;
+                collect_coerced(
+                    values.len(),
+                    values.into_iter().map(|$item| {
+                        let source: $source = $read;
+                        source
+                            .try_coerce()
+                            .map(Coerced::new)
+                            .map_err(|e| SexpError::InvalidValue(e.to_string()))
+                    }),
+                )
+            }
+        }
+    };
+}
+
+impl_coerced_vec!(i32, Option<i32>, |item| item.ok_or(SexpNaError {
+    sexp_type: SEXPTYPE::INTSXP
+})?);
+impl_coerced_vec!(bool, Option<bool>, |item| item.ok_or(SexpNaError {
+    sexp_type: SEXPTYPE::LGLSXP
+})?);
+impl_coerced_vec!(crate::Rboolean, Option<crate::Rboolean>, |item| item
+    .ok_or(SexpNaError {
+        sexp_type: SEXPTYPE::LGLSXP
+    })?);
+impl_coerced_vec!(f64, f64, |item| item);
+impl_coerced_vec!(u8, u8, |item| item);
+impl_coerced_vec!(RLogical, RLogical, |item| item);
 // endregion
 
 /// The conversion `#[miniextendr(coerce)]` gives a parameter of a native
