@@ -50,6 +50,33 @@ pub enum KeywordColumns {
 
 #[cfg(feature = "rayon")]
 #[test]
+fn parallel_static_tags_allow_borrowed_text() {
+    #[derive(DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Event<'a> {
+        Named { name: &'a str },
+        Bare,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let frame = {
+            let name = String::from("on the stack");
+            let events = vec![Event::Named { name: &name }, Event::Bare];
+            events.into_dataframe_par().unwrap()
+        };
+        assert_eq!(
+            frame.column::<Vec<String>>("kind").unwrap(),
+            ["Named", "Bare"]
+        );
+        assert_eq!(
+            frame.column::<Vec<Option<String>>>("name").unwrap(),
+            [Some(String::from("on the stack")), None]
+        );
+    });
+}
+
+#[cfg(feature = "rayon")]
+#[test]
 fn parallel_tags_follow_variant_order() {
     r_test_utils::with_r_thread(|| {
         let rows: Vec<_> = (0..5_000)

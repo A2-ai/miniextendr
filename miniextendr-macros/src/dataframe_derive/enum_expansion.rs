@@ -1689,13 +1689,18 @@ pub(super) fn derive_enum_dataframe(
             quote! { #row_name #ty_generics },
             quote! { ::core::marker::Send },
         )];
-        for col in &columns {
-            let ty = &col.ty;
-            par_bounds.push((quote! { #ty }, quote! { ::core::marker::Send }));
-        }
-        for ac in &auto_expand_cols {
-            let cty = &ac.container_ty;
-            par_bounds.push((quote! { #cty }, quote! { ::core::marker::Send }));
+        // A payload writer scatters Option<T>. Bound that exact element type.
+        // A bound on T itself can make Rust use a borrowed field's `&'a str:
+        // Send` to prove the tag writer's independent `&'static str: Send`.
+        for ty in columns
+            .iter()
+            .map(|col| &col.ty)
+            .chain(auto_expand_cols.iter().map(|col| &col.container_ty))
+        {
+            par_bounds.push((
+                quote! { ::core::option::Option<#ty> },
+                quote! { ::core::marker::Send },
+            ));
         }
 
         // Column declarations
