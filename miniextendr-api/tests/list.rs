@@ -426,7 +426,9 @@ fn list_readers_report_all_invalid_positions() {
 
 #[test]
 fn impossible_list_lengths_raise_a_condition_before_allocation() {
-    use miniextendr_api::{ListAccumulator, NamedListBuilder, condition::catch_condition};
+    use miniextendr_api::{
+        BuiltList, ListAccumulator, NamedListBuilder, condition::catch_condition,
+    };
 
     r_test_utils::with_r_thread(|| {
         for build in [
@@ -441,6 +443,10 @@ fn impossible_list_lengths_raise_a_condition_before_allocation() {
             },
             || {
                 let _ = ListAccumulator::named(usize::MAX);
+            },
+            || {
+                // What the list! macro calls with its item count.
+                let _ = BuiltList::generated(usize::MAX, Some(1i32.into_sexp()));
             },
         ] {
             let error = catch_condition(build).unwrap_err();

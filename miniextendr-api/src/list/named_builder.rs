@@ -281,7 +281,7 @@ impl BuiltList {
     #[doc(hidden)]
     #[inline]
     pub fn generated(len: usize, first: Option<SEXP>) -> Self {
-        let length = isize::try_from(len).expect("list length exceeds isize::MAX");
+        let length = super::list_length(len);
         assert_eq!(first.is_none(), len == 0);
         // SAFETY: conversion runs on R's thread. A fresh first value needs
         // a root across allocation of the parent, even for a one-item list.
