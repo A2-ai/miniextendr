@@ -225,6 +225,13 @@ cargo install --path miniextendr-cli --features dev   # install with dev command
 just cli-install                                       # same (just recipe passes --features dev)
 ```
 
+From the workspace, run `just cli-scaffold-test` to build the CLI and create
+a temporary package with `miniextendr init package`. The test builds against
+the local checkout, installs into a temporary R library, and calls `add()`
+and `hello()` from a fresh R session. It also runs in
+`just minirextendr-roundtrip` on the weekly CI schedule, manual dispatches
+and pull requests labelled `run-e2e`.
+
 ### `dev bench` — Run benchmarks
 
 ```bash
