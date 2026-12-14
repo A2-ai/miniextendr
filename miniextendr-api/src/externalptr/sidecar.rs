@@ -439,8 +439,8 @@ pub(super) unsafe fn init_sidecars<T: TypedExternal>(any_raw: *mut Box<dyn Any>,
     flush_sidecars(&*value, prot);
 }
 
-/// Initializes the slots of a trait-ABI owner using the ordinary sidecar
-/// layout and visitation hook. The Rust allocation remains erased storage;
+/// Initializes the slots and optional snapshot carrier of a trait-ABI
+/// owner using the ordinary protection list layout and visitation hook. The Rust allocation remains erased storage;
 /// it must never be wrapped as `ExternalPtr<T>` (which expects `Any` storage).
 ///
 /// # Safety
@@ -456,8 +456,11 @@ pub(crate) unsafe fn init_erased_sidecars<T: TypedExternal>(value: &T, owner: SE
         // the owner roots `prot` from here on.
         crate::sys::R_SetExternalPtrProtected_unchecked(owner, prot);
         prot.set_vector_elt_unchecked(PROT_TYPE_ID_INDEX, type_id);
-        name_slots::<T>(prot);
-        flush_sidecars(value, prot);
+        if T::R_SLOT_COUNT > 0 {
+            name_slots::<T>(prot);
+            flush_sidecars(value, prot);
+        }
+        super::snapshot::init_carrier::<T>(owner);
     }
 }
 

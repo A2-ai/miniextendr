@@ -409,6 +409,12 @@ pub(crate) unsafe fn classify_null_address<T: TypedExternal>(sexp: SEXP) -> Null
     let Some(sym) = (unsafe { stored_type_id_symbol(sexp) }) else {
         return NullAddress::Foreign;
     };
+    classify_saved_type::<T>(sym)
+}
+
+/// Compare an already validated type-ID symbol. The two storage layouts
+/// check their own owner tags before sharing this comparison.
+fn classify_saved_type<T: TypedExternal>(sym: SEXP) -> NullAddress {
     let found = symbol_name(sym);
     let own = type_id_str::<T>();
     if found == own {
@@ -3136,6 +3142,7 @@ pub use snapshot::{
     Snapshot, SnapshotClass, SnapshotNone, SnapshotProbe, SnapshotSerde,
     register as __mx_register_snapshot,
 };
+pub(crate) use snapshot::{has_carrier_slot, restore_erased};
 
 #[cfg(test)]
 mod tests;

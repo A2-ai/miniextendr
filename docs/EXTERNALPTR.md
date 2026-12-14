@@ -1241,10 +1241,12 @@ m2$total()                 # the value came back
   which writes no ALTREP class, nor when the package or the type's class
   can't be found (R warns `cannot unserialize ALTVEC object of class ...`):
   a type renamed, or one that dropped serde. The reload is refused, as for a
-  type without serde. A type whose
-  `TypedExternal` impl is hand-written (or `impl_typed_external!`'s), and
-  an object behind a trait-ABI handle, have no carrier either (#2243,
-  #2242).
+  type without serde. Types with a hand-written `TypedExternal` impl
+  or one from `impl_typed_external!` still have no carrier (#2243).
+- **Trait objects.** A serde value wrapped with `mx_wrap` uses the same
+  snapshot encoding. The first [trait lookup](TRAIT_ABI.md#saved-trait-objects)
+  restores it in the producer package, including its sidecar fields (#2242).
+  An unreadable snapshot leaves the handle unavailable to trait lookup.
 
 - **Moving and renaming a type.** A save is found by the crate's name and
   the type's: the carrier class (`miniextendr_saved:<crate>::<Type>`) and

@@ -212,17 +212,15 @@ let wrapper = Box::new(__MxWrapperMyCounter {
 let sexp = unsafe { mx_wrap(Box::into_raw(wrapper) as *mut mx_erased) };
 ```
 
-A derived type with `Sidecar<T>` fields also exposes an internal sidecar
-initialization interface through its base `query`. After `mx_wrap` roots the
-external pointer and registers its finalizer, it calls this interface to attach
-a `VECSXP` protection list and flush pending fields into it. The layout matches
-ordinary `ExternalPtr` slots: type ID, user slot, then sidecars in field order.
-Types without sidecars allocate no protection list. Pending values are rooted
-from `Sidecar::new` until they sit in a slot; root `mx_wrap`'s result before
-allocating.
+A derived type with sidecars or a serde snapshot exposes an initializer
+through its base `query`. Once `mx_wrap` has rooted the owner and registered
+its finalizer, the initializer allocates a protection list. The type ID and
+user slot come first, followed by any sidecar fields and finally the optional
+snapshot carrier. Types with neither feature allocate no list. Pending values
+stay rooted from `Sidecar::new` until they reach their slots. Root the result
+of `mx_wrap` before allocating.
 
-This storage remains `ErasedObject<T>`, not ordinary `ExternalPtr<T>`/`Any`
-storage. A trait method needing its sidecar owner takes
+The Rust allocation remains an `ErasedObject<T>`. A trait method needing its sidecar owner takes
 `self: ExternalPtrRef<'_, Self>` or `self: ExternalPtrMut<'_, Self>` on a trait
 bounded by `TypedExternal`. Its shim constructs a borrowed handle from the
 checked data pointer and caller-rooted owner after argument alias preflight.
@@ -234,6 +232,24 @@ View constructed with `from_raw_parts(..., None)` refuses an owner-receiver
 method before dispatch. Traits containing owner receivers have distinct tags
 from otherwise same-named plain-receiver declarations, since their vtable
 fields have different signatures. The base-vtable layout does not change.
+
+#### Saved trait objects
+
+With the producer's `serde` feature enabled, a derived type implementing
+`Serialize + DeserializeOwned` can travel through `saveRDS()` and `readRDS()`
+in an erased handle. R loads the producer package to decode its ALTREP
+carrier. A consumer can make the first call, even without the serde feature.
+
+That first `mx_get` or `mx_query` can allocate. Keep the owner rooted.
+The producer rebuilds the allocation, sidecar slots and finalizer with
+its current vtable. Aliases in the same save see the same mutations.
+A save before the first lookup keeps the original state. A later save
+captures the updated value. The file contains no Rust addresses.
+
+If decoding fails, or the save has no carrier, `mx_get` and `mx_query`
+return null and `TraitView::try_from_sexp` returns `None`. This includes
+saves using R serialization version 2. See [the snapshot and its
+limits](EXTERNALPTR.md) for the value encoding.
 
 ### 4. Dispatch with `mx_query`
 

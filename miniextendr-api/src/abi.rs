@@ -327,6 +327,24 @@ impl<T> ErasedObject<T> {
 }
 
 impl<T: crate::externalptr::TypedExternal> ErasedObject<T> {
+    /// The producer uses the same layout for a new object and for a restored one.
+    #[doc(hidden)]
+    pub const __MX_BASE: mx_base_vtable = mx_base_vtable {
+        drop: Self::drop_raw,
+        concrete_tag: mx_tag_from_bytes(T::TYPE_ID_CSTR),
+        query: Self::query,
+        data_offset: Self::DATA_OFFSET,
+    };
+
+    /// Borrow the value of this type's own live snapshot carrier.
+    ///
+    /// # Safety
+    /// The caller holds the rooted owner of a live `ErasedObject<T>` for the
+    /// entire borrow. Only the producer's typed carrier can establish this.
+    pub(crate) unsafe fn snapshot_value<'a>(ptr: *mut mx_erased) -> std::cell::Ref<'a, T> {
+        crate::externalptr::borrow_value(unsafe { &(*ptr.cast::<Self>()).data })
+    }
+
     const SIDECAR_INIT: SidecarInitVTable = SidecarInitVTable {
         init: Self::init_sidecars,
     };
@@ -339,7 +357,7 @@ impl<T: crate::externalptr::TypedExternal> ErasedObject<T> {
     /// cast to the interface identified by `tag`.
     pub unsafe extern "C" fn query(ptr: *mut mx_erased, tag: mx_tag) -> *const c_void {
         if tag == SIDECAR_INIT_TAG {
-            return if T::R_SLOT_COUNT == 0 {
+            return if T::R_SLOT_COUNT == 0 && !crate::externalptr::has_carrier_slot::<T>() {
                 core::ptr::null()
             } else {
                 core::ptr::from_ref(&Self::SIDECAR_INIT).cast()
