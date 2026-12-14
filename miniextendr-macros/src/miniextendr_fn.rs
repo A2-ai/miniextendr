@@ -2195,6 +2195,52 @@ fn validate_convert_param(ty: &syn::Type, conflicting: bool) -> syn::Result<()> 
     Ok(())
 }
 
+/// Check the capture shape and reject options which could force a promise.
+/// Method defaults arrive separately from the other parameter attributes.
+/// Return true for a capture, so the standalone seed check can skip it.
+pub(crate) fn check_unevaluated_param(
+    pt: &syn::PatType,
+    attrs: Option<&ParamAttrs>,
+    method_default: bool,
+) -> syn::Result<bool> {
+    let Some(param) = crate::type_inspect::unevaluated_param(&pt.ty) else {
+        if crate::type_inspect::mentions_unevaluated_marker(&pt.ty) {
+            return Err(syn::Error::new_spanned(
+                &pt.ty,
+                "`Quoted` / `Quosure` must be the parameter's whole type, or the type \
+                 argument of `Missing<..>`: the wrapper passes the argument unevaluated \
+                 only for those shapes",
+            ));
+        }
+        return Ok(false);
+    };
+    let marker = param.kind.name();
+    // `formal` only names the argument (#1842), so it applies.
+    if (method_default && !param.optional)
+        || attrs.is_some_and(|attrs| !attrs.leaves_argument_unforced(param.optional))
+    {
+        let hint = if param.optional {
+            format!(
+                "`Missing<{marker}>` takes `default` alone, which only writes the \
+                 formal and is never evaluated"
+            )
+        } else {
+            format!("Use `Missing<{marker}>` for an optional argument")
+        };
+        return Err(syn::Error::new_spanned(
+            pt,
+            format!(
+                "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
+                 `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not \
+                 apply to a `{marker}` parameter: the wrapper passes the argument \
+                 unevaluated, and each of them would force it (`formal`, which only \
+                 names it, does apply). {hint}"
+            ),
+        ));
+    }
+    Ok(true)
+}
+
 /// Check an impl or trait method's per-parameter attributes against its
 /// signature, now that it is known. Every parameter a method-level
 /// `match_arg(...)` / `choices(...)` / `no_default(...)` / `inherits(...)` /
@@ -2294,6 +2340,7 @@ pub(crate) fn finalize_method_param_attrs(
             continue;
         };
         let name = crate::naming::ident_name(&pat_ident.ident);
+        check_unevaluated_param(pt, per_param.get(&name), defaults.contains_key(&name))?;
         let Some(attrs) = per_param.get_mut(&name) else {
             continue;
         };

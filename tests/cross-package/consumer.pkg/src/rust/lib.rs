@@ -710,3 +710,17 @@ pub fn inherited_values(object: SEXP, values: SEXP) -> SEXP {
         result
     }
 }
+
+/// Forward both kinds of unevaluated argument and a later allocating
+/// conversion through the View (#1839).
+/// @noRd
+#[miniextendr(noexport)]
+pub fn view_capture(
+    obj: SEXP,
+    cond: miniextendr_api::Quoted,
+    tidy: miniextendr_api::Missing<miniextendr_api::Quosure>,
+    environment: bool,
+) -> SEXP {
+    let view = unsafe { shared_traits::CapturesView::from_sexp(obj) };
+    view.capture(cond, tidy, environment)
+}

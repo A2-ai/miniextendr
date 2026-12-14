@@ -71,11 +71,11 @@ fn unevaluated_param_matches_bare_and_missing_markers_only() {
 #[test]
 fn unevaluated_kind_r_call_args_never_force_the_argument() {
     assert_eq!(
-        UnevaluatedKind::Quoted.r_call_arg("cond"),
+        UnevaluatedKind::Quoted.r_call_arg("cond", false),
         "if (missing(cond)) quote(expr=) else list(substitute(cond), parent.frame())"
     );
     assert_eq!(
-        UnevaluatedKind::Quosure.r_call_arg("cols"),
+        UnevaluatedKind::Quosure.r_call_arg("cols", true),
         "if (missing(cols)) quote(expr=) else rlang::enquo(cols)"
     );
 }

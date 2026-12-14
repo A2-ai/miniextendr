@@ -1,5 +1,23 @@
-error: `Quoted` parameters are supported on standalone `#[miniextendr]` functions only (standalone S3 methods included); a class or trait method's wrapper cannot pass an argument unevaluated
-  --> tests/ui/impl_quoted_rejected.rs:19:28
+error: per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not apply to a `Quoted` parameter: the wrapper passes the argument unevaluated, and each of them would force it (`formal`, which only names it, does apply). Use `Missing<Quoted>` for an optional argument
+  --> tests/ui/impl_quoted_rejected.rs:11:22
    |
-19 |     fn filter(&self, cond: Quoted) -> i32 {
-   |                            ^^^^^^
+11 |     fn filter(&self, cond: miniextendr_api::Quoted) {
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: S7 dispatch on `cond` would force its unevaluated argument on `subset`
+  --> tests/ui/impl_quoted_rejected.rs:32:8
+   |
+32 |     fn subset(&self, cond: miniextendr_api::Quoted) {
+   |        ^^^^^^
+
+error: `Quoted` / `Quosure` must be the parameter's whole type, or the type argument of `Missing<..>`: the wrapper passes the argument unevaluated only for those shapes
+  --> tests/ui/impl_quoted_rejected.rs:39:37
+   |
+39 |     fn subset_optional(&self, cond: Option<miniextendr_api::Quoted>) {
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not apply to a `Quosure` parameter: the wrapper passes the argument unevaluated, and each of them would force it (`formal`, which only names it, does apply). `Missing<Quosure>` takes `default` alone, which only writes the formal and is never evaluated
+  --> tests/ui/impl_quoted_rejected.rs:24:22
+   |
+24 |     fn select(&self, cols: Missing<Quosure>) {
+   |                      ^^^^^^^^^^^^^^^^^^^^^^

@@ -384,6 +384,8 @@ pub struct RArgumentBuilder<'a> {
     /// If true, skip the first parameter (used for `self`/`&self` in method wrappers,
     /// since the self argument is handled separately by [`DotCallBuilder::with_self`]).
     skip_first: bool,
+    /// Account for an intervening S4 / S7 dispatch frame for `Quoted`.
+    method: bool,
     /// Parameter default values from `#[miniextendr(default = "...")]` attributes.
     /// Keys are R formals ([`Formals::of`]), values are R expressions emitted
     /// verbatim (e.g., `"1L"`, `"c(1, 2, 3)"`, `"NULL"`).
@@ -410,10 +412,17 @@ impl<'a> RArgumentBuilder<'a> {
             dots_index,
             dots_kind,
             skip_first: false,
+            method: false,
             defaults: std::collections::HashMap::new(),
             absent_formals: std::collections::HashSet::new(),
             formals: Formals::default(),
         }
+    }
+
+    /// An inherent method's signature has already lost its receiver.
+    pub fn for_method(mut self) -> Self {
+        self.method = true;
+        self
     }
 
     /// Name each parameter by its R formal (#1842): the declared
@@ -581,7 +590,7 @@ impl<'a> RArgumentBuilder<'a> {
             // an omitted argument with a default, so the default is never
             // evaluated.
             if let Some(param) = crate::type_inspect::unevaluated_param(pat_type.ty.as_ref()) {
-                call_args.push(param.kind.r_call_arg(&formal));
+                call_args.push(param.kind.r_call_arg(&formal, self.method));
                 continue;
             }
 
@@ -656,6 +665,7 @@ pub(crate) fn build_r_call_args_from_sig(
     absent_formals: std::collections::HashSet<String>,
 ) -> String {
     let mut builder = RArgumentBuilder::new(&sig.inputs)
+        .for_method()
         .with_formals(formals.clone())
         .with_absent_formals(absent_formals);
     if matches!(sig.inputs.first(), Some(syn::FnArg::Receiver(_))) {

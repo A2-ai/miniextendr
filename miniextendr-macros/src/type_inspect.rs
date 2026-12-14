@@ -490,8 +490,21 @@ impl UnevaluatedKind {
     /// The `.Call()` argument the R wrapper passes for parameter `p`: the
     /// missing-argument sentinel, as for `Missing<T>`, else the capture. Never
     /// forces `p`.
-    pub(crate) fn r_call_arg(self, p: &str) -> String {
+    pub(crate) fn r_call_arg(self, p: &str, method: bool) -> String {
         let capture = match self {
+            // S4 may adapt method formals with a `.local` function. S7
+            // dispatches through the generic. Only those calls add a frame:
+            // an exact S4 method, S7 shortcut and UseMethod need one hop.
+            Self::Quoted if method => {
+                let caller = concat!(
+                    "if ((base::identical(base::sys.call()[[1L]], quote(.local)) && ",
+                    "base::inherits(base::sys.function(base::sys.parent()), \"MethodDefinition\")) || ",
+                    "(base::inherits(base::sys.function(), \"S7_method\") && ",
+                    "base::inherits(base::sys.function(base::sys.parent()), \"S7_generic\"))) ",
+                    "parent.frame(2L) else parent.frame()",
+                );
+                format!("list(substitute({p}), {caller})")
+            }
             Self::Quoted => format!("list(substitute({p}), parent.frame())"),
             Self::Quosure => format!("rlang::enquo({p})"),
         };

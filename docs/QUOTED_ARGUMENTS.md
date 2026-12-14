@@ -234,8 +234,50 @@ The default is never evaluated, and Rust never sees it: `missing(by)` is
 `TRUE` for an omitted argument with a default, so the wrapper passes the
 missing-argument sentinel (`if (missing(by)) quote(expr=) else
 rlang::enquo(by)`) and the function gets `Missing::Absent`. A default that
-would raise an error if evaluated is as good as `NULL`. Only `default` is
-accepted, and only under `Missing<..>`.
+would raise an error if evaluated is as good as `NULL`. Use `default`
+only under `Missing<..>`. The `formal` option can rename a captured argument
+on a function or inherent method.
+
+## Class and trait methods
+
+Use the same parameter types on methods. For example, an R6 method can
+inspect a predicate without running it.
+
+```rust
+use miniextendr_api::{ExternalPtr, Quoted, SEXP, miniextendr};
+
+#[derive(ExternalPtr)]
+pub struct Table;
+
+#[miniextendr(r6)]
+impl Table {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn predicate(&self, cond: Quoted) -> SEXP {
+        cond.expr()
+    }
+}
+```
+
+```r
+table <- Table$new()
+identical(table$predicate(score > cutoff), quote(score > cutoff))
+# TRUE, even when neither name is bound
+```
+
+Env, R6, S3, S4, S7 and vctrs methods capture the caller's expression.
+For `Quoted` the wrapper skips the extra frame that S4 can introduce to
+adapt method arguments and the one S7 introduces in generic dispatch.
+Calling the S7 shortcut directly also captures the caller's frame.
+Choose `Quosure` when a caller forwards a promise or uses `{{ }}` or `!!`,
+and list `rlang` in the package's `Imports`.
+
+Dispatch itself needs values. Keep the captured argument out of generic
+dispatch and any hand-written R prelude that would evaluate it. A
+[trait View](TRAIT_ABI.md) forwards a capture across packages without
+forcing it.
 
 ## Restrictions
 
@@ -249,8 +291,7 @@ argument to act on:
 - `Checked<Quoted>` / `Unchecked<..>`: the parameter has no R-side checks;
 - the marker anywhere but the whole type or `Missing<..>`'s type argument
   (`Option<Quoted>`, `Vec<Quoted>`);
-- a class or trait method taking one (only standalone functions, standalone
-  S3 methods included, pass arguments unevaluated; methods are #1839).
+- using the parameter as an S7 dispatch argument.
 
 A marker borrows the `.Call()` argument: it cannot be stored
 or sent to another thread. A written lifetime (`Quoted<'a>`) is accepted.
