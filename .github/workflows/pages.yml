@@ -1,4 +1,4 @@
-name: Deploy docs to GitHub Pages
+name: Build docs and deploy from main
 
 on:
   push:
@@ -15,16 +15,18 @@ on:
 permissions:
   contents: read
   issues: read
-  pages: write
-  id-token: write
 
+# Keep the deployment queue for main. A new check of the same PR branch
+# supersedes its previous build without cancelling a deployment.
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || format('pages-check-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.publish.outputs.enabled }}
     # The root rust-toolchain.toml (#1243) pins the repo to stable, and a
     # toolchain file outranks the `rustup default nightly` that
     # dtolnay/rust-toolchain@nightly sets below — so cargo resolved to stable
@@ -112,32 +114,43 @@ jobs:
 
       - name: Copy rustdoc into site
         run: |
-          cp -r target/doc site/public/rustdoc
+          cp -R target/doc site/public/rustdoc
           rm -f site/public/rustdoc/.lock
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v6
-
-      - name: Fix permissions
+      - name: Prepare site for publication
+        id: publish
         run: |
+          # A dispatch on any other ref is build-only (#1691). Compare in
+          # the shell because Actions string comparisons ignore case.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            exit 0
+          fi
           chmod -c -R +rX "site/public" | while read -r line; do
             echo "::warning title=Invalid file permissions automatically fixed::$line"
           done
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact
+        if: steps.publish.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site/public
 
   deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true'
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    # One action that asks the Pages API to publish the artifact `build`
-    # uploaded; nothing is built here, so ubuntu-slim is enough.
+    # The site is already built. Only the Pages API calls remain.
     runs-on: ubuntu-slim
-    needs: build
     steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

@@ -149,6 +149,15 @@ green `CI Success` therefore means only that nothing which ran failed:
   runs only the newest waiting run is kept, so a burst of merges does not get
   one run per commit.
 
+### Check the Pages build before merging
+
+Run `gh workflow run pages.yml --ref <branch>` on a pull request branch in
+this repository to check nightly rustdoc for the workspace and `rpkg`, then
+build the Zola site. Check that the branch includes the build-only guard
+in `pages.yml` before dispatching it. Older branches can still deploy.
+Only `main` uploads the site and deploys it, on a matching push or a manual
+dispatch. The `full-ci` label controls R versions and does not run Pages.
+
 ### Gate table
 
 | Check | Merge | Release |
