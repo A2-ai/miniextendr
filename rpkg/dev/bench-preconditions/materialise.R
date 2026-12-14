@@ -44,7 +44,7 @@ rows <- list(
   probe("#[miniextendr] &[f64]", g("pcb_slice_f64_u"), dbl_make),
   probe("#[miniextendr] no_na &[i32] (R: is.integer + anyNA)", g("pcb_nona_slice_i32"), int_make),
   probe("#[miniextendr] no_na Either<&[i32], String> (Rust any_na)", g("pcb_either_i32_nona"), int_make),
-  probe("#[miniextendr] coerce Vec<i32> (R whole guard + Rust)", g("pcb_coerce_vec_i32"), dbl_make),
+  probe("#[miniextendr] coerce Vec<i32> (R storage guard + Rust)", g("pcb_coerce_vec_i32"), dbl_make),
   probe("#[miniextendr] coerce Vec<i32>, no_preconditions (Rust only)", g("pcb_coerce_vec_i32_u"), dbl_make)
 )
 out <- do.call(rbind, rows)

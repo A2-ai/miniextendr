@@ -151,9 +151,8 @@ fn vector_i32_is_intsxp_strict() {
 }
 
 #[test]
-fn vector_integer_wide_is_lossless() {
-    // Every non-i32 integer element type uses the coercing inbound path that
-    // accepts whole REALSXP and rejects fractional → lossless whole-number gate.
+fn wide_integer_vectors_check_storage_only() {
+    // The Rust conversion checks for fractional values while reading each element.
     for ty_str in &[
         "Vec<i8>",
         "Vec<i16>",
@@ -166,9 +165,7 @@ fn vector_integer_wide_is_lossless() {
     ] {
         let asserts = assertions_for(ty_str, "x");
         assert_eq!(
-            asserts[0].condition,
-            "is.integer(x) || is.logical(x) || is.raw(x) || \
-                 (is.numeric(x) && all(is.na(x) | x == trunc(x)))",
+            asserts[0].condition, "is.integer(x) || is.logical(x) || is.raw(x) || is.numeric(x)",
             "{}",
             ty_str
         );
@@ -217,7 +214,7 @@ fn slice_int_is_strict() {
 }
 
 #[test]
-fn coerced_native_int_widens_to_whole_number_gate() {
+fn coerced_native_int_widens_without_scanning_values() {
     let ty = parse_type("i32");
     let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
     assert_eq!(asserts.len(), 2);
@@ -225,13 +222,14 @@ fn coerced_native_int_widens_to_whole_number_gate() {
         asserts[0].message(),
         "'x' must be integer or whole-number numeric"
     );
-    assert!(asserts[0].condition.contains("x == trunc(x)"));
+    let wide = "is.integer(x) || is.logical(x) || is.raw(x) || is.numeric(x)";
+    assert_eq!(asserts[0].condition, wide);
     assert_eq!(asserts[1].condition, "length(x) == 1L");
 
     let ty = parse_type("Vec<i32>");
     let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
     assert_eq!(asserts.len(), 1);
-    assert!(asserts[0].condition.contains("x == trunc(x)"));
+    assert_eq!(asserts[0].condition, wide);
 
     // Native doubles move from `is.double` to the loose numeric gate;
     // borrowed slices have no mapping and stay strict.
@@ -316,7 +314,7 @@ fn coerced_bool_checks_accept_logical_and_integer() {
 }
 
 #[test]
-fn build_checks_coerced_param_preserves_whole_number_check() {
+fn build_checks_coerced_param_leaves_integrality_to_rust() {
     let sig: syn::Signature = syn::parse_str("fn f(x: Vec<u16>)").unwrap();
     let mut coerce_params = HashSet::new();
     coerce_params.insert("x".to_string());
@@ -327,7 +325,8 @@ fn build_checks_coerced_param_preserves_whole_number_check() {
     let output = build_precondition_checks(&sig.inputs, &HashSet::new(), &opts);
     let joined = output.guards(None).join("\n");
     assert!(joined.contains("is.integer(x)"));
-    assert!(joined.contains("trunc(x)"));
+    assert!(joined.contains("is.numeric(x)"));
+    assert!(!joined.contains("trunc("));
 }
 
 /// Every check is one guard raising the shared argument error (#1591):

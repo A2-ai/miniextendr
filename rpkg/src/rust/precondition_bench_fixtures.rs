@@ -632,7 +632,7 @@ pub fn pcb_rust_inherits(x: SEXP, cls: &str) -> bool {
 
 // region: coerce Vec<i32> from doubles
 
-/// coerce `Vec<i32>`: R whole-number guard, then the Rust element check.
+/// Coerced `Vec<i32>` with a storage check in R and an element check in Rust.
 /// @param x Integer or whole-number double vector.
 #[miniextendr(noexport, coerce)]
 pub fn pcb_coerce_vec_i32(x: Vec<i32>) -> i32 {
