@@ -166,9 +166,10 @@ error[E0277]: the trait bound `Inner: Clone` is not satisfied
 `Vec<Row>` impl instead, so the error there is the move out of a shared
 reference (E0507).
 
-On borrowed rows `into_dataframe_par` is the sequential fill (a parallel one is
-#2325), and enum split mode (`into_dataframe_split`) takes an owned `Vec<Row>`
-only (#2326).
+On borrowed rows `into_dataframe_par` uses the sequential fill (#2325).
+An enum also supports `rows.as_slice().into_dataframe_split()` and
+`(&rows).into_dataframe_split()`. The partitions own their contents.
+You can keep using the rows or drop them before returning the frames to R.
 
 ## The `DataFrame` view and `BuiltDataFrame` handle
 
@@ -727,7 +728,7 @@ enum Observation {
 
 ### Enum split mode (`into_dataframe_split`)
 
-Alongside the aligned form (`into_dataframe()`, which produces a single data frame with `NA`/`NULL` fill for variants that don't carry a field), enums also get `rows.into_dataframe_split()` — the `IntoDataFrameSplit` trait, re-exported from `miniextendr_api::prelude` next to `IntoDataFrame`/`FromDataFrame` — which partitions the rows by variant. Each partition is a data frame with **only that variant's own columns** — no `NA`-filled columns from sibling variants. Struct rows have no variants to partition, so the trait is implemented only for enum-derived `Vec<Row>`. It returns a `DataFrameShape` (the same type the serde `vec_to_dataframe_split` returns), so a `#[miniextendr]` function returns `DataFrameShape`:
+Alongside the aligned form (`into_dataframe()`, which produces a single data frame with `NA`/`NULL` fill for variants that don't carry a field), enums also get `rows.into_dataframe_split()` — the `IntoDataFrameSplit` trait, re-exported from `miniextendr_api::prelude` next to `IntoDataFrame`/`FromDataFrame` — which partitions the rows by variant. Each partition is a data frame with **only that variant's own columns** — no `NA`-filled columns from sibling variants. The trait applies to an enum's `Vec<Row>`, `&[Row]` and `&Vec<Row>`. Borrowed splits read plain strings through `&str` and clone other cells, including map keys and values. The enum itself needs no `Clone` implementation. It returns a `DataFrameShape` (the same type the serde `vec_to_dataframe_split` returns), so a `#[miniextendr]` function returns `DataFrameShape`:
 
 | Variants × rows in input | `DataFrameShape` variant | R return |
 |--------------------------|--------------------------|----------|

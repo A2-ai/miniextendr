@@ -47,9 +47,9 @@ mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
 mod borrowed;
-pub use borrowed::DataFrameRowBorrow;
 #[doc(hidden)]
 pub use borrowed::StringColumn;
+pub use borrowed::{DataFrameRowBorrow, DataFrameRowSplitBorrow};
 
 /// The generated struct tag is constant. The string writer interns it on
 /// the first row and reuses the character in the protected output vector.
@@ -1510,10 +1510,11 @@ pub trait FromDataFrame: Sized {
 /// variant's own columns (non-optional types — no `NA` fill from sibling
 /// variants), keyed by the snake_case variant name.
 ///
-/// Implemented by `#[derive(DataFrameRow)]` on an **enum** row type (for
-/// `Vec<Row>`, via the hidden [`DataFrameRowSplit`] bridge below). Struct rows
-/// have no variants to partition, so the struct derive does not provide it.
-/// Call it on your data: `rows.into_dataframe_split()`.
+/// Implemented for `Vec<Row>`, `&[Row]` and `&Vec<Row>` when the enum derives
+/// `DataFrameRow`. Struct rows have no variants to partition. Borrowed rows
+/// lend plain strings to the fill and clone the other values into columns.
+/// The enum itself need not implement `Clone`. Partitions own their contents
+/// and can outlive the input slice.
 ///
 /// # Return shape
 ///
