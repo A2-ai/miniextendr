@@ -912,15 +912,34 @@ fn echo_reading(x: SEXP) -> Result<AsSerialize<satellite::Reading>, String> {
 
 | Capability | Bridge entry point |
 |---|---|
-| `struct` ↔ named R `list` | `AsSerialize` / `from_r` |
+| `struct` ↔ named R `list` | `AsSerialize` / `AsDeserialize` or `from_r` |
 | `Vec<struct>` → columnar `data.frame` | `vec_to_dataframe` |
 | nested struct → flattened columns | `vec_to_dataframe` (`site_lat`, `site_lon`) |
-| `Option<T>` → `NA` (round-trips) | any serde path |
-| `enum` → tagged list / per-variant `data.frame` | `vec_to_dataframe_split`, `result_to_dataframe` |
+| Missing `note: Option<String>` in a reading | `NA_character_` in a character column, `NULL` in a row list, `null` in JSON |
+| `Vec<struct>` → one JSON string and back | `AsJson` / `FromJson` (feature `serde_json`) |
+| rows with a fixed schema of atomic columns → `data.frame` in parallel | `par_iter_to_dataframe` (feature `rayon`) |
+| `enum` → per-variant frames or one tagged frame | `vec_to_dataframe_split` with `SplitShape` |
+| `Result<T, E>` → success and error frames or one frame with `is_error` | `result_to_dataframe` with `ResultShape` |
 | nested `enum` field → `<field>_variant` tag + `<field>_<sub>` columns | `vec_to_dataframe_flatten_enums`, `…_with_tags` (custom tag name) |
-| `HashMap`/`BTreeMap` → named list / `data.frame` | `map_to_dataframe`, `hashmap_to_dataframe` |
+| `BTreeMap` / `HashMap` → `data.frame` with a leading key column | `map_to_dataframe`, `hashmap_to_dataframe` |
 | `data.frame` → `Vec<struct>` | `dataframe_to_vec` / `SerdeRows` (`dataframe_to_vec_with_struct_fields` for the #1320 tag-collision opt-out) |
 | collated / flattened enum `data.frame` → `Vec<enum>` (collated and flattened shapes) | `dataframe_to_vec_collated` (top-level), `dataframe_to_vec` / `dataframe_to_vec_with_enum_tags` (nested fields) |
+
+The [package bridge](../rpkg/src/rust/satellite_bridge.rs) and its
+[R tests](../rpkg/tests/testthat/test-satellite-bridge.R) show how these
+conversions compose. For example, `satellite_reading_results` takes an R
+data frame, calls `SerdeRows::<satellite::Reading>::from_dataframe` and
+keeps the original reading in either `Ok` or `Err` according to its `ok`
+field. `Auto` returns a bare frame when all readings succeed. `Split`
+always gives a list with `results` and `error`, using `()` (R `NULL`) as
+this example's sentinel when all readings fail. `Collated` preserves the
+input order and marks failed readings in `is_error`.
+
+The package's `satellite` feature enables native Serde. Enable `serde_json`
+to send a batch of readings as `AsJson<Vec<satellite::Reading>>` and read
+the same string with `FromJson<Vec<satellite::Reading>>`. Enable `rayon`
+for `par_iter_to_dataframe`. Its workers fill Rust buffers and the R
+thread assembles the data frame.
 
 The **collated and flattened** enum shapes are bidirectional: nested enum
 fields written by `vec_to_dataframe_flatten_enums` read back via plain
@@ -991,14 +1010,87 @@ it cannot come from a serde-only satellite:
 - **ALTREP** vectors, **custom connections**, Rust errors surfaced as **R
   conditions**, and **`...` (dots)** handling.
 
-The dividing line is data vs. behaviour: a satellite crate ships data; objects,
-methods, and classes live in the package crate.
+### A live reading with value snapshots
 
-### The irreducible per-type cost
+A package can offer both views of the same satellite type. Put a newtype
+in the package crate so it can derive `ExternalPtr`. The original
+`satellite::Reading` keeps its ordinary Serde derives. Here the constructor
+accepts the same named R list that the snapshot returns.
 
-You still write one `#[miniextendr]` free function per exported conversion —
-`extern "C"` exports can't be generic, so each must name the concrete satellite
-type. That function *is* the entire glue: name the type, call `vec_to_dataframe`
-/ `AsSerialize` / `from_r`. (A `TryFrom<&[T]> for BuiltDataFrame` sugar would let you
-write `rows.try_into()` inside the body, but you'd still need the named export,
-so it saves nothing for this pattern.)
+```rust
+use miniextendr_api::{ExternalPtr, miniextendr};
+use miniextendr_api::serde::{AsDeserialize, AsSerialize};
+
+#[derive(ExternalPtr)]
+pub struct LiveReading(satellite::Reading);
+
+#[miniextendr]
+pub fn reading_new(row: AsDeserialize<satellite::Reading>) -> ExternalPtr<LiveReading> {
+    ExternalPtr::new(LiveReading(row.0))
+}
+
+#[miniextendr]
+pub fn reading_set_value(handle: &mut LiveReading, value: f64) {
+    handle.0.value = value;
+}
+
+#[miniextendr]
+pub fn reading_snapshot(handle: &LiveReading) -> AsSerialize<satellite::Reading> {
+    AsSerialize(handle.0.clone())
+}
+```
+
+The wrapper checks each borrow for the duration of the call. Assigning
+the handle to a second R name shares the live object. The snapshot owns
+a copy of the reading, so you can save the list and later pass it to
+`reading_new` to start an independent object.
+
+```r
+handle <- reading_new(list(sensor = "temp", value = 21.5, ok = TRUE, note = NULL))
+alias <- handle
+before <- reading_snapshot(handle)
+reading_set_value(alias, 22)
+restored <- reading_new(before)
+stopifnot(reading_snapshot(handle)$value == 22,
+          reading_snapshot(restored)$value == 21.5)
+```
+
+### Generating the same conversions for several types
+
+Each R entry point needs a concrete signature and a name. The package-local
+`miniextendr_serde_bridge!` in [satellite_bridge.rs](../rpkg/src/rust/satellite_bridge.rs)
+generates three `#[miniextendr]` functions per invocation. Use it as a
+template in your package when several types share this pattern.
+
+```rust
+miniextendr_serde_bridge! {
+    satellite::Reading => {
+        rows: satellite::sample_readings,
+        df: satellite_readings_df,
+        list: satellite_readings_list,
+        from_r: satellite_echo_reading,
+    }
+}
+```
+
+`rows` names a function returning `Vec<satellite::Reading>`. The `df`
+and `list` functions each call it once to produce a data frame or a list
+of rows. `from_r` takes one R list, deserializes it with `from_r` and
+returns the row through `AsSerialize`. A decoding error is returned as
+`Err(String)`, just as in the hand-written example above. Add a `///`
+comment before each conversion for its R help page. The second invocation
+uses `satellite::Station` with `list(noexport)` and `from_r(noexport)` to
+keep those two functions internal.
+
+The frame conversion returns a rooted `BuiltDataFrame`. The `DataFrame`
+type is a borrowed view. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
+we tested `rows.try_into()` with the satellite readings. A pair of
+`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `BuiltDataFrame`
+compiled in the API crate with `T: Serialize`. In the package crate both
+hit Rust’s orphan rule (E0117). A blanket `TryFrom<T>` in the API crate
+conflicted with the standard library’s conversion from `Into` (E0119).
+
+The helper uses `vec_to_dataframe(&rows)` directly. This accepts a slice,
+and `SerdeRows(rows).into_dataframe()` already accepts an owned vector
+with `IntoDataFrame` in scope. Adding `TryFrom` would leave the same
+three named functions to generate.
