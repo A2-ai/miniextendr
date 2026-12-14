@@ -11,12 +11,6 @@ fn assertions_for(ty_str: &str, param: &str) -> Vec<RAssertion> {
     r_check_for_type(&ty).unwrap().assertions(param)
 }
 
-/// What an optional scalar's checks pass before their own test (#2305):
-/// `NULL`, then a plain `NA`.
-fn absent(param: &str) -> String {
-    format!("is.null({param}) || {}", plain_na_check(param))
-}
-
 #[test]
 fn scalar_numeric_produces_two_assertions() {
     let asserts = assertions_for("i64", "x");
@@ -275,10 +269,8 @@ fn coerced_optional_checks_widen_with_their_element() {
         let expected = coerce_widened(r_check_for_type(&scalar).unwrap(), &scalar).assertions("x");
         assert_eq!(actual.len(), expected.len(), "{name}");
         for (actual, expected) in actual.iter().zip(&expected) {
-            assert_eq!(
-                actual.condition,
-                format!("{} || {}", absent("x"), expected.condition)
-            );
+            assert_eq!(actual.skip, Skip::NullOrPlainNa);
+            assert_eq!(actual.condition, expected.condition);
         }
     }
     for (name, vector) in [
@@ -584,22 +576,14 @@ fn nullable_wraps_inner_assertions() {
     );
     assert_eq!(
         asserts[0].condition,
-        format!(
-            "{} || is.numeric(x) || is.logical(x) || is.raw(x)",
-            absent("x")
-        )
+        "is.numeric(x) || is.logical(x) || is.raw(x)"
     );
     let asserts = assertions_for("Option<i32>", "x");
     assert_eq!(asserts[0].message(), "'x' must be NULL or integer");
-    assert_eq!(
-        asserts[0].condition,
-        "is.null(x) || (is.logical(x) && length(x) == 1L && is.na(x)) || is.integer(x)"
-    );
+    assert_eq!(asserts[0].condition, "is.integer(x)");
     assert_eq!(asserts[1].message(), "'x' must be NULL or have length 1");
-    assert_eq!(
-        asserts[1].condition,
-        format!("{} || length(x) == 1L", absent("x"))
-    );
+    assert_eq!(asserts[1].condition, "length(x) == 1L");
+    assert!(asserts.iter().all(|a| a.skip == Skip::NullOrPlainNa));
 }
 
 /// Every optional scalar passes a plain `NA`, R's untyped missing value, as
@@ -632,11 +616,8 @@ fn optional_scalars_pass_a_plain_na() {
         let optional = assertions_for(ty, "x");
         assert_eq!(optional.len(), plain.len(), "{ty}");
         for (optional, plain) in optional.iter().zip(&plain) {
-            assert_eq!(
-                optional.condition,
-                format!("{} || {}", absent("x"), plain.condition),
-                "{ty}"
-            );
+            assert_eq!(optional.skip, Skip::NullOrPlainNa, "{ty}");
+            assert_eq!(optional.condition, plain.condition, "{ty}");
             assert!(
                 optional.message().starts_with("'x' must be NULL or "),
                 "{ty}: {}",
@@ -651,28 +632,25 @@ fn optional_scalars_pass_a_plain_na() {
 #[test]
 fn optional_vectors_do_not_pass_a_plain_na() {
     for (ty, condition) in [
-        ("Option<Vec<i32>>", "is.null(x) || is.integer(x)"),
-        ("Option<Vec<f64>>", "is.null(x) || is.double(x)"),
-        ("Option<Vec<String>>", "is.null(x) || is.character(x)"),
-        ("Option<Vec<bool>>", "is.null(x) || is.logical(x)"),
-        ("Nullable<Vec<i32>>", "is.null(x) || is.integer(x)"),
-        ("Option<&[f64]>", "is.null(x) || is.double(x)"),
-        ("Option<List>", "is.null(x) || is.list(x)"),
+        ("Option<Vec<i32>>", "is.integer(x)"),
+        ("Option<Vec<f64>>", "is.double(x)"),
+        ("Option<Vec<String>>", "is.character(x)"),
+        ("Option<Vec<bool>>", "is.logical(x)"),
+        ("Nullable<Vec<i32>>", "is.integer(x)"),
+        ("Option<&[f64]>", "is.double(x)"),
+        ("Option<List>", "is.list(x)"),
         (
             "Option<AsNumericVec>",
-            "is.null(x) || is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)",
+            "is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)",
         ),
         (
             "Option<AsIntegerVec>",
-            "is.null(x) || is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)",
+            "is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)",
         ),
     ] {
         let asserts = assertions_for(ty, "x");
         assert_eq!(asserts[0].condition, condition, "{ty}");
-        assert!(
-            asserts.iter().all(|a| !a.condition.contains("is.na(")),
-            "{ty}"
-        );
+        assert!(asserts.iter().all(|a| a.skip == Skip::Null), "{ty}");
     }
 }
 
@@ -681,10 +659,8 @@ fn nullable_character() {
     let asserts = assertions_for("Option<String>", "s");
     assert_eq!(asserts.len(), 2);
     assert_eq!(asserts[0].message(), "'s' must be NULL or character");
-    assert_eq!(
-        asserts[0].condition,
-        format!("{} || is.character(s)", absent("s"))
-    );
+    assert_eq!(asserts[0].condition, "is.character(s)");
+    assert_eq!(asserts[0].skip, Skip::NullOrPlainNa);
     assert_eq!(asserts[1].message(), "'s' must be NULL or have length 1");
 }
 
@@ -742,21 +718,14 @@ fn optional_as_numeric_is_nullable() {
         asserts[0].message(),
         "'x' must be NULL or numeric, logical, character, or factor"
     );
-    assert_eq!(
-        asserts[0].condition,
-        format!(
-            "{} || is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)",
-            absent("x")
-        )
-    );
+    let inner = "is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)";
+    assert_eq!(asserts[0].condition, inner);
+    assert_eq!(asserts[0].skip, Skip::NullOrPlainNa);
     assert_eq!(asserts[1].message(), "'x' must be NULL or have length 1");
     let asserts = assertions_for("Option<AsNumericVec>", "x");
     assert_eq!(asserts.len(), 1);
-    assert!(
-        asserts[0]
-            .condition
-            .starts_with("is.null(x) || is.numeric(x)")
-    );
+    assert_eq!(asserts[0].condition, inner);
+    assert_eq!(asserts[0].skip, Skip::Null);
 }
 
 #[test]
@@ -780,15 +749,14 @@ fn optional_as_character_is_nullable() {
     let asserts = assertions_for("Option<AsCharacter>", "x");
     assert_eq!(asserts.len(), 2);
     assert_eq!(asserts[0].message(), "'x' must be NULL or atomic");
-    assert_eq!(
-        asserts[0].condition,
-        format!("{} || is.atomic(x)", absent("x"))
-    );
+    assert_eq!(asserts[0].condition, "is.atomic(x)");
+    assert_eq!(asserts[0].skip, Skip::NullOrPlainNa);
     assert_eq!(asserts[1].message(), "'x' must be NULL or have length 1");
     let asserts = assertions_for("Option<AsCharacterVec>", "x");
     assert_eq!(asserts.len(), 1);
     assert_eq!(asserts[0].message(), "'x' must be NULL or atomic");
-    assert_eq!(asserts[0].condition, "is.null(x) || is.atomic(x)");
+    assert_eq!(asserts[0].condition, "is.atomic(x)");
+    assert_eq!(asserts[0].skip, Skip::Null);
 }
 
 #[test]
@@ -835,7 +803,8 @@ fn optional_function_does_not_pass_a_plain_na() {
     for ty in ["Option<RFunction>", "Nullable<RFunction>"] {
         let asserts = assertions_for(ty, "f");
         assert_eq!(asserts.len(), 1, "{ty}");
-        assert_eq!(asserts[0].condition, "is.null(f) || is.function(f)", "{ty}");
+        assert_eq!(asserts[0].condition, "is.function(f)", "{ty}");
+        assert_eq!(asserts[0].skip, Skip::Null, "{ty}");
         assert_eq!(
             asserts[0].message(),
             "'f' must be NULL or a function",
@@ -1234,8 +1203,10 @@ fn inherits_message_on_option() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(is.null(x) || inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
-            "if (!isTRUE(is.null(x) || is.list(x))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
+            "if (!is.null(x)) {",
+            "  if (!isTRUE(inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
+            "  if (!is.list(x)) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
+            "}",
         ]
     );
 }
@@ -1357,10 +1328,14 @@ fn not_inherits_precedes_the_type_checks_and_keeps_their_messages() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(is.null(tau) || !anyNA(tau))) .miniextendr_arg_error(\"tau\", \"must not be NA\")",
-            "if (!isTRUE(is.null(tau) || !inherits(tau, c(\"difftime\", \"Date\", \"POSIXt\")))) .miniextendr_arg_error(\"tau\", message = \"`tau` must be a plain number\")",
-            "if (!isTRUE(is.null(tau) || (is.logical(tau) && length(tau) == 1L && is.na(tau)) || is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error(\"tau\", \"must be NULL or numeric, logical, character, or factor\")",
-            "if (!isTRUE(is.null(tau) || (is.logical(tau) && length(tau) == 1L && is.na(tau)) || length(tau) == 1L)) .miniextendr_arg_error(\"tau\", \"must be NULL or have length 1\")",
+            "if (!is.null(tau)) {",
+            "  if (!isTRUE(!anyNA(tau))) .miniextendr_arg_error(\"tau\", \"must not be NA\")",
+            "  if (!isTRUE(!inherits(tau, c(\"difftime\", \"Date\", \"POSIXt\")))) .miniextendr_arg_error(\"tau\", message = \"`tau` must be a plain number\")",
+            "  if (!isTRUE((is.logical(tau) && length(tau) == 1L && is.na(tau)))) {",
+            "    if (!isTRUE(is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error(\"tau\", \"must be NULL or numeric, logical, character, or factor\")",
+            "    if (!isTRUE(length(tau) == 1L)) .miniextendr_arg_error(\"tau\", \"must be NULL or have length 1\")",
+            "  }",
+            "}",
         ]
     );
 }
@@ -1446,15 +1421,15 @@ fn not_inherits_without_type_checks() {
         ]
     );
     let optional_either = guards("fn f(x: Option<Either<AsNumeric, DataFrame>>)", false);
-    assert_eq!(optional_either.len(), 1);
+    assert_eq!(optional_either.len(), 3);
     assert!(
-        optional_either[0].starts_with("if (!isTRUE(is.null(x) || !inherits(x, \"difftime\")))"),
+        optional_either[1].starts_with("  if (!isTRUE(!inherits(x, \"difftime\")))"),
         "{optional_either:?}"
     );
     let unchecked = guards("fn f(x: Option<AsNumeric>)", true);
-    assert_eq!(unchecked.len(), 2, "{unchecked:?}");
-    assert!(unchecked[0].contains("!anyNA(x)"));
-    assert!(unchecked[1].contains("!inherits(x, \"difftime\")"));
+    assert_eq!(unchecked.len(), 4, "{unchecked:?}");
+    assert!(unchecked[1].contains("!anyNA(x)"));
+    assert!(unchecked[2].contains("!inherits(x, \"difftime\")"));
     let missing = explicit_output("fn f(x: Missing<f64>)", &[("x", refused())], false);
     assert_eq!(
         missing.guards(None)[0],
@@ -1532,13 +1507,10 @@ fn with_hints(
     }
 }
 
-/// Each hint is one check ahead of the `inherits` check, in the order
-/// written, so the first hint naming one of a refused value's classes is
-/// raised. A value that passes `inherits` passes every hint
-/// (`inherits(p, <required>) || ...`), so a `pkg_model` that is also a
-/// `data.frame` is accepted. The type checks keep the `inherits` message.
+/// Ordered hints run only when no required class matched. The type
+/// checks keep the `inherits` message.
 #[test]
-fn inherits_hints_precede_the_check_in_written_order() {
+fn inherits_hints_follow_one_failed_test_of_all_required_classes() {
     let checks = with_hints(
         &["pkg_model"],
         Some("`model` must be a `pkg_model` object"),
@@ -1551,9 +1523,7 @@ fn inherits_hints_precede_the_check_in_written_order() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(inherits(model, \"pkg_model\") || !inherits(model, \"data.frame\"))) .miniextendr_arg_error(\"model\", message = \"a data frame: use `col_dose()`\")",
-            "if (!isTRUE(inherits(model, \"pkg_model\") || !inherits(model, c(\"pkg_fit\", \"pkg_results\")))) .miniextendr_arg_error(\"model\", message = \"a fit: use `fit$model`\")",
-            "if (!isTRUE(inherits(model, \"pkg_model\"))) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\")",
+            "if (!isTRUE(inherits(model, \"pkg_model\"))) { if (inherits(model, \"data.frame\")) .miniextendr_arg_error(\"model\", message = \"a data frame: use `col_dose()`\"); if (inherits(model, c(\"pkg_fit\", \"pkg_results\"))) .miniextendr_arg_error(\"model\", message = \"a fit: use `fit$model`\"); .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\") }",
             "if (!is.list(model)) .miniextendr_arg_error(\"model\", message = \"`model` must be a `pkg_model` object\")",
         ]
     );
@@ -1564,8 +1534,7 @@ fn inherits_hints_precede_the_check_in_written_order() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(inherits(x, c(\"pkg_a\", \"pkg_b\")) || !inherits(x, \"data.frame\"))) .miniextendr_arg_error(\"x\", message = \"hint\")",
-            "if (!isTRUE(inherits(x, c(\"pkg_a\", \"pkg_b\")))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_a' or 'pkg_b'\")",
+            "if (!isTRUE(inherits(x, c(\"pkg_a\", \"pkg_b\")))) { if (inherits(x, \"data.frame\")) .miniextendr_arg_error(\"x\", message = \"hint\"); .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_a' or 'pkg_b'\") }",
         ]
     );
 }
@@ -1586,7 +1555,7 @@ fn inherits_hints_are_escaped() {
     let out = explicit_output("fn f(x: SEXP)", &[("x", checks)], false);
     assert_eq!(
         out.guards(None)[0],
-        r#"if (!isTRUE(inherits(x, "pkg_model") || !inherits(x, c("caf\u{e9}", "a\"b\\c")))) .miniextendr_arg_error("x", message = "say \"hi\" \\ back\nline caf\u{e9} \U{1f600}")"#
+        r#"if (!isTRUE(inherits(x, "pkg_model"))) { if (inherits(x, c("caf\u{e9}", "a\"b\\c"))) .miniextendr_arg_error("x", message = "say \"hi\" \\ back\nline caf\u{e9} \U{1f600}"); .miniextendr_arg_error("x", "must inherit from 'pkg_model'") }"#
     );
 }
 
@@ -1599,8 +1568,7 @@ fn inherits_hints_take_the_caller_call() {
     assert_eq!(
         out.guards(Some(".mx_call")),
         vec![
-            "if (!isTRUE(inherits(x, \"pkg_model\") || !inherits(x, \"data.frame\"))) .miniextendr_arg_error(\"x\", message = \"hint\", call = .mx_call)",
-            "if (!isTRUE(inherits(x, \"pkg_model\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\", .mx_call)",
+            "if (!isTRUE(inherits(x, \"pkg_model\"))) { if (inherits(x, \"data.frame\")) .miniextendr_arg_error(\"x\", message = \"hint\", call = .mx_call); .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\", .mx_call) }",
         ]
     );
 }
@@ -1613,15 +1581,18 @@ fn inherits_hints_pass_null_and_missing() {
     let hinted = || with_hints(&["pkg_model"], None, &[(&["data.frame"], "hint")]);
     let optional = explicit_output("fn f(x: Option<List>)", &[("x", hinted())], true);
     assert_eq!(
-        optional.guards(None)[0],
-        "if (!isTRUE(is.null(x) || inherits(x, \"pkg_model\") || !inherits(x, \"data.frame\"))) .miniextendr_arg_error(\"x\", message = \"hint\")"
+        optional.guards(None),
+        vec![
+            "if (!is.null(x)) {",
+            r#"  if (!isTRUE(inherits(x, "pkg_model"))) { if (inherits(x, "data.frame")) .miniextendr_arg_error("x", message = "hint"); .miniextendr_arg_error("x", "must inherit from 'pkg_model'") }"#,
+            "}",
+        ]
     );
     let missing = explicit_output("fn f(x: Missing<List>)", &[("x", hinted())], true);
     assert_eq!(
         missing.guards(None),
         vec![
-            "if (!isTRUE(missing(x) || inherits(x, \"pkg_model\") || !inherits(x, \"data.frame\"))) .miniextendr_arg_error(\"x\", message = \"hint\")",
-            "if (!isTRUE(missing(x) || inherits(x, \"pkg_model\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\")",
+            "if (!isTRUE(missing(x) || inherits(x, \"pkg_model\"))) { if (inherits(x, \"data.frame\")) .miniextendr_arg_error(\"x\", message = \"hint\"); .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\") }",
         ]
     );
 }
@@ -1645,17 +1616,11 @@ fn inherits_hints_merge_in_order() {
     assert_eq!(checks.class_conflict("x"), None);
     let out = explicit_output("fn f(x: SEXP)", &[("x", checks)], false);
     let guards = out.guards(None);
-    assert_eq!(guards.len(), 3);
-    assert!(
-        guards[0].starts_with(
-            "if (!isTRUE(inherits(x, c(\"pkg_a\", \"pkg_b\", \"pkg_c\")) || !inherits(x, \"df\")))"
-        ),
-        "{}",
-        guards[0]
+    assert_eq!(guards.len(), 1);
+    assert_eq!(
+        guards[0],
+        r#"if (!isTRUE(inherits(x, c("pkg_a", "pkg_b", "pkg_c")))) { if (inherits(x, "df")) .miniextendr_arg_error("x", message = "one"); if (inherits(x, "tbl")) .miniextendr_arg_error("x", message = "two"); .miniextendr_arg_error("x", message = "need an a") }"#
     );
-    assert!(guards[1].contains("!inherits(x, \"tbl\"))) "));
-    assert!(guards[1].ends_with("message = \"two\")"));
-    assert!(guards[2].ends_with("message = \"need an a\")"));
 }
 
 /// A hint class that `inherits` requires could never be shown: an error,
@@ -1686,8 +1651,7 @@ fn inherits_hint_class_conflicts() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(inherits(x, \"pkg_model\") || !inherits(x, \"pkg_old\"))) .miniextendr_arg_error(\"x\", message = \"hint\")",
-            "if (!isTRUE(inherits(x, \"pkg_model\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\")",
+            "if (!isTRUE(inherits(x, \"pkg_model\"))) { if (inherits(x, \"pkg_old\")) .miniextendr_arg_error(\"x\", message = \"hint\"); .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_model'\") }",
             "if (!isTRUE(!inherits(x, \"pkg_old\"))) .miniextendr_arg_error(\"x\", \"must not inherit from 'pkg_old'\")",
         ]
     );
@@ -1719,7 +1683,9 @@ fn no_na_wording_follows_the_shape() {
     ] {
         let out = explicit_output(&format!("fn f(x: {ty})"), &[("x", no_na())], true);
         assert!(
-            out.guards(None)[0].contains(&format!("must not {verb} NA")),
+            out.guards(None)
+                .iter()
+                .any(|g| g.contains(&format!("must not {verb} NA"))),
             "{ty}: {:?}",
             out.guards(None)
         );
@@ -1735,7 +1701,10 @@ fn no_na_wording_knows_the_vector_markers() {
     let verb = |sig: &str| {
         let out = explicit_output(sig, &[("x", no_na())], false);
         let guards = out.guards(None);
-        let guard = guards.first().expect("the no_na guard");
+        let guard = guards
+            .iter()
+            .find(|line| line.contains("!anyNA(x)"))
+            .expect("the no_na guard");
         if guard.contains("must not contain NA") {
             "contain"
         } else {
@@ -1853,11 +1822,9 @@ fn no_na_on_an_either_is_checked_after_the_conversion() {
         ("fn f(x: Option<DataFrame>)", "is.null(x)", &[]),
     ] {
         let guards = guards(sig, skip);
-        let expected = format!("!isTRUE({layer} || !anyNA(x))");
-        assert!(
-            guards.first().is_some_and(|g| g.contains(&expected)),
-            "{sig}: {guards:?}"
-        );
+        let guard = guards.join("\n");
+        assert!(guard.contains(layer), "{sig}: {guards:?}");
+        assert!(guard.contains("!anyNA(x)"), "{sig}: {guards:?}");
     }
     // `Result<Either<..>, ()>` is not a layer the predicate peels: it
     // keeps the guard, and the plain Rust check.
@@ -1895,7 +1862,9 @@ fn explicit_checks_pass_null_and_missing() {
     assert_eq!(
         optional.guards(None),
         vec![
-            "if (!isTRUE(is.null(x) || inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_obj'\")"
+            "if (!is.null(x)) {",
+            "  if (!isTRUE(inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", \"must inherit from 'pkg_obj'\")",
+            "}",
         ]
     );
     let missing = explicit_output("fn f(x: Missing<f64>)", &[("x", no_na())], true);
@@ -1906,7 +1875,7 @@ fn explicit_checks_pass_null_and_missing() {
         ]
     );
     let optional_vec = explicit_output("fn f(x: Option<Vec<f64>>)", &[("x", no_na())], true);
-    assert!(optional_vec.guards(None)[0].contains("must not contain NA"));
+    assert!(optional_vec.guards(None)[1].contains("must not contain NA"));
 }
 
 #[test]
@@ -2049,7 +2018,9 @@ fn custom_messages_are_passed_verbatim_by_name() {
     assert_eq!(
         optional.guards(None),
         vec![
-            "if (!isTRUE(is.null(x) || inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")"
+            "if (!is.null(x)) {",
+            "  if (!isTRUE(inherits(x, \"pkg_obj\"))) .miniextendr_arg_error(\"x\", message = \"need a pkg_obj\")",
+            "}",
         ]
     );
     let asserts = with_no_na_message("mine").value_assertions("x", &parse_type("f64"), false);
@@ -2142,10 +2113,8 @@ fn nullable_reads_as_option() {
     let asserts = assertions_for("Nullable<i32>", "x");
     assert_eq!(asserts.len(), 2);
     assert_eq!(asserts[0].message(), "'x' must be NULL or integer");
-    assert_eq!(
-        asserts[0].condition,
-        format!("{} || is.integer(x)", absent("x"))
-    );
+    assert_eq!(asserts[0].condition, "is.integer(x)");
+    assert_eq!(asserts[0].skip, Skip::NullOrPlainNa);
     assert_eq!(asserts[1].message(), "'x' must be NULL or have length 1");
     let exp = |ty: &str, coerced: bool| conversion_expectation(&parse_type(ty), coerced);
     assert_eq!(
@@ -2165,7 +2134,9 @@ fn nullable_reads_as_option() {
     assert_eq!(
         out.guards(None),
         vec![
-            "if (!isTRUE(is.null(x) || !anyNA(x))) .miniextendr_arg_error(\"x\", \"must not contain NA\")"
+            "if (!is.null(x)) {",
+            "  if (!isTRUE(!anyNA(x))) .miniextendr_arg_error(\"x\", \"must not contain NA\")",
+            "}",
         ]
     );
     // A `Vec` element is not an argument type: `Vec<Nullable<T>>` has no

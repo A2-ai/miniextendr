@@ -627,6 +627,81 @@ hint_df <- paste(hint_plain, "To name a column of a data frame, use `mx_col()`."
 hint_fit <- "`model` is a fit; pass its `$model`."
 mx_model <- function() structure(list(a = 1), class = "mx_model")
 
+# Count only predicates evaluated by a copy of the wrapper. The underlying
+# .Call, error helper and Rust conversions still run with their usual bindings.
+trace_argument_checks <- function(f) {
+  events <- character()
+  bindings <- new.env(parent = environment(f))
+  bindings$inherits <- function(x, what) {
+    if (!identical(what, "rust_condition_value")) events <<- c(events, what[[1L]])
+    base::inherits(x, what)
+  }
+  record <- function(name) {
+    predicate <- get(name, baseenv())
+    function(x) {
+      events <<- c(events, name)
+      predicate(x)
+    }
+  }
+  for (name in c("is.null", "is.logical", "anyNA", "length")) {
+    bindings[[name]] <- record(name)
+  }
+  environment(f) <- bindings
+  list(run = f, events = function() events)
+}
+
+test_that("a class with hints checks acceptance once before consulting hints", {
+  accepted <- structure(list(), class = c("data.frame", "mx_model", "mx_fit"))
+  for (f in list(miniextendr:::argument_message_guard, miniextendr:::param_model_hinted)) {
+    traced <- trace_argument_checks(f)
+    expect_identical(traced$run(accepted), 0L)
+    expect_identical(traced$events(), "mx_model")
+  }
+  traced <- trace_argument_checks(miniextendr:::param_model_hinted)
+  f <- traced$run
+  both <- structure(list(), class = c("mx_fit", "data.frame"))
+  e <- tryCatch(f(both), error = identity)
+  expect_s3_class(e, "rust_error")
+  expect_identical(e$kind, "conversion")
+  expect_identical(e$param, "model")
+  expect_identical(conditionCall(e), quote(f(both)))
+  expect_identical(conditionMessage(e), hint_df)
+  expect_identical(traced$events(), c("mx_model", "data.frame"))
+})
+
+test_that("optional checks skip NULL once and check missingness before type", {
+  probe <- function() trace_argument_checks(miniextendr:::param_no_na_number_opt)
+  traced <- probe()
+  expect_identical(traced$run(1), "1")
+  expect_identical(traced$events(), c("is.null", "anyNA", "is.logical", "length"))
+  traced <- probe()
+  expect_identical(traced$run(NULL), "NULL")
+  expect_identical(traced$events(), "is.null")
+  traced <- probe()
+  f <- traced$run
+  e <- tryCatch(f(NA), error = identity)
+  expect_identical(traced$events(), c("is.null", "anyNA"))
+  expect_identical(conditionCall(e), quote(f(NA)))
+  native <- .Call(miniextendr:::C_miniextendr_param_no_na_number_opt, NULL, NA)
+  expect_identical(native$error, conditionMessage(e))
+  expect_identical(native$kind, e$kind)
+  expect_identical(native$data$param, e$param)
+})
+
+test_that("guards force each checked formal in order and stop at a refusal", {
+  forced <- character()
+  record <- function(name, value) {
+    forced <<- c(forced, name)
+    value
+  }
+  f <- ParamCheckHolder$new()$add
+  expect_error(f(record("x", list()), record("y", 1)), "must inherit")
+  expect_identical(forced, "x")
+  forced <- character()
+  expect_identical(f(record("x", mx_obj()), record("y", 1)), 1)
+  expect_identical(forced, c("x", "y"))
+})
+
 test_that("a data frame gets its hint, with the condition of the guard", {
   # The condition of every R-side argument check, as `inherits` raises it.
   inherits_e <- tryCatch(miniextendr:::param_inherits_one(list()), error = identity)
