@@ -24,6 +24,8 @@ dev_lib/
 
 # Reference documentation (not part of project)
 background/
+/vendor-crates/
+/vendor-repos/
 
 # devtools::check output directory
 rpkg-check-output/
