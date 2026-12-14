@@ -362,6 +362,30 @@ fn native_reference(ty: &syn::Type, convert: bool, mutable: bool) -> bool {
     }
 }
 
+/// A shared-reference vector reads list children that can be transient.
+/// The anchored conversion of a plain reference needs only its argument.
+pub(crate) fn is_rooted_list(ty: &syn::Type) -> bool {
+    if is_rooted_view(ty) {
+        // A rooted Either can read a reference vector through its other arm,
+        // including when the Either itself sits under Missing or Result.
+        if let Some((left, right)) = either_arms(ty) {
+            return is_rooted_list(left) || is_rooted_list(right);
+        }
+        if let Some(inner) = nullable_result_inner(ty) {
+            return is_rooted_list(inner);
+        }
+        if let syn::Type::Path(path) = ty
+            && let Some(seg) = path.path.segments.last()
+            && seg.ident == "Missing"
+        {
+            return first_type_argument(seg).is_some_and(is_rooted_list);
+        }
+    }
+    let outer = optional_inner_type(ty).unwrap_or(ty);
+    matches!(outer, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Vec"))
+        && is_rooted_reference(ty, false)
+}
+
 /// A `'static` borrowed parameter (`StrVec<'static>`, `Cow<'static, str>`,
 /// `&'static [T]`, `Option<&'static str>`) can never be bound: its root is the
 /// call's argument slot, or a copy that ends with the call. Returns the

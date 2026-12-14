@@ -15,7 +15,7 @@ use std::cell::Cell;
 
 use miniextendr_api::condition::RCondition;
 use miniextendr_api::either_impl::Either;
-use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared, needs_check};
+use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared, needs_guard};
 use miniextendr_api::from_r::prepared::{self, Prepared};
 use miniextendr_api::from_r::{NativeBorrow, SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
@@ -36,18 +36,18 @@ fn wrapper_call<T: TryFromSexp + 'static>(
             let roots = unsafe { ProtectScope::new() };
             let mut prepared = Prepared::<T>::Unprepared;
             let mut borrows = [T::NATIVE_BORROW, b_borrow];
-            if needs_check(&borrows) {
+            if needs_guard(&borrows) {
                 let args = [(a, "a"), (b, "b")];
                 let select = unsafe { assert_or_select(args, borrows) };
                 if select.contains(&true) {
-                    if NativeBorrow::selects(T::NATIVE_BORROW) && select[0] {
+                    if NativeBorrow::may_prepare(T::NATIVE_BORROW) && select[0] {
                         prepared = T::__mx_prepare(unsafe { roots.rooted(a) });
                         borrows[0] = prepared.borrow(borrows[0]);
                     }
                     unsafe { assert_prepared(args, borrows, [prepared.selected(), None]) };
                 }
             }
-            converted = Some(prepared::convert(prepared, a));
+            converted = Some(unsafe { prepared::convert(prepared, a) });
             SEXP::nil()
         },
         None,

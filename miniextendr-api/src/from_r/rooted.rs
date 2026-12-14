@@ -1,5 +1,6 @@
 //! Conversions whose borrowed result cannot outlive an R root.
 
+use super::prepared::Elements;
 use super::{
     NativeBorrow, SexpError, TryFromSexp, map_strsxp_with, map_vecsxp_batched, try_charsxp_to_cow,
     try_charsxp_to_str,
@@ -70,6 +71,20 @@ pub trait TryFromRoot<'a>: Sized {
 
     /// Convert without allowing an R-backed borrow to outlive `root`.
     fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error>;
+
+    /// Delay a shared native borrow until the alias check has inspected
+    /// this exact root. A list retains its children, recursively.
+    #[doc(hidden)]
+    fn __mx_retain(
+        root: Root<'a>,
+        elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, Self>
+    where
+        Self: 'a,
+    {
+        elements.retain(root, Self::NATIVE_BORROW);
+        move || Self::try_from_root(root)
+    }
 }
 
 /// A shared reference converts as its raw `'static` form does, with the same
@@ -149,6 +164,22 @@ impl<'a, T: TryFromRoot<'a>> TryFromRoot<'a> for crate::Missing<T> {
     fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
         crate::missing::__mx_missing_or(root.get(), |_| T::try_from_root(root))
     }
+
+    fn __mx_retain(
+        root: Root<'a>,
+        elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, T>
+    where
+        Self: 'a,
+    {
+        let inner =
+            (!crate::missing::is_missing_arg(root.get())).then(|| T::__mx_retain(root, elements));
+        move || {
+            inner.map_or(Ok(crate::Missing::Absent), |finish| {
+                finish().map(crate::Missing::Present)
+            })
+        }
+    }
 }
 
 /// A unit error represents NULL. Conversion failures on supplied values
@@ -163,6 +194,17 @@ impl<'a, T: TryFromRoot<'a>> TryFromRoot<'a> for Result<T, ()> {
         } else {
             T::try_from_root(root).map(Ok)
         }
+    }
+
+    fn __mx_retain(
+        root: Root<'a>,
+        elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, T>
+    where
+        Self: 'a,
+    {
+        let inner = (!root.get().is_nil()).then(|| T::__mx_retain(root, elements));
+        move || inner.map_or(Ok(Err(())), |finish| finish().map(Ok))
     }
 }
 
@@ -211,6 +253,18 @@ pub(crate) trait RootedVecElement<'a>: Sized {
 
     /// Convert every element, retaining each one an ALTREP accessor returns.
     fn vec_from_root(root: Root<'a>) -> Result<Vec<Self>, SexpError>;
+
+    /// Only list elements can borrow native storage. Character vectors
+    /// convert normally, retaining their strings through the root.
+    fn retain_vec(
+        root: Root<'a>,
+        _elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Vec<Self>, SexpError> + 'a + use<'a, Self>
+    where
+        Self: 'a,
+    {
+        move || Self::vec_from_root(root)
+    }
 }
 
 impl<'a, E: RootedVecElement<'a>> TryFromRoot<'a> for Vec<E> {
@@ -219,6 +273,16 @@ impl<'a, E: RootedVecElement<'a>> TryFromRoot<'a> for Vec<E> {
 
     fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
         E::vec_from_root(root)
+    }
+
+    fn __mx_retain(
+        root: Root<'a>,
+        elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, E>
+    where
+        Self: 'a,
+    {
+        E::retain_vec(root, elements)
     }
 }
 
@@ -233,6 +297,17 @@ impl<'a, E: RootedVecElement<'a>> TryFromRoot<'a> for Option<Vec<E>> {
         } else {
             E::vec_from_root(root).map(Some)
         }
+    }
+
+    fn __mx_retain(
+        root: Root<'a>,
+        elements: &mut Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, E>
+    where
+        Self: 'a,
+    {
+        let rows = (!root.get().is_nil()).then(|| E::retain_vec(root, elements));
+        move || rows.map(|finish| finish()).transpose()
     }
 }
 
@@ -280,6 +355,33 @@ where
     })
 }
 
+fn retain_list<'a, T: TryFromRoot<'a> + 'a>(
+    root: Root<'a>,
+    elements: &mut Elements<'a>,
+) -> impl FnOnce() -> Result<Vec<T>, SexpError> + 'a + use<'a, T>
+where
+    T::Error: Into<SexpError>,
+{
+    let rows = super::map_vecsxp_with(root.get(), |_, child| {
+        Ok(T::__mx_retain(
+            unsafe { root.protect_child(child) },
+            elements,
+        ))
+    });
+    move || {
+        let rows = rows?;
+        let mut values = Vec::with_capacity(rows.len());
+        let mut errors = super::ElementErrors::default();
+        for (index, finish) in rows.into_iter().enumerate() {
+            match finish() {
+                Ok(value) => values.push(value),
+                Err(error) => errors.push(index, error.into()),
+            }
+        }
+        errors.into_result(values, "element")
+    }
+}
+
 /// List elements: native references (for the native types that have a raw
 /// reference conversion), and vectors of any element, nested to any depth.
 macro_rules! list_elements {
@@ -294,6 +396,11 @@ macro_rules! list_elements {
 
             fn vec_from_root(root: Root<$life>) -> Result<Vec<Self>, SexpError> {
                 rooted_list(root)
+            }
+
+            fn retain_vec(root: Root<$life>, elements: &mut Elements<$life>) -> impl FnOnce() -> Result<Vec<Self>, SexpError> + $life + use<$life, $param>
+            where Self: $life {
+                retain_list(root, elements)
             }
         }
     )*};

@@ -241,6 +241,24 @@ fn optional_native_scalar<'call, T: RNativeType, R: TryFromSexp<Error = SexpErro
     }
 }
 
+// An ordinary list already traces every referenced vector and can keep the
+// direct conversion's range preflight. An ALTREP list can return a different
+// vector each time. Retain the checked children and materialize only those.
+macro_rules! prepare_reference_list {
+    ($element:ty) => {
+        fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+        where
+            Self: 'call,
+        {
+            if root.get().type_of() == SEXPTYPE::VECSXP && root.get().is_altrep() {
+                crate::from_r::prepared::rows::<$element>(root, "element")
+            } else {
+                Prepared::Undecided(Self::NATIVE_BORROW)
+            }
+        }
+    };
+}
+
 macro_rules! impl_ref_conversions_for {
     ($t:ty) => {
         impl<'a> TryFromSexp for &'a $t {
@@ -391,6 +409,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<&'a $t> {
             call_borrow!();
+            prepare_reference_list!(&'a $t);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a $t as TryFromSexp>::NATIVE_BORROW);
 
@@ -403,6 +422,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<Option<&'a $t>> {
             call_borrow!();
+            prepare_reference_list!(Option<&'a $t>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a $t> as TryFromSexp>::NATIVE_BORROW);
 
@@ -422,6 +442,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<&'a mut $t> {
             call_borrow!();
+            prepare_reference_list!(&'a mut $t);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut $t as TryFromSexp>::NATIVE_BORROW);
 
@@ -437,6 +458,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut $t>> {
             call_borrow!();
+            prepare_reference_list!(Option<&'a mut $t>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut $t> as TryFromSexp>::NATIVE_BORROW);
 
@@ -451,6 +473,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<&'a [$t]> {
             call_borrow!();
+            prepare_reference_list!(&'a [$t]);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a [$t] as TryFromSexp>::NATIVE_BORROW);
 
@@ -465,6 +488,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<Option<&'a [$t]>> {
             call_borrow!();
+            prepare_reference_list!(Option<&'a [$t]>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a [$t]> as TryFromSexp>::NATIVE_BORROW);
 
@@ -485,6 +509,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<&'a mut [$t]> {
             call_borrow!();
+            prepare_reference_list!(&'a mut [$t]);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut [$t] as TryFromSexp>::NATIVE_BORROW);
 
@@ -500,6 +525,7 @@ macro_rules! impl_ref_conversions_for {
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut [$t]>> {
             call_borrow!();
+            prepare_reference_list!(Option<&'a mut [$t]>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut [$t]> as TryFromSexp>::NATIVE_BORROW);
 

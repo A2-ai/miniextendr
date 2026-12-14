@@ -1,7 +1,6 @@
 //! Native vector borrow metadata and pre-conversion alias checks.
 
 use super::prepared::Input;
-use crate::gc_protect::ProtectScope;
 use crate::{R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE, SexpExt};
 
 /// A container's prepared borrows in element order. Each input is the one
@@ -153,8 +152,6 @@ impl NativeBorrow {
     }
 
     /// Whether any conversion here may need to select an `Either` arm.
-    /// Homogeneous list levels keep the element's shape. A choice argument
-    /// already has its arm picked by the input type.
     pub const fn selects(borrow: Option<Self>) -> bool {
         let Some(borrow) = borrow else { return false };
         match borrow.shape {
@@ -171,6 +168,25 @@ impl NativeBorrow {
             }
             BorrowShape::Vector { .. } | BorrowShape::ChoiceOr(_) => false,
         }
+    }
+
+    /// Can this conversion borrow an element of an R list? A list may
+    /// produce a fresh, uncached object at every access, even if its only
+    /// borrowed element is shared and the call needs no alias check.
+    pub const fn reads_list(borrow: Option<Self>) -> bool {
+        let Some(borrow) = borrow else { return false };
+        borrow.list_depth > 0
+            || match borrow.shape {
+                BorrowShape::Tuple(_) => true,
+                BorrowShape::Either(arms) => Self::reads_list(arms[0]) || Self::reads_list(arms[1]),
+                BorrowShape::ChoiceOr(right) => Self::reads_list(*right),
+                BorrowShape::Vector { .. } => false,
+            }
+    }
+
+    /// The two reasons to prepare: learn an arm, or retain transient children.
+    pub const fn may_prepare(borrow: Option<Self>) -> bool {
+        Self::selects(borrow) || Self::reads_list(borrow)
     }
 
     /// Forward an element conversion through one R list level.
@@ -313,6 +329,30 @@ pub fn needs_check(borrows: &[Option<NativeBorrow>]) -> bool {
     false
 }
 
+/// A borrowed list can require retention even without a competing argument.
+#[doc(hidden)]
+pub fn needs_guard(borrows: &[Option<NativeBorrow>]) -> bool {
+    borrows.iter().copied().any(NativeBorrow::reads_list) || needs_check(borrows)
+}
+
+/// A raw list read cannot retain a transient element through the call.
+/// Inspect only ordinary lists, stopping *before* an ALTREP Elt callback.
+/// Do not ask for a leaf's length or data pointer to answer this question.
+unsafe fn transient(sexp: SEXP, borrow: Option<NativeBorrow>, selected: Selected<'_>) -> bool {
+    let Some(borrow) = borrow else { return false };
+    NativeBorrow::reads_list(Some(borrow))
+        && unsafe {
+            visit_argument(
+                sexp,
+                borrow,
+                selected,
+                true,
+                &mut Vec::new(),
+                &mut |_, _, _| false,
+            )
+        }
+}
+
 /// Reject every conflicting argument pair before any Rust borrow is constructed.
 ///
 /// An `Either` anywhere in the metadata is checked against both arms. A
@@ -346,6 +386,15 @@ pub unsafe fn assert_prepared<const N: usize>(
     selected: [Selected<'_>; N],
 ) {
     let mut errors = Vec::new();
+    // Undecided arms and custom conversions can still require an unprepared
+    // list read. A second Elt need not return the object checked here.
+    for (i, &(sexp, name)) in args.iter().enumerate() {
+        assert!(
+            !unsafe { transient(sexp, borrows[i], selected[i]) },
+            "parameter `{name}` cannot borrow unprepared ALTREP list elements; pass an ordinary list \
+             (an `Either` whose arm is not known before conversion is checked against both arms)"
+        );
+    }
     unsafe {
         for_each_conflict(&args, &borrows, &selected, false, |i, j| {
             errors.push(message(&args, &borrows, &selected, i, j))
@@ -367,7 +416,8 @@ pub unsafe fn assert_prepared<const N: usize>(
 /// marked arguments: the wrapper prepares them, replaces their metadata with
 /// what the prepared conversion borrows, and calls [`assert_prepared`],
 /// which then reports every conflict that remains. With nothing marked, every
-/// conflict found has already been raised.
+/// conflict found has already been raised. An argument that may borrow a
+/// transient list element must prepare even without an alias conflict.
 ///
 /// # Safety
 ///
@@ -377,7 +427,7 @@ pub unsafe fn assert_or_select<const N: usize>(
     args: [(SEXP, &str); N],
     borrows: [Option<NativeBorrow>; N],
 ) -> [bool; N] {
-    let mut select = [false; N];
+    let mut select = std::array::from_fn(|i| unsafe { transient(args[i].0, borrows[i], None) });
     let mut errors = Vec::new();
     unsafe {
         for_each_conflict(&args, &borrows, &[None; N], true, |i, j| {
@@ -433,14 +483,14 @@ unsafe fn for_each_conflict<const N: usize>(
                     args[i].0,
                     a,
                     selected[i],
-                    select_a,
+                    false,
                     &mut path_a,
                     &mut |leaf_a, indices_a, borrow_a| {
                         visit_argument(
                             args[j].0,
                             b,
                             selected[j],
-                            select_b,
+                            false,
                             &mut path_b,
                             &mut |leaf_b, indices_b, borrow_b| {
                                 if (same_arg && !check_pair(indices_a, indices_b, selected[i]))
@@ -529,17 +579,17 @@ unsafe fn visit_argument(
     sexp: SEXP,
     borrow: NativeBorrow,
     selected: Selected<'_>,
-    require_stable: bool,
+    lists_only: bool,
     path: &mut Vec<R_xlen_t>,
     visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
 ) -> bool {
     let Some(inputs) = selected else {
-        return unsafe { visit_leaves(sexp, borrow, require_stable, path, visit) };
+        return unsafe { visit_leaves(sexp, borrow, lists_only, path, visit) };
     };
     for (index, input) in inputs.iter().enumerate() {
         path.push(R_xlen_t::try_from(index).unwrap());
         let found =
-            unsafe { visit_leaves(input.root.get(), input.borrow, require_stable, path, visit) };
+            unsafe { visit_leaves(input.root.get(), input.borrow, lists_only, path, visit) };
         path.pop();
         if found {
             return true;
@@ -548,8 +598,7 @@ unsafe fn visit_argument(
     false
 }
 
-/// Keep each current ALTREP/list element rooted while the other argument is
-/// visited. Protection depth follows type nesting, not the number of elements.
+/// Visit native leaves, or just look for a list whose elements need retaining.
 ///
 /// A plain vector, the common argument, is visited here; every other shape
 /// goes to [`visit_nested`], kept out of line so this stays small enough to
@@ -558,18 +607,19 @@ unsafe fn visit_argument(
 unsafe fn visit_leaves(
     sexp: SEXP,
     borrow: NativeBorrow,
-    require_stable: bool,
+    lists_only: bool,
     path: &mut Vec<R_xlen_t>,
     visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
 ) -> bool {
     if borrow.list_depth == 0
         && let BorrowShape::Vector { sexptype, .. } = borrow.shape
     {
-        return sexp.type_of() == sexptype
+        return !lists_only
+            && sexp.type_of() == sexptype
             && borrow.accepts_length(sexp.xlength())
             && visit(sexp, path, borrow);
     }
-    unsafe { visit_nested(sexp, borrow, require_stable, path, visit) }
+    unsafe { visit_nested(sexp, borrow, lists_only, path, visit) }
 }
 
 /// [`visit_leaves`] for a list, a tuple or an `Either`.
@@ -577,7 +627,7 @@ unsafe fn visit_leaves(
 unsafe fn visit_nested(
     sexp: SEXP,
     borrow: NativeBorrow,
-    require_stable: bool,
+    lists_only: bool,
     path: &mut Vec<R_xlen_t>,
     visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
 ) -> bool {
@@ -589,14 +639,14 @@ unsafe fn visit_nested(
                 return arms
                     .iter()
                     .flatten()
-                    .any(|arm| unsafe { visit_leaves(sexp, *arm, require_stable, path, visit) });
+                    .any(|arm| unsafe { visit_leaves(sexp, *arm, lists_only, path, visit) });
             }
             BorrowShape::ChoiceOr(right) => {
                 if sexp.type_of() == SEXPTYPE::STRSXP || sexp.is_factor() {
                     return false;
                 }
                 return right.is_some_and(|right| unsafe {
-                    visit_leaves(sexp, right, require_stable, path, visit)
+                    visit_leaves(sexp, right, lists_only, path, visit)
                 });
             }
             BorrowShape::Tuple(_) => {}
@@ -609,8 +659,19 @@ unsafe fn visit_nested(
     // prepare once and retain each child. Second pass: if an undecided
     // arm still needs to read a list, its children have no stable identity
     // to check. Keep that conflict instead of checking a temporary copy.
-    if require_stable && sexp.is_altrep() {
+    if sexp.is_altrep() {
         return true;
+    }
+    // One ordinary list of native vectors, often thousands of elements:
+    // none of its children could themselves be a borrowed list.
+    if lists_only
+        && borrow.list_depth == 1
+        && !NativeBorrow::reads_list(Some(NativeBorrow {
+            list_depth: 0,
+            ..borrow
+        }))
+    {
+        return false;
     }
     let length = sexp.xlength();
     if borrow.list_depth == 0
@@ -635,10 +696,13 @@ unsafe fn visit_nested(
             };
             field
         };
-        let scope = unsafe { ProtectScope::new() };
-        let child = unsafe { scope.protect(sexp.vector_elt(index)).get() };
+        if lists_only && !NativeBorrow::reads_list(Some(child_borrow)) {
+            continue;
+        }
+        // This is an ordinary list; the parent roots the child.
+        let child = sexp.vector_elt(index);
         path.push(index);
-        let found = unsafe { visit_leaves(child, child_borrow, require_stable, path, visit) };
+        let found = unsafe { visit_leaves(child, child_borrow, lists_only, path, visit) };
         path.pop();
         if found {
             return true;
