@@ -64,6 +64,8 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 
+use crate::thread::WorkerNotification;
+
 // region: raise_rust_condition_via_stop — Approach 3 for ALTREP RUnwind path
 
 /// Raise the R condition for a tagged condition value by evaluating the
@@ -372,6 +374,7 @@ impl Drop for RUnwind {
 /// A worker cannot wait for the main thread to receive: it may be joining
 /// that worker. The usual drop fits in this channel without allocation.
 static RELEASE_SENDER: OnceLock<SyncSender<SEXP>> = OnceLock::new();
+static RELEASE_NOTIFIED: WorkerNotification = WorkerNotification::new();
 thread_local! {
     static RELEASE_RECEIVER: OnceCell<Receiver<SEXP>> = const { OnceCell::new() };
 }
@@ -400,7 +403,9 @@ pub(crate) fn open_release_channel() {
 pub(crate) unsafe fn release_preserved(object: SEXP) {
     if crate::is_r_main_thread() {
         unsafe { sys::R_ReleaseObject(object) };
-    } else if !RELEASE_SENDER
+        return;
+    }
+    if !RELEASE_SENDER
         .get()
         .is_some_and(|tx| tx.try_send(object).is_ok())
     {
@@ -410,23 +415,22 @@ pub(crate) unsafe fn release_preserved(object: SEXP) {
             .unwrap_or_else(PoisonError::into_inner)
             .push(object);
     }
+    RELEASE_NOTIFIED.notify();
 }
 
 /// Only the thread that initialized R has a receiver. Detach the overflow
-/// batch before releasing anything, so workers can keep transferring roots.
+/// batch before releasing its entries, so workers can keep transferring roots.
 pub(crate) fn release_pending_roots() {
-    RELEASE_RECEIVER.with(|cell| {
-        if let Some(rx) = cell.get() {
-            for object in rx.try_iter() {
-                // SAFETY: receiving takes ownership of that preserved entry.
+    RELEASE_NOTIFIED.drain(&RELEASE_RECEIVER, |rx| {
+        for object in rx.try_iter() {
+            // SAFETY: receiving takes ownership of that preserved entry.
+            unsafe { sys::R_ReleaseObject(object) };
+        }
+        if let Some(overflow) = RELEASE_OVERFLOW.get() {
+            let batch =
+                std::mem::take(&mut *overflow.lock().unwrap_or_else(PoisonError::into_inner));
+            for object in batch {
                 unsafe { sys::R_ReleaseObject(object) };
-            }
-            if let Some(overflow) = RELEASE_OVERFLOW.get() {
-                let batch =
-                    std::mem::take(&mut *overflow.lock().unwrap_or_else(PoisonError::into_inner));
-                for object in batch {
-                    unsafe { sys::R_ReleaseObject(object) };
-                }
             }
         }
     });

@@ -140,6 +140,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::SEXP;
 use crate::condition::{ConditionKind, RCondition, RConditionData};
+use crate::thread::WorkerNotification;
 
 // region: Queue
 
@@ -161,6 +162,7 @@ const CHANNEL_CAPACITY: usize = 1024;
 
 /// Sending end of the channel from other threads. Any thread sends on it.
 static SENDER: OnceLock<SyncSender<RCondition>> = OnceLock::new();
+static NOTIFIED: WorkerNotification = WorkerNotification::new();
 
 /// Conditions dropped because the channel was full (or not open yet), since
 /// the main thread last received.
@@ -309,6 +311,7 @@ pub fn defer(condition: RCondition) {
         if !sent {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
+        NOTIFIED.notify();
     }
 }
 
@@ -325,25 +328,23 @@ fn push(condition: RCondition) {
 /// Called before the queue is read or cut back ([`take_pending`],
 /// [`discard`]), not by [`mark`]: what arrived belongs to the call that reads
 /// next, not to the queue below a new mark, which no call would take.
-fn receive() {
-    RECEIVER.with(|cell| {
-        let Some(rx) = cell.get() else { return };
-        PENDING.with_borrow_mut(|queue| {
-            // Bounded: other threads keep sending while this runs.
-            queue.extend(rx.try_iter().take(CHANNEL_CAPACITY));
-            // After the conditions kept: a full channel drops the newest.
-            let dropped = DROPPED.swap(0, Ordering::Relaxed);
-            if dropped > 0 {
-                queue.push(RCondition {
-                    kind: ConditionKind::Warning,
-                    message: format!(
-                        "{dropped} deferred conditions from other threads dropped due to \
-                         queue overflow"
-                    ),
-                    ..Default::default()
-                });
-            }
-        });
+fn receive(queue: &mut Vec<RCondition>) {
+    NOTIFIED.drain(&RECEIVER, |rx| {
+        // One capacity covers everything queued before the flag was
+        // cleared. Workers that refill it notify the next drain.
+        queue.extend(rx.try_iter().take(CHANNEL_CAPACITY));
+        // After the conditions kept: a full channel drops the newest.
+        let dropped = DROPPED.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            queue.push(RCondition {
+                kind: ConditionKind::Warning,
+                message: format!(
+                    "{dropped} deferred conditions from other threads dropped due to \
+                     queue overflow"
+                ),
+                ..Default::default()
+            });
+        }
     });
 }
 
@@ -362,8 +363,8 @@ pub(crate) fn take_pending(mark: usize) -> Vec<RCondition> {
     if SUPPRESSED.get() != 0 {
         return Vec::new();
     }
-    receive();
     PENDING.with_borrow_mut(|queue| {
+        receive(queue);
         if queue.len() <= mark {
             Vec::new()
         } else {
@@ -375,8 +376,10 @@ pub(crate) fn take_pending(mark: usize) -> Vec<RCondition> {
 /// Discard conditions whose Rust/R call was abandoned by an R longjmp.
 pub(crate) fn discard(mark: usize) {
     if SUPPRESSED.get() == 0 {
-        receive();
-        PENDING.with_borrow_mut(|queue| queue.truncate(mark));
+        PENDING.with_borrow_mut(|queue| {
+            receive(queue);
+            queue.truncate(mark);
+        });
     }
 }
 
