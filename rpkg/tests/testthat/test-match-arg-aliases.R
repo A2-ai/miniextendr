@@ -56,9 +56,27 @@ test_that("the formal and the usage list the choices only", {
   shade <- rd_text("match_arg_alias_shade.Rd")
   expect_match(shade, "match_arg_alias_shade(color = c(\"red\", \"gray\", \"blue\"))", fixed = TRUE)
   expect_false(grepl("grey", shade, fixed = TRUE))
-  # The class page's generated choice text too.
+  # Explicit @param text wins even when the enum has variant docs.
+  expect_match(shade, "\\item{color}{A colour.}", fixed = TRUE)
+  expect_false(grepl("Highlight a warning.", shade, fixed = TRUE))
+
+  # A missing @param lists the canonical choices in formal order. Blue
+  # has no description, and the default of color places gray first.
+  red <- '\\item \\verb{"red"} Highlight a warning.'
+  gray <- '\\item \\verb{"gray"} Use a neutral shade at 50\\verb{%} brightness.'
+  blue <- '\\item \\verb{"blue"}'
+  contains <- rd_text("match_arg_palette_contains.Rd")
+  expect_match(contains, paste(gray, red, blue), fixed = TRUE)
+  expect_match(contains, paste(red, gray, blue), fixed = TRUE)
+  expect_match(contains, "One or more of the following.", fixed = TRUE)
+  expect_false(grepl("grey", contains, fixed = TRUE))
+  expect_true(match_arg_palette_contains(colors = "grey"))
+  expect_false(match_arg_palette_contains(colors = c("red", "blue")))
+
+  # The class constructor and its method each have a nested choice list.
   palette <- rd_text("AliasPalette.Rd")
-  expect_match(palette, "One of \"red\", \"gray\", \"blue\".", fixed = TRUE)
+  lists <- gregexpr(paste(red, gray, blue), palette, fixed = TRUE)[[1L]]
+  expect_length(lists, 2L)
   expect_false(grepl("grey", palette, fixed = TRUE))
   # A listed alias is named by the errors, not by the usage.
   route <- rd_text("match_arg_alias_route.Rd")

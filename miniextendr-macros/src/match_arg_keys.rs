@@ -135,6 +135,7 @@ pub(crate) fn choices_entry_tokens(
             ::miniextendr_api::registry::MatchArgChoicesEntry {
                 placeholder: #placeholder,
                 choices: <#choices_ty as ::miniextendr_api::match_arg::MatchArg>::CHOICES,
+                choice_docs: <#choices_ty as ::miniextendr_api::match_arg::MatchArg>::CHOICE_DOCS,
                 preferred_default: #preferred_default,
                 aliases_placeholder: #aliases_placeholder,
                 aliases: <#choices_ty as ::miniextendr_api::match_arg::MatchArg>::ALIASES,

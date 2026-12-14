@@ -884,6 +884,13 @@ fn leading_prose_from_attrs(attrs: &[syn::Attribute], links: ProseLinks) -> Opti
     })
 }
 
+/// Leading variant prose for a generated choice list. Use the same link
+/// policy as the enclosing crate's other generated descriptions, and keep
+/// roxygen tags on the variant out of the parameter text.
+pub(crate) fn choice_description(attrs: &[syn::Attribute]) -> Option<String> {
+    leading_prose_from_attrs(attrs, crate::crate_config::roxygen_prose_links())
+}
+
 /// An explicit tag with the `links` of its text neutralized: the rustdoc-only
 /// ones ([`Neutralize::RustdocOnly`]), or all of them in a block that renders
 /// no page ([`Neutralize::AllLinks`]). A code tag ([`CODE_TAGS`]) stays as

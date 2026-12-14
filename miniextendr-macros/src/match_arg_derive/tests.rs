@@ -16,8 +16,31 @@ fn test_simple_derive() {
     assert!(code.contains("Safe"));
     assert!(code.contains("Debug"));
     assert!(code.contains("CHOICES"));
+    assert!(!code.contains("CHOICE_DOCS"));
     assert!(code.contains("from_choice"));
     assert!(code.contains("to_choice"));
+}
+
+#[test]
+fn choice_docs_follow_canonical_names_and_stop_at_tags() {
+    let input: DeriveInput = syn::parse_quote! {
+        #[match_arg(rename_all = "snake_case")]
+        enum Mode {
+            /// Save time.
+            #[match_arg(alias = "quick")]
+            FastMode,
+            /// Check each value.
+            /// @details Not a parameter description.
+            #[match_arg(rename = "checked")]
+            SafeMode,
+            NoDocs,
+        }
+    };
+    let code = derive_match_arg(input).unwrap().to_string();
+    assert!(code.contains(r#"("fast_mode" , "Save time.")"#));
+    assert!(code.contains(r#"("checked" , "Check each value.")"#));
+    assert!(!code.contains("Not a parameter description"));
+    assert!(!code.contains(r#"("no_docs" ,"#));
 }
 
 #[test]
