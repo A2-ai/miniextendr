@@ -3,6 +3,7 @@
 \name{use_check_workflow}
 \alias{use_check_workflow}
 \alias{use_rust_workflow}
+\alias{use_webr_workflow}
 \title{Add GitHub Actions checks to a Rust monorepo}
 \usage{
 use_check_workflow(
@@ -13,6 +14,13 @@ use_check_workflow(
 )
 
 use_rust_workflow(
+  path = ".",
+  rpkg_subdir = NULL,
+  crate_name = NULL,
+  overwrite = FALSE
+)
+
+use_webr_workflow(
   path = ".",
   rpkg_subdir = NULL,
   crate_name = NULL,
@@ -44,6 +52,12 @@ syncs the project and checks a vendored source package.
 \code{use_rust_workflow()} writes \code{.github/workflows/rust.yml}. It checks
 formatting in both Cargo workspaces and runs Clippy and tests on the
 root workspace. It does not need rv.
+
+\code{use_webr_workflow()} writes \code{.github/workflows/webr.yml}. It checks
+the Rust library for wasm32 on pull requests. Add the \code{webr} label to
+run the native and WebAssembly installs and the Node smoke test, including
+any \code{tests/testthat} suite. Pushes to \code{main} and manual runs do both.
+The workflow uses the public webR image and does not need rv.
 }
 \seealso{
 \code{\link[=use_release_workflow]{use_release_workflow()}}

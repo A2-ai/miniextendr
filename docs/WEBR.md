@@ -602,6 +602,28 @@ host's native copy (see "Two R installations" above). A package built with S7
 fails with `Can't find property <S7_generic>@dispatch_args`. The floor turns
 that into a clean refusal to load. Keep the host's S7 at 1.0.0 or later too.
 
+## GitHub Actions for your monorepo
+
+Run `minirextendr::use_webr_workflow()` at the workspace root and commit
+`.github/workflows/webr.yml`. Set `rpkg_subdir` for nested bindings and
+`crate_name` to choose between library packages in a virtual workspace.
+
+The workflow checks your core Rust library for `wasm32-unknown-emscripten`
+on pull requests. Add the `webr` label, push to `main` or dispatch the
+workflow manually to run the full build in the public webR container.
+The native install writes the registry and R wrappers. The same container
+cross-compiles the package and loads it in a fresh Node session.
+
+The smoke test installs non-base Imports and Depends from the wasm
+repositories. If you have `tests/testthat`, it also installs testthat
+and runs the suite against the installed package with `NOT_CRAN=true`.
+Test failures fail the job. Add any extra system libraries or test-only
+dependencies your package needs to the workflow.
+
+On pushes to `main` and manual runs, miniextendr's own CI scaffolds a fresh
+`mxmono` package and runs the native install, wasm install and Node smoke
+steps from the generated workflow, including a testthat check of `mxmono::add()`.
+
 ## CI
 
 `.github/workflows/webr.yml` runs three tiers plus two scaffold legs (#1259
