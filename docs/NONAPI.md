@@ -292,7 +292,8 @@ machine from `DESCRIPTION`'s R floor. A crate whose build script doesn't call
 crate, which gets no `DEP_*` variables) has none of these cfgs.
 
 To add a version, append it to `R_VERSION_CFGS` in `miniextendr-api/build.rs`.
-Test both sides: CI runs `R CMD check` on R 4.4 and release on every PR, and
-on oldrel too on main or when the PR carries the `oldrel` label (add it to a
-PR that touches these cfgs). The lint job compiles the newest side.
+Test both sides. CI checks R 4.4 and release on PRs that change R inputs.
+Add the `oldrel` label to any PR that touches these cfgs. CI also checks
+oldrel on the weekly schedule, `v*` tags and manual dispatch.
+The lint job compiles the newest side.
 

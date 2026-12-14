@@ -6,7 +6,7 @@ on:
     # new push: `run-e2e` (r-roundtrip-e2e), `heap-check` (the MALLOC_CHECK_
     # rounds in r-tests), `gc-stress` (r-stress-tests), `windows`
     # (r-check-windows), `msrv` (msrv), and the R version aliases `oldrel`, `devel` and
-    # `next` (an extra r-check-linux leg; see the `changes` job). The default
+    # `next`. `full-ci` adds oldrel and devel (see `changes`). The default
     # activity types (opened/synchronize/reopened) cover everything else.
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
@@ -21,11 +21,10 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Only PRs cancel their superseded runs. Main-push runs queue instead:
-  # with cancel-on-main, every merge cancelled the previous merge's run, so
-  # on busy days the main-tip guard (heap-check, devel/oldrel legs) never
-  # actually completed (observed 2026-07-10: all recent main runs cancelled).
+  # Group PRs by number and pushes by ref. GitHub keeps only one pending
+  # run per group, so give each scheduled and manual run its own slot even
+  # when it targets main. Only PRs cancel a superseded run in progress.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   # A triage label can queue a check, but must not interrupt one in progress.
   cancel-in-progress: >-
     ${{ github.event_name == 'pull_request' &&
@@ -230,6 +229,7 @@ jobs:
       minirextendr: ${{ steps.filter.outputs.minirextendr || 'true' }}
       docs: ${{ steps.filter.outputs.docs || 'true' }}
       r_check_matrix: ${{ steps.r-check-matrix.outputs.matrix }}
+      extended_r: ${{ steps.r-check-matrix.outputs.extended }}
     steps:
       - name: Read current PR labels
         id: labels
@@ -243,20 +243,22 @@ jobs:
       # The R versions r-check-linux checks. Every run checks the minimum
       # supported R (4.4); the current release is checked by cran-check, which
       # ran the same --as-cran check of the same vendored tarball as a release
-      # leg here did (#2343). Pushes, the weekly schedule
-      # and manual runs add oldrel and devel. On a PR, a label named after an
-      # R version alias adds that leg: `oldrel` or `oldrel/N`, `devel`, `next`.
+      # leg here did (#2343). The weekly schedule, v* tags and manual runs
+      # add oldrel, devel, heap rounds and all six GC shards (#2345).
+      # On a PR, pick extra legs by R version alias label (`oldrel` or
+      # `oldrel/N`, `devel`, `next`).
       # rig and r-lib/actions/setup-r spell the aliases the same way, so the
       # label is passed to setup-r as is, and it follows R's yearly releases
-      # without edits here. `full-ci` adds the legs a main push runs.
+      # without edits here. `full-ci` adds oldrel and devel only.
       - name: R CMD check matrix
         id: r-check-matrix
         env:
-          EVENT: ${{ github.event_name }}
+          EXTENDED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
           LABELS: ${{ join(fromJSON(steps.labels.outputs.names || '[]'), ',') }}
         run: |
+          echo "extended=$EXTENDED" >> "$GITHUB_OUTPUT"
           versions=()
-          if [ "$EVENT" != pull_request ]; then
+          if [ "$EXTENDED" = true ]; then
             versions+=(oldrel devel)
           fi
           IFS=',' read -ra labels <<< "$LABELS"
@@ -1071,10 +1073,8 @@ jobs:
     if: needs.changes.outputs.r == 'true'
     strategy:
       fail-fast: false
-      # The `changes` job picks the R versions: the fixed minimum on every PR,
-      # plus oldrel and devel on main, the weekly schedule and manual runs, and
-      # any R version alias label on a PR. The current release is checked by
-      # cran-check (#2343).
+      # `changes` adds versions to the minimum on the weekly schedule, v*
+      # tags, manual runs and labeled PRs. cran-check covers release (#2343).
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.r_check_matrix
           || '[{"r":"4.4"},{"r":"oldrel"},{"r":"devel","allow_failure":true}]') }}
@@ -1506,9 +1506,8 @@ jobs:
     name: R tests / Linux
     runs-on: ubuntu-latest
     # Fast source-mode leg: full suite minus the gctorture-heavy files (those
-    # run in r-stress-tests below: main/cron/dispatch, or the `gc-stress` label
-    # on a PR), plus the heap-check rounds (main/label) and the Valgrind
-    # ALTREP pass. Before the stress split this
+    # run in r-stress-tests below), the Valgrind ALTREP pass, and on extended
+    # runs or `heap-check` PRs the heap rounds. Before the stress split this
     # job bundled everything and had outgrown even a 90-min cap on main pushes
     # (suite 34 min + 3 heap-check rounds = ~140 min -> guaranteed timeout).
     # Without the stress blocks a heap-checked run measured ~75 min at worst
@@ -1516,9 +1515,7 @@ jobs:
     # 60-min cap cancelled it on nearly every main push (#2342). By 2026-11
     # a warm main run took ~70 min (install 8, suite 13, rounds 41) and a cold
     # one passed 90 (install 17, suite 19, rounds 46+: run 45287192444), so
-    # the cap is 120: a cold main run (a flushed cache, a new sccache
-    # version) must still finish. Runs without the rounds (PRs lacking the
-    # `heap-check` label) take ~30 min.
+    # the cap is 120 to accommodate cold runs with the rounds (#2342).
     timeout-minutes: 120
     needs: changes
     if: needs.changes.outputs.r == 'true'
@@ -1606,12 +1603,10 @@ jobs:
 
       - name: Run tests with heap checking (3 rounds)
         # Heap checking (glibc MALLOC_CHECK_, 3 rounds) is the
-        # malloc-discipline guard. Gate it on PRs behind the `heap-check` label
-        # so routine PRs stay fast; still run it unconditionally on
-        # push-to-main, the weekly schedule, and manual dispatch so merged code
-        # keeps its safety net. The rounds skip the stress blocks too, as
-        # MINIEXTENDR_STRESS is unset (~14 min each, a full suite run, not ~35):
-        # heap-check hunts malloc/free corruption across the whole suite, while
+        # malloc-discipline guard. Run it on the weekly schedule, v* tags,
+        # manual dispatch and PRs labeled `heap-check`. The rounds skip the
+        # stress blocks because MINIEXTENDR_STRESS is unset.
+        # Heap checking hunts malloc/free corruption across the suite, while
         # the gctorture blocks have their own dedicated job — running torture
         # under MALLOC_CHECK_ three extra times is what used to push this job
         # past any timeout. It runs after the Valgrind pass, so a timeout here
@@ -1620,8 +1615,8 @@ jobs:
         # doesn't skip the rounds.
         if: >-
           !cancelled() && steps.suite.outcome == 'success' &&
-          (github.event_name != 'pull_request' ||
-          contains(fromJSON(needs.changes.outputs.labels), 'heap-check'))
+          (needs.changes.outputs.extended_r == 'true' ||
+           contains(fromJSON(needs.changes.outputs.labels), 'heap-check'))
         working-directory: rpkg
         shell: bash
         env:
@@ -1645,7 +1640,8 @@ jobs:
   # ===========================================================================
   # R Package: GC-stress tests (gctorture) — sharded
   # ===========================================================================
-  # Run opt-in stress tests for R changes on main and on labelled PRs.
+  # Run all six shards on the weekly schedule, v* tags, manual dispatch
+  # and R changes on PRs labeled `gc-stress` (#2345).
   # Each shard takes a slice of the dynamic no-arg sweep. The explicit
   # fixture groups and the other stress-gated files each run in one shard.
   r-stress-tests:
@@ -1655,7 +1651,7 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.r == 'true' &&
-      (github.event_name != 'pull_request' ||
+      (needs.changes.outputs.extended_r == 'true' ||
        contains(fromJSON(needs.changes.outputs.labels), 'gc-stress'))
     strategy:
       fail-fast: false
@@ -1786,7 +1782,7 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
       # MINIEXTENDR_STRESS stays unset: gctorture coverage lives in the
-      # sharded r-stress-tests job + nightly.
+      # sharded r-stress-tests job and the manual full sweep.
 
     steps:
       - uses: actions/checkout@v7
