@@ -21,8 +21,10 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
         return;
     };
     for (path, data) in &index.file_data {
-        for link in &data.doc_pkg_links {
-            if (link.leading_prose && !index.prose_links_keep) || description.resolves(&link.pkg) {
+        for link in &data.doc_links.packages {
+            if (link.leading_prose && index.prose_links_keep != Some(true))
+                || description.resolves(&link.pkg)
+            {
                 continue;
             }
             diagnostics.push(

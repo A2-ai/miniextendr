@@ -14,7 +14,7 @@ use syn::visit::{self, Visit};
 
 use crate::crate_root::CrateRoot;
 use crate::description::{self, Description};
-use crate::doc_links::{self, PkgLink};
+use crate::doc_links::{self, DocLinks};
 use crate::helpers::{
     extract_cfg_attrs, extract_path_attr, extract_roxygen_tags, has_derive, has_miniextendr_attr,
     impl_type_name, is_altrep_struct, parse_miniextendr_impl_attrs,
@@ -218,9 +218,8 @@ pub struct FileData {
     /// Raw SEXPs used after another R allocation (binding, line). MXL306.
     pub transient_sexps: Vec<(String, usize)>,
 
-    /// `pkg::topic` links in the roxygen-bound doc text of `#[miniextendr]`
-    /// items. (MXL204)
-    pub doc_pkg_links: Vec<PkgLink>,
+    /// Links in the roxygen-bound doc text of `#[miniextendr]` items (MXL204, MXL206).
+    pub doc_links: DocLinks,
 
     // R reserved-word parameter names
     /// Maps fn/method name → list of (param_name, line) for params that are R reserved words.
@@ -241,8 +240,8 @@ pub struct CrateIndex {
     /// of one ([`description::locate`]).
     pub description: Option<Description>,
     /// `roxygen_prose_links = "keep"` in `[package.metadata.miniextendr]`:
-    /// leading prose then reaches roxygen2 with its links.
-    pub prose_links_keep: bool,
+    /// leading prose then reaches roxygen2 with its links. `None` means unset.
+    pub prose_links_keep: Option<bool>,
 }
 
 /// Why [`CrateIndex::build`] failed, with the source files it had found.
@@ -578,7 +577,7 @@ fn extract_param_names(sig: &syn::Signature) -> Vec<(String, usize)> {
     params
 }
 
-/// Record the `pkg::topic` links in the docs of a `#[miniextendr]` item and,
+/// Record the links in the docs of a `#[miniextendr]` item and,
 /// for an impl block, of its methods.
 ///
 /// A block that renders no help page hands roxygen2 no links: the macro
@@ -586,7 +585,7 @@ fn extract_param_names(sig: &syn::Signature) -> Vec<(String, usize)> {
 /// `@noRd`, a `noexport` fn, and an impl block (with all its methods) under
 /// `@noRd` or a plain `noexport`, by the macro's rules: `internal`, or on an
 /// inherent impl the `@keywords internal` tag, keeps the page.
-fn collect_doc_pkg_links(item: &Item, data: &mut FileData) {
+fn collect_doc_links(item: &Item, data: &mut FileData) {
     let attrs: &[syn::Attribute] = match item {
         Item::Fn(i) => &i.attrs,
         Item::Impl(i) => &i.attrs,
@@ -599,7 +598,9 @@ fn collect_doc_pkg_links(item: &Item, data: &mut FileData) {
     }
     let flags = parse_miniextendr_impl_attrs(attrs);
     let no_page = match item {
-        Item::Fn(_) => flags.noexport || doc_links::has_tag(attrs, "noRd"),
+        Item::Fn(_) => {
+            flags.noexport || flags.omit_doc_comment || doc_links::has_tag(attrs, "noRd")
+        }
         Item::Impl(item_impl) => {
             doc_links::has_tag(attrs, "noRd")
                 || (flags.noexport
@@ -612,14 +613,15 @@ fn collect_doc_pkg_links(item: &Item, data: &mut FileData) {
     if no_page {
         return;
     }
-    data.doc_pkg_links.extend(doc_links::pkg_links(attrs));
+    data.doc_links
+        .collect(attrs, matches!(item, Item::Fn(_) | Item::Impl(_)));
     if let Item::Impl(item_impl) = item {
         for impl_item in &item_impl.items {
             if let syn::ImplItem::Fn(method) = impl_item
                 && !doc_links::has_tag(&method.attrs, "noRd")
+                && !parse_miniextendr_impl_attrs(&method.attrs).omit_doc_comment
             {
-                data.doc_pkg_links
-                    .extend(doc_links::pkg_links(&method.attrs));
+                data.doc_links.collect(&method.attrs, true);
             }
         }
     }
@@ -628,7 +630,7 @@ fn collect_doc_pkg_links(item: &Item, data: &mut FileData) {
 /// Recursively collect all lint-relevant information from parsed items.
 fn collect_items_recursive(items: &[Item], data: &mut FileData) {
     for item in items {
-        collect_doc_pkg_links(item, data);
+        collect_doc_links(item, data);
         match item {
             Item::Fn(item_fn) if has_miniextendr_attr(&item_fn.attrs) => {
                 let line = item_fn.sig.ident.span().start().line;

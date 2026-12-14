@@ -34,6 +34,8 @@ pub enum LintCode {
     MXL204,
     /// API BLAS/LAPACK enabled without the R package feature that configures its link.
     MXL205,
+    /// A function link in leading prose loses its brackets by default.
+    MXL206,
     // endregion
 
     // region: P2: Safety
@@ -71,6 +73,9 @@ impl LintCode {
             // Runtime-breaking: vctrs constructors returning Self produce EXTPTRSXP
             // which vctrs::new_vctr() rejects; instance-method receivers panic at runtime.
             Self::MXL120 => Severity::Error,
+
+            // Leading function links can be intentional rustdoc links.
+            Self::MXL206 => Severity::Info,
 
             // Everything else is a warning.
             Self::MXL106

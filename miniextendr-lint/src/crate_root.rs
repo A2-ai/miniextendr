@@ -83,15 +83,11 @@ impl fmt::Display for RootOrigin {
     }
 }
 
-/// Whether the crate sets `roxygen_prose_links = "keep"` under
-/// `[package.metadata.miniextendr]`: leading doc prose then keeps its links on
-/// the way to roxygen2. Same line scanner as [`lib_path_from_manifest`]; a
-/// missing, unreadable or malformed value reads as the default (`"strip"`).
-pub(crate) fn prose_links_keep(manifest_dir: &Path) -> bool {
+/// Whether the crate keeps prose links. `None` is the implicit default:
+/// only that case needs MXL206. The macro diagnoses malformed settings.
+pub(crate) fn prose_links_keep(manifest_dir: &Path) -> Option<bool> {
     const KEY: &str = "package.metadata.miniextendr.roxygen_prose_links";
-    let Ok(text) = fs::read_to_string(manifest_dir.join("Cargo.toml")) else {
-        return false;
-    };
+    let text = fs::read_to_string(manifest_dir.join("Cargo.toml")).ok()?;
     let mut table = String::new();
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -115,10 +111,10 @@ pub(crate) fn prose_links_keep(manifest_dir: &Path) -> bool {
             format!("{table}.{key}")
         };
         if full == KEY {
-            return parse_string_value(value.trim()).is_some_and(|v| v == "keep");
+            return Some(parse_string_value(value.trim()).is_some_and(|v| v == "keep"));
         }
     }
-    false
+    None
 }
 
 /// `manifest_dir.join(path)` without `.` components, so `path = "./lib.rs"`

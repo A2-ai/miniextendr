@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Leading prose links target Rust items. Put R links in explicit roxygen tags.
+[package.metadata.miniextendr]
+roxygen_prose_links = "strip"
+
 # Make this a standalone workspace (prevents inheriting from parent).
 # `satellite/` is a path dependency with its own sealed workspace — exclude it
 # so cargo doesn't treat it as a nested member.

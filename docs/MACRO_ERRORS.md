@@ -46,6 +46,12 @@ written.
 | **MXL203** | `internal` + `noexport` redundancy | Remove `noexport` and keep `internal`, which already suppresses `@export` (the function macro rejects the pair too) |
 | **MXL204** | Doc link `[pkg::topic]` into an R package that is neither the package itself, a `DESCRIPTION` dependency, nor shipped with R | For a Rust item, write `[text][crate::path]`; for an R package, add it to `DESCRIPTION` |
 
+### Notes
+
+| Code | Description | Fix |
+|------|-------------|-----|
+| **MXL206** | The default setting strips a function link such as `[other_fn()]` or `[stats::median()]` from [leading prose](MINIEXTENDR_ATTRIBUTE.md#links-in-leading-prose) | Write the prose under `@description` or set `roxygen_prose_links = "keep"` in `[package.metadata.miniextendr]`. Set `"strip"` explicitly if the link is for rustdoc. |
+
 ### Warnings (P2: safety)
 
 | Code | Description | Fix |
