@@ -40,7 +40,8 @@ use std::fmt::Write as _;
 // 4: Trait vtable symbols preserve crate, trait and type spelling (#1778).
 // 5: Runtime receiver classes for package-defined no-handle conditions.
 // 6: Built-in ALTREP registrations use Rust paths instead of exported C symbols.
-const GENERATOR_VERSION: u32 = 6;
+// 7: Ambiguous wrapper and vtable symbols use length-prefixed components (#1677).
+const GENERATOR_VERSION: u32 = 7;
 
 /// Pre-extracted, host-side view of one `R_CallMethodDef`.
 ///

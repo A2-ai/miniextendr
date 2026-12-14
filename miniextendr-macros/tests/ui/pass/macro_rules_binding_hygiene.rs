@@ -25,6 +25,10 @@ macro_rules! define_host {
 }
 
 define_host!(SplicedHost, {
+    #[miniextendr(rng)]
+    pub fn call_slot(&self, __miniextendr_call: i32) -> Result<i32, String> {
+        Ok(self.value + __miniextendr_call)
+    }
     pub fn numbered(&self, arg_1: i32, value: i32) -> i32 {
         self.value + arg_1 + value
     }
