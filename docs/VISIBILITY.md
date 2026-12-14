@@ -48,11 +48,13 @@ visibility and help topic. [extendr package guide](https://extendr.rs/rextendr/a
 
 ## The C Symbol Is Always Registered
 
-Every `#[miniextendr]` function — regardless of Rust visibility or export flags —
-produces a `R_CallMethodDef` entry and an R wrapper. This means
-`.Call(C_<crate>_fn_name, ...)` works from any R code inside the package, even for
-non-exported functions. (C symbols are prefixed with the crate's name — `mypkg`
-in the examples below — for webR cross-package uniqueness, see `docs/WEBR.md`.)
+Every `#[miniextendr]` function produces an `R_CallMethodDef` entry and an
+R wrapper, regardless of Rust visibility or export flags. Package code can
+use `.Call(C_<crate>_fn_name, ...)` even for a non-exported function. The
+examples below use the crate name `mypkg`. Check the generated wrapper
+for the exact symbol and arguments. Names such as
+`Grid__size` that could be mistaken for method paths have a
+[length-prefixed spelling](WEBR.md#other-webr-build-constraints).
 
 NAMESPACE controls importability from _outside_ the package. It has no effect on
 `.Call()` visibility within the package itself.
@@ -122,9 +124,9 @@ pub fn add(x: i32, y: i32) -> i32 {
 ```
 
 ```r
-# Generated:
+# Generated, simplified
 #' @export
-add <- function(x, y) .Call(C_mypkg_add, x, y)
+add <- function(x, y) .Call(C_mypkg_add, .call = sys.call(), x, y)
 ```
 
 `add` appears in `NAMESPACE` and is importable by downstream packages.
@@ -153,9 +155,9 @@ pub fn debug_repr(x: i32) -> String {
 ```
 
 ```r
-# Generated:
+# Generated, simplified
 #' @keywords internal
-debug_repr <- function(x) .Call(C_mypkg_debug_repr, x)
+debug_repr <- function(x) .Call(C_mypkg_debug_repr, .call = sys.call(), x)
 ```
 
 `@keywords internal` hides the function from `help.search()` results by default. It remains
@@ -201,8 +203,8 @@ pub fn summarise_widget(x: i32) -> i32 {
 ```
 
 ```r
-# Generated (not exported):
-summarise_widget_impl <- function(x) .Call(C_mypkg_summarise_widget, x)
+# Generated, simplified
+summarise_widget_impl <- function(x) .Call(C_mypkg_summarise_widget, .call = sys.call(), x)
 
 # Hand-written, in R/:
 #' @export

@@ -329,8 +329,9 @@ it). `rpkg/src/rust/build.rs` enforces a related invariant: when building
 for wasm32 it parses the `// generator-version: N` header out of
 `wasm_registry.rs` and panics if it doesn't match the constant mirrored
 from `miniextendr-api/src/wasm_registry_writer.rs::GENERATOR_VERSION`.
-Version 5 records the registered R class for each Rust receiver type, including
-class-name overrides. When the snapshot format changes, bump the writer and
+Version 7 records disambiguated wrapper and vtable symbols. Regenerate older
+snapshots before cross-compiling, since their declarations can refer to a
+different function. When the snapshot format changes, bump the writer and
 the readers in rpkg and both scaffold templates together.
 
 For a downstream
@@ -378,6 +379,12 @@ rig-installed arm64 `R` on `PATH` (see "arm64-native dev image" below).
   (single source of truth: `miniextendr-macros/src/naming.rs`). Registration
   name and linker symbol stay identical, so the generated `wasm_registry.rs`
   keeps reconstructing its `extern` declarations from `R_CallMethodDef.name`.
+  Within a crate, a free function called `Grid__size` and the method
+  `Grid::size` would both produce `C_<crate>_Grid__size`. The method keeps
+  that symbol. The free function gets `C_<crate>_0_10_Grid__size`, where
+  `0` introduces components prefixed by their byte lengths. The same rule
+  protects ambiguous joins in trait and field names, and reserves the
+  `_mx_` family for generated helpers. R-facing names are unchanged.
   **Hand-written `extern "C-unwind"` fns, `#[export_name = "..."]`, and
   `c_symbol = "..."` overrides pass through verbatim**, so if you use them, you
   own their cross-package uniqueness on webR (prefix them with your package

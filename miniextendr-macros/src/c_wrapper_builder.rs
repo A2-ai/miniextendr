@@ -1044,12 +1044,17 @@ impl CWrapperContext {
         );
         let source_loc_doc = crate::source_location_doc(self.fn_ident.span());
 
+        // The private registration has no external consumers. Scope it like
+        // a class block so A_b() and A::b() can both use call_method_def_A_b
+        // despite having distinct linker names (#1677).
         quote! {
-            #[doc = #doc]
-            #[doc = #doc_example]
-            #[doc = #source_loc_doc]
-            #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-            #registration
+            const _: () = {
+                #[doc = #doc]
+                #[doc = #doc_example]
+                #[doc = #source_loc_doc]
+                #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
+                #registration
+            };
         }
     }
 
