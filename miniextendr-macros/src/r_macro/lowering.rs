@@ -1,4 +1,4 @@
-//! Lowering of the call-shaped `r!()` subset to `RCall`-based Rf_lang* construction.
+//! Lowering of the call-shaped `r!()` subset to an `RCall` pairlist.
 //!
 //! # Strategy
 //!
@@ -6,8 +6,8 @@
 //! stream as a **lowerable call**: a single top-level call of the form
 //! `ident(args…)` or `pkg::fn(args…)` whose every argument belongs to the
 //! lowerable atom set (string literals, integer/float literals, symbolic
-//! constants, bare identifiers, nested lowerable calls, or `name = value`
-//! named args).
+//! constants, bare identifiers, interpolated values, nested lowerable calls,
+//! or `name = value` named args).
 //!
 //! When lowerable, the macro emits code that builds the call tree with
 //! `RCall` + literal→SEXP constructors and evaluates it. This avoids the
@@ -31,7 +31,7 @@
 //! - Float literal (`1.5`, `1e3`)
 //! - Symbolic constants: `TRUE`, `FALSE`, `NULL`, `NA`, `NA_integer_`,
 //!   `NA_real_`, `NA_character_`, `NA_complex_`, `Inf`, `NaN`
-//! - Bare identifier (symbol lookup at eval time)
+//! - Bare identifier (symbol lookup at eval time) or `#ident` (a Rust value)
 //! - Nested lowerable call
 //! - Named arg: `name = <atom>`
 //!
@@ -104,12 +104,16 @@ enum LowerAtom {
     NaReal,
     /// `NA_character_` — `SEXP::scalar_string(SEXP::na_string())`
     NaCharacter,
+    /// `NA_complex_` — `SEXP::scalar_complex` with two NA components.
+    NaComplex,
     /// `Inf` — `SEXP::scalar_real(f64::INFINITY)`
     Inf,
     /// `NaN` — `SEXP::scalar_real(f64::NAN)`
     NaN,
     /// Bare identifier (symbol) — `Rf_install` at eval time via RSymbol
     Symbol(String),
+    /// A Rust value already converted and rooted by the enclosing expansion.
+    Interpolated(proc_macro2::Ident),
     /// Nested lowerable call
     Call(Box<LowerCall>),
 }
@@ -277,6 +281,9 @@ fn classify_one_arg(tokens: &[TokenTree]) -> Option<LowerArg> {
 /// Classify a token slice as a lowerable atom.
 fn classify_atom(tokens: &[TokenTree]) -> Option<LowerAtom> {
     match tokens {
+        [TokenTree::Punct(hash), TokenTree::Ident(ident)] if hash.as_char() == '#' => {
+            Some(LowerAtom::Interpolated(ident.clone()))
+        }
         // String literal: `"hello"`
         [TokenTree::Literal(lit)] => {
             let s = lit.to_string();
@@ -338,21 +345,19 @@ fn classify_atom(tokens: &[TokenTree]) -> Option<LowerAtom> {
         }
 
         // Bare identifiers and symbolic constants
-        [TokenTree::Ident(id)] => {
-            Some(match id.to_string().as_str() {
-                "TRUE" => LowerAtom::Bool(true),
-                "FALSE" => LowerAtom::Bool(false),
-                "NULL" => LowerAtom::Null,
-                "NA" => LowerAtom::Na,
-                "NA_integer_" => LowerAtom::NaInteger,
-                "NA_real_" => LowerAtom::NaReal,
-                "NA_character_" => LowerAtom::NaCharacter,
-                "NA_complex_" => return None, // no constructor available
-                "Inf" => LowerAtom::Inf,
-                "NaN" => LowerAtom::NaN,
-                sym => LowerAtom::Symbol(sym.to_string()),
-            })
-        }
+        [TokenTree::Ident(id)] => Some(match id.to_string().as_str() {
+            "TRUE" => LowerAtom::Bool(true),
+            "FALSE" => LowerAtom::Bool(false),
+            "NULL" => LowerAtom::Null,
+            "NA" => LowerAtom::Na,
+            "NA_integer_" => LowerAtom::NaInteger,
+            "NA_real_" => LowerAtom::NaReal,
+            "NA_character_" => LowerAtom::NaCharacter,
+            "NA_complex_" => LowerAtom::NaComplex,
+            "Inf" => LowerAtom::Inf,
+            "NaN" => LowerAtom::NaN,
+            sym => LowerAtom::Symbol(sym.to_string()),
+        }),
 
         // Nested call: ident(args…) or pkg::fn(args…)
         _ => {
@@ -503,6 +508,15 @@ fn emit_atom(atom: &LowerAtom, scope_lets: &mut Vec<TokenStream>) -> TokenStream
                 )
             }
         }
+        LowerAtom::NaComplex => {
+            // R's parser (gram.y) uses NA_REAL for *both* components.
+            quote! {
+                ::miniextendr_api::SEXP::scalar_complex(::miniextendr_api::Rcomplex {
+                    r: ::miniextendr_api::altrep_traits::NA_REAL,
+                    i: ::miniextendr_api::altrep_traits::NA_REAL,
+                })
+            }
+        }
         LowerAtom::Inf => {
             let bits = f64::INFINITY.to_bits();
             quote! { ::miniextendr_api::SEXP::scalar_real(f64::from_bits(#bits)) }
@@ -511,6 +525,10 @@ fn emit_atom(atom: &LowerAtom, scope_lets: &mut Vec<TokenStream>) -> TokenStream
             // Use R's canonical NaN bit pattern.
             let bits = f64::NAN.to_bits();
             quote! { ::miniextendr_api::SEXP::scalar_real(f64::from_bits(#bits)) }
+        }
+        LowerAtom::Interpolated(ident) => {
+            let var = super::interpolation::local(ident);
+            quote! { #var }
         }
         LowerAtom::Symbol(name) => {
             // Look up the symbol in the eval environment via Rf_install.

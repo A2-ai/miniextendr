@@ -43,6 +43,9 @@ fn r_lowering_suite() {
         test_lowering_identity_true();
         test_lowering_is_null_null();
         test_lowering_bare_na_is_logical();
+        test_lowering_complex_na();
+        test_r_interpolation();
+        test_r_interpolation_errors();
         test_lowering_plain_numeric_is_double();
         test_lowering_fallback_arithmetic();
         test_lowering_fallback_assignment_sequence();
@@ -590,6 +593,57 @@ fn test_lowering_bare_na_is_logical() {
     let lowered = r!(identity(NA)).expect("lowered identity(NA)");
     let string = r_str!("identity(NA)").expect("string identity(NA)");
     assert_r_identical(lowered, string);
+}
+
+fn test_lowering_complex_na() {
+    let value = r!(identity(NA_complex_)).expect("lowered NA_complex_");
+    let value = unsafe { miniextendr_api::OwnedProtect::new(value) };
+    let expected = r_str!("NA_complex_").expect("R's NA_complex_");
+    assert_r_identical(value.get(), expected);
+    let z = value.get().complex_elt(0);
+    for part in [z.r, z.i] {
+        assert_eq!(
+            part.to_bits(),
+            miniextendr_api::altrep_traits::NA_REAL.to_bits()
+        );
+    }
+}
+
+fn test_r_interpolation() {
+    // Use the same spelling for the R symbol and Rust value. The fallback
+    // must also leave a user-supplied mx_interp_0 untouched.
+    let env = r_str!("list2env(list(x = 1L, mx_interp_0 = 2L))").expect("environment");
+    let _guard = unsafe { miniextendr_api::OwnedProtect::new(env) };
+    let x = 40i32;
+    let direct = r!(env: env; base::sum(#x, x, x)).expect("lowered call");
+    assert_eq!(direct.as_integer(), Some(42));
+    let fallback = r!(env: env; { .tmp <- #x; .tmp + mx_interp_0 }).expect("fallback");
+    assert_eq!(fallback.as_integer(), Some(42));
+    let frame = unsafe { REnv::from_sexp(env) };
+    assert!(!unsafe { frame.exists(".tmp") });
+    assert!(!unsafe { frame.exists("mx_interp__0") });
+
+    let v = vec![40i32, 2];
+    let indexed = r!(#v[1L] + list(a = #v[2L])$a).expect("index and field lookup");
+    assert_eq!(indexed.as_integer(), Some(42));
+}
+
+fn test_r_interpolation_errors() {
+    struct Fails;
+    impl miniextendr_api::into_r::IntoR for Fails {
+        type Error = RError;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            Err(RError::new("could not convert value"))
+        }
+    }
+
+    let x = Fails;
+    let y = Fails;
+    for result in [r!(identity(#x)), r!(identity(#y) + 1L)] {
+        let error = result.expect_err("conversion should fail before evaluation");
+        assert!(error.inherits("simpleError"));
+        assert_eq!(error.message(), "could not convert value");
+    }
 }
 
 /// `r!(identity(42))` — unsuffixed numeric literals are DOUBLE in R
