@@ -1,4 +1,4 @@
-//! Round-trip tests for the string ndarray conversions (issue #1348):
+//! Owned, borrowed and shared string ndarray conversions (#1348, #1364):
 //! `Array<String, D>` / `Array<Option<String>, D>` <-> R character arrays.
 //!
 //! Covers matrices, a higher-dimensional shape, empty dimensions, UTF-8
@@ -18,6 +18,121 @@ use miniextendr_api::{Array0, Array1, Array2, Array3, ArrayD, IxDyn, ShapeBuilde
 #[cfg(feature = "ndarray")]
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| (*x).to_string()).collect()
+}
+
+#[cfg(feature = "ndarray")]
+fn labels() -> Array2<Option<String>> {
+    ndarray::array![
+        [Some("a"), None, Some("β")],
+        [None, Some("unused"), Some("")]
+    ]
+    .mapv(|s| s.map(str::to_owned))
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn strided_string_views_preserve_column_order_and_na() {
+    use miniextendr_api::expression::r_eval_str_global;
+    use miniextendr_api::{OwnedProtect, SexpExt};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let matrix = labels();
+        let view = matrix.slice(ndarray::s![..;-1, ..;2]);
+        r_eval_str_global("gctorture(TRUE)").unwrap();
+        let result = OwnedProtect::new(view.try_into_sexp().unwrap());
+        r_eval_str_global("gctorture(FALSE)").unwrap();
+        assert_eq!(Vec::<i32>::try_from_sexp(result.get_dim()).unwrap(), [2, 2]);
+        assert_eq!(
+            Vec::<Option<String>>::try_from_sexp(result.get()).unwrap(),
+            [
+                None,
+                Some("a".to_owned()),
+                Some(String::new()),
+                Some("β".to_owned())
+            ]
+        );
+        assert_eq!(
+            Array2::<Option<String>>::try_from_sexp(result.get()).unwrap(),
+            view
+        );
+
+        let row = matrix.row(0);
+        let vector = OwnedProtect::new(row.into_sexp());
+        assert!(vector.get_dim().is_null_or_nil());
+        assert_eq!(
+            Array1::<Option<String>>::try_from_sexp(vector.get()).unwrap(),
+            row
+        );
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn fixed_and_dynamic_string_views_keep_dimensions() {
+    use miniextendr_api::{OwnedProtect, SexpExt};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let array = Array3::from_shape_vec((2, 1, 2), s(&["a", "b", "c", "d"])).unwrap();
+        let view = array.view();
+        let fixed = OwnedProtect::new(view.into_sexp());
+        let dynamic = OwnedProtect::new(view.into_dyn().into_sexp());
+        for value in [fixed.get(), dynamic.get()] {
+            assert_eq!(
+                Vec::<i32>::try_from_sexp(value.get_dim()).unwrap(),
+                [2, 1, 2]
+            );
+            assert_eq!(
+                Vec::<String>::try_from_sexp(value).unwrap(),
+                s(&["a", "c", "b", "d"])
+            );
+        }
+
+        let empty = Array2::<String>::default((3, 0));
+        let transposed = OwnedProtect::new(empty.t().into_sexp());
+        assert_eq!(
+            Vec::<i32>::try_from_sexp(transposed.get_dim()).unwrap(),
+            [0, 3]
+        );
+        assert!(transposed.is_empty());
+
+        let oversized = Array2::<String>::default((usize::try_from(i32::MAX).unwrap() + 1, 0));
+        assert!(oversized.view().try_into_sexp().is_err());
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn owned_and_shared_string_array_tags_include_the_element_type() {
+    use miniextendr_api::externalptr::TypedExternal;
+    assert_eq!(Array2::<String>::TYPE_NAME, "ndarray::Array2<String>");
+    assert_eq!(
+        ndarray::ArcArray2::<Option<String>>::TYPE_ID_CSTR,
+        b"ndarray::ArcArray2<Option<String>>\0"
+    );
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn shared_string_arrays_allow_another_owner() {
+    use miniextendr_api::{OwnedProtect, SexpExt};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let vector = Array1::from_vec(s(&["hello", "", "世界"])).into_shared();
+        let plain = OwnedProtect::new(vector.clone().into_sexp());
+        assert!(plain.get_dim().is_null_or_nil());
+        assert_eq!(
+            Array1::<String>::try_from_sexp(plain.get()).unwrap(),
+            vector
+        );
+
+        let shared = labels().reversed_axes().into_shared();
+        let result = OwnedProtect::new(shared.clone().into_sexp());
+        assert_eq!(Vec::<i32>::try_from_sexp(result.get_dim()).unwrap(), [3, 2]);
+        assert_eq!(
+            Array2::<Option<String>>::try_from_sexp(result.get()).unwrap(),
+            shared
+        );
+    });
 }
 
 #[cfg(feature = "ndarray")]
