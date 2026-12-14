@@ -1,0 +1,33 @@
+test_that("optional enum returns carry a typed NA", {
+  levels <- c("Red", "Green", "Blue")
+  green <- factor("Green", levels = levels)
+  missing <- factor(NA_character_, levels = levels)
+  expect_identical(miniextendr:::factor_color_optional(green), green)
+  expect_identical(miniextendr:::factor_color_optional(NULL), missing)
+  expect_identical(miniextendr:::factor_color_optional(missing), missing)
+  expect_identical(miniextendr:::match_arg_mode_optional(TRUE), "Fast")
+  expect_identical(miniextendr:::match_arg_mode_optional(FALSE), NA_character_)
+})
+
+test_that("factor arrays check length, levels and every code", {
+  echo <- miniextendr:::factor_color_array
+  levels <- c("Red", "Green", "Blue")
+  input <- factor(c("Blue", "Green", "Blue"), levels = levels)
+  expect_identical(echo(input), input)
+  expect_error(echo(input[-1L]), "length 3")
+  expect_error(echo(factor(input, levels = rev(levels))), "level 1")
+  expect_error(echo(as.integer(input)), "expected a factor")
+  input[c(1L, 3L)] <- NA
+  expect_error(echo(input), "elements 1, 3")
+})
+
+test_that("choice arrays match labels individually and keep their length", {
+  echo <- miniextendr:::match_arg_mode_array
+  choices <- c("Fast", "Safe", "Debug")
+  expect_identical(echo(choices), choices)
+  expect_identical(echo(c("Sa", "D", "F")), choices[c(2L, 3L, 1L)])
+  expect_identical(echo(factor(choices)), choices)
+  expect_error(echo(NULL))
+  expect_error(echo("Fast"), "length 3")
+  expect_error(echo(c("bad", "Safe", "bad")), "elements 1, 3")
+})

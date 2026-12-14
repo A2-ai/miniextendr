@@ -58,9 +58,8 @@ pub(crate) fn factor_class_sexp() -> SEXP {
 /// Typically implemented via `#[derive(RFactor)]` for C-style enums.
 /// The derive macro also generates `IntoR` and `TryFromSexp` implementations,
 /// and makes the containers convert as the enum does (#2365): `Vec<T>`,
-/// `Box<[T]>` and `Vec<Option<T>>` become a factor of the type's levels
-/// (`NA` for `None`), and `Vec<T>`, `Box<[T]>`, `Option<T>` and
-/// `Vec<Option<T>>` read one. A hand-written impl gets none of these: its
+/// `Box<[T]>`, `[T; N]`, `Option<T>` and `Vec<Option<T>>` read and write a
+/// factor of the type's levels (`NA` for `None`). A hand-written impl gets none of these: its
 /// `Vec<T>` converts as the `MatchArg` choices (a character vector), and
 /// [`FactorVec`] / [`FactorOptionVec`] convert it as a factor.
 pub trait RFactor: crate::match_arg::MatchArg + Copy + 'static {
@@ -401,11 +400,21 @@ impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        let indices: Vec<i32> = self.0.into_iter().map(T::to_factor_index).collect();
-        // build_factor_with_levels protects the levels STRSXP across the
-        // build_factor allocation — see "PROTECT discipline against R-devel GC".
-        build_factor_with_levels(&indices, T::FACTOR_LEVELS)
+        factor_elements_into_sexp(self.0.into_iter())
     }
+}
+
+/// The factor writer shared by owned vectors and borrowed slices.
+#[doc(hidden)]
+pub fn factor_elements_into_sexp<T: UnitEnumFactor>(values: impl Iterator<Item = T>) -> SEXP {
+    let indices: Vec<i32> = values.map(T::to_factor_index).collect();
+    build_factor_with_levels(&indices, T::FACTOR_LEVELS)
+}
+
+/// The array reader shares the vector's level validation and batched errors.
+#[doc(hidden)]
+pub fn factor_array_from_sexp<T: RFactor, const N: usize>(sexp: SEXP) -> Result<[T; N], SexpError> {
+    crate::from_r::array_from_slice(&factor_vec_from_sexp::<T>(sexp)?)
 }
 
 impl<T: UnitEnumFactor> TryFromSexp for FactorVec<T> {
@@ -582,6 +591,16 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
             .into_iter()
             .map(|value| value.map(FactorValue))
             .collect())
+    }
+}
+
+/// A length-one factor with all of `T`'s levels, even for an absent value.
+impl<T: RFactor> IntoR for Option<FactorValue<T>> {
+    type Error = std::convert::Infallible;
+
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let code = self.map_or(NA_INTEGER, |value| value.0.to_level_index());
+        Ok(build_factor_with_levels(&[code], T::CHOICES))
     }
 }
 

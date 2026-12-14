@@ -61,7 +61,7 @@
 //! downstream (foreign trait + local `Self`). The blankets below are those
 //! container impls (#844).
 //!
-//! [`TryFromSexpElement`] / [`IntoRNewtype`] / [`IntoRVecElement`] are
+//! [`TryFromSexpElement`], [`IntoRNewtype`], [`IntoROptionElement`] and [`IntoRVecElement`] are
 //! **plumbing**: they are emitted by the derives and by
 //! `try_from_sexp_via_str_parse!`, not implemented by hand. Implementing them
 //! manually is supported but unusual. A hand-written [`TryFromSexpElement`]
@@ -69,6 +69,8 @@
 //! derive and the macro emit both), and that impl must keep the forwarding
 //! rule above: call [`TryFromSexpElement::check_sexp`], then convert the inner
 //! type and wrap it, and nothing else, since no container ever runs it.
+//!
+//! [`IntoROptionElement`]: crate::newtype::IntoROptionElement
 //!
 //! # One element trait per direction
 //!
@@ -98,12 +100,9 @@
 //! every `Vec<_>` impl (`Vec<Vec<_>>` nests one level per step) until it
 //! overflowed (E0275, #1682).
 //!
-//! # The asymmetries
+//! # Shared outbound container impls
 //!
-//! Five of the six container shapes are granted. Two are not, for two different
-//! coherence reasons:
-//!
-//! - **`IntoR for Vec<T>` (granted, but shared).** This slot has exactly one
+//! - **`IntoR for Vec<T>`.** This slot has exactly one
 //!   blanket and `MatchArg` already needs it (`Vec<MyEnum>` → STRSXP, or a
 //!   factor for an `RFactor` enum). Rather
 //!   than a second, conflicting `Vec<T>` blanket (E0119), both paths funnel
@@ -111,12 +110,11 @@
 //!   in `match_arg.rs`, newtypes via a concrete impl emitted by
 //!   `#[derive(IntoR)]`. A type that is *both* a `MatchArg` enum and an `IntoR`
 //!   newtype is a coherence error — don't derive both on one type.
-//! - **`IntoR for Option<T>` (not granted).** A bare `Option<T>` blanket
-//!   collides with the pre-existing `impl<T: Copy + IntoR> IntoR for Option<&T>`:
-//!   `&T` is `#[fundamental]`, so a downstream crate could impl `IntoRNewtype`
-//!   for `&LocalType` and coherence cannot prove the two disjoint. Return
-//!   `Option<Inner>` (`opt.map(|x| x.0)`) instead. See the note on the missing
-//!   blanket below.
+//! - **`IntoR for Option<T>`.** [`IntoROptionElement`] chooses the representation
+//!   of the whole optional value, including its absence policy. The derives
+//!   implement it on each concrete type. A blanket over [`IntoRNewtype`] or
+//!   `MatchArg` would overlap the reference case, since a downstream crate
+//!   can implement either trait on `&LocalType` (#844, #2367).
 //!
 //! `TryFromSexp for Vec<T>` / `Option<T>` / `Vec<Option<T>>` and `IntoR for
 //! Vec<Option<T>>` are coherence-free: no other blanket occupies those slots.
@@ -216,6 +214,44 @@ pub trait IntoRNewtype {
 
     /// Unwrap the newtype into its inner value.
     fn into_inner(self) -> Self::Inner;
+}
+
+/// The representation of an optional return value. The shared `Option<T>`
+/// conversion below applies when this representation converts. Keeping
+/// the bound on the projection also avoids recursive container lookup (#1682).
+///
+/// A newtype forwards to `Option<Inner>`, a choice to `Option<&str>`, a
+/// factor to `Option<FactorValue<T>>` and a reference to [`crate::Nullable`].
+pub trait IntoROptionElement: Sized {
+    /// The value whose `IntoR` supplies both the conversion and its error type.
+    type Repr;
+
+    /// Convert both `Some` and `None` to that representation.
+    fn option_repr(value: Option<Self>) -> Self::Repr;
+}
+
+/// A fixed-size array can copy an R-native slice or read enum values. The
+/// slice writer supplies the matching representation for `[T; N]` without
+/// allocating an intermediate `Vec<T>`. Only native arrays read borrowed
+/// storage. A factor's integer codes are never reinterpreted as Rust enums.
+///
+/// Implemented for every `RNativeType` and concretely by `#[derive(MatchArg)]`
+/// and `#[derive(RFactor)]`. A second blanket on `MatchArg` would overlap
+/// the native one for a type implementing both traits.
+#[doc(hidden)]
+pub trait ArrayElement: Copy + 'static {
+    /// Whether the array accepts only character or factor input.
+    const CHARACTER_ONLY: bool;
+
+    fn array_from_sexp<const N: usize>(sexp: SEXP) -> Result<[Self; N], SexpError>;
+
+    fn slice_into_sexp(values: &[Self]) -> SEXP;
+
+    /// # Safety
+    /// The caller must be on R's main thread.
+    unsafe fn slice_into_sexp_unchecked(values: &[Self]) -> SEXP {
+        Self::slice_into_sexp(values)
+    }
 }
 
 /// How a `Vec<Self>` becomes a single R vector SEXP.
@@ -596,16 +632,34 @@ where
 
 // endregion
 
-// region: IntoR container blankets (Rust → R) for Vec<Option>
+// region: IntoR container blankets (Rust → R) for Option and Vec<Option>
 
-// NOTE: there is deliberately no `impl<T: IntoRNewtype> IntoR for Option<T>`.
-// That bare `Option<T>` blanket collides (E0119) with the pre-existing
-// `impl<T: Copy + IntoR> IntoR for Option<&T>` (into_r/large_integers.rs): `&T`
-// is `#[fundamental]`, so a downstream crate *could* implement `IntoRNewtype`
-// for `&LocalType`, and coherence cannot prove the two disjoint. Returning a
-// `Option<MyNewtype>` to R is the one shape the derive does not grant — map to
-// the inner first (`opt.map(|x| x.0)` → `Option<Inner>`), which mirrors the
-// NULL-vs-NA guidance already on the `Option<&T>` impl. See issue #844.
+impl<T: IntoROptionElement> IntoR for Option<T>
+where
+    T::Repr: IntoR,
+{
+    type Error = <T::Repr as IntoR>::Error;
+
+    #[inline]
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        T::option_repr(self).try_into_sexp()
+    }
+
+    #[inline]
+    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
+        unsafe { T::option_repr(self).try_into_sexp_unchecked() }
+    }
+
+    #[inline]
+    fn into_sexp(self) -> SEXP {
+        T::option_repr(self).into_sexp()
+    }
+
+    #[inline]
+    unsafe fn into_sexp_unchecked(self) -> SEXP {
+        unsafe { T::option_repr(self).into_sexp_unchecked() }
+    }
+}
 
 impl<T: IntoRNewtype> IntoR for Vec<Option<T>>
 where

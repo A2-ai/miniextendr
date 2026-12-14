@@ -63,9 +63,7 @@
 //! choice: it goes to `R` (or is `None` under `Option<Either<..>>`).
 
 use crate::condition::ArgError;
-#[cfg(feature = "either")]
-use crate::from_r::SexpError;
-use crate::from_r::{NativeBorrow, TryFromSexp, charsxp_to_cow_lossy};
+use crate::from_r::{ElementErrors, NativeBorrow, SexpError, TryFromSexp, charsxp_to_cow_lossy};
 use crate::gc_protect::ProtectScope;
 use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 
@@ -1137,19 +1135,28 @@ fn match_string<T: MatchArg>(input: &str, aliases: &[MatchArgAlias]) -> Result<T
 /// below calls for `IntoR for Vec<MyEnum>`. An `RFactor` enum overrides it
 /// with a factor.
 pub fn match_arg_vec_into_sexp<T: MatchArg>(values: Vec<T>) -> SEXP {
+    match_arg_elements_into_sexp(values.into_iter())
+}
+
+/// The choice writer shared by owned vectors and borrowed slices.
+#[doc(hidden)]
+pub fn match_arg_elements_into_sexp<T: MatchArg>(values: impl ExactSizeIterator<Item = T>) -> SEXP {
     unsafe {
         let scope = ProtectScope::new();
         // Preserve the R_BlankString short-circuit: skips hash-lookup on the
         // interned empty CHARSXP for any empty choice strings.
-        let vec = scope.alloc_strsxp(values.len()).into_raw();
-        for (i, v) in values.into_iter().enumerate() {
+        // A safe ExactSizeIterator implementation can overstate or understate
+        // its length. Never let it write past the allocation.
+        let len = values.len();
+        let vec = scope.alloc_strsxp(len).into_raw();
+        for (i, v) in (0isize..).take(len).zip(values) {
             let s = v.to_choice();
             let charsxp = if s.is_empty() {
                 SEXP::blank_string()
             } else {
                 SEXP::charsxp(s)
             };
-            vec.set_string_elt(i as R_xlen_t, charsxp);
+            vec.set_string_elt(i, charsxp);
         }
         vec
     }
@@ -1172,6 +1179,57 @@ impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
     fn elements_into_sexp(values: Vec<Self>) -> SEXP {
         T::__mx_vec_into_sexp(values)
     }
+}
+
+/// Read one label at a time so an ALTREP label is consumed before the next read.
+fn choice_labels<T: MatchArg>(
+    sexp: SEXP,
+) -> Result<impl Fn(isize) -> Option<Label>, MatchArgError> {
+    let levels = if sexp.is_factor() {
+        Some(sexp.get_levels())
+    } else if sexp.type_of() == SEXPTYPE::STRSXP {
+        None
+    } else {
+        return Err(not_character::<T>(sexp));
+    };
+    Ok(move |i| match levels {
+        Some(levels) => factor_label(sexp, levels, i),
+        None => {
+            let charsxp = sexp.string_elt(i);
+            (!charsxp.is_na_string()).then(|| choice_label(charsxp))
+        }
+    })
+}
+
+/// A fixed array has no omitted-argument default. It accepts a typed empty
+/// input for length zero and reports every invalid choice. The `several_ok`
+/// path below keeps its separate `match.arg` defaults and error precedence.
+#[doc(hidden)]
+pub fn match_arg_array_from_sexp<T: MatchArg, const N: usize>(
+    sexp: SEXP,
+) -> Result<[T; N], SexpError> {
+    let label = choice_labels::<T>(sexp)?;
+    let len = sexp.len();
+    if len != N {
+        return Err(crate::from_r::SexpLengthError {
+            expected: N,
+            actual: len,
+        }
+        .into());
+    }
+    let mut values = Vec::with_capacity(N);
+    let mut errors = ElementErrors::default();
+    for (index, i) in (0isize..).take(N).enumerate() {
+        let value = match label(i) {
+            None => match_na::<T>(),
+            Some(input) => match_choice::<T>(&input),
+        };
+        match value {
+            Ok(value) => values.push(value),
+            Err(error) => errors.push(index, error.into()),
+        }
+    }
+    crate::from_r::array_from_slice(&errors.into_result(values, "element")?)
 }
 
 /// Extract multiple strings from an R SEXP (STRSXP) and match each against
@@ -1198,13 +1256,7 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             .collect();
     }
 
-    let levels = if sexp.is_factor() {
-        Some(sexp.get_levels())
-    } else if sexp.type_of() == SEXPTYPE::STRSXP {
-        None
-    } else {
-        return Err(not_character::<T>(sexp));
-    };
+    let label = choice_labels::<T>(sexp)?;
     let len = sexp.xlength();
     if len == 0 {
         return Err(MatchArgError::Empty {
@@ -1212,13 +1264,6 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             aliases: T::ALIASES,
         });
     }
-    let label = |i| match levels {
-        Some(levels) => factor_label(sexp, levels, i),
-        None => {
-            let charsxp = sexp.string_elt(i);
-            (!charsxp.is_na_string()).then(|| choice_label(charsxp))
-        }
-    };
     (0..len)
         .map(|i| match label(i) {
             None => match_na::<T>(),

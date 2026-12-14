@@ -1,8 +1,5 @@
-//! The containers of a `#[derive(RFactor)]` enum convert as the enum does
-//! (#2365): `Vec<T>`, `Box<[T]>`, `Option<Vec<T>>` and `Vec<Option<T>>`
-//! become a factor of the type's levels (`NA` for `None`), and `Vec<T>`,
-//! `Box<[T]>`, `Option<T>` and `Vec<Option<T>>` read one. A plain `MatchArg`
-//! enum's `Vec<T>` stays a character vector.
+//! The containers of a `#[derive(RFactor)]` enum convert as factors with
+//! the type's levels (#2365, #2367). A plain `MatchArg` enum stays character.
 
 mod r_test_utils;
 
@@ -89,6 +86,54 @@ fn codes_and_levels(sexp: SEXP) -> (Vec<i32>, Vec<String>) {
 
 fn color_levels() -> Vec<String> {
     ["Red", "Green", "Blue"].map(String::from).to_vec()
+}
+
+#[test]
+fn optional_enum_values_keep_their_representation() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let color = OwnedProtect::new(Some(Color::Green).try_into_sexp().unwrap());
+        assert_eq!(codes_and_levels(color.get()), (vec![2], color_levels()));
+        let missing = OwnedProtect::new(None::<Color>.try_into_sexp_unchecked().unwrap());
+        assert_eq!(
+            codes_and_levels(missing.get()),
+            (vec![i32::R_NA], color_levels())
+        );
+        assert_eq!(Option::<Color>::try_from_sexp(missing.get()).unwrap(), None);
+
+        let choice = OwnedProtect::new(Some(Mode::Safe).into_sexp_unchecked());
+        assert_eq!(String::try_from_sexp(choice.get()).unwrap(), "Safe");
+        let blank = OwnedProtect::new(None::<Mode>.into_sexp());
+        assert!(blank.get().string_elt(0).is_na_string());
+        assert!(None::<&Color>.into_sexp().is_nil());
+        assert!(None::<[Color; 3]>.into_sexp().is_nil());
+    });
+}
+
+#[test]
+fn enum_arrays_keep_levels_and_accept_typed_empty_inputs() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = [
+            SizedColor::Small(Color::Blue),
+            SizedColor::Large(Color::Red),
+        ];
+        let factor = OwnedProtect::new(values.into_sexp_unchecked());
+        assert_eq!(
+            <[SizedColor; 2]>::try_from_sexp(factor.get()).unwrap(),
+            values
+        );
+        assert!(<[i32; 2]>::try_from_sexp(factor.get()).is_err());
+        assert_eq!(codes_and_levels(factor.get()).0, [3, 4]);
+
+        let colors = OwnedProtect::new([Color::Red; 0].into_sexp());
+        assert_eq!(codes_and_levels(colors.get()), (vec![], color_levels()));
+        assert_eq!(<[Color; 0]>::try_from_sexp(colors.get()).unwrap(), []);
+        let choices = OwnedProtect::new([Mode::Fast; 0].into_sexp());
+        assert_eq!(
+            <[Mode; 0]>::try_from_sexp_unchecked(choices.get()).unwrap(),
+            []
+        );
+        assert!(<[Mode; 0]>::try_from_sexp(SEXP::nil()).is_err());
+    });
 }
 
 #[test]

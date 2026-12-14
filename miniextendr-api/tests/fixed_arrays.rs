@@ -91,6 +91,42 @@ fn fixed_array_single_element() {
 }
 
 #[test]
+fn native_arrays_work_with_and_without_newtype_forwarding() {
+    #[repr(transparent)]
+    #[derive(Debug, Clone, Copy, PartialEq, miniextendr_api::RNativeType)]
+    struct Native(i32);
+
+    #[repr(transparent)]
+    #[derive(
+        Debug, Clone, Copy, PartialEq, miniextendr_api::RNativeType, miniextendr_api::IntoR,
+    )]
+    struct Id(i32);
+
+    #[derive(miniextendr_api::IntoR)]
+    struct Wrapped<T>(T);
+
+    r_test_utils::with_r_thread(|| unsafe {
+        use miniextendr_api::{OwnedProtect, SexpExt};
+
+        let input = [Native(4), Native(5)];
+        let values = OwnedProtect::new(input.into_sexp());
+        assert_eq!(<[Native; 2]>::try_from_sexp(values.get()).unwrap(), input);
+        let ids = [Id(4), Id(5)];
+        let output = OwnedProtect::new(ids.into_sexp());
+        assert!(output.get().is_identical(values.get()));
+        assert_eq!(<[Id; 2]>::try_from_sexp(output.get()).unwrap(), ids);
+
+        let present = OwnedProtect::new(Some(Wrapped(Id(4))).into_sexp());
+        assert_eq!(i32::try_from_sexp(present.get()).unwrap(), 4);
+        let missing = OwnedProtect::new(None::<Id>.into_sexp_unchecked());
+        assert_eq!(Option::<i32>::try_from_sexp(missing.get()).unwrap(), None);
+        let reference = OwnedProtect::new(Some(&ids[0]).into_sexp());
+        assert!(reference.get().is_identical(present.get()));
+        assert!(None::<&Id>.into_sexp().is_nil());
+    });
+}
+
+#[test]
 fn arrays_follow_slice_storage_for_non_native_elements() {
     r_test_utils::with_r_thread(|| {
         use miniextendr_api::{OwnedProtect, SEXPTYPE, SexpExt};

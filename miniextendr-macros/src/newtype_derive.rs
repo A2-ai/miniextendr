@@ -12,9 +12,8 @@
 //!   #844 and #1766.
 //! - `#[derive(IntoR)]` generates the Rust → R direction: a scalar `IntoR` impl
 //!   that forwards to the inner type, plus
-//!   `miniextendr_api::IntoRNewtype` (for `Option` / `Vec<Option>`) and a
-//!   concrete `miniextendr_api::IntoRVecElement`
-//!   impl (for `Vec`).
+//!   `IntoROptionElement` (for `Option`), `IntoRNewtype` (for `Vec<Option>`)
+//!   and `IntoRVecElement` (for `Vec`).
 //!
 //! Direction is chosen by *which* derive you list. Some inner types are
 //! convertible in only one direction (a compiled `regex::Regex` reads from R
@@ -360,8 +359,59 @@ pub fn derive_is_na(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// `#[derive(IntoR)]`: scalar forwarding `IntoR` + `IntoRNewtype` marker (for
-/// `Option`/`Vec<Option>` blankets) + concrete `IntoRVecElement` (for `Vec`).
+/// The array conversion has one native blanket and concrete impls for
+/// derived enums. Both enum kinds take character or factor inputs only.
+pub(crate) fn array_element_impl(
+    name: &syn::Ident,
+    impl_generics: &syn::ImplGenerics,
+    ty_generics: &syn::TypeGenerics,
+    where_clause: Option<&syn::WhereClause>,
+    read: &TokenStream,
+    write: &TokenStream,
+) -> TokenStream {
+    quote! {
+        #[automatically_derived]
+        impl #impl_generics ::miniextendr_api::newtype::ArrayElement for #name #ty_generics #where_clause {
+            const CHARACTER_ONLY: bool = true;
+
+            fn array_from_sexp<const __MX_LEN: usize>(sexp: ::miniextendr_api::SEXP)
+                -> ::core::result::Result<[Self; __MX_LEN], ::miniextendr_api::SexpError>
+            {
+                #read(sexp)
+            }
+
+            fn slice_into_sexp(values: &[Self]) -> ::miniextendr_api::SEXP {
+                #write(::core::iter::Iterator::copied(values.iter()))
+            }
+        }
+    }
+}
+
+/// Concrete element impls share the optional return slot with `&T` (#2367).
+/// A forwarding newtype (including an RFactor enum) converts through its
+/// inner type. A plain MatchArg uses its canonical choice.
+pub(crate) fn option_element_impl(
+    name: &syn::Ident,
+    impl_generics: &syn::ImplGenerics,
+    ty_generics: &syn::TypeGenerics,
+    where_clause: Option<&syn::WhereClause>,
+    inner: &TokenStream,
+    convert: &TokenStream,
+) -> TokenStream {
+    quote! {
+        #[automatically_derived]
+        impl #impl_generics ::miniextendr_api::newtype::IntoROptionElement for #name #ty_generics #where_clause {
+            type Repr = ::core::option::Option<#inner>;
+
+            fn option_repr(value: ::core::option::Option<Self>) -> ::core::option::Option<#inner> {
+                ::core::option::Option::map(value, #convert)
+            }
+        }
+    }
+}
+
+/// `#[derive(IntoR)]` supplies the scalar conversion and the element
+/// implementations for `Option`, `Vec` and `Vec<Option<_>>`.
 pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
     let nt = parse_newtype(&input)?;
     let inner = &nt.inner;
@@ -369,6 +419,14 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
     let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
     let base_where = &input.generics.where_clause;
 
+    let option_element = option_element_impl(
+        name,
+        &impl_generics,
+        &ty_generics,
+        base_where.as_ref(),
+        &quote!(#inner),
+        &quote!(::miniextendr_api::IntoRNewtype::into_inner),
+    );
     let unwrap_self = nt.unwrap(&quote! { self });
     let unwrap_v = nt.unwrap(&quote! { v });
     let into_where = where_with(
@@ -412,6 +470,8 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
                 #unwrap_self
             }
         }
+
+        #option_element
 
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #vec_elem_where {

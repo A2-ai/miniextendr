@@ -571,14 +571,34 @@ fn vec_into_sexp_override() -> TokenStream {
 /// `miniextendr_api::newtype`, with `FactorValue<T>` as the inner type:
 /// `TryFromSexpElement` reads `Vec<T>`, `Box<[T]>`, `Option<T>` and
 /// `Vec<Option<T>>` from a factor, `IntoRNewtype` writes `Vec<Option<T>>` as
-/// one, `NA` for `None` (#2365).
+/// one, `NA` for `None` (#2365). `IntoROptionElement` and `ArrayElement`
+/// keep optional returns and arrays on the same factor path (#2367).
 fn container_impls(
     name: &syn::Ident,
     impl_generics: &syn::ImplGenerics,
     ty_generics: &syn::TypeGenerics,
     where_clause: Option<&syn::WhereClause>,
 ) -> TokenStream {
+    let array_element = crate::newtype_derive::array_element_impl(
+        name,
+        impl_generics,
+        ty_generics,
+        where_clause,
+        &quote!(::miniextendr_api::factor::factor_array_from_sexp),
+        &quote!(::miniextendr_api::factor::factor_elements_into_sexp),
+    );
+    let option_element = crate::newtype_derive::option_element_impl(
+        name,
+        impl_generics,
+        ty_generics,
+        where_clause,
+        &quote!(::miniextendr_api::factor::FactorValue<Self>),
+        &quote!(::miniextendr_api::IntoRNewtype::into_inner),
+    );
     quote! {
+        #array_element
+        #option_element
+
         impl #impl_generics ::miniextendr_api::TryFromSexpElement for #name #ty_generics #where_clause {
             type Inner = ::miniextendr_api::factor::FactorValue<Self>;
 
