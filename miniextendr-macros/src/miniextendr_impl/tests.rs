@@ -2816,6 +2816,102 @@ fn s7_ops_operator_methods_dispatch_on_both_operands() {
     );
 }
 
+/// S7 dispatches unary signs on the binary generic's missing second
+/// argument. The wrapper must never force or forward that argument.
+#[test]
+fn s7_unary_operator_methods_take_only_the_receiver() {
+    for (op, dispatch, signature) in [
+        ("!", "e1", "Money"),
+        ("+", "e1, e2", "list(Money, S7::class_missing)"),
+        ("-", "e1, e2", "list(Money, S7::class_missing)"),
+    ] {
+        let base = format!("base::{op}");
+        for (attr, shortcut) in [
+            (quote::quote!(#[miniextendr(r_name = #op)]), false),
+            (quote::quote!(#[miniextendr(s7(generic = #op))]), true),
+            (
+                quote::quote!(#[miniextendr(s7(generic = #base, dispatch = #dispatch))]),
+                true,
+            ),
+        ] {
+            let parsed = parse_s7_method(attr, quote::quote!());
+            check_s7_dispatch(&parsed).expect("a receiver alone is accepted");
+            let wrapper = generate_s7_r_wrapper(&parsed);
+            let registration =
+                format!("S7::`method<-`(`{op}`, {signature}, value = function({dispatch}) {{");
+            let body = wrapper
+                .split_once(&registration)
+                .unwrap_or_else(|| panic!("missing `{registration}` in {wrapper}"))
+                .1
+                .split_once("\n})")
+                .unwrap()
+                .0;
+            assert!(body.contains("e1@.ptr)"), "{body}");
+            assert!(!body.contains("e2"), "{body}");
+            assert_eq!(
+                wrapper.contains("Money_op <- function(.mx_self, ...)"),
+                shortcut,
+                "{wrapper}"
+            );
+            for absent in ["@evalNamespace", ".__MX_GENERIC_DOC__", "S7::new_generic("] {
+                assert!(!wrapper.contains(absent), "{wrapper}");
+            }
+        }
+    }
+}
+
+/// Hidden arguments are still passed to Rust and do not supply an R operand.
+#[test]
+fn s7_unary_sign_with_nargs() {
+    let parsed = parse_s7_method(
+        quote::quote!(#[miniextendr(r_name = "-")]),
+        quote::quote!(n: miniextendr_api::NArgs),
+    );
+    check_s7_dispatch(&parsed).unwrap();
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    assert!(
+        wrapper.contains("list(Money, S7::class_missing), value = function(e1, e2)"),
+        "{wrapper}"
+    );
+    assert!(wrapper.contains("e1@.ptr, nargs())"), "{wrapper}");
+}
+
+#[test]
+fn s7_unary_and_binary_signs_have_distinct_member_names() {
+    for op in ["+", "-"] {
+        let parsed = parse_impl(
+            ClassSystem::S7,
+            syn::parse_quote! {
+                impl Money {
+                    #[miniextendr(r_name = #op)]
+                    pub fn unary(&self) -> i32 { 0 }
+                    #[miniextendr(r_name = #op)]
+                    pub fn binary(&self, e2: i32) -> i32 { e2 }
+                }
+            },
+        );
+        check_s7_dispatch(&parsed).unwrap();
+        check_s7_shortcut_collisions(&parsed).unwrap();
+        let both = generate_s7_class(&parsed);
+        for (params, rhs) in [
+            (quote::quote!(), "class_missing"),
+            (quote::quote!(e2: i32), "class_any"),
+        ] {
+            let other = generate_s7_class(&parse_s7_method(
+                quote::quote!(#[miniextendr(s7(generic = #op))]),
+                params,
+            ));
+            // A second block implementing the same arity still collides.
+            assert_eq!(
+                shared_member_names(&both, &other),
+                [format!(
+                    "the S7 method of `{op}` for `list(Money, S7::{rhs})`"
+                )]
+            );
+        }
+    }
+}
+
 /// A void `&mut self` operator method hands back its receiver, which is named
 /// after the first dispatch argument.
 #[test]
@@ -2840,7 +2936,7 @@ fn s7_dispatch_receiver_is_the_chain_value() {
 }
 
 /// Operator methods S7 cannot register stay a compile error, each naming the
-/// fix: `!` (its S7 generic is unary), R's `...`, a wrongly named or missing operand, a
+/// fix: an operand on `!`, R's `...`, a wrongly named or missing operand, a
 /// second operand, a conflicting `dispatch` and `fallback`.
 #[test]
 fn s7_ops_operator_misuse_is_a_compile_error() {
@@ -2902,20 +2998,33 @@ fn s7_ops_operator_misuse_is_a_compile_error() {
         "{msg}"
     );
 
-    let parsed = parse_impl(
-        ClassSystem::S7,
-        syn::parse_quote! {
-            impl Money {
-                #[miniextendr(r_name = "-")]
-                pub fn negate(&self) -> i32 { 0 }
-            }
-        },
-    );
-    let msg = check_s7_dispatch(&parsed).expect_err("unary").to_string();
-    assert!(
-        msg.contains("has no parameters besides the receiver"),
-        "{msg}"
-    );
+    for op in [
+        "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=", ">", "&", "|", "%*%",
+    ] {
+        let msg = err(quote::quote!(#[miniextendr(r_name = #op)]), quote::quote!());
+        assert!(
+            msg.contains("has no parameters besides the receiver"),
+            "{msg}"
+        );
+    }
+
+    for (op, wrong) in [("!", "e1, e2"), ("+", "e1"), ("-", "e1")] {
+        let msg = err(
+            quote::quote!(#[miniextendr(s7(generic = #op, dispatch = #wrong))]),
+            quote::quote!(),
+        );
+        assert!(msg.contains(&format!("S7 dispatches `{op}`")), "{msg}");
+        let msg = err(
+            quote::quote!(#[miniextendr(s7(generic = #op, fallback))]),
+            quote::quote!(),
+        );
+        assert!(msg.contains("`s7(fallback)` cannot be combined"), "{msg}");
+        let parsed = parse_s7_method(
+            quote::quote!(#[miniextendr(r_name = #op, dots = empty)]),
+            quote::quote!(),
+        );
+        check_dots_policies(&parsed).expect_err("no dispatch dots on unary operators");
+    }
 
     let msg = err(
         quote::quote!(#[miniextendr(s7(generic = "+", dispatch = "x, y"))]),

@@ -1,5 +1,4 @@
-//! Test: an S7 method on `!` is a compile error. S7's `!` generic is unary,
-//! and miniextendr generates methods for the binary operators only.
+//! Test: S7's `!` generic is unary, so a right operand would never be supplied.
 
 use miniextendr_macros::miniextendr;
 
@@ -10,8 +9,8 @@ struct Flag {
 #[miniextendr(s7)]
 impl Flag {
     #[miniextendr(r_name = "!")]
-    fn not(&self) -> bool {
-        !self.on
+    fn not(&self, e2: bool) -> bool {
+        !self.on && e2
     }
 }
 

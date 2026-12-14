@@ -5,6 +5,10 @@
 \alias{MxS7Money-+}
 \alias{MxS7Money$+}
 \alias{MxS7Money_add}
+\alias{MxS7Money--}
+\alias{MxS7Money$-}
+\alias{MxS7Money-!}
+\alias{MxS7Money$!}
 \alias{MxS7Money-*}
 \alias{MxS7Money$*}
 \alias{MxS7Money-==}
@@ -32,7 +36,7 @@ MxS7Money_equals(.mx_self, e2, ...)
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
 }
 \description{
-S7 money class with \code{+}, \code{*}, \code{==} and \code{<} methods.
+S7 money class with arithmetic, comparison and logical operators.
 
 Sum of two amounts, as \code{a + b}.
 
@@ -44,6 +48,14 @@ Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
 per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
+
+The original amount, as \code{+a}.
+
+The negated amount, as \code{-a}.
+
+The difference of two amounts, as \code{a - b}.
+
+Whether the amount is zero, as \code{!a}.
 
 The amount scaled by a number, as \code{a * k}.
 

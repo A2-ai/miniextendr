@@ -51,14 +51,27 @@ test_that("Ops methods dispatch through R's operator syntax", {
 
   # The right operand goes through the Rust conversion.
   expect_error(a + 5, "e2")
-  # Only (MxS7Money, any) is registered: the reversed and unary forms are not.
+  # The receiver must still be the left operand in a binary expression.
   expect_error(5 + a)
-  expect_error(-a)
+})
+
+test_that("unary Ops coexist with binary methods on the same S7 class", {
+  a <- MxS7Money(2)
+  b <- MxS7Money(3)
+  expect_true(!MxS7Money(0))
+  expect_false(!a)
+  expect_equal((+a)@amount, 2)
+  expect_equal((-a)@amount, -2)
+  expect_equal((a + b)@amount, 5)
+  expect_equal((a - b)@amount, -1)
+  expect_equal((a - -b)@amount, 5)
+  expect_error(a - 5, "e2")
+  expect_equal(a@amount, 2)
 })
 
 test_that("Ops methods attach to base's operator, not a package generic", {
   exports <- getNamespaceExports("miniextendr")
-  for (op in c("+", "*", "==", "<")) {
+  for (op in c("!", "+", "-", "*", "==", "<")) {
     expect_false(op %in% exports, info = op)
   }
   # `s7(generic = "+")` keeps the shortcut under the Rust name; `r_name = "*"`
