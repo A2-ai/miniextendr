@@ -72,6 +72,8 @@ impl<'a> ColumnNames<'a> {
 
 /// Parsed container-level `#[dataframe(...)]` attributes.
 pub(super) struct DataFrameAttrs {
+    /// The remote row type, if this definition also describes a dependency.
+    remote: Option<syn::Path>,
     /// Custom companion type name (default: `{TypeName}DataFrame`).
     pub(super) name: Option<syn::Ident>,
     /// Enum alignment mode — implicit for enums, accepted but not required.
@@ -88,6 +90,7 @@ pub(super) struct DataFrameAttrs {
 /// Parse container-level `#[dataframe(...)]` attributes from the derive input.
 ///
 /// Supported keys:
+/// - `remote = "path::Row"` -- build frames directly from this type
 /// - `name = "CustomName"` -- custom companion type name (default: `{TypeName}DataFrame`)
 /// - `nan_as_na` -- write NaN as NA in f64 columns
 /// - `align` -- enum alignment mode (field-name union across variants)
@@ -97,6 +100,7 @@ pub(super) struct DataFrameAttrs {
 /// Returns `Err` for unknown keys or non-string-literal values.
 fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
     let mut attrs = DataFrameAttrs {
+        remote: None,
         name: None,
         align: false,
         nan_as_na: false,
@@ -115,6 +119,12 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
 
         for meta in &nested {
             match meta {
+                syn::Meta::NameValue(nv) if nv.path.is_ident("remote") => {
+                    if attrs.remote.is_some() {
+                        return Err(syn::Error::new_spanned(nv, "duplicate `remote`"));
+                    }
+                    attrs.remote = Some(remote::path(&nv.value)?);
+                }
                 syn::Meta::NameValue(nv) if nv.path.is_ident("name") => {
                     if let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
@@ -183,7 +193,7 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
                 other => {
                     return Err(syn::Error::new_spanned(
                         other,
-                        "unknown dataframe attribute; expected `name`, `align`, `tag`, `nan_as_na`, or `conflicts`",
+                        "unknown dataframe attribute; expected `name`, `remote`, `align`, `tag`, `nan_as_na`, or `conflicts`",
                     ));
                 }
             }
@@ -1645,6 +1655,7 @@ fn resolve_struct_field(
 ///
 /// # Attributes
 ///
+/// - `#[dataframe(remote = "path::Row")]` — Also convert this remote row type
 /// - `#[dataframe(name = "CustomName")]` — Custom companion type name
 /// - `#[dataframe(align)]` — Enum alignment mode (accepted but implicit)
 /// - `#[dataframe(tag = "col")]` — Add variant discriminator column
@@ -2185,7 +2196,8 @@ impl BorrowedFill {
         self,
         input: &DeriveInput,
         mut bounds: Vec<(TokenStream, TokenStream)>,
-        push_row: TokenStream,
+        remote: Option<&syn::Path>,
+        push_row: impl Fn(&TokenStream) -> TokenStream,
         assemble: TokenStream,
     ) -> TokenStream {
         let row = &input.ident;
@@ -2204,30 +2216,53 @@ impl BorrowedFill {
         // Each borrowed fill uses the same conversion expressions. Bind the
         // destination explicitly: a downstream trait's push(&self, ...) can
         // otherwise win over Vec::push(&mut self, ...) during method lookup.
-        let mut sequential = TokenStream::new();
+        let locals: Vec<_> = self.columns.iter().map(|(local, _)| local).collect();
+        let sequential = (!locals.is_empty()).then(|| {
+            quote! {
+                #[inline]
+                fn __mx_push<T>(column: &mut ::std::vec::Vec<T>, value: T) {
+                    ::std::vec::Vec::push(column, value);
+                }
+                #(let #locals = &mut #locals;)*
+            }
+        });
+        let remote_impl = remote.map(|path| {
+            let push_row = push_row(&quote! { #path });
+            quote! {
+                #[automatically_derived]
+                #[allow(unused_lifetimes)]
+                impl #impl_generics #row #ty_generics #borrow_where {
+                    /// Borrow the remote rows and build an owned R data frame.
+                    pub fn from_remote_ref(rows: &[#path]) -> ::core::result::Result<
+                        ::miniextendr_api::BuiltDataFrame, ::miniextendr_api::dataframe::DataFrameError,
+                    > {
+                        let __mx_len = <[_]>::len(rows);
+                        #(#inits)*
+                        for __mx_row in rows {
+                            #sequential
+                            #push_row
+                        }
+                        ::miniextendr_api::dataframe::adopt_column_list({ #assemble })
+                    }
+                }
+            }
+        });
+        let push_row = push_row(&quote! { #row });
         let mut select = TokenStream::new();
         let mut parallel = TokenStream::new();
-        if !self.columns.is_empty() {
+        if !locals.is_empty() {
             bounds.push((
                 quote! { #row #ty_generics },
                 quote! { ::core::marker::Sync },
             ));
             bounds.extend(self.parallel_bounds);
             let par_where = conditional_where(&input.generics, &bounds);
-            let locals: Vec<_> = self.columns.iter().map(|(local, _)| local).collect();
             let placeholders = locals.iter().map(|local| {
                 self.placeholders
                     .get(*local)
                     .cloned()
                     .unwrap_or_else(|| quote! { ::core::default::Default::default })
             });
-            sequential = quote! {
-                #[inline]
-                fn __mx_push<T>(column: &mut ::std::vec::Vec<T>, value: T) {
-                    ::std::vec::Vec::push(column, value);
-                }
-                #(let #locals = &mut #locals;)*
-            };
             select = quote! {
                 ::miniextendr_api::__dataframe_row_when_rayon! {
                     fn rows_ref_into_column_list_par(rows: &[Self]) -> ::miniextendr_api::List {
@@ -2296,6 +2331,7 @@ impl BorrowedFill {
 
                 #select
             }
+            #remote_impl
             #parallel
         }
     }
@@ -3092,7 +3128,8 @@ fn derive_struct_dataframe(
     let borrow_impl = fill.expand(
         input,
         borrow_bounds,
-        quote! { #(#borrow_pushes)* },
+        attrs.remote.as_ref(),
+        |_| quote! { #(#borrow_pushes)* },
         borrowed_column_list,
     );
     // endregion
@@ -3283,26 +3320,24 @@ fn derive_struct_dataframe(
         .map(|(name, _)| quote! { let _ = __mx_row.#name; })
         .collect();
 
-    let from_vec_impl = quote! {
-        impl #impl_generics ::core::convert::From<::std::vec::Vec<#row_name #ty_generics>> for #df_name #ty_generics #where_clause {
-            fn from(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                let __mx_len = rows.len();
-                #tag_init
-                #(#col_vec_inits)*
-                for __mx_row in rows {
-                    #tag_push
-                    #(#skip_bindings)*
-                    #(#col_pushes)*
-                }
-                #df_name {
-                    #tag_struct_field
-                    #len_struct_field
-                    #phantom_init
-                    #(#col_struct_fields),*
-                }
+    let from_vec_impl = remote::from_vec(input, df_name, attrs.remote.as_ref(), |_| {
+        quote! {
+            let __mx_len = rows.len();
+            #tag_init
+            #(#col_vec_inits)*
+            for __mx_row in rows {
+                #tag_push
+                #(#skip_bindings)*
+                #(#col_pushes)*
+            }
+            #df_name {
+                #tag_struct_field
+                #len_struct_field
+                #phantom_init
+                #(#col_struct_fields),*
             }
         }
-    };
+    });
     // endregion
 
     // region: Generate from_rows_par (parallel scatter-write via ColumnWriter)
@@ -4976,6 +5011,7 @@ pub(super) struct VariantInfo {
 // region: Enum-specific expansion (in sub-module)
 
 mod enum_expansion;
+mod remote;
 use enum_expansion::derive_enum_dataframe;
 // endregion
 

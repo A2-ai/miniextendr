@@ -48,11 +48,11 @@ pub use shape::{DataFrameShape, SplitResults};
 
 mod borrowed;
 pub use borrowed::DataFrameRowBorrow;
-#[doc(hidden)]
-pub use borrowed::StringColumn;
 #[cfg(feature = "rayon")]
 #[doc(hidden)]
 pub use borrowed::{BorrowedRowsProbe, BorrowedRowsSequential, ParallelBorrowedRows};
+#[doc(hidden)]
+pub use borrowed::{StringColumn, adopt_column_list};
 
 // region: Error type
 

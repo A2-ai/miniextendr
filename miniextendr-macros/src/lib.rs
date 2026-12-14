@@ -3258,6 +3258,10 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// # Container attributes
 ///
+/// - `#[dataframe(remote = "path::Row")]` also converts another crate's rows directly.
+///   Mirror the named or tuple struct or enum, including every variant and skipped
+///   field. Rust checks the field types. For a type with private fields, use its
+///   getters to construct ordinary local rows instead.
 /// - `#[dataframe(name = "CustomDf")]` supplies a Rust identifier for the companion
 ///   type, which defaults to `<Row>DataFrame`.
 /// - `#[dataframe(tag = "kind")]` adds a character column named `kind`. Each row contains
@@ -3321,9 +3325,10 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// # Public surface (which verbs to call)
 ///
-/// Every capability the derive provides has a documented, trait-based (or `std`)
-/// verb — reach for these, not any incidental inherent plumbing:
-///
+/// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
+///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
+///   for a slice. Both return `Result<BuiltDataFrame, DataFrameError>`. The
+///   ordinary conversions below still use the local definition.
 /// - **Rows → R `data.frame`**: `rows.into_dataframe()?` (owned, GC-rooted
 ///   `BuiltDataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
 ///   parallel variant `rows.into_dataframe_par()?`. From the `IntoDataFrame` /

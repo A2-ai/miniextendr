@@ -1291,7 +1291,8 @@ pub(super) fn derive_enum_dataframe(
     // the column vector to push into. The owned fill (`From<Vec<Enum>>`) moves
     // each value out of its row. The borrowed fill matches on `&Enum` and
     // converts each binding using the destination column's representation.
-    let fill_arms = |borrowed: bool,
+    let fill_arms = |source: &TokenStream,
+                     borrowed: bool,
                      col: &dyn Fn(&syn::Ident) -> TokenStream|
      -> Vec<TokenStream> {
         let push = if borrowed {
@@ -1497,7 +1498,7 @@ pub(super) fn derive_enum_dataframe(
                             field_bindings.push(quote! { #skipped: _ });
                         }
                         quote! {
-                            #row_name::#variant_name { #(#field_bindings),* } => {
+                            #source::#variant_name { #(#field_bindings),* } => {
                                 #tag_push
                                 #elem_prelude
                                 #(#col_pushes)*
@@ -1511,7 +1512,7 @@ pub(super) fn derive_enum_dataframe(
                             quote! { #binding }
                         }).collect();
                         quote! {
-                            #row_name::#variant_name(#(#field_bindings),*) => {
+                            #source::#variant_name(#(#field_bindings),*) => {
                                 #tag_push
                                 #elem_prelude
                                 #(#col_pushes)*
@@ -1521,7 +1522,7 @@ pub(super) fn derive_enum_dataframe(
                     }
                     VariantShape::Unit => {
                         quote! {
-                            #row_name::#variant_name => {
+                            #source::#variant_name => {
                                 #tag_push
                                 #(#col_pushes)*
                                 #(#auto_expand_pushes)*
@@ -1532,10 +1533,6 @@ pub(super) fn derive_enum_dataframe(
             })
             .collect()
     };
-    let match_arms = fill_arms(false, &|name| {
-        let local = column_local(name);
-        quote! { &mut #local }
-    });
 
     let tag_struct_field = if has_tag {
         let local = column_local(&format_ident!("_tag"));
@@ -1558,25 +1555,27 @@ pub(super) fn derive_enum_dataframe(
         col_struct_fields.push(quote! { #name: #local });
     }
 
-    let from_vec_impl = quote! {
-        impl #impl_generics ::core::convert::From<::std::vec::Vec<#row_name #ty_generics>> for #df_name #ty_generics #where_clause {
-            fn from(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                let __mx_len = rows.len();
-                #tag_init
-                #(#col_vec_inits)*
-                for __mx_row in rows {
-                    match __mx_row {
-                        #(#match_arms)*
-                    }
-                }
-                #df_name {
-                    #tag_struct_field
-                    #phantom_init
-                    #(#col_struct_fields),*
+    let from_vec_impl = super::remote::from_vec(input, df_name, attrs.remote.as_ref(), |source| {
+        let match_arms = fill_arms(source, false, &|name| {
+            let local = column_local(name);
+            quote! { &mut #local }
+        });
+        quote! {
+            let __mx_len = rows.len();
+            #tag_init
+            #(#col_vec_inits)*
+            for __mx_row in rows {
+                match __mx_row {
+                    #(#match_arms)*
                 }
             }
+            #df_name {
+                #tag_struct_field
+                #phantom_init
+                #(#col_struct_fields),*
+            }
         }
-    };
+    });
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -1634,12 +1633,15 @@ pub(super) fn derive_enum_dataframe(
             }
         }
     }
-    let borrow_arms = fill_arms(true, &local_column);
     let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
     let borrow_impl = fill.expand(
         input,
         borrow_bounds,
-        quote! { match __mx_row { #(#borrow_arms)* } },
+        attrs.remote.as_ref(),
+        |source| {
+            let borrow_arms = fill_arms(source, true, &local_column);
+            quote! { match __mx_row { #(#borrow_arms)* } }
+        },
         borrowed_column_list,
     );
     // endregion

@@ -509,6 +509,32 @@ fn dataframe_row_derive() {
     });
 }
 
+#[test]
+fn remote_rows_use_constant_headroom() {
+    #[derive(DataFrameRow)]
+    #[dataframe(remote = "std::ops::Range<String>")]
+    struct Labels {
+        start: String,
+        end: String,
+    }
+
+    with_r(|| {
+        let rows: Vec<_> = ints()
+            .into_iter()
+            .map(|id| id.to_string()..(id + 1).to_string())
+            .collect();
+        let borrowed = under_headroom(|| Labels::from_remote_ref(&rows).unwrap());
+        let owned = under_headroom(|| Labels::from_remote(rows).unwrap());
+        for frame in [borrowed, owned] {
+            assert_eq!(frame.nrow(), N);
+            assert_eq!(
+                frame.column::<Vec<String>>("end").unwrap()[N - 1],
+                N.to_string()
+            );
+        }
+    });
+}
+
 #[derive(DataFrameRow)]
 struct BorrowedMaps {
     event: Option<Event>,

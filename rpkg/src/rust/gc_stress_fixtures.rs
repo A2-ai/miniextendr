@@ -2924,6 +2924,30 @@ pub fn gc_stress_borrowed_rows() -> i32 {
 
 // endregion
 
+// region: remote DataFrameRow inputs (#2312)
+
+#[miniextendr(noexport)]
+pub fn gc_stress_dataframe_remote() -> miniextendr_api::BuiltDataFrame {
+    #[derive(miniextendr_api::DataFrameRow)]
+    #[dataframe(remote = "std::ops::Range<String>")]
+    struct Labels {
+        #[dataframe(rename = "first.label")]
+        start: String,
+        end: String,
+    }
+
+    let rows = vec![String::from("a")..String::from("z")];
+    let borrowed = Labels::from_remote_ref(&rows).unwrap();
+    let owned = Labels::from_remote(rows).unwrap();
+    assert_eq!(
+        borrowed.column::<Vec<String>>("end").unwrap(),
+        owned.column::<Vec<String>>("end").unwrap()
+    );
+    borrowed
+}
+
+// endregion
+
 // region: borrowed DataFrameRow rows → data.frame (#2307)
 
 /// Convert the borrowed-rows samples of every case from `&[Row]` and
