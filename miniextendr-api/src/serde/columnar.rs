@@ -108,10 +108,11 @@ macro_rules! reject_non_struct {
 /// that supply column names must serialize as strings.
 pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSerdeError> {
     if rows.is_empty() {
-        // SAFETY: `empty_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(empty_dataframe()) });
+        // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
+        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
     }
 
+    let count = dataframe_nrow(rows.len())?;
     // Phase 1: Discover schema from ALL rows (union of fields across enum variants)
     let mut acc = SchemaAccumulator::new(SchemaMode::Union);
     for row in rows {
@@ -167,7 +168,7 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
     // and drops only after `adopt_sexp` has rooted the frame.
     // SAFETY: R main thread; every column buffer has `nrow` elements.
     let built =
-        unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &columns, nrow)) };
+        unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &columns, count)) };
     drop(roots);
     Ok(built)
 }
@@ -299,8 +300,8 @@ where
     let rows: Vec<T> = iter.into_iter().collect();
     let Some((schema, merged, nrow)) = par_build_columns(&rows, nrow_hint)? else {
         // Empty input: well-formed 0-row data.frame.
-        // SAFETY: `empty_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(empty_dataframe()) });
+        // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
+        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
     };
 
     // Assembly allocates SEXPs and must run on the R main thread. The merged
@@ -397,8 +398,8 @@ where
 
     let rows: Vec<T> = iter.into_iter().collect();
     let Some((schema, merged, nrow)) = par_build_columns_growing(&rows, nrow_hint)? else {
-        // SAFETY: `empty_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(empty_dataframe()) });
+        // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
+        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
     };
 
     // SAFETY: caller invokes this on the R main thread; column lengths all
@@ -420,10 +421,11 @@ where
 fn par_build_columns<T>(
     rows: &[T],
     nrow_hint: Option<usize>,
-) -> Result<Option<(Schema, Vec<ColumnBuffer>, usize)>, RSerdeError>
+) -> Result<Option<(Schema, Vec<ColumnBuffer>, i32)>, RSerdeError>
 where
     T: Serialize + Sync,
 {
+    let nrow = dataframe_nrow(rows.len())?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -450,7 +452,7 @@ where
     }
 
     let merged = par_fill_merge(rows, &schema, nrow_hint, /* strict */ true)?;
-    Ok(Some((schema, merged, rows.len())))
+    Ok(Some((schema, merged, nrow)))
 }
 
 /// Pure-Rust core of [`par_iter_to_dataframe_growing`]: union-discover the
@@ -464,12 +466,13 @@ where
 fn par_build_columns_growing<T>(
     rows: &[T],
     nrow_hint: Option<usize>,
-) -> Result<Option<(Schema, Vec<ColumnBuffer>, usize)>, RSerdeError>
+) -> Result<Option<(Schema, Vec<ColumnBuffer>, i32)>, RSerdeError>
 where
     T: Serialize + Sync,
 {
     use rayon::prelude::*;
 
+    let nrow = dataframe_nrow(rows.len())?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -524,7 +527,7 @@ where
     //    depth, so an unmapped field can only come from a row whose probe
     //    failed — skip it rather than error.
     let merged = par_fill_merge(rows, &schema, nrow_hint, /* strict */ false)?;
-    Ok(Some((schema, merged, rows.len())))
+    Ok(Some((schema, merged, nrow)))
 }
 
 /// Chunk size for the parallel fan-outs: ~4 chunks per rayon thread for load
@@ -1002,7 +1005,7 @@ pub struct SerdeRowBuilder<T: Serialize> {
     /// Per-row "did this column get a value?" tracking; resized to ncol on first push.
     filled: Vec<bool>,
     /// Number of rows pushed so far.
-    nrow: usize,
+    nrow: i32,
     /// Initial capacity hint; if `Some`, columns are allocated with this capacity.
     nrow_hint: Option<usize>,
     /// Roots the SEXPs of `ColumnBuffer::Generic` cells until `finish` assembles
@@ -1165,6 +1168,10 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     /// NA on prior rows. If serialization fails, the builder keeps only the
     /// previously accepted rows and their schema. A later push can retry.
     pub fn push(&mut self, row: T) -> Result<(), RSerdeError> {
+        // Reject overflow before discovering fields or mutating any column.
+        // This keeps finish infallible even after a rejected push.
+        let nrow = self.len();
+        let next = dataframe_nrow(nrow + 1)?;
         let previous = if self.schema.is_none() {
             let mut acc = SchemaAccumulator::new(SchemaMode::SingleRow);
             acc.feed(&row)?;
@@ -1217,7 +1224,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             }
             self.filled.fill(false);
             for column in &mut self.columns {
-                column.truncate(self.nrow);
+                column.truncate(nrow);
             }
             if let Some(pool) = &mut self.roots {
                 for key in self.row_roots.drain(..) {
@@ -1228,7 +1235,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
         }
 
         self.row_roots.clear();
-        self.nrow += 1;
+        self.nrow = next;
         Ok(())
     }
 
@@ -1284,7 +1291,8 @@ impl<T: Serialize> SerdeRowBuilder<T> {
 
     /// Number of rows pushed so far.
     pub fn len(&self) -> usize {
-        self.nrow
+        // Always non-negative and bounded by i32::MAX, even on wasm32.
+        self.nrow as usize
     }
 
     /// Whether no rows have been pushed yet.
@@ -1298,10 +1306,10 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     /// (matching `vec_to_dataframe(&[])`).
     pub fn finish(self) -> BuiltDataFrame {
         let Some(schema) = self.schema else {
-            // SAFETY: `empty_dataframe` returns a well-formed 0-row data.frame SEXP.
-            return unsafe { BuiltDataFrame::adopt_sexp(empty_dataframe()) };
+            // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
+            return unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) };
         };
-        // SAFETY: nrow columns × matching lengths invariant maintained by push.
+        // SAFETY: push maintains the same length for every column.
         // `self.roots` drops with `self`, after `adopt_sexp` has rooted the
         // frame that now holds every Generic cell.
         unsafe {
@@ -2500,23 +2508,12 @@ impl ser::SerializeMap for ColumnFiller<'_> {
 // region: Data.frame assembly
 
 /// Build an empty R data.frame (0 rows, 0 columns).
-fn empty_dataframe() -> SEXP {
-    unsafe {
-        let scope = crate::ProtectScope::new();
-        let list = crate::ListBuilder::new(&scope, 0).into_sexp();
-
-        // Set class = "data.frame"
-        list.set_class(crate::cached_class::data_frame_class_sexp());
-
-        // Set compact row.names: c(NA_integer_, 0)
-        let (row_names, rn) = crate::into_r::alloc_r_vector::<i32>(2);
-        scope.protect_raw(row_names);
-        rn[0].write(i32::MIN); // NA_integer_
-        rn[1].write(0);
-        list.set_row_names(row_names);
-
-        list
-    }
+/// R encodes the number of automatic row names as a negated integer.
+fn dataframe_nrow(len: usize) -> Result<i32, RSerdeError> {
+    i32::try_from(len).map_err(|_| RSerdeError::Overflow {
+        from: "data.frame row count",
+        to: "i32",
+    })
 }
 
 /// Assemble column buffers into an R data.frame SEXP.
@@ -2525,7 +2522,7 @@ fn empty_dataframe() -> SEXP {
 ///
 /// Must be called from the R main thread. All column buffers must have
 /// exactly `nrow` elements.
-unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nrow: usize) -> SEXP {
+unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nrow: i32) -> SEXP {
     let ncol: usize = fields.len();
 
     unsafe {
@@ -2536,16 +2533,14 @@ unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nro
         // Build each column and set into list. `set_protected` protects the
         // freshly-built column SEXP across `set_vector_elt`, then drops the
         // guard once the parent VECSXP owns it — balancing automatically.
-        for (i, col) in columns.iter().enumerate() {
-            let idx: isize = i.try_into().expect("column index exceeds isize::MAX");
+        for (idx, col) in (0_isize..).zip(columns) {
             let col_sexp = column_to_sexp(col, nrow);
             builder.set_protected(idx, col_sexp);
         }
 
         // Set names. `StrVecBuilder` allocates the STRSXP rooted in `scope`.
         let names_builder = crate::StrVecBuilder::new(&scope, ncol);
-        for (i, field) in fields.iter().enumerate() {
-            let idx: isize = i.try_into().expect("field index exceeds isize::MAX");
+        for (idx, field) in (0_isize..).zip(fields) {
             names_builder.set_str(idx, &field.name);
         }
         list.set_names(names_builder.into_sexp());
@@ -2557,7 +2552,7 @@ unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nro
         let (row_names, rn) = crate::into_r::alloc_r_vector::<i32>(2);
         scope.protect_raw(row_names);
         rn[0].write(i32::MIN); // NA_integer_
-        rn[1].write(-i32::try_from(nrow).expect("data.frame row count exceeds i32::MAX"));
+        rn[1].write(-nrow);
         list.set_row_names(row_names);
 
         list
@@ -2565,9 +2560,11 @@ unsafe fn assemble_dataframe(fields: &[FieldInfo], columns: &[ColumnBuffer], nro
 }
 
 /// Convert a single column buffer into an R SEXP vector.
-unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: usize) -> SEXP {
+unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: i32) -> SEXP {
     use crate::into_r::alloc_r_vector;
 
+    // The checked non-negative row count fits both usize and R_xlen_t.
+    let nrow = nrow as usize;
     unsafe {
         match col {
             ColumnBuffer::Logical(v) => {
@@ -2603,15 +2600,13 @@ unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: usize) -> SEXP {
                 sexp
             }
             ColumnBuffer::Character(v) => {
-                let nrow_r: isize = nrow.try_into().expect("nrow exceeds isize::MAX");
                 // PROTECT discipline: SEXP::charsxp (Rf_mkCharLenCE) allocates
                 // and can trigger GC under gctorture, which would reclaim our
                 // unprotected STRSXP. The OwnedProtect guard protects the
                 // freshly-allocated STRSXP and drops (UNPROTECT(1)) on return.
-                let guard = crate::OwnedProtect::new(SEXP::alloc(SEXPTYPE::STRSXP, nrow_r));
+                let guard = crate::OwnedProtect::new(SEXP::alloc(SEXPTYPE::STRSXP, nrow as isize));
                 let sexp = guard.get();
-                for (i, val) in v.iter().enumerate() {
-                    let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+                for (idx, val) in (0_isize..).zip(v) {
                     match val {
                         // Preserve the R_BlankString short-circuit: skips the
                         // CHARSXP hash-lookup on the interned empty string.
@@ -2629,7 +2624,6 @@ unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: usize) -> SEXP {
                 sexp
             }
             ColumnBuffer::Generic(v) => {
-                let nrow_r: isize = nrow.try_into().expect("nrow exceeds isize::MAX");
                 // If every entry is None or Some(NULL) — meaning all rows had
                 // `Option<T> = None` (which serializes as NULL) or the column
                 // was always NA-padded — emit a logical NA vector instead of
@@ -2655,9 +2649,8 @@ unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: usize) -> SEXP {
                 // No allocation occurs in the loop below — every element is a
                 // pre-existing SEXP from the buffer or the R_NilValue singleton
                 // — so the freshly-allocated VECSXP needs no protection here.
-                let sexp = SEXP::alloc(SEXPTYPE::VECSXP, nrow_r);
-                for (i, val) in v.iter().enumerate() {
-                    let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+                let sexp = SEXP::alloc(SEXPTYPE::VECSXP, nrow as isize);
+                for (idx, val) in (0_isize..).zip(v) {
                     if let Some(elem) = val {
                         sexp.set_vector_elt(idx, *elem);
                     } else {
@@ -3124,7 +3117,7 @@ impl<S: ser::Serializer> ser::Serializer for VariantStrippingSerializer<S> {
 
 // region: 0-column data.frame for unit variants
 
-fn unit_variant_dataframe(nrow: usize) -> SEXP {
+fn zero_column_dataframe(nrow: i32) -> SEXP {
     unsafe {
         let scope = crate::ProtectScope::new();
         let list = crate::ListBuilder::new(&scope, 0).into_sexp();
@@ -3132,7 +3125,7 @@ fn unit_variant_dataframe(nrow: usize) -> SEXP {
         let (row_names, rn) = crate::into_r::alloc_r_vector::<i32>(2);
         scope.protect_raw(row_names);
         rn[0].write(i32::MIN);
-        rn[1].write(-i32::try_from(nrow).expect("nrow overflow"));
+        rn[1].write(-nrow);
         list.set_row_names(row_names);
         list
     }
@@ -3221,6 +3214,12 @@ pub fn vec_to_dataframe_split<T: Serialize>(
         };
     }
 
+    // Separate variants each get their own limit. Only the collated frame
+    // needs every input row to fit in one set of row names.
+    if matches!(shape, SplitShape::Collated { .. }) {
+        dataframe_nrow(rows.len())?;
+    }
+
     // Phase 1: extract variant info for each row.
     let mut infos = Vec::with_capacity(rows.len());
     for row in rows {
@@ -3289,11 +3288,12 @@ pub fn vec_to_dataframe_split<T: Serialize>(
             let mut partitions: Vec<(String, BuiltDataFrame)> = Vec::with_capacity(groups.len());
 
             for (name, indices) in &groups {
+                let nrow = dataframe_nrow(indices.len())?;
                 let is_unit = infos[indices[0]].is_unit;
 
                 let df: BuiltDataFrame = if is_unit {
-                    let sexp = unit_variant_dataframe(indices.len());
-                    // SAFETY: `unit_variant_dataframe` returns a well-formed,
+                    let sexp = zero_column_dataframe(nrow);
+                    // SAFETY: `zero_column_dataframe` returns a well-formed,
                     // freshly-built data.frame SEXP; rooting is immediate (no
                     // allocation before `R_PreserveObject`).
                     unsafe { BuiltDataFrame::adopt_sexp(sexp) }
@@ -3318,9 +3318,8 @@ pub fn vec_to_dataframe_split<T: Serialize>(
                     // SAFETY: R main thread. `make_strsxp_repeat` returns an
                     // unprotected STRSXP; protect across `prepend_column`'s
                     // internal allocations (drop → alloc_list → alloc_strsxp).
-                    let tag_protect = unsafe {
-                        crate::OwnedProtect::new(make_strsxp_repeat(name, indices.len()))
-                    };
+                    let tag_protect =
+                        unsafe { crate::OwnedProtect::new(make_strsxp_repeat(name, nrow)) };
                     // `prepend_column` (the inherent forward, #1247) consumes
                     // `df` — whose root keeps the input frame reachable
                     // throughout the edit — and returns a rooted handle for
@@ -3351,9 +3350,9 @@ pub fn vec_to_dataframe_split<T: Serialize>(
 /// # Safety
 ///
 /// Must be called from the R main thread.
-unsafe fn make_strsxp_repeat(value: &str, n: usize) -> SEXP {
+unsafe fn make_strsxp_repeat(value: &str, n: i32) -> SEXP {
     unsafe {
-        let n_r: isize = n.try_into().expect("nrow exceeds isize::MAX");
+        let n_r = n as isize;
         // Protect the freshly-allocated STRSXP across `SEXP::charsxp`
         // (Rf_mkCharLenCE) — which can trigger GC under gctorture. The
         // OwnedProtect guard drops (UNPROTECT(1)) on return.
@@ -3854,6 +3853,7 @@ pub fn vec_to_dataframe_flatten_enums_with_tags<T: Serialize>(
     flatten_enum_fields: &[&str],
     tags: &[(&str, &str)],
 ) -> Result<BuiltDataFrame, RSerdeError> {
+    dataframe_nrow(rows.len())?;
     let wrapped: Vec<FlattenEnumFieldsRow<'_, T>> = rows
         .iter()
         .map(|row| FlattenEnumFieldsRow {
