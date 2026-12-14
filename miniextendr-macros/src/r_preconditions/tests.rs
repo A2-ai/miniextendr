@@ -619,6 +619,15 @@ fn optional_scalars_pass_a_plain_na() {
         for (optional, plain) in optional.iter().zip(&plain) {
             assert_eq!(optional.skip, Skip::NullOrPlainNa, "{ty}");
             assert_eq!(optional.condition, plain.condition, "{ty}");
+            let guard = optional.to_guard(None);
+            assert!(
+                guard.starts_with(&format!(
+                    "if (!isTRUE({} || {}",
+                    plain_na_check("x"),
+                    plain.condition
+                )),
+                "{ty}: {guard}"
+            );
             assert!(
                 optional.message().starts_with("'x' must be NULL or "),
                 "{ty}: {}",
@@ -1332,10 +1341,8 @@ fn not_inherits_precedes_the_type_checks_and_keeps_their_messages() {
             "if (!is.null(tau)) {",
             "  if (!isTRUE(!anyNA(tau))) .miniextendr_arg_error(\"tau\", \"must not be NA\")",
             "  if (!isTRUE(!inherits(tau, c(\"difftime\", \"Date\", \"POSIXt\")))) .miniextendr_arg_error(\"tau\", message = \"`tau` must be a plain number\")",
-            "  if (!isTRUE((is.logical(tau) && length(tau) == 1L && is.na(tau)))) {",
-            "    if (!isTRUE(is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error(\"tau\", \"must be NULL or numeric, logical, character, or factor\")",
-            "    if (!isTRUE(length(tau) == 1L)) .miniextendr_arg_error(\"tau\", \"must be NULL or have length 1\")",
-            "  }",
+            "  if (!isTRUE((is.logical(tau) && length(tau) == 1L && is.na(tau)) || is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error(\"tau\", \"must be NULL or numeric, logical, character, or factor\")",
+            "  if (!isTRUE((is.logical(tau) && length(tau) == 1L && is.na(tau)) || length(tau) == 1L)) .miniextendr_arg_error(\"tau\", \"must be NULL or have length 1\")",
             "}",
         ]
     );

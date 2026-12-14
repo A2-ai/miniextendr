@@ -874,9 +874,11 @@ with the message `'x' must inherit from 'pkg_obj'`
 ([ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)). The
 `match_arg` / `choices` validation raises it too
 (`'mode' should be one of "fast", "slow"`, and `'mode' must not be NA` for an
-`NA` that matches no choice, `no_na` or not). An `Option<T>` or `Nullable<T>` parameter checks for `NULL` once and
-skips the whole block for it. A plain `NA` skips only an optional scalar's
-type and length checks. The explicit `no_na` and class checks run first.
+`NA` that matches no choice, `no_na` or not). An `Option<T>` or `Nullable<T>`
+parameter checks for `NULL` once and skips the whole block for it.
+The explicit `no_na` and class checks run first. Each subsequent scalar
+check still tests for a plain `NA` separately, so a classed logical keeps
+its usual `length()` and `is.na()` method dispatch.
 `Missing<T>` skips the checks when omitted. The explicit checks stay under
 `Unchecked` / `no_preconditions` / the crate's `preconditions = false`: the
 Rust conversion does not repeat them. A

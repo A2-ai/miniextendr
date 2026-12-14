@@ -116,7 +116,15 @@ impl RAssertion {
     /// a `call = caller` wrapper passes `.mx_call` (#1548). Next to a named
     /// `message` the call is named too: positionally it would bind to `what`.
     fn to_guard(&self, call: Option<&str>) -> String {
-        let condition = if self.type_predicate {
+        let condition = if self.skip == Skip::NullOrPlainNa {
+            // A classed logical can dispatch length() and is.na(). Repeat
+            // those calls in their original order for every scalar check.
+            format!(
+                "isTRUE({} || {})",
+                plain_na_check(&self.param),
+                self.condition
+            )
+        } else if self.type_predicate {
             self.condition.clone()
         } else {
             format!("isTRUE({})", self.condition)
@@ -155,8 +163,7 @@ impl RAssertion {
         format!("{guard}{failure} }}")
     }
 
-    /// Mark the checks to group behind a single NULL / plain NA test
-    /// and keep the requirement's original nullable wording.
+    /// Share the NULL test and keep the requirement's nullable wording.
     fn nullable(self, plain_na: bool) -> Self {
         let requirement = if let Some(rest) = self.requirement.strip_prefix("must be ") {
             // "must be character" → "must be NULL or character"
@@ -1419,19 +1426,9 @@ impl PreconditionOutput {
                 continue;
             }
 
-            let param = &first.param;
-            lines.push(format!("if (!is.null({param})) {{"));
-            let split = group.partition_point(|a| a.skip != Skip::NullOrPlainNa);
-            let (explicit_or_vector, scalar) = group.split_at(split);
-            for check in explicit_or_vector {
+            lines.push(format!("if (!is.null({})) {{", first.param));
+            for check in group {
                 lines.push(format!("  {}", check.to_guard(call)));
-            }
-            if !scalar.is_empty() {
-                lines.push(format!("  if (!isTRUE({})) {{", plain_na_check(param)));
-                for check in scalar {
-                    lines.push(format!("    {}", check.to_guard(call)));
-                }
-                lines.push("  }".to_owned());
             }
             lines.push("}".to_owned());
         }
