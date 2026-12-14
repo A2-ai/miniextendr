@@ -1,24 +1,43 @@
-//! Test: a `Quoted` parameter on a class method.
-//!
-//! Unevaluated arguments are a standalone-function feature (standalone S3
-//! methods included); a class method's wrapper forces its arguments (#1835).
+//! Methods reject options that would force unevaluated arguments (#1839).
 
-use miniextendr_api::{ExternalPtr, Quoted, miniextendr};
+use miniextendr_api::{ExternalPtr, Missing, Quosure, miniextendr};
 
 #[derive(ExternalPtr)]
-pub struct Table {
-    rows: i32,
+pub struct Table;
+
+#[miniextendr(env)]
+impl Table {
+    #[miniextendr(defaults(cond = "TRUE"))]
+    fn filter(&self, cond: miniextendr_api::Quoted) {
+        let _ = cond;
+    }
+}
+
+#[miniextendr]
+pub trait Select {
+    fn select(&self, cols: Missing<Quosure>);
+}
+
+#[miniextendr(env)]
+impl Select for Table {
+    #[miniextendr(no_na(cols))]
+    fn select(&self, cols: Missing<Quosure>) {
+        let _ = cols;
+    }
+}
+
+#[miniextendr(s7)]
+impl Table {
+    #[miniextendr(s7(dispatch = "x, cond"))]
+    fn subset(&self, cond: miniextendr_api::Quoted) {
+        let _ = cond;
+    }
 }
 
 #[miniextendr(env)]
 impl Table {
-    fn new(rows: i32) -> Self {
-        Self { rows }
-    }
-
-    fn filter(&self, cond: Quoted) -> i32 {
+    fn subset_optional(&self, cond: Option<miniextendr_api::Quoted>) {
         let _ = cond;
-        self.rows
     }
 }
 

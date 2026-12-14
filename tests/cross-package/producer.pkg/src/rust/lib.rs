@@ -1080,3 +1080,20 @@ pub fn weight_value(weight: &shared_traits::Weight) -> i32 {
 }
 
 // endregion
+
+/// @noRd
+#[miniextendr(env, noexport)]
+impl shared_traits::Captures for SimpleCounter {
+    fn capture(
+        &self,
+        cond: miniextendr_api::Quoted,
+        tidy: miniextendr_api::Missing<miniextendr_api::Quosure>,
+        environment: bool,
+    ) -> SEXP {
+        match tidy {
+            miniextendr_api::Missing::Present(q) => q.sexp(),
+            miniextendr_api::Missing::Absent if environment => cond.env(),
+            miniextendr_api::Missing::Absent => cond.expr(),
+        }
+    }
+}

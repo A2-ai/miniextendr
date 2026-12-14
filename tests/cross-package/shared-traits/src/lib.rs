@@ -198,3 +198,14 @@ pub trait Weighs {
     /// How many arguments the dots hold.
     fn count_dots(&self, dots: &miniextendr_api::dots::Dots) -> i32;
 }
+
+/// The caller's expression and environment survive a vtable call (#1839).
+#[miniextendr]
+pub trait Captures {
+    fn capture(
+        &self,
+        cond: miniextendr_api::Quoted,
+        tidy: miniextendr_api::Missing<miniextendr_api::Quosure>,
+        environment: bool,
+    ) -> miniextendr_api::SEXP;
+}

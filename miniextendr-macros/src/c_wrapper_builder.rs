@@ -529,12 +529,8 @@ impl CWrapperContext {
             builder = builder.with_param_markers(param.clone(), markers.clone());
         }
         builder = builder.with_formals(self.formals.clone());
-        // A standalone fn's R wrapper passes `Quoted` / `Quosure` arguments
-        // unevaluated (#1835); a method's is generated per class system and
-        // does not, so there they stay a compile error.
-        match &self.type_context {
-            None => builder = builder.with_unevaluated_args(),
-            Some(type_ident) => builder = builder.with_self_type(syn::parse_quote!(#type_ident)),
+        if let Some(type_ident) = &self.type_context {
+            builder = builder.with_self_type(syn::parse_quote!(#type_ident));
         }
         builder
     }

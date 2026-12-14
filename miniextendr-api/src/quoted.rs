@@ -30,14 +30,13 @@
 //! keep_rows(df, value > threshold)
 //! ```
 //!
-//! The wrapper never forces the argument: a `Quoted` / `Quosure` parameter
-//! takes no R-side checks and none of the per-parameter options (`coerce`,
-//! `match_arg`, `choices`, `default`, `no_na`, `inherits`, ...), which are
-//! compile errors on it. A function taking one runs on R's main thread.
-//! It works on free functions, including standalone S3 methods
-//! (`#[miniextendr(s3(generic = "subset", class = "..."))]`): in a method
-//! reached through `UseMethod()`, `parent.frame()` is the generic's caller, as
-//! in base R's `subset.data.frame()`.
+//! Free functions, class methods and trait methods capture without
+//! forcing the argument. `Quoted` skips extra S4 and S7 dispatch frames
+//! to reach the caller. A trait View forwards the capture as is.
+//! Use `formal` to rename the parameter where supported, or `default`
+//! to write an optional `Missing<..>` formal. Options that would force
+//! the argument, such as `coerce` and `match_arg`, are compile errors.
+//! The Rust body runs on R's main thread.
 //!
 //! A missing argument is a conversion error naming the parameter
 //! (`argument "cond" is missing, with no default`), like forcing it in R. Take
@@ -122,7 +121,7 @@ pub struct Quoted<'a> {
     expr: SEXP,
     env: SEXP,
     /// Borrows the `.Call()` argument that roots `expr` and `env`.
-    _arg: PhantomData<&'a SEXP>,
+    arg: &'a SEXP,
     /// R objects stay on R's main thread.
     _not_send: PhantomData<*const ()>,
 }
@@ -141,8 +140,7 @@ impl<'a> Quoted<'a> {
     /// R's main thread; `arg` stays rooted for `'a`.
     #[doc(hidden)]
     pub unsafe fn __mx_from_wrapper_arg(arg: &'a SEXP) -> Option<Self> {
-        let arg = *arg;
-        if arg == SEXP::missing_arg() {
+        if *arg == SEXP::missing_arg() {
             return None;
         }
         assert!(
@@ -155,9 +153,16 @@ impl<'a> Quoted<'a> {
         Some(Quoted {
             expr: arg.vector_elt(0),
             env: arg.vector_elt(1),
-            _arg: PhantomData,
+            arg,
             _not_send: PhantomData,
         })
+    }
+
+    /// The original capture list, for a generated trait View to forward
+    /// to the shim without evaluating or reconstructing the argument.
+    #[doc(hidden)]
+    pub fn __mx_wrapper_arg(&self) -> &SEXP {
+        self.arg
     }
 
     /// [`Self::__mx_from_wrapper_arg`] for a `Missing<Quoted>` parameter.

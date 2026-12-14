@@ -709,7 +709,9 @@ fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String
 /// even when a method combines the two, e.g. `Missing<Result<StrVec, ()>>`.
 fn view_arg_to_sexp(ty: &syn::Type, name: &syn::Ident) -> TokenStream {
     if let Some(inner) = crate::miniextendr_fn::get_missing_inner_type(ty) {
-        let value = if crate::type_inspect::nullable_result_inner(inner).is_some() {
+        let value = if crate::type_inspect::nullable_result_inner(inner).is_some()
+            || crate::type_inspect::unevaluated_param(inner).is_some()
+        {
             let item = quote::format_ident!("__mx_present");
             let convert = view_arg_to_sexp(inner, &item);
             quote::quote! { ::miniextendr_api::Missing::map(#name, |#item| #convert) }
@@ -726,6 +728,13 @@ fn view_arg_to_sexp(ty: &syn::Type, name: &syn::Ident) -> TokenStream {
                 ::core::result::Result::Ok(#item) => #convert,
                 ::core::result::Result::Err(()) => ::miniextendr_api::SEXP::nil(),
             }
+        };
+    }
+    if let Some(param) = crate::type_inspect::unevaluated_param(ty) {
+        use crate::type_inspect::UnevaluatedKind;
+        return match param.kind {
+            UnevaluatedKind::Quoted => quote::quote! { *#name.__mx_wrapper_arg() },
+            UnevaluatedKind::Quosure => quote::quote! { #name.sexp() },
         };
     }
     quote::quote! { ::miniextendr_api::trait_abi::to_sexp(#name) }
@@ -799,7 +808,9 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
                 // object (#2134).
                 Some(crate::trait_self_ref::Unconverted::Dots) => quote::quote! { #name.inner },
                 Some(crate::trait_self_ref::Unconverted::External(_)) => quote::quote! { #name },
-                None => view_arg_to_sexp(ty, name),
+                Some(crate::trait_self_ref::Unconverted::Unevaluated(_)) | None => {
+                    view_arg_to_sexp(ty, name)
+                }
             }
         })
         .collect();
@@ -1563,13 +1574,13 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     // `convert(p)` (#2110) names references the shims, the View and every
     // impl's wrapper convert through their own `TryFromSexp`, not borrow as
     // external values (#2134).
-    if let Some(span) = convert_span {
+    if !skip || convert_span.is_some() {
         crate::miniextendr_fn::finalize_method_param_attrs(
             &mut per_param,
             &method.sig.inputs,
             &[],
             &std::collections::HashMap::new(),
-            span,
+            convert_span.unwrap_or_else(|| method.sig.ident.span()),
         )?;
     }
     let mut convert: Vec<String> = per_param

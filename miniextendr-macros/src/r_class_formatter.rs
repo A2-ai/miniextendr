@@ -468,6 +468,7 @@ impl<'a> MethodContext<'a> {
             &c_ident,
         );
         let arg_builder = crate::r_wrapper_builder::RArgumentBuilder::new(&method.sig.inputs)
+            .for_method()
             .with_formals(method.formals())
             .with_defaults(effective_defaults)
             .with_absent_formals(crate::miniextendr_fn::absent_formals_by_r_name(
@@ -491,6 +492,7 @@ impl<'a> MethodContext<'a> {
     /// so a `Missing<..>` choice is forwarded as omitted only when it is.
     pub fn without_prelude(mut self) -> Self {
         self.args = crate::r_wrapper_builder::RArgumentBuilder::new(&self.method.sig.inputs)
+            .for_method()
             .with_formals(self.method.formals())
             .build_call_args();
         self

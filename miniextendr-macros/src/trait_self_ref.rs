@@ -3,12 +3,13 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 
-/// How a shim reads one argument that no `TryFromSexp` converts: the dots, or
-/// a borrowed external value (#2134). Every other argument converts. The View
-/// passes the dots' list and takes an external value as its R object.
+/// Arguments which cross the vtable in their original R representation.
+/// Only the shim, with its call-scoped borrow, binds them to Rust values.
 pub(crate) enum Unconverted {
     /// `&Dots`: R's `list(...)`.
     Dots,
+    /// The capture or the missing-argument sentinel, as in `.Call()`.
+    Unevaluated(crate::type_inspect::UnevaluatedParam),
     /// `&T` / `&mut T` / a view of an `ExternalPtr` type, or an `Option` of
     /// one, borrowed for the call as a C wrapper borrows it (#2106). Boxed:
     /// it holds the parsed types, the dots nothing.
@@ -22,6 +23,9 @@ impl Unconverted {
     pub(crate) fn of(ty: &syn::Type, convert: bool) -> Option<Self> {
         if crate::type_inspect::self_ref_mutability(ty).is_some() {
             return None;
+        }
+        if let Some(param) = crate::type_inspect::unevaluated_param(ty) {
+            return Some(Self::Unevaluated(param));
         }
         if matches!(
             crate::miniextendr_fn::dots_kind(ty),
@@ -160,6 +164,26 @@ pub(crate) fn argument(
     let input = quote! { unsafe { *#argv.add(#index) } };
     let r_name = crate::r_wrapper_builder::normalize_r_arg_string(diagnostic_name);
     match Unconverted::of(ty, convert) {
+        Some(Unconverted::Unevaluated(param)) => {
+            let storage = format_ident!(
+                "__mx_capture_{}",
+                index,
+                span = proc_macro2::Span::mixed_site()
+            );
+            let binding =
+                crate::rust_conversion_builder::RustConversionBuilder::unevaluated_binding(
+                    name,
+                    &storage,
+                    &r_name,
+                    syn::spanned::Spanned::span(ty),
+                    param,
+                    quote!(::core::option::Option::None),
+                );
+            return quote! {
+                let #storage = #input;
+                #binding
+            };
+        }
         // The View passes the dots' list (#2134).
         Some(Unconverted::Dots) => {
             let storage = format_ident!(

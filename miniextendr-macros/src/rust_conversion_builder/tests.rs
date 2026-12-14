@@ -1238,14 +1238,14 @@ fn no_na_check_on_an_either_reads_the_input() {
 /// wrapper passed unevaluated, never through `TryFromSexp`: a bare marker
 /// returns R's missing-argument error as a conversion condition naming the
 /// parameter, `Missing<..>` reads the sentinel as `Missing::Absent`, and
-/// lifetimes are erased in the binding. No native-borrow query is emitted.
+/// the borrow is inferred from the argument slot. No native-borrow query is emitted.
 #[test]
 fn test_unevaluated_params_bind_from_the_wrapper_argument() {
-    let builder = RustConversionBuilder::new().with_unevaluated_args();
+    let builder = RustConversionBuilder::new();
 
     let s = conversion_text(&builder, "_cond: Quoted<'a>");
     assert!(
-        s.contains("let _cond : Quoted < '_ > = match unsafe { :: miniextendr_api :: Quoted :: __mx_from_wrapper_arg (& arg_0) }"),
+        s.contains("let _cond = match unsafe { :: miniextendr_api :: Quoted :: __mx_from_wrapper_arg (& arg_0) }"),
         "{s}"
     );
     assert!(
@@ -1257,7 +1257,7 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
     let s = conversion_text(&builder, "cols: Missing<Quosure>");
     assert_eq!(
         s,
-        "let cols : Missing < Quosure > = unsafe { :: miniextendr_api :: Quosure :: __mx_missing_from_wrapper_arg (& arg_0) } ;"
+        "let cols = unsafe { :: miniextendr_api :: Quosure :: __mx_missing_from_wrapper_arg (& arg_0) } ;"
     );
 
     for src in ["cond: Quoted", "cols: Missing<Quosure<'_>>"] {
@@ -1274,17 +1274,16 @@ fn test_unevaluated_params_bind_from_the_wrapper_argument() {
     }
 }
 
-/// Without `with_unevaluated_args` (a class or trait method, whose wrapper
-/// forces its arguments) a marker is a compile error.
 #[test]
-fn test_unevaluated_params_rejected_in_methods() {
-    let s = conversion_text(&RustConversionBuilder::new(), "cond: Quoted");
+fn test_unevaluated_params_bind_in_methods() {
+    let builder = RustConversionBuilder::new().with_self_type(syn::parse_quote!(Table));
+    let s = conversion_text(&builder, "cond: Quoted");
+    assert!(s.contains("Quoted :: __mx_from_wrapper_arg"), "{s}");
+    let s = conversion_text(&builder, "cols: Missing<Quosure>");
     assert!(
-        s.contains(":: core :: compile_error ! (\"`Quoted` parameters are supported on standalone `#[miniextendr]` functions only"),
+        s.contains("Quosure :: __mx_missing_from_wrapper_arg"),
         "{s}"
     );
-    let s = conversion_text(&RustConversionBuilder::new(), "cols: Missing<Quosure>");
-    assert!(s.contains("`Quosure` parameters are supported"), "{s}");
 }
 
 /// `LazyDots` (#1892) binds from the frame the R wrapper passed, never through
@@ -1294,7 +1293,7 @@ fn test_unevaluated_params_rejected_in_methods() {
 fn test_lazy_dots_binds_from_the_wrapper_frame_in_every_context() {
     for builder in [
         RustConversionBuilder::new(),
-        RustConversionBuilder::new().with_unevaluated_args(),
+        RustConversionBuilder::new().with_self_type(syn::parse_quote!(Table)),
     ] {
         let s = conversion_text(&builder, "rest: LazyDots<'a>");
         assert_eq!(
