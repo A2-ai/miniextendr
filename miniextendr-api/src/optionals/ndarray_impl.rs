@@ -2290,8 +2290,20 @@ pub trait RNdIndex {
 
     /// Reshape the array to new dimensions (data must fit exactly).
     ///
-    /// Returns None if the total element count doesn't match.
+    /// Returns `None` if an extent is negative or the total element count
+    /// does not match. Any zero extent gives an empty shape, even if the
+    /// product of the other extents overflows.
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<Self::Elem>>;
+}
+
+fn reshape_fits(shape: &[i32], len: usize) -> bool {
+    if shape.contains(&0) {
+        return len == 0 && shape.iter().all(|&d| d >= 0);
+    }
+    shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
+        == Some(len)
 }
 
 impl RNdIndex for ArrayD<f64> {
@@ -2437,14 +2449,8 @@ impl RNdIndex for ArrayD<f64> {
         result
     }
 
-    #[allow(clippy::cast_sign_loss)]
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<f64>> {
-        let new_len: usize = new_shape.iter().map(|&d| d.max(0) as usize).product();
-        if new_len != self.len() {
-            return None;
-        }
-        // Return flattened data - reshaping is just reinterpretation
-        Some(RNdIndex::flatten(self))
+        reshape_fits(&new_shape, self.len()).then(|| RNdIndex::flatten(self))
     }
 }
 
@@ -2581,13 +2587,8 @@ impl RNdIndex for ArrayD<i32> {
         result
     }
 
-    #[allow(clippy::cast_sign_loss)]
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<i32>> {
-        let new_len: usize = new_shape.iter().map(|&d| d.max(0) as usize).product();
-        if new_len != self.len() {
-            return None;
-        }
-        Some(RNdIndex::flatten(self))
+        reshape_fits(&new_shape, self.len()).then(|| RNdIndex::flatten(self))
     }
 }
 
