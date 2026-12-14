@@ -2286,8 +2286,11 @@ pub struct ErrParts {
 /// traits in scope. Method resolution tries the receiver type `&E` by value
 /// first, which only this impl (on `E`, taking `&self`) satisfies; the
 /// [`ErrPartsUnclassed`] arm on `&E` needs one more auto-ref and is only
-/// reached when `E` does not implement [`RConditionData`]. It yields `None`,
-/// and the second stage ([`ErrPartsSerde`] / [`ErrPartsDebug`]) decides.
+/// reached when `E` does not implement [`RConditionData`]. Only that arm
+/// passes `&E` to the second stage ([`ErrPartsSerde`] / [`ErrPartsDebug`]).
+/// Rust type-checks both arms of the match. The preferred arm has no error
+/// left to format, so its error type is uninhabited. A classed `E` therefore
+/// needs neither `Debug` nor the serde bounds.
 ///
 /// Two two-way probes rather than one three-way probe: the `Serialize` and
 /// `Debug` bounds both hold for `&E` whenever they hold for `E`, so a single
@@ -2295,25 +2298,25 @@ pub struct ErrParts {
 /// the first step. Each stage has exactly one impl on `E` and one on `&E`.
 #[doc(hidden)]
 pub trait ErrPartsClassed {
-    fn __mx_classed_parts(&self) -> Option<ErrParts>;
+    fn __mx_classed_parts(&self) -> Result<ErrParts, &std::convert::Infallible>;
 }
 
 impl<E: RConditionData> ErrPartsClassed for E {
     #[track_caller]
-    fn __mx_classed_parts(&self) -> Option<ErrParts> {
-        Some(into_r_err_parts(self))
+    fn __mx_classed_parts(&self) -> Result<ErrParts, &std::convert::Infallible> {
+        Ok(into_r_err_parts(self))
     }
 }
 
 /// First stage, fallback arm: no [`RConditionData`] impl.
 #[doc(hidden)]
-pub trait ErrPartsUnclassed {
-    fn __mx_classed_parts(&self) -> Option<ErrParts>;
+pub trait ErrPartsUnclassed: Sized {
+    fn __mx_classed_parts(&self) -> Result<ErrParts, Self>;
 }
 
 impl<E> ErrPartsUnclassed for &E {
-    fn __mx_classed_parts(&self) -> Option<ErrParts> {
-        None
+    fn __mx_classed_parts(&self) -> Result<ErrParts, Self> {
+        Err(*self)
     }
 }
 
@@ -2337,23 +2340,46 @@ impl<E: ::serde::Serialize + std::fmt::Display> ErrPartsSerde for E {
     }
 }
 
-/// Second stage, fallback arm: any `E: Debug` (the historical
-/// `format!("{e:?}")` rendering, no class, no data).
+/// Second stage, fallback arm. Keep method lookup infallible and check
+/// `Debug` on [`ResultError`], where a failure names the user's options.
 #[doc(hidden)]
 pub trait ErrPartsDebug {
-    fn __mx_fallback_parts(&self, prefix: &str) -> ErrParts;
+    fn __mx_fallback_parts(&self, prefix: &str) -> Self;
 }
 
-impl<E: std::fmt::Debug> ErrPartsDebug for &E {
-    fn __mx_fallback_parts(&self, _prefix: &str) -> ErrParts {
-        ErrParts {
-            r_condition: None,
-            parent: None,
-            message: format!("{self:?}"),
-            class: Vec::new(),
-            data: None,
-            call: ConditionCall::Inherit,
-        }
+impl<E> ErrPartsDebug for &E {
+    fn __mx_fallback_parts(&self, _prefix: &str) -> Self {
+        self
+    }
+}
+
+/// The bound a generated wrapper checks for a `Result<T, E>` error.
+///
+/// The wrapper satisfies it automatically for [`RConditionData`] errors
+/// (`#[derive(RCondition)]`) and, with the `serde` feature, for errors
+/// implementing `Serialize` and `Display`. For a plain error message,
+/// derive `Debug` on `E`. Do not implement this trait yourself.
+#[diagnostic::on_unimplemented(
+    message = "the `Result` error `{E}` has no message for R",
+    label = "derive `Debug` or implement `RConditionData` for `{E}`",
+    note = "the `serde` feature also accepts errors implementing both `Serialize` and `Display`"
+)]
+pub trait ResultError<E> {
+    #[doc(hidden)]
+    fn __mx_result_parts(self) -> ErrParts;
+}
+
+#[diagnostic::do_not_recommend]
+impl ResultError<ErrParts> for ErrParts {
+    fn __mx_result_parts(self) -> ErrParts {
+        self
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<E: std::fmt::Debug> ResultError<E> for &E {
+    fn __mx_result_parts(self) -> ErrParts {
+        plain_err_parts(format!("{self:?}"))
     }
 }
 
@@ -2377,8 +2403,12 @@ macro_rules! __mx_result_err_parts {
             __mx_e => match $crate::__mx_declared_err_parts!(__mx_e, $prefix, $marker) {
                 ::core::option::Option::Some(parts) => parts,
                 ::core::option::Option::None => match __mx_e.__mx_classed_parts() {
-                    ::core::option::Option::Some(parts) => parts,
-                    ::core::option::Option::None => __mx_e.__mx_fallback_parts($prefix),
+                    ::core::result::Result::Ok(parts) => parts,
+                    ::core::result::Result::Err(error) => {
+                        $crate::condition::ResultError::__mx_result_parts(
+                            error.__mx_fallback_parts($prefix),
+                        )
+                    }
                 },
             },
         }
@@ -2477,9 +2507,9 @@ pub trait ConversionErrBuiltin {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts;
 }
 
-/// The R-facing reason for a built-in conversion error, see
-/// [`ConversionErrBuiltin`].
-fn builtin_reason_parts(message: String) -> ErrParts {
+/// A plain message without classes or data, including the R-facing reason
+/// for a built-in [`ConversionErrBuiltin`] error.
+fn plain_err_parts(message: String) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,
@@ -2492,25 +2522,25 @@ fn builtin_reason_parts(message: String) -> ErrParts {
 
 impl ConversionErrBuiltin for crate::from_r::SexpTypeError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        builtin_reason_parts(self.r_reason(expected_known))
+        plain_err_parts(self.r_reason(expected_known))
     }
 }
 
 impl ConversionErrBuiltin for crate::from_r::SexpClassError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        builtin_reason_parts(self.r_reason(expected_known))
+        plain_err_parts(self.r_reason(expected_known))
     }
 }
 
 impl ConversionErrBuiltin for crate::from_r::SexpLengthError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        builtin_reason_parts(self.r_reason(expected_known))
+        plain_err_parts(self.r_reason(expected_known))
     }
 }
 
 impl ConversionErrBuiltin for crate::from_r::SexpNaError {
     fn __mx_conversion_parts(&self, _expected_known: bool) -> ErrParts {
-        builtin_reason_parts("NA is not allowed".to_string())
+        plain_err_parts("NA is not allowed".to_string())
     }
 }
 
@@ -2520,7 +2550,7 @@ impl ConversionErrBuiltin for crate::from_r::SexpNaError {
 /// cause of the first one that has one.
 impl ConversionErrBuiltin for crate::from_r::SexpError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        let mut parts = builtin_reason_parts(self.r_reason(expected_known));
+        let mut parts = plain_err_parts(self.r_reason(expected_known));
         let mut data = ConditionData::new();
         for refusal in self.reported_conditions() {
             if parts.parent.is_none() {
@@ -2547,28 +2577,51 @@ impl ConversionErrBuiltin for crate::from_r::SexpError {
 
 impl ConversionErrBuiltin for crate::match_arg::MatchArgError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        builtin_reason_parts(self.r_reason(expected_known))
+        plain_err_parts(self.r_reason(expected_known))
     }
 }
 
-/// Conversion probe, fallback arm: any `E: Display`. The message is the
-/// error's `Display` text, with no class and no data, so the condition keeps
-/// the plain `rust_error` class vector.
+/// Conversion probe, fallback arm. Return the borrowed error even when it
+/// lacks `Display` so [`ConversionError`] reports the missing bound instead
+/// of rustc suggesting the three internal probe traits.
 #[doc(hidden)]
 pub trait ConversionErrDisplay {
-    fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts;
+    fn __mx_conversion_parts(&self, expected_known: bool) -> Self;
 }
 
-impl<E: std::fmt::Display> ConversionErrDisplay for &E {
-    fn __mx_conversion_parts(&self, _expected_known: bool) -> ErrParts {
-        ErrParts {
-            r_condition: None,
-            parent: None,
-            message: self.to_string(),
-            class: Vec::new(),
-            data: None,
-            call: ConditionCall::Inherit,
-        }
+impl<E> ConversionErrDisplay for &E {
+    fn __mx_conversion_parts(&self, _expected_known: bool) -> Self {
+        self
+    }
+}
+
+/// The bound a generated wrapper checks for an argument conversion error.
+///
+/// For a classed error implement [`RConditionData`] on
+/// [`TryFromSexp::Error`](crate::TryFromSexp::Error) with `#[derive(RCondition)]`.
+/// For a plain message implement [`std::fmt::Display`]. The wrapper satisfies
+/// this bound automatically in either case. Do not implement it yourself.
+#[diagnostic::on_unimplemented(
+    message = "the argument conversion error `{E}` must implement `RConditionData` or `Display`",
+    label = "this argument needs a conversion error message for R",
+    note = "derive `RCondition` with `#[condition(message = \"...\")]` or implement `std::fmt::Display`"
+)]
+pub trait ConversionError<E> {
+    #[doc(hidden)]
+    fn __mx_argument_parts(self) -> ErrParts;
+}
+
+#[diagnostic::do_not_recommend]
+impl ConversionError<ErrParts> for ErrParts {
+    fn __mx_argument_parts(self) -> ErrParts {
+        self
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<E: std::fmt::Display> ConversionError<E> for &E {
+    fn __mx_argument_parts(self) -> ErrParts {
+        plain_err_parts(self.to_string())
     }
 }
 
@@ -2592,7 +2645,9 @@ macro_rules! __mx_conversion_err_parts {
             ConversionErrBuiltin as _, ConversionErrClassed as _, ConversionErrDisplay as _,
         };
         match &$e {
-            __mx_e => __mx_e.__mx_conversion_parts($expected_known),
+            __mx_e => $crate::condition::ConversionError::__mx_argument_parts(
+                __mx_e.__mx_conversion_parts($expected_known),
+            ),
         }
     }};
 }

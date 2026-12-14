@@ -513,7 +513,7 @@ completely different rule depending on the error type and the
 
 | Rust Type | `Ok(val)` | `Err(e)` |
 |-----------|-----------|----------|
-| `Result<T, E>` (default, `E != ()`) | `T::into_sexp()` | **Not a value** — raises a tagged `rust_*` R condition (`E: Debug`-formatted message); catch with `tryCatch` |
+| `Result<T, E>` (default, `E != ()`) | `T::into_sexp()` | Raises [an R condition](ERROR_HANDLING.md#classed-errors-for-r-handlers) using `RConditionData`, the serde representation when available, or `Debug`. Catch it with `tryCatch` |
 | `Result<(), E>` (default, `E != ()`) | `NULL`, invisibly | Same as above — raises |
 | `Result<SEXP, E>` (default, `E != ()`) | The `SEXP` directly | Same as above — raises |
 | `Result<T, E: Display>` (`#[miniextendr(unwrap_in_r)]`, `E != ()`) | `T::into_sexp()` | `list(error = e.to_string())` — **not** `NULL`, **not** `NA`; test with `!is.null(x$error)` |

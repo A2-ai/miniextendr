@@ -869,6 +869,46 @@ fn rerror_reserved_field_rejected_at_err_arm() {
     assert!(msg.contains("`kind`"), "got: {msg}");
 }
 
+/// A message on the derive is enough for both probes, even if neither
+/// fallback formatter can render this type.
+#[test]
+fn condition_probes_accept_typed_errors_without_debug_or_display() {
+    #[derive(miniextendr_macros::RCondition)]
+    #[condition(class = "pkg_refused", message = "negative input")]
+    struct Refused;
+
+    for parts in [
+        crate::__mx_conversion_err_parts!(Refused, true),
+        crate::__mx_result_err_parts!(Refused, "p", NoShapes),
+    ] {
+        assert_eq!(parts.message, "negative input");
+        assert_eq!(parts.class, ["pkg_refused"]);
+    }
+}
+
+/// A plain conversion error needs only `Display`. Borrow the expression
+/// once even when the probe delegates formatting to the fallback.
+#[test]
+fn conversion_probe_borrows_display_error_once() {
+    struct Plain;
+
+    impl std::fmt::Display for Plain {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("plain error")
+        }
+    }
+
+    let mut calls = 0;
+    let parts = crate::__mx_conversion_err_parts!({
+        calls += 1;
+        Plain
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(parts.message, "plain error");
+    assert!(parts.class.is_empty());
+    assert!(parts.data.is_none());
+}
+
 /// The probe's first stage: an `RConditionData` impl wins outright.
 #[test]
 fn err_parts_probe_prefers_rconditionerror() {
