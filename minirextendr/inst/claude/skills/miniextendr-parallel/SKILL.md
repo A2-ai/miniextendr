@@ -31,13 +31,12 @@ freely.
 
 ## Rayon (enable the `rayon` pass-through feature)
 
-```toml
-# src/rust/Cargo.toml
-[features]
-rayon = ["miniextendr-api/rayon"]
-```
-
-(or `minirextendr::use_rayon()`, which wires this for you.)
+Run `minirextendr::use_rayon()` at the package root. It adds
+`rayon = ["miniextendr-api/rayon"]` to `[features]` and a feature-gated
+`thread_control.rs` module. Run it again on older scaffolds to pick up the
+controls. It leaves existing modules and hand-written controls in place.
+Build with `rayon` in the default features or `CARGO_FEATURES` and run
+`minirextendr::miniextendr_build()` to export the wrappers.
 
 **Best default — `.collect_r()`**: parallel iterator writes directly into a
 freshly allocated R vector, zero intermediate copy:
@@ -78,6 +77,7 @@ return it — the framework converts on the way out:
 ```rust
 #[miniextendr]
 pub fn positives(x: &[f64]) -> Vec<f64> {
+    miniextendr_api::optionals::parallel::ensure_pool();
     x.par_iter().copied().filter(|&v| v > 0.0).collect()
 }
 ```
@@ -93,20 +93,15 @@ unrestricted — and the conversions themselves have parallel variants
   closure that draws from them does not compile. Use a Rust RNG crate (`rand`,
   `rand_chacha`), seeded per chunk via the `offset` argument for
   reproducibility.
-- **Chunk boundaries depend on thread count**, so chunk-seeded randomness
-  differs across machines. For cross-machine reproducibility pin the pool:
-  `rayon::ThreadPoolBuilder::new().num_threads(4).build_global()`.
-- **Respect user/CRAN thread limits** — don't silently take all cores. On the
-  Rust side, `miniextendr_api::optionals::parallel::effective_threads()`,
-  `::ensure_pool()`, and `::set_threads()` centralize this;
-  `effective_threads()` already applies the CRAN core cap
-  (`_R_CHECK_LIMIT_CORES_`). To let R users tune the count, expose thin
-  wrappers like `miniextendr_num_threads()` / `miniextendr_set_threads()` — the
-  miniextendr exemplar package ships these, but scaffolded packages don't get
-  them automatically yet (tracked upstream in issue #1132). For the full
-  precedence table (env var, R option, explicit call, CRAN cap), see the
-  miniextendr manual's "Controlling Parallelism from R" section — don't
-  restate it here.
+- **Respect user and CRAN thread limits.** Call
+  `miniextendr_api::optionals::parallel::ensure_pool()` before raw Rayon
+  operations. The bridge helpers do this for you. See "Controlling Parallelism
+  from R" in the Rayon manual for thread-count precedence.
+- **Chunk boundaries depend on thread count.** For reproducible chunk-seeded
+  results, R callers can use your package's `miniextendr_set_threads(2L)` in a
+  fresh session before any parallel work. Query the count with
+  `miniextendr_num_threads()` afterwards. A query also creates the pool if
+  needed, and the setter errors once the pool exists.
 
 ## Long-lived / hand-rolled threads
 

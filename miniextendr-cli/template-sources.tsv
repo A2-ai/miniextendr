@@ -45,4 +45,5 @@ monorepo/rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
 monorepo/rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
 monorepo/rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
 monorepo/rpkg/win.def.in	rpkg/src/win.def.in
+thread_control.rs	rpkg/src/rust/thread_control.rs
 monorepo/gitattributes	rpkg/.gitattributes

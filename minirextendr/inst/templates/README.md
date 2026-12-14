@@ -91,6 +91,10 @@ minirextendr::use_miniextendr()
 minirextendr::use_miniextendr(rpkg_name = "r-bindings")
 ```
 
+Both layouts support the optional `thread_control.rs` template.
+`minirextendr::use_rayon()` adds the module to the package crate on demand.
+`just templates-sync` sources it from `rpkg/src/rust/thread_control.rs`.
+
 ## Template placeholders
 
 Templates use mustache-style `{{variable}}` substitution:

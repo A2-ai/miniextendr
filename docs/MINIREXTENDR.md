@@ -260,6 +260,12 @@ Each `use_*()` function:
 1. Adds the Cargo feature to `src/rust/Cargo.toml`
 2. Sets up any needed R-side dependencies (e.g., R6, S7 packages)
 
+`use_rayon()` also adds `src/rust/thread_control.rs` and a feature-gated
+module declaration in `lib.rs`. Build with `rayon` enabled to export
+`miniextendr_set_threads()` and `miniextendr_num_threads()` from your
+package. See [R thread controls](RAYON.md#r-level-knobs) for call order
+and how to add them to an existing package.
+
 `use_s7()` adds `S7 (>= 1.0.0)` to `Imports` (raising an older requirement),
 since the generated S7 code needs S7 1.0.0. It also makes the package register
 its S7 methods on load: it writes
