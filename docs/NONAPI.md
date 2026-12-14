@@ -260,7 +260,7 @@ handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898),
 and never answer such a call with a run-time panic. A panic shows up only
 when a test on older R runs that exact path; a compile error shows up in any
 build against older R, with the reason and the fix in the message. Use the
-[local floor check](#checking-the-packages-r-floor) to catch that error
+[local floor check](#checking-the-minimum-r-version) to catch that error
 on a development machine running a newer R. When the
 only route on older R is the non-API entry point itself, keep the item and
 put a marker bound on it that only the builds able to call it implement, with
@@ -291,7 +291,7 @@ Test both sides: CI runs `R CMD check` on R 4.4 and release on every PR, and
 on oldrel too on main or when the PR carries the `oldrel` label (add it to a
 PR that touches these cfgs). The lint job compiles the newest side.
 
-### Checking the package's R floor
+### Checking the minimum R version
 
 On a development machine with a newer R, run both checks from the package
 after configuring it (#1998). Pass the same `features` to both calls.

@@ -261,7 +261,7 @@ R 4.4 and 4.5 have no way to ask for an element's state or environment, and a pa
 
   A `#[miniextendr]` function under `#[cfg(r_4_6)]` exists only on R >= 4.6, and so does its R wrapper. Make it `noexport`: an exported one puts an `export()` in the `NAMESPACE` written on R 4.6 that an install on older R can't satisfy.
 
-On R 4.6, run [`minirextendr::cargo_check(r_floor = TRUE)`](NONAPI.md#checking-the-packages-r-floor) to catch an ungated call when `DESCRIPTION` also supports R 4.4 or 4.5.
+On R 4.6, run [`minirextendr::cargo_check(r_floor = TRUE)`](NONAPI.md#checking-the-minimum-r-version) to catch an ungated call when `DESCRIPTION` also supports R 4.4 or 4.5.
 
 ## Refusing unused arguments: the `dots` role
 
