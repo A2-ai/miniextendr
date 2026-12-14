@@ -4432,7 +4432,7 @@ fn sidecar_accessor_names(
 ///    `<Class>_<method>` shortcut -- cross-impl-block, also invisible to a
 ///    single expansion.
 ///
-/// A trait impl names its S7 shortcuts and S4 statics after the class's R
+/// A trait impl names its S7 shortcuts and S4 or S7 statics after the class's R
 /// name, which only this pass knows (#2285), so a trait member can land on a
 /// name the class's own impl block binds too: it runs after the class-name
 /// placeholders are resolved.
@@ -4549,7 +4549,7 @@ fn detect_duplicate_wrapper_defs(
              shortcut and another generated function) sharing a `<Class>_<method>` \
              name — rename one (`#[miniextendr(s7(r_name = \"...\"))]`) or opt it out \
              of the shortcut (`#[miniextendr(s7(no_shortcut))]`); or a trait impl's S7 \
-             shortcut (`<Class>_<method>`) or S4 static method or const \
+             shortcut (`<Class>_<method>`) or S4 or S7 static method or constant \
              (`<Class>_<Trait>_<member>`), named after the class's R name, and a static \
              method or shortcut of the class's own impl block — rename the trait method \
              (`#[miniextendr(<system>(r_name = \"...\"))]`), opt it out of the shortcut, \
@@ -4579,8 +4579,8 @@ struct WrapperName<'a> {
 /// `` `Type::method` (lib.rs:114:12) `` for `# Type::method (lib.rs:114:12)`,
 /// the line an impl block writes before each method, and `` `Trait::method` ``
 /// for `# Trait::method`, the line a trait impl writes before each member
-/// whose R name it builds from the class (an S7 shortcut, an S4 static or
-/// const, #2285). Any other line is `None`.
+/// whose R name it builds from the class (an S7 shortcut, an S4 or S7 static or
+/// constant, #2285). Any other line is `None`.
 #[cfg(not(target_arch = "wasm32"))]
 fn member_line(line: &str) -> Option<String> {
     let rest = line.strip_prefix("# ")?;

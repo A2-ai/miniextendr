@@ -6,8 +6,8 @@
 \alias{AdapterNamesS7_hash}
 \alias{s7_trait_RClone_clone}
 \alias{AdapterNamesS7_clone}
-\alias{attr(AdapterNamesS7, "RDefault")$default}
-\alias{attr(AdapterNamesS7, "RFromStr")$from_str}
+\alias{AdapterNamesS7_RDefault_default}
+\alias{AdapterNamesS7_RFromStr_from_str}
 \title{AdapterNamesS7 S7 Class}
 \usage{
 AdapterNamesS7(value, .ptr = NULL)
@@ -15,6 +15,10 @@ AdapterNamesS7(value, .ptr = NULL)
 AdapterNamesS7_hash(.mx_self, ...)
 
 AdapterNamesS7_clone(.mx_self, ...)
+
+AdapterNamesS7_RDefault_default()
+
+AdapterNamesS7_RFromStr_from_str(s)
 }
 \arguments{
 \item{value}{Initial value.}
@@ -24,6 +28,8 @@ AdapterNamesS7_clone(.mx_self, ...)
 \item{.mx_self}{A \code{AdapterNamesS7} object.}
 
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
+
+\item{s}{(undocumented)}
 }
 \description{
 S7 generic for trait method \code{RHash::hash}
@@ -41,12 +47,5 @@ Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
 per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
-
-\code{attr(AdapterNamesS7, "RDefault")$default()}: Create a new instance with default values.
-
-\code{attr(AdapterNamesS7, "RFromStr")$from_str()}: Parse a string into this type.
-
-Returns \code{Some(value)} on success, \code{None} on parse failure, which R
-receives as \code{NULL}.
 }
 \keyword{internal}

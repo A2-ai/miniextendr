@@ -7,7 +7,7 @@
 \alias{RenamedPoint_renamed_point_x}
 \alias{s7_trait_Area_area}
 \alias{RenamedPoint_area}
-\alias{attr(RenamedPoint, "Area")$unit}
+\alias{RenamedPoint_Area_unit}
 \title{RenamedPoint S7 Class}
 \usage{
 RenamedPoint(x, .ptr = NULL)
@@ -15,6 +15,8 @@ RenamedPoint(x, .ptr = NULL)
 RenamedPoint_renamed_point_x(.mx_self, ...)
 
 RenamedPoint_area(.mx_self, ...)
+
+RenamedPoint_Area_unit()
 }
 \arguments{
 \item{x}{The x coordinate.}

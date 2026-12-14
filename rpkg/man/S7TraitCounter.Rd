@@ -12,8 +12,8 @@
 \alias{S7TraitCounter_increment}
 \alias{s7_trait_Counter_checked_add}
 \alias{S7TraitCounter_checked_add}
-\alias{attr(S7TraitCounter, "Counter")$default_initial}
-\alias{attr(S7TraitCounter, "Counter")$MAX_VALUE}
+\alias{S7TraitCounter_Counter_default_initial}
+\alias{S7TraitCounter_Counter_MAX_VALUE}
 \title{S7TraitCounter S7 Class}
 \usage{
 S7TraitCounter(initial, .ptr = NULL)
@@ -27,6 +27,10 @@ S7TraitCounter_value(.mx_self, ...)
 S7TraitCounter_increment(.mx_self, ...)
 
 S7TraitCounter_checked_add(.mx_self, n, ...)
+
+S7TraitCounter_Counter_default_initial()
+
+S7TraitCounter_Counter_MAX_VALUE()
 }
 \arguments{
 \item{initial}{Starting value.}
@@ -75,7 +79,5 @@ Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
 per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
-
-\code{attr(S7TraitCounter, "Counter")$default_initial()}: Static method: Returns the default initial value for this counter type.
 }
 \keyword{internal}

@@ -472,16 +472,16 @@ test_that("AdapterNamesS7 - renamed adapter methods keep their R names", {
   expect_equal(s7_trait_RHash_hash(copy), s7_trait_RHash_hash(a))
   expect_false(s7_trait_RHash_hash(a) == s7_trait_RHash_hash(AdapterNamesS7(5L)))
 
-  zero <- attr(AdapterNamesS7, "RDefault")$default()
+  zero <- AdapterNamesS7_RDefault_default()
   expect_s3_class(zero, "miniextendr::AdapterNamesS7")
   expect_equal(s7_trait_RHash_hash(zero), s7_trait_RHash_hash(AdapterNamesS7(0L)))
 
-  parsed <- attr(AdapterNamesS7, "RFromStr")$from_str("4")
+  parsed <- AdapterNamesS7_RFromStr_from_str("4")
   expect_equal(s7_trait_RHash_hash(parsed), s7_trait_RHash_hash(a))
-  expect_null(attr(AdapterNamesS7, "RFromStr")$from_str("four"))
+  expect_null(AdapterNamesS7_RFromStr_from_str("four"))
 
   expect_false(exists("s7_trait_RHash_r_hash"))
-  expect_null(attr(AdapterNamesS7, "RDefault")$r_default)
+  expect_false(exists("AdapterNamesS7_RDefault_r_default"))
 })
 
 test_that("AdapterNamesR6 - renamed adapter methods keep their R names", {

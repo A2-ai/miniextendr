@@ -6,8 +6,7 @@
 //! appropriate generator and applies post-processing for export/documentation control.
 
 use super::method_context::{
-    TraitMethodContext, class_name, class_ref, s7_trait_member_access, trait_namespace_env,
-    trait_namespace_env_var, trait_namespace_target,
+    TraitMethodContext, class_name, class_ref, trait_namespace_env, trait_namespace_target,
 };
 use super::{TraitConst, TraitMethod};
 use crate::miniextendr_impl::{CLASS_MEMBER_DEFAULT_PREFIX, ClassSystem, member_default};
@@ -198,9 +197,9 @@ pub(super) fn generate_trait_r_wrapper(
 /// page and where its arguments are documented. `@describeIn` / `@rdname`
 /// route the block, `@name` names its topic, `@order` sorts it, and
 /// `@inheritParams` / `@inherit` / `@inheritDotParams` fill its arguments.
-/// Env trait methods and the namespace statics of S3, vctrs and S7 forward
+/// Env trait methods and the namespace statics of S3 and vctrs forward
 /// every other tag but `@title` and a bare `@export` too
-/// ([`forwarded_body_tag`]); S4 statics get `@param` lines
+/// ([`forwarded_body_tag`]). S4 and S7 statics get `@param` lines
 /// ([`push_method_param_docs`]).
 const PAGE_TAGS: &[&str] = &[
     "describeIn",
@@ -213,8 +212,7 @@ const PAGE_TAGS: &[&str] = &[
 ];
 
 /// Whether the body of a block without `\usage` (an env trait method, a
-/// `Type$Trait$method` static of S3 and vctrs, an `attr(Type, "Trait")$method`
-/// static of S7) forwards the author tag
+/// `Type$Trait$method` static of S3 and vctrs) forwards the author tag
 /// `tag`: every tag but the [`PAGE_TAGS`], which [`own_block_page_lines`]
 /// forwards, `@title`, which the structural split-page title owns, and a bare
 /// `@export`, which would export the member itself
@@ -250,7 +248,7 @@ fn namespace_member_body_lines(
 }
 
 /// The `@param` tags of a block that documents the method's arguments in a
-/// `\usage` (an S3 / vctrs instance method, an S4 static): the author's
+/// `\usage` (an S3 / vctrs instance method, an S4 or S7 static): the author's
 /// `@param` lines, then one per formal of `ctx.params` they leave
 /// undocumented, with its choice text for a choice parameter and
 /// `(undocumented)` otherwise. A method whose arguments another block
@@ -472,10 +470,10 @@ fn check_trait_method_formals(
 /// section through the R object the block documents. The trait wrappers give
 /// the method's own block such an object for S3 and vctrs instance methods
 /// (the S3 method `generic.Type`), S4 instance methods (the block sits on
-/// `methods::setMethod()`, an S4 method object), S4 static methods (the
+/// `methods::setMethod()`, an S4 method object), S4 and S7 static methods (the
 /// plain function `Type_Trait_method`) and S7 instance methods (the
 /// fast-path shortcut `Type_method`). Every other method is a
-/// `Type$Trait$method` (or `.Type__Trait$method`) namespace member, whose
+/// `Type$Trait$method` namespace member, whose
 /// block roxygen2 drops ("Block must have a @name"), and an S7 instance
 /// method with `s7(no_shortcut)` has no block of its own. There the tag is a
 /// compile error pointing at `@rdname`, reported for every such method at
@@ -501,7 +499,7 @@ fn reject_unsupported_describe_in(
         let supported = match class_system {
             ClassSystem::S3 | ClassSystem::Vctrs => method.has_self,
             ClassSystem::S4 => true,
-            ClassSystem::S7 => method.has_self && !method.no_shortcut,
+            ClassSystem::S7 => !method.has_self || !method.no_shortcut,
             ClassSystem::Env | ClassSystem::R6 => false,
         };
         if supported {
@@ -521,7 +519,7 @@ fn reject_unsupported_describe_in(
                  its R wrapper is not an R function roxygen2 can list in the destination's \
                  \"Functions\" section, so roxygen2 would drop the block. Use `@rdname <topic>` \
                  to document it on that page instead. On trait impls `@describeIn` works on \
-                 S3, vctrs and S4 instance methods, on S4 static methods, and on S7 instance \
+                 S3, vctrs and S4 instance methods, on S4 and S7 static methods, and on S7 instance \
                  methods with a fast-path shortcut.",
                 method.ident,
             ),
@@ -930,7 +928,7 @@ fn generate_trait_s4_r_wrapper(
     consts: &[TraitConst],
     opts: &TraitWrapperOpts,
 ) -> String {
-    use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
+    use crate::r_wrapper_builder::RoxygenBuilder;
 
     let mut lines = Vec::new();
     // The documentation page keeps the Rust name (#2144); the prose names the
@@ -951,7 +949,6 @@ fn generate_trait_s4_r_wrapper(
 
     // Separate instance methods from static methods
     let instance_methods: Vec<_> = methods.iter().filter(|m| m.has_self).collect();
-    let static_methods: Vec<_> = methods.iter().filter(|m| !m.has_self).collect();
 
     // NOTE: We do NOT call setOldClass here. The inherent impl's class registration
     // (setClass for S4, or setOldClass for S3/env) takes care of that. Calling
@@ -1068,14 +1065,30 @@ fn generate_trait_s4_r_wrapper(
         lines.push(String::new());
     }
 
-    // Generate static methods as standalone functions. S4 objects intercept
-    // `$<-`, so these use the flat, class-qualified `Class_Trait_method` name
-    // (owned by `trait_namespace_target`) rather than `Class$Trait$method`.
-    for method in &static_methods {
+    push_flat_trait_members(&mut lines, type_ident, trait_name, methods, consts, opts);
+    lines.join("\n")
+}
+
+/// S4 and S7 expose the same standalone trait functions. A constant
+/// uses a zero-argument function so its native call runs only on demand.
+fn push_flat_trait_members(
+    lines: &mut Vec<String>,
+    type_ident: &syn::Ident,
+    trait_name: &syn::Ident,
+    methods: &[TraitMethod],
+    consts: &[TraitConst],
+    opts: &TraitWrapperOpts,
+) {
+    use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
+
+    let type_str = type_ident.to_string();
+    let r_class = class_name(type_ident);
+    let system = opts.class_system;
+    for method in methods.iter().filter(|m| !m.has_self) {
         let r_name = method.r_method_name();
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
-        let fn_name = ctx.namespace_target(ClassSystem::S4);
+        let fn_name = ctx.namespace_target(system);
         // The wrapper writer names the member when its name collides.
         lines.push(member_line(trait_name, &method.ident));
 
@@ -1097,18 +1110,18 @@ fn generate_trait_s4_r_wrapper(
         // The block documents the plain function `Type_Trait_method`, whose
         // `\usage` lists every formal: `R CMD check` codoc needs each one
         // documented.
-        push_method_param_docs(&mut lines, &ctx, &type_str);
+        push_method_param_docs(lines, &ctx, &type_str);
         lines.push("#' @export".to_string());
 
         let call = ctx.static_call();
 
         lines.push(format!(
             "{} <- function({}) {{",
-            ctx.namespace_symbol(ClassSystem::S4),
+            ctx.namespace_symbol(system),
             ctx.params
         ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
-        lines.extend(ctx.method_body_lines(&call, ClassSystem::S4));
+        ctx.emit_method_prelude(lines, "  ", &r_name, &ctx.params);
+        lines.extend(ctx.method_body_lines(&call, system));
         lines.push("}".to_string());
         lines.push(String::new());
     }
@@ -1117,7 +1130,7 @@ fn generate_trait_s4_r_wrapper(
     for trait_const in consts {
         let const_name = &trait_const.ident;
         let const_str = const_name.to_string();
-        let fn_name = trait_namespace_target(ClassSystem::S4, type_ident, trait_name, &const_str);
+        let fn_name = trait_namespace_target(system, type_ident, trait_name, &const_str);
         lines.push(member_line(trait_name, const_name));
 
         let roxygen = RoxygenBuilder::new()
@@ -1135,8 +1148,6 @@ fn generate_trait_s4_r_wrapper(
         lines.push("}".to_string());
         lines.push(String::new());
     }
-
-    lines.join("\n")
 }
 
 /// Generate S7-style R wrapper code.
@@ -1148,10 +1159,8 @@ fn generate_trait_s4_r_wrapper(
 /// - the fast-path shortcut `SimpleCounter_value(.mx_self, ...)`
 ///
 /// Generic names are prefixed with `s7_trait_{Trait}_` to avoid collisions.
-/// Static methods and constants live in an env attached to the class object,
-/// read as `attr(Type, "Trait")$name` ([`s7_trait_member_access`]). The
-/// shortcuts and the local variables are named by the class's R name
-/// ([`class_name`]).
+/// Static methods and constants are standalone functions named after
+/// the class's R name and the trait, as on S4.
 fn generate_trait_s7_r_wrapper(
     type_ident: &syn::Ident,
     trait_name: &syn::Ident,
@@ -1159,7 +1168,7 @@ fn generate_trait_s7_r_wrapper(
     consts: &[TraitConst],
     opts: &TraitWrapperOpts,
 ) -> String {
-    use crate::r_wrapper_builder::{DotCallBuilder, RoxygenBuilder};
+    use crate::r_wrapper_builder::RoxygenBuilder;
 
     let mut lines = Vec::new();
     // The documentation page keeps the Rust name (#2144).
@@ -1178,20 +1187,17 @@ fn generate_trait_s7_r_wrapper(
     ));
     lines.push(String::new());
 
-    // Use the S7 class object directly for method dispatch.
-    // new_S3_class("Foo") creates a descriptor for "Foo" but S7 new_class
-    // creates instances with the namespaced class "pkg::Foo", so new_S3_class
-    // wouldn't match. Using the class object directly works correctly.
-    lines.push("#' @importFrom S7 new_generic method S7_dispatch".to_string());
-    lines.push(format!(
-        "{s7_class_var} <- {}",
-        class_ref(ClassSystem::S7, type_ident)
-    ));
-    lines.push(String::new());
-
-    // Separate instance methods from static methods
     let instance_methods: Vec<_> = methods.iter().filter(|m| m.has_self).collect();
-    let static_methods: Vec<_> = methods.iter().filter(|m| !m.has_self).collect();
+    if !instance_methods.is_empty() {
+        // Use the S7 class itself for dispatch. A new_S3_class descriptor
+        // would miss the package-qualified name of an S7 instance.
+        lines.push("#' @importFrom S7 new_generic method S7_dispatch".to_string());
+        lines.push(format!(
+            "{s7_class_var} <- {}",
+            class_ref(ClassSystem::S7, type_ident)
+        ));
+        lines.push(String::new());
+    }
 
     // Generate S7 generics + methods for instance methods
     for method in &instance_methods {
@@ -1363,81 +1369,7 @@ fn generate_trait_s7_r_wrapper(
         }
     }
 
-    // Create trait namespace for static methods and consts.
-    // For S7 classes, use a local variable + attr() to avoid S7's $<- interception.
-    let trait_env_var = trait_namespace_env_var(type_ident, trait_name);
-    if !static_methods.is_empty() || !consts.is_empty() {
-        lines.push(format!("{} <- new.env(parent = emptyenv())", trait_env_var));
-        lines.push(String::new());
-    }
-
-    // Generate static methods in trait namespace. The wrapper is *assigned*
-    // into the local env (`trait_namespace_target(S7, ..)` = `.Type__Trait$m`),
-    // but its documented `@name` is the call-site form `attr(Type, "Trait")$m`
-    // (`s7_trait_member_access`): S7's `$` stops on the class object.
-    for method in &static_methods {
-        let r_name = method.r_method_name();
-        let ctx = TraitMethodContext::new(method, type_ident, trait_name)
-            .with_impl_preconditions(opts.impl_preconditions);
-
-        lines.push(method_intro(
-            method,
-            format!("#' Static trait method {}::{}()", trait_name, r_name),
-        ));
-        let name = s7_trait_member_access(type_ident, trait_name, &r_name);
-        lines.extend(namespace_member_body_lines(&ctx, &type_str, &name));
-        lines.extend(own_block_page_lines(method, &type_str, Some(&name), None));
-
-        let call = ctx.static_call();
-
-        lines.push(format!(
-            "{} <- function({}) {{",
-            ctx.namespace_symbol(ClassSystem::S7),
-            ctx.params
-        ));
-        ctx.emit_method_prelude(&mut lines, "  ", &r_name, &ctx.params);
-        lines.extend(ctx.method_body_lines(&call, ClassSystem::S7));
-        lines.push("}".to_string());
-        lines.push(String::new());
-    }
-
-    // Generate const wrappers in trait namespace (assigned into `.Type__Trait`,
-    // documented as `attr(Type, "Trait")$const`, see the static-method note above).
-    for trait_const in consts {
-        let const_name = &trait_const.ident;
-        let const_str = const_name.to_string();
-
-        let roxygen = RoxygenBuilder::new()
-            .name(s7_trait_member_access(type_ident, trait_name, &const_str))
-            .rdname(&type_str)
-            .build();
-        lines.extend(roxygen.into_iter().map(trait_doc_default));
-
-        let c_ident = trait_const.c_wrapper_ident_string(type_ident, trait_name);
-        let call = DotCallBuilder::new(&c_ident).build();
-
-        lines.push(format!(
-            "{} <- function() {{",
-            trait_namespace_target(ClassSystem::S7, type_ident, trait_name, &const_str)
-        ));
-        lines.push(format!("  {}", call));
-        lines.push("}".to_string());
-        lines.push(String::new());
-    }
-
-    // Attach the trait env to the S7 class via attr() to bypass S7's $<- interception.
-    // S7's `$` stops on the class object too, so callers read it back the same way:
-    // attr(Type, "Trait")$method.
-    if !static_methods.is_empty() || !consts.is_empty() {
-        lines.push(format!(
-            "attr({}, \"{}\") <- {}",
-            class_ref(ClassSystem::S7, type_ident),
-            trait_name,
-            trait_env_var
-        ));
-        lines.push(String::new());
-    }
-
+    push_flat_trait_members(&mut lines, type_ident, trait_name, methods, consts, opts);
     lines.join("\n")
 }
 
@@ -1594,7 +1526,7 @@ fn generate_trait_r6_r_wrapper(
 }
 
 /// The comment line before a trait member whose top-level R name the wrappers
-/// build from the class (an S7 shortcut, an S4 static or const):
+/// build from the class (an S7 shortcut, an S4 or S7 static or constant):
 /// `# Trait::member`. That name can collide with one the class's own impl
 /// block binds once the class name is resolved, and the wrapper writer names
 /// the member from this line then (`registry::member_line`, #2285), as it
