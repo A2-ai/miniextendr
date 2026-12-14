@@ -246,6 +246,183 @@ fn suffixed_and_nested_labels_survive_both_reader_and_split_paths() {
     });
 }
 
+/// A struct's tag adds no `_tag` field, so a column may use that label.
+#[derive(Clone, DataFrameRow)]
+#[dataframe(tag = "kind")]
+pub struct Receipt {
+    _tag: i32,
+    #[dataframe(rename = "a.b")]
+    ab: String,
+    #[dataframe(rename = "self")]
+    own: f64,
+    detail: Option<Item>,
+}
+
+#[test]
+fn tagged_structs_and_optional_nested_rows_keep_their_labels() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![
+            Receipt {
+                _tag: 1,
+                ab: "x".into(),
+                own: 0.5,
+                detail: Some(Item { cost: 2 }),
+            },
+            Receipt {
+                _tag: 2,
+                ab: String::new(),
+                own: 1.5,
+                detail: None,
+            },
+        ];
+        for frame in [
+            rows.clone().into_dataframe().unwrap(),
+            rows.as_slice().into_dataframe().unwrap(),
+            (&rows).into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.clone().into_dataframe_par().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.as_slice().into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(
+                frame.names().unwrap(),
+                ["kind", "_tag", "a.b", "self", "detail_unit.cost"]
+            );
+            assert_eq!(
+                frame.column::<Vec<String>>("kind").unwrap(),
+                ["Receipt", "Receipt"]
+            );
+            assert_eq!(frame.column::<Vec<i32>>("_tag").unwrap(), [1, 2]);
+            assert_eq!(frame.column::<Vec<String>>("a.b").unwrap(), ["x", ""]);
+            assert_eq!(frame.column::<Vec<f64>>("self").unwrap(), [0.5, 1.5]);
+            assert_eq!(
+                frame
+                    .column::<Vec<Option<i32>>>("detail_unit.cost")
+                    .unwrap(),
+                [Some(2), None]
+            );
+        }
+    });
+}
+
+#[derive(Clone, DataFrameRow)]
+#[dataframe(tag = "row kind")]
+pub enum Delivery {
+    Parcel {
+        #[dataframe(rename = "a.b", width = 2)]
+        ab: Vec<String>,
+        #[dataframe(rename = "x y")]
+        xy: [f64; 2],
+        #[dataframe(rename = "line item")]
+        item: Item,
+        #[dataframe(rename = "key map")]
+        codes: std::collections::BTreeMap<String, String>,
+    },
+    Letter(
+        #[dataframe(rename = "_tag")] i32,
+        #[dataframe(rename = "z.z", expand)] Vec<String>,
+    ),
+}
+
+#[test]
+fn borrowed_splits_and_fills_keep_labels_that_are_not_identifiers() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![
+            Delivery::Parcel {
+                ab: vec!["p".into()],
+                xy: [1.0, 2.0],
+                item: Item { cost: 3 },
+                codes: [("k".into(), "v".into())].into(),
+            },
+            Delivery::Letter(4, vec!["q".into(), "r".into()]),
+        ];
+        for split in [
+            rows.clone().into_dataframe_split(),
+            rows.as_slice().into_dataframe_split(),
+            (&rows).into_dataframe_split(),
+        ] {
+            let DataFrameShape::PerVariantList(parts) = split else {
+                panic!("expected a frame for each variant");
+            };
+            assert_eq!(parts.len(), 2);
+            let (name, parcel) = &parts[0];
+            assert_eq!(name, "parcel");
+            assert_eq!(
+                parcel.names().unwrap(),
+                [
+                    "a.b_1",
+                    "a.b_2",
+                    "x y_1",
+                    "x y_2",
+                    "line item_unit.cost",
+                    "key map_keys",
+                    "key map_values",
+                ]
+            );
+            assert_eq!(
+                parcel.column::<Vec<Option<String>>>("a.b_1").unwrap(),
+                [Some("p".into())]
+            );
+            assert_eq!(
+                parcel.column::<Vec<Option<String>>>("a.b_2").unwrap(),
+                [None]
+            );
+            assert_eq!(parcel.column::<Vec<f64>>("x y_2").unwrap(), [2.0]);
+            assert_eq!(
+                parcel.column::<Vec<i32>>("line item_unit.cost").unwrap(),
+                [3]
+            );
+            assert_eq!(
+                parcel.column::<Vec<Vec<String>>>("key map_values").unwrap(),
+                [["v"]]
+            );
+            let (name, letter) = &parts[1];
+            assert_eq!(name, "letter");
+            assert_eq!(letter.names().unwrap(), ["_tag", "z.z_1", "z.z_2"]);
+            assert_eq!(letter.column::<Vec<i32>>("_tag").unwrap(), [4]);
+            assert_eq!(letter.column::<Vec<String>>("z.z_2").unwrap(), ["r"]);
+        }
+        for frame in [
+            rows.clone().into_dataframe().unwrap(),
+            rows.as_slice().into_dataframe().unwrap(),
+            (&rows).into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.as_slice().into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(
+                frame.names().unwrap(),
+                [
+                    "row kind",
+                    "a.b_1",
+                    "a.b_2",
+                    "x y_1",
+                    "x y_2",
+                    "key map_keys",
+                    "key map_values",
+                    "_tag",
+                    "z.z_1",
+                    "z.z_2",
+                    "line item_unit.cost",
+                ]
+            );
+            assert_eq!(
+                frame.column::<Vec<String>>("row kind").unwrap(),
+                ["Parcel", "Letter"]
+            );
+            assert_eq!(
+                frame.column::<Vec<Option<i32>>>("_tag").unwrap(),
+                [None, Some(4)]
+            );
+            assert_eq!(
+                frame
+                    .column::<Vec<Option<i32>>>("line item_unit.cost")
+                    .unwrap(),
+                [Some(3), None]
+            );
+        }
+    });
+}
+
 #[derive(Clone, Debug, PartialEq, DataFrameRow)]
 #[dataframe(align, tag = "kind")]
 pub enum KeywordColumns {
