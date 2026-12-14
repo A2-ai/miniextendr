@@ -3,8 +3,8 @@
 //! Implements `serde::Serializer` that produces R SEXPs, enabling `to_sexp(&value)`
 //! to serialize any serde-compatible Rust type into R data structures.
 
-use super::Position;
 use super::error::RSerdeError;
+use super::{Position, container_capacity};
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
 use crate::sys::Rf_allocVector;
@@ -213,12 +213,13 @@ impl ser::Serializer for RSerializer<'_> {
     }
 
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        let capacity = container_capacity::<SEXP>(len.unwrap_or(0))?;
         self.0.require_list();
-        Ok(SeqSerializer::new(len))
+        Ok(SeqSerializer::new(capacity))
     }
 
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        Ok(SeqSerializer::new(Some(len)))
+        Ok(SeqSerializer::new(container_capacity::<SEXP>(len)?))
     }
 
     fn serialize_tuple_struct(
@@ -226,7 +227,7 @@ impl ser::Serializer for RSerializer<'_> {
         _name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        Ok(SeqSerializer::new(Some(len)))
+        Ok(SeqSerializer::new(container_capacity::<SEXP>(len)?))
     }
 
     fn serialize_tuple_variant(
@@ -238,14 +239,14 @@ impl ser::Serializer for RSerializer<'_> {
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
         Ok(TupleVariantSerializer {
             variant,
-            inner: SeqSerializer::new(Some(len)),
+            inner: SeqSerializer::new(container_capacity::<SEXP>(len)?),
         })
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
         Ok(MapSerializer {
             pending_key: None,
-            list: ListAccumulator::named(len.unwrap_or(0)),
+            list: ListAccumulator::named(container_capacity::<SEXP>(len.unwrap_or(0))?),
         })
     }
 
@@ -254,7 +255,7 @@ impl ser::Serializer for RSerializer<'_> {
         _name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        Ok(StructSerializer::new(len))
+        Ok(StructSerializer::new(container_capacity::<SEXP>(len)?))
     }
 
     fn serialize_struct_variant(
@@ -266,7 +267,7 @@ impl ser::Serializer for RSerializer<'_> {
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
         Ok(StructVariantSerializer {
             variant,
-            inner: StructSerializer::new(len),
+            inner: StructSerializer::new(container_capacity::<SEXP>(len)?),
         })
     }
 }
@@ -285,8 +286,7 @@ pub struct SeqSerializer {
 }
 
 impl SeqSerializer {
-    fn new(len: Option<usize>) -> Self {
-        let capacity = len.unwrap_or(0);
+    fn new(capacity: usize) -> Self {
         Self {
             elements: Vec::with_capacity(capacity),
             list: ListAccumulator::new(capacity),

@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use super::super::error::RSerdeError;
+use super::super::{RSerdeError, container_capacity, container_vec};
 use super::{Kind, mark};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::{IntoR, alloc_r_vector};
@@ -423,12 +423,12 @@ impl ser::Serializer for NodeSerializer {
     fn serialize_seq(self, len: Option<usize>) -> Result<SeqNode, RSerdeError> {
         Ok(SeqNode {
             seq: Seq::new(),
-            capacity: len.unwrap_or(0),
+            capacity: container_capacity::<Node>(len.unwrap_or(0))?,
         })
     }
 
     fn serialize_tuple(self, len: usize) -> Result<ListNode, RSerdeError> {
-        Ok(ListNode(Vec::with_capacity(len)))
+        Ok(ListNode(container_vec(len)?))
     }
 
     fn serialize_tuple_struct(
@@ -436,7 +436,7 @@ impl ser::Serializer for NodeSerializer {
         _name: &'static str,
         len: usize,
     ) -> Result<ListNode, RSerdeError> {
-        Ok(ListNode(Vec::with_capacity(len)))
+        Ok(ListNode(container_vec(len)?))
     }
 
     fn serialize_tuple_variant(
@@ -448,12 +448,12 @@ impl ser::Serializer for NodeSerializer {
     ) -> Result<TupleVariantNode, RSerdeError> {
         Ok(TupleVariantNode {
             variant,
-            elements: ListNode(Vec::with_capacity(len)),
+            elements: ListNode(container_vec(len)?),
         })
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<MapNode, RSerdeError> {
-        let capacity = len.unwrap_or(0);
+        let capacity = container_capacity::<Node>(len.unwrap_or(0))?;
         Ok(MapNode {
             keys: Vec::with_capacity(capacity),
             values: Vec::with_capacity(capacity),
@@ -461,7 +461,7 @@ impl ser::Serializer for NodeSerializer {
     }
 
     fn serialize_struct(self, _name: &'static str, len: usize) -> Result<StructNode, RSerdeError> {
-        Ok(StructNode(Vec::with_capacity(len)))
+        Ok(StructNode(container_vec(len)?))
     }
 
     fn serialize_struct_variant(
@@ -473,7 +473,7 @@ impl ser::Serializer for NodeSerializer {
     ) -> Result<StructVariantNode, RSerdeError> {
         Ok(StructVariantNode {
             variant,
-            fields: StructNode(Vec::with_capacity(len)),
+            fields: StructNode(container_vec(len)?),
         })
     }
 }
