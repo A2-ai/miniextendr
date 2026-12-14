@@ -62,6 +62,8 @@ rpkg/                 # Example R package (installed as `miniextendr`)
 minirextendr/         # Pure R scaffolding helper
 tests/cross-package/  # producer.pkg / consumer.pkg — trait ABI tests
 site/                 # Zola docs → GitHub Pages
+docs/                 # Public manual sources for GitHub Pages
+docs-internal/        # Maintainer procedures, excluded from the manual
 upstream/             # Tracked notes on other projects' issues that affect us (see Reviews)
 background/           # Reference docs (gitignored)
 ```
@@ -376,6 +378,11 @@ snapshot by hand.
 `just templates-check` verifies no unexpected drift. Approved delta is recorded in `patches/templates.patch` — templates may have extra standalone-project logic (checking for miniextendr-api before using path overrides, running `cargo vendor` for transitive deps).
 
 ## Documentation Site
+
+Treat every `docs/*.md` file as public. Put maintainer-only procedures in
+`docs-internal/` (for example, `docs-internal/RELEASING.md`) and mark them
+with `<!-- maintainer-only -->` beneath the title. The manual generator
+rejects this marker in `docs/`. Both directories are visible on GitHub.
 
 Zola static site in `site/` → GitHub Pages at `https://a2-ai.github.io/miniextendr/`. Content pages are TOML-frontmatter markdown (`+++`). `weight` controls sort order.
 
