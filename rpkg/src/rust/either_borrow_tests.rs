@@ -345,8 +345,7 @@ pub fn either_borrow_choice(
     }
 }
 
-/// An `Either` inside a tuple is checked against both arms: its arm is not
-/// learned there.
+/// A tuple field's owned arm can read the same object as another argument.
 /// @param a A list of an integer scalar and a string.
 /// @param b An integer scalar.
 /// @noRd
@@ -356,6 +355,29 @@ pub fn either_borrow_in_tuple(a: (Either<i32, &mut i32>, String), b: &i32) -> i3
         Either::Left(n) => n + *b,
         Either::Right(r) => *r,
     }
+}
+
+/// Scalars are copied. Longer vectors borrow and add the sum of b in place.
+/// @param a A named list of integer vectors.
+/// @param b An integer vector.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn either_borrow_map(
+    a: std::collections::BTreeMap<String, Either<i32, &mut [i32]>>,
+    b: &[i32],
+) -> i32 {
+    let extra: i32 = b.iter().sum();
+    a.into_values()
+        .map(|value| match value {
+            Either::Left(n) => n,
+            Either::Right(v) => {
+                if let Some(first) = v.first_mut() {
+                    *first += extra;
+                }
+                v.iter().sum()
+            }
+        })
+        .sum()
 }
 // endregion
 

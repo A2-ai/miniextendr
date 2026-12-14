@@ -45,11 +45,10 @@
 //! reference exists (#1504). So `Either<i32, &mut [f64]>` next to a `&[f64]`
 //! of the same vector is refused only when the `i32` arm does not take the
 //! vector. Under `Option`, `Missing`, `Result<_, ()>`, `Nullable` or a
-//! derived newtype the arm is still learned. Inside a list, tuple or map
-//! the check takes both arms (#2340), and so it does for an `Option` of a
-//! derived newtype and for any type whose hand-written `TryFromSexp` doesn't
-//! forward the hidden preparation hooks: refused more often than needed,
-//! never less.
+//! derived newtype the arm is still learned. Each tuple field and map value
+//! selects independently, also inside lists (#2340). An `Option` of a derived
+//! newtype and a hand-written `TryFromSexp` without the preparation hooks
+//! still check both arms and may refuse a call whose selected arm is owned.
 //!
 //! ## From Rust to R (`IntoR`)
 //!
@@ -207,9 +206,30 @@ where
     // first, as `try_from_sexp`. An owned arm's value is kept, so it converts
     // once; a borrowing arm is deferred with its path. An arm that can't tell
     // leaves the `Either` undecided, checked against every arm it may take.
-    fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
-        let left_error = match L::__mx_prepare(sexp) {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let left_error = match L::__mx_prepare(root) {
             Prepared::Failed(e) => e.into(),
+            Prepared::Container {
+                mut elements,
+                finish,
+            } if elements.undecided => {
+                // A custom borrowing field can still fail, so check both
+                // arms. Keep its siblings' conversions for the actual read.
+                elements.include_fallback(root, R::NATIVE_BORROW);
+                return elements.build(move || match finish() {
+                    Ok(left) => Ok(Either::Left(left)),
+                    Err(left) => R::try_from_sexp(root.get())
+                        .map(Either::Right)
+                        .map_err(|right| SexpError::EitherConversion {
+                            left_error: Box::new(left.into()),
+                            right_error: Box::new(right.into()),
+                        }),
+                });
+            }
+            left @ Prepared::Container { .. } => return left.map(Either::Left, Into::into),
             left @ (Prepared::Ready(_) | Prepared::Deferred { .. }) => {
                 return left.arm(false, Either::Left, Self::NATIVE_BORROW);
             }
@@ -219,11 +239,17 @@ where
         };
         // The left arm failed. A decided right arm is materialized on its
         // own, so the left arm never runs again.
-        match R::__mx_prepare(sexp) {
+        match R::__mx_prepare(root) {
             Prepared::Failed(right_error) => Prepared::Failed(SexpError::EitherConversion {
                 left_error: Box::new(left_error),
                 right_error: Box::new(right_error.into()),
             }),
+            right @ Prepared::Container { .. } => {
+                right.map(Either::Right, move |right| SexpError::EitherConversion {
+                    left_error: Box::new(left_error),
+                    right_error: Box::new(right.into()),
+                })
+            }
             right @ (Prepared::Ready(_) | Prepared::Deferred { .. }) => {
                 right.arm(true, Either::Right, Self::NATIVE_BORROW)
             }
@@ -334,11 +360,15 @@ where
 
     // `NULL` is `None` before either arm is tried; anything else prepares
     // as the `Either`.
-    fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if sexp.type_of() == SEXPTYPE::NILSXP {
             Prepared::Ready(None)
         } else {
-            <Either<L, R> as TryFromSexp>::__mx_prepare(sexp).map(Some, |e| e)
+            <Either<L, R> as TryFromSexp>::__mx_prepare(root).map(Some, |e| e)
         }
     }
 

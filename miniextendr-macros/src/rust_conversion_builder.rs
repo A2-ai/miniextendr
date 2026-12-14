@@ -124,7 +124,7 @@ impl RustConversionBuilder {
     /// argument converts through the plain `TryFromSexp` arm.
     ///
     /// The check prepares an argument only when the first pass marks it: its
-    /// metadata is an `Either` at the top level (`NativeBorrow::selects`, a
+    /// metadata contains an `Either` (`NativeBorrow::selects`, a
     /// constant, so every other argument's preparation optimises out), and
     /// its arms meet another argument.
     pub(crate) fn preparation(
@@ -140,13 +140,15 @@ impl RustConversionBuilder {
         };
         let ty = pat_type.ty.as_ref();
         let span = ty.span();
+        let roots = preparation_roots();
+        let input = quote_spanned! {span=> unsafe { #roots.rooted(#sexp_ident) } };
         let prepare = if self.inferred_types {
             let target = crate::trait_signature::argument_ident(&pat_ident.ident);
-            quote_spanned! {span=> #target.prepare(#sexp_ident) }
+            quote_spanned! {span=> #target.prepare(#input) }
         } else {
             let ty = crate::type_inspect::erase_lifetimes(ty);
             quote_spanned! {span=>
-                <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#sexp_ident)
+                <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input)
             }
         };
         Some(Preparation {
@@ -1243,6 +1245,12 @@ pub(crate) fn prepared_binding(ident: &syn::Ident) -> syn::Ident {
     )
 }
 
+/// Shared across prepared inputs. Only the conflict path initializes the
+/// scope, which retains any transient children until the call has returned.
+pub(crate) fn preparation_roots() -> syn::Ident {
+    syn::Ident::new("__mx_preparation_roots", proc_macro2::Span::mixed_site())
+}
+
 /// How the alias check prepares one argument (#1504).
 pub(crate) struct Preparation {
     /// The binding of its prepared state ([`prepared_binding`]), which its
@@ -1256,19 +1264,19 @@ pub(crate) struct Preparation {
 /// (#1504), in two passes:
 ///
 /// 1. `assert_or_select` checks `metadata` (every `Either` taken with both
-///    arms). A conflict that involves no top-level `Either` raises; one that
+///    arms). A conflict that involves no `Either` raises; one that
 ///    does marks the `Either` argument instead.
 /// 2. Each marked argument is prepared (its `(index, preparation)` in
 ///    `preparations`): the conversion runs up to the point where it would
 ///    build a native reference, which tells its arm. Its metadata becomes
-///    what that arm borrows, and `assert_no_aliases` checks again.
+///    what that arm borrows, and `assert_prepared` checks the selected inputs.
 ///
 /// The bindings are declared before the check, `Unprepared`, for the
 /// arguments' conversions to read. `NativeBorrow::selects` on each
 /// argument's metadata, a constant except for a copied trait signature,
 /// gates its preparation; when no argument selects, the check is the
 /// one-pass `assert_no_aliases` of a wrapper without preparations, so a call
-/// that holds no top-level `Either` runs the same check as before after
+/// that holds no `Either` runs the same check as before after
 /// optimisation. Without a mark, the second pass doesn't run.
 pub(crate) fn two_pass_alias_guard(
     metadata: &[TokenStream],
@@ -1279,6 +1287,9 @@ pub(crate) fn two_pass_alias_guard(
     let borrows = syn::Ident::new("__miniextendr_native_borrows", span);
     let native_args = syn::Ident::new("__miniextendr_native_args", span);
     let select = syn::Ident::new("__miniextendr_select", span);
+    let inputs = syn::Ident::new("__mx_selected_inputs", span);
+    let roots = preparation_roots();
+    let count = metadata.len();
     // `Prepared` has no `TryFromSexp` bound: a type without one is reported
     // once, at the type, by its preparation, metadata and conversion.
     let declarations = preparations.iter().map(|(_, Preparation { binding, .. })| {
@@ -1301,10 +1312,12 @@ pub(crate) fn two_pass_alias_guard(
                         &#binding,
                         #borrows[#index],
                     );
+                    #inputs[#index] = ::miniextendr_api::from_r::prepared::Prepared::selected(&#binding);
                 }
             }
         });
     quote! {
+        let #roots;
         #(#declarations)*
         {
             let mut #borrows = [#(#metadata),*];
@@ -1318,12 +1331,16 @@ pub(crate) fn two_pass_alias_guard(
                         ::miniextendr_api::from_r::borrow::assert_or_select(#native_args, #borrows)
                     };
                     if <[bool]>::contains(&#select, &true) {
+                        #roots = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
+                        let mut #inputs = [::core::option::Option::None; #count];
                         #(#prepares)*
-                        // SAFETY: as above.
+                        // SAFETY: as above. The selected children stay rooted
+                        // in the wrapper throughout conversion and the call.
                         unsafe {
-                            ::miniextendr_api::from_r::borrow::assert_no_aliases(
+                            ::miniextendr_api::from_r::borrow::assert_prepared(
                                 #native_args,
                                 #borrows,
+                                #inputs,
                             );
                         }
                     }

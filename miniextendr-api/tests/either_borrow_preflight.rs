@@ -15,7 +15,7 @@ use std::cell::Cell;
 
 use miniextendr_api::condition::RCondition;
 use miniextendr_api::either_impl::Either;
-use miniextendr_api::from_r::borrow::{assert_no_aliases, assert_or_select, needs_check};
+use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared, needs_check};
 use miniextendr_api::from_r::prepared::{self, Prepared};
 use miniextendr_api::from_r::{NativeBorrow, SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
@@ -33,6 +33,7 @@ fn wrapper_call<T: TryFromSexp + 'static>(
     let mut converted = None;
     let result = with_r_unwind_protect(
         || {
+            let roots = unsafe { ProtectScope::new() };
             let mut prepared = Prepared::<T>::Unprepared;
             let mut borrows = [T::NATIVE_BORROW, b_borrow];
             if needs_check(&borrows) {
@@ -40,10 +41,10 @@ fn wrapper_call<T: TryFromSexp + 'static>(
                 let select = unsafe { assert_or_select(args, borrows) };
                 if select.contains(&true) {
                     if NativeBorrow::selects(T::NATIVE_BORROW) && select[0] {
-                        prepared = T::__mx_prepare(a);
+                        prepared = T::__mx_prepare(unsafe { roots.rooted(a) });
                         borrows[0] = prepared.borrow(borrows[0]);
                     }
-                    unsafe { assert_no_aliases(args, borrows) };
+                    unsafe { assert_prepared(args, borrows, [prepared.selected(), None]) };
                 }
             }
             converted = Some(prepared::convert(prepared, a));
@@ -200,17 +201,18 @@ fn nested_and_wrapped_eithers_keep_their_arm() {
 
 #[test]
 fn absent_values_prepare_without_an_arm() {
-    r_test_utils::with_r_thread(|| {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
         assert!(matches!(
-            <Option<Either<String, &mut i32>>>::__mx_prepare(SEXP::nil()),
+            <Option<Either<String, &mut i32>>>::__mx_prepare(scope.rooted(SEXP::nil())),
             Prepared::Ready(None)
         ));
         assert!(matches!(
-            <Missing<Either<String, &mut i32>>>::__mx_prepare(SEXP::missing_arg()),
+            <Missing<Either<String, &mut i32>>>::__mx_prepare(scope.rooted(SEXP::missing_arg())),
             Prepared::Ready(Missing::Absent)
         ));
         assert!(matches!(
-            <Result<Either<String, &mut i32>, ()>>::__mx_prepare(SEXP::nil()),
+            <Result<Either<String, &mut i32>, ()>>::__mx_prepare(scope.rooted(SEXP::nil())),
             Prepared::Ready(Err(()))
         ));
     });
@@ -227,7 +229,7 @@ fn both_arms_failing_keeps_the_conversion_error() {
                 Err(e) => e.to_string(),
                 Ok(_) => panic!("neither arm converts"),
             };
-            match <Either<i32, &mut f64>>::__mx_prepare(input) {
+            match <Either<i32, &mut f64>>::__mx_prepare(scope.rooted(input)) {
                 Prepared::Failed(e) => assert_eq!(e.to_string(), expected),
                 _ => panic!("a failed preparation keeps the error"),
             }
@@ -321,6 +323,222 @@ fn the_checked_arm_is_the_converted_arm() {
 }
 
 #[test]
+fn tuple_choices_check_the_selected_borrow_for_each_field() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let label = scope.protect("s".into_sexp()).get();
+        let pair = list(&scope, &[x, label]);
+        assert!(matches!(
+            wrapper_call::<(Either<i32, &mut i32>, String)>(pair, x, shared_i32()),
+            Ok(Ok((Either::Left(7), s))) if s == "s"
+        ));
+        assert_alias(wrapper_call::<(Either<String, &mut i32>, String)>(
+            pair,
+            x,
+            shared_i32(),
+        ));
+        let same = list(&scope, &[x, x]);
+        assert!(matches!(
+            wrapper_call::<(Either<i32, &mut i32>, &i32)>(same, label, None),
+            Ok(Ok((Either::Left(7), &7)))
+        ));
+        let Err(message) = wrapper_call::<(Either<String, &mut i32>, &i32)>(same, label, None)
+        else {
+            panic!("expected duplicate mutable borrow")
+        };
+        assert!(message.contains("duplicate elements"), "{message}");
+        assert!(!message.contains("both arms"), "{message}");
+    });
+}
+
+#[test]
+fn each_element_converts_once_and_keeps_its_own_arm() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let y = scope.protect(9i32.into_sexp()).get();
+        let a = list(&scope, &[x]);
+        let b = list(&scope, &[y]);
+        let rows = list(&scope, &[a, b]);
+        type Rows = Vec<(Either<Flip, &'static mut i32>,)>;
+        FLIPS.set(0);
+        let Ok(Ok(mut values)) = wrapper_call::<Rows>(rows, x, shared_i32()) else {
+            panic!("the owned first row may alias x")
+        };
+        assert!(matches!(values[0].0, Either::Left(_)));
+        let Either::Right(value) = &mut values[1].0 else {
+            panic!("second row borrows")
+        };
+        **value += 1;
+        drop(values);
+        assert_eq!(i32::try_from_sexp(y).unwrap(), 10);
+        assert_eq!(FLIPS.get(), 2);
+
+        FLIPS.set(0);
+        assert_alias(wrapper_call::<Rows>(rows, y, shared_i32()));
+        assert_eq!(FLIPS.get(), 2);
+    });
+}
+
+#[test]
+fn named_list_values_keep_both_owned_and_borrowing_arms() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let y = scope.protect((-2i32).into_sexp()).get();
+        let entries = list(&scope, &[x, y]);
+        type Value = Either<Positive, &'static mut i32>;
+        macro_rules! check {
+            ($map:ty) => {{
+                let Ok(Ok(values)) = wrapper_call::<$map>(entries, x, shared_i32())
+                else { panic!("the owned value may alias x") };
+                assert_eq!(values.len(), 2);
+                assert!(values.values().any(|v| matches!(v, Either::Left(Positive(7)))));
+                assert!(values.values().any(|v| matches!(v, Either::Right(r) if **r == -2)));
+                drop(values);
+                assert_alias(wrapper_call::<$map>(entries, y, shared_i32()));
+            }};
+        }
+        check!(std::collections::BTreeMap<String, Value>);
+        check!(std::collections::HashMap<String, Value>);
+        #[cfg(feature = "indexmap")]
+        check!(indexmap::IndexMap<String, Value>);
+    });
+}
+
+#[test]
+fn forwarding_containers_and_outer_arms_keep_the_selected_children() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let y = scope.protect((-5i32).into_sexp()).get();
+        let fields = list(&scope, &[x, y]);
+        type Choice = Either<Positive, &'static mut i32>;
+        type Map = std::collections::BTreeMap<String, Choice>;
+        type Pair = (Choice, Choice);
+        let rows = list(&scope, &[fields]);
+        let nested = list(&scope, &[rows]);
+        macro_rules! check {
+            ($ty:ty, $input:expr) => {{
+                assert!(matches!(
+                    wrapper_call::<$ty>($input, x, shared_i32()),
+                    Ok(Ok(_))
+                ));
+                assert_alias(wrapper_call::<$ty>($input, y, shared_i32()));
+            }};
+        }
+        check!(Option<Map>, fields);
+        check!(Either<Pair, String>, fields);
+        check!(Either<String, Pair>, fields);
+        check!(Vec<Map>, rows);
+        check!(Box<[Option<Pair>]>, rows);
+        check!(Option<Vec<Vec<Pair>>>, nested);
+        check!(Missing<Option<Vec<Vec<Pair>>>>, nested);
+    });
+}
+
+#[test]
+fn preparation_preserves_batched_tuple_errors() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let fields = list(&scope, &[x, x, x]);
+        type PairAndLabel = (Either<i32, &'static mut i32>, String, String);
+        let expected = PairAndLabel::try_from_sexp(fields).unwrap_err().to_string();
+        let Ok(Err(actual)) = wrapper_call::<PairAndLabel>(fields, x, shared_i32()) else {
+            panic!("expected the conversion failure")
+        };
+        assert_eq!(actual.to_string(), expected);
+        assert!(expected.contains("2, 3"), "{expected}");
+    });
+}
+
+#[test]
+fn late_failures_join_known_errors_and_allow_the_outer_fallback() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let fields = list(&scope, &[x, x, x]);
+        // A list of native references has no preparation of its own.
+        // Its shape error is only known after the second alias check.
+        type Fields = (Either<i32, &'static mut i32>, Vec<&'static mut i32>, String);
+        let expected = Fields::try_from_sexp(fields).unwrap_err().to_string();
+        let Ok(Err(actual)) = wrapper_call::<Fields>(fields, x, shared_i32()) else {
+            panic!("expected both failures")
+        };
+        assert_eq!(actual.to_string(), expected);
+        assert!(
+            expected.contains("element 2") && expected.contains("element 3"),
+            "{expected}"
+        );
+        assert!(matches!(
+            wrapper_call::<Either<Fields, (i32, i32, i32)>>(fields, x, shared_i32()),
+            Ok(Ok(Either::Right((7, 7, 7))))
+        ));
+        assert_alias(wrapper_call::<Either<Fields, (&mut i32, i32, i32)>>(
+            fields,
+            x,
+            shared_i32(),
+        ));
+    });
+}
+
+#[test]
+fn the_first_map_error_survives_a_later_preparation_failure() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        // The first entry's second field needs conversion to tell that
+        // the scalar is not a list. The second entry fails immediately.
+        type Value = (Either<i32, &'static mut i32>, Vec<&'static mut i32>);
+        let first = list(&scope, &[x, x]);
+        let entries = list(&scope, &[first, x]);
+        let rows = list(&scope, &[list(&scope, &[first]), list(&scope, &[x])]);
+        macro_rules! check {
+            ($ty:ty, $input:expr) => {{
+                let expected = <$ty>::try_from_sexp($input).unwrap_err();
+                let Ok(Err(actual)) = wrapper_call::<$ty>($input, x, shared_i32()) else {
+                    panic!("expected a conversion failure")
+                };
+                assert_eq!(actual.to_string(), expected.to_string());
+            }};
+        }
+        check!(std::collections::BTreeMap<String, Value>, entries);
+        check!(std::collections::HashMap<String, Value>, entries);
+        check!(Vec<std::collections::BTreeMap<String, Value>>, rows);
+        #[cfg(feature = "indexmap")]
+        check!(indexmap::IndexMap<String, Value>, entries);
+    });
+}
+
+#[test]
+fn an_undecided_container_and_its_fallback_never_borrow_together() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(7i32.into_sexp()).get();
+        let y = scope.protect(8i32.into_sexp()).get();
+        let z = scope.protect(9i32.into_sexp()).get();
+        let row = list(&scope, &[y]);
+        type Left = (Either<i32, &'static mut i32>, Vec<&'static mut i32>, i32);
+        type Right = (i32, Vec<&'static mut i32>, &'static mut i32);
+        // Both alternatives may borrow y, but only one of them will.
+        let fields = list(&scope, &[x, row, z]);
+        assert!(matches!(
+            wrapper_call::<Either<Left, Right>>(fields, x, shared_i32()),
+            Ok(Ok(Either::Left(_)))
+        ));
+        assert_alias(wrapper_call::<Either<Left, Right>>(fields, z, shared_i32()));
+        // The fallback's two fields can borrow together.
+        let duplicate = list(&scope, &[x, row, y]);
+        let Err(message) = wrapper_call::<Either<Left, Right>>(duplicate, x, shared_i32()) else {
+            panic!("expected duplicate fallback borrows")
+        };
+        assert!(message.contains("duplicate elements"), "{message}");
+    });
+}
+
+#[test]
 fn an_undecided_arm_is_checked_against_both_and_says_so() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
@@ -366,11 +584,14 @@ impl TryFromSexp for FlakySlot {
         flaky_check()?;
         <&'static mut i32>::try_from_sexp(sexp).map(FlakySlot)
     }
-    fn __mx_prepare(sexp: SEXP) -> Prepared<Self> {
+    fn __mx_prepare<'call>(root: miniextendr_api::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
         if let Err(error) = flaky_check() {
             return Prepared::Failed(error);
         }
-        <&'static mut i32>::__mx_prepare(sexp).map(FlakySlot, |e| e)
+        <&'static mut i32>::__mx_prepare(root).map(FlakySlot, |e| e)
     }
     fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, SexpError> {
         <&'static mut i32>::__mx_materialize(sexp, arms).map(FlakySlot)

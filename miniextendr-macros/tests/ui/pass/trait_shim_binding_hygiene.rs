@@ -73,16 +73,17 @@ fn pick(a: Either<i32, Slot<'_>>) -> i32 {
 pub trait Pick {
     fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
-        __miniextendr_select: i32) -> i32;
+        __miniextendr_select: i32, __mx_preparation_roots: i32, __mx_selected_inputs: i32) -> i32;
 }
 
 #[miniextendr(env)]
 impl Pick for Counter {
     fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
-        __miniextendr_select: i32) -> i32 {
+        __miniextendr_select: i32, __mx_preparation_roots: i32, __mx_selected_inputs: i32) -> i32 {
         pick(a) + __mx_prepared_1 + __miniextendr_native_borrows
             + __miniextendr_native_args + __miniextendr_select
+            + __mx_preparation_roots + __mx_selected_inputs
     }
 }
 
@@ -90,16 +91,17 @@ impl Pick for Counter {
 pub trait PickWith<T> {
     fn pick_with(&self, __mx_prepared_1: T, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: T, __miniextendr_native_args: T,
-        __miniextendr_select: T) -> i32;
+        __miniextendr_select: T, __mx_preparation_roots: T, __mx_selected_inputs: T) -> i32;
 }
 
 #[miniextendr(env)]
 impl PickWith<i32> for GenericCounter {
     fn pick_with(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
-        __miniextendr_select: i32) -> i32 {
+        __miniextendr_select: i32, __mx_preparation_roots: i32, __mx_selected_inputs: i32) -> i32 {
         pick(a) + __mx_prepared_1 + __miniextendr_native_borrows
             + __miniextendr_native_args + __miniextendr_select
+            + __mx_preparation_roots + __mx_selected_inputs
     }
 }
 
