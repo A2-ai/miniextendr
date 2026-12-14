@@ -37,6 +37,13 @@ pub fn marked_integers(
 }
 
 #[miniextendr]
+pub fn strict_elements(
+    x: ::std::vec::Vec<::miniextendr_api::Strict<::core::option::Option<u64>>>,
+) -> ::std::vec::Vec<::miniextendr_api::Strict<::core::option::Option<u64>>> {
+    x
+}
+
+#[miniextendr]
 pub fn fallible(x: i32) -> ::core::result::Result<i32, ::std::string::String> {
     ::core::result::Result::Ok(x)
 }

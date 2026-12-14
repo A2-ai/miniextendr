@@ -189,8 +189,8 @@ pub(crate) fn plain_na_check(param: &str) -> String {
 pub struct PreconditionOptions {
     /// `coerce` knob is active for all parameters (`coerce_all`).
     pub coerce_all: bool,
-    /// R formal to effective coercion for a parameter with an explicit policy.
-    pub coerce_params: HashMap<String, bool>,
+    /// Input conversion overrides keyed by R formal.
+    pub conversions: HashMap<String, crate::conversion_policy::Conversion>,
     /// Checks the author named per parameter (`inherits`, `not_inherits`,
     /// `no_na`), keyed by R-normalized parameter name.
     pub explicit: HashMap<String, ExplicitChecks>,
@@ -202,17 +202,6 @@ pub struct PreconditionOptions {
     /// argument error and every map above uses. Without a declared formal,
     /// the Rust name without leading underscores.
     pub formals: crate::r_wrapper_builder::Formals,
-}
-
-impl PreconditionOptions {
-    /// Returns `true` if the parameter `r_name` is coerced (function-wide or
-    /// per-param).
-    fn is_coerced(&self, r_name: &str) -> bool {
-        self.coerce_params
-            .get(r_name)
-            .copied()
-            .unwrap_or(self.coerce_all)
-    }
 }
 
 // region: which parameters keep their type-derived checks (#1566 §2)
@@ -1517,10 +1506,21 @@ pub fn build_precondition_checks(
         if !opts.unchecked.contains(&r_name) && !skip_params.contains(&r_name) {
             // Preserve the ordinary input domain and include any coercion extensions.
             if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
-                if opts.is_coerced(&r_name) {
-                    check = coerce_widened(check, pt.ty.as_ref());
-                }
-                let mut type_assertions = check.assertions(&r_name);
+                let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
+                let mut type_assertions = if conversion.strict_elements {
+                    // The marker's reader reports fractional, negative, NA
+                    // and out-of-range values together. Only check storage here.
+                    vec![RAssertion::new(
+                        &r_name,
+                        "must be integer or whole-number numeric",
+                        format!("is.integer({r_name}) || is.double({r_name})"),
+                    )]
+                } else {
+                    if conversion.coerce(opts.coerce_all) {
+                        check = coerce_widened(check, pt.ty.as_ref());
+                    }
+                    check.assertions(&r_name)
+                };
                 // An `inherits` message covers the type checks too.
                 if let Some(message) = explicit.and_then(ExplicitChecks::type_check_message) {
                     for a in &mut type_assertions {

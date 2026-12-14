@@ -20,6 +20,8 @@ use quote::quote;
 pub(crate) struct Conversion {
     strict: Option<bool>,
     coerce: Option<bool>,
+    /// Validate every vector element in Rust so all failures are batched.
+    pub strict_elements: bool,
 }
 
 impl Conversion {
@@ -48,6 +50,7 @@ impl Conversion {
     }
 
     pub fn merge(&mut self, other: Self) -> Result<(), String> {
+        self.strict_elements |= other.strict_elements;
         for (key, previous, next) in [
             ("strict", &mut self.strict, other.strict),
             ("coerce", &mut self.coerce, other.coerce),
@@ -69,9 +72,14 @@ impl Conversion {
 
     pub fn merge_markers(&mut self, markers: &[ParamMarker], ty: &syn::Type) -> syn::Result<()> {
         for marker in markers {
-            let mut selected = Self::default();
+            let mut selected = Self {
+                strict_elements: *marker == ParamMarker::StrictElements,
+                ..Self::default()
+            };
             match marker {
-                ParamMarker::Strict { .. } => selected.strict = Some(true),
+                ParamMarker::Strict { .. } | ParamMarker::StrictElements => {
+                    selected.strict = Some(true)
+                }
                 ParamMarker::Lax { .. } => selected.coerce = Some(true),
                 _ => continue,
             }
@@ -121,6 +129,10 @@ impl Conversion {
         }
         if !self.explicit_strict() {
             return strict_input_conversion_for_type(ty, sexp);
+        }
+        if self.strict_elements {
+            let element = layer(ty, "Vec")?;
+            return Some(quote!(::miniextendr_api::Strict::<#element>::__mx_read_elements(#sexp)));
         }
         let present = get_missing_inner_type(ty);
         let ty = present.unwrap_or(ty);
@@ -173,6 +185,34 @@ fn strict_domain(ty: &syn::Type) -> syn::Result<()> {
     ))
 }
 
+/// The vector the wrapper checks for a marker on each element. Preserve
+/// the written Vec path for the argument's Rust type in the R condition.
+pub(crate) fn strict_elements(ty: &syn::Type) -> syn::Result<Option<syn::Type>> {
+    let Some(element) = layer(ty, "Vec") else {
+        return Ok(None);
+    };
+    if layer(element, "Option")
+        .and_then(|inner| layer(inner, "Strict"))
+        .is_some()
+    {
+        return Err(syn::Error::new_spanned(
+            ty,
+            "put the optional value inside the marker: `Vec<Strict<Option<T>>>`",
+        ));
+    }
+    let Some(value) = layer(element, "Strict") else {
+        return Ok(None);
+    };
+    let vector = crate::type_inspect::replace_inner(ty, value);
+    strict_domain(&vector).map_err(|_| {
+        syn::Error::new_spanned(
+            ty,
+            "use `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>` with i64, u64, isize or usize",
+        )
+    })?;
+    Ok(Some(vector))
+}
+
 /// Peel an explicit strict return only at the return boundary. The original
 /// function and its input policies stay independent.
 pub(crate) fn strict_return(
@@ -183,7 +223,8 @@ pub(crate) fn strict_return(
     let syn::ReturnType::Type(_, ty) = output else {
         return Ok(());
     };
-    let Some(inner) = layer(ty, "Strict") else {
+    let vector = strict_elements(ty)?;
+    let Some(inner) = vector.as_ref().or_else(|| layer(ty, "Strict")) else {
         return Ok(());
     };
     if trait_method {
@@ -208,6 +249,14 @@ pub(crate) fn return_conversion(
     let syn::ReturnType::Type(_, ty) = output else {
         return None;
     };
+    // Both spellings have been validated by strict_return. They share
+    // the same checked conversion, including the diagnostic's type name.
+    if let Some(vector) = strict_elements(ty).ok()? {
+        let checked = crate::return_type_analysis::strict_conversion_for_type(&vector, result)?;
+        return Some(
+            quote!({ let #result = ::miniextendr_api::Strict::__mx_unwrap_elements(#result); #checked }),
+        );
+    }
     let inner = layer(ty, "Strict")?;
     let checked = crate::return_type_analysis::strict_conversion_for_type(inner, result)?;
     Some(quote!({ let #result = ::miniextendr_api::Strict::into_inner(#result); #checked }))

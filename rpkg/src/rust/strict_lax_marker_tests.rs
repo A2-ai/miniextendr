@@ -46,6 +46,37 @@ pub fn policy_batch(x: Strict<Vec<i64>>) -> Strict<Vec<i64>> {
     x
 }
 
+#[miniextendr(noexport)]
+pub fn policy_elements(x: Vec<Strict<i64>>) -> Vec<Strict<i64>> {
+    x
+}
+
+#[miniextendr(noexport, no_strict, coerce)]
+pub fn policy_optional_elements(x: Vec<Strict<Option<u64>>>) -> Vec<Strict<Option<u64>>> {
+    x
+}
+
+// Exercise the direct (non-wrapper) paths in the same R session.
+#[miniextendr(noexport)]
+pub fn policy_direct_elements(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
+    SEXP::try_from(Vec::<Strict<i64>>::try_from(x)?)
+}
+
+#[miniextendr(noexport)]
+pub fn policy_direct_optional(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
+    SEXP::try_from(Vec::<Strict<Option<u64>>>::try_from(x)?)
+}
+
+#[miniextendr(noexport)]
+pub fn policy_direct_scalar(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
+    SEXP::try_from(Strict::<isize>::try_from(x)?)
+}
+
+#[miniextendr(noexport)]
+pub fn policy_direct_optional_scalar(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
+    SEXP::try_from(Strict::<Option<usize>>::try_from(x)?)
+}
+
 #[derive(ExternalPtr)]
 pub struct PolicyProbe;
 
@@ -63,6 +94,11 @@ impl PolicyProbe {
     #[miniextendr(coerce, no_coerce(y))]
     pub fn markers(&self, x: Lax<i64>, y: i32) -> i64 {
         *x + i64::from(y)
+    }
+
+    #[miniextendr(coerce, no_strict, formal(x = "wide.values"))]
+    pub fn checked_elements(&self, x: Checked<Vec<Strict<i64>>>) -> Vec<Strict<i64>> {
+        x.into_inner()
     }
 }
 

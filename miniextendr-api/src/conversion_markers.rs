@@ -14,9 +14,42 @@
 //! one parameter. Use [`crate::coerce::Coerced`] to specify the source type.
 //!
 //! Put a marker on the whole parameter, or on the present value of
-//! `Missing<Strict<T>>` or `Missing<Lax<T>>`. The macro reads the inner
-//! value and wraps it for the call. These markers have no independent
-//! `TryFromSexp` implementation.
+//! `Missing<Strict<T>>` or `Missing<Lax<T>>`. For checked vector elements,
+//! use `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`. Each failing element
+//! contributes its one-based position to the same diagnostic.
+//!
+//! Direct Rust code on R's main thread can use [`TryFrom`] in both
+//! directions between [`crate::SEXP`] and `Strict<T>`,
+//! `Strict<Option<T>>`, `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
+//! Failures are [`crate::SexpError`] values. Direct calls have
+//! no parameter name. A generated wrapper adds the R argument's name.
+//!
+//! ```
+//! use miniextendr_api::prelude::*;
+//!
+//! fn checked(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
+//!     SEXP::try_from(Vec::<Strict<i64>>::try_from(x)?)
+//! }
+//! ```
+//!
+//! The markers have no ordinary `TryFromSexp` or `IntoR` fallback. An
+//! alias in a generated signature would hide the policy from validation.
+//!
+//! ```compile_fail,E0277
+//! use miniextendr_api::prelude::*;
+//! type Values = Vec<Strict<i64>>;
+//!
+//! #[miniextendr]
+//! pub fn conflict(#[miniextendr(no_strict)] x: Values) { drop(x) }
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use miniextendr_api::prelude::*;
+//! type Values = Vec<Strict<i64>>;
+//!
+//! #[miniextendr]
+//! pub fn hidden_return() -> Values { Vec::new() }
+//! ```
 
 macro_rules! conversion_marker {
     ($(#[$doc:meta])* $name:ident) => {
@@ -55,3 +88,17 @@ conversion_marker!(
     /// Use the coercing conversion for this argument.
     Lax
 );
+
+impl<T> Strict<T> {
+    /// Rebind a checked input vector to the generated signature.
+    #[doc(hidden)]
+    pub fn __mx_wrap_elements(values: Vec<T>) -> Vec<Self> {
+        values.into_iter().map(Self).collect()
+    }
+
+    /// Hand a marked return vector to the same check as an outer marker.
+    #[doc(hidden)]
+    pub fn __mx_unwrap_elements(values: Vec<Self>) -> Vec<T> {
+        values.into_iter().map(Self::into_inner).collect()
+    }
+}
