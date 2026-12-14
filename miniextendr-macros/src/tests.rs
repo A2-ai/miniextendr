@@ -538,6 +538,59 @@ fn fn_r_wrapper(attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream) 
     r_wrapper_text(expanded.clone()).unwrap_or_else(|| panic!("no R wrapper in\n{expanded}"))
 }
 
+#[test]
+fn integer_vector_scan_stays_before_other_work() {
+    use quote::quote;
+
+    let one = quote! { pub fn f(x: Vec<i64>) {} };
+    let wrapper = fn_r_wrapper(quote!(preconditions), one.clone());
+    assert!(
+        wrapper.contains("!is.object(x) || all(is.na(x) | x == trunc(x))"),
+        "{wrapper}"
+    );
+    let shadowed = fn_r_wrapper(
+        quote!(preconditions, coerce),
+        quote! { pub fn f(#[miniextendr(formal = "is.object")] x: Vec<i32>) {} },
+    );
+    assert!(
+        shadowed.contains("!base::is.object(is.object)"),
+        "{shadowed}"
+    );
+
+    for (attrs, item) in [
+        (
+            quote!(preconditions),
+            quote! { pub fn f(x: Vec<i64>, y: i32) {} },
+        ),
+        (
+            quote!(preconditions),
+            quote! { pub fn f(y: i32, x: Vec<i64>) {} },
+        ),
+        (
+            quote!(preconditions),
+            quote! { pub fn f(#[miniextendr(no_na)] x: Vec<i64>) {} },
+        ),
+        (quote!(preconditions), quote! { pub fn f(x: Vec<u16>) {} }),
+        (
+            quote!(preconditions, coerce),
+            quote! { pub fn f(x: i32) {} },
+        ),
+        (
+            quote!(preconditions, r_post_checks = "stop('later')"),
+            one.clone(),
+        ),
+        (quote!(preconditions, rng), one.clone()),
+        (quote!(preconditions, check_interrupt), one),
+    ] {
+        let wrapper = fn_r_wrapper(attrs, item);
+        assert!(
+            wrapper.contains("all(is.na(x) | x == trunc(x))"),
+            "{wrapper}"
+        );
+        assert!(!wrapper.contains("is.object(x)"), "{wrapper}");
+    }
+}
+
 /// The `compile_error!` messages `#[miniextendr]` gives for the function
 /// `item`.
 fn fn_compile_errors(
