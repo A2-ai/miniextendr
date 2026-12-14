@@ -355,18 +355,22 @@ pub fn arrow_na_f64_inspect_arrow(x: SEXP) -> Vec<f64> {
 ///
 /// This demonstrates the stale bitmap problem: Arrow's bitmap says "all valid"
 /// but the R buffer now contains an NA sentinel.
-/// @param n length
+/// @param n Number of elements, at least two so the second can be changed.
 #[miniextendr]
-pub fn arrow_na_f64_stale_bitmap_demo(n: i32) -> Vec<f64> {
+pub fn arrow_na_f64_stale_bitmap_demo(
+    n: i32,
+) -> Result<Vec<f64>, miniextendr_api::condition::RError> {
+    use miniextendr_api::condition::RError;
     use miniextendr_api::into_r::IntoR;
     use miniextendr_api::optionals::arrow_impl::alloc_r_backed_buffer;
 
-    let n = n as usize;
-    let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(n) };
+    if n < 2 {
+        return Err(RError::new("n must be at least two"));
+    }
+    let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(usize::try_from(n)?)? };
 
-    // Fill with non-NA values
     for i in 0..n {
-        miniextendr_api::SexpExt::set_real_elt(&sexp, i as isize, (i + 1) as f64);
+        miniextendr_api::SexpExt::set_real_elt(&sexp, isize::try_from(i)?, f64::from(i + 1));
     }
 
     // Create Arrow array — bitmap says "no nulls" (all values are valid)
@@ -390,12 +394,11 @@ pub fn arrow_na_f64_stale_bitmap_demo(n: i32) -> Vec<f64> {
 
     // Read back from R to see what R thinks
     use miniextendr_api::prelude::SexpExt;
-    let r_len = result_sexp.len();
-    let mut result = vec![null_count, r_len as f64];
-    for i in 0..r_len {
-        result.push(result_sexp.real_elt(i as isize));
+    let mut result = vec![null_count, f64::from(n)];
+    for i in 0..n {
+        result.push(result_sexp.real_elt(isize::try_from(i)?));
     }
-    result
+    Ok(result)
 }
 
 // endregion

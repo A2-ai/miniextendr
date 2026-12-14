@@ -161,8 +161,9 @@ fn a_batch_of_worker_releases_keeps_each_arrow_source_until_the_next_call() {
     };
     r_test_utils::with_r_thread(|| unsafe {
         let (buffers, watches): (Vec<_>, Vec<_>) = (0..100)
-            .map(|_| {
-                let (buffer, source) = alloc_r_backed_buffer::<i32>(4);
+            .map(|i| {
+                let (buffer, source) =
+                    alloc_r_backed_buffer::<i32>(if i % 2 == 0 { 0 } else { 4 }).unwrap();
                 (buffer, watch_source(source))
             })
             .unzip();

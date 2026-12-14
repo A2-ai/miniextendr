@@ -7,7 +7,7 @@
 zero_copy_alloc_r_backed(n)
 }
 \arguments{
-\item{n}{(no documentation available)}
+\item{n}{Number of elements, a nonnegative integer.}
 }
 \description{
 Allocate an R-backed Arrow buffer, fill it, return as Float64Array.

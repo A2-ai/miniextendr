@@ -48,6 +48,7 @@ pub use arrow_schema::{self, DataType, Field, Schema};
 
 use arrow_array::types::ArrowPrimitiveType;
 
+use crate::condition::RError;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::sys;
@@ -285,8 +286,8 @@ use r_backed_buffers::{
 /// An off-thread drop hands the root back to R's main thread for release.
 ///
 /// `key` is the buffer's `r_backed_buffers` entry (data address, byte
-/// length), which the guard gives up again when it drops. It is `None` for an
-/// ALTREP vector, which is never registered.
+/// length), which the guard gives up again when it drops. ALTREP and empty
+/// vectors have no unique data address and are never registered.
 struct RPreservedSexp {
     sexp: SEXP,
     key: Option<BufferKey>,
@@ -365,17 +366,14 @@ unsafe fn sexp_to_arrow_buffer<T: RNativeType>(sexp: SEXP) -> Option<arrow_buffe
     // (which allocates its hash table before rooting the object) can run the GC.
     let _source = unsafe { crate::OwnedProtect::new(sexp) };
     let len = sexp.len();
-    if len == 0 {
-        return Some(arrow_buffer::Buffer::from(Vec::<u8>::new()));
-    }
-
-    let ptr = unsafe { sys::DATAPTR_RO(sexp) }.cast::<u8>().cast_mut();
-
-    // ALTREP types with null bitmasks (e.g., deserialized Arrow arrays) may
-    // return null from DATAPTR_RO when they cannot provide a contiguous buffer.
-    if ptr.is_null() {
-        return None;
-    }
+    let ptr = if len == 0 {
+        // Arrow checks scalar alignment even on empty buffers. R's empty
+        // vector sentinel may be unaligned, and has no bytes to expose.
+        std::ptr::NonNull::<T>::dangling().cast::<u8>()
+    } else {
+        let data = unsafe { sys::DATAPTR_RO(sexp) };
+        std::ptr::NonNull::new(data.cast::<u8>().cast_mut())?
+    };
 
     let byte_len = len * std::mem::size_of::<T>();
 
@@ -383,20 +381,14 @@ unsafe fn sexp_to_arrow_buffer<T: RNativeType>(sexp: SEXP) -> Option<arrow_buffe
     // and record a standard vector's buffer as R memory for the way back (see
     // `r_backed_buffers` for why ALTREP vectors are left out).
     unsafe { sys::R_PreserveObject(sexp) };
-    let key = (!sexp.is_altrep()).then_some((ptr as usize, byte_len));
+    let key = (len != 0 && !sexp.is_altrep()).then_some((ptr.as_ptr() as usize, byte_len));
     if let Some(key) = key {
         remember_r_backed_buffer(key, sexp);
     }
     let guard = Arc::new(RPreservedSexp { sexp, key });
 
     // SAFETY: R vectors have contiguous memory. The guard keeps the SEXP alive.
-    Some(unsafe {
-        arrow_buffer::Buffer::from_custom_allocation(
-            std::ptr::NonNull::new_unchecked(ptr),
-            byte_len,
-            guard,
-        )
-    })
+    Some(unsafe { arrow_buffer::Buffer::from_custom_allocation(ptr, byte_len, guard) })
 }
 
 /// Allocate an Arrow Buffer backed by a new R vector.
@@ -408,42 +400,39 @@ unsafe fn sexp_to_arrow_buffer<T: RNativeType>(sexp: SEXP) -> Option<arrow_buffe
 /// zero-copy round-trip for the Rust→Arrow→R direction. Every element starts
 /// as `NA` (`0` for raw).
 ///
-/// Returns `(buffer, sexp)` so callers can also work with the SEXP directly.
+/// Returns `(buffer, sexp)`. The buffer keeps the vector alive, including
+/// when empty. An empty buffer has no unique address to register, so a
+/// round trip may return a different empty vector.
 ///
 /// # Safety
 ///
 /// Must be called on R's main thread.
 ///
-/// # Allocation failure
+/// # Errors
 ///
-/// If `Rf_allocVector` cannot satisfy the request, R longjmps from inside
-/// the allocation. `R_UnwindProtect` catches the longjmp, the framework
-/// recognises the R-origin path via `RErrorMarker`, and `R_ContinueUnwind`
-/// re-raises R's original `Error: vector memory exhausted (limit reached?)`
-/// verbatim. The error message is R's, not Rust's — no tagged-SEXP synthesis
-/// happens on this path (cf. `with_r_unwind_protect`). The two
-/// `.expect()` calls in the body are therefore unreachable in production —
-/// they guard against logic errors (wrong `len` encoding or unexpected null
-/// pointer), not against OOM.
+/// Returns an error before allocation if the length exceeds R's vector
+/// limit or the storage would exceed Rust's maximum allocation size.
+/// An actual allocation failure in `Rf_allocVector` follows R's normal
+/// unwind path and preserves the original R error.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let (buffer, _sexp) = unsafe { alloc_r_backed_buffer::<f64>(1000) };
+/// let (buffer, _sexp) = unsafe { alloc_r_backed_buffer::<f64>(1000)? };
 /// let values = arrow_buffer::ScalarBuffer::<f64>::from(buffer);
-/// // Fill values via unsafe mutable access, then:
 /// let array = Float64Array::new(values, None);
-/// // array.into_sexp() → returns the original REALSXP (zero-copy)
+/// // array.into_sexp() returns the original REALSXP.
 /// ```
-pub unsafe fn alloc_r_backed_buffer<T: RNativeType>(len: usize) -> (arrow_buffer::Buffer, SEXP) {
-    if len == 0 {
-        return (
-            arrow_buffer::Buffer::from(Vec::<u8>::new()),
-            SEXP(std::ptr::null_mut()),
-        );
+pub unsafe fn alloc_r_backed_buffer<T: RNativeType>(
+    len: usize,
+) -> Result<(arrow_buffer::Buffer, SEXP), RError> {
+    if len as u64 > crate::sexp_types::R_XLEN_T_MAX || std::alloc::Layout::array::<T>(len).is_err()
+    {
+        return Err(RError::new(
+            "Arrow buffer length exceeds the maximum vector size",
+        ));
     }
-    let len_isize: isize = len.try_into().expect("vector length exceeds isize::MAX");
-    let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, len_isize) };
+    let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, R_xlen_t::try_from(len)?) };
     // Arrow reads a buffer as initialized memory and the fresh payload is not,
     // so every element starts as `NA`. Nothing here allocates before
     // `sexp_to_arrow_buffer` roots the vector.
@@ -451,10 +440,9 @@ pub unsafe fn alloc_r_backed_buffer<T: RNativeType>(len: usize) -> (arrow_buffer
     for i in 0..len {
         unsafe { ptr.add(i).write(T::R_NA) };
     }
-    // freshly allocated R vectors always have a valid data pointer
     let buffer = unsafe { sexp_to_arrow_buffer::<T>(sexp) }
-        .expect("freshly allocated R vector must have a valid data pointer");
-    (buffer, sexp)
+        .ok_or_else(|| RError::new("R vector has no contiguous data for the Arrow buffer"))?;
+    Ok((buffer, sexp))
 }
 
 // endregion

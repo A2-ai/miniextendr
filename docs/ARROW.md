@@ -272,35 +272,34 @@ pub fn df_add_column(df: RecordBatch) -> RecordBatch {
 
 ### `alloc_r_backed_buffer`: Rust→Arrow→R zero-copy
 
-Allocate an Arrow buffer backed by R memory from the start. Write through
-the raw SEXP pointer, then wrap in Arrow types. When the array is later
-converted to R, the buffer registry finds the original SEXP.
+Allocate the array in R memory and fill it before Arrow reads it. For a
+nonempty array that still covers the entire original buffer, conversion back
+to R can return the same vector. A length of zero gives an aligned empty
+buffer and a rooted empty R vector. Empty buffers have no unique address
+for the registry, so the returned empty vector can be a new one.
+
+`alloc_r_backed_buffer` returns a `Result`. It rejects lengths above R's
+vector limit and buffers too large for a Rust slice before allocation.
+An actual R allocation failure keeps R's original error.
 
 ```rust
-use miniextendr_api::optionals::arrow_impl::alloc_r_backed_buffer;
+use miniextendr_api::{IntoR, SEXP, SexpExt, miniextendr};
+use miniextendr_api::condition::RError;
+use miniextendr_api::arrow_impl::{
+    Float64Array, alloc_r_backed_buffer, arrow_buffer::ScalarBuffer,
+};
 
 #[miniextendr]
-pub fn generate_sequence(n: i32) -> SEXP {
-    use miniextendr_api::IntoR;
-    let n = n as usize;
-
-    // Allocate buffer as R REALSXP - data lives in R's heap
-    let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(n) };
-
-    // Fill through the SEXP's raw pointer (before wrapping in Arrow)
-    unsafe {
-        let ptr = miniextendr_api::sys::REAL(sexp);
-        for i in 0..n {
-            *ptr.add(i) = i as f64;
-        }
+pub fn generate_sequence(n: i32) -> Result<SEXP, RError> {
+    let len = usize::try_from(n).map_err(|_| RError::new("n must be nonnegative"))?;
+    // SAFETY: this wrapper runs on R's main thread.
+    let (buffer, sexp) = unsafe { alloc_r_backed_buffer::<f64>(len)? };
+    for i in 0..n {
+        sexp.set_real_elt(isize::try_from(i)?, f64::from(i));
     }
 
-    // Wrap as Arrow array
-    let values = arrow_buffer::ScalarBuffer::<f64>::from(buffer);
-    let array = Float64Array::new(values, None);
-
-    // IntoR → registry hit → returns the same REALSXP (zero-copy)
-    array.into_sexp()
+    let values = ScalarBuffer::<f64>::from(buffer);
+    Ok(Float64Array::new(values, None).into_sexp())
 }
 ```
 

@@ -329,6 +329,12 @@ test_that("Materialized ALTREP serializes correctly", {
 # region: alloc_r_backed_buffer round-trip
 
 test_that("alloc_r_backed_buffer creates R-backed Arrow that returns same SEXP", {
+  expect_identical(zero_copy_alloc_r_backed(0L), numeric())
+  err <- tryCatch(zero_copy_alloc_r_backed(-1L), error = identity)
+  expect_identical(err$kind, "result_err")
+  expect_match(conditionMessage(err), "n must be nonnegative")
+  missing <- tryCatch(zero_copy_alloc_r_backed(NA_integer_), error = identity)
+  expect_identical(missing$kind, "conversion")
   result <- zero_copy_alloc_r_backed(3L)
   expect_equal(result, c(100.0, 200.0, 300.0))
 })
