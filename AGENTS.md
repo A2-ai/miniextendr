@@ -175,7 +175,32 @@ Any change that adds a path holding an SEXP across allocations (`Vec<SEXP>` / si
 
 A path that builds a container from n inputs (a list, data-frame, call or serde builder) gets a headroom test. Code that keeps one protect-stack entry per element passes small tests and overflows at R's `--max-ppsize` (50 000 by default) with `protectStackOverflowError`. `miniextendr_api::protect_headroom::with_protect_headroom(free, f)` runs `f` with only `free` entries left, so run the path at ~5 000 elements under 1 000 free entries: `rpkg/tests/testthat/test-protect-headroom.R` (through `miniextendr:::protect_headroom_call(free, f)`) or `miniextendr-api/tests/protect_headroom.rs`. Build the input outside the call under test: R's evaluator takes entries too. See `docs/GC_PROTECT.md`.
 
-The gctorture-heavy testthat blocks (~32 of the suite's ~34 min) are **opt-in**: they run only when `MINIEXTENDR_STRESS` is true (`true`/`TRUE`/`T`, parsed by `as.logical()`, so `1` does **not** enable them; see `rpkg/tests/testthat/helper-gc-stress.R`). The plain suite, local `just devtools-test` included, skips them; `just devtools-test-stress [FILTER]` turns them on. In CI only the sharded `r-stress-tests` job and the nightly sweep set the variable; `r-stress-tests` is **opt-in on PRs via the `gc-stress` label** (unconditional on main-push / cron / dispatch). Label any PR that adds SEXP storage. The webR workflow is opt-in the same way via the `webr` label, and the Windows R CMD check via the `windows` label (non-gating; label-only while Windows support is deferred, #1654). PRs check R 4.4 and release (release through the CRAN-like check, #2343); a label named after an R version alias (`oldrel`, `devel`, `next`, spelled as rig and `setup-r` spell them) adds that Linux R CMD check leg, so it tracks R's yearly releases. Label a PR that touches R-version cfgs (`r_4_5`, `r_4_6`) `oldrel`. The leg still needs an R-path change to run. The MSRV job (`cargo check` on the declared `rust-version`) runs only on `v*` tags, `workflow_dispatch` and the `msrv` label: label a PR that raises the floor or adopts a newer std API.
+The gctorture-heavy testthat blocks are **opt-in**. They run only when
+`MINIEXTENDR_STRESS` is true (`true`/`TRUE`/`T` as parsed by `as.logical()`,
+so `1` leaves them off, see `rpkg/tests/testthat/helper-gc-stress.R`).
+`just devtools-test` skips them. `just devtools-test-stress [FILTER]` turns
+them on. In CI only the sharded `r-stress-tests` job and the manual full
+sweep set the variable. **Label any PR that adds SEXP storage `gc-stress`.**
+The shards run on matching R changes on labeled PRs and pushes to `main`,
+and on the weekly schedule, `v*` tags and manual dispatch. See
+`docs/GCTORTURE_TESTING.md`.
+
+For R changes, PRs and pushes to `main` check R 4.4 and release (through
+the CRAN-like check, #2343). The weekly schedule, `v*` tags and manual
+dispatch add oldrel, devel and three heap-check rounds. PR labels select
+individual R versions (`oldrel`, `oldrel/N`, `devel`, `next` as spelled by
+rig and `setup-r`). `full-ci` adds oldrel and devel only. Use `heap-check`
+for the rounds. Label a PR that touches R-version cfgs (`r_4_5`, `r_4_6`)
+`oldrel`. These labels still require an R-path change.
+
+For webR paths, PRs check the image pins. Add `webr` to run the wasm32
+checks, install and smoke tests. Pushes to `main` check the pins and wasm32
+builds. Weekly, `v*` tag and manual webR runs include the install and smoke
+tests. The Windows R CMD check runs only on PRs labeled `windows` and is
+non-gating while Windows support is deferred (#1654). The MSRV job
+(`cargo check` on the declared `rust-version`) runs only on `v*` tags,
+`workflow_dispatch` and PRs labeled `msrv`. Add `msrv` to a PR that raises
+the floor or adopts a newer std API.
 
 ### Reproducing CI clippy before PR
 
