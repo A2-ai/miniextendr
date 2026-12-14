@@ -536,20 +536,29 @@ A missing `[workspace.dependencies]` path counts even when no dependency
 inherits it, since the base-R stager rejects such an entry too. An unused
 `[replace]` path and a target path such as `[lib] path` are left to cargo.
 
-The stager runs `cargo metadata --no-deps` for discovery and `cargo package
---no-verify --allow-dirty` per sibling, so it never writes to the source tree.
-Two constraints follow from `cargo package`:
+The stager runs `cargo metadata --no-deps` for discovery and
+`cargo package --no-verify --allow-dirty --exclude-lockfile` per sibling.
+Cargo expands inherited workspace settings. Skipping the sibling's lockfile
+avoids resolving its normalized dependencies against crates.io. The R crate's
+`Cargo.lock` retains the original pins.
 
-- A dependency **between siblings** (normal or build kind) needs a `version`
-  key, because `cargo package` rewrites it to a version-only entry; the stager
-  then points it back at the staged copy. The R crate's own path dependencies
-  need no version key: its manifest is rewritten in place, never packaged.
-- A sibling cannot carry a `git` dependency, which `cargo package` rejects or
-  turns into a crates.io one. Such a graph installs only from a fully vendored
-  tarball (`minirextendr::miniextendr_build_tarball()`).
+Give a sibling's normal and build dependencies declared with `path` or `git`
+a concrete `version` requirement. Cargo metadata reports both a missing
+version and `version = "*"` as `*`, so the stager rejects both. For example,
+a sibling can declare the following dependency.
 
-Bootstrap reports every blocking problem in one error before staging anything:
-each missing `version`, each sibling git dependency, each `path` that points at
+```toml
+[dependencies]
+engine = { git = "https://example.org/engine", tag = "v1.2.0", version = "1.2" }
+```
+
+The stager restores the Git URL and any `branch`, `tag` or `rev` on the
+individual dependency in the packaged manifest. A path dependency points at
+the staged copy of its sibling. The R crate's own dependencies need no such
+version because the stager rewrites a copy of its manifest directly.
+
+Bootstrap reports all blocking problems together before staging anything.
+These include each missing `version`, each `path` that points at
 a directory without a `Cargo.toml`, and each other path literal in the R crate
 that leaves the package. That last group covers a `[patch]` or `[replace]`
 source, which the fallback does not stage, and a target such as `[lib] path`.

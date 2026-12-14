@@ -29,28 +29,28 @@ featured <- 'pub fn value() -> i32 { 1 }\n#[cfg(feature = "extra")]\npub fn extr
 features <- c("[features]", 'default = ["std"]', "std = []", "extra = []")
 member_head <- function(name) c(sprintf('name = "%s"', name), "version.workspace = true", "edition.workspace = true")
 
-git_fixture <- function(repo, ...) {
-  status <- system2("git", c("-C", shQuote(repo), "-c", "user.name=test", "-c", "user.email=test@example.com",
-                             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...),
-                    stdout = TRUE, stderr = TRUE)
-  stopifnot(is.null(attr(status, "status")))
-  status
-}
-
 # The .gitignore a scaffold ships for the staging outputs.
 staging_ignores <- c("target/", "**/src/rust/vendor/", "**/src/rust/.Cargo.toml.dev",
                      "**/src/rust/.dev-bootstrap.rds", "**/src/rust/.dev-vendor-backup-*/")
 
 stager_fixture <- function(case, env = parent.frame()) {
   repo <- normalizePath(withr::local_tempdir(.local_envir = env), winslash = "/")
-  files <- c(case$files(repo), list(".gitignore" = c(staging_ignores, case$ignore)))
+  if (isTRUE(case$git)) {
+    withr::local_envvar(CARGO_HOME = withr::local_tempdir(.local_envir = env), .local_envir = env)
+    files <- case$files(repo, local_bootstrap_remote(env))
+  } else {
+    files <- case$files(repo)
+  }
+  files <- c(files, list(".gitignore" = c(staging_ignores, case$ignore)))
   for (file in names(files)) {
     dir.create(dirname(file.path(repo, file)), recursive = TRUE, showWarnings = FALSE)
     writeLines(files[[file]], file.path(repo, file))
   }
   manifest <- file.path(repo, "pkg/src/rust/Cargo.toml")
   if (is.null(case$error)) {
-    status <- system2("cargo", c("generate-lockfile", "--offline", "--quiet", "--manifest-path", shQuote(manifest)),
+    # Only the file:// fixture needs a fetch. Everything after this runs offline.
+    status <- system2("cargo", c("generate-lockfile", "--quiet", "--manifest-path", shQuote(manifest)),
+                      env = if (isTRUE(case$git)) "CARGO_NET_OFFLINE=false" else "CARGO_NET_OFFLINE=true",
                       stdout = FALSE, stderr = FALSE)
     if (status != 0L) {
       if (isTRUE(case$registry)) skip("registry crate not in the local cargo cache")
@@ -64,10 +64,14 @@ stager_fixture <- function(case, env = parent.frame()) {
   list(repo = repo, pkg = file.path(repo, "pkg"), manifest = manifest)
 }
 
-# Paths of every path-source package cargo resolves for `manifest`.
-cargo_path_packages <- function(manifest) {
-  json <- paste(system2("cargo", c("metadata", "--format-version", "1", "--offline", "--locked",
-                                   "--manifest-path", shQuote(manifest)), stdout = TRUE), collapse = "")
+# Check the graph from the R workspace, including dependencies it excludes
+# from workspace membership. A staged sibling need not be a workspace root.
+cargo_graph <- function(manifest) {
+  paste(system2("cargo", c("metadata", "--format-version", "1", "--offline", "--locked",
+                            "--manifest-path", shQuote(manifest)), stdout = TRUE), collapse = "")
+}
+
+cargo_path_packages <- function(json) {
   ids <- unique(regmatches(json, gregexpr('"id":"path\\+file://[^"#]+', json, perl = TRUE))[[1L]])
   normalizePath(sub('^"id":"path\\+file://', "", ids), winslash = "/")
 }
@@ -221,15 +225,34 @@ stager_cases <- list(
     rcrate("[dependencies]", 'alpha = { path = "../../../alpha" }'),
     crate("alpha", lib = "mod fresh;\npub fn value() -> i32 { fresh::f() }"))),
 
+  list(id = "b13", name = "versioned Git sources, including renamed and inherited dependencies",
+       git = TRUE, files = function(repo, remote) c(
+    list("Cargo.lock" = c("# Sibling workspace lock must remain untouched.", "version = 4")),
+    list("Cargo.toml" = c("[workspace]", 'resolver = "2"', 'members = ["alpha"]', 'exclude = ["pkg"]',
+      "[workspace.dependencies]",
+      sprintf('engine = { package = "remote", git = "%s", version = "0.1", branch = "feature/keep" }',
+              remote$url))),
+    rcrate("[dependencies]", 'alpha = { path = "../../../alpha" }'),
+    crate("alpha", "[dependencies]", "engine.workspace = true",
+          sprintf('plain = { package = "remote", git = "%s", version = "0.1" }', remote$url),
+          "[build-dependencies]",
+          sprintf('builddep = { package = "remote", git = "%s", version = "0.1", rev = "%s" }',
+                  remote$url, remote$revision),
+          "[target.'cfg(unix)'.dependencies]",
+          sprintf('targetdep = { package = "remote", git = "%s", version = "0.1", tag = "v0.1.0" }',
+                  remote$url),
+          lib = "pub fn value() -> i32 { engine::value() + plain::value() + targetdep::value() }"),
+    list("alpha/build.rs" = "fn main() { assert_eq!(builddep::value(), 4); }"))),
+
   # Unsupported shapes stop before staging.
   list(id = "e1", name = "nested path dependency without a version", files = function(repo) c(
     rcrate("[dependencies]", 'alpha = { path = "../../../alpha" }'),
     crate("alpha", "[dependencies]", 'inner = { path = "../inner" }'), crate("inner", version = "0.2.0")),
     error = "`inner` has no version requirement; add `version = \"0.2.0\"`"),
-  list(id = "e2", name = "git dependency in a sibling", files = function(repo) c(
+  list(id = "e2", name = "unversioned Git dependency in a sibling", git = TRUE, files = function(repo, remote) c(
     rcrate("[dependencies]", 'alpha = { path = "../../../alpha" }'),
-    crate("alpha", "[dependencies]", 'remote = { git = "https://example.invalid/remote.git" }')),
-    error = "`remote` is a git dependency, which `cargo package` cannot keep"),
+    crate("alpha", "[dependencies]", sprintf('remote = { git = "%s" }', remote$url))),
+    error = "Git dependency `remote` has no version requirement; add `version`"),
   # A workspace root loads its path dependencies, so cargo itself reports this one.
   list(id = "e3", name = "dangling path in the R crate", files = function(repo) c(
     rcrate("[dependencies]", 'alpha = { path = "../../../alpha" }', 'ghost = { path = "../../../ghost" }'),
@@ -291,7 +314,15 @@ for (case in Filter(function(case) is.null(case$error), stager_cases)) {
     expect_identical(unname(tools::md5sum(file.path(copy, "src/rust/Cargo.lock"))),
                      unname(tools::md5sum(file.path(fx$pkg, "src/rust/Cargo.lock"))))
     expect_length(cargo_workspace_members(manifest), 1L)
-    resolved <- cargo_path_packages(manifest)
+    graph <- cargo_graph(manifest)
+    if (isTRUE(case$git)) {
+      original <- helper$cargo_manifest(file.path(fx$repo, "alpha/Cargo.toml"))
+      expect_length(original$deps$source, 4L)
+      for (source in original$deps$source) {
+        expect_true(grepl(sprintf('"source":"%s"', source), graph, fixed = TRUE), info = source)
+      }
+    }
+    resolved <- cargo_path_packages(graph)
     expect_true(all(startsWith(resolved, paste0(copy, "/"))), info = paste(resolved, collapse = "\n"))
   })
 }
