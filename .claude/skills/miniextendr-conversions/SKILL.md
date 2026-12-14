@@ -285,6 +285,6 @@ Avoid strict mode when:
 - `miniextendr-serde` — alternative path for complex types via serde's
   Serialize/Deserialize instead of hand-rolled TryFromSexp/IntoR.
 - `miniextendr-ffi` — thread safety, `_unchecked` FFI variants, and the
-  MXL300/MXL301 lint rules that govern when unchecked conversions are legal.
+  MXL301 check for unchecked calls.
 - `miniextendr-altrep` — ALTREP vectors, which use `r_slice` / `r_slice_mut`
   directly inside ALTREP callbacks.

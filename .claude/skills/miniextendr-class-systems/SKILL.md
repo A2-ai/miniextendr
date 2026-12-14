@@ -574,7 +574,7 @@ later, unpredictably.
 - `miniextendr-externalptr` — `Box<Box<dyn Any>>` storage, TypedExternal display
   tags, pointer provenance. The `.ptr` / `private$.ptr` / `x@ptr` fields are all
   `ExternalPtr` values.
-- `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL300/MXL301.
+- `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL301.
 - `miniextendr-altrep` — for compute-on-access vectors; separate from impl-block
   class systems.
 - `miniextendr-lint` — MXL111 (s4 prefix) and other rules that affect class codegen.

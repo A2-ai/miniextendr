@@ -194,8 +194,6 @@ pub struct FileData {
     pub fn_doc_tags: HashMap<String, Vec<String>>,
 
     // Safety lint data
-    /// Lines containing direct Rf_error/Rf_errorcall calls: (function_name, line_number).
-    pub rf_error_calls: Vec<(String, usize)>,
     /// Lines containing `ffi::*_unchecked()` calls: (function_name, line_number).
     pub ffi_unchecked_calls: Vec<(String, usize)>,
     /// `into_sexp()` / `into_sexp_unchecked()` calls that appear *inside* a `vec!`/array
@@ -538,7 +536,6 @@ fn parse_file(path: &Path) -> Result<FileData, String> {
     data.transient_sexps = crate::rules::transient_sexp::collect(&parsed);
     data.transient_sexps
         .retain(|(_, line)| !is_suppressed(&lines, *line - 1, "MXL306"));
-    scan_rf_error_calls(&lines, &mut data);
     scan_ffi_unchecked_calls(&lines, &mut data);
     scan_vec_into_sexp_calls(&lines, &mut data);
     scan_raw_r_eval_calls(&lines, &mut data);
@@ -845,14 +842,6 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
         }
     }
 }
-
-/// Patterns that indicate direct Rf_error/Rf_errorcall calls in user code.
-const RF_ERROR_PATTERNS: &[&str] = &[
-    "Rf_error(",
-    "Rf_error_unchecked(",
-    "Rf_errorcall(",
-    "Rf_errorcall_unchecked(",
-];
 
 /// Check if a lint code is suppressed via `// mxl::allow(MXL...)` comment.
 fn is_suppressed(lines: &[&str], line_idx: usize, code: &str) -> bool {
@@ -1244,28 +1233,6 @@ fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
 
 // endregion
 
-/// Scan raw source text for direct Rf_error/Rf_errorcall calls.
-fn scan_rf_error_calls(lines: &[&str], data: &mut FileData) {
-    for (line_idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        // Strip inline comments to avoid false positives
-        let code_part = match trimmed.find("//") {
-            Some(pos) => &trimmed[..pos],
-            None => trimmed,
-        };
-        for pattern in RF_ERROR_PATTERNS {
-            if code_part.contains(pattern) && !is_suppressed(lines, line_idx, "MXL300") {
-                let fn_name = &pattern[..pattern.len() - 1];
-                data.rf_error_calls
-                    .push((fn_name.to_string(), line_idx + 1));
-            }
-        }
-    }
-}
-
 // region: MXL305 — raw R evaluation in a `#[miniextendr]` body
 
 /// Whole identifiers followed by `(`, with optional whitespace in between.
@@ -1375,8 +1342,8 @@ const INTO_SEXP_CALLS: &[&str] = &["into_sexp(", "into_sexp_unchecked("];
 ///
 /// # Heuristic and scope
 ///
-/// This is a deliberately narrow raw-text scanner (consistent with MXL300/MXL301):
-/// it tracks bracket depth opened by a `vec![` or `&[` literal and flags an `into_sexp(`
+/// Like MXL301, this scanner reads the source text directly.
+/// It tracks bracket depth opened by a `vec![` or `&[` literal and flags an `into_sexp(`
 /// call only while that depth is open. This is what makes it precise:
 ///
 /// - **Flags** `vec![ ... into_sexp() ... ]` — the call is an element *inside* the literal.

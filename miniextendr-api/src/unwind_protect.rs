@@ -28,10 +28,9 @@
 //!
 //! ## Don't use `Rf_error`
 //!
-//! `Rf_error` and `Rf_errorcall` longjmp directly, skipping every Rust
-//! destructor on the stack. The lint **MXL300** forbids them in user code.
-//! Panic instead (or call [`crate::error!`]) and the framework raises the
-//! corresponding R condition for you.
+//! R's `Rf_error` and `Rf_errorcall` jump past Rust destructors. The public
+//! bindings omit both. Use [`crate::error!`] or return `Err(...)` so that
+//! Rust finishes cleanup before the generated wrapper raises the condition.
 //!
 //! ## Leaks
 //!
@@ -96,11 +95,6 @@ use crate::thread::WorkerNotification;
 /// data) and is itself dropped before `Rf_eval`; the SEXPs are rooted with
 /// plain `Rf_protect`, whose stack R resets on the jump, rather than a
 /// drop guard that would never run.
-///
-/// ## MXL300 compliance
-///
-/// This function raises an R error via `Rf_eval(stop(...))`, not via direct
-/// `Rf_error`/`Rf_errorcall`. MXL300 does not flag `Rf_eval`.
 ///
 /// # Safety
 ///

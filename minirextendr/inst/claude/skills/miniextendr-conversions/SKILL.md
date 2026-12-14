@@ -149,9 +149,8 @@ tryCatch(checked_sqrt(-1), error = conditionMessage)
 Returning `Result<T, E>` also works: `Err` becomes an R error. Without the
 `serde` feature its message is `E`'s `Debug` text, so a `String` error
 arrives in quotes; `Err(RError::new("..."))` (`miniextendr_api::condition`)
-gives a plain message and lets you add classes. Never call R's C error
-functions directly from Rust (the MXL300 lint flags it) — `panic!` is the
-supported path and runs Rust destructors first.
+gives a plain message and lets you add classes. The runtime keeps R's raw
+error binding private because a direct jump skips Rust destructors.
 
 ## Pitfalls
 

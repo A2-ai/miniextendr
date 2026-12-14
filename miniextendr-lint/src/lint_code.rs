@@ -39,8 +39,6 @@ pub enum LintCode {
     // endregion
 
     // region: P2: Safety
-    /// Direct `Rf_error`/`Rf_errorcall` call in user code.
-    MXL300,
     /// `_unchecked` FFI call outside guard context.
     MXL301,
     /// `into_sexp()` call inside a `vec!`/array literal — unprotected SEXP across allocations (UAF).
@@ -82,7 +80,6 @@ impl LintCode {
             | Self::MXL203
             | Self::MXL204
             | Self::MXL205
-            | Self::MXL300
             | Self::MXL301
             | Self::MXL302
             | Self::MXL305

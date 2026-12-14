@@ -337,7 +337,6 @@ for the rule catalogue.
 - **MXL110**: parameter name is an R reserved word → codegen will break
 - **MXL111**: `s4_*` method name on `#[miniextendr(s4)]` impl — codegen auto-prepends, you'll get `s4_s4_*`
 - **MXL203**: redundant `internal` + `noexport`
-- **MXL300**: direct `Rf_error`/`Rf_errorcall` → replace with `panic!()` (framework converts to R error)
 - **MXL301**: `_unchecked` FFI outside known-safe contexts
 
 ## Common Issues

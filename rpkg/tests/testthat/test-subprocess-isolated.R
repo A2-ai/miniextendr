@@ -49,7 +49,7 @@ test_that("a subprocess catches both worker errors and keeps running", {
     second <- tryCatch(miniextendr:::unsafe_C_r_print_in_thread(), error = conditionMessage)
     list(first, second, miniextendr::add(20L, 22L))
   })
-  expect_match(result[[1L]], "Rf_error called from non-main thread")
+  expect_match(result[[1L]], "R's C API was called from a thread other than R's main thread")
   expect_match(result[[2L]], "Rprintf called from non-main thread")
   expect_identical(result[[3L]], 42L)
 })

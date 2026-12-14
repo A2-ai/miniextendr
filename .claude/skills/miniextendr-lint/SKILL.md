@@ -15,7 +15,6 @@ violations are always bugs to fix, never to silence.
 ## When to use this skill
 
 - "I'm getting an MXL### error — what does it mean?"
-- "Why does the build say MXL300 when I call Rf_error?"
 - "Why does MXL305 flag my `Rf_eval` / `R_CheckUserInterrupt` call?"
 - "How do I add a new lint rule?"
 - "How does the lint walk feature-gated modules?"
@@ -115,15 +114,6 @@ comments, or the line above them).
 
 ### FFI safety rules (most-commonly-tripped)
 
-**MXL300** — Direct `Rf_error` or `Rf_errorcall` call.
-Calling the R error longjmp functions directly bypasses the
-`with_r_unwind_protect` transport that runs Rust destructors before jumping.
-The tagged-SEXP payload (Box allocated by `make_rust_condition_value`) is
-leaked on the R longjmp path when `Rf_error` is called inside
-`with_r_unwind_protect` — approximately 8 bytes per error invocation.
-The framework converts `panic!()` to R errors correctly.
-Fix: replace `Rf_error(...)` / `Rf_errorcall(...)` with `panic!(...)`.
-
 **MXL301** — `_unchecked` FFI call outside a known-safe context.
 The `#[r_ffi_checked]` attribute generates both checked and `*_unchecked`
 variants of each R API entry point. The checked variant asserts that the caller
@@ -199,7 +189,6 @@ exploration escape hatch only; committed code must be clean.
 - `miniextendr-lint/src/crate_root.rs` — crate root from `[lib] path`
 - `miniextendr-lint/src/crate_index.rs` — module-tree walker: `mod` resolution + cfg evaluation
 - `miniextendr-lint/src/rules.rs` — rule dispatcher
-- `miniextendr-lint/src/rules/rf_error.rs` — MXL300
 - `miniextendr-lint/src/rules/ffi_unchecked.rs` — MXL301
 - `miniextendr-lint/src/rules/fn_visibility.rs` — MXL106
 - `miniextendr-lint/src/rules/r_reserved_params.rs` — MXL110
@@ -214,10 +203,6 @@ exploration escape hatch only; committed code must be clean.
 - `miniextendr-lint/CLAUDE.md` — authoritative rule catalogue
 
 ## Common pitfalls
-
-- **MXL300 fires on `_unchecked` FFI, not just user code.** The lint visits all
-  reachable modules, including internal FFI shims. If you see MXL300 on a path
-  you didn't write, it is still a bug — the call should go through `panic!()`.
 
 - **There is no lifetime-parameter lint.** Explicit lifetime params on
   `#[miniextendr]` fns/impl blocks are allowed — lifetimes are erased at

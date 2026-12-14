@@ -24,14 +24,12 @@
 //! The ALTREP-specific `Unsafe` fast path stays in
 //! `altrep_bridge.rs` since it has no general applicability.
 //!
-//! ## Tradeoffs vs raising R errors directly
+//! ## Reporting a callback failure
 //!
-//! Don't reach for `Rf_error` / `Rf_errorcall` to fail out of a callback —
-//! the longjmp skips Rust destructors and the lint **MXL300** rejects it.
-//! Panic instead; whichever guard mode you pick converts the panic into the
-//! tagged-condition transport ([`crate::error_value`]) or, on the ALTREP
-//! `RUnwind` path, raises the same structured `rust_*` condition via the
-//! crate-private `raise_rust_condition_via_stop` helper.
+//! Panic inside the guard to unwind Rust locals before reporting a failure
+//! to R. The runtime keeps `Rf_error` private because a direct jump skips
+//! destructors. [`GuardMode::RUnwind`] raises a structured condition through
+//! the same R helper used by a generated wrapper.
 //!
 //! ## Cross references
 //!
