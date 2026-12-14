@@ -277,6 +277,32 @@ async function main() {
     console.log(
       `[tier3] OK: ${pkg} loaded; add(2, 3) == 5 via its own f64 path, hello("webR") returned the template greeting, and miniextendr::add(2L, 3L) still hits rpkg's i32 add (#1273 cross-package symbol isolation).`,
     );
+
+    if (pkg === "mxsmoke") {
+      // The raising guard resolves classes from the wasm snapshot (#1808).
+      // A failed assertion must fail the smoke even when testthat is off.
+      const probe = new URL("./check-conversion-error.R", import.meta.url);
+      await webR.evalR(readFileSync(probe, "utf8"));
+      console.log("[tier3] OK: mxsmoke guard raised the registered conversion error classes.");
+
+      // Both packages register Vec_i32. R must find the right class by
+      // package name when restoring each vector, too (#1310).
+      await webR.evalR(`
+        local({
+          x <- list(rpkg = miniextendr::vec_int_altrep(3L),
+                    scaffold = mxsmoke::probe_int_altrep())
+          for (pair in list(x, unserialize(serialize(x, NULL)))) {
+            stopifnot(
+              mxsmoke::is_mxsmoke_int_altrep(pair$scaffold),
+              !mxsmoke::is_mxsmoke_int_altrep(pair$rpkg),
+              identical(pair$scaffold, c(11L, 22L, 33L)),
+              identical(pair$rpkg, 1:3)
+            )
+          }
+        })
+      `);
+      console.log("[tier3] OK: built-in ALTREP classes stayed distinct across packages and serialization.");
+    }
   }
 
   // Informational testthat pass (#1255). Runs LAST among the R-driving

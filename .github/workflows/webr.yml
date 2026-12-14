@@ -549,6 +549,7 @@ jobs:
             minirextendr::create_miniextendr_package("/tmp/scaffold/mxsmoke", open = FALSE)
             minirextendr::use_local_miniextendr(Sys.getenv("GITHUB_WORKSPACE"), path = "/tmp/scaffold/mxsmoke")
           '
+          bash tests/webr-node-smoke/add-scaffold-probes.sh /tmp/scaffold/mxsmoke
           # The template's stock fns are kept as-is. rpkg (loaded first in
           # the tier-3 webR session) also exports an `add`
           # (rpkg/src/rust/panic_tests.rs) — an *intentional* name collision:
@@ -603,11 +604,12 @@ jobs:
           /opt/R/current/bin/Rscript -e 'roxygen2::roxygenise("/tmp/scaffold/mxsmoke")'
           grep -q "useDynLib(mxsmoke" /tmp/scaffold/mxsmoke/NAMESPACE
           /opt/R/current/bin/R CMD INSTALL --no-test-load --library=/tmp/scaffold-native-lib /tmp/scaffold/mxsmoke
-          # Native runtime sanity: the template's stock #[miniextendr] fns.
+          # Check the stock functions and the raising guard before the wasm build.
           /opt/R/current/bin/Rscript -e '
             library(mxsmoke, lib.loc = "/tmp/scaffold-native-lib")
             stopifnot(identical(mxsmoke::add(2, 3), 5))
             stopifnot(identical(mxsmoke::hello("webR"), "Hello, webR!"))
+            source("tests/webr-node-smoke/check-conversion-error.R")
             cat("scaffold native runtime sanity OK\n")
           '
 
