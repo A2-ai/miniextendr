@@ -113,12 +113,10 @@ test_that("strict input Vec accepts whole-number double vector", {
 })
 
 test_that("strict input Vec rejects fractional double vector", {
-  # Post-#616 the integer-vector precondition catches fractional doubles at the
-  # R boundary (before the Rust strict checker) with a clearer message — this
-  # is the silent-truncation fix the issue targets.
+  # The strict reader checks fractions during conversion, like the scalar.
   expect_error(
     strict_echo_vec_i64(c(1.5, 2.5)),
-    "must be integer or whole-number numeric",
+    "must be integer or whole-number numeric: precision loss (elements 1, 2)",
     fixed = TRUE
   )
 })

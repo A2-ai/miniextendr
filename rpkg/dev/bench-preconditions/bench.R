@@ -157,6 +157,7 @@ for (rep in seq_len(REPS)) {
       xw <- as.double(as.integer(runif(n) * 1000))
       record("whole", "coerce Vec<i32> from doubles", n, "whole doubles",
              mk(guarded = pcb_coerce_vec_i32(xw), unguarded = pcb_coerce_vec_i32_u(xw),
+                # Historical R scan from #1661, retained for comparison.
                 r_guard_expr = isTRUE(is.integer(xw) || is.logical(xw) || is.raw(xw) || (is.numeric(xw) && all(is.na(xw) | xw == trunc(xw)))),
                 raw_floor = unsafe_C_pcb_raw_floor(xw), raw_slice = unsafe_C_pcb_whole_slice(xw),
                 raw_capi = unsafe_C_pcb_whole_capi(xw)), rep)
