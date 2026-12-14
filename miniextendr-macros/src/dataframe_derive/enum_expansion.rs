@@ -17,8 +17,8 @@ use super::{
     borrowed_string_column, classify_field_type, column_local, column_str, companion_debug_clone,
     companion_lifetime_marker, conditional_where, datetime_column_ty, datetime_feature_assertions,
     expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems, from_rows_par_override,
-    is_bare_reader_scalar_ty, is_datetime_ty, is_raw_scalar_ty, is_reader_scalar_ty,
-    list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
+    is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn,
+    option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
     raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -120,16 +120,22 @@ pub(super) fn derive_enum_dataframe(
                             ty: f.ty.clone(),
                             needs_into_list,
                             is_factor: false,
+                            datetime: false,
                         })));
-                    } else if fa.as_factor {
-                        super::validate_factor_field_type(&f.ty)?;
+                    } else if fa.as_factor || fa.datetime {
+                        if fa.as_factor {
+                            super::validate_factor_field_type(&f.ty)?;
+                        } else if super::option_payload(&f.ty).is_some() {
+                            return Err(option_scalar_in_variant_error(&f.ty));
+                        }
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
                             col_name: crate::naming::name_ident(&col_name_str),
                             binding: binding.clone(),
                             rust_name: rust_name.clone(),
                             ty: f.ty.clone(),
                             needs_into_list: false,
-                            is_factor: true,
+                            is_factor: fa.as_factor,
+                            datetime: fa.datetime,
                         })));
                     } else {
                         if let Some(error) =
@@ -184,6 +190,7 @@ pub(super) fn derive_enum_dataframe(
                                             ty: f.ty.clone(),
                                             needs_into_list: false,
                                             is_factor: false,
+                                            datetime: false,
                                         },
                                     )));
                                 }
@@ -243,6 +250,7 @@ pub(super) fn derive_enum_dataframe(
                                         ty: f.ty.clone(),
                                         needs_into_list: false,
                                         is_factor: false,
+                                        datetime: false,
                                     },
                                 )));
                             }
@@ -361,16 +369,22 @@ pub(super) fn derive_enum_dataframe(
                             ty: f.ty.clone(),
                             needs_into_list,
                             is_factor: false,
+                            datetime: false,
                         })));
-                    } else if fa.as_factor {
-                        super::validate_factor_field_type(&f.ty)?;
+                    } else if fa.as_factor || fa.datetime {
+                        if fa.as_factor {
+                            super::validate_factor_field_type(&f.ty)?;
+                        } else if super::option_payload(&f.ty).is_some() {
+                            return Err(option_scalar_in_variant_error(&f.ty));
+                        }
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
                             col_name: crate::naming::name_ident(&col_name_str),
                             binding,
                             rust_name,
                             ty: f.ty.clone(),
                             needs_into_list: false,
-                            is_factor: true,
+                            is_factor: fa.as_factor,
+                            datetime: fa.datetime,
                         })));
                     } else {
                         if let Some(error) =
@@ -425,6 +439,7 @@ pub(super) fn derive_enum_dataframe(
                                             ty: f.ty.clone(),
                                             needs_into_list: false,
                                             is_factor: false,
+                                            datetime: false,
                                         },
                                     )));
                                 }
@@ -484,6 +499,7 @@ pub(super) fn derive_enum_dataframe(
                                         ty: f.ty.clone(),
                                         needs_into_list: false,
                                         is_factor: false,
+                                        datetime: false,
                                     },
                                 )));
                             }
@@ -1112,8 +1128,13 @@ pub(super) fn derive_enum_dataframe(
     // A datetime column without its miniextendr-api feature names the feature.
     let datetime_assertions = datetime_feature_assertions(variant_infos.iter().flat_map(|vi| {
         vi.fields.iter().filter_map(|erf| match erf {
+            EnumResolvedField::Single(d) if d.datetime => Some(&d.ty),
             EnumResolvedField::Single(d) => datetime_column_ty(&d.ty),
-            _ => None,
+            EnumResolvedField::ExpandedFixed(d) => datetime_column_ty(&d.elem_ty),
+            EnumResolvedField::ExpandedVec(d) => datetime_column_ty(&d.elem_ty),
+            EnumResolvedField::AutoExpandVec(d) => datetime_column_ty(&d.elem_ty),
+            EnumResolvedField::Map(d) => datetime_column_ty(&d.val_ty),
+            EnumResolvedField::Struct(_) => None,
         })
     }));
 
@@ -3149,7 +3170,10 @@ fn enum_field_reader_capable(erf: &EnumResolvedField) -> bool {
     match erf {
         EnumResolvedField::Single(data) => {
             !data.needs_into_list
-                && (data.is_factor || is_reader_scalar_ty(&data.ty) || is_datetime_ty(&data.ty))
+                && (data.datetime
+                    || data.is_factor
+                    || is_reader_scalar_ty(&data.ty)
+                    || datetime_column_ty(&data.ty).is_some())
         }
         EnumResolvedField::ExpandedFixed(data) => {
             !data.borrowed && is_reader_scalar_ty(&data.elem_ty)

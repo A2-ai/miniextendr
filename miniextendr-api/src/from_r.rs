@@ -2169,6 +2169,21 @@ where
 
     list_element_conversions!(Vec<T>, false, "row");
 }
+
+/// Read an optional datetime vector per row. A missing cell is NULL, while
+/// a typed vector of length zero is present. Enum fields use the same shape
+/// for rows of other variants. The datetime adapters own their results.
+impl<T: crate::markers::DataFrameDateTime> TryFromSexp for Vec<Option<Vec<T>>>
+where
+    Vec<T>: TryFromSexp<Error = SexpError>,
+{
+    const NATIVE_BORROW: Option<NativeBorrow> =
+        NativeBorrow::in_list(<Vec<T> as TryFromSexp>::NATIVE_BORROW);
+
+    type Error = SexpError;
+
+    list_element_conversions!(Option<Vec<T>>, true, "row");
+}
 // endregion
 
 // region: Coerced wrapper - bridge between TryFromSexp and TryCoerce

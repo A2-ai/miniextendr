@@ -1,0 +1,31 @@
+error[E0277]: `&'static str` is not a datetime column type here
+  --> tests/ui/derive_dataframe_datetime_borrow.rs:10:15
+   |
+10 |     pub text: Text,
+   |               ^^^^ a column of this type needs miniextendr-api's `jiff` or `time` feature
+   |
+   = help: the trait `DataFrameDateTime` is not implemented for `&'static str`
+   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime` and `time::Date`
+   = note: a local module named `jiff` or `time` hides the crate: spell a local type `self::time::Date` (or `crate::…`) to flatten it as a struct
+note: required by a bound in `_::_assert_datetime_column`
+  --> tests/ui/derive_dataframe_datetime_borrow.rs:7:10
+   |
+ 7 | #[derive(DataFrameRow)]
+   |          ^^^^^^^^^^^^ required by this bound in `_assert_datetime_column`
+   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `&'static [i32]` is not a datetime column type here
+  --> tests/ui/derive_dataframe_datetime_borrow.rs:12:17
+   |
+12 |     pub values: Values,
+   |                 ^^^^^^ a column of this type needs miniextendr-api's `jiff` or `time` feature
+   |
+   = help: the trait `DataFrameDateTime` is not implemented for `&'static [i32]`
+   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime` and `time::Date`
+   = note: a local module named `jiff` or `time` hides the crate: spell a local type `self::time::Date` (or `crate::…`) to flatten it as a struct
+note: required by a bound in `_::_assert_datetime_column`
+  --> tests/ui/derive_dataframe_datetime_borrow.rs:7:10
+   |
+ 7 | #[derive(DataFrameRow)]
+   |          ^^^^^^^^^^^^ required by this bound in `_assert_datetime_column`
+   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)

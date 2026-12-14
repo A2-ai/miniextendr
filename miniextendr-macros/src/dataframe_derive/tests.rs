@@ -567,6 +567,65 @@ fn datetime_crate_paths_are_readable_columns() {
     assert!(code.contains("fn try_from_dataframe_par"));
 }
 
+#[test]
+fn datetime_containers_have_readers_and_feature_checks() {
+    let code = expand(syn::parse_quote! {
+        struct Row {
+            stamps: Vec<jiff::Timestamp>,
+            maybe: Option<Vec<jiff::Zoned>>,
+            days: [time::Date; 2],
+            #[dataframe(width = 2)]
+            first: Vec<time::OffsetDateTime>,
+            #[dataframe(expand)]
+            delays: Vec<jiff::SignedDuration>,
+            dates: BTreeMap<String, jiff::civil::Date>,
+            by_id: HashMap<i32, time::Date>,
+        }
+    });
+    assert!(code.contains("fn try_from_dataframe"), "{code}");
+    assert_eq!(code.matches("DataFrameDateTime").count(), 7, "{code}");
+    let tagged = expand(syn::parse_quote! {
+        #[dataframe(tag = "kind")]
+        enum Event { One(Vec<time::Date>), Two { by_id: HashMap<i32, jiff::Timestamp> } }
+    });
+    assert!(tagged.contains("fn try_from_dataframe"), "{tagged}");
+    assert_eq!(tagged.matches("DataFrameDateTime").count(), 2, "{tagged}");
+}
+
+#[test]
+fn explicit_datetime_uses_readers_for_imported_names() {
+    for input in [
+        syn::parse_quote! { struct Row { #[dataframe(datetime)] at: Option<Timestamp> } },
+        syn::parse_quote! {
+            #[dataframe(tag = "kind")]
+            enum Event {
+                One { #[dataframe(datetime)] at: Timestamp },
+                Two { at: jiff::Timestamp },
+                Three(#[dataframe(datetime, rename = "at")] Timestamp),
+            }
+        },
+    ] {
+        let code = expand(input);
+        assert!(code.contains("fn try_from_dataframe"), "{code}");
+        assert!(!code.contains("_assert_inner_is_dataframe_row"), "{code}");
+    }
+    for attr in [
+        quote!(as_list),
+        quote!(as_factor),
+        quote!(width = 2),
+        quote!(expand),
+    ] {
+        let input =
+            syn::parse_quote! { struct Row { #[dataframe(datetime, #attr)] at: Timestamp } };
+        assert!(
+            derive_dataframe_row(input)
+                .unwrap_err()
+                .to_string()
+                .contains("`datetime` cannot")
+        );
+    }
+}
+
 /// Only crate paths are datetime columns: a bare or module-relative name may
 /// be the user's own struct and still flattens, and types without column
 /// conversions are not recognized. `Option` around a bare name stays an

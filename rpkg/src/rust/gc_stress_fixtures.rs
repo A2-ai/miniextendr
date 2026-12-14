@@ -527,6 +527,20 @@ pub fn gc_stress_altrep_sidecar() {
     }
 }
 
+/// Datetime list-columns retain their classes and their nullable cells.
+#[cfg(all(feature = "jiff", feature = "time"))]
+#[miniextendr(noexport)]
+pub fn gc_stress_dataframe_datetime_collections() {
+    use crate::dataframe_datetime_tests::{
+        df_datetime_batches, df_datetime_collections, df_datetime_collections_roundtrip,
+    };
+
+    let frame = df_datetime_collections(true);
+    let restored = df_datetime_collections_roundtrip(*frame);
+    assert_eq!(restored.nrow(), 3);
+    assert_eq!(df_datetime_batches().nrow(), 3);
+}
+
 /// Exercise map-field `Vec<Vec<K>>` / `Vec<Vec<V>>` column codegen under GC pressure.
 ///
 /// Synthesizes realistic `HashMapEvent` and `BTreeMapEvent` rows and drives both
