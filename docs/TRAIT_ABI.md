@@ -358,9 +358,10 @@ the R wrapper's checks. See [Refusing unused arguments](DOTS_TYPED_LIST.md#refus
 
 The macro tells an external `&T` from a reference that converts through its
 own `TryFromSexp` by the type as written, and can't see through an alias
-(`type Values = [i32]`). The declaration names such a parameter
-`#[miniextendr(convert(values))]` (#2110): the View then converts it with
-`IntoR` like any value, and every impl, inherited defaults included, reads it
+(`type Values = [i32]`). Use `#[miniextendr(convert)] values: &Values` on
+the parameter or `#[miniextendr(convert(values))]` on the declaration's
+method (#2110). The View converts it with `IntoR` like any value, and
+every impl, inherited defaults included, reads it
 back with `TryFromSexp`. The option is part of the ABI tag, and the impls take
 it from the declaration.
 

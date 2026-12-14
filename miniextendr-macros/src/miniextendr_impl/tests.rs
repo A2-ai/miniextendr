@@ -6043,6 +6043,27 @@ fn snapshot_env_match_arg_omitted() {
     };
     let parsed = parse_impl(ClassSystem::Env, item_impl);
     insta::assert_snapshot!(generate_env_r_wrapper(&parsed));
+    let inline = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Picker {
+                pub fn new() -> Self { unimplemented!() }
+                pub fn pick(
+                    &self,
+                    #[miniextendr(match_arg)] mode: Missing<Option<Mode>>,
+                    #[miniextendr(choices("red", "green"))] color: Missing<String>,
+                ) -> String { unimplemented!() }
+                pub fn pick_many(
+                    &self,
+                    #[miniextendr(match_arg, several_ok)] modes: Missing<Vec<Mode>>,
+                ) -> String { unimplemented!() }
+            }
+        },
+    );
+    assert_eq!(
+        generate_env_r_wrapper(&parsed),
+        generate_env_r_wrapper(&inline)
+    );
 }
 
 /// The formal of a single-choice `Missing<..>` parameter reads as omitted in

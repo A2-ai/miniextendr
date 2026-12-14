@@ -846,8 +846,8 @@ pub struct MethodAttrs {
     /// Per-parameter `match_arg` / `several_ok` / `choices` state for this
     /// method, keyed by the Rust parameter name.
     ///
-    /// Standalone functions take per-parameter attributes directly. The
-    /// method parser collects the same options by Rust parameter name in
+    /// Methods accept the same per-parameter attributes as functions, or
+    /// collect the options by Rust parameter name in
     /// `#[miniextendr(strict(p1), coerce(p2))]`,
     /// `#[miniextendr(match_arg(p1, p2))]`,
     /// `#[miniextendr(match_arg_several_ok(p))]`,
@@ -2435,6 +2435,13 @@ impl ParsedMethod {
         // The `&Dots` parameter is R's `...` wherever it sits (Rust `...`
         // becomes a trailing one); at most one per method.
         crate::miniextendr_fn::rewrite_variadic_dots(&mut item.sig)?;
+        crate::miniextendr_fn::method_parameter_options(
+            &item.sig,
+            crate::miniextendr_fn::MethodKind::Inherent,
+            &mut method_attrs.per_param,
+            &mut method_attrs.defaults,
+        )?;
+        crate::miniextendr_fn::strip_parameter_options(&mut item.sig);
         let dots_ident = crate::miniextendr_fn::find_dots_param(&item.sig.inputs)?;
         let has_dots = dots_ident.is_some();
 

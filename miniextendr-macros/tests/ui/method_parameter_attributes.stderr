@@ -1,0 +1,65 @@
+error: parameter `mode` is configured both here and on the method. Put its options in one place
+  --> tests/ui/method_parameter_attributes.rs:10:25
+   |
+10 |     fn duplicate(&self, #[miniextendr(match_arg)] mode: Mode) {}
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: parameter `n` is configured both here and on the method. Put its options in one place
+  --> tests/ui/method_parameter_attributes.rs:16:21
+   |
+16 |     fn mixed(&self, #[miniextendr(no_na)] n: i32) {}
+   |                     ^^^^^^^^^^^^^^^^^^^^^
+
+error: parameter options cannot apply to the method receiver
+  --> tests/ui/method_parameter_attributes.rs:21:17
+   |
+21 |     fn receiver(#[miniextendr(convert)] &self) {}
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unknown or malformed parameter option
+  --> tests/ui/method_parameter_attributes.rs:26:44
+   |
+26 |     fn unknown(&self, #[miniextendr(no_na, typo)] x: i32) {}
+   |                                            ^^^^
+
+error: `Lax` conflicts with the parameter attribute: cannot combine `coerce` and `no_coerce` on one parameter
+  --> tests/ui/method_parameter_attributes.rs:31:53
+   |
+31 |     fn conflict(&self, #[miniextendr(no_coerce)] x: Lax<i32>) {}
+   |                                                     ^^^^^^^^
+
+error: several_ok requires choices() or match_arg on parameter `x`; several_ok enables multi-value match.arg which needs a choice list
+  --> tests/ui/method_parameter_attributes.rs:36:50
+   |
+36 |     fn choices(&self, #[miniextendr(several_ok)] x: Vec<String>) {}
+   |                                                  ^
+
+error: only `convert` applies to a trait declaration parameter. Put R wrapper options on the impl method
+  --> tests/ui/method_parameter_attributes.rs:41:20
+   |
+41 |     fn read(&self, #[miniextendr(no_na)] n: i32);
+   |                    ^^^^^^^^^^^^^^^^^^^^^
+
+error: parameter `values` is configured both here and on the method. Put its options in one place
+  --> tests/ui/method_parameter_attributes.rs:47:20
+   |
+47 |     fn read(&self, #[miniextendr(convert)] values: &[i32]);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: trait impl methods support literal `choices("a", "b")`. Enum `match_arg` requires a function or inherent method
+  --> tests/ui/method_parameter_attributes.rs:68:20
+   |
+68 |     fn read(&self, #[miniextendr(match_arg)] actual: i32) {}
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `formal(...)` is not supported on trait methods: a trait method's R formals are the trait declaration's parameter names, which every implementing type shares. Declare the dotted name on a standalone function or an inherent impl method instead
+  --> tests/ui/method_parameter_attributes.rs:63:43
+   |
+63 |     fn read(&self, #[miniextendr(formal = "other")] actual: i32) {}
+   |                                           ^^^^^^^
+
+error: parameter `n` is configured both here and on the method. Put its options in one place
+  --> tests/ui/method_parameter_attributes.rs:58:20
+   |
+58 |     fn read(&self, #[miniextendr(no_na)] actual: i32) {}
+   |                    ^^^^^^^^^^^^^^^^^^^^^
