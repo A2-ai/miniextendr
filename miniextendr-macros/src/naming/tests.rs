@@ -55,6 +55,88 @@ fn c_symbols_are_crate_prefixed() {
 }
 
 #[test]
+fn wrapper_symbols_distinguish_separator_boundaries() {
+    let a = quote::format_ident!("A");
+    let b = quote::format_ident!("b");
+    let trailing = quote::format_ident!("A_");
+    let leading = quote::format_ident!("_b");
+    assert_eq!(
+        impl_method_c_wrapper_ident(&a, &leading),
+        "C_miniextendr_macros_A___b"
+    );
+    assert_eq!(
+        impl_method_c_wrapper_ident(&trailing, &b),
+        "C_miniextendr_macros_0_2_A__1_b"
+    );
+    assert_eq!(
+        bare_fn_c_wrapper_ident(&quote::format_ident!("A___b")),
+        "C_miniextendr_macros_0_5_A___b"
+    );
+    assert_ne!(
+        bare_fn_c_wrapper_ident(&quote::format_ident!("_mx_rdata_get_A_b")).to_string(),
+        sidecar_getter_c_name("A", "b")
+    );
+    let tr = quote::format_ident!("Read");
+    assert_ne!(
+        vtshim_ident(&trailing, &tr, &b),
+        vtshim_ident(&a, &quote::format_ident!("_Read"), &b)
+    );
+}
+
+#[test]
+fn ordinary_and_encoded_symbols_have_disjoint_spellings() {
+    // Include overlapping delimiters, internal helpers, digits and names
+    // that resemble the encoding. All three arities share one namespace.
+    let names = ["A", "A_", "_A", "A__A", "_mx", "_mx_A", "_0_1_A", "A2"];
+    let mut seen = std::collections::HashSet::new();
+    for a in names {
+        assert!(seen.insert(wrapper_suffix(&[a])));
+        for b in names {
+            assert!(seen.insert(wrapper_suffix(&[a, b])));
+            for c in names {
+                assert!(seen.insert(wrapper_suffix(&[a, b, c])));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_pairs_keep_separators_in_the_last_component() {
+    assert_eq!(sidecar_field_suffix("A", "b_c"), "A_b_c");
+    assert_ne!(
+        sidecar_getter_c_name("A_b", "c"),
+        sidecar_getter_c_name("A", "b_c")
+    );
+    assert_ne!(
+        sidecar_setter_c_name("A_b", "c"),
+        sidecar_setter_c_name("A", "b_c")
+    );
+    let a = quote::format_ident!("A");
+    let b_c = quote::format_ident!("b_c");
+    let a_b = quote::format_ident!("A_b");
+    let c = quote::format_ident!("c");
+    assert_ne!(
+        trait_method_shim_ident(&a, &b_c),
+        trait_method_shim_ident(&a_b, &c)
+    );
+    assert_ne!(
+        trait_impl_wrappers_ident("A", &b_c),
+        trait_impl_wrappers_ident("A_b", &c)
+    );
+
+    // The last underscore of _FOR_ can also start the separator.
+    let a_for = quote::format_ident!("A_FOR");
+    assert_ne!(
+        vtable_static_ident(&a_for, "B"),
+        vtable_static_ident(&a, "FOR_B")
+    );
+    assert_ne!(
+        trait_dispatch_ident(&a_for, "B"),
+        trait_dispatch_ident(&a, "FOR_B")
+    );
+}
+
+#[test]
 fn trait_symbols_preserve_case_and_strip_raw_prefixes() {
     let upper = quote::format_ident!("Counter");
     let lower = quote::format_ident!("counter");

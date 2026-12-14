@@ -2131,10 +2131,8 @@ fn generate_sidecar_accessors(
         });
 
         // Generate R_CallMethodDef entries via distributed slice
-        let getter_def_ident = Ident::new(
-            &format!("__MX_CALL_DEF_RDATA_GET_{}_{}", name_symbol, field_name_str),
-            Span::call_site(),
-        );
+        let suffix = crate::naming::sidecar_field_suffix(&name_symbol, &field_name_str);
+        let getter_def_ident = quote::format_ident!("__MX_CALL_DEF_RDATA_GET_{suffix}");
         let getter_registration =
             crate::call_method_def::call_method_def(&getter_def_ident, &getter_fn_name, 2);
         c_functions.push(quote::quote! {
@@ -2178,10 +2176,7 @@ fn generate_sidecar_accessors(
             // R gets leave it out when an impl block of the type makes the
             // fields read-only (`r_data_accessors = "read_only"`), which this
             // expansion can't see (#2292).
-            let setter_def_ident = Ident::new(
-                &format!("__MX_CALL_DEF_RDATA_SET_{}_{}", name_symbol, field_name_str),
-                Span::call_site(),
-            );
+            let setter_def_ident = quote::format_ident!("__MX_CALL_DEF_RDATA_SET_{suffix}");
             let setter_def = crate::call_method_def::call_method_def_value(&setter_fn_name, 3);
             c_functions.push(quote::quote! {
                 #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_SETTERS), linkme(crate = ::miniextendr_api::linkme))]
@@ -2329,14 +2324,11 @@ fn generate_sidecar_accessors(
                     .unwrap_or("(undocumented sidecar property)");
                 // The static is named by the Rust identifier: an R name may
                 // hold a `.`.
-                let entry_ident = Ident::new(
-                    &format!(
-                        "__MX_S7_SIDECAR_PROP_{}_{}",
-                        name_symbol,
-                        crate::naming::ident_name(&slot.name)
-                    ),
-                    Span::call_site(),
+                let suffix = crate::naming::sidecar_field_suffix(
+                    &name_symbol,
+                    &crate::naming::ident_name(&slot.name),
                 );
+                let entry_ident = quote::format_ident!("__MX_S7_SIDECAR_PROP_{suffix}");
                 quote::quote! {
                     #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_S7_SIDECAR_PROPS), linkme(crate = ::miniextendr_api::linkme))]
                     #[allow(non_upper_case_globals)]

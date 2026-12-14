@@ -149,13 +149,51 @@ pub(crate) fn crate_prefix() -> String {
     })
 }
 
+/// Escape an ambiguous join (#1677). A Rust identifier cannot start with a
+/// digit, so `0` after the fixed prefix is disjoint from every ordinary name.
+/// Each component then has its byte length, even when it contains underscores
+/// or digits itself. Both host and wasm expansion use the same spelling.
+fn encoded_parts(parts: &[&str]) -> String {
+    use std::fmt::Write as _;
+
+    let mut encoded = String::from("0");
+    for part in parts {
+        write!(encoded, "_{}_{part}", part.len()).unwrap();
+    }
+    encoded
+}
+
+/// Free functions, inherent methods and trait members share `C_<crate>_`.
+/// Keep the usual spelling only if splitting recovers the *same* components:
+/// `A___b` splits as `A::_b`, so `A_::b` and the free function `A___b` need
+/// escapes. The `_mx_` family belongs to derived helpers such as field readers.
+fn wrapper_suffix(parts: &[&str]) -> String {
+    let joined = parts.join("__");
+    if joined.starts_with("_mx_") || !joined.split("__").eq(parts.iter().copied()) {
+        encoded_parts(parts)
+    } else {
+        joined
+    }
+}
+
+/// A fixed pair needs only the first separator to round-trip, so ordinary
+/// field and method names such as `total_count` keep their spelling.
+fn symbol_pair(first: &str, separator: &str, second: &str) -> String {
+    let joined = format!("{first}{separator}{second}");
+    if joined.split_once(separator) == Some((first, second)) {
+        joined
+    } else {
+        encoded_parts(&[first, second])
+    }
+}
+
 /// `C_<crate>_<fn>` — bare-fn C wrapper identifier (internal-wrapper arm
 /// only; `extern`/`#[export_name]` fns pass through untouched and own their
 /// own cross-package uniqueness).
 pub(crate) fn bare_fn_c_wrapper_ident(rust_ident: &syn::Ident) -> syn::Ident {
     let prefix = crate_prefix();
-    let rust_ident = unraw(rust_ident);
-    quote::format_ident!("C_{prefix}_{rust_ident}")
+    let suffix = wrapper_suffix(&[&ident_name(rust_ident)]);
+    quote::format_ident!("C_{prefix}_{suffix}")
 }
 
 /// `C_<crate>_<Type>__<method>` — impl-method C wrapper identifier.
@@ -164,8 +202,20 @@ pub(crate) fn impl_method_c_wrapper_ident(
     method_ident: &syn::Ident,
 ) -> syn::Ident {
     let prefix = crate_prefix();
-    let method_ident = unraw(method_ident);
-    quote::format_ident!("C_{prefix}_{type_ident}__{method_ident}")
+    let suffix = wrapper_suffix(&[&ident_name(type_ident), &ident_name(method_ident)]);
+    quote::format_ident!("C_{prefix}_{suffix}")
+}
+
+fn trait_member_suffix(
+    type_ident: &syn::Ident,
+    trait_name: &syn::Ident,
+    member_ident: &syn::Ident,
+) -> String {
+    wrapper_suffix(&[
+        &ident_name(type_ident),
+        &ident_name(trait_name),
+        &ident_name(member_ident),
+    ])
 }
 
 /// `C_<crate>_<Type>__<Trait>__<member>` as a `String` — shared by
@@ -178,8 +228,8 @@ pub(crate) fn trait_member_c_wrapper_string(
     member_ident: &syn::Ident,
 ) -> String {
     let prefix = crate_prefix();
-    let member_ident = unraw(member_ident);
-    format!("C_{prefix}_{type_ident}__{trait_name}__{member_ident}")
+    let suffix = trait_member_suffix(type_ident, trait_name, member_ident);
+    format!("C_{prefix}_{suffix}")
 }
 
 /// Same as [`trait_member_c_wrapper_string`], as a `syn::Ident` for Rust
@@ -195,16 +245,23 @@ pub(crate) fn trait_member_c_wrapper_ident(
     )
 }
 
+/// Shared by the getter, setter and their registration and S7 property statics.
+pub(crate) fn sidecar_field_suffix(type_name: &str, field_name: &str) -> String {
+    symbol_pair(type_name, "_", field_name)
+}
+
 /// `C_<crate>__mx_rdata_get_<Type>_<field>` — sidecar field getter C symbol.
 pub(crate) fn sidecar_getter_c_name(type_name: &str, field_name: &str) -> String {
     let prefix = crate_prefix();
-    format!("C_{prefix}__mx_rdata_get_{type_name}_{field_name}")
+    let suffix = sidecar_field_suffix(type_name, field_name);
+    format!("C_{prefix}__mx_rdata_get_{suffix}")
 }
 
 /// `C_<crate>__mx_rdata_set_<Type>_<field>` — sidecar field setter C symbol.
 pub(crate) fn sidecar_setter_c_name(type_name: &str, field_name: &str) -> String {
     let prefix = crate_prefix();
-    format!("C_{prefix}__mx_rdata_set_{type_name}_{field_name}")
+    let suffix = sidecar_field_suffix(type_name, field_name);
+    format!("C_{prefix}__mx_rdata_set_{suffix}")
 }
 
 /// `C_<crate>__mx_all_equal_<Type>` — the field reader of the `all.equal()`
@@ -321,8 +378,8 @@ pub(crate) fn snapshot_reg_fn_ident(ident: &syn::Ident) -> syn::Ident {
 /// carry the existing generic-argument hash suffix.
 pub(crate) fn vtable_static_ident(trait_name: &syn::Ident, type_name: &str) -> syn::Ident {
     let prefix = crate_prefix();
-    let trait_name = unraw(trait_name);
-    quote::format_ident!("__VTABLE_{prefix}_{trait_name}_FOR_{type_name}")
+    let suffix = symbol_pair(&ident_name(trait_name), "_FOR_", type_name);
+    quote::format_ident!("__VTABLE_{prefix}_{suffix}")
 }
 
 /// Trait tag, shared by the declaration and both impl expansion paths.
@@ -342,21 +399,25 @@ pub(crate) fn trait_method_shim_ident(
     trait_name: &syn::Ident,
     method_name: &syn::Ident,
 ) -> syn::Ident {
-    let trait_name = unraw(trait_name);
-    let method_name = unraw(method_name);
-    quote::format_ident!("__{trait_name}_{method_name}_shim")
+    let suffix = symbol_pair(&ident_name(trait_name), "_", &ident_name(method_name));
+    quote::format_ident!("__{suffix}_shim")
 }
 
 /// Wrapper fragment registered by either trait impl expansion path.
 pub(crate) fn trait_impl_wrappers_ident(type_name: &str, trait_name: &syn::Ident) -> syn::Ident {
-    let trait_name = unraw(trait_name);
-    quote::format_ident!("R_WRAPPERS_{type_name}_{trait_name}_IMPL")
+    let trait_name = ident_name(trait_name);
+    // R_WRAPPERS_RDATA_* and R_WRAPPERS_VCTRS_* belong to derives.
+    let suffix = match type_name {
+        "RDATA" | "VCTRS" => encoded_parts(&[type_name, &trait_name]),
+        _ => symbol_pair(type_name, "_", &trait_name),
+    };
+    quote::format_ident!("R_WRAPPERS_{suffix}_IMPL")
 }
 
 /// Trait dispatch registration; uses the same type suffix as its vtable.
 pub(crate) fn trait_dispatch_ident(trait_name: &syn::Ident, type_name: &str) -> syn::Ident {
-    let trait_name = unraw(trait_name);
-    quote::format_ident!("__MX_DISPATCH_{trait_name}_FOR_{type_name}")
+    let suffix = symbol_pair(&ident_name(trait_name), "_FOR_", type_name);
+    quote::format_ident!("__MX_DISPATCH_{suffix}")
 }
 
 /// `__vtshim_<crate>_<Type>__<Trait>__<method>` — trait-impl vtable shim fn.
@@ -366,8 +427,8 @@ pub(crate) fn vtshim_ident(
     method_ident: &syn::Ident,
 ) -> syn::Ident {
     let prefix = crate_prefix();
-    let method_ident = unraw(method_ident);
-    quote::format_ident!("__vtshim_{prefix}_{type_ident}__{trait_name}__{method_ident}")
+    let suffix = trait_member_suffix(type_ident, trait_name, method_ident);
+    quote::format_ident!("__vtshim_{prefix}_{suffix}")
 }
 // endregion
 
