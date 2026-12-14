@@ -14,24 +14,59 @@ use miniextendr_api::{
     MatchArg, SEXP, miniextendr,
 };
 
-/// Rust → R, columnar: `Vec<Reading>` becomes a native data.frame, one atomic
-/// column per field. `note: Option<String>` carries NA.
-#[miniextendr]
-pub fn satellite_readings_df() -> Result<BuiltDataFrame, String> {
-    vec_to_dataframe(&satellite::sample_readings()).map_err(|e| e.to_string())
+// A package supplies the rows and chooses the R names. Preserve each
+// function's docs and allow an individual conversion to be internal.
+macro_rules! miniextendr_serde_bridge {
+    ($row:ty => {
+        rows: $rows:path,
+        $(#[$df_attr:meta])* df $(($df_opt:ident))?: $df:ident,
+        $(#[$list_attr:meta])* list $(($list_opt:ident))?: $list:ident,
+        $(#[$echo_attr:meta])* from_r $(($echo_opt:ident))?: $echo:ident $(,)?
+    }) => {
+        $(#[$df_attr])*
+        #[miniextendr $(($df_opt))?]
+        pub fn $df() -> Result<BuiltDataFrame, String> {
+            vec_to_dataframe::<$row>(&$rows()).map_err(|e| e.to_string())
+        }
+
+        $(#[$list_attr])*
+        #[miniextendr $(($list_opt))?]
+        pub fn $list() -> AsSerialize<Vec<$row>> {
+            AsSerialize($rows())
+        }
+
+        $(#[$echo_attr])*
+        #[miniextendr $(($echo_opt))?]
+        pub fn $echo(x: SEXP) -> Result<AsSerialize<$row>, String> {
+            from_r::<$row>(x).map(AsSerialize).map_err(|e| e.to_string())
+        }
+    };
 }
 
-/// Nested-struct flatten: `Station.site` flattens to `site_lat` / `site_lon`.
-/// Also probes i64 → numeric (`readings_taken`).
-#[miniextendr]
-pub fn satellite_stations_df() -> Result<BuiltDataFrame, String> {
-    vec_to_dataframe(&satellite::sample_stations()).map_err(|e| e.to_string())
+miniextendr_serde_bridge! {
+    satellite::Reading => {
+        rows: satellite::sample_readings,
+        /// Rust → R, columnar: `Vec<Reading>` becomes a native data.frame, one atomic
+        /// column per field. `note: Option<String>` carries NA.
+        df: satellite_readings_df,
+        /// Rust → R, row-oriented: same data as a list-of-lists via `AsSerialize`.
+        list: satellite_readings_list,
+        /// R → Rust → R round-trip: deserialize an R list into `satellite::Reading`,
+        /// then serialize it straight back. Proves the satellite type is bidirectional
+        /// through the bridge with no hand-written conversion.
+        from_r: satellite_echo_reading,
+    }
 }
 
-/// Rust → R, row-oriented: same data as a list-of-lists via `AsSerialize`.
-#[miniextendr]
-pub fn satellite_readings_list() -> AsSerialize<Vec<satellite::Reading>> {
-    AsSerialize(satellite::sample_readings())
+miniextendr_serde_bridge! {
+    satellite::Station => {
+        rows: satellite::sample_stations,
+        /// Nested-struct flatten: `Station.site` flattens to `site_lat` / `site_lon`.
+        /// Also probes i64 → numeric (`readings_taken`).
+        df: satellite_stations_df,
+        list(noexport): satellite_stations_list,
+        from_r(noexport): satellite_echo_station,
+    }
 }
 
 /// Enum split: `Vec<Event>` partitioned into one data.frame per variant.
@@ -39,15 +74,6 @@ pub fn satellite_readings_list() -> AsSerialize<Vec<satellite::Reading>> {
 pub fn satellite_events_split() -> Result<DataFrameShape, String> {
     vec_to_dataframe_split(&satellite::sample_events(), SplitShape::PerVariantList)
         .map_err(|e| e.to_string())
-}
-
-/// R → Rust → R round-trip: deserialize an R list into `satellite::Reading`,
-/// then serialize it straight back. Proves the satellite type is bidirectional
-/// through the bridge with no hand-written conversion.
-#[miniextendr]
-pub fn satellite_echo_reading(x: SEXP) -> Result<AsSerialize<satellite::Reading>, String> {
-    let r: satellite::Reading = from_r(x).map_err(|e| e.to_string())?;
-    Ok(AsSerialize(r))
 }
 
 // region: reading rows and partitions
