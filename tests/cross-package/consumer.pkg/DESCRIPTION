@@ -19,6 +19,7 @@ Imports:
     rlang,
     methods
 Suggests:
+    callr,
     producer.pkg,
     testthat (>= 3.0.0),
     vctrs

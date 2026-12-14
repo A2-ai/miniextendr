@@ -2824,12 +2824,7 @@ fn generate_erased_wrapper(input: &DeriveInput) -> TokenStream {
 
         #[allow(non_upper_case_globals)]
         static #base_vtable_name: ::miniextendr_api::abi::mx_base_vtable =
-            ::miniextendr_api::abi::mx_base_vtable {
-                drop: ::miniextendr_api::abi::ErasedObject::<#type_ident>::drop_raw,
-                concrete_tag: ::core::option::Option::unwrap(<#type_ident>::__MX_CONCRETE_TAG),
-                query: ::miniextendr_api::abi::ErasedObject::<#type_ident>::query,
-                data_offset: ::miniextendr_api::abi::ErasedObject::<#type_ident>::DATA_OFFSET,
-            };
+            ::miniextendr_api::abi::ErasedObject::<#type_ident>::__MX_BASE;
 
         #[doc = #source_loc_doc]
         #[allow(non_snake_case)]
