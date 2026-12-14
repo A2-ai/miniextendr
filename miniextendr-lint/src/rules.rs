@@ -9,7 +9,6 @@ pub mod export_attrs;
 pub mod ffi_unchecked;
 pub mod fn_visibility;
 pub mod no_constructor;
-pub mod nonapi_attrib;
 pub mod r_reserved_params;
 pub mod raw_r_eval;
 pub mod rf_error;
@@ -49,9 +48,6 @@ pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
 
     // Per-file: into_sexp() inside a vec!/array literal (MXL302)
     vec_into_sexp::check(index, &mut diagnostics);
-
-    // Per-file: non-API ATTRIB / SET_ATTRIB usage (MXL304)
-    nonapi_attrib::check(index, &mut diagnostics);
 
     // Per-file: raw R evaluation (Rf_eval, R_CheckUserInterrupt, ...) in a #[miniextendr] body (MXL305)
     raw_r_eval::check(index, &mut diagnostics);
