@@ -138,8 +138,8 @@ framework.
   generated dependency fields
 - **[Release Workflow](RELEASE_WORKFLOW.md)** -- Release checklist and CI
   release mechanics
-- **[Releasing](RELEASING.md)** -- Installation and vendored-tarball release
-  modes
+- **[Installing miniextendr](RELEASING.md)** -- Install the R package from
+  GitHub or a vendored release tarball, or install the CLI
 - **[Linking](LINKING.md)** -- Shared library linking strategy
 - **[Environment Variables](ENVIRONMENT_VARIABLES.md)** -- Env vars affecting
   build/configure/lint

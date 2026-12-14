@@ -134,6 +134,12 @@ declare -A WEIGHTS=(
   [GAPS]=65
 )
 
+# Check before touching the previous manual. Both CI and Pages run this script.
+if grep -Fl -- '<!-- maintainer-only -->' "$DOCS_DIR"/*.md >&2; then
+  echo "Move maintainer-only documents to docs-internal/ before generating the public manual." >&2
+  exit 1
+fi
+
 # Remove old generated content (but keep _index.md)
 find "$CONTENT_DIR" -maxdepth 1 -name '*.md' ! -name '_index.md' -delete
 

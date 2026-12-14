@@ -13,14 +13,11 @@ The workspace crates inherit theirs with `version.workspace = true`.
 
 ### Bumping Version
 
-```bash
-./scripts/bump-version.sh 0.2.0
-```
+The [version bump procedure](../docs-internal/RELEASING.md#version-bumping)
+updates the workspace and the R package versions together.
 
-This updates `Cargo.toml`, every `DESCRIPTION` (`rpkg`, `minirextendr` and the
-two cross-package fixtures) and `tests/cross-package/shared-traits/Cargo.toml`.
-
-R development versions (e.g., `0.2.0.9000`) are allowed and will match the base version `0.2.0` in CI checks.
+CI compares R development versions such as `0.2.0.9000` with their base
+version (`0.2.0`).
 
 ## Regenerating Configure Scripts
 
@@ -181,77 +178,10 @@ dispatch. The `full-ci` label controls R versions and does not run Pages.
 
 ## Release Checklist
 
-[RELEASING.md](RELEASING.md) covers versioning and building the release
-artifacts. Every check below must run on the exact commit you tag, not on an
-older green `main`.
-
-1. **Land the version bump on `main` through a pull request**, then pin the
-   merged commit to a branch, so the dispatched runs test it even if `main`
-   moves on. Rebase and squash merges both rewrite the commit, so take the SHA
-   from `main`, not from the pull request's branch, and confirm it is the bump:
-
-   ```bash
-   git fetch origin
-   sha=$(git rev-parse origin/main)   # the bump commit, the commit you will tag
-   git show --stat "$sha"
-   git push origin "$sha:refs/heads/release/vX.Y.Z"
-   ```
-
-2. **Dispatch the release runs on that branch.** A dispatched `ci.yml` run
-   skips the path filter and includes the oldrel and devel legs, heap-check
-   rounds, both macOS architectures, feature runtime legs and standalone
-   round-trip, plus all six GC-stress shards. Feature combos and Windows skip.
-
-   ```bash
-   gh workflow run ci.yml --ref release/vX.Y.Z
-   gh workflow run webr.yml --ref release/vX.Y.Z               # webR-covered paths changed
-   gh workflow run gctorture-nightly.yml --ref release/vX.Y.Z  # runtime-sensitive code changed
-   ```
-
-3. **Check that every run tested `$sha` and passed.** `CI Success` must be
-   green, and so must the jobs it leaves out: both macOS rows, the feature
-   runtime legs and the round-trip. The gctorture sweep has six shards with
-   a 300-minute timeout; some have hit that limit (#1751). A timeout is
-   missing validation, not a passing release gate.
-
-   ```bash
-   gh run list --commit "$sha" --event workflow_dispatch --json workflowName,status,conclusion,url
-   ```
-
-4. **Run the local checks at `$sha`.** `just r-cmd-check` builds the vendored
-   tarball and checks it. Run `just check-features` when feature selection
-   changed, since CI runs it only on the weekly schedule. Miri is
-   informational, but review its latest report:
-
-   ```bash
-   just r-cmd-check
-   just check-features
-   gh run list --workflow miri-nightly.yml --limit 1
-   ```
-
-5. **Tag `$sha` and push the tag**, then delete the release branch:
-
-   ```bash
-   git tag -a vX.Y.Z -m "vX.Y.Z" "$sha"
-   git push origin vX.Y.Z
-   git push origin --delete release/vX.Y.Z
-   ```
-
-   The tag push runs `ci.yml` once more, without the macOS, feature runtime and
-   round-trip jobs. Its CRAN-like check uploads the checked, vendored source
-   tarball as the `miniextendr-source-package` artifact. That tarball is for
-   native installs only (the job does not regenerate the wasm registry), so
-   build the release artifacts as [RELEASING.md](RELEASING.md#releasing-rpkg)
-   describes.
-
-6. **Record the evidence.** Put `$sha` and the run URLs in the release notes.
-   While Windows support is deferred (#1654), state that the release has no
-   Windows gate. The full release-path audit on every platform (vendoring,
-   the built-tarball check, a clean-machine install and a scaffolded package)
-   has not been run yet (#1335).
-
-There is no crates.io publication step today; distribution is from the Git tag
-and the attached R source tarball.
+The [release checklist](../docs-internal/RELEASING.md#release-checklist)
+covers checks on the exact commit to tag, the release artifacts and
+the evidence to include in the release notes. For installation, see
+[Installing miniextendr](RELEASING.md).
 
 ## Vendoring for CRAN
 
