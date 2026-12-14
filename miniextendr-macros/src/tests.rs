@@ -1,3 +1,5 @@
+mod generated_std_names;
+
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
 /// `_: ...` (rustc's fix for a bare `...`, #1743) and a bare `...` (which
 /// rustc only lets through when the crate allows `varargs_without_pattern`)
