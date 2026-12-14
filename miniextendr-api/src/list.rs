@@ -20,7 +20,7 @@
 //! - [`IntoList`] / [`TryFromList`] — conversion traits
 
 mod named_builder;
-pub use named_builder::{BuiltList, NamedListBuilder};
+pub use named_builder::{BuiltList, NamedListBuilder, StaticStrings};
 
 use crate::SEXPTYPE::{NILSXP, STRSXP, VECSXP};
 use crate::from_r::{

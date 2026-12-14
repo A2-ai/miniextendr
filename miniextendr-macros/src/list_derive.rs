@@ -166,73 +166,28 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let mut bounds: Vec<syn::WherePredicate> = Vec::new();
 
-    let (destructure_pat, list_construction) = match &struct_data.fields {
-        // Named struct: create named R list
-        Fields::Named(fields) => {
-            let mut names: Vec<String> = Vec::new();
-            let mut idents: Vec<syn::Ident> = Vec::new();
-
-            for f in fields.named.iter() {
-                let ident = f.ident.as_ref().unwrap().clone();
-                if field_is_ignored(f)? {
-                    continue;
-                }
-                let ty = &f.ty;
-                bounds.push(parse_quote!(#ty: ::miniextendr_api::into_r::IntoR));
-                names.push(crate::naming::ident_name(&ident));
-                idents.push(ident);
-            }
-
-            let pat = if idents.is_empty() {
-                quote! { { .. } }
-            } else {
-                quote! { { #(#idents),*, .. } }
-            };
-            let n = idents.len();
-            let construction = quote! {
-                let mut __builder = ::miniextendr_api::NamedListBuilder::with_capacity(#n);
-                #( ::miniextendr_api::NamedListBuilder::push(&mut __builder, #names, #idents); )*
-                __builder
-            };
-            (pat, construction)
+    // The local holding self drops ignored fields while the finished
+    // list is still rooted. Project by member to avoid introducing a
+    // binding per field into the caller's scope.
+    let row = syn::Ident::new("__mx_row", proc_macro2::Span::mixed_site());
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for (index, field) in struct_data.fields.iter().enumerate() {
+        if field_is_ignored(field)? {
+            continue;
         }
-
-        // Tuple struct: create unnamed R list (positional access)
-        Fields::Unnamed(fields) => {
-            let mut pat_elems: Vec<proc_macro2::TokenStream> = Vec::new();
-            let mut value_idents: Vec<syn::Ident> = Vec::new();
-
-            for (idx, f) in fields.unnamed.iter().enumerate() {
-                if field_is_ignored(f)? {
-                    pat_elems.push(quote! { _ });
-                    continue;
-                }
-                let ident = syn::Ident::new(&format!("_field{idx}"), f.span());
-                let ty = &f.ty;
-                bounds.push(parse_quote!(#ty: ::miniextendr_api::into_r::IntoR));
-                pat_elems.push(quote! { #ident });
-                value_idents.push(ident);
-            }
-
-            let pat = quote! { ( #(#pat_elems),* ) };
-            let n = value_idents.len();
-            let construction = quote! {
-                let mut __builder = ::miniextendr_api::NamedListBuilder::with_capacity(#n);
-                #( ::miniextendr_api::NamedListBuilder::push(&mut __builder, "", #value_idents); )*
-                __builder
-            };
-            (pat, construction)
-        }
-
-        // Unit struct: empty list
-        Fields::Unit => {
-            let pat = quote! {};
-            let construction = quote! {
-                ::miniextendr_api::NamedListBuilder::new()
-            };
-            (pat, construction)
-        }
-    };
+        let ty = &field.ty;
+        bounds.push(parse_quote!(#ty: ::miniextendr_api::into_r::IntoR));
+        let member = if let Some(name) = &field.ident {
+            names.push(crate::naming::ident_name(name));
+            quote! { #name }
+        } else {
+            let index = syn::Index::from(index);
+            quote! { #index }
+        };
+        values.push(quote! { #row.#member });
+    }
+    let names = matches!(struct_data.fields, Fields::Named(_)).then_some(names.as_slice());
 
     // Extend where-clause with bounds
     let mut where_clause = where_clause.cloned().unwrap_or_else(|| syn::WhereClause {
@@ -243,48 +198,15 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
         where_clause.predicates.push(b);
     }
 
-    // `into_list` still returns an unrooted `List` view (#509 / #510 track
-    // rooting it): `__root` keeps the finished list reachable until the
-    // return, across the names removal below.
-    let remove_names = if matches!(struct_data.fields, Fields::Named(_)) {
-        quote! {}
-    } else {
-        quote! {
-            // The builder names every element, `""` for a positional field.
-            // A tuple or unit struct's list has no names, so drop the
-            // attribute in place (`Rf_namesgets` may copy the list instead).
-            ::miniextendr_api::SexpExt::set_attr(
-                &__sexp,
-                unsafe { ::miniextendr_api::sys::R_NamesSymbol },
-                ::miniextendr_api::SEXP::nil()
-            );
-        }
-    };
-
-    let set_class = classes.map(|classes| {
-        quote! {
-            let __class = ::miniextendr_api::Preserved::new(&[#(#classes),*][..]);
-            ::miniextendr_api::SexpExt::set_class(&__sexp, __class.as_sexp());
-        }
-    });
-
-    let expand = quote! {
+    let setup = quote! { let #row = self; };
+    let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
+    Ok(quote! {
         impl #impl_generics ::miniextendr_api::list::IntoList for #name #ty_generics #where_clause {
             fn into_list(self) -> ::miniextendr_api::list::List {
-                let Self #destructure_pat = self;
-                let __root = ::miniextendr_api::Preserved::new({
-                    #list_construction
-                });
-                let __sexp = __root.as_sexp();
-                #remove_names
-                #set_class
-                // SAFETY: the builder produced a VECSXP, rooted until return.
-                unsafe { ::miniextendr_api::list::List::from_raw(__sexp) }
+                #list
             }
         }
-    };
-
-    Ok(expand)
+    })
 }
 
 /// Derive `TryFromList` for structs (R -> Rust).

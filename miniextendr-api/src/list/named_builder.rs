@@ -135,8 +135,7 @@ impl NamedListBuilder {
         };
         let row_names = Preserved::new(row_names);
         self.values.set_row_names(row_names.as_sexp());
-        let class = Preserved::new("data.frame");
-        self.values.set_class(class.as_sexp());
+        list.set_data_frame_class();
         // SAFETY: equal lengths, names and valid row.names/class set above;
         // the frame takes the list's root over.
         Ok(unsafe { BuiltDataFrame::from_root(self.values) })
@@ -237,6 +236,81 @@ impl BuiltList {
         let symbol = SEXP::symbol(name);
         self.view.as_sexp().set_attr(symbol, value.as_sexp());
         self
+    }
+}
+
+/// Immutable UTF-8 attribute template for a generated list. The static
+/// owns one preserved vector. Only private copies reach the caller.
+#[doc(hidden)]
+pub struct StaticStrings {
+    labels: &'static [&'static str],
+    template: std::sync::OnceLock<SEXP>,
+}
+
+impl StaticStrings {
+    pub const fn new(labels: &'static [&'static str]) -> Self {
+        Self {
+            labels,
+            template: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn copy(&'static self) -> SEXP {
+        let template = match self.template.get() {
+            Some(template) => template,
+            None => {
+                // Allocation can run R finalizers, even one that calls this
+                // code again. Do it outside the lock. Only the winning vector
+                // stays preserved for the life of this static.
+                let root = Preserved::new(self.labels);
+                self.template.get_or_init(|| {
+                    let template = root.as_sexp();
+                    std::mem::forget(root);
+                    template
+                })
+            }
+        };
+        // Share CHARSXPs but never a writable names or class vector.
+        template.shallow_duplicate()
+    }
+}
+
+impl BuiltList {
+    /// Start a generated list. Caller expressions can extend an outer
+    /// protect scope between insertions, so hold the parent independently
+    /// of the stack, just as ListAccumulator does.
+    #[doc(hidden)]
+    #[inline]
+    pub fn generated(len: usize, first: Option<SEXP>) -> Self {
+        let length = isize::try_from(len).expect("list length exceeds isize::MAX");
+        assert_eq!(first.is_none(), len == 0);
+        // SAFETY: conversion runs on R's thread. A fresh first value needs
+        // a root across allocation of the parent, even for a one-item list.
+        let first = first.map(|value| unsafe { crate::OwnedProtect::new(value) });
+        let root = Preserved::new(unsafe { SEXP::alloc_list(length) });
+        if let Some(first) = first {
+            root.set_vector_elt(0, first.get());
+        }
+        // SAFETY: the preserved object is the VECSXP allocated above.
+        unsafe { Self::from_root(root) }
+    }
+
+    /// Install fresh attribute vectors while the parent is rooted. The
+    /// caller takes the unrooted view on return, as with `IntoList`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn finish_generated(
+        self,
+        names: Option<&'static StaticStrings>,
+        class: Option<&'static StaticStrings>,
+    ) -> super::List {
+        if let Some(names) = names {
+            self.root.set_names(names.copy());
+        }
+        if let Some(class) = class {
+            self.root.set_class(class.copy());
+        }
+        self.view
     }
 }
 

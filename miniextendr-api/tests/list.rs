@@ -73,6 +73,89 @@ fn list_cells_keep_identity_and_distinguish_empty_from_null() {
     });
 }
 
+// region: Generated fixed-width lists (#2330)
+
+#[test]
+fn generated_attributes_are_independent_even_when_mutated_in_place() {
+    use miniextendr_api::{Preserved, SEXP};
+
+    #[derive(miniextendr_api::IntoList)]
+    #[into_list(class = ["Δ", "record"])]
+    struct Row<T> {
+        __mx_builder: T,
+        r#type: bool,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let row = || {
+            Preserved::new(
+                Row {
+                    __mx_builder: 1,
+                    r#type: true,
+                }
+                .into_list(),
+            )
+        };
+        let mixed = || Preserved::new(miniextendr_api::list!("α" = 1, 2, "α" = 3, "" = 4));
+        for (make, names, classes) in [
+            (
+                row as fn() -> Preserved,
+                &["__mx_builder", "type"][..],
+                &["Δ", "record"][..],
+            ),
+            (mixed, &["α", "", "α", ""][..], &[][..]),
+        ] {
+            let first = make();
+            let second = make();
+            first.get_names().set_string_elt(0, SEXP::charsxp("edited"));
+            if !classes.is_empty() {
+                first.get_class().set_string_elt(0, SEXP::charsxp("edited"));
+            }
+            assert_eq!(first.get_names().string_elt_str(0), Some("edited"));
+            for untouched in [second, make()] {
+                assert_eq!(
+                    Vec::<String>::try_from_sexp(untouched.get_names()).unwrap(),
+                    names
+                );
+                if classes.is_empty() {
+                    assert!(untouched.get_class().is_nil());
+                } else {
+                    assert_eq!(
+                        Vec::<String>::try_from_sexp(untouched.get_class()).unwrap(),
+                        classes
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn generated_lists_preserve_empty_names_and_ignored_field_semantics() {
+    #[derive(miniextendr_api::IntoList)]
+    struct Empty {
+        #[into_list(ignore)]
+        _ignored: (),
+    }
+    #[derive(miniextendr_api::IntoList)]
+    struct Tuple(#[into_list(ignore)] (), i32);
+    #[derive(miniextendr_api::IntoList)]
+    struct Unit;
+
+    r_test_utils::with_r_thread(|| {
+        let names = Empty { _ignored: () }.into_list().as_sexp().get_names();
+        assert!(names.is_character());
+        assert_eq!(names.xlength(), 0);
+        let tuple = Tuple((), 42).into_list();
+        assert!(tuple.as_sexp().get_names().is_nil());
+        assert_eq!(tuple.get_index::<i32>(0), Some(42));
+        assert!(Unit.into_list().as_sexp().get_names().is_nil());
+        assert!(miniextendr_api::list!().as_sexp().get_names().is_nil());
+    });
+}
+
+// endregion
+
 #[derive(Debug, PartialEq)]
 struct Foo {
     a: i32,
