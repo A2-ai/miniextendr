@@ -29,12 +29,27 @@ core_library = { package = "{{crate_name}}", path = "{{{crate_path}}}" }
 [build-dependencies]
 miniextendr-lint = { git = "https://github.com/A2-ai/miniextendr" }
 
-# codegen-units = 1 forces the user crate into a single .o so the linker can't drop
-# unreferenced linkme #[distributed_slice] archive members (NATIVE registration path).
-# Inert on wasm32-*, which registers via the generated wasm_registry.rs (ordinary
-# symbol references), not linkme.
 [profile.dev]
+debug = 0
+
+# Keep native linkme registrations in the same archive member as the
+# referenced code in each crate. The bridge registers package exports and
+# miniextendr-api registers built-in ALTREP classes. wasm32 uses the snapshot.
+# Keep the core library together for inlining without cross-crate LTO.
+[profile.dev.package."{{package_rs}}-r"]
 codegen-units = 1
 
-[profile.release]
+[profile.dev.package."miniextendr-api"]
+codegen-units = 1
+
+[profile.dev.package."{{crate_name}}"]
+codegen-units = 1
+
+[profile.release.package."{{package_rs}}-r"]
+codegen-units = 1
+
+[profile.release.package."miniextendr-api"]
+codegen-units = 1
+
+[profile.release.package."{{crate_name}}"]
 codegen-units = 1
