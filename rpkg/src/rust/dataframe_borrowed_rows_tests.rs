@@ -11,7 +11,9 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use miniextendr_api::dataframe::{BuiltDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{
+    BuiltDataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit,
+};
 use miniextendr_api::{DataFrameRow, ExternalPtr, IntoList, miniextendr};
 
 // region: Row types
@@ -247,6 +249,18 @@ pub fn df_borrowed_obs_owned(case: &str) -> BuiltDataFrame {
 #[miniextendr]
 pub fn df_borrowed_events_owned(case: &str) -> BuiltDataFrame {
     sample_events(case).into_dataframe().unwrap()
+}
+
+/// Split a non-Clone event sequence through each receiver type.
+#[miniextendr(noexport)]
+pub fn df_borrowed_events_split(case: &str, source: &str) -> DataFrameShape {
+    let events = sample_events(case);
+    match source {
+        "owned" => events.into_dataframe_split(),
+        "slice" => events.as_slice().into_dataframe_split(),
+        "vec" => (&events).into_dataframe_split(),
+        _ => panic!("unknown source {source}"),
+    }
 }
 
 // endregion

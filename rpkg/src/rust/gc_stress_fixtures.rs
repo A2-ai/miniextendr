@@ -2921,16 +2921,27 @@ pub fn gc_stress_borrowed_rows() -> i32 {
 #[miniextendr(noexport)]
 pub fn gc_stress_dataframe_borrowed_rows() -> i32 {
     use crate::dataframe_borrowed_rows_tests::{sample_events, sample_obs};
-    use miniextendr_api::dataframe::IntoDataFrame as _;
+    use miniextendr_api::dataframe::{DataFrameShape, IntoDataFrame as _};
 
+    let mut splits = Vec::new();
     let mut frames = Vec::new();
     for case in ["full", "na", "empty"] {
         let obs = sample_obs(case);
         let events = sample_events(case);
+        splits.push((events.len(), events.as_slice().into_dataframe_split()));
         frames.push(obs.as_slice().into_dataframe().unwrap());
         frames.push((&obs).into_dataframe().unwrap());
         frames.push(events.as_slice().into_dataframe().unwrap());
         frames.push((&events).into_dataframe().unwrap());
+    }
+    // Read every partition after the source rows have dropped and the
+    // other frames have allocated.
+    for (n, split) in splits {
+        let DataFrameShape::PerVariantList(parts) = split else {
+            panic!("expected BorrowedEvent partitions");
+        };
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts.iter().map(|(_, f)| f.nrow()).sum::<usize>(), n);
     }
     let cells: usize = frames.iter().map(|f| f.nrow() * f.ncol()).sum();
     i32::try_from(cells).unwrap()

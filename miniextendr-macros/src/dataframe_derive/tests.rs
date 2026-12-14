@@ -1134,3 +1134,26 @@ fn fills_keep_columns_in_prefixed_locals() {
 }
 
 // endregion
+
+/// A conflict is stringified in aligned mode. In a split partition each
+/// field keeps its own type, so the fill must borrow or clone it directly.
+#[test]
+fn split_bounds_are_per_variant() {
+    let code = expand(syn::parse_quote! {
+        #[dataframe(conflicts = "string")]
+        enum Reading {
+            Text { value: String },
+            Count { value: i32 },
+        }
+    });
+    let (_, split) = code
+        .split_once("DataFrameRowSplitBorrow for Reading")
+        .unwrap();
+    let (header, fill) = split
+        .split_once("fn rows_ref_into_dataframe_split")
+        .unwrap();
+    assert!(header.contains(&string_bound("String")), "{header}");
+    assert!(header.contains(&clone_bound("i32")), "{header}");
+    assert!(!header.contains(&clone_bound("Reading")), "{header}");
+    assert!(fill.contains("Vec < & :: core :: primitive :: str >"));
+}

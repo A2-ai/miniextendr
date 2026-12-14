@@ -1416,19 +1416,7 @@ pub(super) fn derive_enum_dataframe(
                                         // processed; the _values column is skipped (already handled).
                                         if col_name_str == keys_name {
                                             let vals_col = col(&format_ident!("{}", vals_name));
-                                            let pairs = if borrowed {
-                                                quote! {
-                                                    ::core::iter::Iterator::map(
-                                                        ::core::iter::IntoIterator::into_iter(#binding),
-                                                        |(__mx_key, __mx_val)| (
-                                                            ::core::clone::Clone::clone(__mx_key),
-                                                            ::core::clone::Clone::clone(__mx_val),
-                                                        ),
-                                                    )
-                                                }
-                                            } else {
-                                                quote! { ::core::iter::IntoIterator::into_iter(#binding) }
-                                            };
+                                            let pairs = map_pairs(binding, borrowed);
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
                                             let keys_col_ty = &c.ty;
                                             let vals_col_ty = &columns.iter().find(|c| c.col_name == vals_name)
@@ -1621,50 +1609,16 @@ pub(super) fn derive_enum_dataframe(
             let mut #local: ::std::vec::Vec<::core::option::Option<#row_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
         });
     }
-    let clone_bound = quote! { ::core::clone::Clone };
-    let mut borrow_bounds: Vec<(TokenStream, TokenStream)> = Vec::new();
-    for vi in &variant_infos {
-        for erf in &vi.fields {
-            match erf {
-                EnumResolvedField::Single(data) => {
-                    let col_name_str = ident_name(&data.col_name);
-                    let column = columns.iter().find(|c| c.col_name == data.col_name);
-                    if column.is_some_and(|c| c.string_coerced) {
-                        continue;
-                    }
-                    let ty = &data.ty;
-                    let bound = if borrowed_string_cols.contains(&col_name_str) {
-                        quote! { ::miniextendr_api::dataframe::StringColumn }
-                    } else {
-                        clone_bound.clone()
-                    };
-                    borrow_bounds.push((quote! { #ty }, bound));
-                }
-                EnumResolvedField::ExpandedFixed(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::ExpandedVec(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::AutoExpandVec(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::Map(data) => {
-                    let key_ty = &data.key_ty;
-                    let val_ty = &data.val_ty;
-                    borrow_bounds.push((quote! { #key_ty }, clone_bound.clone()));
-                    borrow_bounds.push((quote! { #val_ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::Struct(data) => {
-                    let ty = &data.inner_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-            }
+    let borrow_bounds = enum_borrow_bounds(&variant_infos, |data| {
+        let column = columns.iter().find(|c| c.col_name == data.col_name);
+        if column.is_some_and(|c| c.string_coerced) {
+            None
+        } else if borrowed_string_cols.contains(&ident_name(&data.col_name)) {
+            Some(quote! { ::miniextendr_api::dataframe::StringColumn })
+        } else {
+            Some(quote! { ::core::clone::Clone })
         }
-    }
+    });
     let borrow_arms = fill_arms(true, &local_column);
     let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
     let borrow_where = conditional_where(where_clause, &borrow_bounds);
@@ -2468,6 +2422,72 @@ fn raw_variant_column_error(ty: &syn::Type, padded: bool) -> Option<syn::Error> 
 }
 
 /// Generate the split representation for an enum `DataFrameRow`: the hidden
+/// The aligned and split fills both clone expanded elements, map entries
+/// and nested rows. Only the aligned fill coerces conflicting scalar fields.
+fn enum_borrow_bounds(
+    variant_infos: &[VariantInfo],
+    single_bound: impl Fn(&EnumSingleFieldData) -> Option<TokenStream>,
+) -> Vec<(TokenStream, TokenStream)> {
+    let clone_bound = quote! { ::core::clone::Clone };
+    let mut borrow_bounds: Vec<(TokenStream, TokenStream)> = Vec::new();
+    for vi in variant_infos {
+        for erf in &vi.fields {
+            match erf {
+                EnumResolvedField::Single(data) => {
+                    if let Some(bound) = single_bound(data) {
+                        let ty = &data.ty;
+                        borrow_bounds.push((quote! { #ty }, bound));
+                    }
+                }
+                EnumResolvedField::ExpandedFixed(data) => {
+                    let ty = &data.elem_ty;
+                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
+                }
+                EnumResolvedField::ExpandedVec(data) => {
+                    let ty = &data.elem_ty;
+                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
+                }
+                EnumResolvedField::AutoExpandVec(data) => {
+                    let ty = &data.elem_ty;
+                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
+                }
+                EnumResolvedField::Map(data) => {
+                    let key_ty = &data.key_ty;
+                    let val_ty = &data.val_ty;
+                    borrow_bounds.push((quote! { #key_ty }, clone_bound.clone()));
+                    borrow_bounds.push((quote! { #val_ty }, clone_bound.clone()));
+                }
+                EnumResolvedField::Struct(data) => {
+                    let ty = &data.inner_ty;
+                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
+                }
+            }
+        }
+    }
+    borrow_bounds
+}
+
+/// Unzip one traversal so a key and its value keep the same position.
+fn map_pairs(binding: &syn::Ident, borrowed: bool) -> TokenStream {
+    if borrowed {
+        quote! {
+            ::core::iter::Iterator::map(
+                ::core::iter::IntoIterator::into_iter(#binding),
+                |(__mx_key, __mx_val)| (
+                    ::core::clone::Clone::clone(__mx_key),
+                    ::core::clone::Clone::clone(__mx_val),
+                ),
+            )
+        }
+    } else {
+        quote! { ::core::iter::IntoIterator::into_iter(#binding) }
+    }
+}
+
+fn split_string(data: &EnumSingleFieldData) -> bool {
+    !data.needs_into_list && !data.is_factor && super::is_string_ty(&data.ty)
+}
+
 /// `to_dataframe_split` associated method (body holder) plus the
 /// `DataFrameRowSplit` bridge impl that surfaces the public
 /// `rows.into_dataframe_split()` verb (`IntoDataFrameSplit`).
@@ -2484,6 +2504,72 @@ fn generate_split_method(
     ty_generics: &syn::TypeGenerics<'_>,
     where_clause: Option<&syn::WhereClause>,
 ) -> TokenStream {
+    let body = split_body(row_name, variant_infos, false);
+    let borrowed_body = split_body(row_name, variant_infos, true);
+    let bounds = enum_borrow_bounds(variant_infos, |data| {
+        Some(if split_string(data) {
+            quote! { ::miniextendr_api::dataframe::StringColumn }
+        } else {
+            quote! { ::core::clone::Clone }
+        })
+    });
+    let borrow_where = conditional_where(where_clause, &bounds);
+
+    quote! {
+        impl #impl_generics #row_name #ty_generics #where_clause {
+            // The documented split verb is `IntoDataFrameSplit::into_dataframe_split`
+            // (via the `DataFrameRowSplit` bridge below); this inherent holds the
+            // body and stays `pub` off the documented surface, mirroring the hidden
+            // `to_dataframe(rows)` companion helper.
+            #[doc(hidden)]
+            pub fn to_dataframe_split(
+                rows: ::std::vec::Vec<Self>,
+            ) -> ::miniextendr_api::dataframe::DataFrameShape {
+                #body
+            }
+        }
+
+        // Orphan-rule bridge: `impl IntoDataFrameSplit for Vec<Row>` is illegal here
+        // (`Row` is covered by `Vec<_>`), so implement the local-type bridge trait and
+        // let `miniextendr_api`'s blanket impl surface `rows.into_dataframe_split()`.
+        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowSplit
+            for #row_name #ty_generics #where_clause
+        {
+            fn rows_into_dataframe_split(
+                rows: ::std::vec::Vec<Self>,
+            ) -> ::miniextendr_api::dataframe::DataFrameShape {
+                Self::to_dataframe_split(rows)
+            }
+        }
+
+        #[automatically_derived]
+        #[allow(unused_lifetimes)]
+        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowSplitBorrow
+            for #row_name #ty_generics #borrow_where
+        {
+            fn rows_ref_into_dataframe_split(
+                rows: &[Self],
+            ) -> ::miniextendr_api::dataframe::DataFrameShape {
+                #borrowed_body
+            }
+        }
+    }
+}
+
+/// Push the cells bound by `expanded_elem_prelude` into their variant's columns.
+fn split_element_pushes(snake: &str, base: &str, pos: usize, n: usize) -> Vec<TokenStream> {
+    enum_elem_idents(pos, n)
+        .iter()
+        .enumerate()
+        .map(|(i, elem)| {
+            let buf = format_ident!("__s_{}_{}_{}", snake, base, i + 1);
+            quote! { ::std::vec::Vec::push(&mut #buf, #elem); }
+        })
+        .collect()
+}
+
+/// Both fills use the same partition order, field assembly and GC roots.
+fn split_body(row_name: &syn::Ident, variant_infos: &[VariantInfo], borrowed: bool) -> TokenStream {
     // Per-variant buffer declarations
     let mut buf_decls: Vec<TokenStream> = Vec::new();
     // Per-variant match arms (push to buffers)
@@ -2545,7 +2631,11 @@ fn generate_split_method(
                                 snake,
                                 crate::naming::unraw(&data.col_name)
                             );
-                            let ty = &data.ty;
+                            let ty = if borrowed && split_string(data) {
+                                quote! { &::core::primitive::str }
+                            } else {
+                                data.ty.to_token_stream()
+                            };
                             // For needs_into_list fields this is the raw struct type; the
                             // list-column is built from it when the partition is assembled.
                             buf_decls.push(quote! {
@@ -2572,7 +2662,12 @@ fn generate_split_method(
                         }
                         EnumResolvedField::AutoExpandVec(data) => {
                             let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                            let container_ty = &data.container_ty;
+                            let container_ty = if borrowed {
+                                let elem_ty = &data.elem_ty;
+                                quote! { &[#elem_ty] }
+                            } else {
+                                data.container_ty.to_token_stream()
+                            };
                             buf_decls.push(quote! {
                                 let mut #buf: ::std::vec::Vec<#container_ty> = ::std::vec::Vec::new();
                             });
@@ -2600,6 +2695,7 @@ fn generate_split_method(
                 }
 
                 // Build destructure pattern and push statements
+                let elem_prelude = expanded_elem_prelude(vi, borrowed);
                 let push_stmts: Vec<TokenStream> = vi
                     .fields
                     .iter()
@@ -2609,52 +2705,37 @@ fn generate_split_method(
                         match erf {
                             EnumResolvedField::Single(data) => {
                                 let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
-                                vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
+                                let value = if !borrowed {
+                                    quote! { #binding }
+                                } else if split_string(data) {
+                                    column_str(quote! { #binding })
+                                } else {
+                                    quote! { ::core::clone::Clone::clone(#binding) }
+                                };
+                                vec![quote! { ::std::vec::Vec::push(&mut #buf, #value); }]
                             }
                             EnumResolvedField::ExpandedFixed(data) => {
-                                let elems = enum_elem_idents(pos, data.len);
-                                let mut stmts = vec![fixed_array_elems(
-                                    &quote! { #binding },
-                                    data.borrowed,
-                                    &data.elem_ty,
-                                    &elems,
-                                )];
-                                stmts.extend(elems.iter().enumerate().map(|(i, elem)| {
-                                    let buf =
-                                        format_ident!("__s_{}_{}_{}", snake, data.base_name, i + 1);
-                                    quote! { ::std::vec::Vec::push(&mut #buf, #elem); }
-                                }));
-                                stmts
+                                split_element_pushes(&snake, &data.base_name, pos, data.len)
                             }
                             EnumResolvedField::ExpandedVec(data) => {
-                                let elems = enum_elem_idents(pos, data.width);
-                                let iter = format_ident!("__mxv_f{}", pos);
-                                let mut stmts = vec![width_elems(
-                                    &quote! { #binding },
-                                    data.borrowed,
-                                    &data.elem_ty,
-                                    &iter,
-                                    &elems,
-                                )];
-                                stmts.extend(elems.iter().enumerate().map(|(i, elem)| {
-                                    let buf =
-                                        format_ident!("__s_{}_{}_{}", snake, data.base_name, i + 1);
-                                    quote! { ::std::vec::Vec::push(&mut #buf, #elem); }
-                                }));
-                                stmts
+                                split_element_pushes(&snake, &data.base_name, pos, data.width)
                             }
                             EnumResolvedField::AutoExpandVec(data) => {
                                 let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                                vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
+                                if borrowed {
+                                    vec![quote! { ::std::vec::Vec::push(&mut #buf, &(#binding)[..]); }]
+                                } else {
+                                    vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
+                                }
                             }
                             EnumResolvedField::Map(data) => {
                                 let keys_buf =
                                     format_ident!("__s_{}_{}_keys", snake, data.base_name);
                                 let vals_buf =
                                     format_ident!("__s_{}_{}_values", snake, data.base_name);
-                                // unzip() guarantees pairwise alignment of keys and values.
+                                let pairs = map_pairs(binding, borrowed);
                                 vec![quote! {
-                                    let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(::core::iter::IntoIterator::into_iter(#binding));
+                                    let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(#pairs);
                                     ::std::vec::Vec::push(&mut #keys_buf, __mx_keys);
                                     ::std::vec::Vec::push(&mut #vals_buf, __mx_vals);
                                 }]
@@ -2663,7 +2744,11 @@ fn generate_split_method(
                             // so every row has the field — no Option needed).
                             EnumResolvedField::Struct(data) => {
                                 let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                                vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
+                                if borrowed {
+                                    vec![quote! { ::std::vec::Vec::push(&mut #buf, ::core::clone::Clone::clone(#binding)); }]
+                                } else {
+                                    vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
+                                }
                             }
                         }
                     })
@@ -2685,7 +2770,8 @@ fn generate_split_method(
                         }
                         quote! {
                             #row_name::#variant_name { #(#field_bindings),* } => {
-                                #(#push_stmts)*
+                                #elem_prelude
+                                    #(#push_stmts)*
                             }
                         }
                     }
@@ -2700,7 +2786,8 @@ fn generate_split_method(
                             .collect();
                         quote! {
                             #row_name::#variant_name(#(#bindings),*) => {
-                                #(#push_stmts)*
+                                #elem_prelude
+                                    #(#push_stmts)*
                             }
                         }
                     }
@@ -2851,7 +2938,7 @@ fn generate_split_method(
                                 let base_str = &data.base_name;
                                 let elem_ty = &data.elem_ty;
                                 let elems_iter =
-                                    owned_elems_iter(&quote! { __row_vec }, data.borrowed, elem_ty);
+                                    owned_elems_iter(&quote! { __row_vec }, borrowed || data.borrowed, elem_ty);
                                 vec![quote! {
                                     {
                                         let __auto = #buf;
@@ -3109,7 +3196,7 @@ fn generate_split_method(
         }
     };
 
-    let body = quote! {
+    quote! {
         #(#buf_decls)*
         for __row in rows {
             match __row {
@@ -3118,34 +3205,6 @@ fn generate_split_method(
         }
         #(#rooted_constructions)*
         #shape
-    };
-
-    quote! {
-        impl #impl_generics #row_name #ty_generics #where_clause {
-            // The documented split verb is `IntoDataFrameSplit::into_dataframe_split`
-            // (via the `DataFrameRowSplit` bridge below); this inherent holds the
-            // body and stays `pub` off the documented surface, mirroring the hidden
-            // `to_dataframe(rows)` companion helper.
-            #[doc(hidden)]
-            pub fn to_dataframe_split(
-                rows: ::std::vec::Vec<Self>,
-            ) -> ::miniextendr_api::dataframe::DataFrameShape {
-                #body
-            }
-        }
-
-        // Orphan-rule bridge: `impl IntoDataFrameSplit for Vec<Row>` is illegal here
-        // (`Row` is covered by `Vec<_>`), so implement the local-type bridge trait and
-        // let `miniextendr_api`'s blanket impl surface `rows.into_dataframe_split()`.
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowSplit
-            for #row_name #ty_generics #where_clause
-        {
-            fn rows_into_dataframe_split(
-                rows: ::std::vec::Vec<Self>,
-            ) -> ::miniextendr_api::dataframe::DataFrameShape {
-                Self::to_dataframe_split(rows)
-            }
-        }
     }
 }
 // endregion

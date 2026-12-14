@@ -13,7 +13,7 @@ use std::os::raw::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use miniextendr_api::convert::AsNamedList;
-use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit};
 use miniextendr_api::expression::{RCall, eval_with_handlers, r_eval_str_global};
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::into_r::IntoR;
@@ -501,6 +501,13 @@ fn dataframe_row_derive() {
                 }
             })
             .collect();
+        let split = under_headroom(|| events.as_slice().into_dataframe_split());
+        let DataFrameShape::PerVariantList(parts) = split else {
+            panic!("expected Start and Stop partitions");
+        };
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].1.nrow(), N / 2);
+        assert_eq!(parts[1].1.nrow(), N / 2);
         assert_eq!(under_headroom(|| rows.into_dataframe().unwrap().nrow()), N);
         assert_eq!(
             under_headroom(|| events.into_dataframe().unwrap().nrow()),

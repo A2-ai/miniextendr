@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use miniextendr_api::{DataFrameRow, IntoDataFrame, IntoList};
+use miniextendr_api::{DataFrameRow, IntoDataFrame, IntoDataFrameSplit, IntoList};
 
 /// `&[T]` and `&Vec<T>` both convert.
 fn borrowed<T>()
@@ -196,7 +196,8 @@ enum NotCloneEvent {
 
 fn owned(rows: Vec<NotClone>, events: Vec<NotCloneEvent>) {
     let _ = rows.into_dataframe();
-    let _ = events.into_dataframe();
+    let _ = events.into_dataframe_split();
+    let _ = Vec::<NotCloneEvent>::new().into_dataframe();
 }
 
 /// From a `&self` method: the slice and the `&Vec` spelling.
@@ -211,6 +212,8 @@ impl Store<'_> {
         let _ = (&self.rows).into_dataframe();
         let _ = self.events.as_slice().into_dataframe();
         let _ = (&self.events).into_dataframe();
+        let _ = self.events.as_slice().into_dataframe_split();
+        let _ = (&self.events).into_dataframe_split();
     }
 }
 
@@ -225,6 +228,7 @@ fn main() {
     borrowed::<Unit>();
     borrowed::<TagOnly>();
     borrowed::<Event<'static>>();
+    let _ = [Mixed::Text { x: String::new() }].as_slice().into_dataframe_split();
     borrowed::<Mixed>();
     borrowed::<Untagged>();
 }
