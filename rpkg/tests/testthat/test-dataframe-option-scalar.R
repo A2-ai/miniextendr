@@ -52,3 +52,40 @@ test_that("an all-NA Option<scalar> column keeps its type through the round-trip
   expect_type(out$label, "character")
   expect_type(out$count, "integer")
 })
+
+test_that("nan_as_na changes only selected numeric columns and preserves signed zero", {
+  for (borrowed in c(FALSE, TRUE)) {
+    out <- miniextendr:::df_nan_fields(borrowed)
+    expect_identical(out$raw, c(NaN, NA, 1.5, -0, Inf, -Inf))
+    expected <- c(NA, NA, 1.5, -0, Inf, -Inf)
+    expect_identical(out$clean, expected)
+    expect_identical(1 / out$clean[4], -Inf)
+    expect_identical(out$maybe, c(NA, NA, 1.5, -0, NA, NA))
+    expect_identical(out$pair_1, expected)
+    expect_identical(out$pair_2, rep(5, 6))
+    expect_identical(out$samples_1, expected)
+    expect_identical(out$samples_2, rep(NA_real_, 6))
+  }
+})
+
+test_that("container nan_as_na includes expanded doubles and leaves list cells alone", {
+  out <- miniextendr:::df_nan_all()
+  expect_identical(out$id, 1:2)
+  expect_identical(out$value, rep(NA_real_, 2))
+  expect_identical(out$curve_1, c(1, NA))
+  expect_identical(out$curve_2, rep(NA_real_, 2))
+  expect_true(is.nan(out$original[[1]]))
+})
+
+test_that("nan_as_na applies to an aligned column in every variant and its partitions", {
+  out <- miniextendr:::df_nan_sensors()
+  expect_identical(out$value, rep(NA_real_, 2))
+  expect_identical(out$curve_1, rep(NA_real_, 2))
+  expect_identical(out$raw, c(NA, NaN))
+  split <- miniextendr:::df_nan_split(FALSE)
+  expect_identical(miniextendr:::df_nan_split(TRUE), split)
+  expect_identical(split$a$value, NA_real_)
+  expect_identical(split$b$value, NA_real_)
+  expect_identical(split$a$curve_1, NA_real_)
+  expect_true(is.nan(split$b$raw))
+})

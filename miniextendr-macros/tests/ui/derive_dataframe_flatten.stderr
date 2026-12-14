@@ -1,0 +1,112 @@
+error: shared nested fields must agree on `#[dataframe(flatten)]` across variants
+  --> tests/ui/derive_dataframe_flatten.rs:55:9
+   |
+55 |     B { point: Point },
+   |         ^^^^^
+
+error: `flatten` requires a nested `DataFrameRow` field
+  --> tests/ui/derive_dataframe_flatten.rs:59:37
+   |
+59 | struct Scalar(#[dataframe(flatten)] f64);
+   |                                     ^^^
+
+error: use `flatten` alone to keep a nested row's own column names
+  --> tests/ui/derive_dataframe_flatten.rs:62:57
+   |
+62 | struct Conflicting(#[dataframe(flatten, rename = "xy")] Point);
+   |                                                         ^^^^^
+
+error[E0080]: evaluation panicked: DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix.
+  --> tests/ui/derive_dataframe_flatten.rs:15:12
+   |
+15 |     point: Point,
+   |            ^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `miniextendr_api::markers::assert_flatten_columns`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | / ...   assert!(
+   | | ...       i == j || !columns[i].overlaps(columns[j], 0, 0),
+   | | ...       "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep ...
+   | | ...   );
+   | |_______- in this macro invocation
+
+error[E0080]: evaluation panicked: DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix.
+  --> tests/ui/derive_dataframe_flatten.rs:19:65
+   |
+19 | struct Peers(#[dataframe(flatten)] Point, #[dataframe(flatten)] Point);
+   |                                                                 ^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `miniextendr_api::markers::assert_flatten_columns`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | / ...   assert!(
+   | | ...       i == j || !columns[i].overlaps(columns[j], 0, 0),
+   | | ...       "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep ...
+   | | ...   );
+   | |_______- in this macro invocation
+
+error[E0080]: evaluation panicked: DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix.
+  --> tests/ui/derive_dataframe_flatten.rs:30:12
+   |
+30 |     other: Nested,
+   |            ^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `miniextendr_api::markers::assert_flatten_columns`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | / ...   assert!(
+   | | ...       i == j || !columns[i].overlaps(columns[j], 0, 0),
+   | | ...       "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep ...
+   | | ...   );
+   | |_______- in this macro invocation
+
+error[E0080]: evaluation panicked: DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix.
+  --> tests/ui/derive_dataframe_flatten.rs:36:32
+   |
+36 |     Move(#[dataframe(flatten)] Point),
+   |                                ^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `miniextendr_api::markers::assert_flatten_columns`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | / ...   assert!(
+   | | ...       i == j || !columns[i].overlaps(columns[j], 0, 0),
+   | | ...       "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep ...
+   | | ...   );
+   | |_______- in this macro invocation
+
+error[E0080]: evaluation panicked: DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix.
+  --> tests/ui/derive_dataframe_flatten.rs:49:12
+   |
+49 |     trace: Trace,
+   |            ^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `miniextendr_api::markers::assert_flatten_columns`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | / ...   assert!(
+   | | ...       i == j || !columns[i].overlaps(columns[j], 0, 0),
+   | | ...       "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep ...
+   | | ...   );
+   | |_______- in this macro invocation
