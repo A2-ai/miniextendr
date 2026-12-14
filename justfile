@@ -397,6 +397,23 @@ fmt *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/rpkg/src/rust/Cargo.toml" {{cargo_flags}})
     cargo fmt --all --manifest-path cargo-revendor/Cargo.toml {{cargo_flags}}
 
+# Check lane selection, shard settings and failure propagation without a build.
+test-lanes:
+    bash tests/test-lanes.sh
+
+# Local test lanes. The exhaustive lane includes the multi-hour GC sweep.
+[doc("Check repository invariants and focused scaffolding tests without a native build")]
+test-fast:
+    @bash scripts/test-report.sh fast bash scripts/test-lane.sh fast
+
+[doc("Run the Rust and native R suites, including minirextendr")]
+test-standard:
+    @bash scripts/test-report.sh standard bash scripts/test-lane.sh standard
+
+[doc("Add all six stress shards, cross-package tests, Docker webR and the full GC sweep")]
+test-exhaustive:
+    @bash scripts/test-report.sh exhaustive bash scripts/test-lane.sh exhaustive
+
 # Run tests: every cargo leg plus the trybuild UI suites; failures are summarized at the end
 #
 # Legs: root workspace (UI suites skipped there, see `test-ui`), the ndarray,
