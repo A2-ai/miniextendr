@@ -58,6 +58,72 @@ test_that("nested bindings point back to the new core crate", {
   expect_true(any(grepl('path = "../../../../some-dice"', manifest, fixed = TRUE)))
 })
 
+test_that("monorepo guidance maps package paths without changing the bundled skills", {
+  local_mocked_bindings(miniextendr_autoconf = function(...) invisible(),
+                        .package = "minirextendr")
+  root <- file.path(withr::local_tempdir(), "some-dice")
+  suppressMessages(create_miniextendr_monorepo(root, rpkg_name = "r/bindings", open = FALSE))
+  guidance <- file.path(root, ".agents/skills/MONOREPO.md")
+  pointer <- file.path(root, "r/bindings/AGENTS.md")
+  expect_true(file.exists(guidance))
+  expect_true(file.exists(pointer))
+  read_note <- function(path) paste(readLines(path), collapse = "\n")
+  notes <- read_note(guidance)
+  expect_match(notes, "some-dice/Cargo.toml", fixed = TRUE)
+  expect_match(notes, "r/bindings/src/rust/lib.rs", fixed = TRUE)
+  expect_match(notes, "r/bindings/DESCRIPTION", fixed = TRUE)
+  expect_match(notes, "r/bindings/configure", fixed = TRUE)
+  expect_match(read_note(pointer), "../../AGENTS.md", fixed = TRUE)
+  expect_match(read_note(pointer), "../../.agents/skills/MONOREPO.md", fixed = TRUE)
+  for (file in c(guidance, pointer, file.path(root, "AGENTS.md"))) {
+    expect_match(read_note(file), 'minirextendr::miniextendr_build(path = "r/bindings")',
+                 fixed = TRUE)
+  }
+
+  suppressMessages(use_agent_skills(root))
+  expect_identical(read_note(guidance), notes)
+  guide <- "miniextendr-guide/SKILL.md"
+  expect_identical(readLines(file.path(root, ".agents/skills", guide)),
+                   readLines(file.path(minirextendr:::bundled_skills_dir(), guide)))
+})
+
+test_that("agent guidance uses the selected Cargo library and preserves local notes", {
+  skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
+  skip_if_not_installed("jsonlite")
+  local_mocked_bindings(miniextendr_autoconf = function(...) invisible(),
+                        .package = "minirextendr")
+  for (virtual in c(FALSE, TRUE)) {
+    root <- withr::local_tempdir()
+    core <- if (virtual) file.path(root, "crates/logic") else root
+    write_existing_library(core, "some-dice")
+    if (virtual) {
+      cat('\n[lib]\npath = "core.rs"\n', file = file.path(core, "Cargo.toml"), append = TRUE)
+      writeLines("pub fn hello() {}", file.path(core, "core.rs"))
+      writeLines(c("[workspace]", 'members = ["crates/*"]', 'resolver = "3"'),
+                 file.path(root, "Cargo.toml"))
+    }
+    writeLines("Local instructions", file.path(root, "AGENTS.md"))
+    suppressMessages(use_miniextendr(root, "monorepo", package = "somedice"))
+    expect_identical(readLines(file.path(root, "AGENTS.md")), "Local instructions")
+    path <- file.path(root, ".agents/skills/MONOREPO.md")
+    notes <- paste(readLines(path), collapse = "\n")
+    manifest <- if (virtual) "crates/logic/Cargo.toml" else "Cargo.toml"
+    entry <- if (virtual) "crates/logic/core.rs" else "src/lib.rs"
+    expect_match(notes, paste0("`", manifest, "`"), fixed = TRUE)
+    expect_match(notes, paste0("`", entry, "`"), fixed = TRUE)
+    expect_false(grepl("some-dice/Cargo.toml", notes, fixed = TRUE))
+    expect_match(notes, 'minirextendr::miniextendr_build(path = "rpkg")', fixed = TRUE)
+    pointer <- file.path(root, "rpkg/AGENTS.md")
+    expect_true(any(grepl("../AGENTS.md", readLines(pointer), fixed = TRUE)))
+
+    writeLines("Local package instructions", pointer)
+    writeLines("Local layout", path)
+    suppressMessages(use_miniextendr(root, "monorepo", package = "somedice"))
+    expect_identical(readLines(pointer), "Local package instructions")
+    expect_identical(readLines(path), "Local layout")
+  }
+})
+
 test_that("invalid scaffold names fail before any file is written", {
   local_mocked_bindings(check_rust = function() stop("unexpected toolchain check"),
                         .package = "minirextendr")
@@ -123,6 +189,8 @@ test_that("existing root and virtual workspaces produce distinct binding package
     expect_identical(dep$rename, "core_library")
     expect_identical(normalizePath(dep$path), normalizePath(core))
     expect_identical(readLines(file.path(core, "Cargo.toml")), manifest_before)
+    expect_false(file.exists(file.path(root, "rpkg/AGENTS.md")))
+    expect_false(file.exists(file.path(root, ".agents/skills/MONOREPO.md")))
     source <- paste(readLines(file.path(rust_dir, "lib.rs")), collapse = "\n")
     active_source <- readLines(file.path(rust_dir, "lib.rs"))
     active_source <- active_source[!grepl("^//", active_source)]

@@ -57,3 +57,7 @@
 ^vendor/.*\.lib$
 
 ^src/rust/\.dev-vendor-backup-
+
+# Project agent skills
+^\.agents$
+^\.claude$

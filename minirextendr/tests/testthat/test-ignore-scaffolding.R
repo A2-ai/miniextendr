@@ -197,6 +197,10 @@ test_that("both ignore templates exclude agent notes from built packages", {
       "templates", template, "Rbuildignore", package = "minirextendr", mustWork = TRUE
     )
     file.copy(template_file, file.path(package, ".Rbuildignore"))
+    for (name in c(".agents", ".claude")) {
+      dir.create(file.path(package, name))
+      writeLines("Local skills", file.path(package, name, "notes.md"))
+    }
     writeLines("Agent instructions", file.path(package, "AGENTS.md"))
     writeLines("Claude instructions", file.path(package, "CLAUDE.md"))
     writeLines("Package README", file.path(package, "README.md"))
@@ -208,6 +212,8 @@ test_that("both ignore templates exclude agent notes from built packages", {
     contents <- utils::untar(archive, list = TRUE)
     expect_true("agentpkg/DESCRIPTION" %in% contents, info = template)
     expect_true("agentpkg/README.md" %in% contents, info = template)
+    expect_false("agentpkg/.agents/notes.md" %in% contents, info = template)
+    expect_false("agentpkg/.claude/notes.md" %in% contents, info = template)
     expect_false("agentpkg/AGENTS.md" %in% contents, info = template)
     expect_false("agentpkg/CLAUDE.md" %in% contents, info = template)
   }
