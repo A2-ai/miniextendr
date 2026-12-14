@@ -924,7 +924,9 @@ fn echo_reading(x: SEXP) -> Result<AsSerialize<satellite::Reading>, String> {
 | `Vec<struct>` → one JSON string and back | `AsJson` / `FromJson` (feature `serde_json`) |
 | rows with a fixed schema of atomic columns → `data.frame` in parallel | `par_iter_to_dataframe` (feature `rayon`) |
 | `enum` → per-variant frames or one tagged frame | `vec_to_dataframe_split` with `SplitShape` |
+| externally tagged per-variant frames → `Vec<enum>` | `dataframe_to_vec_split` (grouped order) |
 | `Result<T, E>` → success and error frames or one frame with `is_error` | `result_to_dataframe` with `ResultShape` |
+| `list(results = ..., error = ...)` → `Vec<Result<T, E>>` | `dataframe_to_results_split` (successes first) |
 | nested `enum` field → `<field>_variant` tag + `<field>_<sub>` columns | `vec_to_dataframe_flatten_enums`, `…_with_tags` (custom tag name) |
 | `BTreeMap` / `HashMap` → `data.frame` with a leading key column | `map_to_dataframe`, `hashmap_to_dataframe` |
 | `data.frame` → `Vec<struct>` | `dataframe_to_vec` / `SerdeRows` (`dataframe_to_vec_with_struct_fields` for the #1320 tag-collision opt-out) |
@@ -963,12 +965,43 @@ For example, a required `action` field whose enum uses `#[serde(tag = "kind")]` 
 For `Option<Action>`, pass `&[("action", "action_kind")]` to
 `dataframe_to_vec_with_enum_tags` so an NA tag reads as `None`.
 
-`PerVariantList`, `PerVariantListWithTag` and the split output of
-`result_to_dataframe` group rows into separate frames. The optional tag
-identifies the variant within each frame. Both per-variant shapes lose
-the original interleaving, so use `SplitShape::Collated` when you need
-to recover the input order. The list-of-frames reader request is tracked
-in [#1321](https://github.com/A2-ai/miniextendr/issues/1321).
+### Reading grouped frames
+
+Use `dataframe_to_vec_split` with the same `SplitShape` as the writer.
+For a named list, the reader takes each variant name from the list and reads
+the frames in list order. It preserves row order within each frame, including
+the row count of zero-column unit variants. With `PerVariantListWithTag`,
+each row's tag must agree with the partition name.
+
+When every row has the same variant, the writer returns a bare frame.
+A tagged frame carries its own name. For an untagged frame, pass the
+variant's Serde spelling, including any rename, as the third argument.
+
+```rust
+// A list of frames, or a single frame with a "kind" column.
+let shape = SplitShape::PerVariantListWithTag { column: "kind".into() };
+let events: Vec<Event> = dataframe_to_vec_split(input, shape, None)?;
+
+// A single untagged frame containing only the variant renamed "click".
+let clicks: Vec<Event> =
+    dataframe_to_vec_split(input, SplitShape::PerVariantList, Some("click"))?;
+```
+
+For `list(results = ..., error = ...)`, use the writer's empty-success
+sentinel, for example `()` for R's `NULL`. Choose a sentinel distinguishable
+from a populated success frame. The reader returns all successes followed
+by all errors, even if the R list has been reordered. For a bare all-success
+frame from `ResultShape::Auto`, use `dataframe_to_vec` directly.
+
+```rust
+let rows: Vec<Result<Reading, Problem>> = dataframe_to_results_split(input, ())?;
+```
+
+The grouped writers discard the original interleaving. For example,
+`Click, Reset, Click` and `Click, Click, Reset` can produce identical
+frames with identical tags. Use `SplitShape::Collated` to preserve input
+order. When several rows fail to deserialize, the grouped readers report
+their partitions and one-based row numbers together.
 
 ### Reader caveat: the `_variant` tag-column collision (#1320)
 

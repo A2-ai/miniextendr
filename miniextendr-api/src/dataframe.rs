@@ -1934,7 +1934,7 @@ impl<T: DataFrameRowSplit> IntoDataFrameSplit for Vec<T> {
 // region: nrow extraction from row.names
 
 /// Extract `nrow` from R's `row.names` attribute.
-fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
+pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
     let row_names = sexp.get_row_names();
 
     if row_names.is_nil() {

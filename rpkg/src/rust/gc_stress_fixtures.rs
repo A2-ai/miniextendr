@@ -3282,6 +3282,55 @@ pub fn gc_stress_split_with_tag() -> SEXP {
     .into_sexp()
 }
 
+/// Read the grouped Serde shapes while a tag or sentinel may allocate.
+#[cfg(feature = "serde")]
+#[miniextendr(noexport)]
+pub fn gc_stress_serde_split_readers() -> bool {
+    use miniextendr_api::into_r::IntoR as _;
+    use miniextendr_api::serde::{
+        ResultShape, SplitShape, dataframe_to_results_split, dataframe_to_vec_split,
+        result_to_dataframe, vec_to_dataframe_split,
+    };
+    #[derive(Debug, PartialEq, crate::serde::Serialize, crate::serde::Deserialize)]
+    #[serde(crate = "crate::serde")]
+    enum Event {
+        Start { label: String },
+        End,
+    }
+    let events = [
+        Event::Start {
+            label: "ready".into(),
+        },
+        Event::End,
+    ];
+    let shape = || SplitShape::PerVariantListWithTag {
+        column: "kind".into(),
+    };
+    let parts = vec_to_dataframe_split(&events, shape()).unwrap();
+    let round: Vec<Event> = dataframe_to_vec_split(parts.into_sexp(), shape(), None).unwrap();
+    assert_eq!(round, events);
+
+    #[derive(Debug, PartialEq, crate::serde::Serialize, crate::serde::Deserialize)]
+    #[serde(crate = "crate::serde")]
+    struct Row {
+        text: String,
+    }
+    let rows: [Result<Row, Row>; 1] = [Err(Row {
+        text: "error".into(),
+    })];
+    let split = result_to_dataframe(
+        &rows,
+        ResultShape::Split {
+            empty_ok_sentinel: "empty",
+        },
+    )
+    .unwrap();
+    let round: Vec<Result<Row, Row>> =
+        dataframe_to_results_split(split.into_sexp(), "empty").unwrap();
+    assert_eq!(round, rows);
+    true
+}
+
 /// Exercise `vec_to_dataframe_split(Collated)` under GC pressure. Drives
 /// the `TaggedVariantRow` / `MapForwarder` collation path through the
 /// schema-union machinery in `vec_to_dataframe`.
