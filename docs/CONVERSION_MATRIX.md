@@ -496,6 +496,11 @@ or missing-value sentinel, so they do not implement `RNativeType` or `IsNA`.
 > `<field>_keys` / `<field>_values` columns by `DataFrameRow` derive. No new `IntoR` impls
 > are required beyond those already present.
 
+For the six [datetime column types](DATAFRAME.md#datetime-columns),
+`Vec<Option<Vec<T>>>` also reads the list back. A `NULL` cell means
+`None` and a typed empty cell means `Some(Vec::new())`. Conversion failures
+identify all invalid rows.
+
 #### Nested `DataFrameRow` enum fields
 
 When an enum variant field is itself a `DataFrameRow` enum, it flattens into prefixed columns at `into_dataframe()` time. The companion struct holds `Vec<Option<Inner>>` and calls `Inner::to_dataframe(dense_rows)` → `into_named_columns()` → scatter to full-length column via `scatter_column`, which keeps each column's attributes (a factor column of the inner type stays a factor, `NA` in absent-variant rows).
