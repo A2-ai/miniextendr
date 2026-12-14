@@ -23,6 +23,7 @@ merged pull request, and say in **Closes when** which release we wait for.
 
 | File | Project | Upstream | State (last checked) |
 | --- | --- | --- | --- |
+| [`rv-538-local-directory.md`](rv-538-local-directory.md) | A2-ai/rv | #538 | open (2026-12-13) |
 | [`sccache-2313-server-keeps-inherited-fds.md`](sccache-2313-server-keeps-inherited-fds.md) | mozilla/sccache | #2313 | open (2026-12-12) |
 | [`sccache-2911-gha-retry-outlasts-startup.md`](sccache-2911-gha-retry-outlasts-startup.md) | mozilla/sccache | #3064 (introduced by #2911) | fixed in v0.20.1, CI still pins v0.20.0 with `SCCACHE_SKIP_CACHE_CHECK` (2026-12-12) |
 | [`serde-1682-content-no-128-bit-integers.md`](serde-1682-content-no-128-bit-integers.md) | serde-rs/serde | #1682, #2230 | open in 1.0.230 (2026-12-12) |
