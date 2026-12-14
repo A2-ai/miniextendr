@@ -25,7 +25,8 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 #' @method $ Engine
 #' @export
 `$.Engine` <- function(x, name) {
-  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && is.character(substitute(name)) && !is.object(name) && length(name) == 1L && !is.na(match(name, .rdata_fields_Engine)))) {
     .val <- .rdata_live_Engine(x, TRUE)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
   }
@@ -46,7 +47,8 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 #' @method [[ Engine
 #' @export
 `[[.Engine` <- function(x, i, ..., exact = TRUE) {
-  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && !...length() && is.character(substitute(i)) && !is.object(i) && length(i) == 1L && !is.na(match(i, .rdata_fields_Engine)))) {
     .val <- .rdata_live_Engine(x, TRUE)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
   }
@@ -83,13 +85,21 @@ names.Engine <- function(x) {
 #' @method as.list Engine
 #' @export
 as.list.Engine <- function(x, ...) {
-  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && !...length())) {
     .val <- .rdata_live_Engine(x, TRUE)
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (is.environment(x)) return(as.list.environment(x, ...))
   if (typeof(x) != "externalptr") return(NextMethod())
   if (...length()) .miniextendr_check_dots(...names(), ...length(), "x", class = .rdata_error_class_Engine, call = environment())
+  .bulk <- .rdata_list_Engine
+  if (!is.null(.bulk)) {
+    .val <- .bulk(x)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    names(.val) <- .rdata_fields_Engine
+    return(.val)
+  }
   .out <- vector("list", length(.rdata_fields_Engine))
   names(.out) <- .rdata_fields_Engine
   for (.k in seq_along(.rdata_fields_Engine)) {

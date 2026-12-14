@@ -747,7 +747,7 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
                 quote! {{ #borrow #convert }}
             }
             FieldValue::Sidecar(index) => quote! {
-                unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }.get(#index, true)
+                unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }.get(#index, true, |data| &data.#member)
             },
             FieldValue::Pointer { optional: false } => quote! {{
                 #borrow

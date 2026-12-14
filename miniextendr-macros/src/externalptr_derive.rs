@@ -1277,6 +1277,7 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                     ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x).get(
                         #index,
                         ::miniextendr_api::externalptr::sidecar_require_live(require_live),
+                        |data| &data.#field_name,
                     )
                 }
             }
@@ -1791,6 +1792,38 @@ fn r6_read_only_refusal(slot: &SidecarSlot, classes: &[String], hint: Option<&st
     )
 }
 
+/// A list of direct slots can be read in one borrow. A converted or
+/// computed field can call R, raise conditions or observe earlier reads, so
+/// those types keep the ordered getter loop.
+fn list_slots(slots: &[&SidecarSlot]) -> Option<Vec<usize>> {
+    slots
+        .iter()
+        .map(|slot| match slot.kind {
+            SlotKind::Sidecar(index) => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Use the same unwind and deferred-condition boundary for scalar and bulk
+/// field reads. The R method supplies the call when it raises a condition.
+fn guarded_getter(body: TokenStream) -> TokenStream {
+    quote::quote! {
+        let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
+        let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
+            || { #body },
+            ::core::option::Option::None,
+        );
+        unsafe {
+            ::miniextendr_api::deferred_condition::finish(
+                __miniextendr_deferred_mark,
+                __miniextendr_value,
+                ::core::option::Option::None,
+            )
+        }
+    }
+}
+
 /// Generate the R helpers the `$` / `[[` field methods of `r_data_accessors`
 /// share on S3, S4 and env classes (#1848): the field names, a getter and a
 /// setter `switch()` over the fields' `.Call()`s, the classed
@@ -1909,6 +1942,14 @@ fn generate_field_syntax_helpers(
     } else {
         "function(x, raise) TRUE".to_string()
     };
+    let list = if list_slots(pub_slots).is_some() {
+        format!(
+            "function(x) .Call({}, x)",
+            crate::naming::sidecar_list_c_name(type_name)
+        )
+    } else {
+        "NULL".to_string()
+    };
     let every_read = if every_read { "TRUE" } else { "FALSE" };
     // The read-only form's `$<-` / `[[<-` refuse every field without
     // calling it, and its setter routines are not registered (#2292).
@@ -1945,6 +1986,7 @@ fn generate_field_syntax_helpers(
          # is the accessors' `require_live` flag: the methods refuse a restored pointer.\n\
          {fields_var} <- c({names})\n\
          {get_fn} <- function(x, name) switch(name,\n{get_arms})\n\
+         {list_fn} <- {list}\n\
          {set_helper}\
          {error_class_var} <- {error_class}\n\
          {no_field_fn} <- function(name, env, cls) stop(errorCondition(\n\
@@ -1957,6 +1999,7 @@ fn generate_field_syntax_helpers(
          {live_fn} <- {live}\n",
         fields_var = rdata_helper_name(RDataHelper::Fields, type_name),
         get_fn = rdata_helper_name(RDataHelper::Get, type_name),
+        list_fn = rdata_helper_name(RDataHelper::List, type_name),
         no_field_fn = rdata_helper_name(RDataHelper::NoField, type_name),
         every_read_var = rdata_helper_name(RDataHelper::EveryRead, type_name),
         live_fn = rdata_helper_name(RDataHelper::Live, type_name),
@@ -2092,7 +2135,7 @@ fn generate_sidecar_accessors(
         let require_live = require_live_param(slot);
 
         // Generate getter/setter bodies based on slot kind
-        let getter_body = generate_getter_body(name, slot);
+        let getter_body = guarded_getter(generate_getter_body(name, slot));
 
         // Generate C getter function.
         //
@@ -2115,18 +2158,7 @@ fn generate_sidecar_accessors(
                 x: ::miniextendr_api::SEXP,
                 #require_live: ::miniextendr_api::SEXP,
             ) -> ::miniextendr_api::SEXP {
-                let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
-                let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
-                    || { #getter_body },
-                    ::core::option::Option::None,
-                );
-                unsafe {
-                    ::miniextendr_api::deferred_condition::finish(
-                        __miniextendr_deferred_mark,
-                        __miniextendr_value,
-                        ::core::option::Option::None,
-                    )
-                }
+                #getter_body
             }
         });
 
@@ -2228,6 +2260,25 @@ fn generate_sidecar_accessors(
                 is_exported,
             ));
         }
+    }
+
+    if let Some(indices) = list_slots(&pub_slots) {
+        let c_name = crate::naming::sidecar_list_c_name(&name_str);
+        let entry = Ident::new(&c_name, Span::call_site());
+        let def = quote::format_ident!("__MX_CALL_DEF_RDATA_LIST_{name_symbol}");
+        let registration = crate::call_method_def::call_method_def(&def, &entry, 1);
+        let body = guarded_getter(quote::quote! {
+            unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }
+                .get_all(&[#(#indices),*])
+        });
+        c_functions.push(quote::quote! {
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            unsafe extern "C-unwind" fn #entry(x: ::miniextendr_api::SEXP) -> ::miniextendr_api::SEXP {
+                #body
+            }
+            #registration
+        });
     }
 
     // The liveness check of `restored(refuse = "every_read")` (#1901): the

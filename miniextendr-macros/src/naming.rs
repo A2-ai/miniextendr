@@ -276,6 +276,12 @@ pub(crate) fn sidecar_getter_c_name(type_name: &str, field_name: &str) -> String
     format!("C_{prefix}__mx_rdata_get_{suffix}")
 }
 
+/// One S3 `as.list` entry for a type exposing only sidecars.
+pub(crate) fn sidecar_list_c_name(type_name: &str) -> String {
+    let prefix = crate_prefix();
+    format!("C_{prefix}__mx_rdata_list_{type_name}")
+}
+
 /// `C_<crate>__mx_rdata_set_<Type>_<field>` — sidecar field setter C symbol.
 pub(crate) fn sidecar_setter_c_name(type_name: &str, field_name: &str) -> String {
     let prefix = crate_prefix();
@@ -320,6 +326,8 @@ pub(crate) enum RDataHelper {
     Fields,
     /// `.rdata_get_<Type>(x, name)`: the field's getter `.Call()`.
     Get,
+    /// `.rdata_list_<Type>`: the bulk getter, or NULL for mixed fields.
+    List,
     /// `.rdata_set_<Type>(x, name, value)`: the field's setter `.Call()`.
     Set,
     /// `.rdata_no_field_<Type>(name, env, cls)`: the `miniextendr_no_field`
@@ -353,6 +361,7 @@ pub(crate) fn rdata_helper_name(helper: RDataHelper, type_name: &str) -> String 
     let helper = match helper {
         RDataHelper::Fields => "fields",
         RDataHelper::Get => "get",
+        RDataHelper::List => "list",
         RDataHelper::Set => "set",
         RDataHelper::NoField => "no_field",
         RDataHelper::ReadOnly => "read_only",

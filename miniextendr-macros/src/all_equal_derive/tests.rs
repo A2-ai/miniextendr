@@ -257,7 +257,7 @@ fn derive_emits_the_entry_and_its_registration() {
         ":: miniextendr_api :: into_r :: IntoR :: into_sexp (:: core :: clone :: Clone :: clone (& __mx_value . values) ,)"
     ));
     assert!(tokens.contains(
-        "2i32 => unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } . get (0usize , true) ,"
+        "2i32 => unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } . get (0usize , true , | data | & data . keys) ,"
     ));
     assert!(tokens.contains("__MX_CALL_DEF_ALL_EQUAL_Fit"));
     assert!(tokens.contains("MX_ALL_EQUAL"));

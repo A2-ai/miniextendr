@@ -82,6 +82,7 @@ use crate::naming::{RDataHelper, rdata_helper_name};
 struct Helpers {
     fields: String,
     get: String,
+    list: String,
     set: String,
     no_field: String,
     /// The `miniextendr_read_only_field` refusal (#2268), which the writers
@@ -110,6 +111,7 @@ impl Helpers {
         Helpers {
             fields: rdata_helper_name(RDataHelper::Fields, &type_name),
             get: rdata_helper_name(RDataHelper::Get, &type_name),
+            list: rdata_helper_name(RDataHelper::List, &type_name),
             set: rdata_helper_name(RDataHelper::Set, &type_name),
             no_field: rdata_helper_name(RDataHelper::NoField, &type_name),
             read_only: rdata_helper_name(RDataHelper::ReadOnly, &type_name),
@@ -197,6 +199,15 @@ impl Helpers {
         lines
     }
 
+    /// Only a literal, unclassed name that selects a field can delegate
+    /// the live check. `substitute` keeps expressions and symbols unforced.
+    fn known_field(&self, index: &str) -> String {
+        format!(
+            "is.character(substitute({index})) && !is.object({index}) && length({index}) == 1L && !is.na(match({index}, {}))",
+            self.fields
+        )
+    }
+
     /// The first check of every S3 reader under `restored(refuse =
     /// "every_read")` (#1901, #1919), on a bare pointer and on a list or
     /// environment receiver: a pointer without its Rust value, a `.ptr` that
@@ -204,9 +215,14 @@ impl Helpers {
     /// earlier release may have saved) raise the type's refusal before the
     /// index is looked at, so a position or an unknown name is refused too.
     /// An atomic receiver was never saved; its field reads refuse it.
-    fn every_read_check(&self) -> Vec<String> {
+    fn every_read_check(&self, delegated: Option<&str>) -> Vec<String> {
+        // On a bare pointer a getter can do this check itself, but only
+        // when no other diagnostic or user code can run before that getter.
+        let skip = delegated.map_or_else(String::new, |test| {
+            format!(" &&\n      !(typeof(x) == \"externalptr\" && {test})")
+        });
         let mut lines = vec![format!(
-            "  if ({} && typeof(x) %in% c(\"externalptr\", \"list\", \"environment\")) {{",
+            "  if ({} && typeof(x) %in% c(\"externalptr\", \"list\", \"environment\"){skip}) {{",
             self.every_read
         )];
         lines.push(format!("    .val <- {}(x, TRUE)", self.live));
@@ -523,7 +539,7 @@ pub(super) fn s3_field_methods(
     // environment receiver through R's `$`, which is exact there.
     s3_method_doc(&mut lines, parsed_impl, "$", on_page, register, &[x, name]);
     lines.push(format!("{} <- function(x, name) {{", def("$")));
-    lines.extend(h.every_read_check());
+    lines.extend(h.every_read_check(Some(&h.known_field("name"))));
     lines.push(format!("  if (is.na(match(name, {}))) {{", h.fields));
     // What an unknown name reads on the bare pointer, and what the
     // fallback's `None` reads (#2150).
@@ -573,7 +589,7 @@ pub(super) fn s3_field_methods(
         &[x, i, dots, exact],
     );
     lines.push(format!("{} <- function({SUBSET_FORMALS}) {{", def("[[")));
-    lines.extend(h.every_read_check());
+    lines.extend(h.every_read_check(Some(&format!("!...length() && {}", h.known_field("i")))));
     lines.push("  if (typeof(x) == \"externalptr\") {".to_string());
     lines.push(dots_check(SUBSET_FORMALS, Some(&h.error_class), "    "));
     let field_at = format!(
@@ -651,13 +667,14 @@ pub(super) fn s3_field_methods(
     // `length(x)` and `x[[i]]` there. An environment gets
     // `as.list.environment()` by name: its class attribute would send
     // `NextMethod()` to `as.list.default()`, which can't coerce one.
-    // `as.list()` reads every field through the getters, in declared order,
-    // and keeps a NULL field (`out[k] <- list(.val)`; `out[[k]] <- NULL`
+    // `as.list()` reads direct slots together, or mixed fields through
+    // individual getters. Both paths use the public fields in declared order
+    // and keep a NULL field (`out[k] <- list(.val)`; `out[[k]] <- NULL`
     // would drop it). It takes no argument there and refuses any in `...`
     // (#2174); an environment's `as.list()` takes `all.names` / `sorted`.
     s3_method_doc(&mut lines, parsed_impl, "names", on_page, register, &[x]);
     lines.push(format!("{} <- function(x) {{", def("names")));
-    lines.extend(h.every_read_check());
+    lines.extend(h.every_read_check(None));
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(format!("  {}", h.fields));
     lines.push("}".to_string());
@@ -675,10 +692,19 @@ pub(super) fn s3_field_methods(
         "{} <- function({AS_LIST_FORMALS}) {{",
         def("as.list")
     ));
-    lines.extend(h.every_read_check());
+    lines.extend(h.every_read_check(Some("!...length()")));
     lines.push("  if (is.environment(x)) return(as.list.environment(x, ...))".to_string());
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(dots_check(AS_LIST_FORMALS, Some(&h.error_class), "  "));
+    // A local binding may be NULL for a mixed type. Calling the global
+    // binding as a function there would give an R CMD check note.
+    lines.push(format!("  .bulk <- {}", h.list));
+    lines.push("  if (!is.null(.bulk)) {".to_string());
+    lines.push("    .val <- .bulk(x)".to_string());
+    lines.extend(guard("    "));
+    lines.push(format!("    names(.val) <- {}", h.fields));
+    lines.push("    return(.val)".to_string());
+    lines.push("  }".to_string());
     lines.push(format!("  .out <- vector(\"list\", length({}))", h.fields));
     lines.push(format!("  names(.out) <- {}", h.fields));
     lines.push(format!("  for (.k in seq_along({})) {{", h.fields));
