@@ -166,10 +166,20 @@ For a macOS runner, match the SDK and Rust toolchain ABI to CRAN's R.
 
 ## Standalone source resolution
 
-With the `rpkg` directory alone and no vendor archive or framework siblings,
-Cargo resolves the framework from Git. The repository's checked-in
-`rpkg/src/rust/Cargo.lock` pins a specific commit, which can predate the
-release tag. The manifest declares a bare Git URL. Regenerating the lock in
-this layout can therefore select a newer framework commit. Install the
-release tarball to reproduce the framework sources built for a release.
-The standalone manifest pin is tracked in [#1079](https://github.com/A2-ai/miniextendr/issues/1079).
+For a standalone **source** copy, export a published tag to a new directory
+outside any miniextendr checkout. This maintainer recipe reads the committed
+package at the tag, even with local edits in the working tree.
+
+```bash
+just standalone-rpkg vX.Y.Z ../miniextendr-X.Y.Z
+```
+
+The exported manifest pins the API and lint dependencies to the tag's full
+commit ID. Cargo resolves the macros crate from that same revision and
+updates the exported lock. Regenerating this lock still selects all three
+framework crates at that commit. Cargo needs network access unless the
+dependencies are already cached. The export is for native source installs.
+
+A plain copy of `rpkg` has a bare Git URL in its manifest. Its checked-in
+lock can predate the release, and regenerating it can select a newer commit.
+For an offline install use the [vendored release tarball](#vendored-release-tarball).

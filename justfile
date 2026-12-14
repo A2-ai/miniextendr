@@ -1912,6 +1912,42 @@ site-check: site-docs
 docs-examples-check *files:
     bash scripts/docs-examples-check.sh {{files}}
 
+# Export the committed package without inheriting the development checkout's
+# patches or requiring the release commit to contain its own hash (#1079).
+[doc("Export standalone rpkg sources pinned to a published tag or commit")]
+[positional-arguments]
+[script("bash")]
+standalone-rpkg revision destination:
+    set -euo pipefail
+    rev=$(git rev-parse --verify --end-of-options "$1^{commit}")
+    dest=$2
+    mkdir -- "$dest"
+    git archive "$rev:rpkg" | tar -xf - -C "$dest"
+    (
+        cd "$dest/src/rust"
+        # Pin the two direct dependencies. Cargo resolves macros through api.
+        awk -v rev="$rev" '
+            /^miniextendr-(api|lint) *= *\{ *git = "[^"]+" *\}$/ {
+                sub(/ *\}$/, ", rev = \"" rev "\" }")
+            }
+            { print }
+        ' Cargo.toml > Cargo.toml.pinned
+        if [[ $(grep -Fc "rev = \"$rev\"" Cargo.toml.pinned) != 2 ]]; then
+            echo "Expected two bare framework Git dependencies in rpkg/src/rust/Cargo.toml" >&2
+            exit 1
+        fi
+        mv Cargo.toml.pinned Cargo.toml
+        cargo update --workspace
+        if [[ $(grep -Fc "?rev=$rev#$rev\"" Cargo.lock) != 3 ]]; then
+            echo "Expected api, macros and lint from $rev in the standalone lock" >&2
+            exit 1
+        fi
+    )
+    echo "Exported $dest at $rev"
+
+test-standalone-rpkg:
+    bash tests/standalone-rpkg.sh
+
 # Bump version across all Cargo.toml and DESCRIPTION files.
 bump-version version:
     bash scripts/bump-version.sh {{version}}
