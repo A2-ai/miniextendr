@@ -963,6 +963,8 @@ pub struct ParsedImpl {
     /// S7 parent class name for inheritance (e.g., `"ParentClass"`).
     /// Propagated from [`ImplAttrs::s7_parent`].
     pub s7_parent: Option<String>,
+    /// Explicit R arguments to the S7 parent constructor, if supplied.
+    pub s7_parent_args: Option<String>,
     /// When true, marks this as an abstract S7 class that cannot be instantiated.
     /// Propagated from [`ImplAttrs::s7_abstract`].
     pub s7_abstract: bool,
@@ -1040,6 +1042,8 @@ pub struct ImplAttrs {
     /// S7 parent class for inheritance.
     /// Use `#[miniextendr(s7(parent = "ParentClass"))]` to specify the parent.
     pub s7_parent: Option<String>,
+    /// R call arguments evaluated with the new object's external pointer as `.ptr`.
+    pub s7_parent_args: Option<String>,
     /// S7 abstract class flag. Abstract classes cannot be instantiated.
     pub s7_abstract: bool,
     // endregion
@@ -1123,6 +1127,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut r6_lock_objects = None;
         let mut r6_lock_class = None;
         let mut s7_parent = None;
+        let mut s7_parent_args = None;
         let mut s7_abstract = false;
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
@@ -1378,6 +1383,23 @@ impl syn::parse::Parse for ImplAttrs {
                                 let value: syn::LitStr = content.parse()?;
                                 s7_parent = Some(value.value());
                             }
+                            "parent_args" => {
+                                let _: syn::Token![=] = content.parse()?;
+                                let value: syn::LitStr = content.parse()?;
+                                if value.value().trim().is_empty() {
+                                    return Err(syn::Error::new_spanned(
+                                        value,
+                                        "s7 parent_args must not be empty",
+                                    ));
+                                }
+                                if s7_parent_args.is_some() {
+                                    return Err(syn::Error::new(
+                                        key.span(),
+                                        "duplicate s7 parent_args",
+                                    ));
+                                }
+                                s7_parent_args = Some(value);
+                            }
                             "abstract" => {
                                 if content.peek(syn::Token![=]) {
                                     let _: syn::Token![=] = content.parse()?;
@@ -1398,7 +1420,7 @@ impl syn::parse::Parse for ImplAttrs {
                                 return Err(syn::Error::new(
                                     key.span(),
                                     format!(
-                                        "unknown s7 option: {} (expected parent, abstract, r_data_accessors)",
+                                        "unknown s7 option: {} (expected parent, parent_args, abstract, r_data_accessors)",
                                         key_str
                                     ),
                                 ));
@@ -1562,6 +1584,15 @@ impl syn::parse::Parse for ImplAttrs {
             }
         }
 
+        if let Some(args) = &s7_parent_args
+            && s7_parent.is_none()
+        {
+            return Err(syn::Error::new_spanned(
+                args,
+                "s7 parent_args requires a parent",
+            ));
+        }
+
         Ok(ImplAttrs {
             class_system,
             class_name,
@@ -1572,6 +1603,7 @@ impl syn::parse::Parse for ImplAttrs {
             r6_lock_objects,
             r6_lock_class,
             s7_parent,
+            s7_parent_args: s7_parent_args.map(|args| args.value()),
             s7_abstract,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
@@ -3278,6 +3310,7 @@ impl ParsedImpl {
             r6_lock_objects: attrs.r6_lock_objects,
             r6_lock_class: attrs.r6_lock_class,
             s7_parent: attrs.s7_parent,
+            s7_parent_args: attrs.s7_parent_args,
             s7_abstract: attrs.s7_abstract,
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
@@ -3436,6 +3469,9 @@ impl ParsedImpl {
             ClassSystem::S7 => {
                 if let Some(parent) = &self.s7_parent {
                     options.push(format!("parent = {parent:?}"));
+                }
+                if let Some(args) = &self.s7_parent_args {
+                    options.push(format!("parent_args = {args:?}"));
                 }
                 if self.s7_abstract {
                     options.push("abstract".to_string());

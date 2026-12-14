@@ -631,6 +631,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// |---|---|
 /// | `r6(inherit = "Base", portable = true, cloneable = true, lock_objects = false, lock_class = false)` | Set options on the generated `R6Class`. On a method, `r6(private)`, `r6(finalize)` and `r6(deep_clone)` select the corresponding R6 roles. |
 /// | `s7(parent = "Base", abstract = true)` | Set the S7 parent and mark the class abstract. |
+/// | `s7(parent = "pkg::Base", parent_args = "label = 'child'")` | Supply the parent constructor's complete R argument list. The external pointer is available as `.ptr`. |
 /// | `s3(r_data_accessors)` | Expose public `#[r_data]` fields through `$` and `[[`. S4 uses `$`. The env, R6 and S7 systems also accept `r_data_accessors`. |
 /// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
