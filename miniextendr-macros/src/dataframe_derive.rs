@@ -1991,12 +1991,6 @@ fn derive_struct_dataframe(
     // endregion
 
     // region: Companion struct
-    let tag_field_decl = if has_tag {
-        quote! { pub _tag: ::std::vec::Vec<::std::string::String>, }
-    } else {
-        TokenStream::new()
-    };
-
     // The column fields with their types: declared below, and bounding the
     // companion's conditional `Debug` / `Clone`.
     let mut column_fields: Vec<(syn::Ident, TokenStream)> = flat_cols
@@ -2020,7 +2014,7 @@ fn derive_struct_dataframe(
         .collect();
 
     let has_len_field =
-        flat_cols.is_empty() && auto_expand_cols.is_empty() && struct_cols.is_empty() && !has_tag;
+        flat_cols.is_empty() && auto_expand_cols.is_empty() && struct_cols.is_empty();
     let len_field_decl = if has_len_field {
         quote! { pub _len: usize, }
     } else {
@@ -2028,12 +2022,6 @@ fn derive_struct_dataframe(
     };
 
     let mut companion_fields: Vec<(syn::Ident, TokenStream)> = Vec::new();
-    if has_tag {
-        companion_fields.push((
-            format_ident!("_tag"),
-            quote! { ::std::vec::Vec<::std::string::String> },
-        ));
-    }
     if has_len_field {
         companion_fields.push((format_ident!("_len"), quote! { usize }));
     }
@@ -2044,7 +2032,6 @@ fn derive_struct_dataframe(
 
     let dataframe_struct = quote! {
         #vis struct #df_name #impl_generics #where_clause {
-            #tag_field_decl
             #len_field_decl
             #phantom_field
             #(#df_fields_tokens),*
@@ -2060,9 +2047,7 @@ fn derive_struct_dataframe(
     // companion (`ColumnSource::into_column_list`, which reads `self.<col>`)
     // and the borrowed fill (`DataFrameRowBorrow`, which reads its locals), so
     // the two build the same frame: names, order, column types.
-    let length_ref = if has_tag {
-        quote! { self._tag.len() }
-    } else if !flat_cols.is_empty() {
+    let length_ref = if !flat_cols.is_empty() {
         let first = &flat_cols[0].df_field;
         quote! { self.#first.len() }
     } else if !auto_expand_cols.is_empty() {
@@ -2082,7 +2067,11 @@ fn derive_struct_dataframe(
                             length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
-        let tag_col = col(&format_ident!("_tag"));
+        // The struct name is constant. Generate the column from the same
+        // row count for owned, parallel and borrowed rows.
+        let tag_col = quote! {
+            ::miniextendr_api::dataframe::repeated_tag(#row_name_str, _n_rows)
+        };
 
         // Each pair protects its SEXP via `__scope.protect_raw` so previously-built
         // column SEXPs survive subsequent column allocations. Pre-fix the raw
@@ -2090,7 +2079,7 @@ fn derive_struct_dataframe(
         // next column's allocations — UAF under gctorture
         // (reviews/2026-05-07-gctorture-audit.md).
         let tag_pair = if let Some(ref tag_name) = attrs.tag {
-            quote! { (#tag_name, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col))), }
+            quote! { (#tag_name, __scope.protect_raw(#tag_col)), }
         } else {
             TokenStream::new()
         };
@@ -2147,7 +2136,7 @@ fn derive_struct_dataframe(
             // pairs for auto-expand fields.
             let tag_push_pair = if let Some(ref tag_name) = attrs.tag {
                 quote! {
-                    ::std::vec::Vec::push(&mut __df_pairs, (::std::string::String::from(#tag_name), __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col))));
+                    ::std::vec::Vec::push(&mut __df_pairs, (::std::string::String::from(#tag_name), __scope.protect_raw(#tag_col)));
                 }
             } else {
                 TokenStream::new()
@@ -2350,13 +2339,6 @@ fn derive_struct_dataframe(
         });
         local
     };
-    if has_tag {
-        let local = borrow_column(
-            &format_ident!("_tag"),
-            quote! { &'static ::core::primitive::str },
-        );
-        borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #row_name_str); });
-    }
     for rf in &resolved {
         let (rust_name, tuple_index) = match rf {
             ResolvedField::Single(d) => (&d.rust_name, &d.tuple_index),
@@ -2519,18 +2501,6 @@ fn derive_struct_dataframe(
         );
     }
 
-    let tag_init = if has_tag {
-        quote! { let mut __mx_col__tag: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::with_capacity(__mx_len); }
-    } else {
-        TokenStream::new()
-    };
-
-    let tag_push = if has_tag {
-        quote! { ::std::vec::Vec::push(&mut __mx_col__tag, ::std::string::String::from(#row_name_str)); }
-    } else {
-        TokenStream::new()
-    };
-
     // Generate push statements for each resolved field
     let col_pushes: Vec<TokenStream> = resolved
         .iter()
@@ -2642,17 +2612,7 @@ fn derive_struct_dataframe(
         })
         .collect();
 
-    let tag_struct_field = if has_tag {
-        quote! { _tag: __mx_col__tag, }
-    } else {
-        TokenStream::new()
-    };
-
-    let len_struct_field = if flat_cols.is_empty()
-        && auto_expand_cols.is_empty()
-        && struct_cols.is_empty()
-        && !has_tag
-    {
+    let len_struct_field = if has_len_field {
         quote! { _len: __mx_len, }
     } else {
         TokenStream::new()
@@ -2687,15 +2647,12 @@ fn derive_struct_dataframe(
         impl #impl_generics ::core::convert::From<::std::vec::Vec<#row_name #ty_generics>> for #df_name #ty_generics #where_clause {
             fn from(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
                 let __mx_len = rows.len();
-                #tag_init
                 #(#col_vec_inits)*
                 for __mx_row in rows {
-                    #tag_push
                     #(#skip_bindings)*
                     #(#col_pushes)*
                 }
                 #df_name {
-                    #tag_struct_field
                     #len_struct_field
                     #phantom_init
                     #(#col_struct_fields),*
@@ -2723,11 +2680,8 @@ fn derive_struct_dataframe(
     // columns `Default + Send`, pre-pass columns `Clone`) is the impl's
     // conditional `where` clause, so a row shape without it is not an error:
     // `from_rows_par` falls back to `from_rows` (`from_rows_par_override`).
-    let has_par_impl = !flat_cols.is_empty()
-        || !auto_expand_cols.is_empty()
-        || has_tag
-        || has_struct
-        || has_into_list_struct;
+    let has_par_impl =
+        !flat_cols.is_empty() || !auto_expand_cols.is_empty() || has_struct || has_into_list_struct;
     let (parallel_columns_item, from_rows_par_method) = if has_par_impl {
         let mut par_bounds: Vec<(TokenStream, TokenStream)> = vec![(
             quote! { #row_name #ty_generics },
@@ -2758,11 +2712,6 @@ fn derive_struct_dataframe(
         //   - scalar / expand cols: `Default` placeholders (scatter-written in parallel)
         //   - struct / as_list-struct cols: filled in the pre-pass
         let mut par_col_decls = Vec::new();
-        if has_tag {
-            par_col_decls.push(quote! {
-                let mut __mx_col__tag: ::std::vec::Vec<::std::string::String> = ::std::vec![::std::string::String::new(); __mx_len];
-            });
-        }
         // Sequential pre-pass: struct fields.
         // Iterate resolved to pick up tuple_index for tuple-struct outers.
         for rf in &resolved {
@@ -2831,13 +2780,6 @@ fn derive_struct_dataframe(
         // Writer declarations (only for scatter-write cols — struct/as_list pre-pass
         // cols are already populated and need no ColumnWriter).
         let mut writer_decls = Vec::new();
-        if has_tag {
-            writer_decls.push(quote! {
-                let __w_tag = unsafe {
-                    ::miniextendr_api::rayon_bridge::ColumnWriter::new(&mut __mx_col__tag)
-                };
-            });
-        }
         for fc in &flat_cols {
             if fc.needs_into_list {
                 continue;
@@ -2863,12 +2805,6 @@ fn derive_struct_dataframe(
         }
 
         // Write calls per resolved field (parallel scatter-write only).
-        let tag_write = if has_tag {
-            quote! { __w_tag.write(__i, ::std::string::String::from(#row_name_str)); }
-        } else {
-            TokenStream::new()
-        };
-
         let par_write_calls: Vec<TokenStream> = resolved
             .iter()
             .map(|rf| match rf {
@@ -2980,11 +2916,6 @@ fn derive_struct_dataframe(
             .collect();
 
         // Return struct fields
-        let par_tag_field = if has_tag {
-            quote! { _tag: __mx_col__tag, }
-        } else {
-            TokenStream::new()
-        };
         let mut par_struct_fields: Vec<TokenStream> = flat_cols
             .iter()
             .map(|fc| {
@@ -3004,11 +2935,10 @@ fn derive_struct_dataframe(
             par_struct_fields.push(quote! { #name: #local });
         }
 
-        // Only emit an into_par_iter call when there are scalar/expand/tag cols
+        // Only emit an into_par_iter call when there are scalar/expand cols
         // to scatter-write; struct/as_list-only structs skip the parallel loop.
-        let has_par_cols = !flat_cols.iter().all(|fc| fc.needs_into_list)
-            || !auto_expand_cols.is_empty()
-            || has_tag;
+        let has_par_cols =
+            !flat_cols.iter().all(|fc| fc.needs_into_list) || !auto_expand_cols.is_empty();
         let par_loop = if has_par_cols {
             quote! {
                 {
@@ -3018,7 +2948,6 @@ fn derive_struct_dataframe(
                     let __mx_rows = __mx_rayon::IntoParallelIterator::into_par_iter(rows);
                     let __mx_rows = __mx_rayon::IndexedParallelIterator::enumerate(__mx_rows);
                     __mx_rayon::ParallelIterator::for_each(__mx_rows, |(__i, __row)| unsafe {
-                        #tag_write
                         #(#par_write_calls)*
                         #(#par_skip_bindings)*
                     });
@@ -3038,7 +2967,7 @@ fn derive_struct_dataframe(
                 let __mx_len = rows.len();
                 #(#par_col_decls)*
                 #par_loop
-                #df_name { #par_tag_field #phantom_init #(#par_struct_fields),* }
+                #df_name { #phantom_init #(#par_struct_fields),* }
             },
         );
         (

@@ -1046,9 +1046,8 @@ fn struct_borrow_impl_bounds_what_the_fill_clones() {
     assert!(code.contains(
         "__mx_col_note : :: std :: vec :: Vec < :: core :: option :: Option < & :: core :: primitive :: str > >"
     ));
-    assert!(code.contains(
-        "__mx_col__tag : :: std :: vec :: Vec < & 'static :: core :: primitive :: str >"
-    ));
+    assert!(!code.contains("__mx_col__tag"));
+    assert!(code.contains(":: miniextendr_api :: dataframe :: repeated_tag"));
     // The auto-expand column holds slices of the rows' containers.
     assert!(code.contains("__mx_col_rest : :: std :: vec :: Vec < & [Col] >"));
 }
@@ -1085,6 +1084,9 @@ fn enum_borrow_impl_bounds_what_the_fill_clones() {
             Empty,
         }
     });
+    assert!(
+        code.contains("pub _tag : :: std :: vec :: Vec < & 'static :: core :: primitive :: str >")
+    );
     let header = borrow_impl_header(&code, "Event");
     for ty in ["String", "Inner", "i32", "Col"] {
         assert!(header.contains(&clone_bound(ty)), "{ty}: {header}");
