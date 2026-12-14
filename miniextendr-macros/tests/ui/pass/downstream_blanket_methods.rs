@@ -44,6 +44,12 @@ trait DownstreamMethods {
 }
 impl<T: ?Sized> DownstreamMethods for T {}
 
+// A method on the owner wins over a method found by dereferencing to List.
+trait LocalListMethods {
+    fn as_sexp(&self) {}
+}
+impl LocalListMethods for miniextendr_api::BuiltList {}
+
 include!("common/every_macro.rs");
 miniextendr_api::miniextendr_init!(blanket_methods);
 

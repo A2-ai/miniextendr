@@ -1823,6 +1823,11 @@ pub struct FitResult {
 }
 ```
 
+The derive and `list!` evaluate and convert values in order. Each result gets
+its own names and class vectors. Editing the attributes in place leaves other
+results and future calls unchanged. Literal labels are cached as UTF-8 once
+per expansion, including repeated or empty names in `list!`.
+
 **Skipping fields.** `#[into_list(ignore)]` drops a field from the list. On the
 way back (`TryFromList`) an ignored field is filled with `Default::default()`,
 so its type must implement `Default`. The helper works with both

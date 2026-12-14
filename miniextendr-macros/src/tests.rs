@@ -2984,9 +2984,10 @@ fn derive_into_list_skips_ignored_tuple_fields() {
     let expanded = crate::list_derive::derive_into_list(input).unwrap();
     let s = normalize_tokens(expanded);
 
-    assert!(s.contains("_field0"));
-    assert!(s.contains("_field2"));
-    assert!(!s.contains("_field1"));
+    assert!(s.contains("into_sexp(__mx_row.0)"));
+    assert!(s.contains("into_sexp(__mx_row.2)"));
+    assert!(!s.contains("__mx_row.1"));
+    assert!(!s.contains("StaticStrings"));
 }
 
 #[test]

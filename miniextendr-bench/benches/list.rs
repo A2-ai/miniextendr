@@ -88,6 +88,12 @@ fn derive_into_list_tuple() {
     divan::black_box(list.as_sexp());
 }
 
+#[divan::bench]
+fn list_macro_named() {
+    let list = miniextendr_api::list!(a = 1i32, b = 2.0f64, c = true);
+    divan::black_box(list.as_sexp());
+}
+
 struct ProtectedSexp {
     sexp: SEXP,
 }

@@ -3165,6 +3165,9 @@ pub fn derive_altrep(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - Fields annotated `#[into_list(ignore)]` are skipped
 /// - `#[into_list(class = "a")]` / `#[into_list(class = ["a", "b"])]` on the
 ///   struct sets the list's `class` attribute to exactly those classes
+///
+/// Each result owns its names and class attributes. A returned `List` is an
+/// unrooted view. Root it before allocating in R again.
 #[proc_macro_derive(IntoList, attributes(into_list))]
 pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
@@ -3885,6 +3888,10 @@ pub fn typed_dataframe(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 ///
 /// This macro provides a convenient way to create R lists in Rust code,
 /// using R-like syntax. Values are converted to R objects via the [`IntoR`] trait.
+///
+/// Entries are evaluated and converted once, from left to right. Each list
+/// owns its names vector, including explicit empty or repeated names. Root
+/// the returned view before the next allocation in R.
 ///
 /// # Syntax
 ///

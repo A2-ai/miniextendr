@@ -1946,6 +1946,31 @@ pub fn gc_stress_toml_array() {
     let _ = bool_arr.into_sexp();
 }
 
+/// Keep fresh inputs and both levels of list metadata alive on first use.
+#[miniextendr(noexport)]
+pub fn gc_stress_static_lists() -> SEXP {
+    use miniextendr_api::list::IntoList;
+
+    #[derive(miniextendr_api::IntoList)]
+    #[into_list(class = ["mx_child", "record"])]
+    struct Child {
+        id: i32,
+        label: String,
+    }
+
+    let first = vec![3, 5].into_sexp();
+    miniextendr_api::list!(
+        "α" = first,
+        Child {
+            id: 7,
+            label: "kept".to_owned()
+        }
+        .into_list(),
+        "α" = vec![11, 13],
+    )
+    .as_sexp()
+}
+
 /// Exercise owned named-list construction and all three finishes under GC pressure.
 ///
 /// Holds growing builders, a finished data frame and a classed `BuiltList`
