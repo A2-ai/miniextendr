@@ -259,10 +259,9 @@ the older R has no route to what it returns at all (`get_connection`, the raw
 handle, is R >= 4.6 only; so are `LazyDots::state` and `DotState`, #1898),
 and never answer such a call with a run-time panic. A panic shows up only
 when a test on older R runs that exact path; a compile error shows up in any
-build against older R, with the reason and the fix in the message. Neither
-shows up on the author's R 4.6, and a compile error stops the whole package
-from installing on older R, so a package catches it by building on its
-oldest supported R in CI (#1998 would catch it locally). When the
+build against older R, with the reason and the fix in the message. Use the
+[local floor check](#checking-the-packages-r-floor) to catch that error
+on a development machine running a newer R. When the
 only route on older R is the non-API entry point itself, keep the item and
 put a marker bound on it that only the builds able to call it implement, with
 `#[diagnostic::on_unimplemented]` saying why: `RCustomConnection::build` and
@@ -283,10 +282,7 @@ known one (whether `MINIEXTENDR_LINT` is on or not). So a package writes
 declares `Depends: R (>= 4.6)` and needs no gate. A `#[miniextendr]` function
 under the cfg should be `noexport`: its wrapper exists only on R >= 4.6, and
 an `export()` written into `NAMESPACE` on R 4.6 would break an install on
-older R. An ungated call still compiles on a developer's R 4.6; on older R the
-whole package then fails to install. Build on the package's oldest
-supported R in CI to catch it; #1998 would catch it on the developer's
-machine from `DESCRIPTION`'s R floor. A crate whose build script doesn't call
+older R. A crate whose build script doesn't call
 `build_script()` (or that reaches `miniextendr-api` only through another
 crate, which gets no `DEP_*` variables) has none of these cfgs.
 
@@ -294,4 +290,31 @@ To add a version, append it to `R_VERSION_CFGS` in `miniextendr-api/build.rs`.
 Test both sides: CI runs `R CMD check` on R 4.4 and release on every PR, and
 on oldrel too on main or when the PR carries the `oldrel` label (add it to a
 PR that touches these cfgs). The lint job compiles the newest side.
+
+### Checking the package's R floor
+
+On a development machine with a newer R, run both checks from the package
+after configuring it (#1998). Pass the same `features` to both calls.
+
+```r
+minirextendr::miniextendr_configure()
+minirextendr::cargo_check()
+minirextendr::cargo_check(r_floor = TRUE)
+```
+
+The ordinary check exercises the installed R's code paths. The floor check
+reads `Depends` from `DESCRIPTION` and limits the cfgs for that invocation.
+For example, with `R (>= 4.4.1)` the compiler rejects an unguarded reference
+to `sys::R_getVarEx` even on R 4.6. Gate the reference with `#[cfg(r_4_5)]`
+and supply a fallback for older R. The check respects feature-specific
+bounds too, including the `nonapi` exception for custom connections.
+
+The floor check requires the scaffold's direct dependency named
+`miniextendr-api`. It requests `miniextendr-api/check-r-floor` so Cargo
+rejects an older dependency without this capability. The build script reads
+`MINIEXTENDR_CHECK_R_FLOOR` for that check and limits both its own cfgs and
+the cfgs passed to dependents, even on targets without an R header. A known
+build R below the requested major.minor is an error. Ordinary installations
+keep their native fast paths. Continue testing on the oldest supported R
+in CI for linking, package loading and runtime behavior.
 
