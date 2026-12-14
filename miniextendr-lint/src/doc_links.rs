@@ -1,5 +1,5 @@
 //! The doc-comment text of `#[miniextendr]` items that reaches roxygen2 as
-//! markdown, and the `pkg::topic` links inside it (MXL204).
+//! markdown, its `pkg::topic` links (MXL204) and leading function links (MXL206).
 //!
 //! The walk mirrors `miniextendr-macros/src/roxygen.rs`: leading prose comes
 //! first, then `@tag` sections. The text of a code tag (`@examples`, ...) is not
@@ -42,6 +42,8 @@ pub struct MarkdownLine {
     pub line: usize,
     /// The text, with the `@tag name` prefix removed on a tag's first line.
     pub text: String,
+    /// A code span cannot continue across a tag, a blank line or a fence.
+    pub starts_block: bool,
     /// Whether the line is leading prose (before the first `@tag`).
     pub leading_prose: bool,
 }
@@ -59,22 +61,60 @@ pub struct PkgLink {
     pub leading_prose: bool,
 }
 
-/// Every `pkg::topic` link in the markdown text of `attrs`' doc comments.
-pub fn pkg_links(attrs: &[Attribute]) -> Vec<PkgLink> {
-    let mut links = Vec::new();
-    for md in markdown_lines(attrs) {
-        for (written, target) in bracketed_targets(&md.text) {
-            if let Some(pkg) = r_package_of(target) {
-                links.push(PkgLink {
-                    line: md.line,
-                    written: written.to_string(),
-                    pkg: pkg.to_string(),
-                    leading_prose: md.leading_prose,
-                });
+/// Links found in a file's roxygen-bound doc comments.
+#[derive(Debug, Default)]
+pub struct DocLinks {
+    /// Package-qualified references anywhere on a rendered page (MXL204).
+    pub packages: Vec<PkgLink>,
+    /// Bare function links in promoted prose, as written and their line (MXL206).
+    pub prose_calls: Vec<(String, usize)>,
+}
+
+impl DocLinks {
+    /// Scan a doc block once for both rules. Only function and impl docs
+    /// promote leading prose, and an explicit `@description` replaces it.
+    pub fn collect(&mut self, attrs: &[Attribute], promotes_prose: bool) {
+        let promote = promotes_prose && !has_tag(attrs, "description");
+        let mut ticks = 0;
+        for md in markdown_lines(attrs) {
+            if md.starts_block {
+                ticks = 0;
+            }
+            for (written, target) in bracketed_targets(&md.text, &mut ticks) {
+                if md.leading_prose && promote && !written.contains("][") && is_r_call(target) {
+                    self.prose_calls.push((written.to_string(), md.line));
+                }
+                if let Some(pkg) = r_package_of(target) {
+                    self.packages.push(PkgLink {
+                        line: md.line,
+                        written: written.to_string(),
+                        pkg: pkg.to_string(),
+                        leading_prose: md.leading_prose,
+                    });
+                }
             }
         }
     }
-    links
+}
+
+/// A bare `name()` or `pkg::name()`. Reject Rust-only paths using the
+/// same package-name check as MXL204.
+fn is_r_call(target: &str) -> bool {
+    let Some(name) = target.strip_suffix("()") else {
+        return false;
+    };
+    let name = match name.rsplit_once("::") {
+        Some((_, name)) if r_package_of(target).is_some() => name,
+        Some(_) => return false,
+        None => name,
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        Some('.') if !chars.as_str().starts_with(|c: char| c.is_ascii_digit()) => {}
+        Some(c) if c.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
 }
 
 /// Whether the doc comment of `attrs` has a `@tag` line for `tag`: its first
@@ -111,6 +151,7 @@ pub fn markdown_lines(attrs: &[Attribute]) -> Vec<MarkdownLine> {
     // `None` is leading prose; `Some(true)` a tag whose text is markdown.
     let mut section: Option<bool> = None;
     let mut fence: Option<String> = None;
+    let mut starts_block = true;
     for attr in attrs {
         if !attr.path().is_ident("doc") {
             continue;
@@ -126,16 +167,20 @@ pub fn markdown_lines(attrs: &[Attribute]) -> Vec<MarkdownLine> {
             continue;
         };
         let first_line = attr.span().start().line;
-        for (offset, raw) in lit.value().lines().enumerate() {
+        for (offset, raw) in lit.value().split('\n').enumerate() {
             let trimmed = raw.trim_start();
             if let Some(open) = &fence {
-                if trimmed.starts_with(open.as_str()) {
+                if trimmed.starts_with(open.as_str())
+                    && trimmed.trim_start_matches(&open[..1]).trim().is_empty()
+                {
                     fence = None;
                 }
                 continue;
             }
             if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                fence = Some(trimmed[..3].to_string());
+                let run = trimmed.len() - trimmed.trim_start_matches(&trimmed[..1]).len();
+                fence = Some(trimmed[..run].to_string());
+                starts_block = true;
                 continue;
             }
             let mut text = raw;
@@ -146,14 +191,17 @@ pub fn markdown_lines(attrs: &[Attribute]) -> Vec<MarkdownLine> {
                     .find(|c: char| !c.is_ascii_alphanumeric())
                     .unwrap_or(rest.len());
                 section = Some(MULTILINE_TAGS.contains(&&rest[..name_end]));
+                starts_block = true;
                 text = &rest[name_end..];
             }
             if section != Some(false) {
                 out.push(MarkdownLine {
                     line: first_line + offset,
                     text: text.to_string(),
+                    starts_block,
                     leading_prose: section.is_none(),
                 });
+                starts_block = text.trim().is_empty();
             }
         }
     }
@@ -166,15 +214,26 @@ pub fn markdown_lines(attrs: &[Attribute]) -> Vec<MarkdownLine> {
 /// (`sanitize_roxygen_links`): code spans and `\[` are skipped, an inline
 /// `[text](dest)` is no R link, `[text][target]` has its own target and
 /// `[target]` is its own.
-fn bracketed_targets(s: &str) -> Vec<(&str, &str)> {
+fn bracketed_targets<'a>(s: &'a str, ticks: &mut usize) -> Vec<(&'a str, &'a str)> {
     let bytes = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    let mut in_code = false;
     while i < s.len() {
         match bytes[i] {
-            b'`' => in_code = !in_code,
-            b'[' if !in_code && !(i > 0 && bytes[i - 1] == b'\\') => {
+            b'`' => {
+                // A code span can cross a line and closes with the same run length.
+                let start = i;
+                while bytes.get(i) == Some(&b'`') {
+                    i += 1;
+                }
+                if *ticks == 0 {
+                    *ticks = i - start;
+                } else if *ticks == i - start {
+                    *ticks = 0;
+                }
+                continue;
+            }
+            b'[' if *ticks == 0 && !(i > 0 && bytes[i - 1] == b'\\') => {
                 if let Some(close_rel) = s[i + 1..].find(']') {
                     let close = i + 1 + close_rel;
                     let inner = &s[i + 1..close];
@@ -187,7 +246,7 @@ fn bracketed_targets(s: &str) -> Vec<(&str, &str)> {
                                 i = end;
                                 continue;
                             }
-                            out.push((&s[i..close + 1], inner));
+                            // An unfinished reference still isn't a bare link.
                         }
                         _ => out.push((&s[i..close + 1], inner)),
                     }

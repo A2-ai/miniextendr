@@ -114,7 +114,13 @@ spans and fenced blocks are left alone, except rustdoc's inline form
 of an explicit tag (`@description`, `@details`, `@param`, ...) keeps its
 links, except the [rustdoc-only](#rustdoc-only-links) ones.
 
-A crate whose doc comments are written for R first sets the default once:
+When the crate leaves `roxygen_prose_links` unset, the build-time lint
+MXL206 points out each bare `[name()]` or `[pkg::name()]` that loses its link
+as leading prose becomes `@description`. To keep the links for one item, put
+its prose under an explicit `@description`. If these links are meant for
+rustdoc, set `"strip"` explicitly to silence the note.
+
+To keep the links throughout the crate, set `"keep"` in `Cargo.toml`.
 
 ```toml
 [package.metadata.miniextendr]
@@ -136,10 +142,9 @@ crate's leading prose but the [rustdoc-only](#rustdoc-only-links) ones is then
 roxygen2's to resolve, so a rustdoc link written in one of roxygen2's own
 forms (`` [`RustType`] ``, `` [`Type::method`] ``) is a roxygen2 warning there
 ("could not resolve link", "refers to un-installed package"). Give it a
-rustdoc-only target or move it to a rustdoc-only line (both below). To keep
-the links of one block without the crate setting, write its prose under an
-explicit `@description`. The key must be `"strip"` or `"keep"`, set once;
-anything else is a compile error (see [MACRO_ERRORS.md](MACRO_ERRORS.md)).
+rustdoc-only target or move it to a rustdoc-only line (both below). The key
+must be `"strip"` or `"keep"`, set once. Anything else is a compile error
+(see [MACRO_ERRORS.md](MACRO_ERRORS.md)).
 
 A block that renders no help page (`noexport` without `internal`, or an
 explicit `@noRd`; on an impl block, its methods too) keeps no links whatever

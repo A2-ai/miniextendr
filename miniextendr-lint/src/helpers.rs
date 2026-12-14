@@ -68,6 +68,8 @@ pub struct MiniextendrImplAttrs {
     pub noexport: bool,
     /// Has `strict` flag
     pub strict: bool,
+    /// The wrapper omits this method or supplies `doc = ...` in place of its docs.
+    pub omit_doc_comment: bool,
 }
 
 /// The class-system identifiers an impl-level `#[miniextendr(...)]` names.
@@ -107,6 +109,12 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                     result.internal = true;
                 } else if part == "noexport" {
                     result.noexport = true;
+                } else if part == "skip"
+                    || part
+                        .split_once('=')
+                        .is_some_and(|(key, _)| key.trim() == "doc")
+                {
+                    result.omit_doc_comment = true;
                 } else if part == "strict" {
                     result.strict = true;
                 } else if !part.contains('=') || part.contains('(') {
@@ -121,6 +129,12 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                         .unwrap_or(part);
                     if CLASS_SYSTEMS.contains(&base) {
                         result.class_system = Some(base.to_string());
+                        if let Some((_, opts)) =
+                            part.strip_suffix(')').and_then(|s| s.split_once('('))
+                            && split_top_level_commas(opts).any(|opt| opt.trim() == "ignore")
+                        {
+                            result.omit_doc_comment = true;
+                        }
                     }
                 }
             }
