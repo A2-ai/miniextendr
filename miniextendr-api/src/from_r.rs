@@ -1228,10 +1228,16 @@ pub trait TryFromSexp: Sized {
     /// arm, and the types that wrap one conversion (`Option<Either<..>>`,
     /// `Missing`, `Result<_, ()>`, `Nullable`, `#[derive(TryFromSexp)]`
     /// newtypes) forward it, with [`__mx_materialize`](Self::__mx_materialize).
+    /// Tuples and maps, including those inside lists, prepare each child
+    /// under the call root so their selected inputs survive until the call.
     /// Runs on R's main thread inside the wrapper's unwind protection; the
     /// argument is rooted by the call. Not public API.
     #[doc(hidden)]
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if Self::NATIVE_BORROW.is_none() {
             prepared::Prepared::from_result(Self::try_from_sexp(sexp))
         } else {
@@ -1399,6 +1405,13 @@ where
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
     type Error = <Vec<T> as TryFromSexp>::Error;
+
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        Vec::<T>::__mx_prepare(root).map(Vec::into_boxed_slice, |e| e)
+    }
 
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1673,7 +1686,11 @@ where
         Ok(unsafe { sexp.as_slice_unchecked::<T>() })
     }
 
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         prepared::native_leaf(native_slice_type::<T>(sexp))
     }
 }
@@ -1715,7 +1732,11 @@ where
         Ok(unsafe { r_slice_mut(ptr, len) })
     }
 
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         prepared::native_leaf(native_slice_type::<T>(sexp))
     }
 }
@@ -1748,7 +1769,11 @@ where
         Ok(Some(slice))
     }
 
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return prepared::Prepared::Ready(None);
         }
@@ -1784,7 +1809,11 @@ where
         Ok(Some(slice))
     }
 
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return prepared::Prepared::Ready(None);
         }
@@ -1843,11 +1872,15 @@ where
         Ok(Ok(value))
     }
 
-    fn __mx_prepare(sexp: SEXP) -> prepared::Prepared<Self> {
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let sexp = root.get();
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return prepared::Prepared::Ready(Err(()));
         }
-        T::__mx_prepare(sexp).map(Ok, Into::into)
+        T::__mx_prepare(root).map(Ok, Into::into)
     }
 
     fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, Self::Error> {
@@ -1960,6 +1993,13 @@ where
 
     type Error = SexpError;
 
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        prepared::optional::<Vec<T>>(root)
+    }
+
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -1993,6 +2033,11 @@ macro_rules! impl_option_map_try_from_sexp {
             crate::from_r::forward_call_witness!($map_ty<String, V>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 <$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW;
+
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+            where Self: 'call {
+                prepared::optional::<$map_ty<String, V>>(root)
+            }
 
             type Error = SexpError;
             #[inline]
@@ -2063,6 +2108,15 @@ impl_option_set_try_from_sexp!(
 /// Conversion methods for a vector whose rows are separate R objects.
 macro_rules! list_element_conversions {
     ($elem:ty, $nullable:literal, $position:literal) => {
+        fn __mx_prepare<'call>(
+            root: $crate::Root<'call>,
+        ) -> $crate::from_r::prepared::Prepared<'call, Self>
+        where
+            Self: 'call,
+        {
+            $crate::from_r::prepared::rows::<$elem>(root, $position)
+        }
+
         fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
             Self::__mx_try_from_sexp_with_check(sexp, &$crate::from_r::no_element_check)
         }
@@ -2712,6 +2766,20 @@ pub(crate) unsafe fn scalar_charsxp_unchecked(sexp: SEXP) -> Result<SEXP, SexpEr
     Ok(unsafe { sexp.string_elt_unchecked(0) })
 }
 
+/// Check a list before a positional or named conversion.
+pub(crate) fn vecsxp_len(sexp: SEXP) -> Result<usize, SexpError> {
+    let actual = sexp.type_of();
+    if actual != SEXPTYPE::VECSXP {
+        return Err(SexpTypeError {
+            expected: SEXPTYPE::VECSXP,
+            actual,
+        }
+        .into());
+    }
+
+    Ok(sexp.len())
+}
+
 /// Shared SEXP-dispatch shell for the VECSXP (list) walk.
 ///
 /// List-side counterpart of [`from_numeric_vec_with`] / [`map_strsxp_with`]:
@@ -2724,16 +2792,7 @@ pub(crate) fn map_vecsxp_with<U>(
     sexp: SEXP,
     mut map: impl FnMut(usize, SEXP) -> Result<U, SexpError>,
 ) -> Result<Vec<U>, SexpError> {
-    let actual = sexp.type_of();
-    if actual != SEXPTYPE::VECSXP {
-        return Err(SexpTypeError {
-            expected: SEXPTYPE::VECSXP,
-            actual,
-        }
-        .into());
-    }
-
-    let len = sexp.len();
+    let len = vecsxp_len(sexp)?;
     let mut result = Vec::with_capacity(len);
     for i in 0..len {
         let elem = sexp.vector_elt(i as crate::R_xlen_t);

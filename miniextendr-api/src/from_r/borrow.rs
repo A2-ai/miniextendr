@@ -1,7 +1,12 @@
 //! Native vector borrow metadata and pre-conversion alias checks.
 
+use super::prepared::Input;
 use crate::gc_protect::ProtectScope;
 use crate::{R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE, SexpExt};
+
+/// A container's prepared borrows in element order. Each input is the one
+/// its conversion will use, even for an uncached ALTREP list element.
+type Selected<'a> = Option<&'a [Input<'a>]>;
 
 /// Byte addresses used only for overlap checks. Conversions retain their
 /// original typed pointers for creating references after preflight.
@@ -147,17 +152,25 @@ impl NativeBorrow {
         }
     }
 
-    /// Whether `borrow` is an `Either` at the argument's top level: the shape
-    /// a generated wrapper prepares to learn which arm converts. An `Either`
-    /// inside a list or tuple is checked against both arms.
+    /// Whether any conversion here may need to select an `Either` arm.
+    /// Homogeneous list levels keep the element's shape. A choice argument
+    /// already has its arm picked by the input type.
     pub const fn selects(borrow: Option<Self>) -> bool {
-        matches!(
-            borrow,
-            Some(Self {
-                shape: BorrowShape::Either(_),
-                list_depth: 0,
-            })
-        )
+        let Some(borrow) = borrow else { return false };
+        match borrow.shape {
+            BorrowShape::Either(_) => true,
+            BorrowShape::Tuple(fields) => {
+                let mut i = 0;
+                while i < fields.len() {
+                    if Self::selects(fields[i]) {
+                        return true;
+                    }
+                    i += 1;
+                }
+                false
+            }
+            BorrowShape::Vector { .. } | BorrowShape::ChoiceOr(_) => false,
+        }
     }
 
     /// Forward an element conversion through one R list level.
@@ -316,10 +329,26 @@ pub unsafe fn assert_no_aliases<const N: usize>(
     args: [(SEXP, &str); N],
     borrows: [Option<NativeBorrow>; N],
 ) {
+    unsafe { assert_prepared(args, borrows, [None; N]) }
+}
+
+/// The second pass of a wrapper's alias check. When a container was prepared,
+/// visit the inputs retained by its elements instead of both possible arms.
+///
+/// # Safety
+///
+/// As for [`assert_no_aliases`]. A selected input must be the one that the
+/// prepared conversion will use and must stay rooted throughout the call.
+#[doc(hidden)]
+pub unsafe fn assert_prepared<const N: usize>(
+    args: [(SEXP, &str); N],
+    borrows: [Option<NativeBorrow>; N],
+    selected: [Selected<'_>; N],
+) {
     let mut errors = Vec::new();
     unsafe {
-        for_each_conflict(&args, &borrows, false, |i, j| {
-            errors.push(message(&args, &borrows, i, j))
+        for_each_conflict(&args, &borrows, &selected, false, |i, j| {
+            errors.push(message(&args, &borrows, &selected, i, j))
         })
     };
     assert!(
@@ -332,11 +361,11 @@ pub unsafe fn assert_no_aliases<const N: usize>(
 /// The first pass of a generated wrapper's alias check (#1504).
 ///
 /// Checks `borrows` as [`assert_no_aliases`] does, taking both arms of every
-/// `Either`. A conflict that involves an argument whose top level is an
+/// `Either`. A conflict that involves an argument containing an
 /// `Either` ([`NativeBorrow::selects`]) may vanish once that argument's arm is
 /// known, so it raises nothing and marks the argument instead. Returns the
 /// marked arguments: the wrapper prepares them, replaces their metadata with
-/// what the prepared conversion borrows, and calls [`assert_no_aliases`],
+/// what the prepared conversion borrows, and calls [`assert_prepared`],
 /// which then reports every conflict that remains. With nothing marked, every
 /// conflict found has already been raised.
 ///
@@ -351,7 +380,7 @@ pub unsafe fn assert_or_select<const N: usize>(
     let mut select = [false; N];
     let mut errors = Vec::new();
     unsafe {
-        for_each_conflict(&args, &borrows, true, |i, j| {
+        for_each_conflict(&args, &borrows, &[None; N], true, |i, j| {
             let (si, sj) = (
                 NativeBorrow::selects(borrows[i]),
                 NativeBorrow::selects(borrows[j]),
@@ -360,7 +389,7 @@ pub unsafe fn assert_or_select<const N: usize>(
                 select[i] |= si;
                 select[j] |= sj;
             } else {
-                errors.push(message(&args, &borrows, i, j));
+                errors.push(message(&args, &borrows, &[None; N], i, j));
             }
         })
     };
@@ -383,6 +412,7 @@ pub unsafe fn assert_or_select<const N: usize>(
 unsafe fn for_each_conflict<const N: usize>(
     args: &[(SEXP, &str); N],
     borrows: &[Option<NativeBorrow>; N],
+    selected: &[Selected<'_>; N],
     preparing: bool,
     mut found: impl FnMut(usize, usize),
 ) {
@@ -394,22 +424,26 @@ unsafe fn for_each_conflict<const N: usize>(
             if !a.conflicts_with(b) || (same_arg && !a.needs_internal_check()) {
                 continue;
             }
-            let may_select =
-                preparing && (NativeBorrow::selects(Some(a)) || NativeBorrow::selects(Some(b)));
+            let select_a = NativeBorrow::selects(Some(a));
+            let select_b = NativeBorrow::selects(Some(b));
             let mut path_a = Vec::new();
             let mut path_b = Vec::new();
             let aliases = unsafe {
-                visit_leaves(
+                visit_argument(
                     args[i].0,
                     a,
+                    selected[i],
+                    select_a,
                     &mut path_a,
                     &mut |leaf_a, indices_a, borrow_a| {
-                        visit_leaves(
+                        visit_argument(
                             args[j].0,
                             b,
+                            selected[j],
+                            select_b,
                             &mut path_b,
                             &mut |leaf_b, indices_b, borrow_b| {
-                                if (same_arg && indices_a >= indices_b)
+                                if (same_arg && !check_pair(indices_a, indices_b, selected[i]))
                                     || !borrow_a.conflicts_with(borrow_b)
                                 {
                                     return false;
@@ -420,9 +454,9 @@ unsafe fn for_each_conflict<const N: usize>(
                                 if !leaf_a.is_altrep() && !leaf_b.is_altrep() {
                                     return false;
                                 }
-                                // A top-level Either may select an owned arm. Defer pointer
+                                // An Either may select an owned arm. Defer pointer
                                 // requests until preparation establishes which arms borrow.
-                                if may_select {
+                                if preparing && (select_a || select_b) {
                                     return true;
                                 }
                                 match (borrow_a.buffer_range(leaf_a), borrow_b.buffer_range(leaf_b))
@@ -442,10 +476,24 @@ unsafe fn for_each_conflict<const N: usize>(
     }
 }
 
+/// Check each pair of positions in an argument once. An undecided
+/// container and its fallback are alternatives, so their inputs cannot
+/// borrow together. The fallback's own positions still meet one another.
+fn check_pair(a: &[R_xlen_t], b: &[R_xlen_t], selected: Selected<'_>) -> bool {
+    if a >= b {
+        return false;
+    }
+    let Some(inputs) = selected else { return true };
+    let first = usize::try_from(a[0]).unwrap();
+    let second = usize::try_from(b[0]).unwrap();
+    first == second || second - first > inputs[second].excludes_previous
+}
+
 /// The error for a conflict between arguments `i` and `j`.
 fn message<const N: usize>(
     args: &[(SEXP, &str); N],
     borrows: &[Option<NativeBorrow>; N],
+    selected: &[Selected<'_>; N],
     i: usize,
     j: usize,
 ) -> String {
@@ -460,16 +508,44 @@ fn message<const N: usize>(
             "parameters `{name_a}` and `{name_b}` borrow the same non-empty R object or overlapping native storage, and at least one borrows it mutably. Pass independent vectors"
         )
     };
-    if [borrows[i], borrows[j]]
-        .into_iter()
-        .flatten()
-        .any(NativeBorrow::has_either)
-    {
+    if [i, j].into_iter().any(|k| match selected[k] {
+        Some(inputs) => inputs
+            .iter()
+            .any(|input| input.excludes_previous > 0 || input.borrow.has_either()),
+        None => borrows[k].is_some_and(NativeBorrow::has_either),
+    }) {
         message.push_str(
             " (an `Either` whose arm is not known before conversion is checked against both arms)",
         );
     }
     message
+}
+
+/// The original walk for an ordinary argument, or the selected inputs of
+/// a prepared container. Positions distinguish different elements even when
+/// they refer to the same R object. Arms of one element share a position.
+#[inline]
+unsafe fn visit_argument(
+    sexp: SEXP,
+    borrow: NativeBorrow,
+    selected: Selected<'_>,
+    require_stable: bool,
+    path: &mut Vec<R_xlen_t>,
+    visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
+) -> bool {
+    let Some(inputs) = selected else {
+        return unsafe { visit_leaves(sexp, borrow, require_stable, path, visit) };
+    };
+    for (index, input) in inputs.iter().enumerate() {
+        path.push(R_xlen_t::try_from(index).unwrap());
+        let found =
+            unsafe { visit_leaves(input.root.get(), input.borrow, require_stable, path, visit) };
+        path.pop();
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// Keep each current ALTREP/list element rooted while the other argument is
@@ -482,6 +558,7 @@ fn message<const N: usize>(
 unsafe fn visit_leaves(
     sexp: SEXP,
     borrow: NativeBorrow,
+    require_stable: bool,
     path: &mut Vec<R_xlen_t>,
     visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
 ) -> bool {
@@ -492,7 +569,7 @@ unsafe fn visit_leaves(
             && borrow.accepts_length(sexp.xlength())
             && visit(sexp, path, borrow);
     }
-    unsafe { visit_nested(sexp, borrow, path, visit) }
+    unsafe { visit_nested(sexp, borrow, require_stable, path, visit) }
 }
 
 /// [`visit_leaves`] for a list, a tuple or an `Either`.
@@ -500,6 +577,7 @@ unsafe fn visit_leaves(
 unsafe fn visit_nested(
     sexp: SEXP,
     borrow: NativeBorrow,
+    require_stable: bool,
     path: &mut Vec<R_xlen_t>,
     visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
 ) -> bool {
@@ -511,20 +589,28 @@ unsafe fn visit_nested(
                 return arms
                     .iter()
                     .flatten()
-                    .any(|arm| unsafe { visit_leaves(sexp, *arm, path, visit) });
+                    .any(|arm| unsafe { visit_leaves(sexp, *arm, require_stable, path, visit) });
             }
             BorrowShape::ChoiceOr(right) => {
                 if sexp.type_of() == SEXPTYPE::STRSXP || sexp.is_factor() {
                     return false;
                 }
-                return right
-                    .is_some_and(|right| unsafe { visit_leaves(sexp, right, path, visit) });
+                return right.is_some_and(|right| unsafe {
+                    visit_leaves(sexp, right, require_stable, path, visit)
+                });
             }
             BorrowShape::Tuple(_) => {}
         }
     }
     if sexp.type_of() != SEXPTYPE::VECSXP {
         return false;
+    }
+    // A list accessor may return a different child each time. First pass:
+    // prepare once and retain each child. Second pass: if an undecided
+    // arm still needs to read a list, its children have no stable identity
+    // to check. Keep that conflict instead of checking a temporary copy.
+    if require_stable && sexp.is_altrep() {
+        return true;
     }
     let length = sexp.xlength();
     if borrow.list_depth == 0
@@ -552,7 +638,7 @@ unsafe fn visit_nested(
         let scope = unsafe { ProtectScope::new() };
         let child = unsafe { scope.protect(sexp.vector_elt(index)).get() };
         path.push(index);
-        let found = unsafe { visit_leaves(child, child_borrow, path, visit) };
+        let found = unsafe { visit_leaves(child, child_borrow, require_stable, path, visit) };
         path.pop();
         if found {
             return true;

@@ -231,7 +231,7 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
                     },
                     quote! {
                         if let ::core::result::Result::Err(e) =
-                            <Self as ::miniextendr_api::TryFromSexpElement>::check_sexp(sexp)
+                            <Self as ::miniextendr_api::TryFromSexpElement>::check_sexp(::miniextendr_api::Root::get(&sexp))
                         {
                             return ::miniextendr_api::from_r::prepared::Prepared::Failed(e);
                         }
@@ -251,6 +251,16 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
                 )
             }
         };
+
+    // A method lifetime cannot shadow one of the newtype's lifetimes.
+    let mut call = syn::Lifetime::new("'__mx_call", proc_macro2::Span::call_site());
+    while input
+        .generics
+        .lifetimes()
+        .any(|p| crate::naming::unraw(&p.lifetime.ident) == call.ident)
+    {
+        call.ident = quote::format_ident!("{}_", call.ident);
+    }
 
     // `__mx_has_na` forwards too, so `no_na` on a newtype of a reading marker
     // (`struct Dose(AsNumeric)`) refuses what the marker reads as `NA`. So
@@ -285,9 +295,10 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
             unsafe fn try_from_sexp_unchecked(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, #error> {
                 #try_from_unchecked
             }
-            fn __mx_prepare(
-                sexp: ::miniextendr_api::SEXP,
-            ) -> ::miniextendr_api::from_r::prepared::Prepared<Self> {
+            fn __mx_prepare<#call>(
+                sexp: ::miniextendr_api::Root<#call>,
+            ) -> ::miniextendr_api::from_r::prepared::Prepared<#call, Self>
+            where Self: #call {
                 #prepare
             }
             fn __mx_materialize(

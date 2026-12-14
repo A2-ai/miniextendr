@@ -1175,11 +1175,20 @@ against both arms), a nested `Either`, a `match_arg` / `choices`
 default methods an impl inherits. A preparation's conversion error is reported
 where the argument converts, so argument errors keep their order, but a warning
 it defers or a panic it raises happens during the check, before the arguments
-ahead of it convert. An `Either` inside a tuple or map is still checked against both arms,
-which can refuse a call whose arms would not alias; the message says so
-([#2340](https://github.com/A2-ai/miniextendr/issues/2340)). A hand-written
+ahead of it convert.
+
+Tuple fields and map values select their arms independently, including in
+nested lists of those containers (#2340). For example, with
+`a: (Either<i32, &mut i32>, String)` and `b: &i32`, the call
+`pick(list(x, "s"), x)` accepts an integer scalar `x` because the first field
+copies it. A map of `Either<i32, &mut [i32]>` may likewise copy one scalar
+and borrow another, longer vector. Each borrowed element is still checked
+against every other element and argument before the call. A hand-written
 `TryFromSexp` for a type that wraps a borrowing `Either` is checked against both
 arms unless it forwards the hidden `__mx_prepare` / `__mx_materialize` hooks.
+An ALTREP list can supply a new object on each access. Preparation keeps
+the exact children the check inspected. If an undecided arm still needs to
+read such a list, the wrapper cannot rule out aliasing and refuses the borrow.
 
 The wrapper checks object identity first. When a distinct ALTREP vector is
 involved, it compares the byte ranges the native conversions will borrow.

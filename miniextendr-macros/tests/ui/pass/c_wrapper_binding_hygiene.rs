@@ -40,6 +40,14 @@ impl Builder {
     }
 }
 
+// The preparation method needs a fresh lifetime and must not introduce
+// a parameter that shadows an item named `root` (#2340).
+#[allow(non_camel_case_types)]
+struct root;
+
+#[derive(miniextendr_api::TryFromSexp)]
+struct Pair<'__mx_call, '__mx_call_>((&'__mx_call i32, &'__mx_call_ i32));
+
 // The alias check of an `Either` argument (#1504) binds its prepared state,
 // borrows, arguments and selection: none may capture a parameter.
 #[miniextendr]
@@ -49,13 +57,15 @@ pub fn either_preflight(
     __miniextendr_native_borrows: &i32,
     __miniextendr_native_args: i32,
     __miniextendr_select: i32,
+    __mx_preparation_roots: i32,
+    __mx_selected_inputs: i32,
 ) -> i32 {
     let a = match a {
         miniextendr_api::either_impl::Either::Left(n) => n,
         miniextendr_api::either_impl::Either::Right(r) => *r,
     };
     __mx_prepared_a + a + __miniextendr_native_borrows + __miniextendr_native_args
-        + __miniextendr_select
+        + __miniextendr_select + __mx_preparation_roots + __mx_selected_inputs
 }
 
 // The generated Dots owner must not replace the scalar parameter.

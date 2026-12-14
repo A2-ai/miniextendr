@@ -51,7 +51,8 @@
 
 pub use indexmap::IndexMap;
 
-use crate::from_r::{SexpError, SexpTypeError, TryFromSexp, charsxp_to_string_lossy};
+use crate::from_r::prepared::{Elements, Prepared};
+use crate::from_r::{SexpError, TryFromSexp, charsxp_to_string_lossy, vecsxp_len};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
 use crate::sys::Rf_allocVector;
@@ -76,49 +77,78 @@ where
     }
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::VECSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::VECSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let len = sexp.len();
+        let len = vecsxp_len(sexp)?;
         let mut map = IndexMap::with_capacity(len);
-
-        // Get names attribute (may be NULL if no names)
-        let names_sexp = sexp.get_names();
-        // Only use names if present and length matches the list length
-        let has_names = names_sexp != SEXP::nil() && names_sexp.len() == len;
-
-        for i in 0..len {
-            // Get name for this element
-            let name = if has_names {
-                let name_charsxp = names_sexp.string_elt(i as R_xlen_t);
-                // NA, missing, or empty name -> generate auto name. Non-UTF-8
-                // bytes are lossily decoded rather than falling back.
-                match unsafe { charsxp_to_string_lossy(name_charsxp) } {
-                    Some(s) if !s.is_empty() => s,
-                    _ => format!("V{}", i + 1),
-                }
-            } else {
-                // No names attribute -> generate auto name
-                format!("V{}", i + 1)
-            };
-
-            // Get and convert element
-            let elem_sexp = sexp.vector_elt(i as R_xlen_t);
-            let value = T::try_from_sexp(elem_sexp).map_err(|e| {
-                SexpError::InvalidValue(format!("failed to convert element '{}': {}", name, e))
-            })?;
-
+        visit_indexed_values(sexp, len, |name, elem| {
+            let value = T::try_from_sexp(elem).map_err(|e| element_error(&name, &e))?;
             map.insert(name, value);
-        }
-
+            Ok(())
+        })?;
         Ok(map)
     }
+
+    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    where
+        Self: 'call,
+    {
+        let mut elements = Elements::default();
+        let mut entries = Vec::new();
+        let status = vecsxp_len(root.get()).and_then(|len| {
+            entries.reserve_exact(len);
+            visit_indexed_values(root.get(), len, |name, elem| {
+                let value = elements
+                    .read::<T>(root, elem)
+                    .map_err(|e| element_error(&name, &e))?;
+                entries.push((name, value));
+                Ok(())
+            })
+        });
+        elements.sequence(status, move || {
+            entries
+                .into_iter()
+                .map(|(name, value)| {
+                    let value = value.finish().map_err(|e| element_error(&name, &e))?;
+                    Ok((name, value))
+                })
+                .collect()
+        })
+    }
+}
+
+fn element_error(name: &str, error: &SexpError) -> SexpError {
+    SexpError::InvalidValue(format!("failed to convert element '{name}': {error}"))
+}
+
+fn visit_indexed_values(
+    sexp: SEXP,
+    len: usize,
+    mut read: impl FnMut(String, SEXP) -> Result<(), SexpError>,
+) -> Result<(), SexpError> {
+    // Get names attribute (may be NULL if no names)
+    let names_sexp = sexp.get_names();
+    // Only use names if present and length matches the list length
+    let has_names = names_sexp != SEXP::nil() && names_sexp.len() == len;
+
+    for i in 0..len {
+        // Get name for this element
+        let name = if has_names {
+            let name_charsxp = names_sexp.string_elt(i as R_xlen_t);
+            // NA, missing, or empty name -> generate auto name. Non-UTF-8
+            // bytes are lossily decoded rather than falling back.
+            match unsafe { charsxp_to_string_lossy(name_charsxp) } {
+                Some(s) if !s.is_empty() => s,
+                _ => format!("V{}", i + 1),
+            }
+        } else {
+            // No names attribute -> generate auto name
+            format!("V{}", i + 1)
+        };
+
+        // Get and convert element
+        let elem_sexp = sexp.vector_elt(i as R_xlen_t);
+        read(name, elem_sexp)?;
+    }
+    Ok(())
 }
 // endregion
 

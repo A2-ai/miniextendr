@@ -16,8 +16,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::from_r::prepared::{Elements, Prepared};
 use crate::from_r::{
-    SexpError, SexpTypeError, TryFromSexp, map_vecsxp_with, name_refusal, try_charsxp_to_str,
+    SexpError, TryFromSexp, map_vecsxp_with, name_refusal, try_charsxp_to_str, vecsxp_len,
 };
 use crate::{RLogical, SEXP, SEXPTYPE, SexpExt};
 
@@ -40,7 +41,29 @@ macro_rules! impl_map_try_from_sexp {
             }
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                named_list_to_map(sexp, $create)
+                let len = vecsxp_len(sexp)?;
+                let mut map = ($create)(len);
+                visit_named_values(sexp, len, |key, elem| {
+                    map.insert(key, V::try_from_sexp(elem).map_err(Into::into)?);
+                    Ok(())
+                })?;
+                Ok(map)
+            }
+
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where Self: 'call {
+                let mut elements = Elements::default();
+                let mut entries = Vec::new();
+                let status = vecsxp_len(root.get()).and_then(|len| {
+                    entries.reserve_exact(len);
+                    visit_named_values(root.get(), len, |key, elem| {
+                        entries.push((key, elements.read::<V>(root, elem)?));
+                        Ok(())
+                    })
+                });
+                elements.sequence(status, move || entries.into_iter()
+                    .map(|(key, value)| Ok((key, value.finish()?)))
+                    .collect())
             }
         }
     };
@@ -49,7 +72,7 @@ macro_rules! impl_map_try_from_sexp {
 impl_map_try_from_sexp!(
     /// Convert R named list (VECSXP) to HashMap<String, V>.
     ///
-    /// See `named_list_to_map` for NA/empty name handling (elements with NA/empty
+    /// See `visit_named_values` for NA/empty name handling (elements with NA/empty
     /// names map to key `""` and may silently overwrite each other).
     HashMap,
     HashMap::with_capacity
@@ -57,7 +80,7 @@ impl_map_try_from_sexp!(
 impl_map_try_from_sexp!(
     /// Convert R named list (VECSXP) to BTreeMap<String, V>.
     ///
-    /// See `named_list_to_map` for NA/empty name handling (elements with NA/empty
+    /// See `visit_named_values` for NA/empty name handling (elements with NA/empty
     /// names map to key `""` and may silently overwrite each other).
     BTreeMap,
     |_| BTreeMap::new()
@@ -86,25 +109,11 @@ impl_map_try_from_sexp!(
 ///
 /// If you need all elements regardless of names, use `Vec<(String, V)>` instead,
 /// or convert the list to a vector first.
-fn named_list_to_map<V, M, F>(sexp: SEXP, create_map: F) -> Result<M, SexpError>
-where
-    V: TryFromSexp,
-    V::Error: Into<SexpError>,
-    M: Extend<(String, V)>,
-    F: FnOnce(usize) -> M,
-{
-    let actual = sexp.type_of();
-    if actual != SEXPTYPE::VECSXP {
-        return Err(SexpTypeError {
-            expected: SEXPTYPE::VECSXP,
-            actual,
-        }
-        .into());
-    }
-
-    let len = sexp.len();
-    let mut map = create_map(len);
-
+fn visit_named_values(
+    sexp: SEXP,
+    len: usize,
+    mut read: impl FnMut(String, SEXP) -> Result<(), SexpError>,
+) -> Result<(), SexpError> {
     // Get names attribute
     let names = sexp.get_names();
     let has_names = names.type_of() == SEXPTYPE::STRSXP && names.len() == len;
@@ -133,11 +142,9 @@ where
         }
 
         let elem = sexp.vector_elt(i as crate::R_xlen_t);
-        let value = V::try_from_sexp(elem).map_err(|e| e.into())?;
-        map.extend(std::iter::once((key, value)));
+        read(key, elem)?;
     }
-
-    Ok(map)
+    Ok(())
 }
 
 macro_rules! impl_vec_map_try_from_sexp {
@@ -150,10 +157,27 @@ macro_rules! impl_vec_map_try_from_sexp {
             crate::from_r::forward_call_witness!($map_ty<String, V>);
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = crate::from_r::NativeBorrow::in_list(<$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW);
 
-    type Error = SexpError;
+            type Error = SexpError;
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 list_to_vec_of_maps::<$map_ty<String, V>>(sexp)
+            }
+
+            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            where Self: 'call {
+                let mut elements = Elements::default();
+                let mut rows = Vec::new();
+                let status = vecsxp_len(root.get()).and_then(|len| {
+                    rows.reserve_exact(len);
+                    for i in 0..len {
+                        let elem = root.get().vector_elt(crate::R_xlen_t::try_from(i).unwrap());
+                        rows.push(elements.read::<$map_ty<String, V>>(root, elem)?);
+                    }
+                    Ok(())
+                });
+                elements.sequence(status, move || rows.into_iter()
+                    .map(crate::from_r::prepared::Element::finish)
+                    .collect())
             }
         }
     };

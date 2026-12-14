@@ -40,6 +40,72 @@ fn native_list_children_survive_later_uncached_elt_calls_and_gc() {
     });
 }
 
+#[cfg(feature = "either")]
+#[test]
+fn prepared_map_uses_the_same_transient_children_for_check_and_conversion() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::either_impl::Either;
+    use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared};
+    use miniextendr_api::from_r::prepared::convert;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        type Values = std::collections::BTreeMap<String, Either<i32, &'static mut [i32]>>;
+        let scope = ProtectScope::new();
+        let root = scope.protect(TransientList.into_sexp());
+        let args = [(root.get(), "values")];
+        let declared = Values::NATIVE_BORROW;
+        assert_eq!(assert_or_select(args, [declared]), [true]);
+        let prepared = Values::__mx_prepare(root);
+        let inputs = prepared.selected().unwrap();
+        assert_eq!(inputs.len(), 4);
+        let expected: Vec<_> = inputs
+            .iter()
+            .map(|input| miniextendr_api::sys::DATAPTR_RO(input.root.get()).cast::<i32>())
+            .collect();
+        assert_prepared(args, [prepared.borrow(declared)], [Some(inputs)]);
+        miniextendr_api::sys::R_gc();
+        let values = convert(prepared, root.get()).unwrap();
+        miniextendr_api::sys::R_gc();
+        for (index, (input, value)) in expected.into_iter().zip(values.into_values()).enumerate() {
+            let Either::Right(v) = value else {
+                panic!("expected a borrowed vector")
+            };
+            let index = i32::try_from(index).unwrap();
+            assert_eq!(v, [index, index + 10]);
+            assert_eq!(v.as_ptr(), input);
+        }
+    });
+}
+
+#[cfg(feature = "either")]
+#[test]
+#[should_panic(expected = "checked against both arms")]
+fn an_unprepared_fallback_cannot_borrow_fresh_unchecked_children() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::either_impl::Either;
+    use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        // The middle field of the left arm has no preparation. It will
+        // reject the scalar, so the fallback will read the transient list.
+        type Left = (Either<i32, &'static mut i32>, Vec<&'static mut i32>, SEXP);
+        type Right = (i32, i32, Vec<&'static mut [i32]>);
+        type Input = Either<Left, Right>;
+        let scope = ProtectScope::new();
+        let fields = scope.alloc_vecsxp(3);
+        let x = scope.scalar_integer(7);
+        let transient = scope.protect(TransientList.into_sexp());
+        fields.get().set_vector_elt(0, x.get());
+        fields.get().set_vector_elt(1, x.get());
+        fields.get().set_vector_elt(2, transient.get());
+        let args = [(fields.get(), "input")];
+        let declared = Input::NATIVE_BORROW;
+        assert_eq!(assert_or_select(args, [declared]), [true]);
+        let prepared = Input::__mx_prepare(fields);
+        assert_prepared(args, [prepared.borrow(declared)], [prepared.selected()]);
+    });
+}
+
 #[test]
 fn nested_optional_borrows_retain_shape_and_batch_invalid_elements() {
     r_test_utils::with_r_thread(|| unsafe {

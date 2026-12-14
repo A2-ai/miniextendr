@@ -96,6 +96,14 @@ test_that("List::from_raw_values over n arguments", {
   expect_identical(exprs, args)
 })
 
+test_that("prepared map values do not need a protect slot per input", {
+  ns <- asNamespace("miniextendr")
+  skip_if_not(exists("either_borrow_map", envir = ns), "either feature not compiled in")
+  x <- c(2L)
+  values <- rep(list(x), n)
+  expect_identical(fits_headroom(function() ns$either_borrow_map(values, x)), 2L * n)
+})
+
 test_that("map, list-of-vectors and tuple-row returns", {
   map <- fits_headroom(function() miniextendr:::protect_headroom_map(n))
   expect_length(map, n)
