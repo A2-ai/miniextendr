@@ -65,7 +65,7 @@ impl ListAccumulator {
     }
 
     fn with_capacity(capacity: usize, named: bool) -> Self {
-        let length = isize::try_from(capacity).expect("list capacity exceeds isize::MAX");
+        let length = super::list_length(capacity);
         // Each vector is preserved before the next one allocates.
         // SAFETY: R's main thread (the accumulator's contract).
         let list = Preserved::new(unsafe { SEXP::alloc_list(length) });
@@ -110,7 +110,7 @@ impl ListAccumulator {
         if self.len == self.capacity {
             self.grow(sexp);
         }
-        let index = isize::try_from(self.len).expect("list length exceeds isize::MAX");
+        let index = super::list_length(self.len);
         // SET_VECTOR_ELT on an ordinary VECSXP doesn't allocate.
         self.list.set_vector_elt(index, sexp);
         if let Some(names) = &self.names {
@@ -129,13 +129,17 @@ impl ListAccumulator {
     fn grow(&mut self, pending: SEXP) {
         // SAFETY: R's main thread; `pending` is live.
         let _pending = unsafe { OwnedProtect::new(pending) };
-        self.capacity = self.capacity.saturating_mul(2).max(4);
-        let length = isize::try_from(self.capacity).expect("list capacity exceeds isize::MAX");
+        let capacity = self.capacity.saturating_mul(2).max(4);
+        let length = super::list_length(capacity);
         // Each copy is preserved before the vector it replaces is released.
-        self.list = Preserved::new(self.list.resize(length));
-        if let Some(names) = &mut self.names {
-            *names = Preserved::new(names.resize(length));
-        }
+        let list = Preserved::new(self.list.resize(length));
+        let names = self
+            .names
+            .as_ref()
+            .map(|names| Preserved::new(names.resize(length)));
+        self.list = list;
+        self.names = names;
+        self.capacity = capacity;
     }
 
     /// The number of values pushed so far.
@@ -153,7 +157,7 @@ impl ListAccumulator {
     /// Cut the list (and names) to the pushed values and set `names`, with
     /// both still rooted.
     fn finish(&mut self) {
-        let len = isize::try_from(self.len).expect("list length exceeds isize::MAX");
+        let len = super::list_length(self.len);
         let cut = self.len != self.capacity;
         // The old vectors stay preserved until the cut copies are.
         if cut {

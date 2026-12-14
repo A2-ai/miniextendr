@@ -407,6 +407,55 @@ fn get_named_returns_first_of_repeated_name() {
 }
 
 #[test]
+fn list_readers_report_all_invalid_positions() {
+    use std::collections::{BTreeMap, HashMap};
+
+    r_test_utils::with_r_thread(|| {
+        let (_root, list) = r_list("list(a = TRUE, b = 2L, c = TRUE, d = NA_integer_)");
+        for error in [
+            Vec::<i32>::try_from_list(list).unwrap_err(),
+            HashMap::<String, i32>::try_from_list(list).unwrap_err(),
+            BTreeMap::<String, i32>::try_from_list(list).unwrap_err(),
+        ] {
+            let message = error.to_string();
+            assert!(message.contains("elements 1, 3"), "{message}");
+            assert!(message.contains("element 4"), "{message}");
+        }
+    });
+}
+
+#[test]
+fn impossible_list_lengths_raise_a_condition_before_allocation() {
+    use miniextendr_api::{
+        BuiltList, ListAccumulator, NamedListBuilder, condition::catch_condition,
+    };
+
+    r_test_utils::with_r_thread(|| {
+        for build in [
+            || {
+                let _ = vec![(); usize::MAX].into_list();
+            },
+            || {
+                let _ = List::from_values(std::iter::repeat_n((), usize::MAX));
+            },
+            || {
+                let _ = NamedListBuilder::with_capacity(usize::MAX);
+            },
+            || {
+                let _ = ListAccumulator::named(usize::MAX);
+            },
+            || {
+                // What the list! macro calls with its item count.
+                let _ = BuiltList::generated(usize::MAX, Some(1i32.into_sexp()));
+            },
+        ] {
+            let error = catch_condition(build).unwrap_err();
+            assert!(error.message.contains("overflows R vector capacity"));
+        }
+    });
+}
+
+#[test]
 fn map_keys_include_positional_names_when_checking_duplicates() {
     use std::collections::{BTreeMap, HashMap};
 

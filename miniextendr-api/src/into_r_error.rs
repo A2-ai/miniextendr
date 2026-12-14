@@ -43,6 +43,14 @@ pub enum IntoRError {
     Elements(FailedElements),
 }
 
+/// Check the R vector limit, which is below isize::MAX on 64-bit R.
+pub(crate) fn r_length(len: usize) -> Result<crate::R_xlen_t, IntoRError> {
+    if len as u64 > crate::sexp_types::R_XLEN_T_MAX {
+        return Err(IntoRError::LengthOverflow { len });
+    }
+    crate::R_xlen_t::try_from(len).map_err(|_| IntoRError::LengthOverflow { len })
+}
+
 /// Convert one Rust axis length to the integer stored in an R `dim` attribute.
 #[cfg(any(feature = "ndarray", feature = "nalgebra"))]
 pub(crate) fn r_dimension(len: usize) -> Result<i32, IntoRError> {

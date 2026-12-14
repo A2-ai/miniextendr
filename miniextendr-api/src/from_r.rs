@@ -3834,11 +3834,10 @@ pub(crate) fn map_vecsxp_batched_as<U>(
         }
         .into());
     }
-    let len = sexp.len();
-    let mut values = Vec::with_capacity(len);
+    let indices = 0..sexp.xlength();
+    let mut values = Vec::with_capacity(indices.len());
     let mut errors = ElementErrors::default();
-    for i in 0..len {
-        let index = crate::R_xlen_t::try_from(i).expect("a list index fits R_xlen_t");
+    for (i, index) in indices.enumerate() {
         match read(sexp.vector_elt(index)) {
             Ok(value) => values.push(value),
             Err(e) => errors.push(i, e),
