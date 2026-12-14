@@ -251,6 +251,7 @@ where
 impl TryFromSexp for i8 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -265,6 +266,7 @@ impl TryFromSexp for i8 {
 impl TryFromSexp for i16 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -279,6 +281,7 @@ impl TryFromSexp for i16 {
 impl TryFromSexp for u16 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -293,6 +296,7 @@ impl TryFromSexp for u16 {
 impl TryFromSexp for u32 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -307,6 +311,7 @@ impl TryFromSexp for u32 {
 impl TryFromSexp for f32 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -321,6 +326,7 @@ impl TryFromSexp for f32 {
 impl TryFromSexp for Option<i8> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -335,6 +341,7 @@ impl TryFromSexp for Option<i8> {
 impl TryFromSexp for Option<i16> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -349,6 +356,7 @@ impl TryFromSexp for Option<i16> {
 impl TryFromSexp for Option<u16> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -363,6 +371,7 @@ impl TryFromSexp for Option<u16> {
 impl TryFromSexp for Option<u32> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -377,6 +386,7 @@ impl TryFromSexp for Option<u32> {
 impl TryFromSexp for Option<f32> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -428,6 +438,7 @@ impl TryFromSexp for Option<f32> {
 impl TryFromSexp for i64 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -446,6 +457,7 @@ impl TryFromSexp for i64 {
 impl TryFromSexp for u64 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -461,6 +473,7 @@ impl TryFromSexp for u64 {
 impl TryFromSexp for Option<i64> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -475,6 +488,7 @@ impl TryFromSexp for Option<i64> {
 impl TryFromSexp for Option<u64> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -489,6 +503,7 @@ impl TryFromSexp for Option<u64> {
 impl TryFromSexp for usize {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -503,6 +518,7 @@ impl TryFromSexp for usize {
 impl TryFromSexp for Option<usize> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)
@@ -517,6 +533,7 @@ impl TryFromSexp for Option<usize> {
 impl TryFromSexp for isize {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_scalar(sexp)
@@ -531,6 +548,7 @@ impl TryFromSexp for isize {
 impl TryFromSexp for Option<isize> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         try_from_sexp_numeric_option(sexp)

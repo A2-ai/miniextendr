@@ -474,6 +474,7 @@ impl TryFromSexp for Float64Array {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Derive the expected tag from the element type instead of hardwiring it,
         // so it can't drift from the `sexp_to_arrow_buffer::<f64>` / `f64::elt`
@@ -522,6 +523,7 @@ impl TryFromSexp for Int32Array {
     const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Tag derived from the element type (`i32`) — see Float64Array above (#882).
         let actual = sexp.type_of();
@@ -567,6 +569,7 @@ impl TryFromSexp for UInt8Array {
     const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Tag derived from the element type (`u8`) — see Float64Array above (#882).
         let actual = sexp.type_of();
@@ -606,6 +609,7 @@ impl TryFromSexp for BooleanArray {
     const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Literal is the source of truth here (#882): Arrow's BooleanArray is
         // bit-packed and built element-by-element via `logical_elt`, so there is
@@ -642,6 +646,7 @@ impl TryFromSexp for StringArray {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::STRSXP {
@@ -712,6 +717,7 @@ impl TryFromSexp for StringDictionaryArray {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if !is_factor(sexp) {
             return Err(SexpError::InvalidValue(
@@ -772,6 +778,7 @@ impl TryFromSexp for Date32Array {
     const R_EXPECTATION: Option<&'static str> = Some("a double vector of class 'Date'");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if !is_date(sexp) {
             return Err(SexpError::InvalidValue(
@@ -1074,6 +1081,7 @@ impl TryFromSexp for RecordBatch {
     const R_EXPECTATION: Option<&'static str> = Some("a list of equal-length columns");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::VECSXP {
@@ -1143,6 +1151,7 @@ impl TryFromSexp for ArrayRef {
         Some("a double, integer, logical, character or raw vector");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp.type_of() {
             SEXPTYPE::REALSXP => Ok(Arc::new(Float64Array::try_from_sexp(sexp)?)),
@@ -1325,6 +1334,7 @@ impl TryFromSexp for RPrimitive<Float64Type> {
     const R_EXPECTATION: Option<&'static str> = <Float64Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let array = Float64Array::try_from_sexp(sexp)?;
         Ok(unsafe { RPrimitive::from_r(array, sexp) })
@@ -1367,6 +1377,7 @@ impl TryFromSexp for RPrimitive<Int32Type> {
     const R_EXPECTATION: Option<&'static str> = <Int32Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let array = Int32Array::try_from_sexp(sexp)?;
         Ok(unsafe { RPrimitive::from_r(array, sexp) })
@@ -1381,6 +1392,7 @@ impl TryFromSexp for RPrimitive<UInt8Type> {
     const R_EXPECTATION: Option<&'static str> = <UInt8Array as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let array = UInt8Array::try_from_sexp(sexp)?;
         Ok(unsafe { RPrimitive::from_r(array, sexp) })
@@ -1398,6 +1410,7 @@ impl TryFromSexp for RStringArray {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let array = StringArray::try_from_sexp(sexp)?;
         Ok(unsafe { RStringArray::from_r(array, sexp) })

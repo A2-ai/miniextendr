@@ -584,6 +584,7 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
             type Error = ::miniextendr_api::SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            ::miniextendr_api::owned_sexp!();
             fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
                 ::miniextendr_api::factor_from_sexp(sexp)
             }

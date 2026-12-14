@@ -16,6 +16,7 @@ pub struct OpaqueError;
 impl TryFromSexp for Opaque {
     type Error = OpaqueError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_sexp: SEXP) -> Result<Self, Self::Error> {
         Err(OpaqueError)
     }

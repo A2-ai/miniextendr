@@ -2,6 +2,8 @@
 
 mod r_test_utils;
 
+use miniextendr_api::TryFromRoot;
+
 use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use miniextendr_api::coerce::Coerced;
 use miniextendr_api::condition::ConditionParent;
@@ -469,7 +471,11 @@ fn integer_conversions_refuse_a_factor_but_not_another_class() {
         for code in ["factor(c('b', 'a'))", "ordered(c('b', 'a'))"] {
             let f = eval(code);
             let x = f.as_sexp();
-            assert!(is_factor_error(<&[i32]>::try_from_sexp(x)), "{code}");
+            let roots = miniextendr_api::ProtectScope::new();
+            assert!(
+                is_factor_error(<&[i32]>::try_from_root(roots.protect(x))),
+                "{code}"
+            );
             assert!(is_factor_error(<&[i32]>::try_from_sexp_unchecked(x)));
             assert!(is_factor_error(Vec::<i32>::try_from_sexp(x)));
             assert!(is_factor_error(Box::<[i32]>::try_from_sexp(x)));
@@ -488,7 +494,11 @@ fn integer_conversions_refuse_a_factor_but_not_another_class() {
 
         // Another S3 class on an integer is not refused.
         let classed = eval("structure(c(3L, 4L), class = 'my_ids')");
-        assert_eq!(<&[i32]>::try_from_sexp(classed.as_sexp()).unwrap(), &[3, 4]);
+        let roots = miniextendr_api::ProtectScope::new();
+        assert_eq!(
+            <&[i32]>::try_from_root(roots.protect(classed.as_sexp())).unwrap(),
+            &[3, 4]
+        );
         assert_eq!(
             Vec::<i32>::try_from_sexp(classed.as_sexp()).unwrap(),
             [3, 4]
@@ -665,13 +675,16 @@ fn test_slice_and_sets() {
         let real_vec = make_real_vec(&[1.0, 2.5], &mut guard);
         let raw_vec = make_raw_vec(&[1, 2, 3], &mut guard);
 
-        let slice: &[i32] = TryFromSexp::try_from_sexp(int_vec).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let slice: &[i32] = TryFromRoot::try_from_root(roots.protect(int_vec)).unwrap();
         assert_eq!(slice, &[1, 2, 3, 2]);
 
-        let real_slice: &[f64] = TryFromSexp::try_from_sexp(real_vec).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let real_slice: &[f64] = TryFromRoot::try_from_root(roots.protect(real_vec)).unwrap();
         assert_eq!(real_slice, &[1.0, 2.5]);
 
-        let raw_slice: &[u8] = TryFromSexp::try_from_sexp(raw_vec).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let raw_slice: &[u8] = TryFromRoot::try_from_root(roots.protect(raw_vec)).unwrap();
         assert_eq!(raw_slice, &[1, 2, 3]);
 
         let set: HashSet<i32> = TryFromSexp::try_from_sexp(int_vec).unwrap();
@@ -719,14 +732,16 @@ fn test_string_conversions() {
         let str_scalar = guard.protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
         str_scalar.set_string_elt(0, SEXP::charsxp("hello"));
 
-        let as_str: &'static str = TryFromSexp::try_from_sexp(str_scalar).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let as_str: &str = TryFromRoot::try_from_root(roots.protect(str_scalar)).unwrap();
         let as_string: String = TryFromSexp::try_from_sexp(str_scalar).unwrap();
         assert_eq!(as_str, "hello");
         assert_eq!(as_string, "hello".to_string());
 
         let na_scalar = guard.protect(Rf_allocVector(SEXPTYPE::STRSXP, 1));
         na_scalar.set_string_elt(0, SEXP::na_string());
-        let na_str: &'static str = TryFromSexp::try_from_sexp(na_scalar).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let na_str: &str = TryFromRoot::try_from_root(roots.protect(na_scalar)).unwrap();
         let na_string: String = TryFromSexp::try_from_sexp(na_scalar).unwrap();
         let opt_string: Option<String> = TryFromSexp::try_from_sexp(na_scalar).unwrap();
         assert_eq!(na_str, "");
@@ -1193,7 +1208,7 @@ fn either_option_arm_no_na_reads_the_input() {
     /// for the data frame arm, and whether `no_na` refuses the value.
     fn arm_of<L>(src: &str) -> (Option<L>, bool)
     where
-        L: TryFromSexp,
+        L: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
         L::Error: Into<SexpError>,
     {
         let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
@@ -1276,9 +1291,9 @@ fn either_wrapped_arm_no_na_reads_its_value() {
     /// took the left arm, and whether `no_na` refuses it.
     fn check<L, R>(src: &str) -> (bool, bool)
     where
-        L: TryFromSexp,
+        L: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
         L::Error: Into<SexpError>,
-        R: TryFromSexp,
+        R: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
         R::Error: Into<SexpError>,
     {
         let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
@@ -1339,9 +1354,9 @@ fn either_bare_arms_are_strict() {
     /// Whether `src`, evaluated, converts to the left arm of `Either<L, R>`.
     fn takes_left<L, R>(src: &str) -> bool
     where
-        L: TryFromSexp,
+        L: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
         L::Error: Into<SexpError>,
-        R: TryFromSexp,
+        R: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
         R::Error: Into<SexpError>,
     {
         let input = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
@@ -1458,7 +1473,8 @@ fn slice_arbitrary_lifetime_i32() {
             let sexp = make_int_vec(&[1, 2, 3], &mut ProtectCount::default());
 
             // This should work with non-static lifetime
-            let slice: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+            let roots = miniextendr_api::ProtectScope::new();
+            let slice: &[i32] = TryFromRoot::try_from_root(roots.protect(sexp)).unwrap();
             assert_eq!(slice.len(), 3);
             assert_eq!(slice[0], 1);
             assert_eq!(slice[1], 2);
@@ -1472,7 +1488,8 @@ fn slice_arbitrary_lifetime_f64() {
     r_test_utils::with_r_thread(|| unsafe {
         let sexp = make_real_vec(&[1.5, 2.5, 3.5], &mut ProtectCount::default());
 
-        let slice: &[f64] = TryFromSexp::try_from_sexp(sexp).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let slice: &[f64] = TryFromRoot::try_from_root(roots.protect(sexp)).unwrap();
         assert_eq!(slice.len(), 3);
         assert_eq!(slice[0], 1.5);
         assert_eq!(slice[1], 2.5);
@@ -1487,7 +1504,10 @@ fn slice_mut_arbitrary_lifetime() {
             let sexp = make_int_vec(&[10, 20, 30], &mut ProtectCount::default());
 
             // Get mutable slice
-            let slice: &mut [i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+            let _root = miniextendr_api::ProtectScope::new();
+            let sexp = _root.protect_raw(sexp);
+            // SAFETY: this test owns the only live borrow of the protected input.
+            let slice: &mut [i32] = TryFromSexp::__mx_read(sexp).unwrap();
             assert_eq!(slice.len(), 3);
 
             // Modify in place
@@ -1508,14 +1528,16 @@ fn option_slice_arbitrary_lifetime() {
         unsafe {
             // Test Some case
             let sexp = make_int_vec(&[1, 2], &mut ProtectCount::default());
-            let opt: Option<&[i32]> = TryFromSexp::try_from_sexp(sexp).unwrap();
+            let roots = miniextendr_api::ProtectScope::new();
+            let opt: Option<&[i32]> = TryFromRoot::try_from_root(roots.protect(sexp)).unwrap();
             assert!(opt.is_some());
             let slice = opt.unwrap();
             assert_eq!(slice.len(), 2);
 
             // Test None case
             let nil = miniextendr_api::SEXP::nil();
-            let opt_nil: Option<&[i32]> = TryFromSexp::try_from_sexp(nil).unwrap();
+            let roots = miniextendr_api::ProtectScope::new();
+            let opt_nil: Option<&[i32]> = TryFromRoot::try_from_root(roots.protect(nil)).unwrap();
             assert!(opt_nil.is_none());
         }
     });
@@ -1527,7 +1549,10 @@ fn option_slice_mut_arbitrary_lifetime() {
         unsafe {
             // Test Some case with mutation
             let sexp = make_int_vec(&[5, 10], &mut ProtectCount::default());
-            let opt: Option<&mut [i32]> = TryFromSexp::try_from_sexp(sexp).unwrap();
+            let _root = miniextendr_api::ProtectScope::new();
+            let sexp = _root.protect_raw(sexp);
+            // SAFETY: this test owns the only live borrow of the protected input.
+            let opt: Option<&mut [i32]> = TryFromSexp::__mx_read(sexp).unwrap();
             assert!(opt.is_some());
             let slice = opt.unwrap();
             slice[0] = 50;
@@ -1536,7 +1561,8 @@ fn option_slice_mut_arbitrary_lifetime() {
 
             // Test None case
             let nil = miniextendr_api::SEXP::nil();
-            let opt_nil: Option<&mut [i32]> = TryFromSexp::try_from_sexp(nil).unwrap();
+            // SAFETY: this test owns the only live borrow of the protected input.
+            let opt_nil: Option<&mut [i32]> = TryFromSexp::__mx_read(nil).unwrap();
             assert!(opt_nil.is_none());
         }
     });

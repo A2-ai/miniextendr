@@ -302,7 +302,7 @@ impl<'spec> TypedList<'spec> {
     /// and vector impls use `SexpTypeError`, both of which qualify.
     pub fn get<T>(&self, name: &str) -> Result<T, TypedListError>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
         let sexp = self.get_raw(name)?;
@@ -323,7 +323,7 @@ impl<'spec> TypedList<'spec> {
     /// [`Display`](std::fmt::Display) error type.
     pub fn get_opt<T>(&self, name: &str) -> Result<Option<T>, TypedListError>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
         match self.get_raw(name) {

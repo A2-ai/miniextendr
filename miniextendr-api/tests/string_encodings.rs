@@ -7,6 +7,8 @@
 //! the element, only on a string that is not text.
 mod r_test_utils;
 
+use miniextendr_api::TryFromRoot;
+
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -82,7 +84,8 @@ fn latin1_is_translated_by_every_read() {
         let scalar = scalar.get();
 
         assert_eq!(String::try_from_sexp(scalar).unwrap(), "DéV");
-        assert_eq!(<&str>::try_from_sexp(scalar).unwrap(), "DéV");
+        let roots = miniextendr_api::ProtectScope::new();
+        assert_eq!(<&str>::try_from_root(roots.protect(scalar)).unwrap(), "DéV");
         assert_eq!(
             Option::<String>::try_from_sexp(scalar).unwrap().as_deref(),
             Some("DéV")
@@ -104,7 +107,11 @@ fn a_scalar_marked_as_bytes_is_an_invalid_value() {
         let x = x.get();
         let reason = "marked as bytes, not text";
         assert_eq!(invalid_value(String::try_from_sexp(x)), reason);
-        assert_eq!(invalid_value(<&str>::try_from_sexp(x)), reason);
+        let roots = miniextendr_api::ProtectScope::new();
+        assert_eq!(
+            invalid_value(<&str>::try_from_root(roots.protect(x))),
+            reason
+        );
         assert_eq!(invalid_value(<&str>::try_from_sexp_unchecked(x)), reason);
         assert_eq!(invalid_value(Option::<String>::try_from_sexp(x)), reason);
         assert_eq!(invalid_value(Cow::<str>::try_from_sexp(x)), reason);
@@ -130,8 +137,9 @@ fn every_element_marked_as_bytes_is_listed_once() {
             invalid_elements(Vec::<Option<String>>::try_from_sexp(x), &[2, 4]),
             message
         );
+        let roots = miniextendr_api::ProtectScope::new();
         assert_eq!(
-            invalid_elements(Vec::<&str>::try_from_sexp(x), &[2, 4]),
+            invalid_elements(Vec::<&str>::try_from_root(roots.protect(x)), &[2, 4]),
             message
         );
     });

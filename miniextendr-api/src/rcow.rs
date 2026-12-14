@@ -186,7 +186,7 @@ impl<'a, T: RNativeType> RCow<'a, T> {
         let sexp = root.get();
         // The root keeps the source reachable for `'a`, which bounds the
         // slice; the conversion checks the element type.
-        let data: &'a [T] = TryFromSexp::try_from_sexp(sexp)?;
+        let data: &'a [T] = crate::TryFromRoot::try_from_root(root)?;
         Ok(RCow::Borrowed(RBorrow { sexp, data }))
     }
 }

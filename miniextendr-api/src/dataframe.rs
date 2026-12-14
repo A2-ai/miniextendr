@@ -420,7 +420,7 @@ impl DataFrame {
     #[inline]
     pub fn column<T>(self, name: &str) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         self.named_list().get(name)
     }
@@ -432,7 +432,7 @@ impl DataFrame {
     #[inline]
     pub fn column_index<T>(self, idx: usize) -> Option<T>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         let idx_isize: isize = idx.try_into().ok()?;
         self.named_list().get_index(idx_isize)
@@ -1172,6 +1172,7 @@ impl TryFromSexp for DataFrame {
         false
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Not a data frame at all (a non-list, or a list without the class) is
         // a class error, worded `got integer` / `got list` by the argument
@@ -1224,6 +1225,7 @@ impl TryFromSexp for Option<DataFrame> {
         }
     }
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {

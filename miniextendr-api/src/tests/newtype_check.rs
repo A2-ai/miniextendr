@@ -38,7 +38,7 @@ struct Elapsed(f64);
 /// `try_from_sexp_unchecked`), with how many times the check ran.
 fn convert<T>(src: &str, unchecked: bool) -> (Result<T, SexpError>, usize)
 where
-    T: TryFromSexp<Error = SexpError>,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     let value = r_str!(src).expect("R source should evaluate");
     let input = unsafe { OwnedProtect::new(value) };
@@ -318,7 +318,7 @@ const FIT: &str = "structure(list(), class = c('mx_fit', 'mx_model'))";
 /// `try_from_sexp_unchecked`), with the element checks that ran.
 fn convert_elements<T>(src: &str, unchecked: bool) -> (Result<T, SexpError>, Vec<&'static str>)
 where
-    T: TryFromSexp<Error = SexpError>,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     let value = r_str!(src).expect("R source should evaluate");
     let input = unsafe { OwnedProtect::new(value) };
@@ -684,6 +684,7 @@ impl TryFromSexpElement for Meters {
 impl TryFromSexp for Meters {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         Self::check_sexp(sexp)?;
         f64::try_from_sexp(sexp).map(Self::from_inner)
@@ -694,7 +695,7 @@ impl TryFromSexp for Meters {
 /// [`Meters`]'s check ran.
 fn convert_meters<T>(src: &str) -> (Result<T, SexpError>, usize)
 where
-    T: TryFromSexp<Error = SexpError>,
+    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     let value = r_str!(src).expect("R source should evaluate");
     let input = unsafe { OwnedProtect::new(value) };

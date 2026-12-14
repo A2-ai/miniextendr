@@ -67,6 +67,7 @@ impl TryFromSexp for RBitVec {
     const R_EXPECTATION: Option<&'static str> = Some("a logical vector");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -147,6 +148,7 @@ impl TryFromSexp for BitVec<u8, Msb0> {
     const R_EXPECTATION: Option<&'static str> = Some("a logical vector");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -316,8 +318,10 @@ impl TryFromSexp for RBitVecNA {
         self.na_mask.any()
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice = <&[RLogical]>::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice = unsafe { <&[RLogical]>::__mx_read(sexp)? };
         Ok(slice
             .iter()
             .copied()

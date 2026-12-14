@@ -75,14 +75,14 @@ pub(crate) fn native_borrow_checks<'a>(
         let target = targets.map(|targets| &targets[index]);
         if !rooted || crate::type_inspect::is_rooted_list(ty) {
             let roots = crate::rust_conversion_builder::preparation_roots();
-            let input = quote! { unsafe { #roots.rooted(*#argv.add(#index)) } };
+            let input = quote! { #roots.rooted(*#argv.add(#index)) };
             let prepare = if rooted {
                 crate::rust_conversion_builder::rooted_preparation(ty, target, &input)
             } else {
                 match target {
-                    Some(target) => quote! { #target.prepare(#input) },
+                    Some(target) => quote! { unsafe { #target.prepare(#input) } },
                     None => quote! {
-                        <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input)
+                        unsafe { <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input) }
                     },
                 }
             };
@@ -225,6 +225,9 @@ pub(crate) fn argument(
     {
         return stmt;
     }
+    // The remaining raw conversions read the slot inside the converter's
+    // unsafe block. Rooted conversions read it when creating the root.
+    let input = quote! { *#argv.add(#index) };
     let (setup, binding, mut read_ty, mut conversion, rooted) = if let Some(mutable) =
         crate::type_inspect::self_ref_mutability(ty)
     {
@@ -232,7 +235,7 @@ pub(crate) fn argument(
         let mutability = mutable.then(|| quote!(mut));
         let read_ty: syn::Type = syn::parse_quote!(::miniextendr_api::ExternalPtr<#impl_ty>);
         let conversion = quote! {
-            <#read_ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(#input)
+            unsafe { <#read_ty as ::miniextendr_api::TryFromSexp>::__mx_read(#input) }
         };
         (
             TokenStream::new(),

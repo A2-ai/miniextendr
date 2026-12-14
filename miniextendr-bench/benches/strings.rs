@@ -113,12 +113,13 @@ fn from_r_length_only(size_idx: usize) {
 
 // region: Full TryFromSexp comparison (what users actually call)
 
-/// Current TryFromSexp implementation path
+/// Borrow a character scalar through its root.
 #[divan::bench(args = [0, 1, 2, 3, 4])]
-fn tryfromsexp_str_current(size_idx: usize) {
-    use miniextendr_api::TryFromSexp;
+fn tryfromroot_str_current(size_idx: usize) {
     let strsxp = fixtures().str_vec(size_idx);
-    let s: &str = TryFromSexp::try_from_sexp(strsxp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let s: &str =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(strsxp) }).unwrap();
     divan::black_box(s);
 }
 // endregion

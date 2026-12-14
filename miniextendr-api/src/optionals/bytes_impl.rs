@@ -358,6 +358,7 @@ impl TryFromSexp for Bytes {
     const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         let vec: Vec<u8> = TryFromSexp::try_from_sexp(sexp)?;
         Ok(Bytes::from(vec))
@@ -393,6 +394,7 @@ impl TryFromSexp for BytesMut {
     const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         let vec: Vec<u8> = TryFromSexp::try_from_sexp(sexp)?;
         Ok(BytesMut::from(vec.as_slice()))
@@ -409,6 +411,7 @@ impl TryFromSexp for Option<Bytes> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or raw");
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         use crate::{SEXPTYPE, SexpExt};
         if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -431,6 +434,7 @@ impl TryFromSexp for Option<BytesMut> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or raw");
     type Error = crate::from_r::SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: crate::SEXP) -> Result<Self, Self::Error> {
         use crate::{SEXPTYPE, SexpExt};
         if sexp.type_of() == SEXPTYPE::NILSXP {

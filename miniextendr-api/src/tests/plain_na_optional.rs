@@ -35,7 +35,7 @@ const NOT_PLAIN_NA: &[&str] = &["c(NA, NA)", "logical(0)"];
 /// unchecked.
 fn reads_absent_as_none<U: Debug>()
 where
-    Option<U>: TryFromSexp,
+    Option<U>: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     <Option<U> as TryFromSexp>::Error: Debug,
 {
     for src in ABSENT {
@@ -58,7 +58,7 @@ where
 /// `Option<U>` refuses every input in `srcs`, checked and unchecked.
 fn refuses<U: Debug>(srcs: &[&str])
 where
-    Option<U>: TryFromSexp,
+    Option<U>: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     <Option<U> as TryFromSexp>::Error: Debug,
 {
     for src in srcs {
@@ -88,7 +88,6 @@ fn optional_scalars_read_a_plain_na_as_none() {
         reads_absent_as_none::<u8>();
         reads_absent_as_none::<Rcomplex>();
         reads_absent_as_none::<String>();
-        reads_absent_as_none::<&'static str>();
         reads_absent_as_none::<bool>();
         reads_absent_as_none::<i64>();
         reads_absent_as_none::<u32>();
@@ -105,7 +104,6 @@ fn optional_scalars_keep_their_checks() {
         refuses::<u8>(&["c(NA, NA)", "logical(0)", "TRUE", "1L"]);
         refuses::<Rcomplex>(&["c(NA, NA)", "logical(0)", "TRUE", "1"]);
         refuses::<String>(&["c(NA, NA)", "logical(0)", "TRUE", "1"]);
-        refuses::<&'static str>(&["c(NA, NA)", "logical(0)", "TRUE", "1"]);
         refuses::<bool>(&["c(NA, NA)", "logical(0)", "'a'"]);
         refuses::<i64>(NOT_PLAIN_NA);
         refuses::<u32>(NOT_PLAIN_NA);
@@ -149,11 +147,16 @@ fn rooted_optional_str_reads_a_plain_na_as_none() {
         for src in ABSENT {
             let root = scope.protect(r_str!(src).expect("R source should evaluate"));
             let value = Option::<&str>::try_from_root(root);
+            assert!(matches!(
+                Option::<&str>::try_from_sexp_unchecked(root.get()),
+                Ok(None)
+            ));
             assert!(matches!(value, Ok(None)), "from {src}: {value:?}");
         }
-        for src in ["c(NA, NA)", "TRUE"] {
+        for src in ["c(NA, NA)", "logical(0)", "TRUE", "1"] {
             let root = scope.protect(r_str!(src).expect("R source should evaluate"));
             assert!(Option::<&str>::try_from_root(root).is_err(), "from {src}");
+            assert!(Option::<&str>::try_from_sexp_unchecked(root.get()).is_err());
         }
         let root = scope.protect(r_str!("'a'").expect("R source should evaluate"));
         assert_eq!(Option::<&str>::try_from_root(root).unwrap(), Some("a"));

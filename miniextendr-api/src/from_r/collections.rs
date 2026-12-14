@@ -29,7 +29,7 @@ macro_rules! impl_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
-            crate::from_r::forward_call_witness!(V);
+            crate::from_r::forward_access!(V);
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = crate::from_r::NativeBorrow::in_list(V::NATIVE_BORROW);
 
             type Error = SexpError;
@@ -40,17 +40,17 @@ macro_rules! impl_map_try_from_sexp {
                 self.values().any(V::__mx_has_na)
             }
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 let len = vecsxp_len(sexp)?;
                 let mut map = ($create)(len);
                 visit_named_values(sexp, len, |key, elem| {
-                    map.insert(key, V::try_from_sexp(elem).map_err(Into::into)?);
+                    map.insert(key, unsafe { V::__mx_read(elem) }.map_err(Into::into)?);
                     Ok(())
                 })?;
                 Ok(map)
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where Self: 'call {
                 let mut elements = Elements::default();
                 let mut entries = Vec::new();
@@ -154,16 +154,16 @@ macro_rules! impl_vec_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
-            crate::from_r::forward_call_witness!($map_ty<String, V>);
+            crate::from_r::forward_access!($map_ty<String, V>);
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = crate::from_r::NativeBorrow::in_list(<$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW);
 
             type Error = SexpError;
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                list_to_vec_of_maps::<$map_ty<String, V>>(sexp)
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+                unsafe { list_to_vec_of_maps::<$map_ty<String, V>>(sexp) }
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where Self: 'call {
                 let mut elements = Elements::default();
                 let mut rows = Vec::new();
@@ -194,12 +194,14 @@ impl_vec_map_try_from_sexp!(
 
 /// Helper to convert R list (VECSXP) to `Vec<M>` where each element is
 /// converted via `M: TryFromSexp`.
-fn list_to_vec_of_maps<M>(sexp: SEXP) -> Result<Vec<M>, SexpError>
+unsafe fn list_to_vec_of_maps<M>(sexp: SEXP) -> Result<Vec<M>, SexpError>
 where
     M: TryFromSexp,
     M::Error: Into<SexpError>,
 {
-    map_vecsxp_with(sexp, |_i, elem| M::try_from_sexp(elem).map_err(Into::into))
+    map_vecsxp_with(sexp, |_i, elem| {
+        unsafe { M::__mx_read(elem) }.map_err(Into::into)
+    })
 }
 
 macro_rules! impl_set_try_from_sexp_native {
@@ -208,8 +210,10 @@ macro_rules! impl_set_try_from_sexp_native {
             const R_EXPECTATION: Option<&'static str> = <&[$t] as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let slice: &[$t] = TryFromSexp::try_from_sexp(sexp)?;
+                // SAFETY: the slice is consumed locally while the input is live.
+                let slice: &[$t] = unsafe { TryFromSexp::__mx_read(sexp)? };
                 Ok(slice.iter().copied().collect())
             }
         }
@@ -228,8 +232,10 @@ macro_rules! impl_vec_try_from_sexp_native {
             const R_EXPECTATION: Option<&'static str> = <&[$t] as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let slice: &[$t] = TryFromSexp::try_from_sexp(sexp)?;
+                // SAFETY: the slice is consumed locally while the input is live.
+                let slice: &[$t] = unsafe { TryFromSexp::__mx_read(sexp)? };
                 Ok(slice.to_vec())
             }
         }

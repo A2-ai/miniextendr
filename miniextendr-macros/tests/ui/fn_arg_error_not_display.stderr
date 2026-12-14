@@ -1,7 +1,7 @@
 error[E0277]: the argument conversion error `OpaqueError` must implement `RConditionData` or `Display`
-  --> tests/ui/fn_arg_error_not_display.rs:25:21
+  --> tests/ui/fn_arg_error_not_display.rs:26:21
    |
-25 | fn takes_opaque(_x: Opaque) -> i32 {
+26 | fn takes_opaque(_x: Opaque) -> i32 {
    |                     ^^^^^^ this argument needs a conversion error message for R
    |
    = help: the trait `ConversionError<OpaqueError>` is not implemented for `&OpaqueError`

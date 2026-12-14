@@ -412,6 +412,7 @@ impl crate::TryFromSexp for log::LevelFilter {
     type Error = crate::SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(
         sexp: crate::SEXP,
     ) -> Result<Self, <log::LevelFilter as crate::TryFromSexp>::Error> {

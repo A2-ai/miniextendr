@@ -126,7 +126,7 @@ impl RustConversionBuilder {
         let ty = pat_type.ty.as_ref();
         let span = ty.span();
         let roots = preparation_roots();
-        let input = quote_spanned! {span=> unsafe { #roots.rooted(#sexp_ident) } };
+        let input = quote_spanned! {span=> #roots.rooted(#sexp_ident) };
         let name = crate::naming::ident_name(&pat_ident.ident);
         let prepare = if self.layered_choice_params.iter().any(|(n, _)| *n == name) {
             let right = crate::type_inspect::choice_layers(ty).either_right?;
@@ -134,7 +134,7 @@ impl RustConversionBuilder {
             quote_spanned! {span=> {
                 #[allow(unused_imports)]
                 use ::miniextendr_api::match_arg::EitherArmProbeFallback as _;
-                ::miniextendr_api::match_arg::EitherArmProbe::<#right>::prepare(#input)
+                unsafe { ::miniextendr_api::match_arg::EitherArmProbe::<#right>::prepare(#input) }
             }}
         } else if crate::type_inspect::is_rooted_list(ty) {
             rooted_preparation(
@@ -148,11 +148,11 @@ impl RustConversionBuilder {
             return None;
         } else if self.inferred_types {
             let target = crate::trait_signature::argument_ident(&pat_ident.ident);
-            quote_spanned! {span=> #target.prepare(#input) }
+            quote_spanned! {span=> unsafe { #target.prepare(#input) } }
         } else {
             let ty = crate::type_inspect::erase_lifetimes(ty);
             quote_spanned! {span=>
-                <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input)
+                unsafe { <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input) }
             }
         };
         Some(Preparation {
@@ -732,7 +732,7 @@ impl RustConversionBuilder {
             let (declared, try_expr, binding_ty): (_, _, syn::Type) = match &target {
                 Some(target) => (
                     mutable.then(|| quote_spanned! {span=> #target.require_native_borrow(); }),
-                    quote_spanned! {span=> #target.convert(#sexp_ident) },
+                    quote_spanned! {span=> unsafe { #target.convert(#sexp_ident) } },
                     syn::parse_quote!(_),
                 ),
                 None => {
@@ -750,7 +750,7 @@ impl RustConversionBuilder {
                             }
                         }),
                         quote_spanned! {span=>
-                            <#binding_ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(#sexp_ident)
+                            unsafe { <#binding_ty as ::miniextendr_api::TryFromSexp>::__mx_read(#sexp_ident) }
                         },
                         binding_ty,
                     )
@@ -778,7 +778,7 @@ impl RustConversionBuilder {
                 layered_choice_expr(&owned_ty, leaf.clone(), sexp_ident, span, None)
             } else {
                 quote_spanned! {span=>
-                    ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
+                    unsafe { ::miniextendr_api::TryFromSexp::__mx_read(#sexp_ident) }
                 }
             };
             let owned_stmt = Self::conversion_stmt(try_expr, &ctx, &owned_ident, &owned_ty, span);
@@ -1065,7 +1065,7 @@ impl RustConversionBuilder {
                             // for Missing<T>. A numeric name may resolve to an alias.
                             None => {
                                 let read = quote_spanned! {span=>
-                                    ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
+                                    unsafe { ::miniextendr_api::TryFromSexp::__mx_read(#sexp_ident) }
                                 };
                                 return vec![
                                     Self::conversion_stmt(read, &ctx, ident, ty, span),
@@ -1243,11 +1243,11 @@ fn try_from_sexp(
 ) -> (TokenStream, syn::Type) {
     match target {
         Some(target) => (
-            quote_spanned! {span=> #target.convert(#sexp_ident) },
+            quote_spanned! {span=> unsafe { #target.convert(#sexp_ident) } },
             syn::parse_quote!(_),
         ),
         None => (
-            quote_spanned! {span=> ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident) },
+            quote_spanned! {span=> unsafe { ::miniextendr_api::TryFromSexp::__mx_read(#sexp_ident) } },
             ty,
         ),
     }
@@ -1378,10 +1378,10 @@ pub(crate) fn rooted_preparation(
 ) -> TokenStream {
     let span = ty.span();
     if let Some(target) = target {
-        quote_spanned! {span=> #target.retain(#input) }
+        quote_spanned! {span=> unsafe { #target.retain(#input) } }
     } else {
         let ty = crate::type_inspect::erase_lifetimes(ty);
-        quote_spanned! {span=> ::miniextendr_api::from_r::prepared::retain::<#ty>(#input) }
+        quote_spanned! {span=> unsafe { ::miniextendr_api::from_r::prepared::retain::<#ty>(#input) } }
     }
 }
 
@@ -1766,7 +1766,7 @@ impl LayeredValue {
                     ChoiceLayer::Either(right, prepared) => {
                         let right = crate::type_inspect::erase_lifetimes(right);
                         let decode = quote! {
-                            ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
+                            unsafe { ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner) }
                         };
                         let result = if let Some(prepared) = prepared {
                             quote! {{

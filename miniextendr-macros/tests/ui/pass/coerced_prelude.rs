@@ -1,4 +1,5 @@
 //! The prelude and root export the same Coerced, alongside the Coerce trait.
+use miniextendr_api::from_r::access::RawReadable;
 use miniextendr_api::prelude::*;
 
 #[miniextendr]
@@ -9,7 +10,7 @@ pub fn explicit(x: Coerced<i32, bool>, xs: Vec<Coerced<i64, i32>>) -> i64 {
 }
 
 fn main() {
-    fn accepts<T: TryFromSexp>() {}
+    fn accepts<T: TryFromSexp<Access: RawReadable>>() {}
     accepts::<Coerced<i32, f64>>();
     accepts::<Vec<Coerced<i32, bool>>>();
     accepts::<Vec<Coerced<i32, miniextendr_api::Rboolean>>>();

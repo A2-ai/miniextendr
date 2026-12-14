@@ -151,6 +151,7 @@ impl TryFromSexp for GlobSet {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let opts = GlobOptions::default();
         let invalid = |e| SexpError::InvalidValue(format!("invalid glob pattern: {e}"));

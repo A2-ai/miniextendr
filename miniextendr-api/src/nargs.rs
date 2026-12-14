@@ -108,6 +108,7 @@ impl std::fmt::Display for NArgs {
 impl TryFromSexp for NArgs {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         usize::try_from_sexp(sexp).map(NArgs)

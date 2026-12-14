@@ -25,6 +25,7 @@ pub fn special_conversions(x: &mut [i32],
 struct RLogical;
 impl TryFromSexp for &RLogical {
     type Error = std::convert::Infallible;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> { Ok(&RLogical) }
 }
 #[miniextendr]

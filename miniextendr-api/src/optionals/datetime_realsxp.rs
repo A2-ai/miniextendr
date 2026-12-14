@@ -58,6 +58,7 @@ macro_rules! impl_realsxp_datetime {
             const R_EXPECTATION: Option<&'static str> = Some("a single double");
             type Error = $crate::from_r::SexpError;
 
+            $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
                 let actual = sexp.type_of();
@@ -96,6 +97,7 @@ macro_rules! impl_realsxp_datetime {
             const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
             type Error = $crate::from_r::SexpError;
 
+            $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
                 if $crate::from_r::is_null_or_plain_na(sexp) {
@@ -135,6 +137,7 @@ macro_rules! impl_realsxp_datetime {
             const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = $crate::from_r::SexpError;
 
+            $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
                 let actual = sexp.type_of();
@@ -178,6 +181,7 @@ macro_rules! impl_realsxp_datetime {
             const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = $crate::from_r::SexpError;
 
+            $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
                 let actual = sexp.type_of();

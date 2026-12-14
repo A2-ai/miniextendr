@@ -854,7 +854,7 @@ impl RCall {
     /// As [`eval`](Self::eval).
     pub unsafe fn eval_as<T>(&self, env: SEXP) -> Result<T, REvalError>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
         unsafe {
@@ -871,7 +871,7 @@ impl RCall {
     #[inline]
     pub unsafe fn eval_base_as<T>(&self) -> Result<T, REvalError>
     where
-        T: TryFromSexp,
+        T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
         unsafe { self.eval_as(R_BaseEnv) }

@@ -156,8 +156,9 @@ view to the live argument slot. `TryFromRoot` also supplies zero-copy `Cow`
 inputs, including `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>`.
 Raw `TryFromSexp` for those Cow types returns owned data, so it may safely
 outlive the source. Main-thread wrappers bind shared `&[T]` and `&str`
-parameters to the argument slot the same way; mutable references and
-reference containers remain #1427.
+parameters to the argument slot the same way. Generated wrappers also
+check mutable references and containers for overlapping borrows before
+constructing the references.
 
 **Usage examples:**
 
@@ -420,5 +421,4 @@ Need data frames?
 
 The Cow and slice parameters above borrow through `TryFromRoot`; their
 lifetimes end with the call. A raw `TryFromSexp` conversion returns owned Cow
-data instead, and a raw slice conversion still requires the source to remain
-reachable (#1427).
+data. Read a slice through a root or copy the values into an owned vector.

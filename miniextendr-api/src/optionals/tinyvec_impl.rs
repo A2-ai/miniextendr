@@ -83,8 +83,10 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         let mut tv = TinyVec::new();
         tv.extend_from_slice(slice);
         Ok(tv)
@@ -108,8 +110,10 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         if slice.len() > N {
             return Err(SexpError::InvalidValue(format!(
                 "R vector length {} exceeds ArrayVec capacity {}",
@@ -184,6 +188,7 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
@@ -233,6 +238,7 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
@@ -325,6 +331,7 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != R::SEXP_TYPE {
@@ -360,6 +367,7 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != R::SEXP_TYPE {

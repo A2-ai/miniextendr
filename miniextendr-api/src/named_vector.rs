@@ -58,7 +58,8 @@ impl AtomicElement for i32 {
             }
             .into());
         }
-        let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(slice.to_vec())
     }
 }
@@ -77,7 +78,8 @@ impl AtomicElement for f64 {
             }
             .into());
         }
-        let slice: &[f64] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[f64] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(slice.to_vec())
     }
 }
@@ -96,7 +98,8 @@ impl AtomicElement for u8 {
             }
             .into());
         }
-        let slice: &[u8] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[u8] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(slice.to_vec())
     }
 }
@@ -328,6 +331,7 @@ impl<V: AtomicElement> IntoR for NamedVector<BTreeMap<String, V>> {
 impl<V: AtomicElement> TryFromSexp for NamedVector<HashMap<String, V>> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let names = extract_names_strict(sexp)?;
         let values = V::vec_from_sexp(sexp)?;
@@ -343,6 +347,7 @@ impl<V: AtomicElement> TryFromSexp for NamedVector<HashMap<String, V>> {
 impl<V: AtomicElement> TryFromSexp for NamedVector<BTreeMap<String, V>> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let names = extract_names_strict(sexp)?;
         let values = V::vec_from_sexp(sexp)?;
@@ -498,15 +503,15 @@ impl<T> TryFromSexp for NamedVec<T>
 where
     Vec<T>: TryFromSexp<Error = SexpError>,
 {
-    crate::from_r::forward_call_witness!(Vec<T>);
+    crate::from_r::forward_access!(Vec<T>);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <Vec<T> as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         refuse_shaped_or_classed(sexp)?;
-        let values = <Vec<T>>::try_from_sexp(sexp)?;
+        let values = unsafe { <Vec<T>>::__mx_read(sexp) }?;
         let names = names_in_order(sexp)?;
         Ok(NamedVec {
             values,
@@ -531,17 +536,17 @@ impl<T> TryFromSexp for Option<NamedVec<T>>
 where
     Vec<T>: TryFromSexp<Error = SexpError>,
 {
-    crate::from_r::forward_call_witness!(NamedVec<T>);
+    crate::from_r::forward_access!(NamedVec<T>);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <NamedVec<T> as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.is_nil() {
             return Ok(None);
         }
-        <NamedVec<T>>::try_from_sexp(sexp).map(Some)
+        unsafe { <NamedVec<T>>::__mx_read(sexp) }.map(Some)
     }
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {

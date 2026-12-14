@@ -21,8 +21,8 @@ macro_rules! probe {
 
             // This probe advertises a borrow to exercise preflight but
             // never returns a value containing a reference.
-            fn __mx_call_witness(_: &()) -> impl Sized {}
 
+            crate::owned_sexp!();
             fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
                 panic!("argument conversion reached");
             }

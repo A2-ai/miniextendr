@@ -221,6 +221,7 @@ impl IntoR for Positive {
 
 impl TryFromSexp for Positive {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let value = i32::try_from_sexp(sexp)?;
         if value > 0 {
@@ -255,6 +256,7 @@ pub struct Flip;
 
 impl TryFromSexp for Flip {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, SexpError> {
         let calls = FLIPS.get() + 1;
         FLIPS.set(calls);
@@ -301,6 +303,7 @@ pub struct Noisy(pub i32);
 
 impl TryFromSexp for Noisy {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         defer_warning!("converting a Noisy");
         i32::try_from_sexp(sexp).map(Noisy)

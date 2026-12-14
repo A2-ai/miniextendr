@@ -71,6 +71,7 @@ impl<T: borsh::BorshDeserialize> TryFromSexp for Borsh<T> {
     const R_EXPECTATION: Option<&'static str> = Some("raw");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let bytes: Vec<u8> = TryFromSexp::try_from_sexp(sexp)?;
         let value = borsh::from_slice(&bytes)

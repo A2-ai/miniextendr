@@ -87,6 +87,7 @@ pub struct HandModel(List);
 impl TryFromSexp for HandModel {
     type Error = RError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, RError> {
         model_object(sexp)?;
         List::try_from_sexp(sexp)
@@ -122,6 +123,7 @@ pub struct DerivedModel(List);
 impl TryFromSexp for DerivedModel {
     type Error = ModelRefusal;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, ModelRefusal> {
         if sexp.inherits_class(c"data.frame") {
             return Err(ModelRefusal::DataFrame);

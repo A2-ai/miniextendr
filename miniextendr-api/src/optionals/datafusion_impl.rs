@@ -150,6 +150,7 @@ impl TryFromSexp for RSessionContext {
     const R_EXPECTATION: Option<&'static str> = Some("NULL");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         use crate::{SEXPTYPE, SexpExt};
         if sexp.type_of() == SEXPTYPE::NILSXP {

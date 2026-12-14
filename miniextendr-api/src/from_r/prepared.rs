@@ -208,11 +208,11 @@ pub unsafe fn convert<T: TryFromSexp>(
     sexp: SEXP,
 ) -> Result<T, T::Error> {
     match prepared {
-        Prepared::Unprepared | Prepared::Undecided(_) => T::try_from_sexp(sexp),
+        Prepared::Unprepared | Prepared::Undecided(_) => unsafe { T::__mx_read(sexp) },
         Prepared::Ready(value) => Ok(value),
         Prepared::Container(container) => (container.finish)(),
         Prepared::Failed(error) => Err(error),
-        Prepared::Deferred { arms, .. } => T::__mx_materialize(sexp, arms),
+        Prepared::Deferred { arms, .. } => unsafe { T::__mx_materialize(sexp, arms) },
     }
 }
 
@@ -265,7 +265,7 @@ where
     if root.get().is_nil() {
         Prepared::Ready(None)
     } else {
-        T::__mx_prepare(root).map(Some, Into::into)
+        unsafe { T::__mx_prepare(root) }.map(Some, Into::into)
     }
 }
 
@@ -387,7 +387,7 @@ impl<'call> Elements<'call> {
         // An ALTREP list can return a fresh child on each access. Check and
         // convert this exact one. Ordinary lists already root their elements.
         let input = unsafe { parent.protect_child(child) };
-        let mut prepared = T::__mx_prepare(input);
+        let mut prepared = unsafe { T::__mx_prepare(input) };
         match prepared {
             Prepared::Failed(error) => return Err(error.into()),
             Prepared::Container(Container {

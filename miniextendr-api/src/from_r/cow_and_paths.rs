@@ -29,8 +29,10 @@ impl<T: crate::RNativeType> TryFromSexp for Cow<'_, [T]> {
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(Cow::Owned(slice.to_vec()))
     }
 
@@ -48,6 +50,7 @@ impl TryFromSexp for Cow<'_, str> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         String::try_from_sexp(sexp).map(Cow::Owned)
     }
@@ -64,6 +67,7 @@ impl TryFromSexp for Vec<Cow<'_, str>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Vec::<String>::try_from_sexp(sexp)
             .map(|values| values.into_iter().map(Cow::Owned).collect())
@@ -77,6 +81,7 @@ impl TryFromSexp for Vec<Option<Cow<'_, str>>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Vec::<Option<String>>::try_from_sexp(sexp)
             .map(|values| values.into_iter().map(|v| v.map(Cow::Owned)).collect())
@@ -104,6 +109,7 @@ impl TryFromSexp for Vec<String> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         map_strsxp_with(sexp, |charsxp, _i| {
             if charsxp == SEXP::na_string() {
@@ -119,15 +125,12 @@ impl TryFromSexp for Vec<String> {
 ///
 /// **Warning:** `NA_character_` values are converted to empty string `""`.
 impl TryFromSexp for Vec<&'static str> {
-    fn __mx_call_witness(_: &()) -> impl Sized {
-        super::references::UNROOTED_STRING
-    }
-
     const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    crate::from_r::access::scoped!(crate::from_r::access::NeedsRoot);
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         map_strsxp_with(sexp, |charsxp, _i| {
             if charsxp == SEXP::na_string() || charsxp == SEXP::blank_string() {
                 return Ok("");
@@ -139,15 +142,12 @@ impl TryFromSexp for Vec<&'static str> {
 
 /// Convert R character vector to `Vec<Option<&str>>`.
 impl TryFromSexp for Vec<Option<&'static str>> {
-    fn __mx_call_witness(_: &()) -> impl Sized {
-        super::references::UNROOTED_STRING
-    }
-
     const R_EXPECTATION: Option<&'static str> = Some("character");
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    crate::from_r::access::scoped!(crate::from_r::access::NeedsRoot);
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         map_strsxp_with(sexp, |charsxp, _i| {
             if charsxp == SEXP::na_string() {
                 return Ok(None);
@@ -168,6 +168,7 @@ macro_rules! impl_set_string_try_from_sexp {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let vec: Vec<String> = TryFromSexp::try_from_sexp(sexp)?;
                 Ok(vec.into_iter().collect())
@@ -206,6 +207,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            crate::owned_sexp!();
             #[inline]
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let s: String = TryFromSexp::try_from_sexp(sexp)?;
@@ -224,6 +226,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            crate::owned_sexp!();
             #[inline]
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let opt: Option<String> = TryFromSexp::try_from_sexp(sexp)?;
@@ -243,6 +246,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let vec: Vec<String> = TryFromSexp::try_from_sexp(sexp)?;
                 Ok(vec.into_iter().map(<$ty>::from).collect())
@@ -260,6 +264,7 @@ macro_rules! impl_string_wrapper_try_from_sexp {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let vec: Vec<Option<String>> = TryFromSexp::try_from_sexp(sexp)?;
                 Ok(vec.into_iter().map(|opt| opt.map(<$ty>::from)).collect())

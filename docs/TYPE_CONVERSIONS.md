@@ -597,10 +597,10 @@ and `Vec`s of them, through `TryFromRoot`, tying the borrow to the rooted call
 argument. Use the
 slice during that call; copy to `Vec` when the data must outlive it.
 
-Raw `TryFromSexp` reference conversions and mutable slices still have
-unconstrained lifetimes (#1427). Their callers must keep the source rooted and
-enforce borrowing rules themselves. A root supplies liveness; it does not
-grant exclusive access for a mutable slice.
+A bare `SEXP` cannot supply a borrow lifetime. Read shared slices with
+`TryFromRoot`. A generated wrapper also checks for overlapping mutable
+borrows before constructing references. A root alone only keeps the input
+alive.
 
 ---
 
@@ -621,10 +621,9 @@ Generated wrappers and trait shims bind explicit `&str`, `Option<&str>`,
 `Vec<&str>` and `Vec<Option<&str>>` inputs to the call's root through
 `TryFromRoot`.
 
-Raw `TryFromSexp` character references still expose an unconstrained
-lifetime (#1427). R can collect a
-`CHARSXP` once it becomes unreachable; copy to `String` before storing a raw
-borrow beyond its source's lifetime. `NA_character_` becomes `""` on the plain
+Use `TryFromRoot` to retain the selected `CHARSXP` for the whole borrow,
+including when an ALTREP getter creates a temporary value. Copy to `String`
+to keep text after the scope ends. `NA_character_` becomes `""` on the plain
 borrowed/owned string paths. Use optional strings when NA must remain
 distinguishable from an empty string.
 
@@ -1217,17 +1216,16 @@ outside that conversion; the list check does not supply a lifetime. Accept
 `StrVec<'a>`, `RCow<'a, T>`, `Cow<'a, [T]>`, `Cow<'a, str>` and the shared
 references `&'a [T]` and `&'a str` borrow R storage, so their lifetime has to
 come from whatever keeps that storage reachable. A `SEXP` is `Copy` and carries
-no lifetime, so a `TryFromSexp` impl lets safe code pick any lifetime,
-`'static` included (#1427). These types convert through `TryFromRoot<'a>`
-instead, which takes a root:
+no lifetime. Use `T::try_from_root(root)` with a `Root<'a>` from a
+`ProtectScope`, or `ProtectedStrVec::as_strvec()` to borrow from an owned
+character vector.
 
-- `T::try_from_root(root)` with a `Root<'a>` from a `ProtectScope`;
-- `ProtectedStrVec::as_strvec()`, which borrows an owned character vector.
-
-`StrVec` and `RCow` have no `TryFromSexp` impl, and raw `TryFromSexp` for the
-`Cow` types returns owned data. The shared references keep their raw impls:
-`TryFromRoot` for a reference runs that conversion, with its checks, errors
-and alias metadata, and shortens the result to the root.
+`StrVec` and `RCow` require roots. The `Cow` conversions return owned data
+when given a bare SEXP and borrow when given a root. Shared references
+use the same checks, errors and alias metadata as generated wrapper
+arguments. The compiler rejects `try_from_sexp` for a type containing
+a reference to R storage, including an optional value or a nested
+container.
 
 A `#[miniextendr]` parameter of one of these types (bare or path-qualified;
 `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>` too) is bound to the C
@@ -1261,24 +1259,69 @@ and derived newtypes. Use `String` or `Cow<'_, str>` for a string in a
 mixed tuple. A raw string converter cannot keep a transient ALTREP element
 alive.
 
-Prefer `#[derive(TryFromSexp)]` for a newtype. If you implement the trait
-by hand and retain a native reference, forward both the inner conversion's
-alias metadata and its lifetime check. For a wrapper around `&'a mut i32`,
-include these items in `impl<'a> TryFromSexp for MySlot<'a>`.
+### Migrating a custom conversion
+
+A manual implementation that returns an owned value adds one declaration
+and keeps its safe method. This also works in a crate with
+`#![forbid(unsafe_code)]`.
 
 ```rust
-const NATIVE_BORROW: Option<miniextendr_api::from_r::NativeBorrow> =
-    <&'a mut i32 as TryFromSexp>::NATIVE_BORROW;
+use miniextendr_api::{SEXP, SexpError, TryFromSexp};
+use miniextendr_api::from_r::access::RawReadable;
 
-fn __mx_call_witness(scope: &()) -> impl Sized {
-    <&'a mut i32 as TryFromSexp>::__mx_call_witness(scope)
+struct Count(i32);
+
+impl TryFromSexp for Count {
+    miniextendr_api::owned_sexp!();
+    type Error = SexpError;
+
+    fn try_from_sexp(input: SEXP) -> Result<Self, Self::Error> {
+        i32::try_from_sexp(input).map(Count)
+    }
+}
+
+fn read<T: TryFromSexp<Access: RawReadable>>(input: SEXP) -> Result<T, T::Error> {
+    T::try_from_sexp(input)
 }
 ```
 
-The check cannot keep R objects alive or discover a borrow that a custom
-converter hides. Use the rooted forms above for transient child objects.
-Direct `TryFromSexp` calls still require the caller to keep the input alive
-and guarantee exclusive access for mutable borrows (#1427).
+The generic bound proves that a bare SEXP suffices. A raw R handle still
+needs its usual GC protection. A trait method that reads an R result after
+a cross-package call must likewise return an owned value such as `String`.
+
+Prefer `#[derive(TryFromSexp)]` for a newtype. The derive forwards the
+inner conversion's access mode, native borrow metadata, validation and
+preparation. Handwritten borrowing converters must forward those contracts
+too. For example, a wrapper around a mutable integer can delegate to the
+native reference converter.
+
+```rust
+use miniextendr_api::{SEXP, SexpError, TryFromSexp};
+use miniextendr_api::from_r::NativeBorrow;
+
+struct Slot<'a>(&'a mut i32);
+
+impl<'a> TryFromSexp for Slot<'a> {
+    type Access = <&'a mut i32 as TryFromSexp>::Access;
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> = <&'a mut i32>::NATIVE_BORROW;
+
+    fn try_from_sexp(input: SEXP) -> Result<Self, Self::Error> {
+        // The trait requires RawReadable, which this borrowing mode lacks.
+        unsafe { Self::__mx_read(input) }
+    }
+
+    unsafe fn __mx_read(input: SEXP) -> Result<Self, Self::Error> {
+        // The wrapper has checked the native borrow and retained the input.
+        unsafe { <&mut i32>::__mx_read(input) }.map(Slot)
+    }
+}
+```
+
+Use the checked argument path for this converter. The unsafe hook requires
+the exact storage to remain rooted and exclusive through the borrow.
+A character element that needs independent retention must be read through
+`TryFromRoot`. In a mixed container use owned strings or `Cow`.
 
 A `Missing<T>` parameter containing a view skips conversion when the caller
 omits the argument. A `Result<T, ()>` containing a view reads `NULL` as
@@ -1301,7 +1344,7 @@ when the caller needs to keep the value.
 
 ## Known Limitations
 
-- **Raw reference lifetimes** remain unconstrained by `TryFromSexp`; callers must keep the source rooted and enforce borrowing rules. Generated parameters bind views, `Cow` and main-thread shared references to their root ([Borrowed vector roots](#borrowed-vector-roots)); the rest of the migration is tracked in #1427.
+- **Borrowed inputs** require a root or a checked wrapper argument. See [Borrowed vector roots](#borrowed-vector-roots).
 
 See [GAPS.md](GAPS.md) for the full catalog of known limitations and workarounds.
 

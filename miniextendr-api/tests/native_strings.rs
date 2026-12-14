@@ -24,10 +24,12 @@ fn utf8_session() -> bool {
 
 /// Read a character scalar as `&str`; `true` when it borrows the CHARSXP's
 /// own bytes rather than a translation.
-fn read_str(x: SEXP) -> (&'static str, bool) {
-    let text = <&str>::try_from_sexp(x).unwrap();
+fn read_str(x: SEXP) -> (String, bool) {
+    use miniextendr_api::TryFromRoot;
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let text = <&str>::try_from_root(unsafe { roots.protect(x) }).unwrap();
     let own = x.string_elt(0).r_char();
-    (text, std::ptr::eq(text.as_ptr(), own.cast()))
+    (text.to_owned(), std::ptr::eq(text.as_ptr(), own.cast()))
 }
 
 fn is_translation_warning(cond: &RCondition) -> bool {
@@ -47,7 +49,7 @@ fn native_strings_follow_the_session_locale() {
             // Native UTF-8 text is the CHARSXP's own bytes: borrowed, no warning.
             let native = r_value(r#"x <- "fa\u00e7ade"; Encoding(x) <- "unknown"; x"#);
             let ((text, borrowed), conditions) = capture(|| read_str(native.get()));
-            assert_eq!((text, borrowed), ("façade", true));
+            assert_eq!((text.as_str(), borrowed), ("façade", true));
             assert!(conditions.is_empty(), "{conditions:?}");
         }
 
@@ -64,7 +66,7 @@ fn native_strings_follow_the_session_locale() {
 
             // A translation, not the CHARSXP's bytes; no second warning.
             let ((text, borrowed), conditions) = capture(|| read_str(native.get()));
-            assert_eq!((text, borrowed), ("fa<e7>ade", false));
+            assert_eq!((text.as_str(), borrowed), ("fa<e7>ade", false));
             assert!(conditions.is_empty(), "{conditions:?}");
 
             // ASCII and UTF-8-marked strings still borrow, silently. `\u` gives

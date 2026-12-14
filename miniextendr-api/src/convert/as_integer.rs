@@ -139,6 +139,7 @@ impl TryFromSexp for AsIntegerVec {
         self.0.contains(&None)
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_numeric::<i32>(sexp).map(AsIntegerVec)
     }
@@ -151,6 +152,7 @@ impl TryFromSexp for AsInteger {
         self.0.is_none()
     }
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_scalar::<i32>(sexp).map(AsInteger)
     }

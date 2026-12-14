@@ -1005,8 +1005,12 @@ pub fn match_arg_missing_or<U, E>(
 ///
 /// This differs from `TryFromSexp for Either<L, R>`, which tries `L` first on
 /// every input and would decode `NULL` as the first choice.
+///
+/// # Safety
+/// Keep the right arm's storage rooted and enforce the lifetime and
+/// preflight requirements of [`TryFromSexp::__mx_read`].
 #[cfg(feature = "either")]
-pub fn match_arg_either_or<L, R, E>(
+pub unsafe fn match_arg_either_or<L, R, E>(
     sexp: SEXP,
     left: impl FnOnce(SEXP) -> Result<L, E>,
 ) -> Result<either::Either<L, R>, SexpError>
@@ -1018,7 +1022,7 @@ where
     if sexp.type_of() == SEXPTYPE::STRSXP || sexp.is_factor() {
         left(sexp).map(either::Either::Left).map_err(Into::into)
     } else {
-        R::try_from_sexp(sexp)
+        unsafe { R::__mx_read(sexp) }
             .map(either::Either::Right)
             .map_err(Into::into)
     }
@@ -1084,12 +1088,16 @@ impl<R: TryFromSexp> EitherArmProbe<R> {
         NativeBorrow::choice_or(&R::NATIVE_BORROW);
 
     /// Only a non-character, non-factor input can require child retention.
+    ///
+    /// # Safety
+    /// Keep the input rooted for the call and check the selected borrows
+    /// before materializing the prepared value, as for [`TryFromSexp::__mx_prepare`].
     #[cfg(feature = "either")]
-    pub fn prepare<'a>(input: crate::Root<'a>) -> crate::from_r::prepared::Prepared<'a, R>
+    pub unsafe fn prepare<'a>(input: crate::Root<'a>) -> crate::from_r::prepared::Prepared<'a, R>
     where
         R: 'a,
     {
-        R::__mx_prepare(input)
+        unsafe { R::__mx_prepare(input) }
     }
 
     /// Use the right arm's retained inputs or the regular choice decoder.

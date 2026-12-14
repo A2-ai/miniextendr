@@ -16,11 +16,11 @@ fn list(scope: &ProtectScope, elements: &[SEXP]) -> SEXP {
     builder.into_sexp()
 }
 
-fn overlap_error<T: TryFromSexp>(input: SEXP)
+unsafe fn overlap_error<T: TryFromSexp>(input: SEXP)
 where
     T::Error: std::fmt::Display,
 {
-    let error = T::try_from_sexp(input)
+    let error = unsafe { T::__mx_read(input) }
         .err()
         .expect("overlapping references must be refused")
         .to_string();
@@ -133,7 +133,7 @@ fn disjoint_windows_empty_slices_and_nulls_remain_accepted() {
         let a = window(&scope, &values, 0, 1);
         let b = window(&scope, &values, 1, 2);
         {
-            let mut slices = Vec::<&mut [i32]>::try_from_sexp(list(&scope, &[a, b])).unwrap();
+            let mut slices = Vec::<&mut [i32]>::__mx_read(list(&scope, &[a, b])).unwrap();
             slices[0][0] = 13;
             slices[1][0] = 21;
             slices[1][1] = 34;
@@ -141,7 +141,7 @@ fn disjoint_windows_empty_slices_and_nulls_remain_accepted() {
         assert_eq!(*values.get(), [13, 21, 34]);
         let empty = scope.protect(Vec::<i32>::new().into_sexp()).get();
         let slices =
-            Vec::<Option<&mut [i32]>>::try_from_sexp(list(&scope, &[empty, SEXP::nil(), empty]))
+            Vec::<Option<&mut [i32]>>::__mx_read(list(&scope, &[empty, SEXP::nil(), empty]))
                 .unwrap();
         assert!(slices[0].as_ref().unwrap().is_empty());
         assert!(slices[1].is_none());
@@ -158,9 +158,7 @@ fn list_preflight_reports_every_type_length_and_overlap_failure() {
         let pair = scope.protect(vec![1_i32, 2].into_sexp()).get();
         let logical = scope.protect(true.into_sexp()).get();
         let input = list(&scope, &[scalar, text, pair, scalar, logical]);
-        let error = Vec::<&mut i32>::try_from_sexp(input)
-            .unwrap_err()
-            .to_string();
+        let error = Vec::<&mut i32>::__mx_read(input).unwrap_err().to_string();
         for index in 2..=5 {
             assert!(error.contains(&format!("element {index}")), "{error}");
         }

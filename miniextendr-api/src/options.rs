@@ -48,7 +48,7 @@ pub const OPTION_ERROR_CLASS: &str = "miniextendr_option_error";
 /// Off R's main thread, before reading anything.
 pub fn get_option<T>(name: &str) -> Result<Option<T>, RError>
 where
-    T: TryFromSexp,
+    T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     SexpError: From<T::Error>,
 {
     assert!(

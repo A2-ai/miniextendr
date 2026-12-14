@@ -83,8 +83,10 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(DVector::from_column_slice(slice))
     }
 
@@ -101,9 +103,11 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (nrow, ncol) = get_matrix_dims(sexp)?;
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
 
         if slice.len() != nrow * ncol {
             return Err(SexpLengthError {
@@ -253,6 +257,7 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (nrow, ncol) = get_matrix_dims(sexp)?;
         if nrow != R || ncol != C {
@@ -262,7 +267,8 @@ where
             )));
         }
 
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the conversion copies this slice while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         // SAFETY: dimensions validated above
         Ok(SMatrix::from_column_slice(slice))
     }
@@ -320,6 +326,7 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
@@ -842,6 +849,7 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[R] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != R::SEXP_TYPE {
@@ -873,6 +881,7 @@ where
 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != R::SEXP_TYPE {
@@ -1298,6 +1307,7 @@ impl<T: RNativeType + Scalar + Copy> TryFromSexp for RDVector<T> {
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let storage = unsafe { RVecStorage::from_sexp_vector(sexp)? };
         Ok(Matrix::from_data(storage))
@@ -1311,6 +1321,7 @@ impl<T: RNativeType + Scalar + Copy> TryFromSexp for RDVector<T> {
 impl<T: RNativeType + Scalar + Copy> TryFromSexp for RDMatrix<T> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let (nrow, ncol) = get_matrix_dims(sexp)?;
         let storage = unsafe { RVecStorage::from_sexp_matrix(sexp, nrow, ncol)? };
