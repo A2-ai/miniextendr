@@ -2531,8 +2531,8 @@ fn generate_split_method(
     ty_generics: &syn::TypeGenerics<'_>,
     where_clause: Option<&syn::WhereClause>,
 ) -> TokenStream {
-    let body = split_body(row_name, variant_infos, false);
-    let borrowed_body = split_body(row_name, variant_infos, true);
+    let body = split_body(row_name, nan_columns, variant_infos, false);
+    let borrowed_body = split_body(row_name, nan_columns, variant_infos, true);
     let bounds = enum_borrow_bounds(variant_infos, |data| {
         Some(if split_string(data) {
             quote! { ::miniextendr_api::dataframe::StringColumn }
@@ -2596,7 +2596,12 @@ fn split_element_pushes(snake: &str, base: &str, pos: usize, n: usize) -> Vec<To
 }
 
 /// Both fills use the same partition order, field assembly and GC roots.
-fn split_body(row_name: &syn::Ident, variant_infos: &[VariantInfo], borrowed: bool) -> TokenStream {
+fn split_body(
+    row_name: &syn::Ident,
+    nan_columns: &super::NanColumns,
+    variant_infos: &[VariantInfo],
+    borrowed: bool,
+) -> TokenStream {
     // Per-variant buffer declarations
     let mut buf_decls: Vec<TokenStream> = Vec::new();
     // Per-variant match arms (push to buffers)
