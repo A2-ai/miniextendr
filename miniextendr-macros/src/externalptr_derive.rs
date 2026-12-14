@@ -2668,7 +2668,7 @@ fn generate_into_external_ptr(input: &DeriveInput) -> TokenStream {
     }
 }
 
-/// Generate the concrete `IntoRVecElement` impl (issue #1284).
+/// Generate the concrete vector element impls (#1284, #1374).
 ///
 /// Lights up the single `impl<T: IntoRVecElement> IntoR for Vec<T>` blanket in
 /// miniextendr-api, so `-> Vec<MyType>` returns compile and produce a `VECSXP`
@@ -2692,6 +2692,15 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
                 ::miniextendr_api::externalptr::ExternalPtr::<Self>::collect_into_r_list(values)
             }
         }
+
+        impl #impl_generics ::miniextendr_api::newtype::IntoROptionVecElement for #name #ty_generics #where_clause {
+            type Repr = ::miniextendr_api::SEXP;
+
+            #[inline]
+            fn option_vec_repr(values: ::std::vec::Vec<::std::option::Option<Self>>) -> ::miniextendr_api::SEXP {
+                ::miniextendr_api::externalptr::ExternalPtr::<Self>::collect_optional_into_r_list(values)
+            }
+        }
     }
 }
 
@@ -2702,9 +2711,8 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 /// 2. Analyzes struct fields for `#[r_data]` sidecar slots.
 /// 3. Generates `TypedExternal` impl (type identity for `ExternalPtr<T>`).
 /// 4. Generates `IntoExternalPtr` marker impl (enables `IntoR` blanket impl)
-///    and a concrete `IntoRVecElement` impl (enables the `IntoR for Vec<T>`
-///    blanket, so `-> Vec<MyType>` returns a `VECSXP` of external pointers —
-///    #1284). `#[externalptr(no_into_r)]` leaves both out, so another
+///    and the element impls for `Vec<T>` and `Vec<Option<T>>` (lists of
+///    external pointers). `#[externalptr(no_into_r)]` leaves all out, so another
 ///    `IntoR` (the struct-level `#[miniextendr(prefer = "native")]` path's
 ///    concrete `AsRNative` one, a Prefer derive, a hand-written impl) does not
 ///    collide with the blanket `IntoExternalPtr` `IntoR` (E0119, #1283).

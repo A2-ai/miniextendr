@@ -15,6 +15,7 @@ R6 builder fixture for cross-class return wrapping.
     \item \href{#method-R6CrossPlan-try_build}{\code{R6CrossPlan$try_build()}}
     \item \href{#method-R6CrossPlan-checked_build}{\code{R6CrossPlan$checked_build()}}
     \item \href{#method-R6CrossPlan-build_many}{\code{R6CrossPlan$build_many()}}
+    \item \href{#method-R6CrossPlan-build_for_widths}{\code{R6CrossPlan$build_for_widths()}}
     \item \href{#method-R6CrossPlan-build_many_s7}{\code{R6CrossPlan$build_many_s7()}}
     \item \href{#method-R6CrossPlan-try_build_many}{\code{R6CrossPlan$try_build_many()}}
     \item \href{#method-R6CrossPlan-checked_build_many}{\code{R6CrossPlan$checked_build_many()}}
@@ -161,6 +162,26 @@ write-time list resolver wraps each element with
       \item{\code{width}}{Board width.}
       \item{\code{height}}{Board height.}
       \item{\code{count}}{Number of boards to build.}
+    }
+    \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-R6CrossPlan-build_for_widths"></a>}}
+\if{latex}{\out{\hypertarget{method-R6CrossPlan-build_for_widths}{}}}
+\subsection{\code{R6CrossPlan$build_for_widths()}}{
+  Build a board for each width, keeping missing widths as \code{NULL} list entries.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{R6CrossPlan$build_for_widths(widths, height)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{widths}}{Integer widths, possibly including \code{NA}.}
+      \item{\code{height}}{Common board height.}
     }
     \if{html}{\out{</div>}}
   }
