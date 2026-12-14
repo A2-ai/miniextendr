@@ -70,6 +70,8 @@
 //! rule above: call [`TryFromSexpElement::check_sexp`], then convert the inner
 //! type and wrap it, and nothing else, since no container ever runs it.
 //!
+//! [`IntoROptionElement`]: crate::newtype::IntoROptionElement
+//!
 //! # One element trait per direction
 //!
 //! Each `TryFromSexp` container slot (`Vec<T>`, `Option<T>`, `Vec<Option<T>>`)
