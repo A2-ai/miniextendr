@@ -212,10 +212,10 @@ where
     {
         let left_error = match L::__mx_prepare(root) {
             Prepared::Failed(e) => e.into(),
-            Prepared::Container {
+            Prepared::Container(crate::from_r::prepared::Container {
                 mut elements,
                 finish,
-            } if elements.undecided => {
+            }) if elements.undecided => {
                 // A custom borrowing field can still fail, so check both
                 // arms. Keep its siblings' conversions for the actual read.
                 elements.include_fallback(root, R::NATIVE_BORROW);
@@ -229,7 +229,7 @@ where
                         }),
                 });
             }
-            left @ Prepared::Container { .. } => return left.map(Either::Left, Into::into),
+            left @ Prepared::Container(_) => return left.map(Either::Left, Into::into),
             left @ (Prepared::Ready(_) | Prepared::Deferred { .. }) => {
                 return left.arm(false, Either::Left, Self::NATIVE_BORROW);
             }
@@ -244,7 +244,7 @@ where
                 left_error: Box::new(left_error),
                 right_error: Box::new(right_error.into()),
             }),
-            right @ Prepared::Container { .. } => {
+            right @ Prepared::Container(_) => {
                 right.map(Either::Right, move |right| SexpError::EitherConversion {
                     left_error: Box::new(left_error),
                     right_error: Box::new(right.into()),
@@ -287,17 +287,36 @@ where
         NativeBorrow::either(&[L::NATIVE_BORROW, R::NATIVE_BORROW]);
 
     fn try_from_root(root: crate::Root<'a>) -> Result<Self, Self::Error> {
-        let left_error = match L::try_from_root(root) {
-            Ok(left) => return Ok(Either::Left(left)),
-            Err(error) => error,
-        };
-        R::try_from_root(root)
-            .map(Either::Right)
-            .map_err(|error| SexpError::EitherConversion {
-                left_error: Box::new(left_error.into()),
-                right_error: Box::new(error.into()),
-            })
+        rooted_either(|| L::try_from_root(root), || R::try_from_root(root))
     }
+
+    fn __mx_retain(
+        root: crate::Root<'a>,
+        elements: &mut crate::from_r::prepared::Elements<'a>,
+    ) -> impl FnOnce() -> Result<Self, Self::Error> + 'a + use<'a, L, R>
+    where
+        Self: 'a,
+    {
+        let left = L::__mx_retain(root, elements);
+        let right = R::__mx_retain(root, elements);
+        move || rooted_either(left, right)
+    }
+}
+
+fn rooted_either<L, R, E: Into<SexpError>, F: Into<SexpError>>(
+    left: impl FnOnce() -> Result<L, E>,
+    right: impl FnOnce() -> Result<R, F>,
+) -> Result<Either<L, R>, SexpError> {
+    let left_error = match left() {
+        Ok(left) => return Ok(Either::Left(left)),
+        Err(error) => error,
+    };
+    right()
+        .map(Either::Right)
+        .map_err(|error| SexpError::EitherConversion {
+            left_error: Box::new(left_error.into()),
+            right_error: Box::new(error.into()),
+        })
 }
 
 /// Implements `TryFromSexp` for `Option<Either<L, R>>`.

@@ -1186,9 +1186,16 @@ and borrow another, longer vector. Each borrowed element is still checked
 against every other element and argument before the call. A hand-written
 `TryFromSexp` for a type that wraps a borrowing `Either` is checked against both
 arms unless it forwards the hidden `__mx_prepare` / `__mx_materialize` hooks.
-An ALTREP list can supply a new object on each access. Preparation keeps
-the exact children the check inspected. If an undecided arm still needs to
-read such a list, the wrapper cannot rule out aliasing and refuses the borrow.
+
+An ALTREP list can supply a new object on each access. If an argument
+borrows native storage from such a list, the wrapper retains each child
+until the call returns. The alias check and conversion use the same child,
+even for a list nested in an ordinary list, an optional parameter or the
+non-choice arm of a `match_arg` parameter. A shared-only tuple also needs
+this protection because the parent need not keep its children alive.
+An undecided arm or custom converter that would still need to fetch a
+borrowed child after the check is refused. Pass an ordinary list instead.
+Borrowing a native ALTREP vector directly does not require this list step.
 
 The wrapper checks object identity first. When a distinct ALTREP vector is
 involved, it compares the byte ranges the native conversions will borrow.

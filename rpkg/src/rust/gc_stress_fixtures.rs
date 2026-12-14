@@ -6472,7 +6472,7 @@ pub fn gc_stress_either_map() {
 /// Retain ALTREP list elements before a later element allocation can collect them.
 #[miniextendr(noexport)]
 pub fn gc_stress_rooted_list_borrows() {
-    use miniextendr_api::{ProtectScope, TryFromRoot};
+    use miniextendr_api::{ProtectScope, TryFromRoot, TryFromSexp};
     let scope = unsafe { ProtectScope::new() };
     let root = unsafe { scope.protect(GcTransientBorrowList.into_sexp()) };
     let values: Vec<&[i32]> = Vec::try_from_root(root).unwrap();
@@ -6480,6 +6480,23 @@ pub fn gc_stress_rooted_list_borrows() {
     for (index, value) in values.iter().enumerate() {
         assert_eq!(*value, [i32::try_from(index).unwrap(); 3]);
     }
+
+    // Both arguments read the same list. Each Elt returns a new vector,
+    // so the retained mutable and shared inputs are disjoint.
+    let result = unsafe {
+        scope.protect(
+            super::alias_fixtures::C_miniextendr_alias_list_mut_list_shared(
+                SEXP::nil(),
+                root.get(),
+                root.get(),
+            ),
+        )
+    };
+    // Eight rows of three entries, incrementing only the first argument.
+    assert_eq!(
+        i32::try_from_sexp(result.get()).unwrap(),
+        2 * 3 * 28 + 8 * 3
+    );
 }
 
 // endregion

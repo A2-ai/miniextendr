@@ -1073,6 +1073,39 @@ impl<R: TryFromSexp> EitherArmProbe<R> {
     /// (#1504).
     pub const CHOICE_NATIVE_BORROW: Option<NativeBorrow> =
         NativeBorrow::choice_or(&R::NATIVE_BORROW);
+
+    /// Only a non-character, non-factor input can require child retention.
+    #[cfg(feature = "either")]
+    pub fn prepare<'a>(input: crate::Root<'a>) -> crate::from_r::prepared::Prepared<'a, R>
+    where
+        R: 'a,
+    {
+        R::__mx_prepare(input)
+    }
+
+    /// Use the right arm's retained inputs or the regular choice decoder.
+    ///
+    /// # Safety
+    ///
+    /// The caller must meet [`crate::from_r::prepared::convert`]'s rooting
+    /// and alias requirements and prepare only the non-choice arm.
+    #[cfg(feature = "either")]
+    pub unsafe fn convert<L>(
+        prepared: crate::from_r::prepared::Prepared<'_, R>,
+        input: SEXP,
+        decode: impl FnOnce() -> Result<either::Either<L, R>, SexpError>,
+    ) -> Result<either::Either<L, R>, SexpError>
+    where
+        R::Error: Into<SexpError>,
+    {
+        if matches!(prepared, crate::from_r::prepared::Prepared::Unprepared) {
+            decode()
+        } else {
+            unsafe { crate::from_r::prepared::convert(prepared, input) }
+                .map(either::Either::Right)
+                .map_err(Into::into)
+        }
+    }
 }
 
 /// The fallback of [`EitherArmProbe`] for an `R` without `TryFromSexp`: the
@@ -1084,6 +1117,22 @@ pub trait EitherArmProbeFallback {
 
     /// Always `None`: no conversion, nothing to check.
     const CHOICE_NATIVE_BORROW: Option<NativeBorrow> = None;
+
+    /// No conversion to prepare. Leave the unmet bound to the decoder.
+    #[cfg(feature = "either")]
+    fn prepare(_: crate::Root<'_>) -> crate::from_r::prepared::Prepared<'_, (), ()> {
+        crate::from_r::prepared::Prepared::Unprepared
+    }
+
+    /// No prepared inputs. The decoder reports its own missing conversion.
+    #[cfg(feature = "either")]
+    fn convert<T>(
+        _: crate::from_r::prepared::Prepared<'_, (), ()>,
+        _: SEXP,
+        decode: impl FnOnce() -> T,
+    ) -> T {
+        decode()
+    }
 }
 
 impl<R> EitherArmProbeFallback for EitherArmProbe<R> {}

@@ -571,7 +571,7 @@ impl CWrapperContext {
             return (
                 quote! {{
                     let __miniextendr_native_borrows = [#(#metadata),*];
-                    if ::miniextendr_api::from_r::borrow::needs_check(&__miniextendr_native_borrows) {
+                    if ::miniextendr_api::from_r::borrow::needs_guard(&__miniextendr_native_borrows) {
                         // SAFETY: wrapper arguments are rooted on R's main thread, and
                         // every allocating traversal runs inside R unwind protection.
                         unsafe {

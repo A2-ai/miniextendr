@@ -69,14 +69,18 @@ pub(crate) fn native_borrow_checks<'a>(
         let rooted = crate::type_inspect::is_rooted_view(ty)
             || crate::type_inspect::is_rooted_reference(ty, convert);
         let target = targets.map(|targets| &targets[index]);
-        if !rooted {
+        if !rooted || crate::type_inspect::is_rooted_list(ty) {
             let roots = crate::rust_conversion_builder::preparation_roots();
             let input = quote! { unsafe { #roots.rooted(*#argv.add(#index)) } };
-            let prepare = match target {
-                Some(target) => quote! { #target.prepare(#input) },
-                None => quote! {
-                    <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input)
-                },
+            let prepare = if rooted {
+                crate::rust_conversion_builder::rooted_preparation(ty, target, &input)
+            } else {
+                match target {
+                    Some(target) => quote! { #target.prepare(#input) },
+                    None => quote! {
+                        <#ty as ::miniextendr_api::TryFromSexp>::__mx_prepare(#input)
+                    },
+                }
             };
             preparations.push((
                 metadata.len(),
@@ -112,7 +116,7 @@ pub(crate) fn native_borrow_checks<'a>(
     );
     quote! {{
         let #borrows = [#(#metadata),*];
-        if ::miniextendr_api::from_r::borrow::needs_check(&#borrows) {
+        if ::miniextendr_api::from_r::borrow::needs_guard(&#borrows) {
             // SAFETY: arity was checked before reading argv; its arguments
             // remain rooted on R's thread inside the shim's unwind boundary.
             unsafe {
@@ -242,7 +246,7 @@ pub(crate) fn argument(
         let prepared = prepared_binding(index);
         let erased = crate::type_inspect::erase_lifetimes(ty);
         let conversion = quote_spanned! {syn::spanned::Spanned::span(ty)=>
-            ::miniextendr_api::from_r::prepared::convert::<#erased>(#prepared, #input)
+            unsafe { ::miniextendr_api::from_r::prepared::convert::<#erased>(#prepared, *#argv.add(#index)) }
         };
         (
             TokenStream::new(),
@@ -252,7 +256,19 @@ pub(crate) fn argument(
             false,
         )
     };
-    if let Some(target) = target {
+    if rooted && crate::type_inspect::is_rooted_list(ty) {
+        let slot = format_ident!(
+            "__mx_root_{}",
+            crate::naming::unraw(name),
+            span = proc_macro2::Span::mixed_site()
+        );
+        (conversion, read_ty) = crate::rust_conversion_builder::rooted_conversion(
+            ty,
+            target,
+            &prepared_binding(index),
+            &quote! { #slot.rooted(*#argv.add(#index)) },
+        );
+    } else if let Some(target) = target {
         read_ty = syn::parse_quote!(_);
         conversion = if rooted {
             let slot = format_ident!(
@@ -263,7 +279,7 @@ pub(crate) fn argument(
             quote! { #target.rooted(unsafe { #slot.rooted(*#argv.add(#index)) }) }
         } else {
             let prepared = prepared_binding(index);
-            quote! { #target.convert_prepared(#prepared, #input) }
+            quote! { unsafe { #target.convert_prepared(#prepared, *#argv.add(#index)) } }
         };
     }
     let bind = (!rooted && crate::type_inspect::self_ref_mutability(ty).is_none())

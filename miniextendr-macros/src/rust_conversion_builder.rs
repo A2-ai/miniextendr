@@ -89,8 +89,8 @@ impl RustConversionBuilder {
     /// Whether `pat_type` converts through the plain `TryFromSexp` arm (or a
     /// copied trait signature's witness): the arm [`Self::conversion_stmts`]
     /// falls back to, after every special conversion. Only that conversion
-    /// can be prepared. Erring towards `false` only loses the exact arm of an
-    /// `Either` (the check then takes both arms).
+    /// uses `TryFromSexp` preparation directly. Rooted lists and layered
+    /// choices have dedicated preparation paths.
     fn converts_plainly(&self, pat_type: &syn::PatType) -> bool {
         let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
             return false;
@@ -119,22 +119,13 @@ impl RustConversionBuilder {
         !special
     }
 
-    /// The [`Preparation`] of an argument for the second pass of the alias
-    /// check (#1504), through `TryFromSexp::__mx_prepare`. `None` unless the
-    /// argument converts through the plain `TryFromSexp` arm.
-    ///
-    /// The check prepares an argument only when the first pass marks it: its
-    /// metadata contains an `Either` (`NativeBorrow::selects`, a
-    /// constant, so every other argument's preparation optimises out), and
-    /// its arms meet another argument.
+    /// Prepare a plain argument, a rooted list or a layered choice's right
+    /// arm when its conversion must select an arm or retain list children.
     pub(crate) fn preparation(
         &self,
         pat_type: &syn::PatType,
         sexp_ident: &syn::Ident,
     ) -> Option<Preparation> {
-        if !self.converts_plainly(pat_type) {
-            return None;
-        }
         let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
             return None;
         };
@@ -142,7 +133,26 @@ impl RustConversionBuilder {
         let span = ty.span();
         let roots = preparation_roots();
         let input = quote_spanned! {span=> unsafe { #roots.rooted(#sexp_ident) } };
-        let prepare = if self.inferred_types {
+        let name = crate::naming::ident_name(&pat_ident.ident);
+        let prepare = if self.layered_choice_params.iter().any(|(n, _)| *n == name) {
+            let right = crate::type_inspect::choice_layers(ty).either_right?;
+            let right = crate::type_inspect::erase_lifetimes(right);
+            quote_spanned! {span=> {
+                #[allow(unused_imports)]
+                use ::miniextendr_api::match_arg::EitherArmProbeFallback as _;
+                ::miniextendr_api::match_arg::EitherArmProbe::<#right>::prepare(#input)
+            }}
+        } else if crate::type_inspect::is_rooted_list(ty) {
+            rooted_preparation(
+                ty,
+                self.inferred_types
+                    .then(|| crate::trait_signature::argument_ident(&pat_ident.ident))
+                    .as_ref(),
+                &input,
+            )
+        } else if !self.converts_plainly(pat_type) {
+            return None;
+        } else if self.inferred_types {
             let target = crate::trait_signature::argument_ident(&pat_ident.ident);
             quote_spanned! {span=> #target.prepare(#input) }
         } else {
@@ -712,19 +722,29 @@ impl RustConversionBuilder {
             // The call roots its argument. The scope also retains any transient
             // children returned by an ALTREP accessor during conversion.
             let root = quote_spanned! {span=> unsafe { #roots.rooted(#sexp_ident) } };
-            let (try_expr, bound_ty): (_, syn::Type) = match &target {
-                Some(target) => (
-                    quote_spanned! {span=> #target.rooted(#root) },
-                    syn::parse_quote!(_),
-                ),
-                None => {
-                    let bound_ty = crate::type_inspect::erase_lifetimes(ty);
-                    (
-                        quote_spanned! {span=>
-                            <#bound_ty as ::miniextendr_api::TryFromRoot<'_>>::try_from_root(#root)
-                        },
-                        bound_ty,
-                    )
+            let (try_expr, bound_ty): (_, syn::Type) = if self.prepared_params.contains(&param_name)
+            {
+                rooted_conversion(
+                    ty,
+                    target.as_ref(),
+                    &prepared_binding(ident),
+                    &quote! { #roots.rooted(#sexp_ident) },
+                )
+            } else {
+                match &target {
+                    Some(target) => (
+                        quote_spanned! {span=> #target.rooted(#root) },
+                        syn::parse_quote!(_),
+                    ),
+                    None => {
+                        let bound_ty = crate::type_inspect::erase_lifetimes(ty);
+                        (
+                            quote_spanned! {span=>
+                                <#bound_ty as ::miniextendr_api::TryFromRoot<'_>>::try_from_root(#root)
+                            },
+                            bound_ty,
+                        )
+                    }
                 }
             };
             let stmt = Self::conversion_stmt(try_expr, &ctx, ident, &bound_ty, span);
@@ -792,7 +812,7 @@ impl RustConversionBuilder {
             // Preserve the existing decoder for a string with choices, but
             // decode into owned storage. Diagnostics keep the author's type.
             let try_expr = if let Some(leaf) = layered_choice {
-                layered_choice_expr(&owned_ty, leaf.clone(), sexp_ident, span)
+                layered_choice_expr(&owned_ty, leaf.clone(), sexp_ident, span, None)
             } else {
                 quote_spanned! {span=>
                     ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
@@ -960,7 +980,12 @@ impl RustConversionBuilder {
                     .find(|(name, _)| *name == param_name)
                 {
                     let span = ty.span();
-                    let try_expr = layered_choice_expr(ty, leaf.clone(), sexp_ident, span);
+                    let prepared = self
+                        .prepared_params
+                        .contains(&param_name)
+                        .then(|| prepared_binding(ident));
+                    let try_expr =
+                        layered_choice_expr(ty, leaf.clone(), sexp_ident, span, prepared);
                     let choice_ctx = ArgContext::either_choice(&r_name, ty, leaf);
                     let stmt = Self::conversion_stmt(
                         try_expr,
@@ -1245,8 +1270,8 @@ pub(crate) fn prepared_binding(ident: &syn::Ident) -> syn::Ident {
     )
 }
 
-/// Shared across prepared inputs. Only the conflict path initializes the
-/// scope, which retains any transient children until the call has returned.
+/// Shared across prepared inputs. Only arguments that select an arm or
+/// retain transient children initialize it. It lives through the call.
 pub(crate) fn preparation_roots() -> syn::Ident {
     syn::Ident::new("__mx_preparation_roots", proc_macro2::Span::mixed_site())
 }
@@ -1264,20 +1289,17 @@ pub(crate) struct Preparation {
 /// (#1504), in two passes:
 ///
 /// 1. `assert_or_select` checks `metadata` (every `Either` taken with both
-///    arms). A conflict that involves no `Either` raises; one that
-///    does marks the `Either` argument instead.
+///    arms). It marks an `Either` involved in a conflict, and any argument
+///    that borrows children from an ALTREP list, with or without a conflict.
 /// 2. Each marked argument is prepared (its `(index, preparation)` in
 ///    `preparations`): the conversion runs up to the point where it would
 ///    build a native reference, which tells its arm. Its metadata becomes
 ///    what that arm borrows, and `assert_prepared` checks the selected inputs.
 ///
 /// The bindings are declared before the check, `Unprepared`, for the
-/// arguments' conversions to read. `NativeBorrow::selects` on each
+/// arguments' conversions to read. `NativeBorrow::may_prepare` on each
 /// argument's metadata, a constant except for a copied trait signature,
-/// gates its preparation; when no argument selects, the check is the
-/// one-pass `assert_no_aliases` of a wrapper without preparations, so a call
-/// that holds no `Either` runs the same check as before after
-/// optimisation. Without a mark, the second pass doesn't run.
+/// gates its preparation. Without a mark, the second pass doesn't run.
 pub(crate) fn two_pass_alias_guard(
     metadata: &[TokenStream],
     args: &[TokenStream],
@@ -1299,14 +1321,14 @@ pub(crate) fn two_pass_alias_guard(
     });
     let selects = preparations.iter().map(|(index, _)| {
         let declared = &metadata[*index];
-        quote! { ::miniextendr_api::from_r::NativeBorrow::selects(#declared) }
+        quote! { ::miniextendr_api::from_r::NativeBorrow::may_prepare(#declared) }
     });
     let prepares = preparations
         .iter()
         .map(|(index, Preparation { binding, prepare })| {
             let declared = &metadata[*index];
             quote! {
-                if ::miniextendr_api::from_r::NativeBorrow::selects(#declared) && #select[#index] {
+                if ::miniextendr_api::from_r::NativeBorrow::may_prepare(#declared) && #select[#index] {
                     #binding = #prepare;
                     #borrows[#index] = ::miniextendr_api::from_r::prepared::Prepared::borrow(
                         &#binding,
@@ -1321,7 +1343,7 @@ pub(crate) fn two_pass_alias_guard(
         #(#declarations)*
         {
             let mut #borrows = [#(#metadata),*];
-            if ::miniextendr_api::from_r::borrow::needs_check(&#borrows) {
+            if ::miniextendr_api::from_r::borrow::needs_guard(&#borrows) {
                 let #native_args = [#(#args),*];
                 if #(#selects)||* {
                     // SAFETY: the arguments are rooted on R's main thread for
@@ -1352,6 +1374,43 @@ pub(crate) fn two_pass_alias_guard(
                 }
             }
         }
+    }
+}
+
+/// Retain the checked children of a rooted list for the call.
+pub(crate) fn rooted_preparation(
+    ty: &syn::Type,
+    target: Option<&syn::Ident>,
+    input: &TokenStream,
+) -> TokenStream {
+    let span = ty.span();
+    if let Some(target) = target {
+        quote_spanned! {span=> #target.retain(#input) }
+    } else {
+        let ty = crate::type_inspect::erase_lifetimes(ty);
+        quote_spanned! {span=> ::miniextendr_api::from_r::prepared::retain::<#ty>(#input) }
+    }
+}
+
+/// Read the retained list, or the original root if no preparation was needed.
+pub(crate) fn rooted_conversion(
+    ty: &syn::Type,
+    target: Option<&syn::Ident>,
+    prepared: &syn::Ident,
+    root: &TokenStream,
+) -> (TokenStream, syn::Type) {
+    let span = ty.span();
+    if let Some(target) = target {
+        (
+            quote_spanned! {span=> unsafe { #target.convert_rooted(#prepared, #root) } },
+            syn::parse_quote!(_),
+        )
+    } else {
+        let ty = crate::type_inspect::erase_lifetimes(ty);
+        (
+            quote_spanned! {span=> unsafe { ::miniextendr_api::from_r::prepared::convert_rooted::<#ty>(#prepared, #root) } },
+            ty,
+        )
     }
 }
 
@@ -1404,7 +1463,7 @@ fn prepared_conversion(
     let prepared = prepared_binding(ident);
     match target {
         Some(target) => (
-            quote_spanned! {span=> #target.convert_prepared(#prepared, #sexp_ident) },
+            quote_spanned! {span=> unsafe { #target.convert_prepared(#prepared, #sexp_ident) } },
             syn::parse_quote!(_),
         ),
         None => {
@@ -1413,7 +1472,7 @@ fn prepared_conversion(
             let erased = crate::type_inspect::erase_lifetimes(&ty);
             (
                 quote_spanned! {span=>
-                    ::miniextendr_api::from_r::prepared::convert::<#erased>(#prepared, #sexp_ident)
+                    unsafe { ::miniextendr_api::from_r::prepared::convert::<#erased>(#prepared, #sexp_ident) }
                 },
                 ty,
             )
@@ -1468,7 +1527,7 @@ enum ChoiceLayer<'a> {
     Null(crate::type_inspect::OptionalSpelling),
     /// `Either<.., R>`: character or factor input is the choice (`Left`),
     /// anything else converts to `R` (`Right`).
-    Either(&'a syn::Type),
+    Either(&'a syn::Type, Option<syn::Ident>),
 }
 
 /// The decoding expression for a choice parameter of type `ty` whose value
@@ -1498,6 +1557,7 @@ fn layered_choice_expr(
     leaf: ChoiceLeaf,
     sexp: &syn::Ident,
     span: proc_macro2::Span,
+    prepared: Option<syn::Ident>,
 ) -> TokenStream {
     let layers = crate::type_inspect::choice_layers(ty);
     let mut wraps = Vec::new();
@@ -1508,7 +1568,7 @@ fn layered_choice_expr(
         wraps.push(ChoiceLayer::Null(spelling));
     }
     if let Some(right) = layers.either_right {
-        wraps.push(ChoiceLayer::Either(right));
+        wraps.push(ChoiceLayer::Either(right, prepared));
     }
     let value = LayeredValue::new(layers.value, leaf);
     let expr = value.apply(&wraps, &quote! { #sexp });
@@ -1710,8 +1770,22 @@ impl LayeredValue {
                     }
                     ChoiceLayer::Null(spelling) => spelling
                         .wrap_ok(quote! { ::miniextendr_api::match_arg_null_or(#sexp, #inner) }),
-                    ChoiceLayer::Either(right) => {
+                    ChoiceLayer::Either(right, prepared) => {
                         let right = crate::type_inspect::erase_lifetimes(right);
+                        let decode = quote! {
+                            ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
+                        };
+                        let result = if let Some(prepared) = prepared {
+                            quote! {{
+                                #[allow(unused_imports)]
+                                use ::miniextendr_api::match_arg::EitherArmProbeFallback as _;
+                                unsafe { ::miniextendr_api::match_arg::EitherArmProbe::<#right>::convert(
+                                    #prepared, #sexp, || #decode
+                                ) }
+                            }}
+                        } else {
+                            decode
+                        };
                         // Only the right arm uses TryFromSexp. The chosen
                         // left side may not even implement that trait.
                         let value = quote::format_ident!(
@@ -1720,8 +1794,7 @@ impl LayeredValue {
                         );
                         let bind = bind_call_expr(&value, &choice_scope(), choice_argument(&right));
                         quote! {
-                            ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
-                                .map(|either| either.map_right(|#value| #bind))
+                            #result.map(|either| either.map_right(|#value| #bind))
                         }
                     }
                 }
