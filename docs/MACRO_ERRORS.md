@@ -434,6 +434,14 @@ check sees one impl block; a member bound by two impl blocks of a type is
 reported when the package installs (see "Impl blocks of one type that don't
 merge" above).
 
+### "The trait namespace `Gauge$Measure` would overwrite a member"
+
+The wrapper writer checks the R binding a trait creates on the class object.
+For example, implementing `Measure` for `Gauge` would replace an Env method or
+an R6 static method called `Measure`. Give the method another R name with
+`#[miniextendr(r_name = "measure_value")]`. If the namespace would replace a
+constructor or one of R6's generator bindings, rename the trait instead.
+
 ### "R6 member `initialize` conflicts with the generated constructor"
 
 Every generated R6 class has an `initialize` member, even without a Rust
