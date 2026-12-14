@@ -140,21 +140,22 @@ names and order, column types, factor levels, the tag column, typed all-`NA`
 columns and the 0-row frame of an empty slice. The derive runs one pass over
 the rows into column vectors, then the same column assembly as the owned path.
 
-What it costs:
+The borrowed fill copies each string's bytes directly into R. It borrows
+`&str` for `String` and `Option<String>` cells, including array elements,
+`width` and `expand` columns, and the string keys and values of standard
+maps. A plain enum field can share a column with an expanded element from
+another variant. Columns that need `conflicts = "string"` formatting still
+build the formatted strings.
 
-- `String` and `Option<String>` columns are written from `&str`: no `String`
-  is cloned; each `CHARSXP` is made from the row's bytes, as the owned path
-  makes it from the moved `String`.
-- Every other value is cloned once into its column: scalars, the elements of
-  `[T; N]` / `width` / `expand` fields, flattened struct and nested enum
-  values, `as_factor` and `as_list` values, map keys and values. That is what
-  `rows.to_vec().into_dataframe()` costs, without the intermediate `Vec<Row>`.
-  Writing those values by reference too is #2327.
+Flattened structs and nested enums run their own borrowed fill, including
+children of an `Option<Inner>` field. Neither the parent nor the child has
+to implement `Clone`. The resulting frame owns its R columns and remains
+valid after you drop the source rows.
 
-So each type a borrowed row clones must be `Clone`; the row type itself need
-not be. A row with a field type that is not `Clone` still derives and converts
-as an owned `Vec<Row>`; only its borrowed conversion is missing, and asking for
-it names the field type:
+Other cells, such as numbers, factors and structs written with `as_list`,
+are cloned into their columns. If `Inner` is one of those list cells and
+lacks `Clone`, the owned conversion still works. Asking for the borrowed
+conversion reports the missing bound on `Inner`.
 
 ```text
 error[E0277]: the trait bound `Inner: Clone` is not satisfied
@@ -920,9 +921,8 @@ it, so it never adds a requirement:
   the rows move to other threads). Otherwise the same call fills the columns
   sequentially.
 - Borrowed rows (`&[Row]` / `&Vec<Row>`, see "Borrowed rows" above) convert
-  when every value the borrowed fill clones is `Clone`: every field
-  type but `String` / `Option<String>` columns, `skip` fields and the row type
-  itself.
+  when each flattened child supports borrowed conversion and every cloned
+  cell implements `Clone`. Skipped fields add no bounds.
 
 Derive or write `IntoList` for the row only if you also return one row to R as
 a list, and then any impl works, derived or hand-written.

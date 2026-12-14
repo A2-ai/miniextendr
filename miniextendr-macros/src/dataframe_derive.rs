@@ -416,27 +416,36 @@ fn nested_column_name(base: &str, bare: bool) -> TokenStream {
     }
 }
 
-/// Optional struct fields and aligned enum payloads both hold `Vec<Option<Row>>`.
-/// Even an empty dense input goes through the inner writer to get typed columns.
+/// Both companions and reference batches are ColumnSources. The latter
+/// run the child's borrowed fill and never construct owned child rows.
+fn nested_source(rows: TokenStream, inner_ty: &syn::Type, borrowed: bool) -> TokenStream {
+    if borrowed {
+        rows
+    } else {
+        quote! { <#inner_ty>::to_dataframe(#rows) }
+    }
+}
+
+/// Optional struct fields and aligned enum payloads hold optional child rows
+/// or references. Even an empty dense input must produce typed columns.
 fn optional_row_columns(
     column: TokenStream,
     name: TokenStream,
     inner_ty: &syn::Type,
+    borrowed: bool,
 ) -> TokenStream {
+    let source = nested_source(quote! { __inner_rows }, inner_ty, borrowed);
     quote! {
         {
-            // Separate the Some/None rows — collect present rows densely
-            // (no Clone needed: we consume the Vec<Option<Inner>>).
             let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
-            let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
+            let mut __inner_rows = ::std::vec::Vec::new();
             for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
                 if let ::core::option::Option::Some(__inner) = __opt {
                     ::std::vec::Vec::push(&mut __present_idx, __row_i);
                     ::std::vec::Vec::push(&mut __inner_rows, __inner);
                 }
             }
-            // Call Inner::to_dataframe and extract named column SEXPs.
-            let __inner_df = <#inner_ty>::to_dataframe(__inner_rows);
+            let __inner_df = #source;
             // into_named_columns roots the inner column list in __scope, so
             // every source column outlives the scatter allocations below.
             let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
@@ -586,7 +595,7 @@ pub(super) enum FieldTypeKind<'a> {
     ///   `<field>_values` (see `enum_expansion.rs`).
     /// - *struct path*: resolves to a `Single` opaque list-of-named-lists
     ///   column (`Vec<map>: IntoR`); reader-capable for `String` keys +
-    ///   reader-scalar values (#764, see `SingleFieldData::map_reader`).
+    ///   reader-scalar values (#764, see `SingleFieldData::named_map`).
     ///
     /// Key order follows the map's own iteration order: `BTreeMap` yields
     /// sorted keys, `HashMap` yields non-deterministic order.
@@ -1087,7 +1096,7 @@ fn generic_type_arg_count(ty: &syn::Type) -> usize {
 /// - `Single` map column (`HashMap<String, V>` / `BTreeMap<String, V>`): one
 ///   VECSXP list-of-named-lists column read whole via `Vec<map>: TryFromSexp`
 ///   — the exact inverse of the `Vec<map>: IntoR` write shape (#764). Gated
-///   to `String` keys + reader-scalar values at resolve time (`map_reader`).
+///   to `String` keys and reader-scalar values.
 /// - `Single` owned list-column: `Vec<scalar>` / `Box<[scalar]>` stored as a
 ///   VECSXP list-column; the reader deserialises each row's element via
 ///   `Vec<elem>: TryFromSexp` and `.into()`-converts to the field type (#809).
@@ -1108,7 +1117,9 @@ fn field_reader_capable(rf: &ResolvedField) -> bool {
                     || is_reader_scalar_ty(&d.ty)
                     || datetime_column_ty(&d.ty).is_some()
                     || d.datetime
-                    || d.map_reader
+                    || d.named_map
+                        .as_ref()
+                        .is_some_and(|(_, val)| is_reader_scalar_ty(val))
                     || d.list_elem_ty
                         .as_ref()
                         .is_some_and(is_bare_reader_scalar_ty))
@@ -1200,8 +1211,9 @@ struct SingleFieldData {
     /// `None` for scalar Single, `as_list`, opaque `Map`/set columns, and borrowed
     /// `&[T]` (not readable).
     list_elem_ty: Option<syn::Type>,
-    /// Read a string-keyed map via `Vec<#ty>: TryFromSexp` as for scalars (#764).
-    map_reader: bool,
+    /// Key and value of a string-keyed map. All such columns can borrow
+    /// their entries. Only reader-scalar values support the inverse (#764).
+    named_map: Option<(syn::Type, syn::Type)>,
     /// Imported datetime types need a marker check even for an alias.
     datetime: bool,
     /// A unit-only enum stored as one factor column via `UnitEnumFactor`.
@@ -1367,7 +1379,7 @@ fn resolve_struct_field(
             tuple_index,
             needs_into_list: false,
             list_elem_ty: None,
-            map_reader: false,
+            named_map: None,
             datetime: field_attrs.datetime,
             is_factor: field_attrs.as_factor,
         }))));
@@ -1394,7 +1406,7 @@ fn resolve_struct_field(
             tuple_index,
             needs_into_list,
             list_elem_ty: None,
-            map_reader: false,
+            named_map: None,
             datetime: false,
             is_factor: false,
         }))));
@@ -1470,7 +1482,7 @@ fn resolve_struct_field(
                     } else {
                         Some((*elem_ty).clone())
                     },
-                    map_reader: false,
+                    named_map: None,
                     datetime: false,
                     is_factor: false,
                 }))))
@@ -1516,10 +1528,8 @@ fn resolve_struct_field(
             }
             // Struct-path map fields:
             //
-            // - `String`-keyed + reader-scalar value + 2 type args (default hasher):
-            //   write as one opaque list-of-named-lists column (`Vec<map>: IntoR`).
-            //   Reader-capable via `Vec<map>: TryFromSexp` (#764). Falls through
-            //   to `Single` with `map_reader: true` — unchanged.
+            // - String keys and the default hasher: one named list per row.
+            //   Keep both types for the borrowed fill even on write-only maps.
             //
             // - Non-String bare-reader-scalar key + bare-reader-scalar value + 2 type args:
             //   expand to two parallel list-columns `<base>_keys` / `<base>_values` (#919).
@@ -1531,10 +1541,10 @@ fn resolve_struct_field(
             // - Custom hasher (3+ type args): fall through to `Single` with no reader
             //   (keeps existing behaviour for `HashMap<K, V, S>`).
             //
-            // - Non-scalar key or value: emit a clear error directing to `as_list`.
+            // - Other shapes stay opaque, with no reader.
             if let FieldTypeKind::Map { key_ty, val_ty } = kind {
                 let two_args = generic_type_arg_count(ty) == 2;
-                if is_string_ty(key_ty) && is_reader_scalar_ty(val_ty) && two_args {
+                if is_string_ty(key_ty) && two_args {
                     // String-keyed — existing path (#764).
                     return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
                         rust_name,
@@ -1543,7 +1553,7 @@ fn resolve_struct_field(
                         tuple_index,
                         needs_into_list: false,
                         list_elem_ty: None,
-                        map_reader: true,
+                        named_map: Some((key_ty.clone(), val_ty.clone())),
                         datetime: false,
                         is_factor: false,
                     }))));
@@ -1570,15 +1580,7 @@ fn resolve_struct_field(
                         tuple_index,
                     }))));
                 }
-                if two_args
-                    && (!is_bare_reader_scalar_ty(key_ty) || !is_bare_reader_scalar_ty(val_ty))
-                {
-                    // Non-scalar key or value (and not String-keyed) — opaque, no reader.
-                    // Fall through to Single below.
-                }
-                // 3+ type args (custom hasher) or non-scalar — Single with no reader.
             }
-            let map_reader = false;
             Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
                 rust_name,
                 col_name_str,
@@ -1586,7 +1588,7 @@ fn resolve_struct_field(
                 tuple_index,
                 needs_into_list: false,
                 list_elem_ty: None,
-                map_reader,
+                named_map: None,
                 datetime: false,
                 is_factor: false,
             }))))
@@ -2025,33 +2027,124 @@ pub(super) fn column_local(name: &syn::Ident) -> syn::Ident {
     format_ident!("__mx_col_{}", name, span = proc_macro2::Span::call_site())
 }
 
-/// The element type of a borrowed fill's string column, with the `String` type
-/// it borrows from: `&str` for a `String` column, `Option<&str>` for an
-/// `Option<String>` one, `None` for every other column. These columns are
-/// written from the row's own string (`StringColumn`, which only
-/// `std::string::String` implements), and `Vec<&str>` / `Vec<Option<&str>>`
-/// convert to the same character vector as the owned column.
-pub(super) fn borrowed_string_column(ty: &syn::Type) -> Option<(TokenStream, &syn::Type)> {
-    if is_string_ty(ty) {
-        return Some((quote! { &::core::primitive::str }, ty));
+/// A borrowed cell's local type, conversion and conditional bound must
+/// agree. Only the standard `String` implements `StringColumn`. A map's
+/// list column can also receive a plain `Vec<String>` from another variant.
+#[derive(Clone, Copy)]
+enum BorrowedCell<'a> {
+    Clone(&'a syn::Type),
+    Text(&'a syn::Type),
+    OptionalText(&'a syn::Type),
+    TextList(&'a syn::Type),
+    Nested(&'a syn::Type),
+}
+
+impl<'a> BorrowedCell<'a> {
+    fn new(ty: &'a syn::Type) -> Self {
+        if is_string_ty(ty) {
+            Self::Text(ty)
+        } else if let Some(inner) = option_payload(ty).filter(|ty| is_string_ty(ty)) {
+            Self::OptionalText(inner)
+        } else if let Some(inner) =
+            container_payload(ty, "Vec").filter(|t| is_string_ty(option_payload(t).unwrap_or(t)))
+        {
+            Self::TextList(inner)
+        } else {
+            Self::Clone(ty)
+        }
     }
-    let inner = option_payload(ty)?;
-    is_string_ty(inner).then(|| {
-        (
-            quote! { ::core::option::Option<&::core::primitive::str> },
-            inner,
+
+    fn ty(self) -> TokenStream {
+        match self {
+            Self::Clone(ty) => quote! { #ty },
+            Self::Text(_) => quote! { &::core::primitive::str },
+            Self::OptionalText(_) => quote! { ::core::option::Option<&::core::primitive::str> },
+            Self::TextList(inner) => {
+                let elem = Self::new(inner).ty();
+                quote! { ::std::vec::Vec<#elem> }
+            }
+            Self::Nested(ty) => quote! { &#ty },
+        }
+    }
+
+    fn bound(self) -> (TokenStream, TokenStream) {
+        match self {
+            Self::Clone(ty) => (quote! { #ty }, quote! { ::core::clone::Clone }),
+            Self::TextList(inner) => Self::new(inner).bound(),
+            Self::Text(ty) | Self::OptionalText(ty) => (
+                quote! { #ty },
+                quote! { ::miniextendr_api::dataframe::StringColumn },
+            ),
+            Self::Nested(ty) => (
+                quote! { #ty },
+                quote! { ::miniextendr_api::dataframe::DataFrameRowBorrow },
+            ),
+        }
+    }
+
+    /// Convert a reference to the source cell.
+    fn value(self, field: TokenStream) -> TokenStream {
+        let as_str = quote! { ::miniextendr_api::dataframe::StringColumn::__mx_column_str };
+        match self {
+            Self::Clone(_) => quote! { ::core::clone::Clone::clone(#field) },
+            Self::Text(_) => quote! { #as_str(#field) },
+            Self::OptionalText(_) => quote! {
+                ::core::option::Option::map(::core::option::Option::as_ref(#field), #as_str)
+            },
+            Self::TextList(inner) => {
+                let value = Self::new(inner).value(quote! { __mx_elem });
+                quote! {
+                    ::core::iter::Iterator::collect(::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(#field), |__mx_elem| #value,
+                    ))
+                }
+            }
+            Self::Nested(_) => field,
+        }
+    }
+}
+
+/// Walk both sides of the map in one traversal, including for HashMap.
+fn borrowed_pairs(
+    field: TokenStream,
+    key: BorrowedCell<'_>,
+    value: BorrowedCell<'_>,
+) -> TokenStream {
+    let key = key.value(quote! { __mx_key });
+    let value = value.value(quote! { __mx_val });
+    quote! {
+        ::core::iter::Iterator::map(
+            ::core::iter::IntoIterator::into_iter(#field),
+            |(__mx_key, __mx_val)| (#key, #value),
         )
-    })
+    }
 }
 
-/// The `&str` of a `String` value (`value`: an expression of type `&String`).
-pub(super) fn column_str(value: TokenStream) -> TokenStream {
-    quote! { ::miniextendr_api::dataframe::StringColumn::__mx_column_str(#value) }
-}
-
-/// `StringColumn::__mx_column_str` as a function, for `Option::map`.
-pub(super) fn column_str_fn() -> TokenStream {
-    quote! { ::miniextendr_api::dataframe::StringColumn::__mx_column_str }
+/// A borrowed row's auto-expand buffer holds slices. Select the same cell
+/// conversion and element type for every dynamically discovered column.
+fn auto_elements(
+    ty: &syn::Type,
+    borrowed_slice: bool,
+    borrowed_rows: bool,
+) -> (TokenStream, TokenStream) {
+    if borrowed_rows {
+        let cell = BorrowedCell::new(ty);
+        let value = cell.value(quote! { __mx_elem });
+        (
+            cell.ty(),
+            quote! {
+                ::core::iter::Iterator::map(
+                    ::core::iter::IntoIterator::into_iter(__row_vec),
+                    |__mx_elem| #value,
+                )
+            },
+        )
+    } else {
+        (
+            quote! { #ty },
+            owned_elems_iter(&quote! { __row_vec }, borrowed_slice, ty),
+        )
+    }
 }
 
 /// `into_list_column::<#ty>` (or `into_option_list_column::<#ty>`, for a column
@@ -2387,8 +2480,7 @@ fn derive_struct_dataframe(
     };
 
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
-    // holds slices of the rows' containers, whose elements are cloned out,
-    // instead of the containers themselves.
+    // holds slices into the source containers until assembly.
     let column_list_body = |col: &dyn Fn(&syn::Ident) -> TokenStream,
                             length_ref: TokenStream,
                             borrowed_rows: bool|
@@ -2524,11 +2616,7 @@ fn derive_struct_dataframe(
                         let col_name_str = &data.col_name_str;
                         let elem_ty = &data.elem_ty;
                         let cell = nan_columns.column(col_name_str, elem_ty, true, quote!{ __col });
-                        let elems_iter = owned_elems_iter(
-                            &quote! { __row_vec },
-                            data.borrowed || borrowed_rows,
-                            elem_ty,
-                        );
+                        let (elem_ty, elems_iter) = auto_elements(elem_ty, data.borrowed, borrowed_rows);
                         quote! {
                             {
                                 let __auto = #column;
@@ -2551,17 +2639,16 @@ fn derive_struct_dataframe(
                         }
                     }
                     ResolvedField::Struct(data) => {
-                        // Issue #485: convert `Vec<Inner>` via Inner::to_dataframe,
-                        // extract its named columns, and push under `<base>_` prefix.
+                        // Both fills flatten the same named columns (#485).
                         let column = col(names.ident(&data.col_name_str));
                         let name = nested_column_name(&data.col_name_str, data.bare);
                         if let Some(inner_ty) = option_payload(&data.inner_ty) {
-                            return optional_row_columns(column, name, inner_ty);
+                            return optional_row_columns(column, name, inner_ty, borrowed_rows);
                         }
-                        let inner_ty = &data.inner_ty;
+                        let source = nested_source(column, &data.inner_ty, borrowed_rows);
                         quote! {
                             {
-                                let __inner_df = <#inner_ty>::to_dataframe(#column);
+                                let __inner_df = #source;
                                 // The inner column list is rooted in __scope, which keeps its
                                 // columns alive across the later columns' allocations.
                                 let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
@@ -2650,18 +2737,12 @@ fn derive_struct_dataframe(
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
     //
-    // One pass over `&[Row]` into locals with the companion's column types,
-    // then the column assembly above. `String` / `Option<String>` columns
-    // hold the rows' `&str`; every other value is cloned into its column. What
-    // the fill needs of a field type (`Clone`, `StringColumn`) is the impl's
-    // conditional `where` clause, so a row with a non-`Clone` field still
-    // derives: the borrowed conversion just does not apply to it.
+    // Accumulate references wherever the same column assembly can consume
+    // them. Field requirements are conditional so owned fills stay available.
     let borrowed_local = |name: &syn::Ident| -> TokenStream {
         let local = column_local(name);
         quote! { #local }
     };
-    let clone_bound = quote! { ::core::clone::Clone };
-    let string_bound = quote! { ::miniextendr_api::dataframe::StringColumn };
     let mut borrow_bounds: Vec<(TokenStream, TokenStream)> = Vec::new();
     let mut borrow_inits: Vec<TokenStream> = Vec::new();
     let mut borrow_pushes: Vec<TokenStream> = Vec::new();
@@ -2696,78 +2777,84 @@ fn derive_struct_dataframe(
         match rf {
             ResolvedField::Single(data) => {
                 let ty = &data.ty;
-                let string_column = (!data.needs_into_list && !data.is_factor)
-                    .then(|| borrowed_string_column(ty))
-                    .flatten();
-                if let Some((str_ty, string_ty)) = string_column {
-                    let local = borrow_column(names.ident(&data.col_name_str), str_ty);
-                    let value = if option_payload(ty).is_some() {
-                        let as_str = column_str_fn();
-                        quote! {
-                            ::core::option::Option::map(::core::option::Option::as_ref(#field), #as_str)
-                        }
-                    } else {
-                        column_str(field)
-                    };
-                    borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
-                    borrow_bounds.push((quote! { #string_ty }, string_bound.clone()));
-                } else {
-                    let local = borrow_column(names.ident(&data.col_name_str), quote! { #ty });
-                    borrow_pushes
-                        .push(quote! { ::std::vec::Vec::push(&mut #local, ::core::clone::Clone::clone(#field)); });
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
+                if let Some((key_ty, val_ty)) = &data.named_map {
+                    // String-keyed struct maps are one named list cell per row.
+                    let key = BorrowedCell::Text(key_ty);
+                    let val = BorrowedCell::new(val_ty);
+                    let value_ty = val.ty();
+                    let pairs = borrowed_pairs(field, key, val);
+                    let local = borrow_column(
+                        names.ident(&data.col_name_str),
+                        quote! { ::miniextendr_api::into_r::BorrowedMap<'_, #value_ty> },
+                    );
+                    borrow_pushes.push(quote! {
+                        ::std::vec::Vec::push(&mut #local, ::miniextendr_api::into_r::BorrowedMap(
+                            ::core::iter::Iterator::collect(#pairs),
+                        ));
+                    });
+                    borrow_bounds.extend([key.bound(), val.bound()]);
+                    continue;
                 }
+                let cell = if data.needs_into_list || data.is_factor {
+                    BorrowedCell::Clone(ty)
+                } else {
+                    BorrowedCell::new(ty)
+                };
+                let local = borrow_column(names.ident(&data.col_name_str), cell.ty());
+                let value = cell.value(field);
+                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
+                borrow_bounds.push(cell.bound());
             }
             ResolvedField::ExpandedFixed(data) => {
-                let elem_ty = &data.elem_ty;
-                let elems = expanded_elem_idents(
-                    &crate::naming::unraw(&data.rust_name).to_string(),
-                    data.len,
-                );
-                borrow_pushes.push(fixed_array_elems(&field, true, elem_ty, &elems));
-                for (i, elem) in elems.iter().enumerate() {
-                    let local =
-                        borrow_column(names.suffixed(&data.base_name, i + 1), quote! { #elem_ty });
-                    borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #elem); });
+                let cell = BorrowedCell::new(&data.elem_ty);
+                for i in 0..data.len {
+                    let local = borrow_column(names.suffixed(&data.base_name, i + 1), cell.ty());
+                    let value = cell.value(quote! { &#field[#i] });
+                    borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
                 }
-                borrow_bounds.push((quote! { #elem_ty }, clone_bound.clone()));
+                borrow_bounds.push(cell.bound());
             }
             ResolvedField::ExpandedVec(data) => {
-                let elem_ty = &data.elem_ty;
-                let unraw = crate::naming::unraw(&data.rust_name).to_string();
-                let iter = format_ident!("__mxv_{}", unraw.trim_start_matches('_'));
-                let elems = expanded_elem_idents(&unraw, data.width);
-                borrow_pushes.push(width_elems(
-                    &quote! { &(#field)[..] },
-                    true,
-                    elem_ty,
-                    &iter,
-                    &elems,
-                ));
-                for (i, elem) in elems.iter().enumerate() {
+                let cell = BorrowedCell::new(&data.elem_ty);
+                let elem_ty = cell.ty();
+                let value = cell.value(quote! { __mx_elem });
+                for i in 0..data.width {
                     let local = borrow_column(
                         names.suffixed(&data.base_name, i + 1),
                         quote! { ::core::option::Option<#elem_ty> },
                     );
-                    borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #elem); });
+                    borrow_pushes.push(quote! {
+                        ::std::vec::Vec::push(&mut #local, ::core::option::Option::map(<[_]>::get(#field, #i), |__mx_elem| #value));
+                    });
                 }
-                borrow_bounds.push((quote! { #elem_ty }, clone_bound.clone()));
+                borrow_bounds.push(cell.bound());
             }
             ResolvedField::AutoExpandVec(data) => {
                 let elem_ty = &data.elem_ty;
                 let local = borrow_column(names.ident(&data.col_name_str), quote! { &[#elem_ty] });
                 borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, &(#field)[..]); });
-                borrow_bounds.push((quote! { #elem_ty }, clone_bound.clone()));
+                borrow_bounds.push(BorrowedCell::new(elem_ty).bound());
             }
             ResolvedField::Struct(data) => {
-                let inner_ty = &data.inner_ty;
-                let local = borrow_column(names.ident(&data.col_name_str), quote! { #inner_ty });
-                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, ::core::clone::Clone::clone(#field)); });
-                borrow_bounds.push((quote! { #inner_ty }, clone_bound.clone()));
+                let (ty, ty_ref, value) = match option_payload(&data.inner_ty) {
+                    Some(ty) => (
+                        ty,
+                        quote! { ::core::option::Option<&#ty> },
+                        quote! { ::core::option::Option::as_ref(#field) },
+                    ),
+                    None => {
+                        let ty = &data.inner_ty;
+                        (ty, quote! { &#ty }, field)
+                    }
+                };
+                let local = borrow_column(names.ident(&data.col_name_str), ty_ref);
+                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
+                borrow_bounds.push(BorrowedCell::Nested(ty).bound());
             }
             ResolvedField::Map(data) => {
-                let key_ty = &data.key_ty;
-                let val_ty = &data.val_ty;
+                let key = BorrowedCell::new(&data.key_ty);
+                let val = BorrowedCell::new(&data.val_ty);
+                let (key_ty, val_ty) = (key.ty(), val.ty());
                 let keys = borrow_column(
                     names.suffixed(&data.base_name, "keys"),
                     quote! { ::std::vec::Vec<#key_ty> },
@@ -2776,22 +2863,13 @@ fn derive_struct_dataframe(
                     names.suffixed(&data.base_name, "values"),
                     quote! { ::std::vec::Vec<#val_ty> },
                 );
-                // One pass over the map, so each key stays next to its value.
+                let pairs = borrowed_pairs(field, key, val);
                 borrow_pushes.push(quote! {
-                    let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(
-                        ::core::iter::Iterator::map(
-                            ::core::iter::IntoIterator::into_iter(#field),
-                            |(__mx_key, __mx_val)| (
-                                ::core::clone::Clone::clone(__mx_key),
-                                ::core::clone::Clone::clone(__mx_val),
-                            ),
-                        ),
-                    );
+                    let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip(#pairs);
                     ::std::vec::Vec::push(&mut #keys, __mx_keys);
                     ::std::vec::Vec::push(&mut #vals, __mx_vals);
                 });
-                borrow_bounds.push((quote! { #key_ty }, clone_bound.clone()));
-                borrow_bounds.push((quote! { #val_ty }, clone_bound.clone()));
+                borrow_bounds.extend([key.bound(), val.bound()]);
             }
         }
     }
@@ -2803,10 +2881,11 @@ fn derive_struct_dataframe(
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
             for #row_name #ty_generics #borrow_where
         {
-            fn rows_ref_into_column_list(rows: &[Self]) -> ::miniextendr_api::List {
-                let __mx_len = <[Self]>::len(rows);
+            fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
+                let __mx_len = <[_]>::len(rows);
                 #(#borrow_inits)*
                 for __mx_row in rows {
+                    let __mx_row = ::core::borrow::Borrow::<Self>::borrow(__mx_row);
                     #(#borrow_pushes)*
                 }
                 #borrowed_column_list
@@ -3488,7 +3567,7 @@ fn derive_struct_dataframe(
     // — regroup the suffixed expansion columns, un-prefix and recurse into the
     // nested reader. Struct-path `HashMap<String, V>`/`BTreeMap<String, V>` map
     // columns read whole via `Vec<map>: TryFromSexp` (#764) — they share the
-    // scalar `pull_col` path, gated by `SingleFieldData::map_reader` (non-String
+    // scalar `pull_col` path, gated by `SingleFieldData::named_map` (non-String
     // keys / non-scalar values / custom hashers stay reader-incapable). `skip` /
     // `as_list` / set columns / tuple / unit shapes are not reader-capable and
     // fall through to the trait default (a clear runtime `DataFrameError`).

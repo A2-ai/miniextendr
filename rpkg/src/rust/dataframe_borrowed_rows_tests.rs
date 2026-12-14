@@ -16,8 +16,8 @@ use miniextendr_api::{DataFrameRow, ExternalPtr, IntoList, miniextendr};
 
 // region: Row types
 
-/// A struct flattened into `inner_*` columns.
-#[derive(Clone, DataFrameRow)]
+/// Flattening must work without cloning this child, even inside an option.
+#[derive(DataFrameRow)]
 pub struct BorrowedInner {
     pub q: i32,
     pub tag: String,
@@ -54,7 +54,12 @@ pub struct BorrowedObs {
     pub extra: Vec<i32>,
     #[dataframe(expand)]
     pub words: Vec<String>,
+    #[dataframe(width = 2, rename = "word.part")]
+    pub parts: Vec<String>,
+    pub metadata: BTreeMap<String, Option<String>>,
+    pub groups: BTreeMap<String, Vec<String>>,
     pub inner: BorrowedInner,
+    pub detail: Option<BorrowedInner>,
     #[dataframe(as_factor)]
     pub level: BorrowedLevel,
     pub counts: BTreeMap<String, i32>,
@@ -72,9 +77,11 @@ pub enum BorrowedEvent {
         id: i32,
         label: String,
         coords: [f64; 2],
+        pair: [String; 2],
     },
     Tagged {
         id: i32,
+        pair_1: String,
         #[dataframe(expand)]
         tags: Vec<String>,
         #[dataframe(as_factor)]
@@ -83,6 +90,7 @@ pub enum BorrowedEvent {
     Nested {
         inner: BorrowedInner,
         counts: BTreeMap<String, i32>,
+        attrs: BTreeMap<String, String>,
     },
     Empty,
 }
@@ -104,6 +112,10 @@ pub(crate) fn sample_obs(case: &str) -> Vec<BorrowedObs> {
         scores: Vec::new(),
         extra: Vec::new(),
         words: Vec::new(),
+        parts: Vec::new(),
+        metadata: BTreeMap::new(),
+        groups: BTreeMap::new(),
+        detail: None,
         inner: BorrowedInner {
             q: id * 10,
             tag: format!("in{id}"),
@@ -119,6 +131,16 @@ pub(crate) fn sample_obs(case: &str) -> Vec<BorrowedObs> {
         "full" => vec![
             BorrowedObs {
                 note: Some("first".to_string()),
+                groups: BTreeMap::from([("names".into(), vec!["a".into(), "b".into()])]),
+                parts: vec!["é".into(), "".into(), "ignored".into()],
+                metadata: BTreeMap::from([
+                    ("a.b".into(), Some("λ".into())),
+                    ("missing".into(), None),
+                ]),
+                detail: Some(BorrowedInner {
+                    q: 11,
+                    tag: "Å".into(),
+                }),
                 weight: Some(1.5),
                 flag: Some(true),
                 scores: vec![0.25, 0.5],
@@ -131,6 +153,7 @@ pub(crate) fn sample_obs(case: &str) -> Vec<BorrowedObs> {
             BorrowedObs {
                 note: None,
                 weight: Some(-2.0),
+                parts: vec!["short".into()],
                 flag: None,
                 scores: vec![0.75],
                 extra: Vec::new(),
@@ -160,9 +183,11 @@ pub(crate) fn sample_events(case: &str) -> Vec<BorrowedEvent> {
                 id: 1,
                 label: "p".to_string(),
                 coords: [1.0, 2.0],
+                pair: ["a".into(), "b".into()],
             },
             BorrowedEvent::Tagged {
                 id: 2,
+                pair_1: "single".into(),
                 tags: vec!["t1".to_string(), "t2".to_string()],
                 level: BorrowedLevel::High,
             },
@@ -172,10 +197,12 @@ pub(crate) fn sample_events(case: &str) -> Vec<BorrowedEvent> {
                     tag: "nested".to_string(),
                 },
                 counts: BTreeMap::from([("k".to_string(), 3)]),
+                attrs: BTreeMap::from([("a".into(), "α".into()), ("b".into(), "β".into())]),
             },
             BorrowedEvent::Empty,
             BorrowedEvent::Tagged {
                 id: 5,
+                pair_1: "".into(),
                 tags: Vec::new(),
                 level: BorrowedLevel::Low,
             },

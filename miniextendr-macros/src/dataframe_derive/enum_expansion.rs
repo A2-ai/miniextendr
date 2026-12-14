@@ -11,14 +11,14 @@ use syn::{DeriveInput, Fields};
 use crate::naming::ident_name;
 
 use super::{
-    ColumnKind, ColumnNames, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData,
+    BorrowedCell, ColumnKind, ColumnNames, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData,
     EnumExpandedFixedData, EnumExpandedVecData, EnumMapFieldData, EnumResolvedField,
     EnumSingleFieldData, EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo,
-    VariantShape, borrowed_string_column, classify_field_type, column_local, column_str,
-    companion_debug_clone, companion_lifetime_marker, conditional_where, datetime_column_ty,
-    datetime_feature_assertions, expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems,
-    from_rows_par_override, is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty,
-    list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
+    VariantShape, borrowed_pairs, classify_field_type, column_local, companion_debug_clone,
+    companion_lifetime_marker, conditional_where, datetime_column_ty, datetime_feature_assertions,
+    expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems, from_rows_par_override,
+    is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn,
+    option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
     raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -862,8 +862,7 @@ pub(super) fn derive_enum_dataframe(
         struct_cols.iter().map(|sc| sc.base_name.clone()).collect();
 
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
-    // holds slices of the rows' containers, whose elements are cloned out,
-    // instead of the containers themselves.
+    // holds slices into the source containers until assembly.
     let column_list_body = |col: &dyn Fn(&syn::Ident) -> TokenStream,
                             length_ref: TokenStream,
                             borrowed_rows: bool|
@@ -998,10 +997,10 @@ pub(super) fn derive_enum_dataframe(
                     let base_name_str = &ac.base_name;
                     let elem_ty = &ac.elem_ty;
                     let cell = nan_columns.column(base_name_str, elem_ty, true, quote!{ __col });
-                    let elems_iter = owned_elems_iter(
-                        &quote! { __row_vec },
-                        field_is_borrowed_ref(&ac.container_ty) || (borrowed_rows && !ac.string_coerced),
+                    let (elem_ty, elems_iter) = super::auto_elements(
                         elem_ty,
+                        field_is_borrowed_ref(&ac.container_ty),
+                        borrowed_rows && !ac.string_coerced,
                     );
                     quote! {
                         {
@@ -1034,16 +1033,14 @@ pub(super) fn derive_enum_dataframe(
                 })
                 .collect();
 
-            // Struct field flatten blocks: for each Vec<Option<Inner>> column, collect present
-            // rows into a dense Vec<Inner>, track presence indices, call Inner::to_dataframe,
-            // extract named columns via into_named_columns(), scatter them to full row count
-            // with None-fill, and push with prefixed names.
+            // Gather present children densely. Scatter their named columns
+            // back to the full row count in both fills.
             let struct_flatten_pushes: Vec<TokenStream> = struct_cols
                 .iter()
                 .map(|sc| {
                     let column = col(names.ident(&sc.base_name));
                     let name = super::nested_column_name(&sc.base_name, sc.bare);
-                    super::optional_row_columns(column, name, &sc.inner_ty)
+                    super::optional_row_columns(column, name, &sc.inner_ty, borrowed_rows)
                 })
                 .collect();
 
@@ -1232,38 +1229,31 @@ pub(super) fn derive_enum_dataframe(
         TokenStream::new()
     };
 
-    // The `String` columns the borrowed fill (`DataFrameRowBorrow`) writes from
-    // the rows' `&str` (`Vec<Option<&str>>`): every plain `String` column that
-    // only plain fields feed. Not the `conflicts = "string"` ones, whose values
-    // are formatted anyway, nor a column an expanded field feeds in some
-    // variant (`pair: [String; 2]` feeds `pair_1`), whose values are cloned.
-    let expanded_col_names: std::collections::HashSet<String> = variant_infos
+    // Choose the borrowed representation per resolved column, not per
+    // input field: a scalar can occupy another variant's expanded column
+    // or a map's keys/values column, including through a type alias.
+    let borrowed_cells: HashMap<_, _> = columns
         .iter()
-        .flat_map(|vi| &vi.fields)
-        .flat_map(|erf| match erf {
-            EnumResolvedField::ExpandedFixed(data) => (1..=data.len)
-                .map(|i| format!("{}_{}", data.base_name, i))
-                .collect::<Vec<_>>(),
-            EnumResolvedField::ExpandedVec(data) => (1..=data.width)
-                .map(|i| format!("{}_{}", data.base_name, i))
-                .collect(),
-            _ => Vec::new(),
+        .map(|c| {
+            let cell = if c.kind == ColumnKind::Struct {
+                BorrowedCell::Nested(&c.ty)
+            } else if c.string_coerced
+                || c.kind == ColumnKind::Factor
+                || as_list_struct_col_names.contains(&c.col_name)
+            {
+                BorrowedCell::Clone(&c.ty)
+            } else {
+                BorrowedCell::new(&c.ty)
+            };
+            (c.col_name.as_str(), cell)
         })
         .collect();
-    let borrowed_string_cols: std::collections::HashSet<String> = columns
-        .iter()
-        .filter(|col| {
-            let name_str = &col.col_name;
-            !col.string_coerced
-                && col.kind != ColumnKind::Factor
-                && !struct_col_names.contains(name_str)
-                && !as_list_struct_col_names.contains(name_str)
-                && !expanded_col_names.contains(name_str)
-                && option_payload(&col.ty).is_none()
-                && borrowed_string_column(&col.ty).is_some()
-        })
-        .map(|col| col.col_name.clone())
-        .collect();
+    fn map_entry<'a>(cell: BorrowedCell<'a>, ty: &'a syn::Type) -> BorrowedCell<'a> {
+        match cell {
+            BorrowedCell::TextList(inner) => BorrowedCell::new(inner),
+            _ => BorrowedCell::Clone(ty),
+        }
+    }
 
     // Both fill paths write one optional container per row. Only a text
     // conflict needs new owned cells when the input row is borrowed.
@@ -1299,9 +1289,8 @@ pub(super) fn derive_enum_dataframe(
 
     // The match arms that push one row's values into the columns. `col` names
     // the column vector to push into. The owned fill (`From<Vec<Enum>>`) moves
-    // each value out of its row; the borrowed fill (`borrowed`, matching on
-    // `&Enum`, so every binding is a reference) clones it, or borrows the
-    // `&str` of a `String` column, and keeps an auto-expand field as a slice.
+    // each value out of its row. The borrowed fill matches on `&Enum` and
+    // converts each binding using the destination column's representation.
     let fill_arms = |borrowed: bool,
                      col: &dyn Fn(&syn::Ident) -> TokenStream|
      -> Vec<TokenStream> {
@@ -1357,10 +1346,8 @@ pub(super) fn derive_enum_dataframe(
                                             quote! { ::std::string::ToString::to_string(&#binding) }
                                         } else if !borrowed {
                                             field
-                                        } else if borrowed_string_cols.contains(col_name_str) {
-                                            column_str(field)
                                         } else {
-                                            quote! { ::core::clone::Clone::clone(#field) }
+                                            borrowed_cells[col_name_str].value(field)
                                         };
                                         return quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(#value)); };
                                     }
@@ -1372,6 +1359,11 @@ pub(super) fn derive_enum_dataframe(
                                                 let (field_ty, col_ty) = (&data.elem_ty, &c.ty);
                                                 let value = if c.string_coerced {
                                                     quote_spanned! {field_ty.span()=> ::std::string::ToString::to_string(&#elem) }
+                                                } else if borrowed {
+                                                    let field = quote_spanned! {field_ty.span()=>
+                                                        <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(#elem)
+                                                    };
+                                                    borrowed_cells[col_name_str].value(field)
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#elem)
@@ -1391,6 +1383,12 @@ pub(super) fn derive_enum_dataframe(
                                                     quote_spanned! {field_ty.span()=>
                                                         ::core::option::Option::map(#elem, |value| ::std::string::ToString::to_string(&value))
                                                     }
+                                                } else if borrowed {
+                                                    let field = quote_spanned! {field_ty.span()=>
+                                                        <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(__mx_elem)
+                                                    };
+                                                    let value = borrowed_cells[col_name_str].value(field);
+                                                    quote! { ::core::option::Option::map(#elem, |__mx_elem| #value) }
                                                 } else {
                                                     quote_spanned! {field_ty.span()=>
                                                         ::core::option::Option::map(#elem, <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column)
@@ -1409,19 +1407,17 @@ pub(super) fn derive_enum_dataframe(
                                         // processed; the _values column is skipped (already handled).
                                         if col_name_str == keys_name {
                                             let vals_col = col(names.ident(&vals_name));
-                                            let pairs = if borrowed {
-                                                quote! {
-                                                    ::core::iter::Iterator::map(
-                                                        ::core::iter::IntoIterator::into_iter(#binding),
-                                                        |(__mx_key, __mx_val)| (
-                                                            ::core::clone::Clone::clone(__mx_key),
-                                                            ::core::clone::Clone::clone(__mx_val),
-                                                        ),
-                                                    )
-                                                }
-                                            } else {
-                                                quote! { ::core::iter::IntoIterator::into_iter(#binding) }
-                                            };
+                                            if borrowed {
+                                                let key = map_entry(borrowed_cells[keys_name.as_str()], &data.key_ty);
+                                                let val = map_entry(borrowed_cells[vals_name.as_str()], &data.val_ty);
+                                                let pairs = borrowed_pairs(quote! { #binding }, key, val);
+                                                return quote! {
+                                                    let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip(#pairs);
+                                                    ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(__mx_keys));
+                                                    ::std::vec::Vec::push(&mut #vals_col, ::core::option::Option::Some(__mx_vals));
+                                                };
+                                            }
+                                            let pairs = quote! { ::core::iter::IntoIterator::into_iter(#binding) };
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
                                             let keys_col_ty = &c.ty;
                                             let vals_col_ty = &columns.iter().find(|c| c.col_name == vals_name)
@@ -1451,7 +1447,7 @@ pub(super) fn derive_enum_dataframe(
                                         let (field_ty, col_ty) = (&data.inner_ty, &c.ty);
                                         let value = if borrowed {
                                             quote_spanned! {field_ty.span()=>
-                                                ::core::clone::Clone::clone(<#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(#binding))
+                                                <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::column_ref(#binding)
                                             }
                                         } else {
                                             quote_spanned! {field_ty.span()=>
@@ -1577,12 +1573,8 @@ pub(super) fn derive_enum_dataframe(
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
     //
-    // The owned fill's match arms over `&Enum` into locals with the companion's
-    // column types, then the column assembly above. Plain `String` columns hold
-    // the rows' `&str`; every other value is cloned into its column. What the
-    // fill needs of a field type (`Clone`, `StringColumn`) is the impl's
-    // conditional `where` clause, so a row with a non-`Clone` field still
-    // derives: the borrowed conversion just does not apply to it.
+    // Use the same cell representation for the locals, match arms and
+    // conditional bounds. The owned fill remains available independently.
     let mut borrow_inits: Vec<TokenStream> = Vec::new();
     if has_tag {
         let local = column_local(&format_ident!("_tag"));
@@ -1592,12 +1584,7 @@ pub(super) fn derive_enum_dataframe(
     }
     for col in &columns {
         let local = column_local(names.ident(&col.col_name));
-        let elem_ty = if borrowed_string_cols.contains(&col.col_name) {
-            quote! { &::core::primitive::str }
-        } else {
-            let ty = &col.ty;
-            quote! { #ty }
-        };
+        let elem_ty = borrowed_cells[col.col_name.as_str()].ty();
         borrow_inits.push(quote! {
             let mut #local: ::std::vec::Vec<::core::option::Option<#elem_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
         });
@@ -1614,47 +1601,25 @@ pub(super) fn derive_enum_dataframe(
             let mut #local: ::std::vec::Vec<::core::option::Option<#row_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
         });
     }
-    let clone_bound = quote! { ::core::clone::Clone };
-    let mut borrow_bounds: Vec<(TokenStream, TokenStream)> = Vec::new();
+    let mut borrow_bounds: Vec<_> = columns
+        .iter()
+        .filter(|col| !col.string_coerced)
+        .map(|col| borrowed_cells[col.col_name.as_str()].bound())
+        .collect();
+    for ac in &auto_expand_cols {
+        if !ac.string_coerced {
+            borrow_bounds.push(BorrowedCell::new(&ac.elem_ty).bound());
+        }
+    }
     for vi in &variant_infos {
         for erf in &vi.fields {
-            match erf {
-                EnumResolvedField::Single(data) => {
-                    let col_name_str = data.col_name.as_str();
-                    let column = columns.iter().find(|c| c.col_name == data.col_name);
-                    if column.is_some_and(|c| c.string_coerced) {
-                        continue;
-                    }
-                    let ty = &data.ty;
-                    let bound = if borrowed_string_cols.contains(col_name_str) {
-                        quote! { ::miniextendr_api::dataframe::StringColumn }
-                    } else {
-                        clone_bound.clone()
-                    };
-                    borrow_bounds.push((quote! { #ty }, bound));
-                }
-                EnumResolvedField::ExpandedFixed(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::ExpandedVec(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::AutoExpandVec(data) => {
-                    let ty = &data.elem_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::Map(data) => {
-                    let key_ty = &data.key_ty;
-                    let val_ty = &data.val_ty;
-                    borrow_bounds.push((quote! { #key_ty }, clone_bound.clone()));
-                    borrow_bounds.push((quote! { #val_ty }, clone_bound.clone()));
-                }
-                EnumResolvedField::Struct(data) => {
-                    let ty = &data.inner_ty;
-                    borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
-                }
+            // A map needs its entry bounds; Vec<V>: Clone alone does not
+            // imply V: Clone. The owned arm checks SameColumn for both vectors.
+            if let EnumResolvedField::Map(data) = erf {
+                let keys = format!("{}_keys", data.base_name);
+                let vals = format!("{}_values", data.base_name);
+                borrow_bounds.push(map_entry(borrowed_cells[keys.as_str()], &data.key_ty).bound());
+                borrow_bounds.push(map_entry(borrowed_cells[vals.as_str()], &data.val_ty).bound());
             }
         }
     }
@@ -1667,11 +1632,11 @@ pub(super) fn derive_enum_dataframe(
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
             for #row_name #ty_generics #borrow_where
         {
-            fn rows_ref_into_column_list(rows: &[Self]) -> ::miniextendr_api::List {
-                let __mx_len = <[Self]>::len(rows);
+            fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
+                let __mx_len = <[_]>::len(rows);
                 #(#borrow_inits)*
                 for __mx_row in rows {
-                    match __mx_row {
+                    match ::core::borrow::Borrow::<Self>::borrow(__mx_row) {
                         #(#borrow_arms)*
                     }
                 }
@@ -2378,7 +2343,7 @@ fn enum_elem_idents(pos: usize, n: usize) -> Vec<syn::Ident> {
 /// Bind the elements of variant `vi`'s `[T; N]` / `width = N` fields to the
 /// variables [`enum_elem_idents`] names, for a match arm whose pattern binds
 /// each field to its `binding`. With `borrowed_rows` the arm matches a
-/// borrowed row, so each binding is a reference and every element is cloned.
+/// borrowed row. Keep its references until each destination cell is known.
 fn expanded_elem_prelude(vi: &VariantInfo, borrowed_rows: bool) -> TokenStream {
     let lets: Vec<TokenStream> = vi
         .fields
@@ -2388,9 +2353,12 @@ fn expanded_elem_prelude(vi: &VariantInfo, borrowed_rows: bool) -> TokenStream {
             EnumResolvedField::ExpandedFixed(data) => {
                 let binding = &data.binding;
                 let elems = enum_elem_idents(pos, data.len);
+                if borrowed_rows {
+                    return Some(quote! { let [#(#elems),*] = #binding; });
+                }
                 Some(fixed_array_elems(
                     &quote! { #binding },
-                    data.borrowed || borrowed_rows,
+                    data.borrowed,
                     &data.elem_ty,
                     &elems,
                 ))
@@ -2399,16 +2367,15 @@ fn expanded_elem_prelude(vi: &VariantInfo, borrowed_rows: bool) -> TokenStream {
                 let binding = &data.binding;
                 let elems = enum_elem_idents(pos, data.width);
                 let iter = format_ident!("__mxv_f{}", pos);
-                // A borrowed row's binding may be a `&&[T]`, which is not
-                // `IntoIterator`; its slice is, whatever the container.
-                let access = if borrowed_rows {
-                    quote! { &(#binding)[..] }
-                } else {
-                    quote! { #binding }
-                };
+                if borrowed_rows {
+                    return Some(quote! {
+                        let mut #iter = <[_]>::iter(#binding);
+                        #(let #elems = ::core::iter::Iterator::next(&mut #iter);)*
+                    });
+                }
                 Some(width_elems(
-                    &access,
-                    data.borrowed || borrowed_rows,
+                    &quote! { #binding },
+                    data.borrowed,
                     &data.elem_ty,
                     &iter,
                     &elems,

@@ -47,6 +47,25 @@ test_that("String and Option<String> columns are written from &str", {
   expect_identical(df$listed[[3]], list(p = 1.5))
 })
 
+test_that("string expansions, map entries and nested rows survive their store", {
+  store <- BorrowedRowsStore$new("full")
+  obs <- store$obs_slice()
+  events <- store$events_vec()
+  store <- NULL
+  gc()
+
+  expect_identical(obs$word.part_1, c("é", "short", NA))
+  expect_identical(obs$word.part_2, c("", NA, NA))
+  expect_identical(obs$groups[[1]], list(names = c("a", "b")))
+  expect_identical(obs$detail_tag, c("Å", NA, NA))
+  expect_identical(obs$metadata[[1]], list(a.b = "λ", missing = NA_character_))
+  expect_identical(events$pair_1, c("a", "single", NA, NA, ""))
+  expect_identical(events$pair_2, c("b", NA, NA, NA, NA))
+  expect_identical(events$attrs_keys[[3]], c("a", "b"))
+  expect_identical(events$attrs_values[[3]], c("α", "β"))
+  expect_null(events$attrs_values[[4]])
+})
+
 test_that("all-NA columns keep their types", {
   df <- BorrowedRowsStore$new("na")$obs_vec()
   expect_identical(df$note, c(NA_character_, NA_character_))
@@ -95,5 +114,5 @@ test_that("borrowed enum rows: payload, expansion, flatten and factor columns", 
 test_that("gc_stress_dataframe_borrowed_rows survives gctorture", {
   skip_gc_stress_if_disabled()
   cells <- with_gc_torture(miniextendr:::gc_stress_dataframe_borrowed_rows())
-  expect_identical(cells, 340L)
+  expect_identical(cells, 456L)
 })
