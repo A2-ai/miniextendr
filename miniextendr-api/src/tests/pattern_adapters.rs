@@ -10,7 +10,7 @@ pub fn pattern_regex_ids(patterns: RegexSet, text: &str) -> Vec<i32> {
 }
 
 #[miniextendr(noexport)]
-pub fn pattern_glob_ids(patterns: GlobSet, path: &str) -> Vec<i32> {
+pub fn pattern_glob_ids(patterns: GlobSet, path: &str) -> Vec<usize> {
     globset_matches_candidate(&patterns, &GlobCandidate::new(path))
 }
 

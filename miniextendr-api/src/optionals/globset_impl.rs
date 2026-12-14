@@ -94,8 +94,10 @@ pub fn globset_is_match(set: &GlobSet, paths: &[String]) -> Vec<bool> {
 
 /// Indices (1-based, for R) of the patterns that match `path`.
 ///
-/// See [`globset_matches_candidate`] to reuse a path across sets.
-pub fn globset_matches(set: &GlobSet, path: &str) -> Vec<i32> {
+/// R receives an integer vector when every position fits, and a numeric
+/// vector for long positions. See [`globset_matches_candidate`] to reuse
+/// a path across sets.
+pub fn globset_matches(set: &GlobSet, path: &str) -> Vec<usize> {
     globset_matches_candidate(set, &GlobCandidate::new(path))
 }
 
@@ -120,11 +122,17 @@ pub fn globset_matches(set: &GlobSet, path: &str) -> Vec<i32> {
 /// assert!(!ignored.is_match_candidate(&path));
 /// assert_eq!(globset_matches_candidate(&sources, &path), [2]);
 /// ```
-pub fn globset_matches_candidate(set: &GlobSet, path: &GlobCandidate<'_>) -> Vec<i32> {
-    set.matches_candidate(path)
-        .into_iter()
-        .map(|i| i32::try_from(i + 1).expect("pattern index exceeds i32"))
-        .collect()
+pub fn globset_matches_candidate(set: &GlobSet, path: &GlobCandidate<'_>) -> Vec<usize> {
+    one_based(set.matches_candidate(path))
+}
+
+fn one_based(mut matches: Vec<usize>) -> Vec<usize> {
+    // Each index is strictly below the set's usize length. Reuse the
+    // match buffer and let IntoR choose integer or double storage.
+    for index in &mut matches {
+        *index += 1;
+    }
+    matches
 }
 // endregion
 

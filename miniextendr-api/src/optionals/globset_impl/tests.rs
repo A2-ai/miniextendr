@@ -76,6 +76,25 @@ fn candidate_keeps_duplicates_and_returns_no_ids_for_a_miss() {
     assert!(globset_matches_candidate(&set, &miss).is_empty());
 }
 
+#[cfg(not(miri))]
+#[test]
+fn one_based_positions_widen_only_past_the_integer_limit() {
+    use crate::{Preserved, SexpExt};
+
+    crate::tests::with_r_thread(|| {
+        // Exercise the index boundary without building billions of globs.
+        let limit = usize::try_from(i32::MAX).unwrap();
+        let short = Preserved::new(one_based(vec![limit - 1]));
+        assert!(short.is_integer());
+        assert_eq!(short.integer_elt(0), i32::MAX);
+
+        let long = Preserved::new(one_based(vec![0, limit]));
+        assert!(long.is_real());
+        assert_eq!(long.real_elt(0), 1.0);
+        assert_eq!(long.real_elt(1), f64::from(i32::MAX) + 1.0);
+    });
+}
+
 #[test]
 fn invalid_glob_errors() {
     assert!(build_globset(&["a[".to_string()], GlobOptions::default()).is_err());
