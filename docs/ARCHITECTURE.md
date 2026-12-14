@@ -82,7 +82,8 @@ R: receives result SEXP
 
 Key safety properties:
 - Panics in Rust are caught via `catch_unwind` and converted to R errors
-- `R_UnwindProtect` ensures Rust destructors run even when R longjmps
+- `call_unwinding` catches an R jump at the operation so the surrounding Rust
+  values drop. A raw jump to the outer wrapper can skip those destructors.
 - GC protection keeps SEXPs alive while Rust holds references
 
 ## Build system

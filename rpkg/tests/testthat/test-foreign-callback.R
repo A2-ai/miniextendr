@@ -113,6 +113,54 @@ test_that("a nested callback returns before the outer binding resumes its error"
   expect_identical(result, list(cond, c(4L, 4L, 1L)))
 })
 
+test_that("a protected collection during Drop leaves the pending R exit intact", {
+  env <- new.env(parent = baseenv())
+  cond <- solver_condition()
+  makeActiveBinding("input", function() stop(cond), env)
+  probe <- function() {
+    caught <- tryCatch(miniextendr:::checked_cleanup_drops(env),
+                       mx_solver_failed = identity)
+    list(caught, miniextendr:::checked_drop_counts())
+  }
+  miniextendr:::checked_drop_counts()
+  for (i in seq_len(3L)) {
+    expect_identical(probe(), list(cond, c(2L, 2L, 0L)))
+  }
+  miniextendr:::checked_cleanup_drops(list2env(list(input = 1L)))
+  expect_identical(miniextendr:::checked_drop_counts(), c(2L, 2L, 1L))
+  skip_gc_stress_if_disabled()
+  result <- with_gc_torture(probe())
+  expect_identical(result, list(cond, c(2L, 2L, 0L)))
+})
+
+test_that("a checked R exit drops the manual RNG guard and skips the wrapper save", {
+  env <- new.env(parent = baseenv())
+  cond <- solver_condition()
+  makeActiveBinding("input", function() stop(cond), env)
+  ok <- list2env(list(input = 1L))
+  counts <- miniextendr:::checked_drop_counts
+  counts()
+  set.seed(1507)
+  draws <- runif(2L)
+  for (draw in list(miniextendr:::checked_manual_rng, miniextendr:::checked_wrapper_rng)) {
+    # The manual guard saves on Drop. The generated wrapper would save
+    # after its inner guard returns, but the R exit bypasses that step.
+    next_draw <- if (identical(draw, miniextendr:::checked_manual_rng)) draws[2L] else draws[1L]
+    for (i in seq_len(3L)) {
+      set.seed(1507)
+      caught <- tryCatch(draw(env), mx_solver_failed = identity)
+      after <- runif(1L)
+      expect_identical(caught, cond)
+      expect_identical(counts(), c(1L, 1L, 0L))
+      expect_identical(after, next_draw)
+    }
+    set.seed(1507)
+    pair <- c(draw(ok), runif(1L))
+    expect_identical(pair, draws)
+    expect_identical(counts(), c(1L, 1L, 1L))
+  }
+})
+
 pointer_exit <- function(call) {
   input <- miniextendr:::checked_pointer_input()
   miniextendr:::checked_drop_counts()
