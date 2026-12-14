@@ -2188,9 +2188,9 @@ fn test_tpie_self_return_rewrapped() {
         noexport = false;
         no_preconditions = false;
         abi Bar false "test-only-tpie-tag" {}
-        method { r_name = dup; fn dup(&self) -> Self; }
-        method { r_name = parse; fn parse(s: &str) -> Option<Self>; }
-        method { r_name = merge; fn merge(&self, other: Self) -> i32; }
+        method { r_name = "dup"; fn dup(&self) -> Self; }
+        method { r_name = "parse"; fn parse(s: &str) -> Option<Self>; }
+        method { r_name = "merge"; fn merge(&self, other: Self) -> i32; }
     };
     let methods: Vec<TraitMethod> = input
         .methods
@@ -3308,7 +3308,7 @@ fn tpie_carries_no_preconditions() {
         noexport = false;
         no_preconditions = true;
         abi RFromStr false "test-only-tpie-tag" {}
-        method { r_name = from_str; fn r_from_str(s: &str) -> Option<Self>; }
+        method { r_name = "from_str"; fn r_from_str(s: &str) -> Option<Self>; }
     };
     assert!(input.no_preconditions);
 }
@@ -3653,7 +3653,7 @@ fn worker_options_are_unknown_trait_method_options() {
 
 #[test]
 fn body_impl_inherits_names_and_skip_without_replacing_implementation_options() {
-    let mut input: ImplWithMetadata = syn::parse_quote! {
+    let input: ImplWithMetadata = syn::parse_quote! {
         @impl { env, noexport } {
             impl api::Collection<i32> for Bag {
                 type Item = i32;
@@ -3678,22 +3678,17 @@ fn body_impl_inherits_names_and_skip_without_replacing_implementation_options() 
             pub r_len: ::miniextendr_api::abi::mx_meth,
         }
     };
-    let original = input.implementation.items.clone();
-    vtable::inherit_method_metadata(&mut input.implementation, &input.methods).unwrap();
-    let methods =
-        vtable::extract_methods(&input.implementation, crate::roxygen::RdPage::Rendered, &[])
-            .unwrap();
+    let methods = vtable::extract_methods(
+        &input.implementation,
+        crate::roxygen::RdPage::Rendered,
+        &input.methods,
+    )
+    .unwrap();
     assert_eq!(methods[0].r_method_name(), "take");
     assert!(methods[0].check_interrupt);
     assert!(methods[0].param_defaults.contains_key("n"));
     assert_eq!(methods[1].r_method_name(), "custom_len");
     assert!(methods[2].skip);
-    for (before, after) in original.iter().zip(&input.implementation.items) {
-        if let (syn::ImplItem::Fn(before), syn::ImplItem::Fn(after)) = (before, after) {
-            assert_eq!(before.sig, after.sig);
-            assert_eq!(before.block, after.block);
-        }
-    }
     let output = input.expand().unwrap().to_string();
     assert!(output.contains("custom_len"));
     assert!(!output.contains("call_method_def_Bag__Collection_hidden"));
@@ -3834,8 +3829,8 @@ fn tpie_methods_carry_the_declarations_docs() {
         abi RDebug false "test-only-tag" {
             pub debug_str: ::miniextendr_api::abi::mx_meth,
         }
-        method { r_name = debug_str; #[doc = " Get a compact debug string."] fn debug_str(&self) -> String; }
-        method { r_name = bare; fn bare(&self) -> i32; }
+        method { r_name = "debug_str"; #[doc = " Get a compact debug string."] fn debug_str(&self) -> String; }
+        method { r_name = "bare"; fn bare(&self) -> i32; }
     };
     let docs = |method: &TpieMethod| {
         crate::roxygen::roxygen_tags_from_attrs(&method.docs, crate::roxygen::RdPage::Rendered)

@@ -386,6 +386,23 @@ fn view_method_takes_external_values_as_objects() {
     }
 }
 
+#[test]
+fn pattern_names_avoid_later_r_formals_without_stealing_convert() {
+    let method = syn::parse_quote! {
+        #[miniextendr(convert(arg0))]
+        fn total(&self, _: i32, arg0: &[i32], _arg0_: i32, _: i32);
+    };
+    let info = extract_method_info(&method).unwrap();
+    let names = info
+        .param_names
+        .iter()
+        .map(crate::naming::ident_name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["arg0__", "arg0", "_arg0_", "arg3"]);
+    assert!(!info.converts(&info.param_names[0]));
+    assert!(info.converts(&info.param_names[1]));
+}
+
 /// `convert` names declared parameters, and changes the trait's ABI tag: the
 /// same type crosses as a converted value instead of an object (#2134).
 #[test]
@@ -753,8 +770,8 @@ fn trait_metadata_carries_method_docs() {
     }
     // The empty-impl arm's `method { ... }` entries.
     for entry in [
-        "method { r_name = add ; # [doc = r\" Add to the counter.\"] fn add",
-        "method { r_name = value ; # [doc = r\" The value.\"] fn value",
+        "method { r_name = \"add\" ; # [doc = r\" Add to the counter.\"] fn add",
+        "method { r_name = \"value\" ; # [doc = r\" The value.\"] fn value",
     ] {
         assert!(text.contains(entry), "{entry}: {text}");
     }

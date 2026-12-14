@@ -604,8 +604,7 @@ impl syn::parse::Parse for ImplWithMetadata {
 }
 
 impl ImplWithMetadata {
-    fn expand(mut self) -> syn::Result<TokenStream> {
-        vtable::inherit_method_metadata(&mut self.implementation, &self.methods)?;
+    fn expand(self) -> syn::Result<TokenStream> {
         let (trait_path, concrete_type) = extract_trait_and_type(&self.implementation)?;
         let defaults = defaults::inherited_methods(
             &self.implementation,
@@ -644,8 +643,8 @@ impl ImplWithMetadata {
 ///     pub debug_str: ::miniextendr_api::abi::mx_meth,
 ///     pub debug_str_pretty: ::miniextendr_api::abi::mx_meth,
 /// }
-/// method { r_name = debug_str; #[doc = " Get a compact debug string representation."] fn debug_str(&self) -> String; }
-/// method { r_name = debug_str_pretty; fn debug_str_pretty(&self) -> String; }
+/// method { r_name = "debug_str"; #[doc = " Get a compact debug string representation."] fn debug_str(&self) -> String; }
+/// method { r_name = "debug_str_pretty"; fn debug_str_pretty(&self) -> String; }
 /// ```
 struct TpieInput {
     /// The concrete type implementing the trait (e.g., `Point`).
@@ -811,7 +810,7 @@ impl syn::parse::Parse for TpieInput {
 
 impl syn::parse::Parse for TpieMethod {
     fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        // r_name = some_name;
+        // r_name = "some.name";
         let kw: syn::Ident = input.parse()?;
         if kw != "r_name" {
             return Err(syn::Error::new_spanned(
@@ -820,7 +819,7 @@ impl syn::parse::Parse for TpieMethod {
             ));
         }
         input.parse::<syn::Token![=]>()?;
-        let r_name_ident: syn::Ident = input.parse()?;
+        let r_name = input.parse::<syn::LitStr>()?.value();
         input.parse::<syn::Token![;]>()?;
 
         // #[doc = "..."]* fn method_name(...) -> ReturnType;
@@ -828,11 +827,7 @@ impl syn::parse::Parse for TpieMethod {
         let sig: syn::Signature = input.parse()?;
         input.parse::<syn::Token![;]>()?;
 
-        Ok(TpieMethod {
-            r_name: crate::naming::ident_name(&r_name_ident),
-            docs,
-            sig,
-        })
+        Ok(TpieMethod { r_name, docs, sig })
     }
 }
 

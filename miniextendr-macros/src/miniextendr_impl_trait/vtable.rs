@@ -663,76 +663,6 @@ fn generate_concrete_vtable_shims(
     quote::quote! { #(#shims)* }
 }
 
-/// Inherit only declaration-level R naming/export metadata and its
-/// `convert(...)` list. The implementation owns its execution options, docs
-/// and signatures; an explicit impl rename wins, while a declaration's skipped
-/// method is never exported accidentally. A declared `convert` parameter is
-/// `convert` in every impl (#2134): the declaration's shims and View already
-/// treat it so.
-pub(super) fn inherit_method_metadata(
-    implementation: &mut ItemImpl,
-    declaration: &[syn::TraitItemFn],
-) -> syn::Result<()> {
-    for item in &mut implementation.items {
-        let syn::ImplItem::Fn(method) = item else {
-            continue;
-        };
-        let Some(declared) = declaration
-            .iter()
-            .find(|declared| declared.sig.ident == method.sig.ident)
-        else {
-            continue; // rustc diagnoses methods that do not belong to the trait.
-        };
-        let inherited = parse_trait_method_attrs(&declared.attrs)?;
-        let own = parse_trait_method_attrs(&method.attrs)?;
-        if own.r_name.is_none()
-            && let Some(r_name) = inherited.r_name
-        {
-            method
-                .attrs
-                .push(syn::parse_quote!(#[miniextendr(r_name = #r_name)]));
-        }
-        if inherited.skip && !own.skip {
-            method.attrs.push(syn::parse_quote!(#[miniextendr(skip)]));
-        }
-        // Spelled as the impl names the parameter at that position, so it
-        // joins any `convert` the impl writes itself; a pattern takes the
-        // declared name, which the wrappers' rekeying accepts too.
-        let typed = |sig: &syn::Signature| -> Vec<syn::PatType> {
-            sig.inputs
-                .iter()
-                .filter_map(|arg| match arg {
-                    syn::FnArg::Typed(arg) => Some(arg.clone()),
-                    syn::FnArg::Receiver(_) => None,
-                })
-                .collect()
-        };
-        let convert: Vec<syn::Ident> = typed(&declared.sig)
-            .into_iter()
-            .zip(typed(&method.sig))
-            .filter_map(|(declared, own)| {
-                let syn::Pat::Ident(declared) = declared.pat.as_ref() else {
-                    return None;
-                };
-                inherited
-                    .per_param
-                    .get(&crate::naming::ident_name(&declared.ident))
-                    .is_some_and(|attrs| attrs.convert)
-                    .then(|| match own.pat.as_ref() {
-                        syn::Pat::Ident(own) => own.ident.clone(),
-                        _ => declared.ident.clone(),
-                    })
-            })
-            .collect();
-        if !convert.is_empty() {
-            method
-                .attrs
-                .push(syn::parse_quote!(#[miniextendr(convert(#(#convert),*))]));
-        }
-    }
-    Ok(())
-}
-
 /// The parameter names the declaration's metadata gives `method`, in order.
 /// The metadata names every parameter (`arg<i>` for a declaration pattern).
 fn declared_param_names(
@@ -938,11 +868,6 @@ pub(super) fn extract_methods(
                 }
             });
             let mut attrs = parse_trait_method_attrs(&method.attrs)?;
-            if !attrs.skip {
-                // A wrapper cannot pass unforced dots or an RNG guard through the ABI.
-                crate::miniextendr_fn::refuse_lazy_dots_in_trait_method(&method.sig.inputs)?;
-                crate::miniextendr_fn::refuse_rng_guard_in_trait_method(&method.sig.inputs)?;
-            }
             // The wrappers name every parameter as the declaration does, for
             // every impl: the R formals, `e$param` and the messages are the
             // trait's. Wrappers call the method positionally, so the impl's
@@ -959,6 +884,28 @@ pub(super) fn extract_methods(
                 "the parameter options",
                 attrs.per_param_span.unwrap_or(span),
             )?;
+            let declared = declaration
+                .iter()
+                .find(|declared| declared.sig.ident == method.sig.ident);
+            if let Some(declared) = declared {
+                let inherited = parse_trait_method_attrs(&declared.attrs)?;
+                attrs.r_name = attrs.r_name.or(inherited.r_name);
+                attrs.skip |= inherited.skip;
+                // The declaration's shims and View convert these parameters
+                // (#2134). Apply the names *after* rekeying the impl's options:
+                // the impl may use a declared name for another parameter and
+                // write `_` for the one that must convert.
+                for (name, param) in inherited.per_param {
+                    if param.convert {
+                        attrs.per_param.entry(name).or_default().convert = true;
+                    }
+                }
+            }
+            if !attrs.skip {
+                // A wrapper cannot pass unforced dots or an RNG guard through the ABI.
+                crate::miniextendr_fn::refuse_lazy_dots_in_trait_method(&method.sig.inputs)?;
+                crate::miniextendr_fn::refuse_rng_guard_in_trait_method(&method.sig.inputs)?;
+            }
             attrs.defaults = rekey_params(
                 std::mem::take(&mut attrs.defaults),
                 &renamed,
@@ -999,9 +946,7 @@ pub(super) fn extract_methods(
             // A method without docs of its own has the declaration's, which
             // already use the declaration's names.
             if doc_tags.is_empty()
-                && let Some(declared) = declaration
-                    .iter()
-                    .find(|declared| declared.sig.ident == method.sig.ident)
+                && let Some(declared) = declared
             {
                 doc_tags = crate::roxygen::declaration_roxygen_tags(&declared.attrs);
             }
