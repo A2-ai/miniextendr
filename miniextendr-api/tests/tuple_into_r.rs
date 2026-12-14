@@ -299,3 +299,30 @@ fn hash_map_rows_keep_keys_regardless_of_iteration_order() {
         }
     });
 }
+
+#[test]
+fn borrowed_map_rows_retain_keys_and_positions_after_the_source_drops() {
+    use miniextendr_api::into_r::BorrowedMap;
+
+    r_test_utils::with_r_thread(|| {
+        for unchecked in [false, true] {
+            let error = {
+                let key = String::from("a.b");
+                let rows = vec![
+                    BorrowedMap(vec![]),
+                    BorrowedMap(vec![(&key, OtherFailure), ("other", OtherFailure)]),
+                ];
+                convert(rows, unchecked).unwrap_err()
+            };
+            let IntoRError::Elements(failed) = error else {
+                panic!("expected failed entries")
+            };
+            let entries = failed.elements();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].index(), [2, 1]);
+            assert_eq!(entries[0].key(), Some("a.b"));
+            assert_eq!(entries[1].index(), [2, 2]);
+            assert_eq!(entries[1].key(), Some("other"));
+        }
+    });
+}

@@ -74,14 +74,33 @@ impl_map_into_r!(
     BTreeMap
 );
 
+/// Entries of one named list cell in a borrowed data-frame column. Preserve
+/// the map's traversal order without rebuilding the map or copying its keys.
+#[doc(hidden)]
+pub struct BorrowedMap<'a, V>(pub Vec<(&'a str, V)>);
+
+impl<V: IntoR> IntoR for BorrowedMap<'_, V> {
+    type Error = IntoRError;
+
+    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+        crate::with_r_thread(|| unsafe {
+            map_to_named_list(self.0.into_iter(), IntoR::try_into_sexp)
+        })
+    }
+
+    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
+        unsafe { map_to_named_list(self.0.into_iter(), |value| value.try_into_sexp_unchecked()) }
+    }
+}
+
 /// Collect every failed value, preserving the key and its position in the R list.
 /// The caller selects the checked or unchecked conversion for each value.
 ///
 /// # Safety
 ///
 /// Must be called on R's main thread.
-unsafe fn map_to_named_list<V: IntoR>(
-    iter: impl ExactSizeIterator<Item = (String, V)>,
+unsafe fn map_to_named_list<K: AsRef<str> + Into<String>, V: IntoR>(
+    iter: impl ExactSizeIterator<Item = (K, V)>,
     convert: impl Fn(V) -> Result<crate::SEXP, V::Error>,
 ) -> Result<crate::SEXP, IntoRError> {
     let n = crate::into_r_error::r_length(iter.len())?;
@@ -97,16 +116,17 @@ unsafe fn map_to_named_list<V: IntoR>(
         ));
         let mut errors = ElementFailures::default();
         for (i, (idx, (key, value))) in (0..n).zip(iter).enumerate() {
-            if i32::try_from(key.len()).is_err() {
-                errors.push(i, &IntoRError::StringTooLong { len: key.len() });
+            let name = key.as_ref();
+            if i32::try_from(name.len()).is_err() {
+                errors.push(i, &IntoRError::StringTooLong { len: name.len() });
                 continue;
             }
             match convert(value) {
                 Ok(child) => {
                     list.set_vector_elt_unchecked(idx, child);
-                    names.set_string_elt_unchecked(idx, str_to_charsxp_unchecked(&key));
+                    names.set_string_elt_unchecked(idx, str_to_charsxp_unchecked(name));
                 }
-                Err(error) => errors.push_entry(i, Some(key), &error),
+                Err(error) => errors.push_entry(i, Some(key.into()), &error),
             }
         }
         if !errors.is_empty() {

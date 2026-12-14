@@ -1465,8 +1465,9 @@ impl std::fmt::Debug for BuiltDataFrame {
 /// Borrowed rows convert too: `rows.as_slice().into_dataframe()?` or
 /// `(&rows).into_dataframe()?` (`&[Row]` / `&Vec<Row>`) build the same frame without
 /// consuming the rows, which is what a `&self` method holding a `Vec<Row>` needs.
-/// `String` and `Option<String>` columns are then written from `&str`, and every other
-/// field value is cloned once into its column, so those field types need `Clone`.
+/// Plain strings, expanded strings and string map entries are written from
+/// `&str`. Flattened children use their own borrowed conversion, so only
+/// the values the fill clones need `Clone`, including factors and list cells.
 ///
 /// # Parallel fast path
 ///

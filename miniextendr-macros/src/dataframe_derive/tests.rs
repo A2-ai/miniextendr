@@ -1134,11 +1134,14 @@ fn struct_borrow_impl_bounds_what_the_fill_clones() {
         }
     });
     let header = borrow_impl_header(&code, "Row");
-    for ty in ["i32", "Inner", "Col", "f64"] {
+    for ty in ["i32", "Col", "f64"] {
         assert!(header.contains(&clone_bound(ty)), "{ty}: {header}");
     }
-    // `pair: [String; 2]` expands into columns of cloned elements.
-    assert!(header.contains(&clone_bound("String")), "{header}");
+    assert!(!header.contains(&clone_bound("String")), "{header}");
+    assert!(header.contains("Inner : :: miniextendr_api :: dataframe :: DataFrameRowBorrow"));
+    assert!(
+        code.contains("__mx_col_pair_1 : :: std :: vec :: Vec < & :: core :: primitive :: str >")
+    );
     assert!(header.contains(&string_bound("String")), "{header}");
     assert!(!header.contains("Cache"), "{header}");
     assert!(!header.contains("Option < String >"), "{header}");
@@ -1173,16 +1176,15 @@ fn struct_borrow_impl_string_columns_by_kind() {
     assert!(header.contains(&clone_bound("Listed")), "{header}");
 }
 
-/// Enum rows: a plain `String` column holds `&str`; a column an expanded field
-/// feeds in some variant holds cloned values, and a `conflicts = "string"`
-/// column formats its values, with no bound at all.
+/// Expanded and plain strings share borrowed columns. A conflict formatted
+/// as text still uses an owned column and needs neither bound.
 #[test]
 fn enum_borrow_impl_bounds_what_the_fill_clones() {
     let code = expand(syn::parse_quote! {
         #[dataframe(tag = "kind")]
         enum Event {
             A { name: String, pair: [String; 2], inner: Inner },
-            B { id: i32, #[dataframe(expand)] rest: Vec<Col> },
+            B { id: i32, pair_1: String, #[dataframe(expand)] rest: Vec<Col> },
             Empty,
         }
     });
@@ -1190,7 +1192,9 @@ fn enum_borrow_impl_bounds_what_the_fill_clones() {
         code.contains("pub _tag : :: std :: vec :: Vec < & 'static :: core :: primitive :: str >")
     );
     let header = borrow_impl_header(&code, "Event");
-    for ty in ["String", "Inner", "i32", "Col"] {
+    assert!(!header.contains(&clone_bound("String")), "{header}");
+    assert!(header.contains("Inner : :: miniextendr_api :: dataframe :: DataFrameRowBorrow"));
+    for ty in ["i32", "Col"] {
         assert!(header.contains(&clone_bound(ty)), "{ty}: {header}");
     }
     assert!(header.contains(&string_bound("String")), "{header}");
@@ -1203,7 +1207,7 @@ fn enum_borrow_impl_bounds_what_the_fill_clones() {
     );
     assert!(
         body.contains(
-            "__mx_col_pair_1 : :: std :: vec :: Vec < :: core :: option :: Option < String >"
+            "__mx_col_pair_1 : :: std :: vec :: Vec < :: core :: option :: Option < & :: core :: primitive :: str >"
         ),
         "{body}"
     );
@@ -1217,6 +1221,42 @@ fn enum_borrow_impl_bounds_what_the_fill_clones() {
     });
     let header = borrow_impl_header(&code, "Mixed");
     assert!(!header.contains("'__mx_cond"), "{header}");
+}
+
+/// No field in either shape needs a cloned string, including map cells,
+/// padded vectors, absent variants and flattened children.
+#[test]
+fn string_payloads_stay_borrowed_until_assembly() {
+    for input in [
+        syn::parse_quote! { struct Row {
+            fixed: [String; 2],
+            #[dataframe(width = 2)] limited: Vec<String>,
+            #[dataframe(expand)] words: Vec<String>,
+            named: HashMap<String, Option<String>>,
+            by_id: BTreeMap<i32, String>,
+            child: Option<Child>,
+        } },
+        syn::parse_quote! { enum Row {
+            Actual {
+                fixed: [String; 2],
+                #[dataframe(width = 2)] limited: Vec<String>,
+                #[dataframe(expand)] words: Vec<String>,
+                attrs: HashMap<String, String>,
+                child: Child,
+            },
+            Other { fixed_1: String, limited_2: String, attrs_keys: Vec<String> },
+        } },
+    ] {
+        let code = expand(input);
+        let header = borrow_impl_header(&code, "Row");
+        assert!(!header.contains(&clone_bound("String")), "{header}");
+        assert!(!header.contains(&clone_bound("Vec < String >")), "{header}");
+        assert!(header.contains("Child : :: miniextendr_api :: dataframe :: DataFrameRowBorrow"));
+        assert!(
+            header.matches(&string_bound("String")).count() >= 5,
+            "{header}"
+        );
+    }
 }
 
 /// Every fill keeps its columns in prefixed locals, so a field named like one

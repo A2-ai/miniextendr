@@ -26,7 +26,7 @@ where
 {
 }
 
-#[derive(Clone, DataFrameRow)]
+#[derive(DataFrameRow)]
 struct Inner {
     q: i32,
     label: String,
@@ -43,7 +43,7 @@ struct Listed {
     p: f64,
 }
 
-#[derive(Clone, DataFrameRow)]
+#[derive(DataFrameRow)]
 #[dataframe(tag = "variant")]
 enum Shape {
     Circle { r: f64 },
@@ -61,7 +61,9 @@ struct Every<'a> {
     weight: Option<f64>,
     text: &'a str,
     values: Vec<f64>,
-    by_key: HashMap<String, i32>,
+    by_key: HashMap<String, Option<String>>,
+    named: BTreeMap<String, String>,
+    write_only: HashMap<String, Vec<String>>,
     by_int: BTreeMap<i32, f64>,
     pair: [String; 2],
     borrowed_pair: &'a [f64; 2],
@@ -76,6 +78,7 @@ struct Every<'a> {
     #[dataframe(expand)]
     borrowed_rest: &'a [f64],
     inner: Inner,
+    optional: Option<Inner>,
     shape: Shape,
     #[dataframe(as_factor)]
     level: Level,
@@ -160,8 +163,7 @@ enum Untagged {
     Two,
 }
 
-/// Field types that are not `Clone`: a flattened struct, a list column and a
-/// factor.
+/// A flattened child may lack Clone. A list cell and a factor still need it.
 #[derive(DataFrameRow)]
 struct InnerNotClone {
     q: i32,
