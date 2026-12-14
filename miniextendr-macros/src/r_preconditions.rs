@@ -189,8 +189,8 @@ pub(crate) fn plain_na_check(param: &str) -> String {
 pub struct PreconditionOptions {
     /// `coerce` knob is active for all parameters (`coerce_all`).
     pub coerce_all: bool,
-    /// R-normalized names of parameters with a per-param `coerce` attribute.
-    pub coerce_params: HashSet<String>,
+    /// R formal to effective coercion for a parameter with an explicit policy.
+    pub coerce_params: HashMap<String, bool>,
     /// Checks the author named per parameter (`inherits`, `not_inherits`,
     /// `no_na`), keyed by R-normalized parameter name.
     pub explicit: HashMap<String, ExplicitChecks>,
@@ -208,7 +208,10 @@ impl PreconditionOptions {
     /// Returns `true` if the parameter `r_name` is coerced (function-wide or
     /// per-param).
     fn is_coerced(&self, r_name: &str) -> bool {
-        self.coerce_all || self.coerce_params.contains(r_name)
+        self.coerce_params
+            .get(r_name)
+            .copied()
+            .unwrap_or(self.coerce_all)
     }
 }
 
@@ -1120,7 +1123,8 @@ fn unchecked_expectation(ty: &syn::Type) -> Option<String> {
 /// for a scalar, the vector's usual `integer or whole-number numeric` (with
 /// `non-negative` for the unsigned ones) otherwise.
 pub(crate) fn strict_conversion_expectation(ty: &syn::Type) -> Option<String> {
-    let scalar = match ty {
+    let present = crate::miniextendr_fn::get_missing_inner_type(ty).unwrap_or(ty);
+    let scalar = match crate::type_inspect::optional_inner_type(present).unwrap_or(present) {
         syn::Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
         _ => None,
     };

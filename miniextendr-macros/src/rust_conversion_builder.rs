@@ -3,6 +3,7 @@
 //! This module provides a builder for generating Rust conversion code from R SEXP arguments,
 //! ensuring consistent behavior across standalone functions and impl methods.
 
+use crate::conversion_policy::Conversion;
 use crate::miniextendr_fn::CoercionMapping;
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
@@ -23,8 +24,8 @@ pub struct RustConversionBuilder {
     inferred_types: bool,
     /// Enable coercion for all parameters
     coerce_all: bool,
-    /// Parameter names that should use coercion
-    coerce_params: Vec<String>,
+    /// Per-parameter settings shared with R-side checks.
+    conversions: Vec<(String, Conversion)>,
     convert_params: Vec<String>,
     /// Enable strict input conversion for lossy types
     strict: bool,
@@ -64,7 +65,7 @@ impl RustConversionBuilder {
         Self {
             inferred_types: false,
             coerce_all: false,
-            coerce_params: Vec::new(),
+            conversions: Vec::new(),
             convert_params: Vec::new(),
             strict: false,
             match_arg_several_ok_params: Vec::new(),
@@ -106,12 +107,10 @@ impl RustConversionBuilder {
             || self.explicit_conversion(pat_type)
             || crate::type_inspect::is_rooted_view(ty)
             || crate::type_inspect::is_rooted_reference(ty, false)
-            || (self.strict
-                && crate::return_type_analysis::strict_input_conversion_for_type(
-                    ty,
-                    &pat_ident.ident,
-                )
-                .is_some())
+            || self
+                .conversion(&name)
+                .strict_input(self.strict, ty, &pat_ident.ident)
+                .is_some()
             || self.layered_choice_params.iter().any(|(n, _)| *n == name)
             || (self.match_arg_several_ok_params.contains(&name)
                 && crate::classify_several_ok_container(ty).is_some())
@@ -200,12 +199,9 @@ impl RustConversionBuilder {
         self
     }
 
-    /// Add a single parameter name that should use coercion.
-    ///
-    /// `param_name` is matched against the identifier in the function signature.
-    /// Can be called multiple times to add several parameters.
-    pub fn with_coerce_param(mut self, param_name: String) -> Self {
-        self.coerce_params.push(param_name);
+    /// Set the conversion of one named parameter.
+    pub fn with_conversion(mut self, name: String, policy: Conversion) -> Self {
+        self.conversions.push((name, policy));
         self
     }
 
@@ -333,10 +329,11 @@ impl RustConversionBuilder {
         let marked = self.param_markers.iter().any(|(n, markers)| {
             *n == name && markers.contains(&crate::type_inspect::ParamMarker::NonNa)
         });
-        let coerced = no_na.is_some()
-            && self.should_coerce(&name)
-            && CoercionMapping::from_type(&pat_type.ty).is_some();
-        if !marked && !coerced {
+        let checked = no_na.is_some()
+            && (self.conversion(&name).explicit_strict()
+                || (self.should_coerce(&name)
+                    && CoercionMapping::from_type(&pat_type.ty).is_some()));
+        if !marked && !checked {
             return None;
         }
         let custom = no_na.and_then(|(_, message)| message.as_deref());
@@ -358,10 +355,17 @@ impl RustConversionBuilder {
             if self.convert_params.contains(&crate::naming::ident_name(&p.ident)))
     }
 
-    /// Returns `true` if `coerce_all` is set or `param_name` appears in the per-parameter list.
+    fn conversion(&self, name: &str) -> Conversion {
+        self.conversions
+            .iter()
+            .find(|(param, _)| param == name)
+            .map(|(_, policy)| *policy)
+            .unwrap_or_default()
+    }
+
     fn should_coerce(&self, param_name: &str) -> bool {
         !self.convert_params.iter().any(|name| name == param_name)
-            && (self.coerce_all || self.coerce_params.iter().any(|name| name == param_name))
+            && self.conversion(param_name).coerce(self.coerce_all)
     }
 
     /// Describe only the conversion actually used for this argument.
@@ -424,9 +428,10 @@ impl RustConversionBuilder {
                 }
             }
             _ => {
-                if self.strict
-                    && crate::return_type_analysis::strict_input_conversion_for_type(ty, sexp_ident)
-                        .is_some()
+                if self
+                    .conversion(&param_name)
+                    .strict_input(self.strict, ty, sexp_ident)
+                    .is_some()
                 {
                     return None;
                 }
@@ -918,11 +923,9 @@ impl RustConversionBuilder {
                 // rejected input is the same argument error as any other
                 // conversion failure (#1594), worded against what strict
                 // accepts (`a single whole number`).
-                if self.strict
-                    && let Some(strict_expr) =
-                        crate::return_type_analysis::strict_input_conversion_for_type(
-                            ty, sexp_ident,
-                        )
+                if let Some(strict_expr) =
+                    self.conversion(&param_name)
+                        .strict_input(self.strict, ty, sexp_ident)
                 {
                     let span = ty.span();
                     let strict_ctx = ArgContext::strict(&r_name, ty);

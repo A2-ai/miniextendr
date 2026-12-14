@@ -1,5 +1,14 @@
 use super::*;
 
+impl RustConversionBuilder {
+    fn with_coerce_param(self, name: String) -> Self {
+        self.with_conversion(
+            name,
+            Conversion::from_path(&syn::parse_quote!(coerce)).expect("coerce policy"),
+        )
+    }
+}
+
 fn parse_param(s: &str) -> syn::FnArg {
     let sig: syn::Signature = syn::parse_str(&format!("fn test({})", s)).unwrap();
     sig.inputs.into_iter().next().unwrap()

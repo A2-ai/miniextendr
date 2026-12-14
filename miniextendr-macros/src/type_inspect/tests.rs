@@ -174,7 +174,7 @@ fn lazy_dots_marker_matches_the_whole_type_by_value_only() {
 fn peeled(s: &str) -> (Vec<ParamMarker>, String) {
     let t = ty(s);
     let (markers, inner) = peel_param_markers(&t).expect("peels");
-    (markers, type_display(inner))
+    (markers, type_display(&inner))
 }
 
 fn peel_error(s: &str) -> String {

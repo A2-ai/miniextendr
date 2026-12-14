@@ -805,6 +805,8 @@ pub struct MethodAttrs {
     pub check_interrupt: bool,
     /// Enable coercion for this method's parameters
     pub coerce: bool,
+    /// A method override of the impl's strict conversion setting.
+    pub strict: Option<bool>,
     /// The method's own `preconditions` / `no_preconditions` (bare; #1017,
     /// #1566): `Some(true)` keeps the type-derived R-side checks of the
     /// parameters that do not decide for themselves, `Some(false)` drops
@@ -841,17 +843,17 @@ pub struct MethodAttrs {
     /// Per-parameter `match_arg` / `several_ok` / `choices` state for this
     /// method, keyed by the Rust parameter name.
     ///
-    /// Method-level (not parameter-level) because Rust's parser rejects
-    /// attribute macros on fn parameters inside impl items. Standalone
-    /// functions take the per-param syntax directly; impl methods spell the
-    /// same data through `#[miniextendr(match_arg(p1, p2))]`,
+    /// Standalone functions take per-parameter attributes directly. The
+    /// method parser collects the same options by Rust parameter name in
+    /// `#[miniextendr(strict(p1), coerce(p2))]`,
+    /// `#[miniextendr(match_arg(p1, p2))]`,
     /// `#[miniextendr(match_arg_several_ok(p))]`,
     /// `#[miniextendr(choices(p = "a, b"))]`,
     /// `#[miniextendr(no_default(p))]` and
     /// `#[miniextendr(formal(p = "p.name"))]` (#1842) on the method attribute.
     ///
     /// Uses the shared [`ParamAttrs`](crate::miniextendr_fn::ParamAttrs)
-    /// struct — the `coerce` / `default` fields are unused on the impl path.
+    /// struct. Method defaults are collected separately.
     pub per_param: std::collections::HashMap<String, crate::miniextendr_fn::ParamAttrs>,
     /// Span of `match_arg(...)` / `choices(...)` for error reporting.
     pub match_arg_span: Option<proc_macro2::Span>,
@@ -2026,6 +2028,15 @@ impl ParsedMethod {
                     })?;
                 } else if meta.path.is_ident("check_interrupt") {
                     method_attrs.check_interrupt = true;
+                } else if meta.input.peek(syn::token::Paren)
+                    && let Some(policy) = crate::conversion_policy::Conversion::from_path(&meta.path)
+                {
+                    method_attrs.match_arg_span.get_or_insert(meta.path.span());
+                    policy.parse_method(&meta, &mut method_attrs.per_param)?;
+                } else if meta.path.is_ident("strict") {
+                    method_attrs.strict = Some(true);
+                } else if meta.path.is_ident("no_strict") {
+                    method_attrs.strict = Some(false);
                 } else if meta.path.is_ident("coerce") {
                     coerce = Some(true);
                 } else if meta.path.is_ident("no_coerce") {
@@ -2264,7 +2275,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, preconditions, no_preconditions, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2409,6 +2420,7 @@ impl ParsedMethod {
                 continue;
             };
             let entry = method_attrs.per_param.entry(name.clone()).or_default();
+            entry.conversion.merge_markers(markers, &pt.ty)?;
             entry.preconditions = crate::miniextendr_fn::merge_param_policy(
                 markers,
                 entry.preconditions,
@@ -2639,6 +2651,7 @@ impl ParsedMethod {
             ));
         }
 
+        crate::conversion_policy::strict_return(&sig.output, method_attrs.serialize, false)?;
         let (return_wrap, output) = crate::return_wrap::resolve(&sig.output, method_attrs.wrap)?;
         if return_wrap.is_some() && (method_attrs.serialize || method_attrs.unwrap_in_r) {
             return Err(syn::Error::new_spanned(
@@ -4019,7 +4032,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         builder = builder.rng();
     }
 
-    if parsed_impl.strict {
+    if method.method_attrs.strict.unwrap_or(parsed_impl.strict) {
         builder = builder.strict();
     }
 
@@ -4033,6 +4046,9 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     // `no_na(..)` parameters also have their converted value checked, for what
     // the type reads as `NA` beyond the R guard's `anyNA()`.
     for (rust_name, attrs) in &method.method_attrs.per_param {
+        if attrs.conversion.is_set() {
+            builder = builder.with_conversion(rust_name.clone(), attrs.conversion);
+        }
         if attrs.convert {
             builder = builder.with_convert_param(rust_name.clone());
         }

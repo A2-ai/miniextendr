@@ -1015,6 +1015,7 @@ pub(super) fn extract_methods(
             }
             let (invisible, output) =
                 crate::type_inspect::peel_return_visibility(&method.sig.output);
+            crate::conversion_policy::strict_return(&output, attrs.serialize, true)?;
             let (return_wrap, output) = crate::return_wrap::resolve(&output, attrs.wrap)?;
             if return_wrap
                 .as_ref()
@@ -1258,6 +1259,11 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     }
                     Ok(())
                 })?;
+            } else if meta.input.peek(syn::token::Paren)
+                && let Some(policy) = crate::conversion_policy::Conversion::from_path(&meta.path)
+            {
+                per_param_span.get_or_insert(meta.path.span());
+                policy.parse_method(&meta, &mut per_param)?;
             } else if meta.path.is_ident("coerce") {
                 coerce = Some(true);
             } else if meta.path.is_ident("no_coerce") {
@@ -1762,6 +1768,9 @@ pub(super) fn generate_trait_method_c_wrapper(
     // `no_na(..)` parameters also have their converted value checked, for what
     // the type reads as `NA` beyond the R guard's `anyNA()`.
     for (rust_name, attrs) in &method.per_param {
+        if attrs.conversion.is_set() {
+            builder = builder.with_conversion(rust_name.clone(), attrs.conversion);
+        }
         if attrs.convert {
             builder = builder.with_convert_param(rust_name.clone());
         }

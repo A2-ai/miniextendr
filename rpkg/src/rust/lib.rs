@@ -404,6 +404,7 @@ mod stem_page_docs;
 mod str_parse_tests;
 mod streaming_altrep_tests;
 mod strict_container_tests;
+mod strict_lax_marker_tests;
 #[cfg(feature = "tabled")]
 mod tabled_adapter_tests;
 #[cfg(feature = "rayon")]
