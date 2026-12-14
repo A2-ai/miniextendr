@@ -252,7 +252,7 @@ also cover optional and omitted values and method syntax.
 
 For manual conversion or an explicit source type, `Coerced<T, R>` reads
 the R-native type `R` and converts it to `T`. For instance,
-`Vec<Coerced<i64, i32>>` reads an R integer vector. `Coerce<R>` and
+`Coerced<i32, bool>` reads one R logical value. `Coerce<R>` and
 `TryCoerce<R>` remain the traits for converting Rust values. Neither
 signature marker supplies a runtime conversion for use inside a vector.
 
