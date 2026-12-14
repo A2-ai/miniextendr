@@ -60,7 +60,7 @@ pub const FRESH_VERSION: &str = "0.0.0.9000";
 /// Substitution variables for template rendering. Mirrors `template_data()`
 /// in `minirextendr/R/utils.R`: `package`, `package_rs`, `Package`,
 /// `version` (DESCRIPTION's `Version`, for `configure.ac`'s `AC_INIT`),
-/// `features_var`, `year`, plus optional `crate_name`/`crate_name_rs` and
+/// `rust_version`, `features_var`, `year`, plus optional `crate_name`/`crate_name_rs` and
 /// `rpkg_name` for the monorepo template.
 pub struct TemplateData {
     pub package: String,
@@ -75,6 +75,7 @@ impl TemplateData {
             ("package_rs", to_rust_name(package)),
             ("Package", title_case(package)),
             ("version", FRESH_VERSION.to_string()),
+            ("rust_version", env!("CARGO_PKG_RUST_VERSION").to_string()),
             ("features_var", "CARGO_FEATURES".to_string()),
             ("year", current_year()),
         ];
@@ -588,7 +589,7 @@ pub const CONFIG_BUILD_FIELDS: &[(&str, &str)] = &[
 
 /// `SystemRequirements` entry for the Rust toolchain (shared between the
 /// fresh DESCRIPTION and the `init use` merge path).
-pub const RUST_SYSTEM_REQUIREMENT: &str = "Rust (>= 1.88)";
+pub const RUST_SYSTEM_REQUIREMENT: &str = concat!("Rust (>= ", env!("CARGO_PKG_RUST_VERSION"), ")");
 
 /// Minimum R version supported by miniextendr-backed packages
 /// (~ `MX_R_FLOOR` in `minirextendr/R/utils.R`; the

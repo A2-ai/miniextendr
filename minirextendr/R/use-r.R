@@ -120,9 +120,9 @@ use_miniextendr_description <- function(path = ".") {
   sys_req <- mx_desc_get_field("SystemRequirements", file = desc_path, default = "")
   if (!grepl("Rust", sys_req, ignore.case = TRUE)) {
     if (nzchar(sys_req)) {
-      sys_req <- paste0(sys_req, ", Rust (>= 1.88)")
+      sys_req <- paste0(sys_req, ", ", MX_RUST_SYSTEM_REQUIREMENT)
     } else {
-      sys_req <- "Rust (>= 1.88)"
+      sys_req <- MX_RUST_SYSTEM_REQUIREMENT
     }
     mx_desc_set(desc_path, "SystemRequirements" = sys_req)
   }

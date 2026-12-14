@@ -162,6 +162,17 @@ fn r_floor_matches_minirextendr_and_rpkg() {
 }
 
 #[test]
+fn rust_floor_matches_minirextendr() {
+    let utils_r = include_str!("../../../minirextendr/R/utils.R");
+    let floor = env!("CARGO_PKG_RUST_VERSION");
+    let expected = format!(r#"MX_RUST_FLOOR <- "{floor}""#);
+    assert!(
+        utils_r.lines().any(|line| line == expected),
+        "minirextendr's MX_RUST_FLOOR differs from the workspace rust-version"
+    );
+}
+
+#[test]
 fn desc_ensure_r_floor_adds_depends_when_absent() {
     let content = "Package: p\nVersion: 1.0.0\n";
     let out = desc_ensure_r_floor(content);

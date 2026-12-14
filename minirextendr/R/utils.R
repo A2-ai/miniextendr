@@ -239,6 +239,18 @@ mx_r_depends_entry <- function() {
   sprintf("R (>= %s)", MX_R_FLOOR)
 }
 
+#' Minimum Rust version required by miniextendr-backed packages
+#'
+#' New workspaces set the Rust version in Cargo.toml. All scaffold paths
+#' use the same floor in the SystemRequirements field of DESCRIPTION.
+#' Keep this in sync with rust-version in the framework workspace.
+#'
+#' @keywords internal
+MX_RUST_FLOOR <- "1.88"
+
+#' @rdname MX_RUST_FLOOR
+MX_RUST_SYSTEM_REQUIREMENT <- sprintf("Rust (>= %s)", MX_RUST_FLOOR)
+
 #' Minimal roxygen2-managed NAMESPACE content
 #'
 #' Carries the roxygen2 header so a later `devtools::document()` treats the
