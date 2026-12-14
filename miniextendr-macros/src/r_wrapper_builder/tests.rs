@@ -1010,6 +1010,7 @@ fn either_choice_layers_record_the_other_arm() {
     assert_eq!(
         literal("Either<String, f64>"),
         Some(crate::rust_conversion_builder::ChoiceLeaf::Literal {
+            aliases: Vec::new(),
             choices: vec!["a".into(), "b".into()],
             several: false,
         })
@@ -1038,6 +1039,7 @@ fn either_choice_layers_record_the_other_arm() {
     assert_eq!(
         literal_several.layered_leaf(),
         Some(crate::rust_conversion_builder::ChoiceLeaf::Literal {
+            aliases: Vec::new(),
             choices: vec!["a".into(), "b".into()],
             several: true,
         })
@@ -1102,7 +1104,7 @@ fn choice_alternatives_suffix_serves_the_param_line_and_the_error() {
 /// A `match_arg` parameter's statement ends in `, <aliases placeholder>`,
 /// after the call argument, for the wrapper writer to replace with the type's
 /// `aliases =` argument or with nothing (#1843); a literal `choices(...)`
-/// list (`None`) has none.
+/// list (`None`) needs no placeholder.
 #[test]
 fn match_arg_statement_carries_the_aliases_placeholder() {
     let aliases = crate::match_arg_keys::aliases_placeholder("C_f", "mode");

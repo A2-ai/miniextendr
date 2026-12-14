@@ -2029,6 +2029,9 @@ impl ParsedMethod {
                         entry.several_ok = true;
                         Ok(())
                     })?;
+                } else if meta.path.is_ident("aliases") {
+                    method_attrs.match_arg_span.get_or_insert(meta.path.span());
+                    crate::miniextendr_fn::parse_method_aliases(&meta, &mut method_attrs.per_param)?;
                 } else if meta.path.is_ident("option") {
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     crate::miniextendr_fn::parse_method_option(&meta, &mut method_attrs.per_param)?;
@@ -2314,7 +2317,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
