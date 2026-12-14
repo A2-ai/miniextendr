@@ -78,8 +78,8 @@ pub fn strict_rows(
     x: i64,
 ) -> ::std::vec::Vec<::core::option::Option<::std::boxed::Box<[i64]>>> {
     let mut rows = ::std::vec::Vec::new();
-    rows.push(::core::option::Option::None);
-    rows.push(::core::option::Option::Some(::std::boxed::Box::from([x])));
+    ::std::vec::Vec::push(&mut rows, ::core::option::Option::None);
+    ::std::vec::Vec::push(&mut rows, ::core::option::Option::Some(::std::boxed::Box::from([x])));
     rows
 }
 
@@ -345,6 +345,10 @@ impl Counter {
         let _ = (values, scale, words);
         self.value
     }
+    pub fn with_step(mut self, by: i32) -> Self {
+        self.value += by;
+        self
+    }
     pub fn finish(self) -> i32 {
         self.value
     }
@@ -422,7 +426,7 @@ pub trait Convert<T> {
 impl Convert<f64> for Counter {
     fn convert(&self, value: f64) -> ::std::vec::Vec<f64> {
         let mut out = ::std::vec::Vec::new();
-        out.push(value);
+        ::std::vec::Vec::push(&mut out, value);
         out
     }
 }
@@ -648,8 +652,8 @@ impl Range7 {
     }
     pub fn shifted(&self, by: f64) -> ::std::vec::Vec<f64> {
         let mut out = ::std::vec::Vec::new();
-        out.push(self.start + by);
-        out.push(self.end + by);
+        ::std::vec::Vec::push(&mut out, self.start + by);
+        ::std::vec::Vec::push(&mut out, self.end + by);
         out
     }
 }
@@ -694,7 +698,7 @@ impl Scale {
     pub fn new(mode: Mode, n: i32) -> ::std::vec::Vec<f64> {
         let _ = mode;
         let mut out = ::std::vec::Vec::new();
-        out.push(f64::from(n));
+        ::std::vec::Vec::push(&mut out, f64::from(n));
         out
     }
 }

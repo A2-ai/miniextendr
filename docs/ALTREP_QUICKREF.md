@@ -151,6 +151,10 @@ pub struct MyType { value_field: i32, len_field: usize }
 pub struct MyType2 { data: Vec<i32>, len: usize }
 ```
 
+With `elt_delegate`, the field implements the data trait of the chosen
+family. Here the derive calls `AltIntegerData::elt(&self.data, i)`. The
+trait does not need to be in scope.
+
 ### Manual data traits (generates everything except AltrepLen/Alt*Data)
 
 ```rust
