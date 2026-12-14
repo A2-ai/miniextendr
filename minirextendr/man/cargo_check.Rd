@@ -12,7 +12,8 @@ cargo_check(
   all_features = FALSE,
   target = NULL,
   offline = FALSE,
-  quiet = FALSE
+  quiet = FALSE,
+  r_floor = FALSE
 )
 }
 \arguments{
@@ -31,6 +32,9 @@ cargo_check(
 \item{offline}{Logical. If TRUE, run without network access.}
 
 \item{quiet}{Logical. If TRUE, suppress cargo output.}
+
+\item{r_floor}{Logical. If TRUE, check against the package's minimum R API
+from \code{DESCRIPTION} for this invocation only.}
 }
 \value{
 Invisibly returns TRUE on success
@@ -38,8 +42,19 @@ Invisibly returns TRUE on success
 \description{
 Wraps \verb{cargo check} to type-check the Rust crate for this package.
 }
+\details{
+After \code{\link[=miniextendr_configure]{miniextendr_configure()}}, run both the ordinary check on your
+installed R and the floor check with the same package features. The latter
+limits the R-version cfgs of \code{miniextendr-api} and the package to the
+major.minor version declared in \code{Depends} (for example, \verb{R (>= 4.4)}).
+This catches unguarded uses of newer items and type-checks fallback code.
+It requires a direct dependency named \code{miniextendr-api} with the
+\code{check-r-floor} feature available. Keep testing installation and runtime
+behavior on the oldest supported R too.
+}
 \examples{
 \dontrun{
 cargo_check()
+cargo_check(r_floor = TRUE)
 }
 }

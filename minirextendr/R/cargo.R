@@ -12,14 +12,17 @@
 #' @param args Character vector of arguments (not including the subcommand).
 #' @param quiet Logical. If `TRUE`, suppress the verbatim output echo.
 #' @param wd Working directory (`NULL` for current).
+#' @param env Named character vector of environment variables for this command.
 #' @return Invisibly, the list returned by `run_with_logging()` (`$status`,
 #'   `$output`, `$log_file`, `$success`).
 #' @keywords internal
-run_cargo <- function(subcommand, args = character(), quiet = FALSE, wd = NULL) {
+run_cargo <- function(subcommand, args = character(), quiet = FALSE, wd = NULL,
+                      env = character()) {
   result <- run_with_logging(
     "cargo", c(subcommand, args),
     log_prefix = paste0("cargo-", subcommand),
-    wd = wd
+    wd = wd,
+    env = env
   )
 
   check_result(result, paste("cargo", subcommand))
@@ -598,9 +601,42 @@ cargo_build <- function(path = ".",
   invisible(TRUE)
 }
 
+#' Read the R major and minor version for a package's floor check
+#'
+#' @param file Path to DESCRIPTION.
+#' @return A major.minor string for the lowest supported R API.
+#' @keywords internal
+mx_desc_r_floor <- function(file) {
+  depends <- mx_desc_get_field("Depends", file, default = "")
+  entries <- trimws(strsplit(depends, ",", fixed = TRUE)[[1L]])
+  # R (> 4.5) still admits 4.5.1. Patch releases have the same r_X_Y cfgs.
+  lower <- "^R\\s*\\(\\s*(>=?|==)\\s*([0-9]+)[.-]([0-9]+)([.-][0-9]+)*\\s*\\)$"
+  floors <- grep(lower, entries, value = TRUE)
+  if (!length(floors)) {
+    cli::cli_abort(c(
+      "No R version floor in the Depends field of {.path {file}}.",
+      "i" = "Declare a minimum R version, e.g. {.code {mx_r_depends_entry()}}."
+    ))
+  }
+  floor <- max(numeric_version(sub(lower, "\\2.\\3", floors)))
+  if (floor < MX_R_FLOOR) {
+    cli::cli_abort("The package requires R {floor}, but miniextendr supports R {MX_R_FLOOR} and later.")
+  }
+  as.character(floor)
+}
+
 #' Check Rust crate
 #'
 #' Wraps `cargo check` to type-check the Rust crate for this package.
+#'
+#' After [miniextendr_configure()], run both the ordinary check on your
+#' installed R and the floor check with the same package features. The latter
+#' limits the R-version cfgs of `miniextendr-api` and the package to the
+#' major.minor version declared in `Depends` (for example, `R (>= 4.4)`).
+#' This catches unguarded uses of newer items and type-checks fallback code.
+#' It requires a direct dependency named `miniextendr-api` with the
+#' `check-r-floor` feature available. Keep testing installation and runtime
+#' behavior on the oldest supported R too.
 #'
 #' @param path Path to the R package root, or `"."` to use the current directory.
 #' @param release Logical. If TRUE, check with --release.
@@ -610,6 +646,8 @@ cargo_build <- function(path = ".",
 #' @param target Character. Check for specific target platform.
 #' @param offline Logical. If TRUE, run without network access.
 #' @param quiet Logical. If TRUE, suppress cargo output.
+#' @param r_floor Logical. If TRUE, check against the package's minimum R API
+#'   from `DESCRIPTION` for this invocation only.
 #'
 #' @return Invisibly returns TRUE on success
 #' @export
@@ -617,6 +655,7 @@ cargo_build <- function(path = ".",
 #' @examples
 #' \dontrun{
 #' cargo_check()
+#' cargo_check(r_floor = TRUE)
 #' }
 cargo_check <- function(path = ".",
                         release = FALSE,
@@ -625,7 +664,8 @@ cargo_check <- function(path = ".",
                         all_features = FALSE,
                         target = NULL,
                         offline = FALSE,
-                        quiet = FALSE) {
+                        quiet = FALSE,
+                        r_floor = FALSE) {
   with_project(path)
   check_rust()
   manifest_path <- cargo_toml_path()
@@ -641,9 +681,18 @@ cargo_check <- function(path = ".",
     quiet = quiet
   ))
 
-  cli::cli_alert("Running cargo check...")
-
-  run_cargo("check", args, quiet = quiet)
+  if (r_floor) {
+    floor <- mx_desc_r_floor(usethis::proj_path("DESCRIPTION"))
+    cli::cli_alert("Running cargo check for the package's R {floor} floor...")
+    # Cargo finds the package's configured .cargo/config.toml from src/rust.
+    # Request a dependency feature so older APIs fail rather than ignore the cap.
+    run_cargo("check", c(args, "--features", "miniextendr-api/check-r-floor"),
+              quiet = quiet, wd = dirname(manifest_path),
+              env = c(MINIEXTENDR_CHECK_R_FLOOR = floor))
+  } else {
+    cli::cli_alert("Running cargo check...")
+    run_cargo("check", args, quiet = quiet)
+  }
 
   cli::cli_alert_success("Check complete")
   invisible(TRUE)

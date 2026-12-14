@@ -4,7 +4,13 @@
 \alias{run_cargo}
 \title{Run a cargo subcommand with logging and status checking}
 \usage{
-run_cargo(subcommand, args = character(), quiet = FALSE, wd = NULL)
+run_cargo(
+  subcommand,
+  args = character(),
+  quiet = FALSE,
+  wd = NULL,
+  env = character()
+)
 }
 \arguments{
 \item{subcommand}{Cargo subcommand, e.g. \code{"build"}, \code{"check"}, \code{"add"}.}
@@ -14,6 +20,8 @@ run_cargo(subcommand, args = character(), quiet = FALSE, wd = NULL)
 \item{quiet}{Logical. If \code{TRUE}, suppress the verbatim output echo.}
 
 \item{wd}{Working directory (\code{NULL} for current).}
+
+\item{env}{Named character vector of environment variables for this command.}
 }
 \value{
 Invisibly, the list returned by \code{run_with_logging()} (\verb{$status},

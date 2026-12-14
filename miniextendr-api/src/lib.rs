@@ -221,6 +221,7 @@
 //! | Feature | Description |
 //! |---------|-------------|
 //! | `doc-lint` | Warn on roxygen doc comment mismatches (enabled by default) |
+//! | `check-r-floor` | Used by `minirextendr::cargo_check(r_floor = TRUE)` to check against the package's minimum R |
 //! | `macro-coverage` | Expose macro coverage test module for `cargo expand` auditing |
 //! | `growth-debug` | Track and report collection growth events (zero-cost when off) |
 //! | `full-integrations` | Every optional dependency integration (maintenance aggregate) |
