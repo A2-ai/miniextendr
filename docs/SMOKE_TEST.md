@@ -28,6 +28,13 @@ miniextendr ecosystem:
 | `standard` | Pre-merge gate | ~35-55 min |
 | `demanding` | Release / nightly (this doc) | ~90-150 min |
 
+Each step of the demanding smoke script saves a separate log in the
+printed artifacts directory. It replays failed steps. Run with
+`MINIEXTENDR_TEST_VERBOSE=1` for live output. A failed required step
+stops the run and still writes `smoke-summary.md` with counts and duration.
+The failure-injection tests continue after a failure and contribute to
+the final status.
+
 ### Risk Coverage
 
 | Risk | Covered By |

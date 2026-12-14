@@ -316,6 +316,9 @@ jobs:
               - 'scripts/with-rpkg-lock.sh'
               - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
+              - 'scripts/test-report.sh'
+              - 'tests/test-reports.sh'
+              - 'tests/smoke/demanding-smoke.sh'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'
               - 'miniextendr-engine/**'
@@ -506,6 +509,9 @@ jobs:
 
       - name: Recipes keep the starting Cargo.lock
         run: just test-lock-preservation
+
+      - name: Test reports and failure status
+        run: just test-reports
 
       - name: webR smoke Rosetta rerun helper
         run: just test-webr-smoke-retry
