@@ -418,6 +418,8 @@ pub struct MatchArgChoicesEntry {
     pub placeholder: &'static str,
     /// The parameter type's `MatchArg::CHOICES`, unescaped.
     pub choices: &'static [&'static str],
+    /// The parameter type's `MatchArg::CHOICE_DOCS`, keyed by canonical choice.
+    pub choice_docs: &'static [(&'static str, &'static str)],
     /// User-supplied `default = "..."` value (unquoted, e.g. `"zstd"`), or `""`
     /// if the user did not supply one. When non-empty, the write-time pass
     /// moves this choice to the front of the formal (`match_arg_formal`),
@@ -2587,16 +2589,18 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
 /// error in the host R session rather than a broken wrapper.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn match_arg_formal(choices: &[&str], preferred: &str, placeholder: &str) -> String {
-    format!(
-        "c({})",
-        quoted_match_arg_choices(choices, preferred, placeholder)
-    )
+    let formal = ordered_match_arg_choices(choices, preferred, placeholder);
+    format!("c({})", quoted_match_arg_choices(&formal))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn quoted_match_arg_choices(choices: &[&str], preferred: &str, placeholder: &str) -> String {
+fn ordered_match_arg_choices<'a>(
+    choices: &[&'a str],
+    preferred: &str,
+    placeholder: &str,
+) -> Vec<&'a str> {
     use crate::match_arg::{default_first, escape_r_string};
-    let formal = if preferred.is_empty() {
+    if preferred.is_empty() {
         choices.to_vec()
     } else {
         default_first(choices, |choice| escape_r_string(choice) == preferred).unwrap_or_else(|| {
@@ -2605,12 +2609,93 @@ fn quoted_match_arg_choices(choices: &[&str], preferred: &str, placeholder: &str
                  does not match any choice in {choices:?}"
             )
         })
-    };
-    let quoted: Vec<String> = formal
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn quoted_match_arg_choice(choice: &str) -> String {
+    format!("\"{}\"", crate::match_arg::escape_r_string(choice))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn quoted_match_arg_choices(choices: &[&str]) -> String {
+    choices
         .iter()
-        .map(|choice| format!("\"{}\"", escape_r_string(choice)))
-        .collect();
-    quoted.join(", ")
+        .map(|choice| quoted_match_arg_choice(choice))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Preserve the escapes in R string literals through roxygen and Rd.
+#[cfg(not(target_arch = "wasm32"))]
+fn choice_verb(text: &str) -> String {
+    let mut verb = String::from(r"\verb{");
+    for ch in text.chars() {
+        if matches!(ch, '\\' | '{' | '}' | '%') {
+            verb.push('\\');
+        }
+        verb.push(ch);
+    }
+    verb.push('}');
+    verb
+}
+
+/// One roxygen line even inside a method's `\describe` or inherited R6
+/// fallback. The latter is removed as a whole line if the author supplies
+/// a description on another block.
+#[cfg(not(target_arch = "wasm32"))]
+fn match_arg_param_doc(source: &MatchArgChoicesEntry, several_ok: bool, suffix: &str) -> String {
+    let formal =
+        ordered_match_arg_choices(source.choices, source.preferred_default, source.placeholder);
+    let prefix = if several_ok {
+        "One or more of"
+    } else {
+        "One of"
+    };
+    if source.choice_docs.is_empty() {
+        let mut choices = quoted_match_arg_choices(&formal);
+        if formal.iter().any(|c| {
+            !c.chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '.'))
+        }) {
+            choices = choice_verb(&choices);
+        }
+        return format!("{prefix} {choices}{suffix}.");
+    }
+
+    let mut out = format!(r"{prefix} the following{suffix}. \itemize{{");
+    for (i, choice) in formal.into_iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(r"\item ");
+        out.push_str(&choice_verb(&quoted_match_arg_choice(choice)));
+        if let Some((_, doc)) = source.choice_docs.iter().find(|(key, _)| *key == choice) {
+            push_choice_description(&mut out, doc);
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// Keep variant prose within one roxygen line. A bare percent starts an
+/// Rd comment, but Markdown double-escapes `\%`, so use `\verb` there.
+#[cfg(not(target_arch = "wasm32"))]
+fn push_choice_description(out: &mut String, doc: &str) {
+    for word in doc.split_whitespace() {
+        out.push(' ');
+        for ch in word.chars() {
+            match ch {
+                '%' => out.push_str(r"\verb{\%}"),
+                '\\' | '{' | '}' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                '@' => out.push_str("@@"),
+                _ => out.push(ch),
+            }
+        }
+    }
 }
 
 /// The trailing arguments a `match_arg` parameter's check passes to
@@ -3972,31 +4057,7 @@ fn write_r_wrappers_with_bindings(
 
     // Replace match_arg @param doc placeholders with human-readable choice descriptions
     for entry in MX_MATCH_ARG_PARAM_DOCS.iter() {
-        let source = entry.choices_entry;
-        let mut choices =
-            quoted_match_arg_choices(source.choices, source.preferred_default, source.placeholder);
-        // Rd and roxygen Markdown interpret punctuation in prose. Preserve
-        // special choices verbatim, including the escapes in their R literals.
-        if source.choices.iter().any(|c| {
-            !c.chars()
-                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '.'))
-        }) {
-            let mut verb = String::from(r"\verb{");
-            for ch in choices.chars() {
-                if matches!(ch, '\\' | '{' | '}' | '%') {
-                    verb.push('\\');
-                }
-                verb.push(ch);
-            }
-            verb.push('}');
-            choices = verb;
-        }
-        let prefix = if entry.several_ok {
-            "One or more of"
-        } else {
-            "One of"
-        };
-        let replacement = format!("{prefix} {choices}{}.", entry.suffix);
+        let replacement = match_arg_param_doc(entry.choices_entry, entry.several_ok, entry.suffix);
         content = content.replace(entry.placeholder, &replacement);
     }
 

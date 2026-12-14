@@ -27,12 +27,12 @@ AliasPalette
 Arguments of \code{AliasPalette$new()}:
 
 \describe{
-\item{\code{color}}{One of "red", "gray", "blue".}
+\item{\code{color}}{One of the following. \itemize{\item \verb{"red"} Highlight a warning. \item \verb{"gray"} Use a neutral shade at 50\verb{\%} brightness. \item \verb{"blue"}}}
 }
 
 \code{AliasPalette$paint()}: Replace the colour and return it.
 
 \describe{
-\item{\code{color}}{One of "red", "gray", "blue".}
+\item{\code{color}}{One of the following. \itemize{\item \verb{"red"} Highlight a warning. \item \verb{"gray"} Use a neutral shade at 50\verb{\%} brightness. \item \verb{"blue"}}}
 }
 }

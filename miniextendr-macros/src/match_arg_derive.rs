@@ -175,6 +175,28 @@ pub fn derive_match_arg_into_r(input: &DeriveInput) -> TokenStream {
     }
 }
 
+/// Register the descriptions against the same final names as `CHOICES`.
+/// The writer can then reorder the choices without detaching their prose.
+pub(crate) fn choice_docs(
+    variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>,
+    names: &[String],
+) -> TokenStream {
+    let docs: Vec<_> = variants
+        .iter()
+        .zip(names)
+        .filter_map(|(variant, choice)| {
+            let doc = crate::roxygen::choice_description(&variant.attrs)?;
+            Some(quote! { (#choice, #doc) })
+        })
+        .collect();
+    if docs.is_empty() {
+        return TokenStream::new();
+    }
+    quote! {
+        const CHOICE_DOCS: &'static [(&'static str, &'static str)] = &[#(#docs),*];
+    }
+}
+
 /// Main entry point for `#[derive(MatchArg)]`.
 ///
 /// Generates three trait implementations:
@@ -307,6 +329,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
 
     check_aliases(&choice_names, &variant_aliases)?;
 
+    let docs = choice_docs(variants, &choice_names);
     let choice_strs: Vec<&str> = choice_names.iter().map(|s| s.as_str()).collect();
     // In the order of the variants, then as written: the order the errors
     // list them in.
@@ -324,6 +347,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::match_arg::MatchArg for #name #ty_generics #where_clause {
             const CHOICES: &'static [&'static str] = &[#(#choice_strs),*];
+            #docs
             const ALIASES: &'static [::miniextendr_api::match_arg::MatchArgAlias] =
                 &[#(#alias_entries),*];
 

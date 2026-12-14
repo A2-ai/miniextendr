@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn simple_factor_choice_docs_follow_the_levels() {
+    let input: DeriveInput = syn::parse_quote! {
+        #[r_factor(rename_all = "lower")]
+        enum Level {
+            /// An initial severity.
+            Low,
+            High,
+        }
+    };
+    let code = derive_r_factor(input).unwrap().to_string();
+    assert!(code.contains(r#"("low" , "An initial severity.")"#));
+}
+
+#[test]
 fn test_interaction_levels_generation() {
     let input: DeriveInput = syn::parse_quote! {
         #[r_factor(interaction = ["Small", "Large"])]
