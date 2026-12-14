@@ -42,16 +42,16 @@
 //! There is intentionally no `TryFromSexpStrict` trait — inbound is already
 //! strict-by-default because it returns `Result`.
 //!
-//! # Thread Safety
+//! # Access and thread safety
 //!
-//! The trait provides two methods:
-//! - [`TryFromSexp::try_from_sexp`] - checked version with debug thread assertions
-//! - [`TryFromSexp::try_from_sexp_unchecked`] - unchecked version for performance-critical paths
+//! [`TryFromSexp::try_from_sexp`] requires [`access::RawReadable`]. Owned
+//! implementations use [`owned_sexp!`](crate::owned_sexp). Borrow with
+//! [`TryFromRoot`] when a [`Root`](crate::Root) keeps the input alive.
+//! Generated wrappers check the lifetimes of all borrowed leaves and
+//! preflight conflicting native arguments before building references.
 //!
-//! Use `try_from_sexp_unchecked` when you're certain you're on the main thread:
-//! - Inside ALTREP callbacks
-//! - Inside standalone `#[miniextendr]` functions (they run on the main thread)
-//! - Inside `extern "C-unwind"` functions called directly by R
+//! [`TryFromSexp::try_from_sexp_unchecked`] additionally requires R's main
+//! thread. Calling from that thread alone supplies no lifetime or alias proof.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1143,23 +1143,9 @@ pub mod prepared;
 /// }
 /// ```
 pub trait TryFromSexp: Sized {
-    /// A zero-sized proof that any borrowed leaves live no longer than
-    /// the wrapper's scope. An owned conversion needs no proof. A wrapper
-    /// around another conversion must forward its witness, as it forwards
-    /// its native borrow metadata. The generated wrapper checks the proof
-    /// after preflight and conversion, without reading the value again.
-    #[doc(hidden)]
-    #[inline]
-    fn __mx_call_witness(_scope: &()) -> impl Sized {
-        const {
-            assert!(
-                Self::NATIVE_BORROW.is_none(),
-                "a custom TryFromSexp with NATIVE_BORROW must forward its borrow's \
-                 __mx_call_witness(scope). Derive TryFromSexp for a newtype, or see \
-                 docs/TYPE_CONVERSIONS.md for a manual implementation"
-            );
-        }
-    }
+    /// Whether this conversion can read a bare SEXP. Use
+    /// [`owned_sexp!`](crate::owned_sexp) for an owned result.
+    type Access: access::Mode;
 
     /// Native vector storage retained by this conversion, if any.
     ///
@@ -1167,7 +1153,7 @@ pub trait TryFromSexp: Sized {
     /// borrows. Owned and custom object conversions default to no native borrow.
     /// Conversions that retain native references must describe their leaf and
     /// forward this metadata and the inner conversion's
-    /// `__mx_call_witness(scope)` through their containers. A newtype's
+    /// [`Access`](Self::Access) through their containers. A newtype's
     /// `#[derive(TryFromSexp)]` does both.
     const NATIVE_BORROW: Option<NativeBorrow> = None;
 
@@ -1205,6 +1191,7 @@ pub trait TryFromSexp: Sized {
     /// pub struct Username(String);
     ///
     /// impl TryFromSexp for Username {
+    ///     miniextendr_api::owned_sexp!();
     ///     type Error = SexpError;
     ///     const CHARACTER_ONLY: bool = <String as TryFromSexp>::CHARACTER_ONLY;
     ///
@@ -1237,6 +1224,7 @@ pub trait TryFromSexp: Sized {
     /// struct Label(String);
     ///
     /// impl TryFromSexp for Label {
+    ///     miniextendr_api::owned_sexp!();
     ///     type Error = SexpError;
     ///     const R_EXPECTATION: Option<&'static str> = Some("a single string");
     ///
@@ -1255,18 +1243,30 @@ pub trait TryFromSexp: Sized {
     /// Attempt to convert an R SEXP to this Rust type.
     ///
     /// In debug builds, may assert that we're on R's main thread.
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error>;
+    /// Only available when the result contains no references into the
+    /// input. For borrowed values use [`TryFromRoot`].
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error>
+    where
+        Self::Access: access::RawReadable;
+
+    /// Convert within a checked call or on behalf of an owned conversion.
+    ///
+    /// # Safety
+    /// For borrowed results, keep the exact R storage rooted and stable
+    /// for the whole borrow. Check all conflicting arguments before
+    /// forming references and limit their lifetimes to the checked scope.
+    #[doc(hidden)]
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error>;
 
     /// Convert from SEXP without thread safety checks.
     ///
     /// # Safety
     ///
-    /// Must be called from R's main thread. In debug builds, this still
+    /// Must meet [`Self::__mx_read`] requirements and run on R's main thread. This still
     /// calls the checked version by default, but implementations may
     /// skip thread assertions for performance.
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        // Default: just call the checked version
-        Self::try_from_sexp(sexp)
+        unsafe { Self::__mx_read(sexp) }
     }
 
     /// Convert with a scope able to retain uncached ALTREP elements.
@@ -1277,7 +1277,7 @@ pub trait TryFromSexp: Sized {
     /// to the lifetime of `root`; this hook does not change `Self`'s lifetime.
     #[doc(hidden)]
     unsafe fn __mx_try_from_rooted(root: crate::Root<'_>) -> Result<Self, Self::Error> {
-        Self::try_from_sexp(root.get())
+        unsafe { Self::__mx_read(root.get()) }
     }
 
     /// Run this conversion up to the point where it would build a native
@@ -1297,14 +1297,18 @@ pub trait TryFromSexp: Sized {
     /// under the call root so their selected inputs survive until the call.
     /// Runs on R's main thread inside the wrapper's unwind protection; the
     /// argument is rooted by the call. Not public API.
+    ///
+    /// # Safety
+    /// Keep the argument rooted for this call and describe every deferred
+    /// borrow before constructing references.
     #[doc(hidden)]
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
         let sexp = root.get();
         if Self::NATIVE_BORROW.is_none() {
-            prepared::Prepared::from_result(Self::try_from_sexp(sexp))
+            prepared::Prepared::from_result(unsafe { Self::__mx_read(sexp) })
         } else {
             prepared::Prepared::Undecided(Self::NATIVE_BORROW)
         }
@@ -1315,11 +1319,14 @@ pub trait TryFromSexp: Sized {
     /// override of [`__mx_prepare`](Self::__mx_prepare) that wraps another
     /// type's preparation must forward this to that type. The default
     /// converts. Not public API.
+    ///
+    /// # Safety
+    /// Meet the storage and borrowing requirements of [`Self::__mx_read`].
     #[doc(hidden)]
     #[inline]
-    fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, Self::Error> {
+    unsafe fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, Self::Error> {
         let _ = arms;
-        Self::try_from_sexp(sexp)
+        unsafe { Self::__mx_read(sexp) }
     }
 
     /// Whether the converted argument holds a value `#[miniextendr(no_na)]`
@@ -1390,9 +1397,12 @@ pub trait TryFromSexp: Sized {
     /// An override must also override
     /// [`__mx_try_from_sexp_unchecked_with_check`](Self::__mx_try_from_sexp_unchecked_with_check).
     /// Not public API.
+    ///
+    /// # Safety
+    /// Meet the storage and borrowing requirements of [`Self::__mx_read`].
     #[doc(hidden)]
     #[inline]
-    fn __mx_try_from_sexp_with_check(
+    unsafe fn __mx_try_from_sexp_with_check(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError>
@@ -1400,7 +1410,7 @@ pub trait TryFromSexp: Sized {
         Self::Error: Into<SexpError>,
     {
         check(sexp)?;
-        Self::try_from_sexp(sexp).map_err(Into::into)
+        unsafe { Self::__mx_read(sexp) }.map_err(Into::into)
     }
 
     /// [`__mx_try_from_sexp_with_check`](Self::__mx_try_from_sexp_with_check)
@@ -1440,18 +1450,17 @@ pub(crate) fn no_element_check(_sexp: SEXP) -> Result<(), SexpError> {
     Ok(())
 }
 
-// Carry the proof of every input, including a branch not taken by this
-// particular call. Only zero-sized witnesses enter the tuple.
-macro_rules! forward_call_witness {
+// A wrapper needs the mode of its input. Tuples and Either require
+// every component, including arms skipped by the current conversion.
+macro_rules! forward_access {
+    ($ty:ty) => {
+        $crate::from_r::access::scoped!(<$ty as $crate::TryFromSexp>::Access);
+    };
     ($($ty:ty),+) => {
-        #[inline]
-        fn __mx_call_witness(scope: &()) -> impl Sized {
-            ($(<$ty as $crate::TryFromSexp>::__mx_call_witness(scope),)+)
-        }
+        $crate::from_r::access::scoped!(($(<$ty as $crate::TryFromSexp>::Access,)+));
     };
 }
-
-pub(crate) use forward_call_witness;
+pub(crate) use forward_access;
 
 // region: Box<[T]> delegates to Vec<T>
 //
@@ -1465,23 +1474,23 @@ impl<T> TryFromSexp for Box<[T]>
 where
     Vec<T>: TryFromSexp,
 {
-    crate::from_r::forward_call_witness!(Vec<T>);
+    crate::from_r::forward_access!(Vec<T>);
     const R_EXPECTATION: Option<&'static str> = <Vec<T> as TryFromSexp>::R_EXPECTATION;
     const NATIVE_BORROW: Option<NativeBorrow> = <Vec<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
     type Error = <Vec<T> as TryFromSexp>::Error;
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
-        Vec::<T>::__mx_prepare(root).map(Vec::into_boxed_slice, |e| e)
+        unsafe { Vec::<T>::__mx_prepare(root) }.map(Vec::into_boxed_slice, |e| e)
     }
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        <Vec<T> as TryFromSexp>::try_from_sexp(sexp).map(|v| v.into_boxed_slice())
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { <Vec<T> as TryFromSexp>::__mx_read(sexp) }.map(|v| v.into_boxed_slice())
     }
 
     #[inline]
@@ -1574,6 +1583,7 @@ macro_rules! impl_try_from_sexp_scalar_native {
         impl TryFromSexp for $t {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             #[inline]
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 crate::with_r_thread(|| unsafe { Self::try_from_sexp_unchecked(sexp) })
@@ -1601,6 +1611,7 @@ macro_rules! impl_try_from_sexp_scalar_native {
 impl TryFromSexp for i32 {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         crate::with_r_thread(|| unsafe { Self::try_from_sexp_unchecked(sexp) })
@@ -1661,6 +1672,7 @@ impl_try_from_sexp_scalar_native!(crate::Rcomplex, CPLXSXP);
 impl TryFromSexp for SEXP {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     /// Converts a SEXP, auto-materializing ALTREP vectors.
     ///
     /// If the input is ALTREP, [`ensure_materialized`](crate::altrep_sexp::ensure_materialized)
@@ -1680,6 +1692,7 @@ impl TryFromSexp for SEXP {
 impl TryFromSexp for Option<SEXP> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -1703,6 +1716,7 @@ mod logical;
 mod coerced_scalars;
 pub(crate) use coerced_scalars::{coerce_real_value, coerce_value};
 
+pub mod access;
 mod references;
 #[doc(hidden)]
 pub use references::{BindCall as __MxBindCall, require_call_witness as __mx_require_call};
@@ -1737,11 +1751,11 @@ pub(crate) fn native_slice_type<T: crate::RNativeType>(sexp: SEXP) -> Result<(),
 /// This replaces the macro-generated `&'static [T]` impls with a more composable
 /// blanket impl that works for any lifetime. This enables containers like TinyVec
 /// to use blanket impls without needing helper functions.
-impl<T> TryFromSexp for &[T]
+impl<'a, T> TryFromSexp for &'a [T]
 where
     T: crate::RNativeType + Copy,
 {
-    references::call_borrow!();
+    access::scoped!(access::Borrowed<'a>);
     const R_EXPECTATION: Option<&'static str> = match T::SEXP_TYPE {
         SEXPTYPE::INTSXP => Some("integer"),
         SEXPTYPE::REALSXP => Some("double"),
@@ -1755,7 +1769,7 @@ where
     type Error = SexpError;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         native_slice_type::<T>(sexp)?;
         Ok(unsafe { sexp.as_slice::<T>() })
     }
@@ -1766,7 +1780,7 @@ where
         Ok(unsafe { sexp.as_slice_unchecked::<T>() })
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -1787,18 +1801,18 @@ where
 /// conversion in every build, including scalar/slice pairs and borrowed leaves
 /// inside optional, nested, and boxed containers (#1104, #1252, #1502). Direct callers of this conversion must ensure the
 /// resulting borrow does not overlap another live mutable or shared borrow.
-impl<T> TryFromSexp for &mut [T]
+impl<'a, T> TryFromSexp for &'a mut [T]
 where
     T: crate::RNativeType + Copy,
 {
-    references::call_borrow!();
+    access::scoped!(access::Borrowed<'a>);
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::slice(T::SEXP_TYPE, true));
 
     type Error = SexpError;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         native_slice_type::<T>(sexp)?;
         let len = sexp.len();
         let ptr = unsafe { T::dataptr_mut(sexp) };
@@ -1813,7 +1827,7 @@ where
         Ok(unsafe { r_slice_mut(ptr, len) })
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -1823,21 +1837,21 @@ where
 }
 
 /// Blanket impl for `Option<&[T]>` where T: RNativeType
-impl<T> TryFromSexp for Option<&[T]>
+impl<'a, T> TryFromSexp for Option<&'a [T]>
 where
     T: crate::RNativeType + Copy,
 {
-    references::call_borrow!();
+    access::scoped!(access::Borrowed<'a>);
     const NATIVE_BORROW: Option<NativeBorrow> = <&[T] as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
         }
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp) }?;
         Ok(Some(slice))
     }
 
@@ -1850,7 +1864,7 @@ where
         Ok(Some(slice))
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -1863,21 +1877,21 @@ where
 }
 
 /// Blanket impl for `Option<&mut [T]>` where T: RNativeType
-impl<T> TryFromSexp for Option<&mut [T]>
+impl<'a, T> TryFromSexp for Option<&'a mut [T]>
 where
     T: crate::RNativeType + Copy,
 {
-    references::call_borrow!();
+    access::scoped!(access::Borrowed<'a>);
     const NATIVE_BORROW: Option<NativeBorrow> = <&mut [T] as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
         }
-        let slice: &mut [T] = TryFromSexp::try_from_sexp(sexp)?;
+        let slice: &mut [T] = unsafe { TryFromSexp::__mx_read(sexp) }?;
         Ok(Some(slice))
     }
 
@@ -1890,7 +1904,7 @@ where
         Ok(Some(slice))
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -1915,7 +1929,7 @@ where
     T: TryFromSexp,
     T::Error: Into<SexpError>,
 {
-    crate::from_r::forward_call_witness!(T);
+    crate::from_r::forward_access!(T);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = T::NATIVE_BORROW;
 
     type Error = SexpError;
@@ -1936,11 +1950,11 @@ where
     }
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(Err(()));
         }
-        let value = T::try_from_sexp(sexp).map_err(Into::into)?;
+        let value = unsafe { T::__mx_read(sexp) }.map_err(Into::into)?;
         Ok(Ok(value))
     }
 
@@ -1953,7 +1967,7 @@ where
         Ok(Ok(value))
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -1961,11 +1975,13 @@ where
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return prepared::Prepared::Ready(Err(()));
         }
-        T::__mx_prepare(root).map(Ok, Into::into)
+        unsafe { T::__mx_prepare(root) }.map(Ok, Into::into)
     }
 
-    fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, Self::Error> {
-        T::__mx_materialize(sexp, arms).map(Ok).map_err(Into::into)
+    unsafe fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, Self::Error> {
+        unsafe { T::__mx_materialize(sexp, arms) }
+            .map(Ok)
+            .map_err(Into::into)
     }
 }
 // endregion
@@ -1983,6 +1999,7 @@ impl<T: crate::newtype::ArrayElement, const N: usize> TryFromSexp for [T; N] {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = T::CHARACTER_ONLY;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         T::array_from_sexp(sexp)
     }
@@ -2011,8 +2028,10 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(VecDeque::from(slice.to_vec()))
     }
 
@@ -2037,8 +2056,10 @@ where
     const R_EXPECTATION: Option<&'static str> = <&[T] as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice: &[T] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[T] = unsafe { TryFromSexp::__mx_read(sexp)? };
         Ok(BinaryHeap::from(slice.to_vec()))
     }
 
@@ -2064,13 +2085,13 @@ where
     Vec<T>: TryFromSexp,
     <Vec<T> as TryFromSexp>::Error: Into<SexpError>,
 {
-    crate::from_r::forward_call_witness!(Vec<T>);
+    crate::from_r::forward_access!(Vec<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Vec<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
     type Error = SexpError;
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
     where
         Self: 'call,
     {
@@ -2078,11 +2099,13 @@ where
     }
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             Ok(None)
         } else {
-            Vec::<T>::try_from_sexp(sexp).map(Some).map_err(Into::into)
+            unsafe { Vec::<T>::__mx_read(sexp) }
+                .map(Some)
+                .map_err(Into::into)
         }
     }
 
@@ -2107,11 +2130,11 @@ macro_rules! impl_option_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
-            crate::from_r::forward_call_witness!($map_ty<String, V>);
+            crate::from_r::forward_access!($map_ty<String, V>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 <$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW;
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> prepared::Prepared<'call, Self>
             where Self: 'call {
                 prepared::optional::<$map_ty<String, V>>(root)
             }
@@ -2124,11 +2147,11 @@ macro_rules! impl_option_map_try_from_sexp {
             }
 
             #[inline]
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 if sexp.type_of() == SEXPTYPE::NILSXP {
                     Ok(None)
                 } else {
-                    $map_ty::<String, V>::try_from_sexp(sexp).map(Some)
+                    unsafe { $map_ty::<String, V>::__mx_read(sexp) }.map(Some)
                 }
             }
         }
@@ -2149,13 +2172,14 @@ macro_rules! impl_option_set_try_from_sexp {
         $(#[$meta])*
         impl<T> TryFromSexp for Option<$set_ty<T>>
         where
-            $set_ty<T>: TryFromSexp,
+            $set_ty<T>: TryFromSexp<Access: crate::from_r::access::RawReadable>,
             <$set_ty<T> as TryFromSexp>::Error: Into<SexpError>,
         {
             const CHARACTER_ONLY: bool = <$set_ty<T> as TryFromSexp>::CHARACTER_ONLY;
 
             type Error = SexpError;
 
+            crate::owned_sexp!();
             #[inline]
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -2185,7 +2209,7 @@ impl_option_set_try_from_sexp!(
 /// Conversion methods for a vector whose rows are separate R objects.
 macro_rules! list_element_conversions {
     ($elem:ty, $nullable:literal, $position:literal) => {
-        fn __mx_prepare<'call>(
+        unsafe fn __mx_prepare<'call>(
             root: $crate::Root<'call>,
         ) -> $crate::from_r::prepared::Prepared<'call, Self>
         where
@@ -2194,8 +2218,8 @@ macro_rules! list_element_conversions {
             $crate::from_r::prepared::rows::<$elem>(root, $position)
         }
 
-        fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
-            Self::__mx_try_from_sexp_with_check(sexp, &$crate::from_r::no_element_check)
+        unsafe fn __mx_read(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
+            unsafe { Self::__mx_try_from_sexp_with_check(sexp, &$crate::from_r::no_element_check) }
         }
 
         unsafe fn try_from_sexp_unchecked(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
@@ -2207,7 +2231,7 @@ macro_rules! list_element_conversions {
             }
         }
 
-        fn __mx_try_from_sexp_with_check(
+        unsafe fn __mx_try_from_sexp_with_check(
             sexp: $crate::SEXP,
             check: &$crate::from_r::ElementCheck<'_>,
         ) -> Result<Self, $crate::from_r::SexpError> {
@@ -2215,7 +2239,8 @@ macro_rules! list_element_conversions {
                 if !$nullable || !elem.is_nil() {
                     check(elem)?;
                 }
-                <$elem as $crate::from_r::TryFromSexp>::try_from_sexp(elem).map_err(Into::into)
+                unsafe { <$elem as $crate::from_r::TryFromSexp>::__mx_read(elem) }
+                    .map_err(Into::into)
             })
         }
 
@@ -2244,7 +2269,7 @@ where
     Vec<T>: TryFromSexp,
     <Vec<T> as TryFromSexp>::Error: Into<SexpError>,
 {
-    crate::from_r::forward_call_witness!(Vec<T>);
+    crate::from_r::forward_access!(Vec<T>);
     const NATIVE_BORROW: Option<NativeBorrow> =
         NativeBorrow::in_list(<Vec<T> as TryFromSexp>::NATIVE_BORROW);
 
@@ -2260,6 +2285,7 @@ impl<T: crate::markers::DataFrameDateTime> TryFromSexp for Vec<Option<Vec<T>>>
 where
     Vec<T>: TryFromSexp<Error = SexpError>,
 {
+    crate::from_r::forward_access!(Option<Vec<T>>);
     const NATIVE_BORROW: Option<NativeBorrow> =
         NativeBorrow::in_list(<Vec<T> as TryFromSexp>::NATIVE_BORROW);
 
@@ -2293,14 +2319,14 @@ where
     <R as TryCoerce<T>>::Error: std::fmt::Display,
 {
     // A user coercion may retain the source's native reference.
-    forward_call_witness!(R);
+    forward_access!(R);
     const NATIVE_BORROW: Option<NativeBorrow> = R::NATIVE_BORROW;
 
     type Error = SexpError;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let r_val: R = R::try_from_sexp(sexp).map_err(Into::into)?;
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        let r_val: R = unsafe { R::__mx_read(sexp) }.map_err(Into::into)?;
         let value: T = r_val
             .try_coerce()
             .map_err(|e| SexpError::InvalidValue(format!("{e}")))?;
@@ -2330,6 +2356,7 @@ macro_rules! impl_coerced_vec {
         {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let values = Vec::<$element>::try_from_sexp(sexp)?;
                 collect_coerced(
@@ -2391,7 +2418,8 @@ impl TryFromSexpCoerced for bool {
 impl TryFromSexpCoerced for Vec<bool> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
         if sexp.type_of() == SEXPTYPE::INTSXP {
-            let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+            // SAFETY: the slice is consumed locally while the input is live.
+            let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
             coerce_slice_to_vec(slice)
         } else {
             Vec::<bool>::try_from_sexp(sexp)
@@ -2610,7 +2638,8 @@ impl TryFromSexpCoerced for Vec<Option<bool>> {
         if sexp.type_of() != SEXPTYPE::INTSXP {
             return Vec::<Option<bool>>::try_from_sexp(sexp);
         }
-        let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+        // SAFETY: the slice is consumed locally while the input is live.
+        let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
         collect_coerced(
             slice.len(),
             slice.iter().map(|&v| {
@@ -2772,7 +2801,8 @@ where
     let actual = sexp.type_of();
     match actual {
         SEXPTYPE::INTSXP => {
-            let slice: &[i32] = TryFromSexp::try_from_sexp(sexp)?;
+            // SAFETY: the slice is consumed locally while the input is live.
+            let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
             collect_coerced(slice.len(), slice.iter().copied().map(map_i32))
         }
         SEXPTYPE::REALSXP => {
@@ -2990,6 +3020,7 @@ macro_rules! impl_vec_try_from_sexp_numeric {
             const R_EXPECTATION: Option<&'static str> = Some($expected);
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 try_from_sexp_numeric_vec(sexp)
             }
@@ -3016,6 +3047,7 @@ impl TryFromSexp for Vec<bool> {
     const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -3062,6 +3094,7 @@ macro_rules! impl_set_try_from_sexp_numeric {
                 <Vec<$target> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 try_from_sexp_numeric_set(sexp)
             }
@@ -3097,6 +3130,7 @@ macro_rules! impl_set_try_from_sexp_bool {
             const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 let vec: Vec<bool> = TryFromSexp::try_from_sexp(sexp)?;
                 Ok(vec.into_iter().collect())
@@ -3229,6 +3263,7 @@ impl<T: TypedExternal> TryFromSexp for ExternalPtr<T> {
     const R_EXPECTATION: Option<&'static str> = Some(HANDLE_EXPECTATION);
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         external_ptr_from_sexp(sexp)
     }
@@ -3256,6 +3291,7 @@ impl<T: TypedExternal> TryFromSexp for Option<ExternalPtr<T>> {
         Some("NULL or an external pointer or a miniextendr class object wrapping one");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
@@ -3287,6 +3323,7 @@ impl<T: TypedExternal> TryFromSexp for Vec<ExternalPtr<T>> {
         Some("a list of external pointers or miniextendr class objects");
     type Error = SexpError;
 
+    forward_access!(ExternalPtr<T>);
     list_element_conversions!(ExternalPtr<T>, false, "element");
 }
 
@@ -3298,6 +3335,7 @@ impl<T: TypedExternal> TryFromSexp for Vec<Option<ExternalPtr<T>>> {
         Some("a list of external pointers, miniextendr class objects or NULLs");
     type Error = SexpError;
 
+    forward_access!(Option<ExternalPtr<T>>);
     list_element_conversions!(Option<ExternalPtr<T>>, true, "element");
 }
 // endregion
@@ -3336,6 +3374,7 @@ mod connections_from_r {
     impl TryFromSexp for RStdin {
         type Error = SexpError;
 
+        crate::owned_sexp!();
         fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
             unsafe { validate_terminal(sexp, "stdin") }?;
             Ok(RStdin)
@@ -3349,6 +3388,7 @@ mod connections_from_r {
     impl TryFromSexp for RStdout {
         type Error = SexpError;
 
+        crate::owned_sexp!();
         fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
             unsafe { validate_terminal(sexp, "stdout") }?;
             Ok(RStdout)
@@ -3362,6 +3402,7 @@ mod connections_from_r {
     impl TryFromSexp for RStderr {
         type Error = SexpError;
 
+        crate::owned_sexp!();
         fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
             unsafe { validate_terminal(sexp, "stderr") }?;
             Ok(RStderr)
@@ -3382,6 +3423,7 @@ mod connections_from_r {
     impl TryFromSexp for RNullConnection {
         type Error = SexpError;
 
+        crate::owned_sexp!();
         fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
             let state = unsafe { access::state(sexp) };
             if !state.is_open {
@@ -3418,6 +3460,7 @@ mod txt_progress_bar_from_r {
     impl TryFromSexp for RTxtProgressBar {
         type Error = SexpError;
 
+        crate::owned_sexp!();
         fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
             // Must be a list (VECSXP) with class "txtProgressBar".
             if !sexp.inherits_class(c"txtProgressBar") {
@@ -3447,7 +3490,7 @@ mod txt_progress_bar_from_r {
 macro_rules! impl_option_try_from_sexp {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Option<$t> {
-            $crate::from_r::forward_call_witness!($t);
+            $crate::from_r::forward_access!($t);
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW;
             const CHARACTER_ONLY: bool = <$t as $crate::from_r::TryFromSexp>::CHARACTER_ONLY;
@@ -3460,12 +3503,12 @@ macro_rules! impl_option_try_from_sexp {
                     .is_some_and(<$t as $crate::from_r::TryFromSexp>::__mx_has_na)
             }
 
-            fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::{SEXPTYPE, SexpExt};
                 if sexp.type_of() == SEXPTYPE::NILSXP {
                     return Ok(None);
                 }
-                <$t as $crate::from_r::TryFromSexp>::try_from_sexp(sexp).map(Some)
+                unsafe { <$t as $crate::from_r::TryFromSexp>::__mx_read(sexp) }.map(Some)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
@@ -3490,7 +3533,7 @@ pub(crate) use impl_option_try_from_sexp;
 macro_rules! impl_vec_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<$t> {
-            $crate::from_r::forward_call_witness!($t);
+            $crate::from_r::forward_access!($t);
             const R_EXPECTATION: Option<&'static str> = Some("a list");
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(
@@ -3515,7 +3558,7 @@ pub(crate) use impl_vec_try_from_sexp_list;
 macro_rules! impl_vec_option_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<Option<$t>> {
-            $crate::from_r::forward_call_witness!($t);
+            $crate::from_r::forward_access!($t);
             const R_EXPECTATION: Option<&'static str> = Some("a list");
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(

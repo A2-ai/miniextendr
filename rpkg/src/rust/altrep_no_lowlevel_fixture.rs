@@ -127,6 +127,7 @@ pub struct ScalarArgGuard;
 impl TryFromSexp for ScalarArgGuard {
     type Error = miniextendr_api::from_r::SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Ok(Self)
     }

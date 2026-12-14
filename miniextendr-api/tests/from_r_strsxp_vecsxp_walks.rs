@@ -11,6 +11,8 @@
 
 mod r_test_utils;
 
+use miniextendr_api::TryFromRoot;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -57,8 +59,11 @@ fn empty_strsxp_vectors() {
 
         let as_string: Vec<String> = TryFromSexp::try_from_sexp(empty).unwrap();
         let as_opt_string: Vec<Option<String>> = TryFromSexp::try_from_sexp(empty).unwrap();
-        let as_str: Vec<&'static str> = TryFromSexp::try_from_sexp(empty).unwrap();
-        let as_opt_str: Vec<Option<&'static str>> = TryFromSexp::try_from_sexp(empty).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let as_str: Vec<&str> = TryFromRoot::try_from_root(roots.protect(empty)).unwrap();
+        let roots = miniextendr_api::ProtectScope::new();
+        let as_opt_str: Vec<Option<&str>> =
+            TryFromRoot::try_from_root(roots.protect(empty)).unwrap();
         let as_cow: Vec<Cow<'static, str>> = TryFromSexp::try_from_sexp(empty).unwrap();
         let as_opt_cow: Vec<Option<Cow<'static, str>>> = TryFromSexp::try_from_sexp(empty).unwrap();
 

@@ -12,10 +12,10 @@ help: the trait `TryFromSexp` is not implemented for `NotRNative`
   = help: the following other types implement trait `TryFromSexp`:
             &'a RLogical
             &'a Rcomplex
+            &'a [T]
             &'a f64
             &'a i32
             &'a mut RLogical
             &'a mut Rcomplex
-            &'a mut f64
-            &'a mut i32
+            &'a mut [T]
           and $N others

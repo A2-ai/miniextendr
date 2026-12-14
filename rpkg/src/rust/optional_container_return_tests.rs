@@ -1,5 +1,5 @@
 //! Optional container/reference methods share standalone IntoR semantics (#2088).
-use miniextendr_api::{ExternalPtr, miniextendr};
+use miniextendr_api::{ExternalPtr, Nullable, miniextendr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 macro_rules! optional_container_class {
@@ -64,7 +64,7 @@ pub trait OptionalContainerReturns {
     fn oct_integers(&self, present: bool) -> Option<Vec<i32>>;
     fn oct_map(&self, present: bool) -> Option<BTreeMap<String, Vec<i32>>>;
     fn oct_set(&self, present: bool) -> Option<BTreeSet<String>>;
-    fn oct_reference(&self, present: bool) -> Option<&'static i32>;
+    fn oct_reference(&self, present: bool) -> Nullable<i32>;
 }
 
 #[miniextendr(env, noexport)]
@@ -78,8 +78,9 @@ impl OptionalContainerReturns for OptionalContainerEnv {
     fn oct_set(&self, present: bool) -> Option<BTreeSet<String>> {
         self.oc_tree_set(present)
     }
-    fn oct_reference(&self, present: bool) -> Option<&'static i32> {
-        self.oc_reference(present)
+    fn oct_reference(&self, present: bool) -> Nullable<i32> {
+        // A View can outlive the R result. Copy the integer, keeping NULL for absence.
+        self.oc_reference(present).copied().into()
     }
 }
 

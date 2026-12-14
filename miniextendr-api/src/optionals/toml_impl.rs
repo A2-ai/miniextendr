@@ -125,6 +125,7 @@ impl TryFromSexp for TomlValue {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     /// Parse a TOML value from an R character scalar.
     ///
     /// # Errors
@@ -197,6 +198,7 @@ impl TryFromSexp for Vec<TomlValue> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         parse_toml_elements(sexp, |opt| {
             let s = opt.ok_or_else(|| "NA is not allowed".to_string())?;
@@ -210,6 +212,7 @@ impl TryFromSexp for Vec<Option<TomlValue>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         parse_toml_elements(sexp, |opt| match opt {
             None => Ok(None),

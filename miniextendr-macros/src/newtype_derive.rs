@@ -175,7 +175,8 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
     let wrap_inner = nt.wrap(&quote! { inner });
     let field = nt.unwrap(&quote! { self });
     let inner_converts = quote! { #inner: ::miniextendr_api::TryFromSexp };
-    let inner_try_from = quote! { <#inner as ::miniextendr_api::TryFromSexp>::try_from_sexp(sexp) };
+    let inner_try_from =
+        quote! { unsafe { <#inner as ::miniextendr_api::TryFromSexp>::__mx_read(sexp) } };
     let inner_try_from_unchecked = quote! {
         unsafe { <#inner as ::miniextendr_api::TryFromSexp>::try_from_sexp_unchecked(sexp) }
     };
@@ -188,10 +189,10 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
     // take both arms. `validate` runs once, in the preparation; materializing
     // the prepared arm skips it.
     let inner_prepare = quote! {
-        <#inner as ::miniextendr_api::TryFromSexp>::__mx_prepare(sexp)
+        unsafe { <#inner as ::miniextendr_api::TryFromSexp>::__mx_prepare(sexp) }
     };
     let inner_materialize = quote! {
-        <#inner as ::miniextendr_api::TryFromSexp>::__mx_materialize(sexp, arms)
+        unsafe { <#inner as ::miniextendr_api::TryFromSexp>::__mx_materialize(sexp, arms) }
     };
     let (from_where, error, try_from, try_from_unchecked, prepare, materialize, check_sexp) =
         match &options.validate {
@@ -270,9 +271,12 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #from_where {
             type Error = #error;
+            type Access = <#inner as ::miniextendr_api::TryFromSexp>::Access;
+
             #[inline]
-            fn __mx_call_witness(scope: &()) -> impl ::core::marker::Sized {
-                <#inner as ::miniextendr_api::TryFromSexp>::__mx_call_witness(scope)
+            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, #error> {
+                // SAFETY: the trait requires the inner mode to be RawReadable.
+                unsafe { <Self as ::miniextendr_api::TryFromSexp>::__mx_read(sexp) }
             }
             const NATIVE_BORROW: ::core::option::Option<::miniextendr_api::from_r::NativeBorrow> =
                 <#inner as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW;
@@ -287,20 +291,20 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
                 <#inner as ::miniextendr_api::TryFromSexp>::__mx_input_has_na(&#field, input)
             }
             #[inline]
-            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, #error> {
+            unsafe fn __mx_read(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, #error> {
                 #try_from
             }
             #[inline]
             unsafe fn try_from_sexp_unchecked(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, #error> {
                 #try_from_unchecked
             }
-            fn __mx_prepare<#call>(
+            unsafe fn __mx_prepare<#call>(
                 sexp: ::miniextendr_api::Root<#call>,
             ) -> ::miniextendr_api::from_r::prepared::Prepared<#call, Self>
             where Self: #call {
                 #prepare
             }
-            fn __mx_materialize(
+            unsafe fn __mx_materialize(
                 sexp: ::miniextendr_api::SEXP,
                 arms: ::miniextendr_api::from_r::prepared::Arms,
             ) -> ::core::result::Result<Self, #error> {

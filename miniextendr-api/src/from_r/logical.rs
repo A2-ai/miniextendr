@@ -40,6 +40,7 @@ use crate::{IsNA, RLogical, Rboolean, SEXP, SEXPTYPE, SexpExt};
 impl TryFromSexp for Rboolean {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let raw: RLogical = TryFromSexp::try_from_sexp(sexp)?;
@@ -70,6 +71,7 @@ impl TryFromSexp for Rboolean {
 impl TryFromSexp for Option<Rboolean> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -100,6 +102,7 @@ impl TryFromSexp for Option<Rboolean> {
 impl TryFromSexp for bool {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let raw: RLogical = TryFromSexp::try_from_sexp(sexp)?;
@@ -126,6 +129,7 @@ impl TryFromSexp for bool {
 impl TryFromSexp for Option<bool> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // NULL -> None
@@ -150,6 +154,7 @@ impl TryFromSexp for Option<bool> {
 impl TryFromSexp for Option<RLogical> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
@@ -172,6 +177,7 @@ impl TryFromSexp for Option<RLogical> {
 impl TryFromSexp for Option<i32> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {
@@ -202,6 +208,7 @@ impl TryFromSexp for Option<i32> {
 impl TryFromSexp for Option<f64> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {
@@ -232,6 +239,7 @@ impl TryFromSexp for Option<f64> {
 impl TryFromSexp for Option<u8> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {
@@ -254,6 +262,7 @@ impl TryFromSexp for Option<u8> {
 impl TryFromSexp for Option<crate::Rcomplex> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {

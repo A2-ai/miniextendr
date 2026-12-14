@@ -301,12 +301,23 @@ impl<T: IntoRNewtype> IntoROptionVecElement for T {
 
 // region: container helpers (bound on the inner type itself, #1682)
 
+/// Expose only the access mode of the inner container (#1682).
+#[doc(hidden)]
+pub trait VecAccess {
+    type Access: crate::from_r::access::Mode;
+}
+impl<I> VecAccess for I
+where
+    Vec<I>: TryFromSexp,
+{
+    type Access = <Vec<I> as TryFromSexp>::Access;
+}
+
 /// `Vec<Self>: TryFromSexp` with an error that converts into [`SexpError`],
 /// with `Self` as the bound's self type.
 ///
 /// Plumbing for the `Vec<T>` blanket below: see the module docs (#1682).
-pub(crate) trait VecInner: Sized {
-    fn vec_call_witness(scope: &()) -> impl Sized;
+pub(crate) trait VecInner: Sized + VecAccess {
     /// `<Vec<Self> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -315,7 +326,10 @@ pub(crate) trait VecInner: Sized {
     const VEC_EXPECTATION: Option<&'static str>;
     /// `<Vec<Self> as TryFromSexp>::__mx_try_from_sexp_with_check`: the
     /// vector, with `check` run where `Vec<Self>` keeps an element's class.
-    fn vec_try_from_sexp(sexp: SEXP, check: &ElementCheck<'_>) -> Result<Vec<Self>, SexpError>;
+    unsafe fn vec_try_from_sexp(
+        sexp: SEXP,
+        check: &ElementCheck<'_>,
+    ) -> Result<Vec<Self>, SexpError>;
     /// `<Vec<Self> as TryFromSexp>::__mx_try_from_sexp_unchecked_with_check`.
     ///
     /// # Safety
@@ -332,18 +346,16 @@ where
     Vec<I>: TryFromSexp,
     <Vec<I> as TryFromSexp>::Error: Into<SexpError>,
 {
-    #[inline]
-    fn vec_call_witness(scope: &()) -> impl Sized {
-        <Vec<I> as TryFromSexp>::__mx_call_witness(scope)
-    }
-
     const VEC_NATIVE_BORROW: Option<NativeBorrow> = <Vec<I> as TryFromSexp>::NATIVE_BORROW;
     const VEC_CHARACTER_ONLY: bool = <Vec<I> as TryFromSexp>::CHARACTER_ONLY;
     const VEC_EXPECTATION: Option<&'static str> = <Vec<I> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
-    fn vec_try_from_sexp(sexp: SEXP, check: &ElementCheck<'_>) -> Result<Vec<Self>, SexpError> {
-        <Vec<I> as TryFromSexp>::__mx_try_from_sexp_with_check(sexp, check)
+    unsafe fn vec_try_from_sexp(
+        sexp: SEXP,
+        check: &ElementCheck<'_>,
+    ) -> Result<Vec<Self>, SexpError> {
+        unsafe { <Vec<I> as TryFromSexp>::__mx_try_from_sexp_with_check(sexp, check) }
     }
 
     #[inline]
@@ -355,12 +367,23 @@ where
     }
 }
 
+/// Expose only the access mode of the inner container (#1682).
+#[doc(hidden)]
+pub trait OptionAccess {
+    type Access: crate::from_r::access::Mode;
+}
+impl<I> OptionAccess for I
+where
+    Option<I>: TryFromSexp,
+{
+    type Access = <Option<I> as TryFromSexp>::Access;
+}
+
 /// `Option<Self>: TryFromSexp` with an error that converts into
 /// [`SexpError`], with `Self` as the bound's self type.
 ///
 /// Plumbing for the `Option<T>` blanket below: see the module docs (#1682).
-pub(crate) trait OptionInner: Sized {
-    fn option_call_witness(scope: &()) -> impl Sized;
+pub(crate) trait OptionInner: Sized + OptionAccess {
     /// `<Option<Self> as TryFromSexp>::NATIVE_BORROW`.
     const OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Option<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -369,7 +392,7 @@ pub(crate) trait OptionInner: Sized {
     const OPTION_EXPECTATION: Option<&'static str>;
     /// `<Option<Self> as TryFromSexp>::try_from_sexp`, its error as a
     /// [`SexpError`].
-    fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError>;
+    unsafe fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError>;
     /// `<Option<Self> as TryFromSexp>::try_from_sexp_unchecked`, its error as
     /// a [`SexpError`].
     ///
@@ -384,18 +407,13 @@ where
     Option<I>: TryFromSexp,
     <Option<I> as TryFromSexp>::Error: Into<SexpError>,
 {
-    #[inline]
-    fn option_call_witness(scope: &()) -> impl Sized {
-        <Option<I> as TryFromSexp>::__mx_call_witness(scope)
-    }
-
     const OPTION_NATIVE_BORROW: Option<NativeBorrow> = <Option<I> as TryFromSexp>::NATIVE_BORROW;
     const OPTION_CHARACTER_ONLY: bool = <Option<I> as TryFromSexp>::CHARACTER_ONLY;
     const OPTION_EXPECTATION: Option<&'static str> = <Option<I> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
-    fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError> {
-        <Option<I> as TryFromSexp>::try_from_sexp(sexp).map_err(Into::into)
+    unsafe fn option_try_from_sexp(sexp: SEXP) -> Result<Option<Self>, SexpError> {
+        unsafe { <Option<I> as TryFromSexp>::__mx_read(sexp) }.map_err(Into::into)
     }
 
     #[inline]
@@ -404,13 +422,24 @@ where
     }
 }
 
+/// Expose only the access mode of the inner container (#1682).
+#[doc(hidden)]
+pub trait VecOptionAccess {
+    type Access: crate::from_r::access::Mode;
+}
+impl<I> VecOptionAccess for I
+where
+    Vec<Option<I>>: TryFromSexp,
+{
+    type Access = <Vec<Option<I>> as TryFromSexp>::Access;
+}
+
 /// `Vec<Option<Self>>: TryFromSexp` with an error that converts into
 /// [`SexpError`], with `Self` as the bound's self type.
 ///
 /// Plumbing for the `Vec<Option<T>>` blanket below: see the module docs
 /// (#1682).
-pub(crate) trait VecOptionInner: Sized {
-    fn vec_option_call_witness(scope: &()) -> impl Sized;
+pub(crate) trait VecOptionInner: Sized + VecOptionAccess {
     /// `<Vec<Option<Self>> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Option<Self>> as TryFromSexp>::CHARACTER_ONLY`.
@@ -420,7 +449,7 @@ pub(crate) trait VecOptionInner: Sized {
     /// `<Vec<Option<Self>> as TryFromSexp>::__mx_try_from_sexp_with_check`:
     /// the vector, with `check` run where `Vec<Option<Self>>` keeps an
     /// element's class.
-    fn vec_option_try_from_sexp(
+    unsafe fn vec_option_try_from_sexp(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Vec<Option<Self>>, SexpError>;
@@ -440,11 +469,6 @@ where
     Vec<Option<I>>: TryFromSexp,
     <Vec<Option<I>> as TryFromSexp>::Error: Into<SexpError>,
 {
-    #[inline]
-    fn vec_option_call_witness(scope: &()) -> impl Sized {
-        <Vec<Option<I>> as TryFromSexp>::__mx_call_witness(scope)
-    }
-
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow> =
         <Vec<Option<I>> as TryFromSexp>::NATIVE_BORROW;
     const VEC_OPTION_CHARACTER_ONLY: bool = <Vec<Option<I>> as TryFromSexp>::CHARACTER_ONLY;
@@ -452,11 +476,11 @@ where
         <Vec<Option<I>> as TryFromSexp>::R_EXPECTATION;
 
     #[inline]
-    fn vec_option_try_from_sexp(
+    unsafe fn vec_option_try_from_sexp(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Vec<Option<Self>>, SexpError> {
-        <Vec<Option<I>> as TryFromSexp>::__mx_try_from_sexp_with_check(sexp, check)
+        unsafe { <Vec<Option<I>> as TryFromSexp>::__mx_try_from_sexp_with_check(sexp, check) }
     }
 
     #[inline]
@@ -514,10 +538,7 @@ impl<T: TryFromSexpElement> TryFromSexp for Vec<T>
 where
     T::Inner: VecInner,
 {
-    #[inline]
-    fn __mx_call_witness(scope: &()) -> impl Sized {
-        <T::Inner as VecInner>::vec_call_witness(scope)
-    }
+    crate::from_r::access::scoped!(<T::Inner as VecAccess>::Access);
 
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as VecInner>::VEC_NATIVE_BORROW;
@@ -525,8 +546,8 @@ where
     const R_EXPECTATION: Option<&'static str> = <T::Inner as VecInner>::VEC_EXPECTATION;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::__mx_try_from_sexp_with_check(sexp, &no_element_check)
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, &no_element_check) }
     }
 
     #[inline]
@@ -535,7 +556,7 @@ where
     }
 
     #[inline]
-    fn __mx_try_from_sexp_with_check(
+    unsafe fn __mx_try_from_sexp_with_check(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
@@ -543,10 +564,12 @@ where
             check(x)?;
             T::check_sexp(x)
         };
-        Ok(<T::Inner as VecInner>::vec_try_from_sexp(sexp, &check)?
-            .into_iter()
-            .map(T::from_inner)
-            .collect())
+        Ok(
+            unsafe { <T::Inner as VecInner>::vec_try_from_sexp(sexp, &check) }?
+                .into_iter()
+                .map(T::from_inner)
+                .collect(),
+        )
     }
 
     #[inline]
@@ -574,10 +597,7 @@ impl<T: TryFromSexpElement + TryFromSexp> TryFromSexp for Option<T>
 where
     T::Inner: OptionInner,
 {
-    #[inline]
-    fn __mx_call_witness(scope: &()) -> impl Sized {
-        <T::Inner as OptionInner>::option_call_witness(scope)
-    }
+    crate::from_r::access::scoped!(<T::Inner as OptionAccess>::Access);
 
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as OptionInner>::OPTION_NATIVE_BORROW;
@@ -593,11 +613,11 @@ where
     // only a value. The inner `Option` decides what a plain `NA` reads as:
     // `None` for a scalar, a refusal for a vector.
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if !crate::from_r::is_null_or_plain_na(sexp) {
             T::check_sexp(sexp)?;
         }
-        Ok(<T::Inner as OptionInner>::option_try_from_sexp(sexp)?.map(T::from_inner))
+        Ok(unsafe { <T::Inner as OptionInner>::option_try_from_sexp(sexp) }?.map(T::from_inner))
     }
 
     #[inline]
@@ -616,10 +636,7 @@ impl<T: TryFromSexpElement> TryFromSexp for Vec<Option<T>>
 where
     T::Inner: VecOptionInner,
 {
-    #[inline]
-    fn __mx_call_witness(scope: &()) -> impl Sized {
-        <T::Inner as VecOptionInner>::vec_option_call_witness(scope)
-    }
+    crate::from_r::access::scoped!(<T::Inner as VecOptionAccess>::Access);
 
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> =
@@ -629,8 +646,8 @@ where
         <T::Inner as VecOptionInner>::VEC_OPTION_EXPECTATION;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::__mx_try_from_sexp_with_check(sexp, &no_element_check)
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { Self::__mx_try_from_sexp_with_check(sexp, &no_element_check) }
     }
 
     #[inline]
@@ -639,7 +656,7 @@ where
     }
 
     #[inline]
-    fn __mx_try_from_sexp_with_check(
+    unsafe fn __mx_try_from_sexp_with_check(
         sexp: SEXP,
         check: &ElementCheck<'_>,
     ) -> Result<Self, SexpError> {
@@ -648,7 +665,7 @@ where
             T::check_sexp(x)
         };
         Ok(
-            <T::Inner as VecOptionInner>::vec_option_try_from_sexp(sexp, &check)?
+            unsafe { <T::Inner as VecOptionInner>::vec_option_try_from_sexp(sexp, &check) }?
                 .into_iter()
                 .map(|opt| opt.map(T::from_inner))
                 .collect(),

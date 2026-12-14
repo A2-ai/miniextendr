@@ -369,6 +369,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             type Error = ::miniextendr_api::SexpError;
             const CHARACTER_ONLY: bool = true;
 
+            ::miniextendr_api::owned_sexp!();
             fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
                 ::miniextendr_api::match_arg_from_sexp(sexp).map_err(::core::convert::Into::into)
             }

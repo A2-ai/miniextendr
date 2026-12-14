@@ -110,6 +110,7 @@ impl Drop for Counted {
 impl miniextendr_api::TryFromSexp for Counted {
     type Error = miniextendr_api::SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
         Ok(Self::new())
     }
@@ -120,6 +121,7 @@ pub struct BindingInput;
 impl miniextendr_api::TryFromSexp for BindingInput {
     type Error = miniextendr_api::SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(env: SEXP) -> Result<Self, Self::Error> {
         use miniextendr_api::SexpExt;
         if !env.is_environment() {
@@ -256,6 +258,7 @@ pub struct MaterializedInput;
 impl miniextendr_api::TryFromSexp for MaterializedInput {
     type Error = miniextendr_api::SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
         let _local = Counted::new();
         SEXP::try_from_sexp(value)?;

@@ -1,21 +1,32 @@
 error[E0277]: the conversion contains a borrow with no call-scoped root
-  --> tests/ui/borrowed_mixed_static.rs:30:1
+  --> tests/ui/borrowed_mixed_static.rs:31:1
    |
-30 | #[miniextendr]
-   | ^^^^^^^^^^^^^^ the trait `from_r::references::CallWitness` is not implemented for `impl Sized`
+31 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ the trait `CallReadable<'_>` is not implemented for `NeedsRoot`
    |
    = note: use String or Cow<'_, str> in mixed containers, or use an explicit `&str` or TryFromRoot to retain an ALTREP string
+   = help: the following other types implement trait `CallReadable<'scope>`:
+             `(A,)` implements `CallReadable<'scope>`
+             `(A, B)` implements `CallReadable<'scope>`
+             `(A, B, C)` implements `CallReadable<'scope>`
+             `(A, B, C, D)` implements `CallReadable<'scope>`
+             `(A, B, C, D, E)` implements `CallReadable<'scope>`
+             `(A, B, C, D, E, F)` implements `CallReadable<'scope>`
+             `(A, B, C, D, E, F, G)` implements `CallReadable<'scope>`
+             `(A, B, C, D, E, F, G, H)` implements `CallReadable<'scope>`
+           and $N others
+   = note: required for `(miniextendr_api::from_r::access::Owned, NeedsRoot)` to implement `CallReadable<'_>`
 note: required by a bound in `__mx_require_call`
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^ required by this bound in `require_call_witness`
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_call_witness`
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:21:1
+  --> tests/ui/borrowed_mixed_static.rs:22:1
    |
-21 | #[miniextendr]
+22 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -25,14 +36,14 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:24:1
+  --> tests/ui/borrowed_mixed_static.rs:25:1
    |
-24 | #[miniextendr]
+25 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -42,14 +53,14 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:27:1
+  --> tests/ui/borrowed_mixed_static.rs:28:1
    |
-27 | #[miniextendr]
+28 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -65,9 +76,9 @@ note: requirement that the value outlives `'static` introduced here
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:35:1
+  --> tests/ui/borrowed_mixed_static.rs:36:1
    |
-35 | #[miniextendr]
+36 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -82,9 +93,9 @@ note: requirements that the value outlives `'static` introduced here
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:41:1
+  --> tests/ui/borrowed_mixed_static.rs:42:1
    |
-41 | #[miniextendr]
+42 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -94,25 +105,8 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
-   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:66:1
-   |
-66 | #[miniextendr]
-   | ^^^^^^^^^^^^^-
-   | |            |
-   | |            temporary value is freed at the end of this statement
-   | creates a temporary value which is freed while still in use
-   | argument requires that borrow lasts for `'static`
-   |
-note: requirement that the value outlives `'static` introduced here
-  --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
-   |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
@@ -128,8 +122,8 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
@@ -145,34 +139,51 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:78:1
+  --> tests/ui/borrowed_mixed_static.rs:75:1
    |
-78 | #[miniextendr]
+75 | #[miniextendr]
+   | ^^^^^^^^^^^^^-
+   | |            |
+   | |            temporary value is freed at the end of this statement
+   | creates a temporary value which is freed while still in use
+   | argument requires that borrow lasts for `'static`
+   |
+note: requirement that the value outlives `'static` introduced here
+  --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
+   |
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/borrowed_mixed_static.rs:81:1
+   |
+81 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
    | creates a temporary value which is freed while still in use
    | argument requires that borrow lasts for `'static`
 ...
-83 | #[miniextendr(env)]
+86 | #[miniextendr(env)]
    | ------------------- in this attribute macro expansion
    |
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the macro `::miniextendr_api::__mx_trait_impl_expand` which comes from the expansion of the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
-  --> tests/ui/borrowed_mixed_static.rs:91:1
+  --> tests/ui/borrowed_mixed_static.rs:94:1
    |
-91 | #[miniextendr]
+94 | #[miniextendr]
    | ^^^^^^^^^^^^^-
    | |            |
    | |            temporary value is freed at the end of this statement
@@ -182,6 +193,6 @@ error[E0716]: temporary value dropped while borrowed
 note: requirement that the value outlives `'static` introduced here
   --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
    |
-   | pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
-   |                                                     ^^^^^^^^^^^
+   | pub fn require_call_witness<'scope, T, A: CallReadable<'scope>>(
+   |                                           ^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

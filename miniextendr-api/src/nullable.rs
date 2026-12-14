@@ -92,7 +92,7 @@ impl<T> TryFromSexp for Nullable<T>
 where
     Option<T>: TryFromSexp,
 {
-    crate::from_r::forward_call_witness!(Option<T>);
+    crate::from_r::forward_access!(Option<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Option<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Option<T> as TryFromSexp>::CHARACTER_ONLY;
     const R_EXPECTATION: Option<&'static str> = <Option<T> as TryFromSexp>::R_EXPECTATION;
@@ -100,8 +100,8 @@ where
     type Error = <Option<T> as TryFromSexp>::Error;
 
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        <Option<T> as TryFromSexp>::try_from_sexp(sexp).map(Self)
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { <Option<T> as TryFromSexp>::__mx_read(sexp) }.map(Self)
     }
 
     #[inline]
@@ -114,15 +114,15 @@ where
         unsafe { <Option<T> as TryFromSexp>::__mx_try_from_rooted(root) }.map(Self)
     }
 
-    fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
-        <Option<T> as TryFromSexp>::__mx_prepare(root).map(Self, |e| e)
+        unsafe { <Option<T> as TryFromSexp>::__mx_prepare(root) }.map(Self, |e| e)
     }
 
-    fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
-        <Option<T> as TryFromSexp>::__mx_materialize(sexp, arms).map(Self)
+    unsafe fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
+        unsafe { <Option<T> as TryFromSexp>::__mx_materialize(sexp, arms) }.map(Self)
     }
 
     #[inline]

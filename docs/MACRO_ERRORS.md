@@ -331,14 +331,19 @@ such an impl has to declare it: forward the metadata of the native reference
 it borrows.
 
 ```rust
-impl TryFromSexp for &mut Counts {
+impl<'a> TryFromSexp for &'a mut Counts {
+    type Access = miniextendr_api::from_r::access::Borrowed<'a>;
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <&mut [i32] as TryFromSexp>::NATIVE_BORROW;
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> { /* ... */ }
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        // The trait requires RawReadable. This mode only supports checked calls.
+        unsafe { Self::__mx_read(sexp) }
+    }
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> { /* ... */ }
 }
 ```
 
-A shared `&T` needs no declaration: it borrows nothing mutably. See
+A shared view also declares its access mode. See
 [explicit reference conversions](EXTERNALPTR.md#arguments).
 
 ### "takes `self` and is marked `constructor`"

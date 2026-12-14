@@ -150,6 +150,7 @@ impl TryFromSexp for Decimal {
     const R_EXPECTATION: Option<&'static str> = Some("a single number or string");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp_type(sexp) {
             SEXPTYPE::REALSXP => {
@@ -184,6 +185,7 @@ impl TryFromSexp for Option<Decimal> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single number or string");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp_type(sexp) {
             SEXPTYPE::REALSXP => {
@@ -212,6 +214,7 @@ impl TryFromSexp for Vec<Decimal> {
     const R_EXPECTATION: Option<&'static str> = Some("numeric or character");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp_type(sexp) {
             SEXPTYPE::REALSXP => {
@@ -258,6 +261,7 @@ impl TryFromSexp for Vec<Option<Decimal>> {
     const R_EXPECTATION: Option<&'static str> = Some("numeric or character");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         match sexp_type(sexp) {
             SEXPTYPE::REALSXP => {

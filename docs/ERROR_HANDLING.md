@@ -1000,6 +1000,7 @@ pub enum HyperparamError {
 }
 
 impl TryFromSexp for Hyperparams {
+    miniextendr_api::owned_sexp!();
     type Error = HyperparamError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

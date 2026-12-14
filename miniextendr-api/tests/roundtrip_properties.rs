@@ -11,6 +11,8 @@
 
 mod r_test_utils;
 
+use miniextendr_api::TryFromRoot;
+
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::into_r::IntoR;
 use proptest::prelude::*;
@@ -49,7 +51,11 @@ where
 /// for vector types (INTSXP, REALSXP, LGLSXP, STRSXP) are unprotected and
 /// may be collected before `try_from_sexp()` reads them. This wrapper adds
 /// `Rf_protect` / `Rf_unprotect` around the roundtrip.
-unsafe fn protected_roundtrip<T: TryFromSexp>(sexp: miniextendr_api::SEXP) -> T
+unsafe fn protected_roundtrip<
+    T: TryFromSexp<Access: miniextendr_api::from_r::access::RawReadable>,
+>(
+    sexp: miniextendr_api::SEXP,
+) -> T
 where
     T::Error: std::fmt::Debug,
 {
@@ -177,7 +183,8 @@ fn prop_vec_i32_roundtrip() {
         prop::collection::vec((i32::MIN + 1)..=i32::MAX, 0..50),
         |vals: Vec<i32>| {
             let sexp = vals.as_slice().into_sexp();
-            let slice: &[i32] = unsafe { protected_roundtrip(sexp) };
+            let roots = unsafe { miniextendr_api::ProtectScope::new() };
+            let slice: &[i32] = TryFromRoot::try_from_root(unsafe { roots.protect(sexp) }).unwrap();
             assert_eq!(vals.as_slice(), slice);
         },
     );
@@ -190,7 +197,8 @@ fn prop_vec_f64_roundtrip() {
         prop::collection::vec(prop::num::f64::NORMAL | prop::num::f64::ZERO, 0..50),
         |vals: Vec<f64>| {
             let sexp = vals.as_slice().into_sexp();
-            let slice: &[f64] = unsafe { protected_roundtrip(sexp) };
+            let roots = unsafe { miniextendr_api::ProtectScope::new() };
+            let slice: &[f64] = TryFromRoot::try_from_root(unsafe { roots.protect(sexp) }).unwrap();
             assert_eq!(vals.as_slice(), slice);
         },
     );
@@ -229,7 +237,8 @@ fn prop_vec_u8_roundtrip() {
         prop::collection::vec(any::<u8>(), 0..100),
         |vals: Vec<u8>| {
             let sexp = vals.as_slice().into_sexp();
-            let slice: &[u8] = unsafe { protected_roundtrip(sexp) };
+            let roots = unsafe { miniextendr_api::ProtectScope::new() };
+            let slice: &[u8] = TryFromRoot::try_from_root(unsafe { roots.protect(sexp) }).unwrap();
             assert_eq!(vals.as_slice(), slice);
         },
     );
@@ -472,13 +481,15 @@ fn edge_case_empty_vectors() {
         // Empty i32 vec
         let empty_i32: &[i32] = &[];
         let sexp = empty_i32.into_sexp();
-        let recovered: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+        let roots = unsafe { miniextendr_api::ProtectScope::new() };
+        let recovered: &[i32] = TryFromRoot::try_from_root(unsafe { roots.protect(sexp) }).unwrap();
         assert!(recovered.is_empty());
 
         // Empty f64 vec
         let empty_f64: &[f64] = &[];
         let sexp = empty_f64.into_sexp();
-        let recovered: &[f64] = TryFromSexp::try_from_sexp(sexp).unwrap();
+        let roots = unsafe { miniextendr_api::ProtectScope::new() };
+        let recovered: &[f64] = TryFromRoot::try_from_root(unsafe { roots.protect(sexp) }).unwrap();
         assert!(recovered.is_empty());
 
         // Empty string vec

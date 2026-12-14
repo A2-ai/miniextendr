@@ -105,6 +105,7 @@ impl TryFromSexp for RegexSet {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         // Keep read errors at their original positions until we can report
         // them together with syntax errors in the other patterns.

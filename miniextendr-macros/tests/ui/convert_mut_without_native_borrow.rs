@@ -10,6 +10,7 @@ pub struct Buffer(Vec<i32>);
 impl TryFromSexp for &mut Buffer {
     type Error = SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_sexp: SEXP) -> Result<Self, Self::Error> {
         Ok(Box::leak(Box::new(Buffer(Vec::new()))))
     }

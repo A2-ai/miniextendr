@@ -737,6 +737,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
 impl<T: RNativeType, const NDIM: usize> TryFromSexp for RArray<T, NDIM> {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         unsafe { Self::from_sexp(sexp) }
     }
@@ -778,6 +779,7 @@ macro_rules! impl_rarray_try_from_sexp_coerce {
         impl<const NDIM: usize> TryFromSexp for RArray<$target, NDIM> {
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 // Check source type
                 let actual = sexp.type_of();

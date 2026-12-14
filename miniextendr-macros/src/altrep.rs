@@ -253,6 +253,7 @@ pub(crate) fn generate_direct_altrep_registration(
         impl #impl_generics ::miniextendr_api::TryFromSexp for #ref_ident #ty_generics #where_clause {
             type Error = ::miniextendr_api::SexpTypeError;
 
+            ::miniextendr_api::owned_sexp!();
             fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpTypeError> {
                 use ::miniextendr_api::SEXPTYPE;
 
@@ -286,6 +287,7 @@ pub(crate) fn generate_direct_altrep_registration(
         impl #impl_generics ::miniextendr_api::TryFromSexp for #mut_ident #ty_generics #where_clause {
             type Error = ::miniextendr_api::SexpTypeError;
 
+            ::miniextendr_api::owned_sexp!();
             fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpTypeError> {
                 use ::miniextendr_api::SEXPTYPE;
 

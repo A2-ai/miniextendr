@@ -82,6 +82,7 @@ fn custom_reference_conversions_default_to_no_native_borrow() {
     struct RLogical;
     impl TryFromSexp for &RLogical {
         type Error = ();
+        crate::owned_sexp!();
         fn try_from_sexp(_: SEXP) -> Result<Self, Self::Error> {
             unreachable!()
         }

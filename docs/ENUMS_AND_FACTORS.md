@@ -955,6 +955,7 @@ impl MatchArg for InterpChoice {
 }
 
 impl TryFromSexp for InterpChoice {
+    miniextendr_api::owned_sexp!();
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {

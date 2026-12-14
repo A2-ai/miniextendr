@@ -37,6 +37,7 @@ macro_rules! impl_vec_option_try_from_sexp {
             const R_EXPECTATION: Option<&'static str> = <Vec<$t> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 // Type, and for integers not a factor (#1660).
                 crate::from_r::native_slice_type::<$t>(sexp)?;
@@ -62,6 +63,7 @@ impl TryFromSexp for Vec<Option<bool>> {
     const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -98,6 +100,7 @@ impl TryFromSexp for Vec<Rboolean> {
     const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -129,6 +132,7 @@ impl TryFromSexp for Vec<Option<Rboolean>> {
     const R_EXPECTATION: Option<&'static str> = <Vec<Rboolean> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -161,6 +165,7 @@ impl TryFromSexp for Vec<crate::altrep_data::Logical> {
     const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -185,6 +190,7 @@ impl TryFromSexp for Vec<Option<RLogical>> {
     const R_EXPECTATION: Option<&'static str> = <Vec<RLogical> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::LGLSXP {
@@ -212,6 +218,7 @@ impl TryFromSexp for Vec<Option<String>> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         map_strsxp_with(sexp, |charsxp, _i| {
             if charsxp == SEXP::na_string() {
@@ -228,6 +235,7 @@ impl TryFromSexp for Vec<Option<u8>> {
     const R_EXPECTATION: Option<&'static str> = <Vec<u8> as TryFromSexp>::R_EXPECTATION;
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::RAWSXP {
@@ -288,6 +296,7 @@ macro_rules! impl_vec_option_try_from_sexp_numeric {
             const R_EXPECTATION: Option<&'static str> = <Vec<$t> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 try_from_sexp_numeric_option_vec(sexp)
             }

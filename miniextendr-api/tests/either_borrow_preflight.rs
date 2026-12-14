@@ -41,7 +41,7 @@ fn wrapper_call<T: TryFromSexp + 'static>(
                 let select = unsafe { assert_or_select(args, borrows) };
                 if select.contains(&true) {
                     if NativeBorrow::may_prepare(T::NATIVE_BORROW) && select[0] {
-                        prepared = T::__mx_prepare(unsafe { roots.rooted(a) });
+                        prepared = unsafe { T::__mx_prepare(roots.rooted(a)) };
                         borrows[0] = prepared.borrow(borrows[0]);
                     }
                     unsafe { assert_prepared(args, borrows, [prepared.selected(), None]) };
@@ -225,7 +225,7 @@ fn both_arms_failing_keeps_the_conversion_error() {
         let s = scope.protect("x".into_sexp()).get();
         let two = scope.protect(vec![1.0f64, 2.0].into_sexp()).get();
         for input in [s, two] {
-            let expected = match <Either<i32, &mut f64>>::try_from_sexp(input) {
+            let expected = match <Either<i32, &mut f64>>::__mx_read(input) {
                 Err(e) => e.to_string(),
                 Ok(_) => panic!("neither arm converts"),
             };
@@ -243,6 +243,7 @@ struct Positive(i32);
 
 impl TryFromSexp for Positive {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let value = i32::try_from_sexp(sexp)?;
         if value > 0 {
@@ -280,6 +281,7 @@ struct Flip;
 
 impl TryFromSexp for Flip {
     type Error = SexpError;
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_: SEXP) -> Result<Self, SexpError> {
         let calls = FLIPS.get() + 1;
         FLIPS.set(calls);
@@ -445,7 +447,7 @@ fn preparation_preserves_batched_tuple_errors() {
         let x = scope.protect(7i32.into_sexp()).get();
         let fields = list(&scope, &[x, x, x]);
         type PairAndLabel = (Either<i32, &'static mut i32>, String, String);
-        let expected = PairAndLabel::try_from_sexp(fields).unwrap_err().to_string();
+        let expected = PairAndLabel::__mx_read(fields).unwrap_err().to_string();
         let Ok(Err(actual)) = wrapper_call::<PairAndLabel>(fields, x, shared_i32()) else {
             panic!("expected the conversion failure")
         };
@@ -463,7 +465,7 @@ fn late_failures_join_known_errors_and_allow_the_outer_fallback() {
         // A list of native references has no preparation of its own.
         // Its shape error is only known after the second alias check.
         type Fields = (Either<i32, &'static mut i32>, Vec<&'static mut i32>, String);
-        let expected = Fields::try_from_sexp(fields).unwrap_err().to_string();
+        let expected = Fields::__mx_read(fields).unwrap_err().to_string();
         let Ok(Err(actual)) = wrapper_call::<Fields>(fields, x, shared_i32()) else {
             panic!("expected both failures")
         };
@@ -497,7 +499,7 @@ fn the_first_map_error_survives_a_later_preparation_failure() {
         let rows = list(&scope, &[list(&scope, &[first]), list(&scope, &[x])]);
         macro_rules! check {
             ($ty:ty, $input:expr) => {{
-                let expected = <$ty>::try_from_sexp($input).unwrap_err();
+                let expected = <$ty>::__mx_read($input).unwrap_err();
                 let Ok(Err(actual)) = wrapper_call::<$ty>($input, x, shared_i32()) else {
                     panic!("expected a conversion failure")
                 };
@@ -580,21 +582,25 @@ fn flaky_check() -> Result<(), SexpError> {
 impl TryFromSexp for FlakySlot {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <&'static mut i32>::NATIVE_BORROW;
+    type Access = miniextendr_api::from_r::access::Borrowed<'static>;
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
-        flaky_check()?;
-        <&'static mut i32>::try_from_sexp(sexp).map(FlakySlot)
+        unsafe { Self::__mx_read(sexp) }
     }
-    fn __mx_prepare<'call>(root: miniextendr_api::Root<'call>) -> Prepared<'call, Self>
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, SexpError> {
+        flaky_check()?;
+        unsafe { <&'static mut i32>::__mx_read(sexp) }.map(FlakySlot)
+    }
+    unsafe fn __mx_prepare<'call>(root: miniextendr_api::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
         if let Err(error) = flaky_check() {
             return Prepared::Failed(error);
         }
-        <&'static mut i32>::__mx_prepare(root).map(FlakySlot, |e| e)
+        unsafe { <&'static mut i32>::__mx_prepare(root) }.map(FlakySlot, |e| e)
     }
-    fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, SexpError> {
-        <&'static mut i32>::__mx_materialize(sexp, arms).map(FlakySlot)
+    unsafe fn __mx_materialize(sexp: SEXP, arms: prepared::Arms) -> Result<Self, SexpError> {
+        unsafe { <&'static mut i32>::__mx_materialize(sexp, arms) }.map(FlakySlot)
     }
 }
 

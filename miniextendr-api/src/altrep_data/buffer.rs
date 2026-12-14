@@ -117,7 +117,7 @@ impl<T: RNativeType> crate::externalptr::TypedExternal for AltrepBuffer<T> {
 }
 impl<T: RNativeType> AltrepSerialize for AltrepBuffer<T>
 where
-    Vec<T>: IntoR + TryFromSexp,
+    Vec<T>: IntoR + TryFromSexp<Access: crate::from_r::access::RawReadable>,
 {
     fn serialized_state(&self) -> SEXP {
         self.values.clone().into_sexp()

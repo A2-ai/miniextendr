@@ -118,6 +118,7 @@ impl IntoR for RValue {
 impl TryFromSexp for RValue {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         Self::read_data(sexp, false)
     }

@@ -335,6 +335,7 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
         impl ::miniextendr_api::from_r::TryFromSexp for #name {
             type Error = ::miniextendr_api::from_r::SexpError;
 
+            ::miniextendr_api::owned_sexp!();
             fn try_from_sexp(
                 sexp: ::miniextendr_api::SEXP,
             ) -> ::std::result::Result<Self, ::miniextendr_api::from_r::SexpError> {

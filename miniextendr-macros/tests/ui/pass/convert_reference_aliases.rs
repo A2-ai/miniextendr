@@ -17,11 +17,15 @@ pub fn mutable<'a>(#[miniextendr(convert)] value: &'a mut Values) { value.fill(0
 /// on a `&mut` parameter requires.
 #[repr(transparent)]
 pub struct Counts([i32]);
-impl TryFromSexp for &mut Counts {
+impl<'a> TryFromSexp for &'a mut Counts {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <&mut [i32] as TryFromSexp>::NATIVE_BORROW;
+    type Access = miniextendr_api::from_r::access::Borrowed<'a>;
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let slice = <&mut [i32]>::try_from_sexp(sexp)?;
+        unsafe { Self::__mx_read(sexp) }
+    }
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
+        let slice = unsafe { <&mut [i32]>::__mx_read(sexp)? };
         // SAFETY: transparent over [i32], keeping the slice's provenance.
         Ok(unsafe { &mut *(std::ptr::from_mut(slice) as *mut Counts) })
     }

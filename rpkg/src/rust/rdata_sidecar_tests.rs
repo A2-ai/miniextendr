@@ -948,6 +948,7 @@ impl miniextendr_api::into_r::IntoR for PanicOnGet {
 impl miniextendr_api::TryFromSexp for PanicOnGet {
     type Error = &'static str;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(_sexp: SEXP) -> Result<Self, Self::Error> {
         Err("PanicOnGet cannot be constructed from an R value")
     }

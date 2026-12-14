@@ -31,8 +31,8 @@ use crate::from_r::{
 /// Convert R character vector (STRSXP) to Rust &str.
 ///
 /// Extracts the first element of the character vector and returns it as a UTF-8 string.
-/// The Rust type uses a static lifetime for API convenience, but the borrow is
-/// only valid while the source CHARSXP remains reachable.
+/// The internal converter supplies the reference to `TryFromRoot`, which
+/// keeps its CHARSXP reachable and limits the borrow to the root.
 ///
 /// # NA Handling
 ///
@@ -48,15 +48,12 @@ use crate::from_r::{
 /// For ALTSTRING inputs, rooting the source alone may not retain its elements.
 /// Use `TryFromRoot` to retain uncached elements for the call's scope.
 impl TryFromSexp for &'static str {
-    fn __mx_call_witness(_: &()) -> impl Sized {
-        super::references::UNROOTED_STRING
-    }
-
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::from_r::access::scoped!(crate::from_r::access::NeedsRoot);
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         let charsxp = scalar_charsxp(sexp)?;
 
         // Check for NA_STRING or R_BlankString
@@ -99,15 +96,12 @@ impl TryFromSexp for &'static str {
 
 /// `NULL`, `NA_character_` and a plain `NA` (#2305) read as `None`.
 impl TryFromSexp for Option<&'static str> {
-    fn __mx_call_witness(_: &()) -> impl Sized {
-        super::references::UNROOTED_STRING
-    }
-
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::from_r::access::scoped!(crate::from_r::access::NeedsRoot);
     #[inline]
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+    unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {
             return Ok(None);
         }
@@ -164,9 +158,11 @@ impl TryFromSexp for char {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let s: &str = TryFromSexp::try_from_sexp(sexp)?;
+        let scope = unsafe { crate::ProtectScope::new() };
+        let s: &str = crate::TryFromRoot::try_from_root(unsafe { scope.protect(sexp) })?;
         let mut chars = s.chars();
         match (chars.next(), chars.next()) {
             (Some(c), None) => Ok(c),
@@ -211,6 +207,7 @@ impl TryFromSexp for String {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let charsxp = scalar_charsxp(sexp)?;
@@ -249,6 +246,7 @@ impl TryFromSexp for Option<String> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
+    crate::owned_sexp!();
     #[inline]
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if is_null_or_plain_na(sexp) {
@@ -282,6 +280,7 @@ macro_rules! impl_owned_str_from_r {
         impl TryFromSexp for $owner<str> {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 String::try_from_sexp(sexp).map(Self::from)
             }
@@ -292,6 +291,7 @@ macro_rules! impl_owned_str_from_r {
         impl TryFromSexp for Option<$owner<str>> {
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 Option::<String>::try_from_sexp(sexp).map(|v| v.map($owner::from))
             }
@@ -304,6 +304,7 @@ macro_rules! impl_owned_str_from_r {
             const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 Vec::<String>::try_from_sexp(sexp)
                     .map(|v| v.into_iter().map($owner::from).collect())
@@ -317,6 +318,7 @@ macro_rules! impl_owned_str_from_r {
             const R_EXPECTATION: Option<&'static str> = Some("character");
             type Error = SexpError;
             const CHARACTER_ONLY: bool = true;
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 Vec::<Option<String>>::try_from_sexp(sexp)
                     .map(|v| v.into_iter().map(|s| s.map($owner::from)).collect())

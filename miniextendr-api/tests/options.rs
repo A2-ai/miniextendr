@@ -19,6 +19,7 @@ struct NonNegative(i32);
 impl TryFromSexp for NonNegative {
     type Error = SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let n = i32::try_from_sexp(sexp)?;
         if n < 0 {

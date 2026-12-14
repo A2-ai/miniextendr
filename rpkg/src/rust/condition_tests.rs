@@ -168,6 +168,7 @@ pub struct CheckedRow(i32);
 impl TryFromSexp for CheckedRow {
     type Error = SexpError;
 
+    ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let row = i32::try_from_sexp(sexp)?;
         if row > 2 {

@@ -149,6 +149,7 @@ impl TryFromSexp for OrderedFloat<f64> {
     const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         parse_f64(sexp).map(OrderedFloat)
     }
@@ -158,6 +159,7 @@ impl TryFromSexp for OrderedFloat<f32> {
     const R_EXPECTATION: Option<&'static str> = Some("a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         parse_f32(sexp).map(OrderedFloat)
     }
@@ -167,6 +169,7 @@ impl TryFromSexp for Option<OrderedFloat<f64>> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let value: Option<f64> = TryFromSexp::try_from_sexp(sexp)?;
         Ok(value.map(OrderedFloat))
@@ -177,6 +180,7 @@ impl TryFromSexp for Option<OrderedFloat<f32>> {
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let value: Option<f64> = TryFromSexp::try_from_sexp(sexp)?;
         // Intentional, by-design narrowing into f32 storage (see `parse_f32`).
@@ -189,6 +193,7 @@ impl TryFromSexp for Vec<OrderedFloat<f64>> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::REALSXP {
@@ -208,6 +213,7 @@ impl TryFromSexp for Vec<OrderedFloat<f32>> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::REALSXP {
@@ -230,6 +236,7 @@ impl TryFromSexp for Vec<Option<OrderedFloat<f64>>> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let values: Vec<Option<f64>> = TryFromSexp::try_from_sexp(sexp)?;
         Ok(values.into_iter().map(|v| v.map(OrderedFloat)).collect())
@@ -240,6 +247,7 @@ impl TryFromSexp for Vec<Option<OrderedFloat<f32>>> {
     const R_EXPECTATION: Option<&'static str> = Some("double");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let values: Vec<Option<f64>> = TryFromSexp::try_from_sexp(sexp)?;
         // Intentional, by-design narrowing into f32 storage (see `parse_f32`).
@@ -321,6 +329,7 @@ macro_rules! impl_not_nan {
             const R_EXPECTATION: Option<&'static str> = Some("a single double");
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 coerce_real_value(f64::try_from_sexp(sexp)?)
             }
@@ -330,6 +339,7 @@ macro_rules! impl_not_nan {
             const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 Option::<f64>::try_from_sexp(sexp)?
                     .map(coerce_real_value)
@@ -341,8 +351,10 @@ macro_rules! impl_not_nan {
             const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let values = <&[f64]>::try_from_sexp(sexp)?;
+                // SAFETY: the conversion copies this slice while the input is live.
+                let values = unsafe { <&[f64]>::__mx_read(sexp)? };
                 collect_coerced(values.len(), values.iter().copied().map(coerce_real_value))
             }
         }
@@ -351,8 +363,10 @@ macro_rules! impl_not_nan {
             const R_EXPECTATION: Option<&'static str> = Some("double");
             type Error = SexpError;
 
+            crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let values = <&[f64]>::try_from_sexp(sexp)?;
+                // SAFETY: the conversion copies this slice while the input is live.
+                let values = unsafe { <&[f64]>::__mx_read(sexp)? };
                 collect_coerced(
                     values.len(),
                     values.iter().map(|&value| {

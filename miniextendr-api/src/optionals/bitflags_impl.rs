@@ -181,6 +181,7 @@ where
     const R_EXPECTATION: Option<&'static str> = Some("a single integer");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let actual = sexp.type_of();
         if actual != SEXPTYPE::INTSXP {
@@ -226,6 +227,7 @@ where
     const R_EXPECTATION: Option<&'static str> = Some("NULL or a single integer");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         if sexp.type_of() == SEXPTYPE::NILSXP {
             return Ok(None);
@@ -313,6 +315,7 @@ where
     const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_flags(sexp, |int_val| {
             if int_val.is_na() {
@@ -331,6 +334,7 @@ where
     const R_EXPECTATION: Option<&'static str> = Some("integer");
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         read_flags(sexp, |int_val| {
             if int_val.is_na() {

@@ -91,6 +91,7 @@ mod choice_arm {
         type Error = SexpError;
         const R_EXPECTATION: Option<&'static str> = Some("a table of values");
 
+        ::miniextendr_api::owned_sexp!();
         fn try_from_sexp(value: SEXP) -> Result<Self, Self::Error> {
             DataFrame::try_from_sexp(value).map(|_| Self)
         }

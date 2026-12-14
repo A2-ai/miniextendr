@@ -81,7 +81,9 @@ fn scalar_real_to_int_rust_coerce() {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_int_slice_direct(size_idx: usize) {
     let sexp = fixtures().int_vec(size_idx);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -90,7 +92,9 @@ fn vec_int_slice_direct(size_idx: usize) {
 fn vec_int_to_real_r_coerce(size_idx: usize) {
     let sexp = fixtures().int_vec(size_idx);
     let coerced = sexp.coerce(SEXPTYPE::REALSXP);
-    let slice: &[f64] = TryFromSexp::try_from_sexp(coerced).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[f64] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.protect(coerced) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -98,7 +102,9 @@ fn vec_int_to_real_r_coerce(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_int_to_real_rust_coerce(size_idx: usize) {
     let sexp = fixtures().int_vec(size_idx);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     let coerced: Vec<f64> = slice.coerce();
     divan::black_box(coerced);
 }
@@ -107,7 +113,9 @@ fn vec_int_to_real_rust_coerce(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_real_slice_direct(size_idx: usize) {
     let sexp = fixtures().real_vec(size_idx);
-    let slice: &[f64] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[f64] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -116,7 +124,9 @@ fn vec_real_slice_direct(size_idx: usize) {
 fn vec_real_to_int_r_coerce(size_idx: usize) {
     let sexp = fixtures().real_vec(size_idx);
     let coerced = sexp.coerce(SEXPTYPE::INTSXP);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(coerced).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.protect(coerced) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -124,7 +134,9 @@ fn vec_real_to_int_r_coerce(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_real_to_int_rust_coerce(size_idx: usize) {
     let sexp = fixtures().real_vec(size_idx);
-    let slice: &[f64] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[f64] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     // Manual coercion since TryCoerce doesn't have blanket slice impl
     let coerced: Vec<i32> = slice.iter().map(|&x| x.try_coerce().unwrap()).collect();
     divan::black_box(coerced);
@@ -138,7 +150,9 @@ fn vec_real_to_int_rust_coerce(size_idx: usize) {
 fn vec_lgl_direct(size_idx: usize) {
     use miniextendr_api::RLogical;
     let sexp = fixtures().lgl_vec(size_idx);
-    let slice: &[RLogical] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[RLogical] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -147,7 +161,9 @@ fn vec_lgl_direct(size_idx: usize) {
 fn vec_lgl_to_int_r_coerce(size_idx: usize) {
     let sexp = fixtures().lgl_vec(size_idx);
     let coerced = sexp.coerce(SEXPTYPE::INTSXP);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(coerced).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.protect(coerced) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -157,7 +173,9 @@ fn vec_int_to_lgl_r_coerce(size_idx: usize) {
     use miniextendr_api::RLogical;
     let sexp = fixtures().int_vec(size_idx);
     let coerced = sexp.coerce(SEXPTYPE::LGLSXP);
-    let slice: &[RLogical] = TryFromSexp::try_from_sexp(coerced).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[RLogical] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.protect(coerced) }).unwrap();
     divan::black_box(slice);
 }
 // endregion
@@ -168,7 +186,9 @@ fn vec_int_to_lgl_r_coerce(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_raw_direct(size_idx: usize) {
     let sexp = fixtures().raw_vec(size_idx);
-    let slice: &[u8] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[u8] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -177,7 +197,9 @@ fn vec_raw_direct(size_idx: usize) {
 fn vec_raw_to_int_r_coerce(size_idx: usize) {
     let sexp = fixtures().raw_vec(size_idx);
     let coerced = sexp.coerce(SEXPTYPE::INTSXP);
-    let slice: &[i32] = TryFromSexp::try_from_sexp(coerced).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[i32] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.protect(coerced) }).unwrap();
     divan::black_box(slice);
 }
 
@@ -185,7 +207,9 @@ fn vec_raw_to_int_r_coerce(size_idx: usize) {
 #[divan::bench(args = [0, 1, 2, 3, 4])]
 fn vec_raw_to_int_rust_coerce(size_idx: usize) {
     let sexp = fixtures().raw_vec(size_idx);
-    let slice: &[u8] = TryFromSexp::try_from_sexp(sexp).unwrap();
+    let roots = unsafe { miniextendr_api::ProtectScope::new() };
+    let slice: &[u8] =
+        miniextendr_api::TryFromRoot::try_from_root(unsafe { roots.rooted(sexp) }).unwrap();
     let coerced: Vec<i32> = slice.coerce();
     divan::black_box(coerced);
 }

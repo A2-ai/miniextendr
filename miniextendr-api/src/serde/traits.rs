@@ -188,6 +188,7 @@ pub struct AsDeserialize<T>(pub T);
 impl<T: serde::de::DeserializeOwned> crate::TryFromSexp for AsDeserialize<T> {
     type Error = RSerdeError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         from_r(sexp).map(Self)
     }

@@ -48,7 +48,7 @@ macro_rules! impl_tuple_vec_try_from_sexp {
         where
             $($T::Error: Into<SexpError>,)+
         {
-            crate::from_r::forward_call_witness!($row);
+            crate::from_r::forward_access!($row);
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 crate::from_r::NativeBorrow::in_list(<$row>::NATIVE_BORROW);
@@ -93,7 +93,7 @@ macro_rules! impl_tuple_try_from_sexp {
         where
             $(<$T as TryFromSexp>::Error: Into<SexpError>,)+
         {
-            crate::from_r::forward_call_witness!($($T),+);
+            crate::from_r::forward_access!($($T),+);
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 crate::from_r::NativeBorrow::tuple(&[$($T::NATIVE_BORROW,)+]);
@@ -102,12 +102,10 @@ macro_rules! impl_tuple_try_from_sexp {
                 $(self.$idx.__mx_has_na())||+
             }
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 check_list_shape(sexp, $n, || sexp.len())?;
 
-                collect_tuple!($($idx => <$T as TryFromSexp>::try_from_sexp(
-                    sexp.vector_elt($idx)
-                )),+)
+                collect_tuple!($($idx => unsafe { <$T as TryFromSexp>::__mx_read(sexp.vector_elt($idx)) }),+)
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -117,7 +115,7 @@ macro_rules! impl_tuple_try_from_sexp {
                 }),+)
             }
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where Self: 'call {
                 let sexp = root.get();
                 if let Err(e) = check_list_shape(sexp, $n, || sexp.len()) {
@@ -138,12 +136,12 @@ macro_rules! impl_tuple_try_from_sexp {
         where
             $($T::Error: Into<SexpError>,)+
         {
-            crate::from_r::forward_call_witness!(($($T,)+));
+            crate::from_r::forward_access!(($($T,)+));
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 <($($T,)+)>::NATIVE_BORROW;
 
-            fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
+            unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
             where Self: 'call {
                 crate::from_r::prepared::optional::<($($T,)+)>(root)
             }
@@ -152,11 +150,11 @@ macro_rules! impl_tuple_try_from_sexp {
                 self.as_ref().is_some_and(<($($T,)+)>::__mx_has_na)
             }
 
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+            unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 if sexp.type_of() == SEXPTYPE::NILSXP {
                     Ok(None)
                 } else {
-                    <($($T,)+)>::try_from_sexp(sexp).map(Some)
+                    unsafe { <($($T,)+)>::__mx_read(sexp) }.map(Some)
                 }
             }
 

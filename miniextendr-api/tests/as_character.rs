@@ -36,7 +36,11 @@ fn strings(values: &[Option<&str>]) -> Vec<Option<String>> {
 
 /// `value` to R and back, the way a trait's View hands an argument to the
 /// implementing method: the R value's type, and the value read back from it.
-fn round_trip<T: IntoR + TryFromSexp<Error = SexpError>>(value: T) -> (SEXPTYPE, T) {
+fn round_trip<
+    T: IntoR + TryFromSexp<Error = SexpError, Access: miniextendr_api::from_r::access::RawReadable>,
+>(
+    value: T,
+) -> (SEXPTYPE, T) {
     let sexp = unsafe { OwnedProtect::new(value.into_sexp()) };
     let back = T::try_from_sexp(sexp.get()).expect("a marker reads its own R value back");
     (sexp.get().type_of(), back)
