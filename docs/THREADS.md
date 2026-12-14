@@ -330,25 +330,32 @@ namespace can leave the DLL registered in R. Development tools such as pkgload
 can explicitly unload it during a reload.
 
 When R removes the DLL through `dyn.unload()` (also called by
-`library.dynam.unload()`), R invokes the generated `R_unload_<pkg>` hook.
-That hook runs `miniextendr_runtime_shutdown()` before R asks the system
-loader to release the image. Whether the image remains mapped depends on the
-loader and other references. [Writing R Extensions, Loading of compiled code](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#dyn_002eload-and-dyn_002eunload)
+`library.dynam.unload()`), it looks for `R_unload_<pkg>`. In R 4.6,
+`R_callDLLUnload` uses `R_dlsym` for this lookup. miniextendr disables
+dynamic lookup and does not register its unload hook as an R routine, so
+R can skip the hook even when the DLL exports it. Whether the image remains
+mapped depends on the system loader and other references. [Writing R Extensions, Loading of compiled code](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#dyn_002eload-and-dyn_002eunload)
 
 ### Panic hooks and live objects
 
 `miniextendr_panic_hook()` installs a hook in the Rust runtime linked into
-the package. Its closure contains code from the package DLL. Shutdown drains
-pending R roots and calls `std::panic::take_hook()` to restore that runtime's
-default hook while the closure can still be dropped. A separately linked Rust
-package can have its own hook slot. Both installation and shutdown can run
-again when the same image is reused.
+the package. Its closure contains code from the package DLL. If called,
+`R_unload_<pkg>` invokes `miniextendr_runtime_shutdown()`, which drains pending
+R roots and calls `std::panic::take_hook()` to restore that runtime's default
+hook while the closure can still be dropped. A separately linked Rust package
+can have its own hook slot.
+
+R resets the DLL's ALTREP methods during removal. Each `R_init_<pkg>` clears
+the cached class handles before registering fresh classes for new objects.
+This works even if shutdown never ran and the loader reuses the same image.
 
 An external pointer can outlive its namespace and still carry a native
-finalizer. Complete work using the package and release live native objects
-before explicitly unloading or reloading its DLL. When such objects may
-still exist, start a fresh R session to load a rebuilt package. The package
-unload policy is tracked in [#2347](https://github.com/A2-ai/miniextendr/issues/2347).
+finalizer. An existing ALTREP object can lose its methods. Background
+threads, including threads in Rayon's global pool, can still need code in
+the DLL. Release native objects and finish background work before explicitly
+unloading the DLL. Use a fresh R session if these objects or threads may
+still exist, or to ensure that a rebuild at the same path loads new code.
+The package unload policy is tracked in [#2347](https://github.com/A2-ai/miniextendr/issues/2347).
 
 ## Known Limitations
 

@@ -116,10 +116,10 @@ miniextendr_api::impl_altinteger_from_data!(Box<Tagged<[i32]>>);
 
 impl miniextendr_api::altrep::RegisterAltrep for Box<Tagged<[i32]>> {
     fn get_or_init_class() -> miniextendr_api::sys::altrep::R_altrep_class_t {
+        use miniextendr_api::altrep::ClassCell;
         use miniextendr_api::altrep_data::InferBase;
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<miniextendr_api::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| unsafe {
+        static CLASS: ClassCell = ClassCell::new();
+        CLASS.get_or_init(|| unsafe {
             let class = Self::make_class(
                 c"TestTaggedSlice".as_ptr(),
                 miniextendr_api::AltrepPkgName::as_ptr(),

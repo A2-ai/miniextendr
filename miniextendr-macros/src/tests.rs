@@ -3065,10 +3065,10 @@ fn test_derive_altrep_integer_basic() {
         "AltrepInteger derive must generate AltrepClass impl"
     );
 
-    // Registration: RegisterAltrep (OnceLock class registration)
+    // Each DLL load gets fresh class handles, even if R skipped the unload hook.
     assert!(
-        output_str.contains("RegisterAltrep"),
-        "AltrepInteger derive must generate RegisterAltrep impl"
+        output_str.contains("RegisterAltrep") && output_str.contains("ClassCell"),
+        "AltrepInteger derive must register through a per-load ClassCell"
     );
 
     // Registration: IntoR / into_sexp conversion

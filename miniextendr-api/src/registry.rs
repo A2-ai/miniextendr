@@ -909,12 +909,9 @@ pub unsafe extern "C" fn universal_query(ptr: *mut mx_erased, trait_tag: mx_tag)
 pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo) {
     // 1. Register ALTREP classes (skip during wrapper generation)
     //
-    // During wrapper-gen, the installed shared object is loaded temporarily via
-    // dyn.load() then unloaded via dyn.unload(). ALTREP class registration creates
-    // R-global entries with method pointers into the loaded code. After dyn.unload(),
-    // those pointers become dangling. When R later loads the installed package and
-    // re-registers, it may still have the stale entries, leading to heap corruption
-    // (e.g., "malloc(): unsorted double linked list corrupted" on Linux).
+    // Wrapper generation only needs routine addresses for a temporary load.
+    // Avoid installing classes in R's session-wide registry. R resets their
+    // methods on DLL removal but retains the registry entries.
     // Shares the single read-site with package_init (see init::WRAPPER_GEN_ENV) so
     // the env-var name cannot drift between the two consumers.
     let wrapper_gen = crate::init::wrapper_gen_mode();

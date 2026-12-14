@@ -1788,7 +1788,7 @@ impl AltrepDataptr<u8> for UInt8Array {
 // AND calls impl_inferbase_*! to register the class creation.
 
 // Serialize support: materialize Arrow array into native R vector for saveRDS.
-// On readRDS, the native vector is loaded directly (no Rust/Arrow needed).
+// On readRDS, R loads the package namespace and its decoder rebuilds the Arrow array.
 
 // Arrow serialized_state impls allocate and copy directly instead of calling
 // self.clone().into_sexp().
@@ -1888,82 +1888,12 @@ crate::impl_altraw_from_data!(UInt8Array, dataptr, serialize);
 crate::impl_altlogical_from_data!(BooleanArray, serialize);
 
 use crate::altrep::RegisterAltrep;
+use crate::altrep_impl::builtins::impl_register_altrep_builtin;
 
-impl RegisterAltrep for Float64Array {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <Float64Array as crate::altrep_data::InferBase>::make_class(
-                    c"arrow_Float64Array".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe {
-                <Float64Array as crate::altrep_data::InferBase>::install_methods(cls);
-            }
-            cls
-        })
-    }
-}
-
-impl RegisterAltrep for Int32Array {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <Int32Array as crate::altrep_data::InferBase>::make_class(
-                    c"arrow_Int32Array".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe {
-                <Int32Array as crate::altrep_data::InferBase>::install_methods(cls);
-            }
-            cls
-        })
-    }
-}
-
-impl RegisterAltrep for UInt8Array {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <UInt8Array as crate::altrep_data::InferBase>::make_class(
-                    c"arrow_UInt8Array".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe {
-                <UInt8Array as crate::altrep_data::InferBase>::install_methods(cls);
-            }
-            cls
-        })
-    }
-}
-
-impl RegisterAltrep for BooleanArray {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <BooleanArray as crate::altrep_data::InferBase>::make_class(
-                    c"arrow_BooleanArray".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe {
-                <BooleanArray as crate::altrep_data::InferBase>::install_methods(cls);
-            }
-            cls
-        })
-    }
-}
+impl_register_altrep_builtin!(Float64Array, "arrow_Float64Array");
+impl_register_altrep_builtin!(Int32Array, "arrow_Int32Array");
+impl_register_altrep_builtin!(UInt8Array, "arrow_UInt8Array");
+impl_register_altrep_builtin!(BooleanArray, "arrow_BooleanArray");
 
 // StringArray ALTREP — Elt creates CHARSXP on demand, no Dataptr (not contiguous).
 
@@ -1989,31 +1919,12 @@ impl crate::altrep_data::AltStringData for StringArray {
 
 crate::impl_altstring_from_data!(StringArray, serialize);
 
-impl RegisterAltrep for StringArray {
-    fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-        use std::sync::OnceLock;
-        static CLASS: OnceLock<crate::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
-            let cls = unsafe {
-                <StringArray as crate::altrep_data::InferBase>::make_class(
-                    c"arrow_StringArray".as_ptr(),
-                    crate::AltrepPkgName::as_ptr(),
-                )
-            };
-            unsafe {
-                <StringArray as crate::altrep_data::InferBase>::install_methods(cls);
-            }
-            cls
-        })
-    }
-}
+impl_register_altrep_builtin!(StringArray, "arrow_StringArray");
 
 // region: Linkme registration entries for Arrow ALTREP classes
 //
-// Each entry here mirrors what `__impl_builtin_altrep_registration!` emits for
-// the standard builtins.  Arrow types are in a separate module (optionals/) and
-// behind `#[cfg(feature = "arrow")]`, so they cannot be reached by the macro
-// call sites in `altrep_impl.rs` — the entries are emitted here instead.
+// These entries mirror `impl_builtin_altrep_family!` for the standard builtins.
+// Keeping them here ties registration to the Arrow feature.
 //
 // The `#[cfg_attr(not(wasm32), distributed_slice)]` pattern matches the pattern
 // used by user-defined ALTREP types (see `miniextendr-macros/src/altrep.rs`).
