@@ -1858,6 +1858,69 @@ pub trait DataFrameRowConvert: Sized {
     }
 }
 
+/// Read an optional nested row from its own selected columns. Only a row with
+/// at least one nonmissing cell reaches the inner reader. R NA is distinct
+/// from ordinary NaN, and a list cell is missing only when it is NULL.
+#[doc(hidden)]
+pub fn read_optional_rows<T: DataFrameRowConvert>(
+    df: DataFrame,
+) -> Result<Vec<Option<T>>, DataFrameError> {
+    let n = df.nrow();
+    let mut present = vec![false; n];
+    let mut ragged = Vec::new();
+    for j in 0..df.sexp.xlength() {
+        let col = df.sexp.vector_elt(j);
+        // Check before probing or gathering. A data.frame can be malformed
+        // even if its row.names are valid.
+        if col.len() != n {
+            let name = df
+                .sexp
+                .get_names()
+                .string_elt_str(j)
+                .unwrap_or_default()
+                .to_owned();
+            ragged.push((name, col.len()));
+            continue;
+        }
+        let ty = col.type_of();
+        for (i, flag) in (0..col.xlength()).zip(&mut present) {
+            *flag = *flag
+                || match ty {
+                    SEXPTYPE::LGLSXP => !col.logical_elt(i).is_na(),
+                    SEXPTYPE::INTSXP => !col.integer_elt(i).is_na(),
+                    SEXPTYPE::REALSXP => !col.real_elt(i).is_na(),
+                    SEXPTYPE::CPLXSXP => !col.complex_elt(i).is_na(),
+                    SEXPTYPE::STRSXP => col.string_elt(i) != SEXP::na_string(),
+                    SEXPTYPE::VECSXP => !col.vector_elt(i).is_nil(),
+                    _ => true,
+                };
+        }
+    }
+    if !ragged.is_empty() {
+        return Err(DataFrameError::UnequalLengths {
+            expected: n,
+            columns: ragged,
+        });
+    }
+    let indices: Vec<_> = (0..n).filter(|&i| present[i]).collect();
+    // Read even an empty dense frame, so all-None input still checks the
+    // inner schema and reports unsupported readers. Keep the handle rooted.
+    let dense = df.select_rows(&indices);
+    let rows = Vec::<T>::from_dataframe(*dense)?;
+    if rows.len() != indices.len() {
+        return Err(DataFrameError::Conversion(format!(
+            "nested reader returned {} rows for {} present values",
+            rows.len(),
+            indices.len()
+        )));
+    }
+    let mut out: Vec<_> = (0..n).map(|_| None).collect();
+    for (i, row) in indices.into_iter().zip(rows) {
+        out[i] = Some(row);
+    }
+    Ok(out)
+}
+
 /// Error returned by `Vec::<Row>::from_dataframe` when the row shape has no R→Rust reader.
 fn no_reader_error() -> DataFrameError {
     DataFrameError::Conversion(

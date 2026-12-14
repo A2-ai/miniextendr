@@ -519,13 +519,31 @@ fn padded_raw_columns_name_the_field() {
     }
 }
 
-/// The #484 footgun stays closed: `Option` around a map / struct / collection
-/// is still rejected, now with a hint naming the supported scalar shape.
 #[test]
-fn option_non_scalar_struct_field_still_rejected() {
+fn optional_struct_uses_the_inner_schema_and_nullable_companion() {
+    let code = expand(syn::parse_quote! {
+        struct Row {
+            #[dataframe(flatten)]
+            payload: ::std::option::Option<geom::Point>,
+        }
+    });
+    assert!(code.contains("Option < geom :: Point >"));
+    assert!(
+        code.contains(
+            "< geom :: Point as :: miniextendr_api :: markers :: DataFramePayloadFields >"
+        )
+    );
+    assert!(code.contains("scatter_column"));
+    assert!(code.contains("read_optional_rows"));
+    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+}
+
+/// #484: map and collection wrappers still need an explicit list-column.
+#[test]
+fn unsupported_optional_struct_fields_still_rejected() {
     for field_ty in [
         quote::quote!(Option<HashMap<String, i32>>),
-        quote::quote!(Option<Inner>),
+        quote::quote!(Option<Option<i32>>),
         quote::quote!(Option<Vec<f64>>),
     ] {
         let input: DeriveInput = syn::parse_quote! {
@@ -536,11 +554,13 @@ fn option_non_scalar_struct_field_still_rejected() {
             }
         };
         let err = derive_dataframe_row(input)
-            .expect_err("Option<non-scalar> must be rejected")
+            .expect_err("unsupported Option wrapper must be rejected")
             .to_string();
         assert!(
             err.contains("does not support `Option<…>`")
-                && err.contains("supported only around a scalar"),
+                && err.contains("supported only around a scalar")
+                && err.contains("`Option<jiff::Timestamp>`")
+                && err.contains("nested DataFrameRow"),
             "message must name the supported shape, got: {err}"
         );
     }
@@ -680,8 +700,8 @@ fn explicit_datetime_uses_readers_for_imported_names() {
 
 /// Only crate paths are datetime columns: a bare or module-relative name may
 /// be the user's own struct and still flattens, and types without column
-/// conversions are not recognized. `Option` around a bare name stays an
-/// error whose hint names the crate-path spelling.
+/// conversions are not recognized. An optional bare name also selects
+/// the nested row path unless the field opts into `datetime`.
 #[test]
 fn datetime_bare_names_keep_their_meaning() {
     for ty in [
@@ -701,11 +721,12 @@ fn datetime_bare_names_keep_their_meaning() {
             quote!(#ty)
         );
     }
-    let input: DeriveInput = syn::parse_quote! {
+    let code = expand(syn::parse_quote! {
         struct Row { at: Option<Timestamp> }
-    };
-    let error = derive_dataframe_row(input).unwrap_err().to_string();
-    assert!(error.contains("`Option<jiff::Timestamp>`"), "{error}");
+    });
+    assert!(code.contains("_assert_inner_is_dataframe_row :: < Timestamp >"));
+    assert!(code.contains("read_optional_rows"));
+    assert!(!code.contains("DataFrameDateTime"));
 }
 
 /// An enum variant's datetime field is one `Vec<Option<T>>` column shared

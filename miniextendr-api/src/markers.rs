@@ -103,6 +103,8 @@ pub trait DataFramePayloadFields {
     const TAG: &'static str;
     /// All written columns, including nested rows and expanded families.
     const COLUMNS: &'static [FrameColumn<'static>];
+    /// A raw column anywhere in the row cannot be filled with NA.
+    const HAS_RAW: bool;
 }
 
 // region: const-eval collision helper

@@ -1033,43 +1033,7 @@ pub(super) fn derive_enum_dataframe(
                 .map(|sc| {
                     let column = col(&sc.df_field);
                     let name = super::nested_column_name(&sc.base_name, sc.bare);
-                    let inner_ty = &sc.inner_ty;
-                    quote! {
-                        {
-                            // Separate the Some/None rows — collect present rows densely
-                            // (no Clone needed: we consume the Vec<Option<Inner>>).
-                            let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
-                            let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
-                            for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
-                                if let ::core::option::Option::Some(__inner) = __opt {
-                                    ::std::vec::Vec::push(&mut __present_idx, __row_i);
-                                    ::std::vec::Vec::push(&mut __inner_rows, __inner);
-                                }
-                            }
-                            // Call Inner::to_dataframe and extract named column SEXPs.
-                            let __inner_df = <#inner_ty>::to_dataframe(__inner_rows);
-                            // into_named_columns roots the inner column list in __scope, so
-                            // every source column outlives the scatter allocations below.
-                            let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
-                                __inner_df,
-                                &__scope,
-                            );
-                            // Scatter each column back to full _n_rows with NA/NULL-fill,
-                            // preserving the source column's SEXPTYPE and attributes (a factor
-                            // stays a factor).
-                            for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                                let __prefixed = #name;
-                                let __scattered = __scope.protect_raw(
-                                    ::miniextendr_api::convert::scatter_column(
-                                        __inner_col_sexp,
-                                        &__present_idx,
-                                        _n_rows,
-                                    ),
-                                );
-                                ::std::vec::Vec::push(&mut __df_pairs, (__prefixed, __scattered));
-                            }
-                        }
-                    }
+                    super::optional_row_columns(column, name, &sc.inner_ty)
                 })
                 .collect();
 
@@ -2109,7 +2073,8 @@ pub(super) fn derive_enum_dataframe(
                 }
             }
         }
-        let (columns, assertion) = super::frame_columns(
+        let (metadata, assertion) = super::frame_columns(
+            false, // Raw columns are already forbidden on enum variants.
             attrs.tag.as_deref(),
             columns
                 .iter()
@@ -2127,7 +2092,7 @@ pub(super) fn derive_enum_dataframe(
             {
                 const FIELDS: &'static [&'static str] = &[#(#field_names),*];
                 const TAG: &'static str = #tag_str;
-                const COLUMNS: &'static [::miniextendr_api::markers::FrameColumn<'static>] = #columns;
+                #metadata
             }
             #assertion
         }

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: an optional nested row cannot contain a raw column. R raw vectors have no NA value. Use u16 or i32 for the column.
+  --> tests/ui/derive_dataframe_option_raw_row.rs:16:20
+   |
+16 |     sample: Option<Sample>,
+   |                    ^^^^^^ evaluation of `_` failed here

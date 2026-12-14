@@ -3268,6 +3268,11 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// - `#[dataframe(conflicts = "string")]` converts conflicting value-column types across
 ///   enum variants to strings.
 ///
+/// A struct field of type `Option<Inner>` flattens like `Inner`. Each
+/// `None` writes typed NA values (NULL in list-columns). The reader treats
+/// all missing cells as `None`, including a present row with no values.
+/// Use a nonmissing field in each present row to distinguish it.
+///
 /// # Field-level attributes
 ///
 /// - `#[dataframe(nan_as_na)]` selects just this column (`f64`, `Option<f64>`, or expanded
