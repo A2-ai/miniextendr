@@ -22,6 +22,11 @@ miniextendr ecosystem:
 
 ### Smoke Lanes
 
+For routine development, see the [local test commands](DEVELOPER_WORKFLOW.md#choosing-a-local-test-run).
+The smoke script's `--quick` flag still builds packages and exercises
+network-dependent scaffolds. Use `just test-fast` for an offline check
+with the worktree's R dependencies already present.
+
 | Lane | Scope | Time |
 |------|-------|------|
 | `quick` | PR developer sanity | ~15-25 min |

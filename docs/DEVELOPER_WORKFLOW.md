@@ -77,6 +77,28 @@ just rcmdinstall        # 2. Compile Rust + install R package
 just devtools-test      # 3. Run R tests
 ```
 
+### Choosing a local test run
+
+Start at the repository root with the usual rv library populated
+(`just worktree-sync` in a fresh worktree). Run one of these commands.
+
+| Command | Coverage | Requirements |
+|---|---|---|
+| `just test-fast` | Guidance and test layout, lock preservation with fake tools, and focused minirextendr tests for exports, Git attributes and the R version floor | Existing R dependencies, Git and Cargo. Cargo stays offline. This run skips native builds and GC stress. |
+| `just test-standard` | The same repository checks, a native install, the reporting regression, `just test`, `just devtools-test` and the full `just minirextendr-test` | Native build tools. Allow network access for uncached dependencies and local scaffold tests. |
+| `just test-exhaustive` | Standard coverage with scaffold end-to-end tests enabled, all six targeted GC shards, cross-package install and tests, Docker webR smoke and the full step-100 GC sweep | A working Docker setup, network access, cargo-revendor and the native tools. Allow hours, particularly for the final sweep. |
+
+The full minirextendr suite includes the three fast filters. The exhaustive
+run reinstalls after documentation so the shards see the current exports.
+It uses the same shard selector as CI, in six separate R processes. The
+full sweep then runs all files without an inherited shard filter.
+
+Each command prints step counts and the path to its log. It stops on the
+first failed step so a failed installation cannot feed stale results to
+later tests. The individual suites keep their usual all-tests behavior.
+Use the [smoke process](SMOKE_TEST.md) separately for release packaging
+and failure injection.
+
 ### Test output and logs
 
 `just test`, `just devtools-test`, `just devtools-test-stress`,
