@@ -27,7 +27,7 @@ fn rooted(input: Root<'_>) -> Result<&[i32], SexpError> {
 }
 
 fn main() {
-    let _ = raw::<Count>;
+    let _ = |x| raw::<Count>(x).map(|count| count.0);
     let _ = raw::<Option<Wrapper<i32>>>;
     let _ = raw::<Box<[(String, Count)]>>;
     let _ = raw::<BTreeMap<String, Count>>;
