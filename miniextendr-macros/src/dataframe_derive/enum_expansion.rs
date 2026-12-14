@@ -1500,7 +1500,7 @@ pub(super) fn derive_enum_dataframe(
     }
     let borrow_arms = fill_arms(true, &local_column);
     let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
-    let borrow_where = conditional_where(where_clause, &borrow_bounds);
+    let borrow_where = conditional_where(&input.generics, &borrow_bounds);
     let borrow_impl = quote! {
         #[automatically_derived]
         #[allow(unused_lifetimes)]
@@ -1884,14 +1884,8 @@ pub(super) fn derive_enum_dataframe(
     };
 
     // region: Generate the split representation (hidden to_dataframe_split + DataFrameRowSplit)
-    let split_method = generate_split_method(
-        row_name,
-        &nan_columns,
-        &variant_infos,
-        &impl_generics,
-        &ty_generics,
-        where_clause,
-    );
+    let split_method =
+        generate_split_method(row_name, &nan_columns, &variant_infos, &input.generics);
     // endregion
 
     // Marker trait impl: row type implements DataFrameRow via IntoDataFrame chain.
@@ -2396,10 +2390,9 @@ fn generate_split_method(
     row_name: &syn::Ident,
     nan_columns: &super::NanColumns,
     variant_infos: &[VariantInfo],
-    impl_generics: &syn::ImplGenerics<'_>,
-    ty_generics: &syn::TypeGenerics<'_>,
-    where_clause: Option<&syn::WhereClause>,
+    generics: &syn::Generics,
 ) -> TokenStream {
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let body = split_body(row_name, nan_columns, variant_infos, false);
     let borrowed_body = split_body(row_name, nan_columns, variant_infos, true);
     let bounds = enum_borrow_bounds(variant_infos, |data| {
@@ -2409,7 +2402,7 @@ fn generate_split_method(
             quote! { ::core::clone::Clone }
         })
     });
-    let borrow_where = conditional_where(where_clause, &bounds);
+    let borrow_where = conditional_where(generics, &bounds);
 
     quote! {
         impl #impl_generics #row_name #ty_generics #where_clause {
