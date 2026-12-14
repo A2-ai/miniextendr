@@ -44,3 +44,45 @@ fn unexposed_edits_reuse_capacity_and_clones_detach() {
     assert_eq!(copy.as_slice(), [7, 2, 3]);
     assert!(copy.retired.is_empty());
 }
+
+#[test]
+fn explicit_release_bounds_retained_storage_across_edits() {
+    let mut buffer = AltrepBuffer::new(vec![0_i32; 16_384]);
+    for n in 1..=128 {
+        let old = buffer.dataptr(true).unwrap();
+        // SAFETY: this test is the only user of the current allocation.
+        unsafe { *old = n };
+        buffer.edit(|v| v.push(n));
+        assert_eq!(buffer.retired.len(), 1);
+        // SAFETY: the previous allocation is retained until release.
+        assert_eq!(unsafe { *old }, n);
+        assert_eq!(buffer.as_slice()[0], n);
+        // SAFETY: the pointer never left this loop and was last used above.
+        unsafe { buffer.release_exposed() };
+        assert_eq!(buffer.retired.capacity(), 0);
+    }
+    assert_eq!(&buffer.as_slice()[16_384..], (1..=128).collect::<Vec<_>>());
+}
+
+#[test]
+fn releasing_current_exposure_keeps_writes_and_allows_reuse() {
+    let mut buffer = AltrepBuffer::new(Vec::<i32>::with_capacity(8));
+    buffer.edit(|v| v.push(1));
+    let current = buffer.dataptr(true).unwrap();
+    // SAFETY: this test owns the only pointer and never uses it after release.
+    unsafe {
+        *current = 2;
+        buffer.release_exposed();
+    }
+    let before = buffer.as_slice().as_ptr();
+    buffer.edit(|v| v.push(3));
+    assert_eq!(before, buffer.as_slice().as_ptr());
+    assert_eq!(buffer.as_slice(), [2, 3]);
+    assert!(buffer.retired.is_empty());
+
+    let read = buffer.dataptr(false).unwrap();
+    buffer.edit(|v| v[0] = 4);
+    // SAFETY: the new request protects this allocation across the edit.
+    assert_eq!(unsafe { *read }, 2);
+    assert_eq!(buffer.as_slice(), [4, 3]);
+}

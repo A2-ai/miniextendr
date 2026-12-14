@@ -406,17 +406,37 @@ view that keeps attributes per copy is tracked in
 it. Return `Altrep(AltrepBuffer::new(values))` for `i32`, `f64`, `u8`,
 `Rcomplex` or `RLogical`. Its `edit(|vec| ...)` method gives the closure the
 `Vec`. Once R has requested a pointer, an edit first clones the values and
-keeps the old `Vec` until the owner is dropped, so the old pointer stays
-valid and later callbacks read the edited values. Before that, edits reuse
-the allocation. The built-in buffer classes clone on R duplication and
+by default keeps the old `Vec` until the owner is dropped. Its pointer stays
+valid and later callbacks read the edited values. Edits before exposure
+reuse the allocation. The built-in buffer classes clone on R duplication and
 serialize the current values. A custom class can delegate its native data
 traits to the buffer and pick its own duplication policy.
 
-R has no notification for a pointer it no longer uses, so every edit after
-an exposure keeps one more allocation until the owner is dropped
-([#2052](https://github.com/A2-ai/miniextendr/issues/2052)). An edit also
-changes the R object in place: every binding of that object sees it, since
-R only duplicates when it writes through a binding itself.
+Every binding of the same R object sees an in-place edit. R can keep a
+pointer to any earlier version and gives no notice when it stops using it.
+Alternating pointer requests and edits therefore keeps one allocation per
+round ([#2052](https://github.com/A2-ai/miniextendr/issues/2052)).
+
+For repeated updates, return a fresh ALTREP object and reassign the result
+in R. Cloning the buffer copies just the current values, including R's
+writes. Earlier objects can be collected once their owners let them go.
+
+```rust
+use miniextendr_api::{Altrep, AltrepBuffer};
+
+fn appended(source: &AltrepBuffer<i32>, value: i32) -> Altrep<AltrepBuffer<i32>> {
+    let mut next = source.clone();
+    next.edit(|v| v.push(value));
+    Altrep(next)
+}
+```
+
+A native owner that controls **all** pointer users can call
+`unsafe { buffer.release_exposed() }` after the last use of every old and
+current pointer. This frees earlier allocations and lets the next edit
+reuse the current allocation. Another pointer request starts retention
+again. Neither an R call returning nor a collection proves that pointers
+have expired. Keep the default behavior if any pointer could still be used.
 
 Both duplication hooks are available today: implement `Altrep::duplicate` with
 `HAS_DUPLICATE = true`, or `duplicate_ex` with `HAS_DUPLICATE_EX = true`.
