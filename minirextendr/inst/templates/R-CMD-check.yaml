@@ -1,0 +1,92 @@
+name: R-CMD-check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  R_PACKAGE_DIR: '{{rpkg_name}}'
+  CARGO_PROFILE: release
+
+jobs:
+  check:
+    name: '{{crate_name}} / R ${{ matrix.r }}'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [release, oldrel-1]
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ${{ env.R_PACKAGE_DIR }}/src/rust -> ../../rust-target
+      - uses: a2-ai/setup-rv@v1.0.0
+        with:
+          version: "0.23.3"
+
+      # Skip the checkout's .Rprofile until rv matches the runner's R.
+      - name: Select the matrix R version in the rv project
+        shell: Rscript --vanilla {0}
+        run: |
+          project <- readLines("rproject.toml")
+          at <- grep("^\\s*r_version\\s*=", project)
+          stopifnot(length(at) == 1L)
+          minor <- sub("\\..*", "", R.version$minor)
+          project[at] <- sprintf('r_version = "%s.%s"', R.version$major, minor)
+          writeLines(project, "rproject.toml")
+
+      - name: Install system requirements for the local package and rv dependencies
+        shell: bash
+        run: |
+          rv plan --json | jq -r '.installed[] | select(.source.repository) | .name' > "$RUNNER_TEMP/rv-packages"
+          sudo apt-get update -qq
+          # Use the project's repositories, keeping pak outside the managed library.
+          Rscript - <<'RS'
+          .libPaths(c(tempdir(), .libPaths()))
+          repo <- sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+                          .Platform$pkgType, R.version$os, R.version$arch)
+          install.packages("pak", repos = repo)
+          packages <- readLines(file.path(Sys.getenv("RUNNER_TEMP"), "rv-packages"))
+          local <- paste0("local::", Sys.getenv("R_PACKAGE_DIR"))
+          reqs <- pak::pkg_sysreqs(c(local, packages), dependencies = FALSE)
+          # pak's Rust setup would install rustup a second time as root.
+          apt <- unique(unlist(reqs$packages$system_packages, use.names = FALSE))
+          if (length(apt)) {
+            stopifnot(system2("sudo", c("apt-get", "-y", "install", "--", shQuote(apt))) == 0L)
+          }
+          RS
+
+      - name: Install cargo-revendor for the bridge's path dependency
+        run: cargo install --locked --git https://github.com/A2-ai/miniextendr cargo-revendor
+
+      - name: Install the package and its dependencies
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/$R_PACKAGE_DIR/rust-target"
+          echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          rv sync
+          # R started inside the package misses the root .Rprofile.
+          lib=$(rv library)
+          echo "R_LIBS_USER=$(realpath "$lib")" >> "$GITHUB_ENV"
+
+      - name: Generate wrappers and vendor the source before R CMD build
+        working-directory: ${{ env.R_PACKAGE_DIR }}
+        shell: Rscript {0}
+        run: |
+          minirextendr::miniextendr_build(install = FALSE)
+          minirextendr::miniextendr_vendor()
+
+      - uses: r-lib/actions/check-r-package@v2
+        with:
+          working-directory: ${{ env.R_PACKAGE_DIR }}

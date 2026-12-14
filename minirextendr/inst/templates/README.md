@@ -95,6 +95,15 @@ Both layouts support the optional `thread_control.rs` template.
 `minirextendr::use_rayon()` adds the module to the package crate on demand.
 `just templates-sync` sources it from `rpkg/src/rust/thread_control.rs`.
 
+## GitHub Actions workflows
+
+`use_check_workflow()`, `use_rust_workflow()` and `use_webr_workflow()` render
+`R-CMD-check.yaml`, `rust.yml` and `webr.yml` in `.github/workflows/`.
+Only the R check needs a root rv project. The monorepo workflow helpers
+replace only `{{rpkg_name}}` and `{{crate_name}}` to leave
+GitHub Actions expressions intact. `use_release_workflow()` also supports
+standalone packages.
+
 ## Template placeholders
 
 Templates use mustache-style `{{variable}}` substitution:

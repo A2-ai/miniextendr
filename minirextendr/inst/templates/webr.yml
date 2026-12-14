@@ -1,0 +1,153 @@
+name: webR
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.labels.outputs.names || '[]' }}
+    steps:
+      - name: Read current PR labels
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name] | @json')
+          echo "names=$labels" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+      - run: cargo check --package '{{crate_name}}' --target wasm32-unknown-emscripten
+
+  webr:
+    needs: check
+    if: github.event_name != 'pull_request' || contains(fromJSON(needs.check.outputs.labels), 'webr')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Keep the native registry, wasm library and Node bundle in one container.
+    container:
+      image: ghcr.io/r-wasm/webr@sha256:3fbf3dc3537c5b31bca94dd797dc25364693b18d71b1d0975f318fbfd6269d86
+    defaults:
+      run:
+        shell: bash
+        working-directory: '{{rpkg_name}}'
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      R_LIBS_USER: /tmp/r-shared-lib
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools
+        run: |
+          # This image already has R. Disable the unused rig apt source (rotating key).
+          if [[ -f /etc/apt/sources.list.d/rig.list ]]; then
+            mv /etc/apt/sources.list.d/rig.list /tmp/
+          fi
+          apt-get update
+          apt-get install -y --no-install-recommends autoconf file git
+
+      - name: Generate the registry and R wrappers with a native install
+        id: native
+        run: |
+          mkdir -p "$R_LIBS_USER" /tmp/bridge-native-lib
+          /opt/R/current/bin/Rscript --vanilla - <<'RS'
+          desc <- read.dcf("DESCRIPTION", fields = c("Package", "Depends", "Imports", "LinkingTo"))[1, ]
+          deps <- function(fields) {
+            entries <- unlist(strsplit(na.omit(desc[fields]), ",", fixed = TRUE))
+            names <- trimws(sub("\\(.*", "", entries))
+            setdiff(names, c("R", rownames(installed.packages(priority = "base"))))
+          }
+          runtime <- deps(c("Depends", "Imports"))
+          writeLines(c(desc["Package"], runtime), "/tmp/bridge-packages")
+          native <- unique(c("roxygen2", runtime, deps("LinkingTo")))
+          missing <- setdiff(native, rownames(installed.packages()))
+          if (length(missing)) {
+            options(HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(),
+              paste(getRversion(), R.version$platform, R.version$arch, R.version$os)))
+            install.packages(missing, repos = "https://packagemanager.posit.co/cran/__linux__/noble/latest",
+                             lib = Sys.getenv("R_LIBS_USER"))
+          }
+          stopifnot(all(vapply(native, requireNamespace, logical(1), quietly = TRUE)))
+          RS
+          autoconf
+          bash ./configure
+          /opt/R/current/bin/R CMD INSTALL --no-test-load --library=/tmp/bridge-native-lib .
+          hash=$(awk '/^\/\/ content-hash:/ {print $NF}' src/rust/wasm_registry.rs)
+          [[ "$hash" =~ ^[0-9a-f]{16}$ && "$hash" != 0000000000000000 ]]
+          /opt/R/current/bin/Rscript --vanilla -e 'roxygen2::roxygenise(".")'
+          /opt/R/current/bin/R CMD INSTALL --library=/tmp/bridge-native-lib .
+
+      - name: Cross-compile the package for webR
+        id: wasm
+        run: |
+          # Force a relink without discarding the registry generated above.
+          mkdir -p /tmp/native-objects /tmp/wasm-lib
+          shopt -s nullglob
+          for obj in src/*.o src/*.so; do mv "$obj" /tmp/native-objects/; done
+          CC=emcc bash ./configure
+          WASM_TOOLS=/opt/webr/tools \
+          R_SOURCE=/opt/webr/R/build/R-4.6.0 \
+          R_MAKEVARS_USER=/opt/webr/packages/webr-vars.mk \
+          /opt/webr/host/R-4.6.0/bin/R CMD INSTALL --library=/tmp/wasm-lib \
+            --no-docs --no-test-load --no-staged-install --no-byte-compile .
+          read -r pkg < /tmp/bridge-packages
+          file "/tmp/wasm-lib/$pkg/libs/$pkg.so" | grep -i WebAssembly
+
+      - name: Load the installed package and run its tests in webR
+        id: smoke
+        run: |
+          make -C /opt/webr/src /opt/webr/src/dist/webr.mjs
+          cat > /tmp/bridge-smoke.mjs <<'JS'
+          import { existsSync, readFileSync } from "node:fs";
+          import { resolve } from "node:path";
+          import { WebR } from "file:///opt/webr/src/dist/webr.mjs";
+
+          const [pkg, ...deps] = readFileSync("/tmp/bridge-packages", "utf8").trim().split("\n");
+          const tests = existsSync("tests/testthat");
+          if (tests) deps.push("testthat");
+          const webR = new WebR({ interactive: false });
+          try {
+            await webR.init();
+            await webR.FS.mkdir("/wasm-lib");
+            await webR.FS.mount("NODEFS", { root: "/tmp/wasm-lib" }, "/wasm-lib");
+            if (deps.length) {
+              await webR.installPackages(deps, {
+                mount: false, repos: ["https://cran.r-universe.dev", "https://repo.r-wasm.org"]
+              });
+            }
+            await webR.objs.globalEnv.bind("pkg", pkg);
+            await webR.evalR('.libPaths(c("/wasm-lib", .libPaths()))');
+            await webR.evalR('library(pkg, character.only = TRUE)');
+            console.log("Loaded", pkg);
+            if (tests) {
+              await webR.FS.mkdir("/tests");
+              await webR.FS.mount("NODEFS", { root: resolve("tests") }, "/tests");
+              await webR.evalR(`
+                Sys.setenv(NOT_CRAN = "true")
+                testthat::test_dir("/tests/testthat", package = pkg,
+                                   load_package = "installed", stop_on_failure = TRUE)
+              `);
+            }
+          } catch (error) {
+            console.error(error);
+            process.exitCode = 1;
+          } finally {
+            webR.close();
+            // The Node worker can keep the event loop open even after close().
+            process.exit(process.exitCode ?? 0);
+          }
+          JS
+          timeout 1800 node /tmp/bridge-smoke.mjs
