@@ -908,7 +908,7 @@ pub use allocator::RAllocator;
 /// dispatch across R package boundaries.
 pub mod abi;
 
-/// C-callable mx_abi functions (mx_wrap, mx_get, mx_query, mx_abi_register).
+/// The mx_wrap, mx_get and mx_query C callables and their Rust registration function.
 ///
 /// These are registered via `R_RegisterCCallable` during package init and
 /// loaded by consumer packages via `R_GetCCallable`.
