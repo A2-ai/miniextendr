@@ -29,6 +29,16 @@ use std::collections::{HashMap, HashSet};
 
 use crate::naming::r_string_escape;
 
+/// Which values can bypass this check. All checks on an optional argument
+/// skip NULL. Its scalar type checks also skip a plain NA, after the
+/// explicit NA and class checks have had their say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Skip {
+    Never,
+    Null,
+    NullOrPlainNa,
+}
+
 /// A single R-side check on one parameter: a requirement and the R condition
 /// enforcing it.
 ///
@@ -50,6 +60,9 @@ struct RAssertion {
     /// parameter's type checks),
     /// used verbatim instead of `'<param>' <requirement>`.
     message: Option<String>,
+    /// Ordered alternatives to the failure message of a positive class check.
+    hints: Vec<InheritsHint>,
+    skip: Skip,
 }
 
 impl RAssertion {
@@ -65,6 +78,8 @@ impl RAssertion {
             condition: condition.into(),
             type_predicate: false,
             message: None,
+            hints: Vec::new(),
+            skip: Skip::Never,
         }
     }
 
@@ -106,31 +121,42 @@ impl RAssertion {
         } else {
             format!("isTRUE({})", self.condition)
         };
-        match &self.message {
+        let message = |text: &str| {
+            let call_arg = call.map(|c| format!(", call = {c}")).unwrap_or_default();
+            format!(
+                ".miniextendr_arg_error(\"{}\", message = \"{}\"{})",
+                self.param,
+                r_string_escape(text),
+                call_arg
+            )
+        };
+        let failure = match &self.message {
             None => {
                 let call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
                 format!(
-                    "if (!{condition}) .miniextendr_arg_error(\"{}\", \"{}\"{})",
+                    ".miniextendr_arg_error(\"{}\", \"{}\"{})",
                     self.param, self.requirement, call_arg
                 )
             }
-            Some(message) => {
-                let call_arg = call.map(|c| format!(", call = {c}")).unwrap_or_default();
-                format!(
-                    "if (!{condition}) .miniextendr_arg_error(\"{}\", message = \"{}\"{})",
-                    self.param,
-                    r_string_escape(message),
-                    call_arg
-                )
-            }
+            Some(text) => message(text),
+        };
+        if self.hints.is_empty() {
+            return format!("if (!{condition}) {failure}");
         }
+        let mut guard = format!("if (!{condition}) {{ ");
+        for hint in &self.hints {
+            let (_, classes) = class_list_r(&hint.classes);
+            guard.push_str(&format!(
+                "if (inherits({}, {classes})) {}; ",
+                self.param,
+                message(&hint.message)
+            ));
+        }
+        format!("{guard}{failure} }}")
     }
 
-    /// Wrap for nullable: prepend `is.null(param) || ` to the condition,
-    /// and adjust the requirement to mention NULL. With `plain_na` (an
-    /// optional scalar, #2305) a plain `NA` passes too
-    /// ([`plain_na_check`]): the Rust conversion reads either as `None`.
-    /// The requirement keeps naming the type a value must have.
+    /// Mark the checks to group behind a single NULL / plain NA test
+    /// and keep the requirement's original nullable wording.
     fn nullable(self, plain_na: bool) -> Self {
         let requirement = if let Some(rest) = self.requirement.strip_prefix("must be ") {
             // "must be character" → "must be NULL or character"
@@ -141,21 +167,14 @@ impl RAssertion {
         } else {
             format!("{} (or NULL)", self.requirement)
         };
-        let absent = if plain_na {
-            format!(
-                "is.null({p}) || {}",
-                plain_na_check(&self.param),
-                p = self.param
-            )
-        } else {
-            format!("is.null({})", self.param)
-        };
         Self {
-            condition: format!("{absent} || {}", self.condition),
-            type_predicate: false,
-            param: self.param,
             requirement,
-            message: self.message,
+            skip: if plain_na {
+                Skip::NullOrPlainNa
+            } else {
+                Skip::Null
+            },
+            ..self
         }
     }
 }
@@ -454,12 +473,9 @@ impl ExplicitChecks {
     /// `param` of type `ty`, which run before the parameter's type checks.
     /// Empty without either.
     ///
-    /// The `inherits` hints come first, one check each in the order written,
-    /// so a refused value gets the first hint naming one of its classes:
-    /// `inherits(p, <required>) || !inherits(p, <hint classes>)`, failing
-    /// with the hint's message. A value that passes `inherits` passes every
-    /// hint, so a hint changes the message of a refusal, never what is
-    /// accepted.
+    /// Test the required classes once, then consider hints only on failure,
+    /// in declaration order. A value with both a required and a hinted
+    /// class must pass.
     ///
     /// An `Option<T>` / `Missing<T>` parameter passes `NULL` / an omitted
     /// argument (see [`guarded`]).
@@ -467,25 +483,14 @@ impl ExplicitChecks {
         let mut out = Vec::new();
         if let Some(classes) = &self.inherits {
             let (what, class_arg) = class_list_r(classes);
-            for hint in &self.inherits_hints {
-                let (_, hint_arg) = class_list_r(&hint.classes);
-                out.push(
-                    RAssertion::new(
-                        param,
-                        format!("must inherit from {what}"),
-                        format!("inherits({param}, {class_arg}) || !inherits({param}, {hint_arg})"),
-                    )
-                    .with_message(Some(&hint.message)),
-                );
-            }
-            out.push(
-                RAssertion::new(
-                    param,
-                    format!("must inherit from {what}"),
-                    format!("inherits({param}, {class_arg})"),
-                )
-                .with_message(self.inherits_message.as_ref()),
-            );
+            let mut required = RAssertion::new(
+                param,
+                format!("must inherit from {what}"),
+                format!("inherits({param}, {class_arg})"),
+            )
+            .with_message(self.inherits_message.as_ref());
+            required.hints.clone_from(&self.inherits_hints);
+            out.push(required);
         }
         if let Some(classes) = &self.not_inherits {
             let (what, class_arg) = class_list_r(classes);
@@ -580,21 +585,15 @@ fn class_list_r(classes: &[String]) -> (String, String) {
 
 /// Let an `Option<T>` (or `Nullable<T>`) parameter pass `NULL`, and a
 /// `Missing<T>` parameter an omitted argument, in the named checks `out` on
-/// parameter `param` of type `ty`: each condition gains an
-/// `is.null(param) || ` / `missing(param) || ` prefix. The failure message
-/// names only the failed requirement: it is shown only for a present,
-/// non-`NULL` value.
+/// parameter `param` of type `ty`. Keep the explicit failure message unchanged.
 fn guarded(param: &str, ty: &syn::Type, mut out: Vec<RAssertion>) -> Vec<RAssertion> {
-    let guard = if crate::miniextendr_fn::is_missing_type(ty) {
-        Some(format!("missing({param})"))
-    } else if crate::type_inspect::is_optional_type(ty) {
-        Some(format!("is.null({param})"))
-    } else {
-        None
-    };
-    if let Some(guard) = guard {
+    if crate::miniextendr_fn::is_missing_type(ty) {
         for a in &mut out {
-            a.condition = format!("{guard} || {}", a.condition);
+            a.condition = format!("missing({param}) || {}", a.condition);
+        }
+    } else if crate::type_inspect::is_optional_type(ty) {
+        for a in &mut out {
+            a.skip = Skip::Null;
         }
     }
     out
@@ -788,11 +787,8 @@ enum RTypeCheck {
     ScalarIntegerOrText,
     /// `AsIntegerVec`: the [`RTypeCheck::VectorNumericOrText`] gate.
     VectorIntegerOrText,
-    /// Nullable wrapper around an inner check: prepends `is.null(x) ||` to each assertion
-    /// and adjusts messages to mention NULL. Around a scalar check a plain
-    /// `NA` passes too (`is.null(x) || (is.logical(x) && length(x) == 1L &&
-    /// is.na(x)) ||`, [`plain_na_check`], #2305); around a vector or a
-    /// function check it does not ([`RTypeCheck::is_scalar`]).
+    /// Nullable wrapper around an inner check. Skip NULL for the whole
+    /// parameter and plain NA for its scalar type checks only (#2305).
     Nullable(Box<RTypeCheck>),
     /// List check: `is.list(x)` (1 assertion).
     /// Used for `HashMap`, `BTreeMap`, `NamedList`, `List`, `ListMut`.
@@ -1395,16 +1391,40 @@ pub struct PreconditionOutput {
 }
 
 impl PreconditionOutput {
-    /// One guard line per check, raising an argument error through
-    /// `.miniextendr_arg_error` when it fails (#1591); empty when there is
-    /// nothing to check.
+    /// One block per parameter, in formal order. Keep the shared NULL
+    /// check outside the explicit guards. Only the type checks on an
+    /// optional scalar skip plain NA (#2305).
     ///
     /// `call` is the call every failure is attributed to: `None` for the
     /// wrapper's own call (the helper's default, the call `stopifnot()`
     /// reported), or `.mx_call` for a `call = caller` wrapper, which binds the
     /// caller's matched call before the checks run (#1548).
     pub fn guards(&self, call: Option<&str>) -> Vec<String> {
-        self.assertions.iter().map(|a| a.to_guard(call)).collect()
+        let mut lines = Vec::new();
+        for group in self.assertions.chunk_by(|a, b| a.param == b.param) {
+            let Some(first) = group.first() else { continue };
+            if first.skip == Skip::Never {
+                lines.extend(group.iter().map(|a| a.to_guard(call)));
+                continue;
+            }
+
+            let param = &first.param;
+            lines.push(format!("if (!is.null({param})) {{"));
+            let split = group.partition_point(|a| a.skip != Skip::NullOrPlainNa);
+            let (explicit_or_vector, scalar) = group.split_at(split);
+            for check in explicit_or_vector {
+                lines.push(format!("  {}", check.to_guard(call)));
+            }
+            if !scalar.is_empty() {
+                lines.push(format!("  if (!isTRUE({})) {{", plain_na_check(param)));
+                for check in scalar {
+                    lines.push(format!("    {}", check.to_guard(call)));
+                }
+                lines.push("  }".to_owned());
+            }
+            lines.push("}".to_owned());
+        }
+        lines
     }
 }
 
