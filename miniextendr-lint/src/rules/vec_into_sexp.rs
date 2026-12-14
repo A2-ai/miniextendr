@@ -3,11 +3,11 @@
 //! - MXL302: Warns on `into_sexp()` / `into_sexp_unchecked()` calls that appear as
 //!   elements *inside* a `vec!` or `&[...]` literal.
 //!
-//!   Each `into_sexp` allocates a fresh SEXP. When several occur in one literal
-//!   (`vec![(k, a.into_sexp()), (k, b.into_sexp())]`), nothing roots the earlier
-//!   elements until the whole `Vec` reaches `List::from_raw_pairs`, so building a
-//!   later element can trigger a GC that collects an earlier, still-unprotected one
-//!   — a use-after-free. This recurred enough (#307, the 2026-05-07 gctorture audit)
+//!   Each `into_sexp` can allocate. In `vec![(k, a.into_sexp()), (k, b.into_sexp())]`,
+//!   building `b` can collect the unrooted result for `a` before any constructor
+//!   sees the vector. This also applies to `AsNamedList` and generic list builders
+//!   that still accept raw SEXPs through `IntoR` (#1779).
+//!   This recurred enough (#307, the 2026-05-07 gctorture audit)
 //!   that the `IntoList` / `DataFrameRow` derives now wrap every element in
 //!   `__scope.protect_raw(...)`; this lint stops new hand-written sites from
 //!   reintroducing the raw form silently.

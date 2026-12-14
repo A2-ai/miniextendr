@@ -641,18 +641,18 @@ impl<T: crate::vctrs::IntoVctrs> IntoR for AsVctrs<T> {
 /// protected and placed into the list — no allocation ever fires while a sibling
 /// value sits unprotected.
 ///
-/// A raw `SEXP` value (`V = SEXP`) is **GC-fragile and must not be used**. The
-/// caller has to build the `SEXP` values *in an earlier frame* (each `into_sexp()`
-/// allocates) and then hand them to `AsNamedList`; the deferred `from_raw_pairs`
-/// runs later, in the generated wrapper, so there is **no call site at which a
-/// `ProtectScope` can span both value construction and the deferred list build**.
-/// The internal protection added in `into_sexp` (below) closes the *receipt →
-/// `from_raw_pairs`* window but cannot retroactively protect values that were
-/// already built and unrooted in the caller — that *construction* window is the
-/// latent use-after-free. Stable Rust cannot exclude one concrete type from a
-/// `V: IntoR` blanket, so this is enforced by convention (and the MXL302 lint on
-/// the `into_sexp()`-in-`vec!` idiom) rather than the type system; passing typed
-/// values sidesteps the hazard entirely.
+/// The `V: IntoR` bound accepts `SEXP`, so the type checker cannot catch
+/// a vector of unrooted raw values. Rust evaluates every element before
+/// `AsNamedList` receives the vector.
+/// In `vec![("a", a.into_sexp()), ("b", b.into_sexp())]`, converting `b`
+/// can already collect the unrooted result for `a`. MXL302 flags this
+/// pattern. A local protect scope also ends before the generated wrapper
+/// converts the returned `AsNamedList`.
+///
+/// For mixed values use [`crate::RValue`]. For raw R objects, create a
+/// [`crate::NamedListBuilder`] first, call [`push_sexp`](crate::NamedListBuilder::push_sexp)
+/// as each object is made, and return the builder. It holds a root across
+/// the return to the wrapper.
 ///
 /// # Example
 ///
