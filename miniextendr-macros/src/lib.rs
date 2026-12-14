@@ -3661,7 +3661,8 @@ pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         .into()
 }
 
-/// Create a `TypedListSpec` for validating `...` arguments or lists.
+/// Return a reference to a static `TypedListSpec` for validating `...` or lists.
+/// Each invocation shares its entry table across calls.
 ///
 /// This macro provides ergonomic syntax for defining typed list specifications
 /// that can be used with `Dots::typed()` to validate the structure of
@@ -3714,7 +3715,7 @@ pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// ## Basic usage
 ///
 /// ```ignore
-/// use miniextendr_api::{miniextendr, typed_list, Dots};
+/// use miniextendr_api::{miniextendr, typed_list};
 ///
 /// #[miniextendr]
 /// pub fn process_args(dots: ...) -> Result<i32, String> {
