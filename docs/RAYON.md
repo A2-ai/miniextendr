@@ -18,6 +18,18 @@ Miniextendr provides seamless integration with [Rayon](https://docs.rs/rayon) fo
 
 ### Enable the Feature
 
+For a scaffolded R package, run `minirextendr::use_rayon()` at the package
+root. It adds the `rayon` Cargo feature and the [R thread controls](#r-level-knobs).
+Include `rayon` in the package's default features or in `CARGO_FEATURES`
+when building. For a fresh scaffold with no other selected features, run
+
+```sh
+CARGO_FEATURES=rayon Rscript -e 'minirextendr::miniextendr_build()'
+```
+
+For a Rust crate using a local copy of the framework, enable the feature
+on its dependency instead.
+
 ```toml
 [dependencies]
 miniextendr-api = { path = "../miniextendr-api", features = ["rayon"] }
@@ -634,22 +646,23 @@ the resolver.
 
 ### R-level knobs
 
+`minirextendr::use_rayon()` copies `rpkg/src/rust/thread_control.rs` from
+the framework into your package's `src/rust/` and declares the module in
+`lib.rs` behind `#[cfg(feature = "rayon")]`. Run it again to add the
+controls to an older scaffold. It keeps existing modules and hand-written
+controls. Build with `rayon` enabled, then in a fresh R session call the
+functions exported by **your package**.
+
 ```r
-miniextendr_num_threads()      # report the effective count (builds the pool if not built yet)
-miniextendr_set_threads(4L)    # build the pool with exactly 4 threads, immediately
+miniextendr_set_threads(2L)   # optional, must come first
+miniextendr_num_threads()     # reports 2
 ```
 
-`miniextendr_set_threads()` must be called before the first parallel
-operation in the R session: it builds the pool right then (eager building is
-the only exact way rayon lets us detect an existing pool), and it errors —
-instead of silently no-opping — if any pool already exists, whether built by
-miniextendr or by your own Rust code. Restart R (or set
-`MINIEXTENDR_NUM_THREADS` before `library()`) to change the count later.
-
-These are dogfooded in `rpkg/src/rust/thread_control.rs`; a scaffolded package
-gets the same behavior for free (`miniextendr_api::parallel` ships with the
-`rayon` feature) — write your own thin `#[miniextendr]` wrappers the same
-way if you want R-callable versions.
+`miniextendr_num_threads()` initializes the pool with the defaults above
+if it has not yet been built. `miniextendr_set_threads(n)` takes a positive
+integer and builds the pool immediately with that many threads. It errors
+if a query, parallel operation or custom Rust code already built the pool.
+Restart R to change the count later.
 
 ### Containers and cgroups
 

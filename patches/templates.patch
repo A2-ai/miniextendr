@@ -1048,3 +1048,27 @@ diff -ruN -U2 a/rpkg/tools/lock-shape-check.R b/rpkg/tools/lock-shape-check.R
 +  message("Recovery: run minirextendr::miniextendr_vendor() or rebuild the package tarball.")
    quit("no", status = 1)
  }
+diff -ruN -U2 a/thread_control.rs b/thread_control.rs
+--- a/thread_control.rs	2026-12-14 01:21:15
++++ b/thread_control.rs	2026-12-14 01:30:55
+@@ -1,14 +1,12 @@
+ //! R-callable controls for the rayon thread pool.
+ //!
+-//! Thin wrappers over `miniextendr_api::optionals::parallel` — see
+-//! `docs/RAYON.md` ("Controlling Parallelism from R") for the precedence
+-//! table and design.
+-
++//! See <https://a2-ai.github.io/miniextendr/manual/rayon/#controlling-parallelism-from-r>
++//! for the thread-count precedence rules.
+ #[cfg(feature = "rayon")]
+ use miniextendr_api::miniextendr;
+-
+-/// Report the effective rayon thread count. Builds the pool on first call,
+-/// same as any other rayon entry point; the thread-count precedence table is
+-/// in `docs/RAYON.md` ("Controlling parallelism from R").
++/// Report the number of threads in the Rayon pool.
++///
++/// The first query creates the pool if needed. To choose a thread count,
++/// call `miniextendr_set_threads()` before this query or any parallel work.
+ #[cfg(feature = "rayon")]
+ #[miniextendr]

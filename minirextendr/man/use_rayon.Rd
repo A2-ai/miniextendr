@@ -7,22 +7,29 @@
 use_rayon(path = ".")
 }
 \arguments{
-\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
+\item{path}{Path to the R package or a workspace with one R package.}
 }
 \value{
 Invisibly returns TRUE
 }
 \description{
-Configures your package to use rayon for parallel iterators.
-This is an optional feature that adds compile-time cost but enables
-easy parallelization of Rust code.
+Adds \verb{rayon = ["miniextendr-api/rayon"]} to the package's Cargo features
+and copies the example package's R-callable thread controls to
+\code{src/rust/thread_control.rs}. The module is enabled only with the \code{rayon}
+feature. Include it in \code{CARGO_FEATURES} or your crate's default features
+and run \code{\link[=miniextendr_build]{miniextendr_build()}} to generate and export the R wrappers.
 }
 \details{
-Thread count is CRAN- and cgroup-aware by default: call
-\verb{miniextendr_api::optionals::parallel::ensure_pool()} at the top of your
-rayon-backed functions (the bundled \code{rayon_bridge} helpers already do this).
-See \code{docs/RAYON.md} ("Controlling parallelism from R") for the thread-count
-precedence table.
+\code{miniextendr_num_threads()} reports the size of the Rayon pool, creating it
+on first use. To request a specific size, call \code{miniextendr_set_threads(n)}
+before the first parallel operation or query. The pool cannot be resized.
+The bundled \code{rayon_bridge} helpers already respect the CRAN core limit by
+default. Before using raw Rayon iterators, call
+\verb{miniextendr_api::optionals::parallel::ensure_pool()}.
+
+Run this again to add the controls to a package with an existing
+\code{miniextendr-api/rayon} feature pass-through. Existing modules and
+hand-written controls are left in place. The helper uses \verb{cargo metadata --no-deps} and \code{jsonlite} to check the crate's features and library target.
 }
 \examples{
 \dontrun{
