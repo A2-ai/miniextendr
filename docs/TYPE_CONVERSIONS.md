@@ -1225,9 +1225,37 @@ keep the data.
 
 The macro recognizes these types by name. An alias or a newtype of a view has
 to take a `SEXP` and call `try_from_root` in the body; one of a reference
-converts through `TryFromSexp`. Mutable references (`&mut [T]`, `Option<&mut [T]>`) and reference
-containers other than `Vec` still convert through `TryFromSexp` with an
-unconstrained lifetime (#1427).
+converts through `TryFromSexp`.
+
+Generated wrappers and trait shims bind mutable references to the call.
+Rust checks the resolved argument type after alias preflight and conversion.
+For example, `type Row<'a> = (String, &'a mut i32)` works with
+`row: Row<'_>`. A parameter of type `Row<'static>` fails to compile.
+The same check applies inside vectors, boxed slices, maps, named vectors,
+`Option`, `Nullable`, `Missing`, `Result<_, ()>`, both arms of `Either`
+and derived newtypes. Use `String` or `Cow<'_, str>` for a string in a
+mixed tuple. A raw string converter cannot keep a transient ALTREP element
+alive.
+
+Prefer `#[derive(TryFromSexp)]` for a newtype. If you implement the trait
+by hand and retain a native reference, forward both the inner conversion's
+alias metadata and its lifetime check. For a wrapper around `&'a mut i32`,
+include these items in `impl<'a> TryFromSexp for MySlot<'a>`.
+
+```rust
+const NATIVE_BORROW: Option<miniextendr_api::from_r::NativeBorrow> =
+    <&'a mut i32 as TryFromSexp>::NATIVE_BORROW;
+
+fn __mx_call_witness(scope: &()) -> impl Sized {
+    <&'a mut i32 as TryFromSexp>::__mx_call_witness(scope)
+}
+```
+
+The check cannot keep R objects alive or discover a borrow that a custom
+converter hides. Use the rooted forms above for transient child objects.
+Direct `TryFromSexp` calls still require the caller to keep the input alive
+and guarantee exclusive access for mutable borrows (#1427).
+
 A `Missing<T>` parameter containing a view skips conversion when the caller
 omits the argument. A `Result<T, ()>` containing a view reads `NULL` as
 `Err(())`. Supplied values borrow from the original argument in both cases.

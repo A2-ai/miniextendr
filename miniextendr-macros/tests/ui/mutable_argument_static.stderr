@@ -1,0 +1,23 @@
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+ --> tests/ui/mutable_argument_static.rs:5:20
+  |
+5 | pub fn scalar(_x: &'static mut i32) {}
+  |                    ^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+ --> tests/ui/mutable_argument_static.rs:8:19
+  |
+8 | pub fn slice(_x: &'static mut [f64]) {}
+  |                   ^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+  --> tests/ui/mutable_argument_static.rs:11:29
+   |
+11 | pub fn optional(_x: Option<&'static mut [u8]>) {}
+   |                             ^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+  --> tests/ui/mutable_argument_static.rs:14:34
+   |
+14 | pub fn elements(_xs: Vec<Option<&'static mut [i32]>>) {}
+   |                                  ^^^^^^^

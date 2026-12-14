@@ -48,6 +48,10 @@ use crate::from_r::{
 /// For ALTSTRING inputs, rooting the source alone may not retain its elements.
 /// Use `TryFromRoot` to retain uncached elements for the call's scope.
 impl TryFromSexp for &'static str {
+    fn __mx_call_witness(_: &()) -> impl Sized {
+        super::references::UNROOTED_STRING
+    }
+
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 
@@ -95,6 +99,10 @@ impl TryFromSexp for &'static str {
 
 /// `NULL`, `NA_character_` and a plain `NA` (#2305) read as `None`.
 impl TryFromSexp for Option<&'static str> {
+    fn __mx_call_witness(_: &()) -> impl Sized {
+        super::references::UNROOTED_STRING
+    }
+
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
 

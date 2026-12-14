@@ -90,6 +90,20 @@ pub fn mode_or_values(#[miniextendr(match_arg)] mode: Option<Either<Mode, &[f64]
 }
 
 #[miniextendr]
+pub fn mode_or_ints(#[miniextendr(match_arg)] mode: Either<Mode, &[i32]>) -> bool {
+    mode.is_left()
+}
+
+type Slot<'a> = &'a mut i32;
+
+#[miniextendr]
+pub fn mode_or_slot(#[miniextendr(match_arg)] mode: Either<Mode, Slot<'_>>) {
+    if let Either::Right(slot) = mode {
+        *slot = 1;
+    }
+}
+
+#[miniextendr]
 pub fn level_or_text(
     #[miniextendr(choices("low", "high"))] level: Either<String, AsCharacterVec>,
 ) -> bool {

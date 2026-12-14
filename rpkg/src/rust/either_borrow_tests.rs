@@ -138,18 +138,18 @@ pub fn either_borrow_missing(a: Missing<Either<String, &mut i32>>, b: &i32) -> i
 /// An `Either` behind a derived newtype: the derive forwards the
 /// preparation, so the owned Left arm is known.
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct EitherSlot(pub Either<i32, &'static mut i32>);
+pub struct EitherSlot<'a>(pub Either<i32, &'a mut i32>);
 
 /// A derived newtype of an `Either` whose Right arm borrows.
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct EitherSlotRight(pub Either<String, &'static mut i32>);
+pub struct EitherSlotRight<'a>(pub Either<String, &'a mut i32>);
 
 /// A newtype `Either` with an owned Left arm next to a mutable scalar.
 /// @param a An integer scalar.
 /// @param b An integer scalar, incremented in place.
 /// @noRd
 #[miniextendr(noexport)]
-pub fn either_borrow_newtype_owned(a: EitherSlot, b: &mut i32) -> i32 {
+pub fn either_borrow_newtype_owned(a: EitherSlot<'_>, b: &mut i32) -> i32 {
     *b += 1;
     match a.0 {
         Either::Left(n) => n,
@@ -162,7 +162,7 @@ pub fn either_borrow_newtype_owned(a: EitherSlot, b: &mut i32) -> i32 {
 /// @param b An integer scalar.
 /// @noRd
 #[miniextendr(noexport)]
-pub fn either_borrow_newtype_right(a: EitherSlotRight, b: &i32) -> i32 {
+pub fn either_borrow_newtype_right(a: EitherSlotRight<'_>, b: &i32) -> i32 {
     match a.0 {
         Either::Left(s) => len_i32(s.len()),
         Either::Right(a) => {
@@ -185,7 +185,7 @@ fn small_int(x: SEXP) -> Result<(), SexpError> {
 /// A validated newtype of a mutable scalar.
 #[derive(miniextendr_api::TryFromSexp)]
 #[try_from_sexp(validate = small_int)]
-pub struct SmallSlot(pub &'static mut i32);
+pub struct SmallSlot<'a>(pub &'a mut i32);
 
 /// A conversion error before an `Either` whose arms both fail is still the
 /// first argument's: preparing the `Either` early keeps its error for its
@@ -196,7 +196,7 @@ pub struct SmallSlot(pub &'static mut i32);
 /// @param b An integer scalar.
 /// @noRd
 #[miniextendr(noexport)]
-pub fn either_borrow_order(first: Positive, a: Either<String, SmallSlot>, b: &i32) -> i32 {
+pub fn either_borrow_order(first: Positive, a: Either<String, SmallSlot<'_>>, b: &i32) -> i32 {
     match a {
         Either::Left(s) => first.0 + len_i32(s.len()),
         Either::Right(slot) => {
@@ -364,9 +364,9 @@ pub fn either_borrow_in_tuple(a: (Either<i32, &mut i32>, String), b: &i32) -> i3
 /// A mutable integer scalar the trait ABI can pass: a View copies it into a
 /// fresh vector.
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct ScalarSlot(pub &'static mut i32);
+pub struct ScalarSlot<'a>(pub &'a mut i32);
 
-impl IntoR for ScalarSlot {
+impl IntoR for ScalarSlot<'_> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok((*self.0).into_sexp())
@@ -375,9 +375,9 @@ impl IntoR for ScalarSlot {
 
 /// A shared integer scalar the trait ABI can pass.
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct ScalarRead(pub &'static i32);
+pub struct ScalarRead<'a>(pub &'a i32);
 
-impl IntoR for ScalarRead {
+impl IntoR for ScalarRead<'_> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok((*self.0).into_sexp())
@@ -388,13 +388,13 @@ impl IntoR for ScalarRead {
 #[miniextendr]
 pub trait EitherBorrowPick {
     /// A positive `a`, or `a` after adding `b` to it in place.
-    fn pick(&self, a: Either<Positive, ScalarSlot>, b: ScalarRead) -> i32;
+    fn pick(&self, a: Either<Positive, ScalarSlot<'_>>, b: ScalarRead<'_>) -> i32;
 
     /// `pick` as a default the impl leaves out: its wrapper converts through
     /// the types inferred from the copied signature (#2123).
     /// @param a An integer scalar.
     /// @param b An integer scalar.
-    fn pick_default(&self, a: Either<Positive, ScalarSlot>, b: ScalarRead) -> i32 {
+    fn pick_default(&self, a: Either<Positive, ScalarSlot<'_>>, b: ScalarRead<'_>) -> i32 {
         pick(a, &b)
     }
 }
@@ -403,14 +403,14 @@ pub trait EitherBorrowPick {
 #[miniextendr]
 pub trait EitherBorrowPickAs<T> {
     /// A positive `a`, or `a` after adding `b` to it in place.
-    fn pick_as(&self, a: Either<Positive, T>, b: ScalarRead) -> i32;
+    fn pick_as(&self, a: Either<Positive, T>, b: ScalarRead<'_>) -> i32;
 
     /// `a` when positive, else `b`, as a default the impl leaves out: its
     /// wrapper and concrete shim convert through the types inferred from
     /// the copied signature (#2123).
     /// @param a An integer scalar.
     /// @param b An integer scalar.
-    fn pick_as_default(&self, a: Either<Positive, T>, b: ScalarRead) -> i32 {
+    fn pick_as_default(&self, a: Either<Positive, T>, b: ScalarRead<'_>) -> i32 {
         match a {
             Either::Left(Positive(n)) => n,
             Either::Right(_) => *b.0,
@@ -418,7 +418,7 @@ pub trait EitherBorrowPickAs<T> {
     }
 }
 
-fn pick(a: Either<Positive, ScalarSlot>, b: &ScalarRead) -> i32 {
+fn pick(a: Either<Positive, ScalarSlot<'_>>, b: &ScalarRead<'_>) -> i32 {
     match a {
         Either::Left(Positive(n)) => n,
         Either::Right(slot) => {
@@ -443,16 +443,16 @@ impl EitherBorrowHost {
 impl EitherBorrowPick for EitherBorrowHost {
     /// @param a An integer scalar.
     /// @param b An integer scalar.
-    fn pick(&self, a: Either<Positive, ScalarSlot>, b: ScalarRead) -> i32 {
+    fn pick(&self, a: Either<Positive, ScalarSlot<'_>>, b: ScalarRead<'_>) -> i32 {
         pick(a, &b)
     }
 }
 
 #[miniextendr(env, noexport)]
-impl EitherBorrowPickAs<ScalarSlot> for EitherBorrowHost {
+impl EitherBorrowPickAs<ScalarSlot<'_>> for EitherBorrowHost {
     /// @param a An integer scalar.
     /// @param b An integer scalar.
-    fn pick_as(&self, a: Either<Positive, ScalarSlot>, b: ScalarRead) -> i32 {
+    fn pick_as(&self, a: Either<Positive, ScalarSlot<'_>>, b: ScalarRead<'_>) -> i32 {
         pick(a, &b)
     }
 }

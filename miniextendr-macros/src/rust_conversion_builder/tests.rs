@@ -24,7 +24,8 @@ fn test_basic_conversion() {
     if let syn::FnArg::Typed(pat_type) = param {
         let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
         let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-        assert_eq!(stmts.len(), 1);
+        assert_eq!(stmts.len(), 2);
+        assert!(stmts[1].to_string().contains("__mx_bind_call"));
         assert!(stmts[0].to_string().contains("TryFromSexp"));
     }
 }
@@ -390,9 +391,11 @@ fn test_coercion() {
     if let syn::FnArg::Typed(pat_type) = param {
         let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
         let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-        assert_eq!(stmts.len(), 1);
+        assert_eq!(stmts.len(), 2);
         assert!(stmts[0].to_string().contains("TryFromSexp"));
         assert!(stmts[0].to_string().contains("u16"));
+        // Rust resolves the type after the macro chooses the numeric arm.
+        assert!(stmts[1].to_string().contains("__mx_require_call"));
     }
 }
 
@@ -623,8 +626,21 @@ fn test_layered_choice_decoders() {
             ),
         ),
     ];
+    // Check decoder composition independently of the borrow binder. The
+    // right arm alone uses TryFromSexp, even under several outer layers.
+    let right = quote::format_ident!("__mx_right");
     for (ty, leaf, want) in cases {
-        assert_eq!(decoder(ty, leaf), want, "decoder for `{ty}`");
+        let mut actual = decoder(ty, leaf);
+        let parsed = syn::parse_str(ty).unwrap();
+        if let Some(arm) = crate::type_inspect::choice_layers(&parsed).either_right {
+            let bind = bind_call_expr(&right, &choice_scope(), choice_argument(arm));
+            let bound = quote::quote!(.map(|either| either.map_right(|#right| #bind)))
+                .to_string()
+                .replace(' ', "");
+            assert!(actual.contains(&bound), "{ty}");
+            actual = actual.replace(&bound, "");
+        }
+        assert_eq!(actual, want, "decoder for `{ty}`");
     }
 }
 
@@ -876,14 +892,18 @@ fn test_either_choice_guards_precede_the_conversion() {
         .iter()
         .map(|t| t.to_string())
         .collect();
-    assert_eq!(stmts.len(), 3, "{stmts:?}");
+    assert_eq!(stmts.len(), 4, "{stmts:?}");
     assert!(stmts[0].contains("EitherArmProbe :: < f64 >"), "{stmts:?}");
     assert!(
         stmts[1].contains("EitherArmProbe :: < DataFrame >"),
         "{stmts:?}"
     );
-    assert!(stmts[2].starts_with("let route"), "{stmts:?}");
-    assert!(stmts[2].contains("match_arg_either_or"), "{stmts:?}");
+    assert!(stmts[2].starts_with("let __mx_choice_scope"), "{stmts:?}");
+    assert!(stmts[3].starts_with("let route"), "{stmts:?}");
+    assert!(stmts[3].contains("match_arg_either_or"), "{stmts:?}");
+    assert!(stmts[3].contains("__mx_require_call"), "{stmts:?}");
+    assert!(stmts[3].contains("ChoiceArgument"), "{stmts:?}");
+    assert_eq!(stmts[3].matches("CHARACTER_ONLY").count(), 2, "{stmts:?}");
 }
 
 #[test]
@@ -1028,15 +1048,17 @@ fn no_na_check_follows_the_conversion() {
     };
     let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
     let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-    assert_eq!(stmts.len(), 2);
+    assert_eq!(stmts.len(), 3);
+    assert!(stmts[2].to_string().contains("__mx_bind_call"));
     assert!(stmts[1].to_string().contains(NO_NA_CHECK), "{}", stmts[1]);
 
-    // An `Either`: the input binding, the conversion and the check.
+    // An `Either`: the input binding, conversion, check and lifetime binding.
     let syn::FnArg::Typed(pat_type) = parse_param("x: Either<AsNumeric, DataFrame>") else {
         unreachable!()
     };
     let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-    assert_eq!(stmts.len(), 3);
+    assert_eq!(stmts.len(), 4);
+    assert!(stmts[3].to_string().contains("__mx_bind_call"));
     assert!(
         stmts[0].to_string().contains("let __no_na_input_x = arg_0"),
         "{}",
@@ -1103,7 +1125,13 @@ fn no_na_checks_the_coerced_argument_before_conversion() {
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(stmts.len(), 2, "{ty}: {stmts:?}");
+        if ty == "Option<u16>" {
+            // The numeric converter uses TryFromSexp, even with no_na.
+            assert_eq!(stmts.len(), 3, "{ty}: {stmts:?}");
+            assert!(stmts[2].contains("__mx_require_call"));
+        } else {
+            assert_eq!(stmts.len(), 2, "{ty}: {stmts:?}");
+        }
         assert!(stmts[0].contains(ANY_NA), "{ty}: {}", stmts[0]);
         assert!(
             stmts[0].contains("arg_check_condition_value"),

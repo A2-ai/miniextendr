@@ -89,6 +89,11 @@ impl<T> Argument<T> {
     /// Construct a type witness without constructing an argument.
     pub const NEW: Self = Self(PhantomData);
 
+    /// Witness the type of a converted argument, including any type alias.
+    pub fn of(_: &T) -> Self {
+        Self::NEW
+    }
+
     /// Convert through the inferred type's ordinary converter.
     pub fn convert(&self, input: SEXP) -> Result<T, T::Error>
     where

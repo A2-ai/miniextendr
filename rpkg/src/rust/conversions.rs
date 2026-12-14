@@ -417,7 +417,7 @@ pub fn conv_ref_i32_arg(x: &i32) -> i32 {
 /// Test `&mut i32` mutable reference: increments by one and returns.
 /// @param x Input integer (mutated in-place).
 #[miniextendr]
-pub fn conv_ref_mut_i32_add_one(x: &'static mut i32) -> i32 {
+pub fn conv_ref_mut_i32_add_one(x: &mut i32) -> i32 {
     *x += 1;
     *x
 }
@@ -425,7 +425,7 @@ pub fn conv_ref_mut_i32_add_one(x: &'static mut i32) -> i32 {
 /// Test `&mut [i32]` mutable slice: increments each element and returns length.
 /// @param x Input integer vector (mutated in-place).
 #[miniextendr]
-pub fn conv_slice_mut_i32_add_one(x: &'static mut [i32]) -> i32 {
+pub fn conv_slice_mut_i32_add_one(x: &mut [i32]) -> i32 {
     for v in x.iter_mut() {
         *v += 1;
     }
@@ -435,7 +435,7 @@ pub fn conv_slice_mut_i32_add_one(x: &'static mut [i32]) -> i32 {
 /// Test `&mut [u8]` mutable slice: wrapping-adds one to each element.
 /// @param x Input raw vector (mutated in-place).
 #[miniextendr]
-pub fn conv_slice_mut_u8_add_one(x: &'static mut [u8]) -> i32 {
+pub fn conv_slice_mut_u8_add_one(x: &mut [u8]) -> i32 {
     for v in x.iter_mut() {
         *v = v.wrapping_add(1);
     }
@@ -452,7 +452,7 @@ pub fn conv_opt_ref_i32_is_some(x: Option<&i32>) -> i32 {
 /// Test `Option<&mut [i32]>` argument: returns 1 if Some, 0 if None.
 /// @param x Input integer vector or NULL.
 #[miniextendr]
-pub fn conv_opt_mut_slice_i32_is_some(x: Option<&'static mut [i32]>) -> i32 {
+pub fn conv_opt_mut_slice_i32_is_some(x: Option<&mut [i32]>) -> i32 {
     if x.is_some() { 1 } else { 0 }
 }
 
@@ -473,7 +473,7 @@ pub fn conv_vec_slice_i32_total_len(x: Vec<&[i32]>) -> i32 {
 /// Test `Vec<&mut [i32]>` argument: increments all elements and returns total length.
 /// @param x Input list of integer vectors (mutated in-place).
 #[miniextendr]
-pub fn conv_vec_mut_slice_i32_add_one(x: Vec<&'static mut [i32]>) -> i32 {
+pub fn conv_vec_mut_slice_i32_add_one(x: Vec<&mut [i32]>) -> i32 {
     let mut total = 0;
     for slice in x {
         for v in slice.iter_mut() {
@@ -493,7 +493,7 @@ pub fn conv_vec_mut_slice_i32_add_one(x: Vec<&'static mut [i32]>) -> i32 {
 /// @param a First integer vector (mutated in-place).
 /// @param b Second integer vector (mutated in-place).
 #[miniextendr]
-pub fn alias_probe(a: &'static mut [i32], b: &'static mut [i32]) -> i32 {
+pub fn alias_probe(a: &mut [i32], b: &mut [i32]) -> i32 {
     for v in a.iter_mut() {
         *v += 1;
     }

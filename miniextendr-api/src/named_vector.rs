@@ -498,6 +498,10 @@ impl<T> TryFromSexp for NamedVec<T>
 where
     Vec<T>: TryFromSexp<Error = SexpError>,
 {
+    crate::from_r::forward_call_witness!(Vec<T>);
+    const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
+        <Vec<T> as TryFromSexp>::NATIVE_BORROW;
+
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -527,6 +531,10 @@ impl<T> TryFromSexp for Option<NamedVec<T>>
 where
     Vec<T>: TryFromSexp<Error = SexpError>,
 {
+    crate::from_r::forward_call_witness!(NamedVec<T>);
+    const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
+        <NamedVec<T> as TryFromSexp>::NATIVE_BORROW;
+
     type Error = SexpError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {

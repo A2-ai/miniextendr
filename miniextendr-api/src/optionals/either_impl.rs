@@ -140,6 +140,7 @@ where
     L::Error: Into<SexpError>,
     R::Error: Into<SexpError>,
 {
+    crate::from_r::forward_call_witness!(L, R);
     type Error = SexpError;
     // Either arm may borrow: the alias check takes both, then the arm the
     // conversion takes when it matters (#1504).
@@ -287,6 +288,7 @@ impl<L, R> TryFromSexp for Option<Either<L, R>>
 where
     Either<L, R>: TryFromSexp,
 {
+    crate::from_r::forward_call_witness!(Either<L, R>);
     type Error = <Either<L, R> as TryFromSexp>::Error;
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
         <Either<L, R> as TryFromSexp>::NATIVE_BORROW;

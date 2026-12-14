@@ -28,6 +28,7 @@ macro_rules! impl_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
+            crate::from_r::forward_call_witness!(V);
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = crate::from_r::NativeBorrow::in_list(V::NATIVE_BORROW);
 
             type Error = SexpError;
@@ -146,6 +147,7 @@ macro_rules! impl_vec_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
+            crate::from_r::forward_call_witness!($map_ty<String, V>);
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = crate::from_r::NativeBorrow::in_list(<$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW);
 
     type Error = SexpError;
