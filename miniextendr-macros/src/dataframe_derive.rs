@@ -7,6 +7,67 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::{Data, DeriveInput, Fields};
 
+// region: Column names
+
+/// The companion name is a Rust type. A column label, on the other hand,
+/// can be any nonempty R string without embedded NULs.
+fn column_label(lit: &syn::LitStr) -> syn::Result<String> {
+    let label = lit.value();
+    if label.is_empty() || label.contains('\0') {
+        return Err(syn::Error::new(
+            lit.span(),
+            "a data frame column name must be nonempty and contain no NUL bytes",
+        ));
+    }
+    Ok(label)
+}
+
+/// Reserve every usable field name before assigning a Rust-only name to
+/// labels such as `a.b` and `self`. Assign in schema order, including when
+/// the user already has a field named `__mx_column_0`. All R-facing paths
+/// keep using the original labels.
+struct ColumnNames<'a>(std::collections::HashMap<&'a str, syn::Ident>);
+
+impl<'a> ColumnNames<'a> {
+    fn new(has_tag: bool, labels: impl Iterator<Item = &'a str>) -> Self {
+        let mut names = std::collections::HashMap::new();
+        let mut pending = Vec::new();
+        for label in labels {
+            // An enum tag always occupies `self._tag`, whatever its R label.
+            if !(has_tag && label == "_tag")
+                && let Some(ident) = crate::naming::try_name_ident(label)
+            {
+                names.insert(label, ident);
+            } else {
+                pending.push(label);
+            }
+        }
+        let mut next = 0usize;
+        for label in pending {
+            loop {
+                let name = format!("__mx_column_{next}");
+                next += 1;
+                if !names.contains_key(name.as_str()) {
+                    names.insert(label, format_ident!("{name}"));
+                    break;
+                }
+            }
+        }
+        Self(names)
+    }
+
+    /// The schema has already registered each column, including the suffix
+    /// on each fixed-width or map column.
+    fn ident(&self, label: &str) -> &syn::Ident {
+        &self.0[label]
+    }
+
+    fn suffixed(&self, base: &str, suffix: impl std::fmt::Display) -> &syn::Ident {
+        self.ident(&format!("{base}_{suffix}"))
+    }
+}
+// endregion
+
 // region: Attribute parsing
 
 /// Parsed container-level `#[dataframe(...)]` attributes.
@@ -60,8 +121,17 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
                         ..
                     }) = &nv.value
                     {
-                        attrs.name =
-                            Some(format_ident!("{}", lit_str.value(), span = lit_str.span()));
+                        let name = lit_str.value();
+                        let ident = crate::naming::try_name_ident(
+                            name.strip_prefix("r#").unwrap_or(&name),
+                        )
+                        .ok_or_else(|| {
+                            syn::Error::new(
+                                lit_str.span(),
+                                "expected a Rust identifier for the companion data frame type",
+                            )
+                        })?;
+                        attrs.name = Some(ident);
                     } else {
                         return Err(syn::Error::new_spanned(
                             &nv.value,
@@ -75,7 +145,7 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
                         ..
                     }) = &nv.value
                     {
-                        attrs.tag = Some(lit_str.value());
+                        attrs.tag = Some(column_label(lit_str)?);
                     } else {
                         return Err(syn::Error::new_spanned(
                             &nv.value,
@@ -184,7 +254,7 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
             } else if meta.path.is_ident("rename") {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
-                attrs.rename = Some(lit.value());
+                attrs.rename = Some(column_label(&lit)?);
                 Ok(())
             } else if meta.path.is_ident("flatten") {
                 attrs.flatten = true;
@@ -1110,8 +1180,6 @@ struct MapFieldData {
 struct SingleFieldData {
     /// Rust field name (for access).
     rust_name: syn::Ident,
-    /// Column name in the DataFrame.
-    col_name: syn::Ident,
     /// Column name string.
     col_name_str: String,
     /// Field type stored in the companion `Vec<#ty>`: the field's Rust type, also
@@ -1190,8 +1258,6 @@ struct StructFieldData {
     bare: bool,
     /// Rust field name (for access on the row type).
     rust_name: syn::Ident,
-    /// Companion struct field name (ident).
-    col_name: syn::Ident,
     /// Column name base used as the R-side prefix (`<base>_<inner_col>`).
     col_name_str: String,
     /// Companion element type, including the optional wrapper.
@@ -1204,8 +1270,6 @@ struct StructFieldData {
 struct AutoExpandVecData {
     /// Rust field name (for row access).
     rust_name: syn::Ident,
-    /// Companion struct field name (ident).
-    col_name: syn::Ident,
     /// Column name base string (for suffixed column names).
     col_name_str: String,
     /// Element type T.
@@ -1281,7 +1345,6 @@ fn resolve_struct_field(
         .clone()
         .unwrap_or_else(|| crate::naming::ident_name(&rust_name));
     nan_columns.register(field, &field_attrs, &col_name_str)?;
-    let col_name = crate::naming::name_ident(&col_name_str);
 
     let tuple_index = if is_tuple {
         Some(syn::Index::from(index))
@@ -1299,7 +1362,6 @@ fn resolve_struct_field(
         }
         return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
             rust_name,
-            col_name,
             col_name_str,
             ty: ty.clone(),
             tuple_index,
@@ -1327,7 +1389,6 @@ fn resolve_struct_field(
         );
         return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
             rust_name,
-            col_name,
             col_name_str,
             ty: ty.clone(),
             tuple_index,
@@ -1385,7 +1446,6 @@ fn resolve_struct_field(
                 Ok(Some(ResolvedField::AutoExpandVec(Box::new(
                     AutoExpandVecData {
                         rust_name,
-                        col_name,
                         col_name_str,
                         elem_ty: elem_ty.clone(),
                         container_ty: ty.clone(),
@@ -1401,7 +1461,6 @@ fn resolve_struct_field(
                 // is not readable (can't produce a borrow from owned R data).
                 Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
                     rust_name,
-                    col_name,
                     col_name_str,
                     ty: ty.clone(),
                     tuple_index,
@@ -1436,7 +1495,6 @@ fn resolve_struct_field(
             Ok(Some(ResolvedField::Struct(Box::new(StructFieldData {
                 bare: field_attrs.flatten,
                 rust_name,
-                col_name,
                 col_name_str,
                 inner_ty: inner_ty.clone(),
                 tuple_index,
@@ -1480,7 +1538,6 @@ fn resolve_struct_field(
                     // String-keyed — existing path (#764).
                     return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
                         rust_name,
-                        col_name,
                         col_name_str,
                         ty: ty.clone(),
                         tuple_index,
@@ -1524,7 +1581,6 @@ fn resolve_struct_field(
             let map_reader = false;
             Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
                 rust_name,
-                col_name,
                 col_name_str,
                 ty: ty.clone(),
                 tuple_index,
@@ -2092,8 +2148,6 @@ fn derive_struct_dataframe(
     // region: Build flat column lists from resolved fields
     // Each resolved field may produce 1..N columns.
     struct FlatCol {
-        /// Companion struct field name.
-        df_field: syn::Ident,
         /// Column name string in the R data frame.
         col_name_str: String,
         /// Type of the companion Vec<T>.
@@ -2113,7 +2167,6 @@ fn derive_struct_dataframe(
         match rf {
             ResolvedField::Single(data) => {
                 flat_cols.push(FlatCol {
-                    df_field: data.col_name.clone(),
                     col_name_str: data.col_name_str.clone(),
                     vec_elem_ty: data.ty.clone(),
                     needs_into_list: data.needs_into_list,
@@ -2124,7 +2177,6 @@ fn derive_struct_dataframe(
                 for i in 1..=data.len {
                     let name = format!("{}_{}", data.base_name, i);
                     flat_cols.push(FlatCol {
-                        df_field: format_ident!("{}_{}", data.base_name, i),
                         col_name_str: name,
                         vec_elem_ty: data.elem_ty.clone(),
                         needs_into_list: false,
@@ -2138,7 +2190,6 @@ fn derive_struct_dataframe(
                     let elem_ty = &data.elem_ty;
                     let opt_ty: syn::Type = syn::parse_quote!(::core::option::Option<#elem_ty>);
                     flat_cols.push(FlatCol {
-                        df_field: format_ident!("{}_{}", data.base_name, i),
                         col_name_str: name,
                         vec_elem_ty: opt_ty,
                         needs_into_list: false,
@@ -2158,14 +2209,12 @@ fn derive_struct_dataframe(
                 let keys_vec_ty: syn::Type = syn::parse_quote!(::std::vec::Vec<#key_ty>);
                 let vals_vec_ty: syn::Type = syn::parse_quote!(::std::vec::Vec<#val_ty>);
                 flat_cols.push(FlatCol {
-                    df_field: format_ident!("{}_keys", data.base_name),
                     col_name_str: keys_col_name,
                     vec_elem_ty: keys_vec_ty,
                     needs_into_list: false,
                     is_factor: false,
                 });
                 flat_cols.push(FlatCol {
-                    df_field: format_ident!("{}_values", data.base_name),
                     col_name_str: vals_col_name,
                     vec_elem_ty: vals_vec_ty,
                     needs_into_list: false,
@@ -2178,8 +2227,7 @@ fn derive_struct_dataframe(
 
     // region: Collect auto-expand fields
     struct AutoExpandCol {
-        /// Companion struct field name.
-        df_field: syn::Ident,
+        col_name_str: String,
         /// Container type (Vec<T> or Box<[T]>).
         container_ty: syn::Type,
     }
@@ -2189,7 +2237,7 @@ fn derive_struct_dataframe(
         .filter_map(|rf| {
             if let ResolvedField::AutoExpandVec(data) = rf {
                 Some(AutoExpandCol {
-                    df_field: crate::naming::name_ident(&data.col_name_str),
+                    col_name_str: data.col_name_str.clone(),
                     container_ty: data.container_ty.clone(),
                 })
             } else {
@@ -2206,7 +2254,6 @@ fn derive_struct_dataframe(
     // are read directly off `ResolvedField::Struct` at the per-row pushes site.
     struct StructCol {
         bare: bool,
-        df_field: syn::Ident,
         col_name_str: String,
         inner_ty: syn::Type,
     }
@@ -2217,7 +2264,6 @@ fn derive_struct_dataframe(
             if let ResolvedField::Struct(data) = rf {
                 Some(StructCol {
                     bare: data.bare,
-                    df_field: data.col_name.clone(),
                     col_name_str: data.col_name_str.clone(),
                     inner_ty: data.inner_ty.clone(),
                 })
@@ -2227,6 +2273,16 @@ fn derive_struct_dataframe(
         })
         .collect();
     let has_struct = !struct_cols.is_empty();
+    // A struct's tag column is generated from the row count, not stored in
+    // a `_tag` field (#2750), so no label needs to give way to it.
+    let names = ColumnNames::new(
+        false,
+        flat_cols
+            .iter()
+            .map(|fc| fc.col_name_str.as_str())
+            .chain(auto_expand_cols.iter().map(|ac| ac.col_name_str.as_str()))
+            .chain(struct_cols.iter().map(|sc| sc.col_name_str.as_str())),
+    );
 
     // Any `#[dataframe(as_list)]` on a struct-typed field (#485 opt-out) keeps
     // the struct in the companion and becomes a list-column only at frame
@@ -2245,16 +2301,25 @@ fn derive_struct_dataframe(
         .iter()
         .map(|fc| {
             let ty = &fc.vec_elem_ty;
-            (fc.df_field.clone(), quote! { ::std::vec::Vec<#ty> })
+            (
+                names.ident(&fc.col_name_str).clone(),
+                quote! { ::std::vec::Vec<#ty> },
+            )
         })
         .collect();
     for ac in &auto_expand_cols {
         let cty = &ac.container_ty;
-        column_fields.push((ac.df_field.clone(), quote! { ::std::vec::Vec<#cty> }));
+        column_fields.push((
+            names.ident(&ac.col_name_str).clone(),
+            quote! { ::std::vec::Vec<#cty> },
+        ));
     }
     for sc in &struct_cols {
         let ity = &sc.inner_ty;
-        column_fields.push((sc.df_field.clone(), quote! { ::std::vec::Vec<#ity> }));
+        column_fields.push((
+            names.ident(&sc.col_name_str).clone(),
+            quote! { ::std::vec::Vec<#ity> },
+        ));
     }
     let df_fields_tokens: Vec<TokenStream> = column_fields
         .iter()
@@ -2296,13 +2361,13 @@ fn derive_struct_dataframe(
     // and the borrowed fill (`DataFrameRowBorrow`, which reads its locals), so
     // the two build the same frame: names, order, column types.
     let length_ref = if !flat_cols.is_empty() {
-        let first = &flat_cols[0].df_field;
+        let first = names.ident(&flat_cols[0].col_name_str);
         quote! { self.#first.len() }
     } else if !auto_expand_cols.is_empty() {
-        let first = &auto_expand_cols[0].df_field;
+        let first = names.ident(&auto_expand_cols[0].col_name_str);
         quote! { self.#first.len() }
     } else if !struct_cols.is_empty() {
-        let first = &struct_cols[0].df_field;
+        let first = names.ident(&struct_cols[0].col_name_str);
         quote! { self.#first.len() }
     } else {
         quote! { self._len }
@@ -2337,7 +2402,12 @@ fn derive_struct_dataframe(
             .map(|fc| {
                 let name_str = &fc.col_name_str;
                 let column = column_sexp(
-                    &nan_columns.column(name_str, &fc.vec_elem_ty, false, col(&fc.df_field)),
+                    &nan_columns.column(
+                        name_str,
+                        &fc.vec_elem_ty,
+                        false,
+                        col(names.ident(&fc.col_name_str)),
+                    ),
                     &fc.vec_elem_ty,
                     fc.needs_into_list,
                     fc.is_factor,
@@ -2349,7 +2419,7 @@ fn derive_struct_dataframe(
         let mut length_checks: Vec<TokenStream> = flat_cols
             .iter()
             .map(|fc| {
-                let column = col(&fc.df_field);
+                let column = col(names.ident(&fc.col_name_str));
                 let name_str = &fc.col_name_str;
                 quote! {
                     ::core::assert!(
@@ -2364,7 +2434,7 @@ fn derive_struct_dataframe(
             })
             .collect();
         for sc in &struct_cols {
-            let column = col(&sc.df_field);
+            let column = col(names.ident(&sc.col_name_str));
             let name_str = &sc.col_name_str;
             length_checks.push(quote! {
                 ::core::assert!(
@@ -2396,7 +2466,7 @@ fn derive_struct_dataframe(
                     ResolvedField::Single(data) => {
                         let col_name_str = &data.col_name_str;
                         let column = column_sexp(
-                            &nan_columns.column(col_name_str, &data.ty, false, col(&data.col_name)),
+                            &nan_columns.column(col_name_str, &data.ty, false, col(names.ident(&data.col_name_str))),
                             &data.ty,
                             data.needs_into_list,
                             data.is_factor,
@@ -2412,7 +2482,7 @@ fn derive_struct_dataframe(
                         let pushes: Vec<TokenStream> = (1..=data.len)
                             .map(|i| {
                                 let name = format!("{}_{}", data.base_name, i);
-                                let column = col(&format_ident!("{}_{}", data.base_name, i));
+                                let column = col(names.ident(&name));
                                 let column = nan_columns.column(&name, &data.elem_ty, false, column);
                                 quote! {
                                     ::std::vec::Vec::push(&mut __df_pairs, (
@@ -2428,7 +2498,7 @@ fn derive_struct_dataframe(
                         let pushes: Vec<TokenStream> = (1..=data.width)
                             .map(|i| {
                                 let name = format!("{}_{}", data.base_name, i);
-                                let column = col(&format_ident!("{}_{}", data.base_name, i));
+                                let column = col(names.ident(&name));
                                 let column = nan_columns.column(&name, &data.elem_ty, true, column);
                                 quote! {
                                     ::std::vec::Vec::push(&mut __df_pairs, (
@@ -2441,7 +2511,7 @@ fn derive_struct_dataframe(
                         quote! { #(#pushes)* }
                     }
                     ResolvedField::AutoExpandVec(data) => {
-                        let column = col(&data.col_name);
+                        let column = col(names.ident(&data.col_name_str));
                         let col_name_str = &data.col_name_str;
                         let elem_ty = &data.elem_ty;
                         let cell = nan_columns.column(col_name_str, elem_ty, true, quote!{ __col });
@@ -2474,7 +2544,7 @@ fn derive_struct_dataframe(
                     ResolvedField::Struct(data) => {
                         // Issue #485: convert `Vec<Inner>` via Inner::to_dataframe,
                         // extract its named columns, and push under `<base>_` prefix.
-                        let column = col(&data.col_name);
+                        let column = col(names.ident(&data.col_name_str));
                         let name = nested_column_name(&data.col_name_str, data.bare);
                         if let Some(inner_ty) = option_payload(&data.inner_ty) {
                             return optional_row_columns(column, name, inner_ty);
@@ -2500,10 +2570,10 @@ fn derive_struct_dataframe(
                     }
                     // Map (#919): push two list-columns `<base>_keys` / `<base>_values`.
                     ResolvedField::Map(data) => {
-                        let keys_col = col(&format_ident!("{}_keys", data.base_name));
-                        let vals_col = col(&format_ident!("{}_values", data.base_name));
                         let keys_name = format!("{}_keys", data.base_name);
                         let vals_name = format!("{}_values", data.base_name);
+                        let keys_col = col(names.ident(&keys_name));
+                        let vals_col = col(names.ident(&vals_name));
                         quote! {
                             ::std::vec::Vec::push(&mut __df_pairs, (
                                 ::std::string::String::from(#keys_name),
@@ -2614,7 +2684,7 @@ fn derive_struct_dataframe(
                     .then(|| borrowed_string_column(ty))
                     .flatten();
                 if let Some((str_ty, string_ty)) = string_column {
-                    let local = borrow_column(&data.col_name, str_ty);
+                    let local = borrow_column(names.ident(&data.col_name_str), str_ty);
                     let value = if option_payload(ty).is_some() {
                         let as_str = column_str_fn();
                         quote! {
@@ -2626,7 +2696,7 @@ fn derive_struct_dataframe(
                     borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
                     borrow_bounds.push((quote! { #string_ty }, string_bound.clone()));
                 } else {
-                    let local = borrow_column(&data.col_name, quote! { #ty });
+                    let local = borrow_column(names.ident(&data.col_name_str), quote! { #ty });
                     borrow_pushes
                         .push(quote! { ::std::vec::Vec::push(&mut #local, ::core::clone::Clone::clone(#field)); });
                     borrow_bounds.push((quote! { #ty }, clone_bound.clone()));
@@ -2640,10 +2710,8 @@ fn derive_struct_dataframe(
                 );
                 borrow_pushes.push(fixed_array_elems(&field, true, elem_ty, &elems));
                 for (i, elem) in elems.iter().enumerate() {
-                    let local = borrow_column(
-                        &format_ident!("{}_{}", data.base_name, i + 1),
-                        quote! { #elem_ty },
-                    );
+                    let local =
+                        borrow_column(names.suffixed(&data.base_name, i + 1), quote! { #elem_ty });
                     borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #elem); });
                 }
                 borrow_bounds.push((quote! { #elem_ty }, clone_bound.clone()));
@@ -2662,7 +2730,7 @@ fn derive_struct_dataframe(
                 ));
                 for (i, elem) in elems.iter().enumerate() {
                     let local = borrow_column(
-                        &format_ident!("{}_{}", data.base_name, i + 1),
+                        names.suffixed(&data.base_name, i + 1),
                         quote! { ::core::option::Option<#elem_ty> },
                     );
                     borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #elem); });
@@ -2671,13 +2739,13 @@ fn derive_struct_dataframe(
             }
             ResolvedField::AutoExpandVec(data) => {
                 let elem_ty = &data.elem_ty;
-                let local = borrow_column(&data.col_name, quote! { &[#elem_ty] });
+                let local = borrow_column(names.ident(&data.col_name_str), quote! { &[#elem_ty] });
                 borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, &(#field)[..]); });
                 borrow_bounds.push((quote! { #elem_ty }, clone_bound.clone()));
             }
             ResolvedField::Struct(data) => {
                 let inner_ty = &data.inner_ty;
-                let local = borrow_column(&data.col_name, quote! { #inner_ty });
+                let local = borrow_column(names.ident(&data.col_name_str), quote! { #inner_ty });
                 borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, ::core::clone::Clone::clone(#field)); });
                 borrow_bounds.push((quote! { #inner_ty }, clone_bound.clone()));
             }
@@ -2685,11 +2753,11 @@ fn derive_struct_dataframe(
                 let key_ty = &data.key_ty;
                 let val_ty = &data.val_ty;
                 let keys = borrow_column(
-                    &format_ident!("{}_keys", data.base_name),
+                    names.suffixed(&data.base_name, "keys"),
                     quote! { ::std::vec::Vec<#key_ty> },
                 );
                 let vals = borrow_column(
-                    &format_ident!("{}_values", data.base_name),
+                    names.suffixed(&data.base_name, "values"),
                     quote! { ::std::vec::Vec<#val_ty> },
                 );
                 // One pass over the map, so each key stays next to its value.
@@ -2735,20 +2803,20 @@ fn derive_struct_dataframe(
     let mut col_vec_inits: Vec<TokenStream> = flat_cols
         .iter()
         .map(|fc| {
-            let local = column_local(&fc.df_field);
+            let local = column_local(names.ident(&fc.col_name_str));
             let ty = &fc.vec_elem_ty;
             quote! { let mut #local: ::std::vec::Vec<#ty> = ::std::vec::Vec::with_capacity(__mx_len); }
         })
         .collect();
     for ac in &auto_expand_cols {
-        let local = column_local(&ac.df_field);
+        let local = column_local(names.ident(&ac.col_name_str));
         let cty = &ac.container_ty;
         col_vec_inits.push(
             quote! { let mut #local: ::std::vec::Vec<#cty> = ::std::vec::Vec::with_capacity(__mx_len); },
         );
     }
     for sc in &struct_cols {
-        let local = column_local(&sc.df_field);
+        let local = column_local(names.ident(&sc.col_name_str));
         let ity = &sc.inner_ty;
         col_vec_inits.push(
             quote! { let mut #local: ::std::vec::Vec<#ity> = ::std::vec::Vec::with_capacity(__mx_len); },
@@ -2766,7 +2834,7 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     quote! { __mx_row.#rust_name }
                 };
-                let col_name = column_local(&data.col_name);
+                let col_name = column_local(names.ident(&data.col_name_str));
                 quote! { ::std::vec::Vec::push(&mut #col_name, #access); }
             }
             ResolvedField::ExpandedFixed(data) => {
@@ -2785,8 +2853,7 @@ fn derive_struct_dataframe(
                     .iter()
                     .enumerate()
                     .map(|(i, elem)| {
-                        let col_ident =
-                            column_local(&format_ident!("{}_{}", data.base_name, i + 1));
+                        let col_ident = column_local(names.suffixed(&data.base_name, i + 1));
                         quote! { ::std::vec::Vec::push(&mut #col_ident, #elem); }
                     })
                     .collect();
@@ -2817,8 +2884,7 @@ fn derive_struct_dataframe(
                     .iter()
                     .enumerate()
                     .map(|(i, elem)| {
-                        let col_ident =
-                            column_local(&format_ident!("{}_{}", data.base_name, i + 1));
+                        let col_ident = column_local(names.suffixed(&data.base_name, i + 1));
                         quote! { ::std::vec::Vec::push(&mut #col_ident, #elem); }
                     })
                     .collect();
@@ -2834,7 +2900,7 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     quote! { __mx_row.#rust_name }
                 };
-                let col_name = column_local(&data.col_name);
+                let col_name = column_local(names.ident(&data.col_name_str));
                 quote! { ::std::vec::Vec::push(&mut #col_name, #access); }
             }
             ResolvedField::Struct(data) => {
@@ -2844,7 +2910,7 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     quote! { __mx_row.#rust_name }
                 };
-                let col_name = column_local(&data.col_name);
+                let col_name = column_local(names.ident(&data.col_name_str));
                 quote! { ::std::vec::Vec::push(&mut #col_name, #access); }
             }
             // Map (#919): unzip into parallel keys/values vecs.
@@ -2855,8 +2921,8 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     quote! { __mx_row.#rust_name }
                 };
-                let keys_col = column_local(&format_ident!("{}_keys", data.base_name));
-                let vals_col = column_local(&format_ident!("{}_values", data.base_name));
+                let keys_col = column_local(names.suffixed(&data.base_name, "keys"));
+                let vals_col = column_local(names.suffixed(&data.base_name, "values"));
                 quote! {
                     let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(::core::iter::IntoIterator::into_iter(#access));
                     ::std::vec::Vec::push(&mut #keys_col, __mx_keys);
@@ -2875,18 +2941,18 @@ fn derive_struct_dataframe(
     let mut col_struct_fields: Vec<TokenStream> = flat_cols
         .iter()
         .map(|fc| {
-            let name = &fc.df_field;
+            let name = names.ident(&fc.col_name_str);
             let local = column_local(name);
             quote! { #name: #local }
         })
         .collect();
     for ac in &auto_expand_cols {
-        let name = &ac.df_field;
+        let name = names.ident(&ac.col_name_str);
         let local = column_local(name);
         col_struct_fields.push(quote! { #name: #local });
     }
     for sc in &struct_cols {
-        let name = &sc.df_field;
+        let name = names.ident(&sc.col_name_str);
         let local = column_local(name);
         col_struct_fields.push(quote! { #name: #local });
     }
@@ -2970,7 +3036,7 @@ fn derive_struct_dataframe(
         // Iterate resolved to pick up tuple_index for tuple-struct outers.
         for rf in &resolved {
             if let ResolvedField::Struct(data) = rf {
-                let col_name = column_local(&data.col_name);
+                let col_name = column_local(names.ident(&data.col_name_str));
                 let ity = &data.inner_ty;
                 let access = if let Some(idx) = &data.tuple_index {
                     quote! { __prerow.#idx }
@@ -2992,7 +3058,7 @@ fn derive_struct_dataframe(
             if let ResolvedField::Single(data) = rf
                 && data.needs_into_list
             {
-                let col_name = column_local(&data.col_name);
+                let col_name = column_local(names.ident(&data.col_name_str));
                 let rust_name = &data.rust_name;
                 let ty = &data.ty;
                 let access = if let Some(idx) = &data.tuple_index {
@@ -3025,10 +3091,13 @@ fn derive_struct_dataframe(
                 // Handled in the sequential pre-pass above.
                 continue;
             }
-            par_col_decls.push(placeholders(&fc.df_field, &fc.vec_elem_ty));
+            par_col_decls.push(placeholders(names.ident(&fc.col_name_str), &fc.vec_elem_ty));
         }
         for ac in &auto_expand_cols {
-            par_col_decls.push(placeholders(&ac.df_field, &ac.container_ty));
+            par_col_decls.push(placeholders(
+                names.ident(&ac.col_name_str),
+                &ac.container_ty,
+            ));
         }
 
         // Writer declarations (only for scatter-write cols — struct/as_list pre-pass
@@ -3038,7 +3107,7 @@ fn derive_struct_dataframe(
             if fc.needs_into_list {
                 continue;
             }
-            let name = &fc.df_field;
+            let name = names.ident(&fc.col_name_str);
             let local = column_local(name);
             let w_name = format_ident!("__w_{}", crate::naming::unraw(name));
             writer_decls.push(quote! {
@@ -3048,7 +3117,7 @@ fn derive_struct_dataframe(
             });
         }
         for ac in &auto_expand_cols {
-            let name = &ac.df_field;
+            let name = names.ident(&ac.col_name_str);
             let local = column_local(name);
             let w_name = format_ident!("__w_{}", crate::naming::unraw(name));
             writer_decls.push(quote! {
@@ -3073,7 +3142,7 @@ fn derive_struct_dataframe(
                         let rust_name = &data.rust_name;
                         quote! { __row.#rust_name }
                     };
-                    let w_name = format_ident!("__w_{}", crate::naming::unraw(&data.col_name));
+                    let w_name = format_ident!("__w_{}", names.ident(&data.col_name_str));
                     quote! { #w_name.write(__i, #access); }
                 }
                 ResolvedField::ExpandedFixed(data) => {
@@ -3092,7 +3161,8 @@ fn derive_struct_dataframe(
                         .iter()
                         .enumerate()
                         .map(|(i, elem)| {
-                            let w_name = format_ident!("__w_{}_{}", data.base_name, i + 1);
+                            let w_name =
+                                format_ident!("__w_{}", names.suffixed(&data.base_name, i + 1));
                             quote! { #w_name.write(__i, #elem); }
                         })
                         .collect();
@@ -3123,7 +3193,8 @@ fn derive_struct_dataframe(
                         .iter()
                         .enumerate()
                         .map(|(i, elem)| {
-                            let w_name = format_ident!("__w_{}_{}", data.base_name, i + 1);
+                            let w_name =
+                                format_ident!("__w_{}", names.suffixed(&data.base_name, i + 1));
                             quote! { #w_name.write(__i, #elem); }
                         })
                         .collect();
@@ -3139,7 +3210,7 @@ fn derive_struct_dataframe(
                         let rust_name = &data.rust_name;
                         quote! { __row.#rust_name }
                     };
-                    let w_name = format_ident!("__w_{}", crate::naming::unraw(&data.col_name));
+                    let w_name = format_ident!("__w_{}", names.ident(&data.col_name_str));
                     quote! { #w_name.write(__i, #access); }
                 }
                 // Struct fields (#485) are collected in the sequential pre-pass
@@ -3153,8 +3224,8 @@ fn derive_struct_dataframe(
                         let rust_name = &data.rust_name;
                         quote! { __row.#rust_name }
                     };
-                    let w_keys = format_ident!("__w_{}_keys", data.base_name);
-                    let w_vals = format_ident!("__w_{}_values", data.base_name);
+                    let w_keys = format_ident!("__w_{}", names.suffixed(&data.base_name, "keys"));
+                    let w_vals = format_ident!("__w_{}", names.suffixed(&data.base_name, "values"));
                     quote! {
                         let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(::core::iter::IntoIterator::into_iter(#access));
                         #w_keys.write(__i, __mx_keys);
@@ -3173,18 +3244,18 @@ fn derive_struct_dataframe(
         let mut par_struct_fields: Vec<TokenStream> = flat_cols
             .iter()
             .map(|fc| {
-                let name = &fc.df_field;
+                let name = names.ident(&fc.col_name_str);
                 let local = column_local(name);
                 quote! { #name: #local }
             })
             .collect();
         for ac in &auto_expand_cols {
-            let name = &ac.df_field;
+            let name = names.ident(&ac.col_name_str);
             let local = column_local(name);
             par_struct_fields.push(quote! { #name: #local });
         }
         for sc in &struct_cols {
-            let name = &sc.df_field;
+            let name = names.ident(&sc.col_name_str);
             let local = column_local(name);
             par_struct_fields.push(quote! { #name: #local });
         }
@@ -3244,7 +3315,7 @@ fn derive_struct_dataframe(
         let iter_field_decls: Vec<_> = flat_cols
             .iter()
             .map(|fc| {
-                let name = &fc.df_field;
+                let name = names.ident(&fc.col_name_str);
                 let ty = &fc.vec_elem_ty;
                 quote! { #name: ::std::vec::IntoIter<#ty> }
             })
@@ -3253,14 +3324,14 @@ fn derive_struct_dataframe(
         let destruct_pattern: Vec<_> = flat_cols
             .iter()
             .map(|fc| {
-                let name = &fc.df_field;
+                let name = names.ident(&fc.col_name_str);
                 quote! { #name }
             })
             .collect();
 
         let mut iter_init_tokens = TokenStream::new();
         for (i, fc) in flat_cols.iter().enumerate() {
-            let name = &fc.df_field;
+            let name = names.ident(&fc.col_name_str);
             let ty = &fc.vec_elem_ty;
             if i > 0 {
                 iter_init_tokens.extend(quote! { , });
@@ -3268,7 +3339,7 @@ fn derive_struct_dataframe(
             iter_init_tokens.extend(quote! { #name: <::std::vec::Vec<#ty> as ::core::iter::IntoIterator>::into_iter(#name) });
         }
 
-        // For next(): reconstruct original field names (col_name == rust_name for Single)
+        // Reconstruct each Rust field from its companion column.
         let mut next_struct_tokens = TokenStream::new();
         for (i, rf) in resolved.iter().enumerate() {
             if let ResolvedField::Single(data) = rf {
@@ -3276,7 +3347,7 @@ fn derive_struct_dataframe(
                     next_struct_tokens.extend(quote! { , });
                 }
                 let rust_name = &data.rust_name;
-                let col_name = &data.col_name;
+                let col_name = names.ident(&data.col_name_str);
                 next_struct_tokens.extend(
                     quote! { #rust_name: ::core::iter::Iterator::next(&mut self.#col_name)? },
                 );
@@ -3732,11 +3803,14 @@ fn derive_struct_dataframe(
                     let base = &data.base_name;
                     let keys_col_name = format!("{}_keys", base);
                     let vals_col_name = format!("{}_values", base);
-                    let keys_var = format_ident!("__mapcol_{}_keys", base.replace('-', "_"));
-                    let vals_var = format_ident!("__mapcol_{}_values", base.replace('-', "_"));
-                    let keys_it_var = format_ident!("__mapcol_it_{}_keys", base.replace('-', "_"));
+                    let keys_var =
+                        format_ident!("__mapcol_{}_keys", crate::naming::unraw(rust_name));
+                    let vals_var =
+                        format_ident!("__mapcol_{}_values", crate::naming::unraw(rust_name));
+                    let keys_it_var =
+                        format_ident!("__mapiter_{}_keys", crate::naming::unraw(rust_name));
                     let vals_it_var =
-                        format_ident!("__mapcol_it_{}_values", base.replace('-', "_"));
+                        format_ident!("__mapiter_{}_values", crate::naming::unraw(rust_name));
 
                     // Extract helper: walk a VECSXP list-column; NULL/nil element → empty Vec.
                     let extract_col = |col_var: &syn::Ident,
@@ -3935,9 +4009,7 @@ fn derive_struct_dataframe(
             flat_cols.iter().any(|fc| is_raw_scalar_ty(&fc.vec_elem_ty)),
             attrs.tag.as_deref(),
             flat_cols.iter().map(|fc| fc.col_name_str.clone()),
-            auto_expand_cols
-                .iter()
-                .map(|ac| crate::naming::ident_name(&ac.df_field)),
+            auto_expand_cols.iter().map(|ac| ac.col_name_str.clone()),
             struct_cols.iter().map(|sc| {
                 (
                     sc.col_name_str.as_str(),
@@ -4219,8 +4291,8 @@ pub(super) enum ColumnKind {
 /// and whether the type was coerced to `String` due to cross-variant type conflicts
 /// (when `#[dataframe(conflicts = "string")]` is active).
 pub(super) struct ResolvedColumn {
-    /// Column name in the companion struct / data frame.
-    pub(super) col_name: syn::Ident,
+    /// Exact R column label used to align the variants.
+    pub(super) col_name: String,
     /// Element type (used as `Vec<Option<#ty>>`).
     /// When `string_coerced` is true, this is always `String`.
     pub(super) ty: syn::Type,
@@ -4339,7 +4411,7 @@ impl<'a> ColumnRegistry<'a> {
         } else {
             let idx = self.columns.len();
             self.columns.push(ResolvedColumn {
-                col_name: crate::naming::name_ident(col_name),
+                col_name: col_name.to_owned(),
                 ty: col_ty.clone(),
                 present_in: vec![variant_idx],
                 first_variant: variant.clone(),
@@ -4413,7 +4485,7 @@ impl EnumResolvedField {
 /// Data for [`EnumResolvedField::Single`].
 pub(super) struct EnumSingleFieldData {
     /// Column name in the schema.
-    pub(super) col_name: syn::Ident,
+    pub(super) col_name: String,
     /// Binding name used in destructure pattern.
     pub(super) binding: syn::Ident,
     /// Original Rust field name (for named variants).

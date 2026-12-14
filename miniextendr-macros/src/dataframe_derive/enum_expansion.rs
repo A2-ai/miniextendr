@@ -11,14 +11,14 @@ use syn::{DeriveInput, Fields};
 use crate::naming::ident_name;
 
 use super::{
-    ColumnKind, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData, EnumExpandedFixedData,
-    EnumExpandedVecData, EnumMapFieldData, EnumResolvedField, EnumSingleFieldData,
-    EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo, VariantShape,
-    borrowed_string_column, classify_field_type, column_local, column_str, companion_debug_clone,
-    companion_lifetime_marker, conditional_where, datetime_column_ty, datetime_feature_assertions,
-    expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems, from_rows_par_override,
-    is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn,
-    option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
+    ColumnKind, ColumnNames, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData,
+    EnumExpandedFixedData, EnumExpandedVecData, EnumMapFieldData, EnumResolvedField,
+    EnumSingleFieldData, EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo,
+    VariantShape, borrowed_string_column, classify_field_type, column_local, column_str,
+    companion_debug_clone, companion_lifetime_marker, conditional_where, datetime_column_ty,
+    datetime_feature_assertions, expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems,
+    from_rows_par_override, is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty,
+    list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
     raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -116,7 +116,7 @@ pub(super) fn derive_enum_dataframe(
                             Some(FieldTypeKind::Struct { .. })
                         );
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
-                            col_name: crate::naming::name_ident(&col_name_str),
+                            col_name: col_name_str,
                             binding: binding.clone(),
                             rust_name: rust_name.clone(),
                             ty: f.ty.clone(),
@@ -131,7 +131,7 @@ pub(super) fn derive_enum_dataframe(
                             return Err(option_scalar_in_variant_error(&f.ty));
                         }
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
-                            col_name: crate::naming::name_ident(&col_name_str),
+                            col_name: col_name_str,
                             binding: binding.clone(),
                             rust_name: rust_name.clone(),
                             ty: f.ty.clone(),
@@ -186,7 +186,7 @@ pub(super) fn derive_enum_dataframe(
                                 } else {
                                     resolved.push(EnumResolvedField::Single(Box::new(
                                         EnumSingleFieldData {
-                                            col_name: crate::naming::name_ident(&col_name_str),
+                                            col_name: col_name_str,
                                             binding: binding.clone(),
                                             rust_name: rust_name.clone(),
                                             ty: f.ty.clone(),
@@ -247,7 +247,7 @@ pub(super) fn derive_enum_dataframe(
                             FieldTypeKind::Scalar => {
                                 resolved.push(EnumResolvedField::Single(Box::new(
                                     EnumSingleFieldData {
-                                        col_name: crate::naming::name_ident(&col_name_str),
+                                        col_name: col_name_str,
                                         binding: binding.clone(),
                                         rust_name: rust_name.clone(),
                                         ty: f.ty.clone(),
@@ -287,7 +287,7 @@ pub(super) fn derive_enum_dataframe(
                     let flat_col_names: Vec<String> = resolved
                         .iter()
                         .filter_map(|r| match r {
-                            EnumResolvedField::Single(d) => Some(ident_name(&d.col_name)),
+                            EnumResolvedField::Single(d) => Some(d.col_name.clone()),
                             EnumResolvedField::Map(d) => {
                                 // Map fields produce <base>_keys and <base>_values.
                                 // Neither collides with <struct>_variant unless someone
@@ -314,7 +314,7 @@ pub(super) fn derive_enum_dataframe(
                                     .iter()
                                     .find_map(|r2| match r2 {
                                         EnumResolvedField::Single(d)
-                                            if ident_name(&d.col_name) == discriminant_col =>
+                                            if d.col_name == discriminant_col =>
                                         {
                                             Some(d.rust_name.span())
                                         }
@@ -369,7 +369,7 @@ pub(super) fn derive_enum_dataframe(
                             Some(FieldTypeKind::Struct { .. })
                         );
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
-                            col_name: crate::naming::name_ident(&col_name_str),
+                            col_name: col_name_str,
                             binding,
                             rust_name,
                             ty: f.ty.clone(),
@@ -384,7 +384,7 @@ pub(super) fn derive_enum_dataframe(
                             return Err(option_scalar_in_variant_error(&f.ty));
                         }
                         resolved.push(EnumResolvedField::Single(Box::new(EnumSingleFieldData {
-                            col_name: crate::naming::name_ident(&col_name_str),
+                            col_name: col_name_str,
                             binding,
                             rust_name,
                             ty: f.ty.clone(),
@@ -439,7 +439,7 @@ pub(super) fn derive_enum_dataframe(
                                 } else {
                                     resolved.push(EnumResolvedField::Single(Box::new(
                                         EnumSingleFieldData {
-                                            col_name: crate::naming::name_ident(&col_name_str),
+                                            col_name: col_name_str,
                                             binding,
                                             rust_name,
                                             ty: f.ty.clone(),
@@ -500,7 +500,7 @@ pub(super) fn derive_enum_dataframe(
                             FieldTypeKind::Scalar => {
                                 resolved.push(EnumResolvedField::Single(Box::new(
                                     EnumSingleFieldData {
-                                        col_name: crate::naming::name_ident(&col_name_str),
+                                        col_name: col_name_str,
                                         binding,
                                         rust_name,
                                         ty: f.ty.clone(),
@@ -552,8 +552,14 @@ pub(super) fn derive_enum_dataframe(
                     } else {
                         ColumnKind::Value
                     };
-                    let col_name = ident_name(&data.col_name);
-                    registry.register(&col_name, &data.ty, kind, variant_idx, variant, span)?;
+                    registry.register(
+                        &data.col_name,
+                        &data.ty,
+                        kind,
+                        variant_idx,
+                        variant,
+                        span,
+                    )?;
                 }
                 EnumResolvedField::ExpandedFixed(data) => {
                     for i in 1..=data.len {
@@ -620,7 +626,6 @@ pub(super) fn derive_enum_dataframe(
 
     // region: Collect auto-expand fields (per-variant, for split method)
     struct EnumAutoExpandCol {
-        df_field: syn::Ident,
         base_name: String,
         elem_ty: syn::Type,
         container_ty: syn::Type,
@@ -672,7 +677,6 @@ pub(super) fn derive_enum_dataframe(
                 } else {
                     let idx = auto_expand_cols.len();
                     auto_expand_cols.push(EnumAutoExpandCol {
-                        df_field: crate::naming::name_ident(&auto_data.base_name),
                         base_name: auto_data.base_name.clone(),
                         elem_ty: auto_data.elem_ty.clone(),
                         container_ty: auto_data.container_ty.clone(),
@@ -697,9 +701,7 @@ pub(super) fn derive_enum_dataframe(
     // region: Collect struct fields (for bespoke into_data_frame flatten)
     struct EnumStructCol {
         bare: bool,
-        /// Companion struct field name (matches base_name in registry).
-        df_field: syn::Ident,
-        /// Column prefix (same as df_field, used to prefix inner col names).
+        /// R column prefix.
         base_name: String,
         /// Inner type.
         inner_ty: syn::Type,
@@ -722,7 +724,6 @@ pub(super) fn derive_enum_dataframe(
                 }
                 struct_cols.push(EnumStructCol {
                     bare: data.bare,
-                    df_field: crate::naming::name_ident(&data.base_name),
                     base_name: data.base_name.clone(),
                     inner_ty: data.inner_ty.clone(),
                 });
@@ -747,7 +748,7 @@ pub(super) fn derive_enum_dataframe(
             if let EnumResolvedField::Single(data) = erf
                 && data.needs_into_list
             {
-                as_list_struct_col_names.insert(ident_name(&data.col_name));
+                as_list_struct_col_names.insert(data.col_name.clone());
             }
         }
     }
@@ -761,7 +762,7 @@ pub(super) fn derive_enum_dataframe(
             if let EnumResolvedField::Single(data) = erf
                 && data.is_factor
             {
-                factor_col_names.insert(ident_name(&data.col_name));
+                factor_col_names.insert(data.col_name.clone());
             }
         }
     }
@@ -769,7 +770,16 @@ pub(super) fn derive_enum_dataframe(
     // endregion
 
     // region: Generate companion struct
+    // Assign identifiers only after the union of R labels is known. A field
+    // can join a suffixed column from another variant.
     let has_tag = attrs.tag.is_some();
+    let names = ColumnNames::new(
+        has_tag,
+        columns
+            .iter()
+            .map(|col| col.col_name.as_str())
+            .chain(auto_expand_cols.iter().map(|ac| ac.base_name.as_str())),
+    );
 
     let tag_field = if has_tag {
         quote! { pub _tag: ::std::vec::Vec<&'static ::core::primitive::str>, }
@@ -784,7 +794,7 @@ pub(super) fn derive_enum_dataframe(
         .map(|col| {
             let ty = &col.ty;
             (
-                col.col_name.clone(),
+                names.ident(&col.col_name).clone(),
                 quote! { ::std::vec::Vec<::core::option::Option<#ty>> },
             )
         })
@@ -793,7 +803,7 @@ pub(super) fn derive_enum_dataframe(
     for ac in &auto_expand_cols {
         let cty = &ac.container_ty;
         column_fields.push((
-            ac.df_field.clone(),
+            names.ident(&ac.base_name).clone(),
             quote! { ::std::vec::Vec<::core::option::Option<#cty>> },
         ));
     }
@@ -837,10 +847,10 @@ pub(super) fn derive_enum_dataframe(
     let length_ref = if has_tag {
         quote! { self._tag.len() }
     } else if let Some(first_col) = columns.first() {
-        let first = &first_col.col_name;
+        let first = names.ident(&first_col.col_name);
         quote! { self.#first.len() }
     } else if let Some(first_ac) = auto_expand_cols.first() {
-        let first = &first_ac.df_field;
+        let first = names.ident(&first_ac.base_name);
         quote! { self.#first.len() }
     } else {
         // No columns and no tag — degenerate case, length is 0
@@ -874,9 +884,9 @@ pub(super) fn derive_enum_dataframe(
         let col_pairs: Vec<TokenStream> = columns
             .iter()
             .map(|c| {
-                let column = col(&c.col_name);
-                let name_str = ident_name(&c.col_name);
-                let column = nan_columns.column(&name_str, &c.ty, true, column);
+                let column = col(names.ident(&c.col_name));
+                let name_str = &c.col_name;
+                let column = nan_columns.column(name_str, &c.ty, true, column);
                 quote! { (#name_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column))) }
             })
             .collect();
@@ -885,8 +895,8 @@ pub(super) fn derive_enum_dataframe(
         let length_checks: Vec<TokenStream> = columns
             .iter()
             .map(|c| {
-                let column = col(&c.col_name);
-                let name_str = ident_name(&c.col_name);
+                let column = col(names.ident(&c.col_name));
+                let name_str = &c.col_name;
                 quote! {
                     ::core::assert!(
                         #column.len() == _n_rows,
@@ -920,15 +930,15 @@ pub(super) fn derive_enum_dataframe(
             let static_pair_pushes: Vec<TokenStream> = columns
                 .iter()
                 .filter(|c| {
-                    let name_str = ident_name(&c.col_name);
-                    !struct_col_names.contains(&name_str)
-                        && !as_list_struct_col_names.contains(&name_str)
-                        && !factor_col_names.contains(&name_str)
+                    let name_str = &c.col_name;
+                    !struct_col_names.contains(name_str)
+                        && !as_list_struct_col_names.contains(name_str)
+                        && !factor_col_names.contains(name_str)
                 })
                 .map(|c| {
-                    let column = col(&c.col_name);
-                    let name_str = ident_name(&c.col_name);
-                    let column = nan_columns.column(&name_str, &c.ty, true, column);
+                    let column = col(names.ident(&c.col_name));
+                    let name_str = &c.col_name;
+                    let column = nan_columns.column(name_str, &c.ty, true, column);
                     quote! {
                         ::std::vec::Vec::push(&mut __df_pairs, (
                             ::std::string::String::from(#name_str),
@@ -944,10 +954,10 @@ pub(super) fn derive_enum_dataframe(
             // so earlier cells are never unrooted while later ones allocate (#1748).
             let as_list_struct_pushes: Vec<TokenStream> = columns
                 .iter()
-                .filter(|c| as_list_struct_col_names.contains(&ident_name(&c.col_name)))
+                .filter(|c| as_list_struct_col_names.contains(&c.col_name))
                 .map(|c| {
-                    let column = col(&c.col_name);
-                    let name_str = ident_name(&c.col_name);
+                    let column = col(names.ident(&c.col_name));
+                    let name_str = &c.col_name;
                     let into_option_list_column = list_column_fn(&c.ty, true);
                     quote! {
                         ::std::vec::Vec::push(&mut __df_pairs, (
@@ -962,10 +972,10 @@ pub(super) fn derive_enum_dataframe(
             // Uses the UnitEnumFactor blanket impl: impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T>.
             let factor_pair_pushes: Vec<TokenStream> = columns
                 .iter()
-                .filter(|c| factor_col_names.contains(&ident_name(&c.col_name)))
+                .filter(|c| factor_col_names.contains(&c.col_name))
                 .map(|c| {
-                    let column = col(&c.col_name);
-                    let name_str = ident_name(&c.col_name);
+                    let column = col(names.ident(&c.col_name));
+                    let name_str = &c.col_name;
                     let ty = &c.ty;
                     let converted = quote_spanned! {ty.span()=>
                         ::miniextendr_api::IntoR::into_sexp(
@@ -984,7 +994,7 @@ pub(super) fn derive_enum_dataframe(
             let auto_expand_pair_pushes: Vec<TokenStream> = auto_expand_cols
                 .iter()
                 .map(|ac| {
-                    let column = col(&ac.df_field);
+                    let column = col(names.ident(&ac.base_name));
                     let base_name_str = &ac.base_name;
                     let elem_ty = &ac.elem_ty;
                     let cell = nan_columns.column(base_name_str, elem_ty, true, quote!{ __col });
@@ -1031,7 +1041,7 @@ pub(super) fn derive_enum_dataframe(
             let struct_flatten_pushes: Vec<TokenStream> = struct_cols
                 .iter()
                 .map(|sc| {
-                    let column = col(&sc.df_field);
+                    let column = col(names.ident(&sc.base_name));
                     let name = super::nested_column_name(&sc.base_name, sc.bare);
                     super::optional_row_columns(column, name, &sc.inner_ty)
                 })
@@ -1161,7 +1171,7 @@ pub(super) fn derive_enum_dataframe(
         for vi in &variant_infos {
             for erf in &vi.fields {
                 if let EnumResolvedField::Single(d) = erf {
-                    let col = ident_name(&d.col_name);
+                    let col = d.col_name.clone();
                     if seen.insert(col.clone()) {
                         names.push(col);
                     }
@@ -1202,13 +1212,13 @@ pub(super) fn derive_enum_dataframe(
     let mut col_vec_inits: Vec<TokenStream> = columns
         .iter()
         .map(|col| {
-            let local = column_local(&col.col_name);
+            let local = column_local(names.ident(&col.col_name));
             let ty = &col.ty;
             quote! { let mut #local: ::std::vec::Vec<::core::option::Option<#ty>> = ::std::vec::Vec::with_capacity(__mx_len); }
         })
         .collect();
     for ac in &auto_expand_cols {
-        let local = column_local(&ac.df_field);
+        let local = column_local(names.ident(&ac.base_name));
         let cty = &ac.container_ty;
         col_vec_inits.push(
             quote! { let mut #local: ::std::vec::Vec<::core::option::Option<#cty>> = ::std::vec::Vec::with_capacity(__mx_len); },
@@ -1243,16 +1253,16 @@ pub(super) fn derive_enum_dataframe(
     let borrowed_string_cols: std::collections::HashSet<String> = columns
         .iter()
         .filter(|col| {
-            let name_str = ident_name(&col.col_name);
+            let name_str = &col.col_name;
             !col.string_coerced
                 && col.kind != ColumnKind::Factor
-                && !struct_col_names.contains(&name_str)
-                && !as_list_struct_col_names.contains(&name_str)
-                && !expanded_col_names.contains(&name_str)
+                && !struct_col_names.contains(name_str)
+                && !as_list_struct_col_names.contains(name_str)
+                && !expanded_col_names.contains(name_str)
                 && option_payload(&col.ty).is_none()
                 && borrowed_string_column(&col.ty).is_some()
         })
-        .map(|col| ident_name(&col.col_name))
+        .map(|col| col.col_name.clone())
         .collect();
 
     // Both fill paths write one optional container per row. Only a text
@@ -1312,9 +1322,9 @@ pub(super) fn derive_enum_dataframe(
                     .iter()
                     .map(|c| {
                         let col_name = &c.col_name;
-                        let target = col(col_name);
+                        let target = col(names.ident(col_name));
                         if c.present_in.contains(&variant_idx) {
-                            let col_name_str = ident_name(col_name);
+                            let col_name_str = col_name.as_str();
 
                             for (pos, erf) in vi.fields.iter().enumerate() {
                                 match erf {
@@ -1341,7 +1351,7 @@ pub(super) fn derive_enum_dataframe(
                                             quote! { ::std::string::ToString::to_string(&#binding) }
                                         } else if !borrowed {
                                             field
-                                        } else if borrowed_string_cols.contains(&col_name_str) {
+                                        } else if borrowed_string_cols.contains(col_name_str) {
                                             column_str(field)
                                         } else {
                                             quote! { ::core::clone::Clone::clone(#field) }
@@ -1392,7 +1402,7 @@ pub(super) fn derive_enum_dataframe(
                                         // Both columns are emitted together when the _keys column is
                                         // processed; the _values column is skipped (already handled).
                                         if col_name_str == keys_name {
-                                            let vals_col = col(&format_ident!("{}", vals_name));
+                                            let vals_col = col(names.ident(&vals_name));
                                             let pairs = map_pairs(binding, borrowed);
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
                                             let keys_col_ty = &c.ty;
@@ -1449,7 +1459,7 @@ pub(super) fn derive_enum_dataframe(
                 let auto_expand_pushes: Vec<TokenStream> = auto_expand_cols
                     .iter()
                     .map(|ac| {
-                        let target = col(&ac.df_field);
+                        let target = col(names.ident(&ac.base_name));
                         let cell = auto_cell(ac, vi, borrowed);
                         quote! { ::std::vec::Vec::push(&mut #target, #cell); }
                     })
@@ -1515,13 +1525,13 @@ pub(super) fn derive_enum_dataframe(
     let mut col_struct_fields: Vec<TokenStream> = columns
         .iter()
         .map(|col| {
-            let name = &col.col_name;
+            let name = names.ident(&col.col_name);
             let local = column_local(name);
             quote! { #name: #local }
         })
         .collect();
     for ac in &auto_expand_cols {
-        let name = &ac.df_field;
+        let name = names.ident(&ac.base_name);
         let local = column_local(name);
         col_struct_fields.push(quote! { #name: #local });
     }
@@ -1557,8 +1567,8 @@ pub(super) fn derive_enum_dataframe(
     // derives: the borrowed conversion just does not apply to it.
     let mut borrow_inits = vec![tag_init];
     for col in &columns {
-        let local = column_local(&col.col_name);
-        let elem_ty = if borrowed_string_cols.contains(&ident_name(&col.col_name)) {
+        let local = column_local(names.ident(&col.col_name));
+        let elem_ty = if borrowed_string_cols.contains(&col.col_name) {
             quote! { &::core::primitive::str }
         } else {
             let ty = &col.ty;
@@ -1569,7 +1579,7 @@ pub(super) fn derive_enum_dataframe(
         });
     }
     for ac in &auto_expand_cols {
-        let local = column_local(&ac.df_field);
+        let local = column_local(names.ident(&ac.base_name));
         let elem_ty = &ac.elem_ty;
         let row_ty = if ac.string_coerced {
             quote! { ::std::vec::Vec<#elem_ty> }
@@ -1584,7 +1594,7 @@ pub(super) fn derive_enum_dataframe(
         let column = columns.iter().find(|c| c.col_name == data.col_name);
         if column.is_some_and(|c| c.string_coerced) {
             None
-        } else if borrowed_string_cols.contains(&ident_name(&data.col_name)) {
+        } else if borrowed_string_cols.contains(data.col_name.as_str()) {
             Some(quote! { ::miniextendr_api::dataframe::StringColumn })
         } else {
             Some(quote! { ::core::clone::Clone })
@@ -1658,10 +1668,10 @@ pub(super) fn derive_enum_dataframe(
             }
         };
         for col in &columns {
-            par_col_decls.push(nones(&col.col_name, &col.ty));
+            par_col_decls.push(nones(names.ident(&col.col_name), &col.ty));
         }
         for ac in &auto_expand_cols {
-            par_col_decls.push(nones(&ac.df_field, &ac.container_ty));
+            par_col_decls.push(nones(names.ident(&ac.base_name), &ac.container_ty));
         }
 
         // Writer declarations
@@ -1674,7 +1684,7 @@ pub(super) fn derive_enum_dataframe(
             });
         }
         for col in &columns {
-            let name = &col.col_name;
+            let name = names.ident(&col.col_name);
             let local = column_local(name);
             let w_name = format_ident!("__w_{}", crate::naming::unraw(name));
             writer_decls.push(quote! {
@@ -1684,7 +1694,7 @@ pub(super) fn derive_enum_dataframe(
             });
         }
         for ac in &auto_expand_cols {
-            let name = &ac.df_field;
+            let name = names.ident(&ac.base_name);
             let local = column_local(name);
             let w_name = format_ident!("__w_{}", crate::naming::unraw(name));
             writer_decls.push(quote! {
@@ -1713,9 +1723,9 @@ pub(super) fn derive_enum_dataframe(
                     .iter()
                     .map(|col| {
                         let col_name = &col.col_name;
-                        let w_name = format_ident!("__w_{}", crate::naming::unraw(col_name));
+                        let w_name = format_ident!("__w_{}", names.ident(col_name));
                         if col.present_in.contains(&variant_idx) {
-                            let col_name_str = ident_name(col_name);
+                            let col_name_str = col_name.as_str();
                             for (pos, erf) in vi.fields.iter().enumerate() {
                                 match erf {
                                     EnumResolvedField::Single(data)
@@ -1775,7 +1785,7 @@ pub(super) fn derive_enum_dataframe(
                                         // Combined unzip: emit both key and value writes when the
                                         // keys column is processed; skip the values column (handled here).
                                         if col_name_str == keys_name {
-                                            let vals_col = format_ident!("{}", vals_name);
+                                            let vals_col = names.ident(&vals_name);
                                             let w_vals = format_ident!("__w_{}", vals_col);
                                             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
                                             let keys_col_ty = &col.ty;
@@ -1827,7 +1837,7 @@ pub(super) fn derive_enum_dataframe(
                 let auto_expand_writes: Vec<TokenStream> = auto_expand_cols
                     .iter()
                     .map(|ac| {
-                        let w_name = format_ident!("__w_{}", crate::naming::unraw(&ac.df_field));
+                        let w_name = format_ident!("__w_{}", names.ident(&ac.base_name));
                         let cell = auto_cell(ac, vi, false);
                         quote! { #w_name.write(__i, #cell); }
                     })
@@ -1889,13 +1899,13 @@ pub(super) fn derive_enum_dataframe(
         let mut par_struct_fields: Vec<TokenStream> = columns
             .iter()
             .map(|col| {
-                let name = &col.col_name;
+                let name = names.ident(&col.col_name);
                 let local = column_local(name);
                 quote! { #name: #local }
             })
             .collect();
         for ac in &auto_expand_cols {
-            let name = &ac.df_field;
+            let name = names.ident(&ac.base_name);
             let local = column_local(name);
             par_struct_fields.push(quote! { #name: #local });
         }
@@ -1955,15 +1965,7 @@ pub(super) fn derive_enum_dataframe(
     //
     // Build the enum reader methods (if this enum is reader-capable). Must happen before
     // `row_methods` since `row_methods` embeds the reader methods inline.
-    let enum_reader_early = build_enum_reader(
-        row_name,
-        &variant_infos,
-        &columns,
-        attrs,
-        &impl_generics,
-        &ty_generics,
-        where_clause,
-    );
+    let enum_reader_early = build_enum_reader(row_name, &variant_infos, &columns, attrs, &names);
     // endregion
 
     // region: Generate associated methods
@@ -2013,7 +2015,7 @@ pub(super) fn derive_enum_dataframe(
         for vi in &variant_infos {
             for erf in &vi.fields {
                 if let EnumResolvedField::Single(data) = erf {
-                    let name = ident_name(&data.col_name);
+                    let name = data.col_name.clone();
                     if seen.insert(name.clone()) {
                         field_names.push(name);
                     }
@@ -2026,7 +2028,7 @@ pub(super) fn derive_enum_dataframe(
             columns
                 .iter()
                 .filter(|c| c.kind != ColumnKind::Struct)
-                .map(|c| ident_name(&c.col_name)),
+                .map(|c| c.col_name.clone()),
             auto_expand_cols.iter().map(|ac| ac.base_name.clone()),
             struct_cols
                 .iter()
@@ -2549,12 +2551,12 @@ fn generate_split_method(
 }
 
 /// Push the cells bound by `expanded_elem_prelude` into their variant's columns.
-fn split_element_pushes(snake: &str, base: &str, pos: usize, n: usize) -> Vec<TokenStream> {
+fn split_element_pushes(variant: usize, pos: usize, n: usize) -> Vec<TokenStream> {
     enum_elem_idents(pos, n)
         .iter()
         .enumerate()
         .map(|(i, elem)| {
-            let buf = format_ident!("__s_{}_{}_{}", snake, base, i + 1);
+            let buf = format_ident!("__s_{}_{}_{}", variant, pos, i + 1);
             quote! { ::std::vec::Vec::push(&mut #buf, #elem); }
         })
         .collect()
@@ -2578,12 +2580,12 @@ fn split_body(
     // Snake-case string names (for the outer list pairs)
     let mut snake_names: Vec<String> = Vec::new();
 
-    for vi in variant_infos {
+    for (variant, vi) in variant_infos.iter().enumerate() {
         let variant_name = &vi.name;
-        let snake = naming::to_snake_case(&variant_name.to_string());
+        let snake = naming::to_snake_case(&ident_name(variant_name));
         snake_names.push(snake.clone());
 
-        let df_var = format_ident!("__{}_df", snake);
+        let df_var = format_ident!("__{}_df", variant);
         df_var_names.push(df_var.clone());
 
         // Determine if any field is AutoExpandVec or Struct (both require the dynamic pairs path
@@ -2598,7 +2600,7 @@ fn split_body(
         match vi.shape {
             // region: Unit variant
             VariantShape::Unit => {
-                let count_var = format_ident!("__s_{}_count", snake);
+                let count_var = format_ident!("__s_{}_count", variant);
                 buf_decls.push(quote! {
                     let mut #count_var: usize = 0usize;
                 });
@@ -2620,14 +2622,10 @@ fn split_body(
             // region: Named or Tuple variants
             VariantShape::Named | VariantShape::Tuple => {
                 // Declare per-field buffers
-                for erf in &vi.fields {
+                for (pos, erf) in vi.fields.iter().enumerate() {
                     match erf {
                         EnumResolvedField::Single(data) => {
-                            let buf = format_ident!(
-                                "__s_{}_{}",
-                                snake,
-                                crate::naming::unraw(&data.col_name)
-                            );
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
                             let ty = if borrowed && split_string(data) {
                                 quote! { &::core::primitive::str }
                             } else {
@@ -2641,7 +2639,7 @@ fn split_body(
                         }
                         EnumResolvedField::ExpandedFixed(data) => {
                             for i in 1..=data.len {
-                                let buf = format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
+                                let buf = format_ident!("__s_{}_{}_{}", variant, pos, i);
                                 let elem_ty = &data.elem_ty;
                                 buf_decls.push(quote! {
                                     let mut #buf: ::std::vec::Vec<#elem_ty> = ::std::vec::Vec::new();
@@ -2650,7 +2648,7 @@ fn split_body(
                         }
                         EnumResolvedField::ExpandedVec(data) => {
                             for i in 1..=data.width {
-                                let buf = format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
+                                let buf = format_ident!("__s_{}_{}_{}", variant, pos, i);
                                 let elem_ty = &data.elem_ty;
                                 buf_decls.push(quote! {
                                     let mut #buf: ::std::vec::Vec<::core::option::Option<#elem_ty>> = ::std::vec::Vec::new();
@@ -2658,7 +2656,7 @@ fn split_body(
                             }
                         }
                         EnumResolvedField::AutoExpandVec(data) => {
-                            let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
                             let container_ty = if borrowed {
                                 let elem_ty = &data.elem_ty;
                                 quote! { &[#elem_ty] }
@@ -2670,8 +2668,8 @@ fn split_body(
                             });
                         }
                         EnumResolvedField::Map(data) => {
-                            let keys_buf = format_ident!("__s_{}_{}_keys", snake, data.base_name);
-                            let vals_buf = format_ident!("__s_{}_{}_values", snake, data.base_name);
+                            let keys_buf = format_ident!("__s_{}_{}_keys", variant, pos);
+                            let vals_buf = format_ident!("__s_{}_{}_values", variant, pos);
                             let key_ty = &data.key_ty;
                             let val_ty = &data.val_ty;
                             buf_decls.push(quote! {
@@ -2682,7 +2680,7 @@ fn split_body(
                         // Struct field: buffer holds Vec<Inner> (no Option — split only sees
                         // rows of this variant, so every row has the field present).
                         EnumResolvedField::Struct(data) => {
-                            let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
                             let inner_ty = &data.inner_ty;
                             buf_decls.push(quote! {
                                 let mut #buf: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
@@ -2701,7 +2699,7 @@ fn split_body(
                         let binding = erf.binding();
                         match erf {
                             EnumResolvedField::Single(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
                                 let value = if !borrowed {
                                     quote! { #binding }
                                 } else if split_string(data) {
@@ -2712,24 +2710,24 @@ fn split_body(
                                 vec![quote! { ::std::vec::Vec::push(&mut #buf, #value); }]
                             }
                             EnumResolvedField::ExpandedFixed(data) => {
-                                split_element_pushes(&snake, &data.base_name, pos, data.len)
+                                split_element_pushes(variant, pos, data.len)
                             }
                             EnumResolvedField::ExpandedVec(data) => {
-                                split_element_pushes(&snake, &data.base_name, pos, data.width)
+                                split_element_pushes(variant, pos, data.width)
                             }
-                            EnumResolvedField::AutoExpandVec(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                            EnumResolvedField::AutoExpandVec(_) => {
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
                                 if borrowed {
                                     vec![quote! { ::std::vec::Vec::push(&mut #buf, &(#binding)[..]); }]
                                 } else {
                                     vec![quote! { ::std::vec::Vec::push(&mut #buf, #binding); }]
                                 }
                             }
-                            EnumResolvedField::Map(data) => {
+                            EnumResolvedField::Map(_) => {
                                 let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_keys", variant, pos);
                                 let vals_buf =
-                                    format_ident!("__s_{}_{}_values", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_values", variant, pos);
                                 let pairs = map_pairs(binding, borrowed);
                                 vec![quote! {
                                     let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(#pairs);
@@ -2739,8 +2737,8 @@ fn split_body(
                             }
                             // Struct field: push binding directly (split only sees this variant's rows,
                             // so every row has the field — no Option needed).
-                            EnumResolvedField::Struct(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                            EnumResolvedField::Struct(_) => {
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
                                 if borrowed {
                                     vec![quote! { ::std::vec::Vec::push(&mut #buf, ::core::clone::Clone::clone(#binding)); }]
                                 } else {
@@ -2793,75 +2791,26 @@ fn split_body(
                 match_arms.push(arm);
 
                 // Construct the data.frame for this variant
+                // Every buffer has one entry per row. Use the same first
+                // buffer for both the static and the dynamic assembly paths.
+                let len_expr = match vi.fields.first() {
+                    Some(field) => {
+                        let first = match field {
+                            EnumResolvedField::Map(_) => format_ident!("__s_{}_0_keys", variant),
+                            EnumResolvedField::ExpandedFixed(_)
+                            | EnumResolvedField::ExpandedVec(_) => {
+                                format_ident!("__s_{}_0_1", variant)
+                            }
+                            _ => format_ident!("__s_{}_0", variant),
+                        };
+                        quote! { #first.len() }
+                    }
+                    None => quote! { 0usize },
+                };
                 if has_auto {
                     // Dynamic path: build Vec<(String, SEXP)>
-                    let pairs_var = format_ident!("__pairs_{}", snake);
-                    let n_var = format_ident!("__n_{}", snake);
-
-                    // Find the first non-dynamic field for the length expression, or first dynamic.
-                    // "Dynamic" = AutoExpandVec or Struct (both use dynamic pairs path).
-                    let len_expr: TokenStream = {
-                        let first_non_dynamic = vi.fields.iter().find(|f| {
-                            !matches!(
-                                f,
-                                EnumResolvedField::AutoExpandVec(_) | EnumResolvedField::Struct(_)
-                            )
-                        });
-                        if let Some(f) = first_non_dynamic {
-                            match f {
-                                EnumResolvedField::Single(data) => {
-                                    let buf = format_ident!(
-                                        "__s_{}_{}",
-                                        snake,
-                                        crate::naming::unraw(&data.col_name)
-                                    );
-                                    quote! { #buf.len() }
-                                }
-                                EnumResolvedField::ExpandedFixed(data) => {
-                                    let buf = format_ident!(
-                                        "__s_{}_{}_{}",
-                                        snake,
-                                        data.base_name,
-                                        1usize
-                                    );
-                                    quote! { #buf.len() }
-                                }
-                                EnumResolvedField::ExpandedVec(data) => {
-                                    let buf = format_ident!(
-                                        "__s_{}_{}_{}",
-                                        snake,
-                                        data.base_name,
-                                        1usize
-                                    );
-                                    quote! { #buf.len() }
-                                }
-                                EnumResolvedField::AutoExpandVec(_)
-                                | EnumResolvedField::Struct(_) => unreachable!(),
-                                EnumResolvedField::Map(data) => {
-                                    let keys_buf =
-                                        format_ident!("__s_{}_{}_keys", snake, data.base_name);
-                                    quote! { #keys_buf.len() }
-                                }
-                            }
-                        } else {
-                            // All fields are dynamic — use the first dynamic buf length
-                            if let Some(first) = vi.fields.first() {
-                                match first {
-                                    EnumResolvedField::AutoExpandVec(data) => {
-                                        let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                                        quote! { #buf.len() }
-                                    }
-                                    EnumResolvedField::Struct(data) => {
-                                        let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                                        quote! { #buf.len() }
-                                    }
-                                    _ => quote! { 0usize },
-                                }
-                            } else {
-                                quote! { 0usize }
-                            }
-                        }
-                    };
+                    let pairs_var = format_ident!("__pairs_{}", variant);
+                    let n_var = format_ident!("__n_{}", variant);
 
                     // Static pair pushes — wrap each `into_sexp()` in
                     // `__scope.protect_raw` to keep prior column SEXPs rooted
@@ -2870,12 +2819,13 @@ fn split_body(
                     let static_pushes: Vec<TokenStream> = vi
                         .fields
                         .iter()
-                        .flat_map(|erf| match erf {
+                        .enumerate()
+                        .flat_map(|(pos, erf)| match erf {
                             EnumResolvedField::Single(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
-                                let col_str = ident_name(&data.col_name);
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
+                                let col_str = &data.col_name;
                                 let ty = &data.ty;
-                                let buf = nan_columns.column(&col_str, ty, false, quote!{ #buf });
+                                let buf = nan_columns.column(col_str, ty, false, quote!{ #buf });
                                 if data.needs_into_list {
                                     // Each cell's list goes straight into the rooted column.
                                     let into_list_column = list_column_fn(ty, false);
@@ -2906,7 +2856,7 @@ fn split_body(
                             EnumResolvedField::ExpandedFixed(data) => (1..=data.len)
                                 .map(|i| {
                                     let buf = format_ident!(
-                                        "__s_{}_{}_{}", snake, data.base_name, i
+                                        "__s_{}_{}_{}", variant, pos, i
                                     );
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
@@ -2921,7 +2871,7 @@ fn split_body(
                             EnumResolvedField::ExpandedVec(data) => (1..=data.width)
                                 .map(|i| {
                                     let buf = format_ident!(
-                                        "__s_{}_{}_{}", snake, data.base_name, i
+                                        "__s_{}_{}_{}", variant, pos, i
                                     );
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
@@ -2934,7 +2884,7 @@ fn split_body(
                                 })
                                 .collect(),
                             EnumResolvedField::AutoExpandVec(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
                                 let base_str = &data.base_name;
                                 let elem_ty = &data.elem_ty;
                                 let cell = nan_columns.column(base_str, elem_ty, true, quote!{ __acol });
@@ -2963,9 +2913,9 @@ fn split_body(
                             }
                             EnumResolvedField::Map(data) => {
                                 let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_keys", variant, pos);
                                 let vals_buf =
-                                    format_ident!("__s_{}_{}_values", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_values", variant, pos);
                                 let keys_str = format!("{}_keys", data.base_name);
                                 let vals_str = format!("{}_values", data.base_name);
                                 vec![
@@ -2987,7 +2937,7 @@ fn split_body(
                             // push with prefixed names. In the split path, all rows belong to
                             // this variant so no scatter is needed.
                             EnumResolvedField::Struct(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, data.base_name);
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
                                 let name = super::nested_column_name(&data.base_name, data.bare);
                                 let inner_ty = &data.inner_ty;
                                 vec![quote! {
@@ -3025,44 +2975,7 @@ fn split_body(
                     });
                 } else {
                     // Static path: vec![...] of (&str, SEXP) pairs
-                    let n_var = format_ident!("__n_{}", snake);
-
-                    // Length expression: first field's buffer length
-                    let len_expr: TokenStream = if let Some(erf) = vi.fields.first() {
-                        match erf {
-                            EnumResolvedField::Single(data) => {
-                                let buf = format_ident!(
-                                    "__s_{}_{}",
-                                    snake,
-                                    crate::naming::unraw(&data.col_name)
-                                );
-                                quote! { #buf.len() }
-                            }
-                            EnumResolvedField::ExpandedFixed(data) => {
-                                let buf =
-                                    format_ident!("__s_{}_{}_{}", snake, data.base_name, 1usize);
-                                quote! { #buf.len() }
-                            }
-                            EnumResolvedField::ExpandedVec(data) => {
-                                let buf =
-                                    format_ident!("__s_{}_{}_{}", snake, data.base_name, 1usize);
-                                quote! { #buf.len() }
-                            }
-                            // AutoExpandVec and Struct both trigger has_auto = true, so these
-                            // branches are unreachable in the non-auto static path.
-                            EnumResolvedField::AutoExpandVec(_) | EnumResolvedField::Struct(_) => {
-                                unreachable!()
-                            }
-                            EnumResolvedField::Map(data) => {
-                                let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", snake, data.base_name);
-                                quote! { #keys_buf.len() }
-                            }
-                        }
-                    } else {
-                        // No fields (unexpected for Named/Tuple, but handle it)
-                        quote! { 0usize }
-                    };
+                    let n_var = format_ident!("__n_{}", variant);
 
                     // Collect pairs — each `into_sexp()` is rooted via
                     // `__scope.protect_raw` so prior columns survive the
@@ -3071,12 +2984,13 @@ fn split_body(
                     let pairs: Vec<TokenStream> = vi
                         .fields
                         .iter()
-                        .flat_map(|erf| match erf {
+                        .enumerate()
+                        .flat_map(|(pos, erf)| match erf {
                             EnumResolvedField::Single(data) => {
-                                let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
-                                let col_str = ident_name(&data.col_name);
+                                let buf = format_ident!("__s_{}_{}", variant, pos);
+                                let col_str = &data.col_name;
                                 let ty = &data.ty;
-                                let buf = nan_columns.column(&col_str, ty, false, quote!{ #buf });
+                                let buf = nan_columns.column(col_str, ty, false, quote!{ #buf });
                                 if data.needs_into_list {
                                     // Convert Vec<T> → list-column at split time; each cell's
                                     // list goes straight into the rooted column.
@@ -3099,7 +3013,7 @@ fn split_body(
                             EnumResolvedField::ExpandedFixed(data) => (1..=data.len)
                                 .map(|i| {
                                     let buf =
-                                        format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
+                                        format_ident!("__s_{}_{}_{}", variant, pos, i);
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
                                     quote! {
@@ -3110,7 +3024,7 @@ fn split_body(
                             EnumResolvedField::ExpandedVec(data) => (1..=data.width)
                                 .map(|i| {
                                     let buf =
-                                        format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
+                                        format_ident!("__s_{}_{}_{}", variant, pos, i);
                                     let col_str = format!("{}_{}", data.base_name, i);
                                     let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
                                     quote! {
@@ -3122,9 +3036,9 @@ fn split_body(
                             EnumResolvedField::AutoExpandVec(_) | EnumResolvedField::Struct(_) => unreachable!(),
                             EnumResolvedField::Map(data) => {
                                 let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_keys", variant, pos);
                                 let vals_buf =
-                                    format_ident!("__s_{}_{}_values", snake, data.base_name);
+                                    format_ident!("__s_{}_{}_values", variant, pos);
                                 let keys_str = format!("{}_keys", data.base_name);
                                 let vals_str = format!("{}_values", data.base_name);
                                 vec![
@@ -3264,6 +3178,7 @@ fn enum_reader_field_value(
     variant_name_str: &str,
     take: bool,
     col_types: &HashMap<String, syn::Type>,
+    names: &ColumnNames<'_>,
 ) -> TokenStream {
     let cell = |col_var: &syn::Ident| {
         if take {
@@ -3281,15 +3196,14 @@ fn enum_reader_field_value(
     };
     match erf {
         EnumResolvedField::Single(data) => {
-            let col_var = format_ident!("__col_{}", crate::naming::unraw(&data.col_name));
+            let col_var = format_ident!("__col_{}", names.ident(&data.col_name));
             let what = if data.is_factor {
                 "factor column"
             } else {
                 "column"
             };
-            let col_name = ident_name(&data.col_name);
-            let value = required(&col_var, what, &col_name);
-            let (field_ty, col_ty) = (&data.ty, &col_types[&col_name]);
+            let value = required(&col_var, what, &data.col_name);
+            let (field_ty, col_ty) = (&data.ty, &col_types[&data.col_name]);
             quote_spanned! {field_ty.span()=>
                 <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::from_column(#value)
             }
@@ -3299,8 +3213,8 @@ fn enum_reader_field_value(
             let len = data.len;
             let slots: Vec<TokenStream> = (1..=data.len)
                 .map(|k| {
-                    let col_var = format_ident!("__col_{}_{}", data.base_name, k);
                     let col_name = format!("{}_{}", data.base_name, k);
+                    let col_var = format_ident!("__col_{}", names.ident(&col_name));
                     let value = required(&col_var, "column", &col_name);
                     let col_ty = &col_types[&col_name];
                     quote_spanned! {elem_ty.span()=>
@@ -3314,8 +3228,9 @@ fn enum_reader_field_value(
             let elem_ty = &data.elem_ty;
             let slots: Vec<TokenStream> = (1..=data.width)
                 .map(|k| {
-                    let value = cell(&format_ident!("__col_{}_{}", data.base_name, k));
-                    let col_ty = &col_types[&format!("{}_{}", data.base_name, k)];
+                    let col_name = format!("{}_{}", data.base_name, k);
+                    let value = cell(&format_ident!("__col_{}", names.ident(&col_name)));
+                    let col_ty = &col_types[&col_name];
                     quote_spanned! {elem_ty.span()=>
                         ::core::option::Option::map(#value, <#elem_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::from_column)
                     }
@@ -3329,7 +3244,7 @@ fn enum_reader_field_value(
         }
         EnumResolvedField::AutoExpandVec(data) => {
             let elem_ty = &data.elem_ty;
-            let cols_var = format_ident!("__aev_{}", data.base_name.replace('-', "_"));
+            let cols_var = format_ident!("__aev_{}", names.ident(&data.base_name));
             let cells = if take {
                 quote! {
                     ::core::iter::Iterator::filter_map(<[_]>::iter_mut(&mut #cols_var), |__c| {
@@ -3353,8 +3268,8 @@ fn enum_reader_field_value(
             quote! { ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(#elems)) }
         }
         EnumResolvedField::Map(data) => {
-            let keys_var = format_ident!("__mapcol_{}_keys", data.base_name.replace('-', "_"));
-            let vals_var = format_ident!("__mapcol_{}_values", data.base_name.replace('-', "_"));
+            let keys_var = format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "keys"));
+            let vals_var = format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
             let base = &data.base_name;
             let map_ty = &data.map_ty;
             let (key_ty, val_ty) = (&data.key_ty, &data.val_ty);
@@ -3383,7 +3298,7 @@ fn enum_reader_field_value(
             }
         }
         EnumResolvedField::Struct(data) => {
-            let vec_var = format_ident!("__sf_{}", data.base_name.replace('-', "_"));
+            let vec_var = format_ident!("__sf_{}", names.ident(&data.base_name));
             let base = &data.base_name;
             let cell = cell(&vec_var);
             let (field_ty, col_ty) = (&data.inner_ty, &col_types[base]);
@@ -3409,9 +3324,7 @@ fn build_enum_reader(
     variant_infos: &[VariantInfo],
     columns: &[ResolvedColumn],
     attrs: &DataFrameAttrs,
-    _impl_generics: &syn::ImplGenerics<'_>,
-    _ty_generics: &syn::TypeGenerics<'_>,
-    _where_clause: Option<&syn::WhereClause>,
+    names: &ColumnNames<'_>,
 ) -> Option<TokenStream> {
     // Gate 1: must have a tag column.
     let tag_col_name = attrs.tag.as_deref()?;
@@ -3497,16 +3410,16 @@ fn build_enum_reader(
     }
 
     for col in columns {
-        let col_name_str = ident_name(&col.col_name);
-        let col_var = format_ident!("__col_{}", crate::naming::unraw(&col.col_name));
+        let col_name_str = &col.col_name;
+        let col_var = format_ident!("__col_{}", names.ident(&col.col_name));
         let ty = &col.ty;
 
         // Skip Struct columns — they are handled separately via sub-frame densify.
-        if struct_col_names.contains(&col_name_str) {
+        if struct_col_names.contains(col_name_str) {
             continue;
         }
         // Skip Map columns — handled separately via the list-column regroup below.
-        if map_col_names.contains(&col_name_str) {
+        if map_col_names.contains(col_name_str) {
             continue;
         }
 
@@ -3573,7 +3486,7 @@ fn build_enum_reader(
     // An auto-expand field's entry is its element type.
     let mut col_types: HashMap<String, syn::Type> = columns
         .iter()
-        .map(|c| (ident_name(&c.col_name), c.ty.clone()))
+        .map(|c| (c.col_name.clone(), c.ty.clone()))
         .collect();
     for (base_name, elem_ty) in &auto_expand_base_names {
         col_types
@@ -3582,7 +3495,7 @@ fn build_enum_reader(
     }
 
     for (base_name, elem_ty) in &auto_expand_base_names {
-        let cols_var = format_ident!("__aev_{}", base_name.replace('-', "_"));
+        let cols_var = format_ident!("__aev_{}", names.ident(base_name));
         let opt_elem_ty: syn::Type = syn::parse_quote!(::core::option::Option<#elem_ty>);
         extracts.push(quote! {
             let mut #cols_var: ::std::vec::Vec<::std::vec::Vec<#opt_elem_ty>> = {
@@ -3629,7 +3542,7 @@ fn build_enum_reader(
                 let inner_ty = &data.inner_ty;
                 let base = &data.base_name;
                 let (prefix_lit, belongs, strip) = super::nested_reader(base, inner_ty, data.bare);
-                let vec_var = format_ident!("__sf_{}", data.base_name.replace('-', "_"));
+                let vec_var = format_ident!("__sf_{}", names.ident(&data.base_name));
 
                 // Collect the variant names that contribute this field (for the mask).
                 let contributing_variant_names: Vec<String> = variant_infos
@@ -3776,9 +3689,10 @@ fn build_enum_reader(
             {
                 let keys_name = format!("{}_keys", data.base_name);
                 let vals_name = format!("{}_values", data.base_name);
-                let keys_var = format_ident!("__mapcol_{}_keys", data.base_name.replace('-', "_"));
+                let keys_var =
+                    format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "keys"));
                 let vals_var =
-                    format_ident!("__mapcol_{}_values", data.base_name.replace('-', "_"));
+                    format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
                 extracts.push(emit_map_col_extract(&keys_var, &keys_name, &data.key_ty));
                 extracts.push(emit_map_col_extract(&vals_var, &vals_name, &data.val_ty));
             }
@@ -3796,10 +3710,9 @@ fn build_enum_reader(
         let variant_ident = &vi.name;
 
         let arm_body = |take: bool| -> TokenStream {
-            let values = vi
-                .fields
-                .iter()
-                .map(|erf| enum_reader_field_value(erf, &variant_name_str, take, &col_types));
+            let values = vi.fields.iter().map(|erf| {
+                enum_reader_field_value(erf, &variant_name_str, take, &col_types, names)
+            });
             match vi.shape {
                 VariantShape::Named => {
                     let names = vi.fields.iter().map(|erf| erf.rust_name());

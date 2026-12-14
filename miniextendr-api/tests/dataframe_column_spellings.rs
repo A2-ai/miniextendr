@@ -1,10 +1,11 @@
-//! Generated tag columns and equivalent standard-library field spellings.
+//! Generated tag columns, R labels and the Rust spellings of column names and types.
 extern crate alloc;
 mod r_test_utils;
 
 use miniextendr_api::dataframe::{
-    DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
+    ColumnarFrame, DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
 };
+use miniextendr_api::markers::{DataFramePayloadFields, FrameColumn};
 use miniextendr_api::{DataFrameRow, TryFromSexp};
 
 /// No payload column is available to infer the length.
@@ -30,6 +31,218 @@ fn tag_only_struct_keeps_its_row_count() {
             check(rows.clone().into_dataframe_par().unwrap());
             check(rows.into_dataframe().unwrap());
         }
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+#[dataframe(name = "Readings")]
+pub struct Reading {
+    #[dataframe(rename = "a.b")]
+    left: i32,
+    a_b: i32,
+    #[dataframe(rename = "self")]
+    own: String,
+    #[dataframe(rename = "gen")]
+    generation: i32,
+    #[dataframe(rename = "r#gen")]
+    literal: i32,
+    #[dataframe(rename = " \"{m/s}\" \\ ")]
+    speed: i32,
+    __mx_column_0: i32,
+}
+
+#[test]
+fn r_labels_do_not_capture_real_companion_fields() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![Reading {
+            left: 1,
+            a_b: 2,
+            own: "here".into(),
+            generation: 3,
+            literal: 4,
+            speed: 5,
+            __mx_column_0: 6,
+        }];
+        let labels = [
+            "a.b",
+            "a_b",
+            "self",
+            "gen",
+            "r#gen",
+            " \"{m/s}\" \\ ",
+            "__mx_column_0",
+        ];
+        assert_eq!(Reading::FIELDS, labels);
+        let columns = Readings::from_rows(rows.clone());
+        assert_eq!(columns.a_b, [2]);
+        assert_eq!(columns.r#gen, [3]);
+        assert_eq!(columns.__mx_column_0, [6]);
+        assert_eq!(columns.into_rows(), rows);
+        for frame in [
+            rows.clone().into_dataframe().unwrap(),
+            rows.as_slice().into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.clone().into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(frame.names().unwrap(), labels);
+            assert_eq!(Vec::<Reading>::from_dataframe(*frame).unwrap(), rows);
+        }
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+#[dataframe(tag = "row kind")]
+pub enum Measure {
+    Pair {
+        #[dataframe(rename = "a.b")]
+        values: [i32; 2],
+        a_b: i32,
+        #[dataframe(rename = "_tag")]
+        tag_id: i32,
+    },
+    Separate(
+        #[dataframe(rename = "a.b_1")] i32,
+        #[dataframe(rename = "a.b_2")] i32,
+        #[dataframe(rename = "a_b")] i32,
+        #[dataframe(rename = "_tag")] i32,
+    ),
+}
+
+#[test]
+fn enum_variants_align_on_the_final_label_and_split_in_field_order() {
+    r_test_utils::with_r_thread(|| {
+        let rows = vec![
+            Measure::Pair {
+                values: [1, 2],
+                a_b: 3,
+                tag_id: 7,
+            },
+            Measure::Separate(4, 5, 6, 8),
+        ];
+        assert_eq!(Measure::TAG, "row kind");
+        for frame in [
+            rows.clone().into_dataframe().unwrap(),
+            rows.as_slice().into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.clone().into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(
+                frame.names().unwrap(),
+                ["row kind", "a.b_1", "a.b_2", "a_b", "_tag"]
+            );
+            assert_eq!(frame.column::<Vec<i32>>("a.b_2").unwrap(), [2, 5]);
+            assert_eq!(Vec::<Measure>::from_dataframe(*frame).unwrap(), rows);
+            #[cfg(feature = "rayon")]
+            assert_eq!(Vec::<Measure>::from_dataframe_par(*frame).unwrap(), rows);
+        }
+        let DataFrameShape::PerVariantList(parts) = rows.into_dataframe_split() else {
+            panic!("expected a frame for each variant");
+        };
+        assert_eq!(parts.len(), 2);
+        for (_, part) in parts {
+            assert_eq!(part.names().unwrap(), ["a.b_1", "a.b_2", "a_b", "_tag"]);
+        }
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+pub struct Item {
+    #[dataframe(rename = "unit.cost")]
+    cost: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+pub struct Cart {
+    #[dataframe(rename = "line item")]
+    item: Item,
+    #[dataframe(rename = "price.usd", width = 2)]
+    prices: Vec<i32>,
+    #[dataframe(rename = "tax %", expand)]
+    rates: Vec<i32>,
+    #[dataframe(rename = "key map")]
+    codes: std::collections::BTreeMap<i32, i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+#[dataframe(tag = "cart type")]
+pub enum Sale {
+    Order {
+        #[dataframe(rename = "line item")]
+        item: Item,
+        #[dataframe(rename = "price.usd", width = 2)]
+        prices: Vec<i32>,
+        #[dataframe(rename = "tax %", expand)]
+        rates: Vec<i32>,
+        #[dataframe(rename = "key map")]
+        codes: std::collections::BTreeMap<i32, i32>,
+    },
+}
+
+#[test]
+fn suffixed_and_nested_labels_survive_both_reader_and_split_paths() {
+    r_test_utils::with_r_thread(|| {
+        let cart = Cart {
+            item: Item { cost: 50 },
+            prices: vec![7],
+            rates: vec![8, 9],
+            codes: [(6, 2)].into(),
+        };
+        let labels = [
+            "line item_unit.cost",
+            "price.usd_1",
+            "price.usd_2",
+            "tax %_1",
+            "tax %_2",
+            "key map_keys",
+            "key map_values",
+        ];
+        for frame in [
+            vec![cart.clone()].into_dataframe().unwrap(),
+            std::slice::from_ref(&cart).into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            vec![cart.clone()].into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(frame.names().unwrap(), labels);
+            assert_eq!(
+                Vec::<Cart>::from_dataframe(*frame).unwrap(),
+                std::slice::from_ref(&cart)
+            );
+        }
+        for metadata in [Cart::COLUMNS, Sale::COLUMNS] {
+            assert!(
+                metadata
+                    .iter()
+                    .any(|c| matches!(c, FrameColumn::Expanded("tax %_")))
+            );
+            assert!(
+                metadata
+                    .iter()
+                    .any(|c| matches!(c, FrameColumn::Nested("line item_", _)))
+            );
+            assert!(
+                metadata
+                    .iter()
+                    .any(|c| matches!(c, FrameColumn::Name("key map_keys")))
+            );
+        }
+        let rows = vec![Sale::Order {
+            item: cart.item,
+            prices: cart.prices,
+            rates: cart.rates,
+            codes: cart.codes,
+        }];
+        for frame in [
+            rows.clone().into_dataframe().unwrap(),
+            rows.as_slice().into_dataframe().unwrap(),
+            #[cfg(feature = "rayon")]
+            rows.clone().into_dataframe_par().unwrap(),
+        ] {
+            assert_eq!(Vec::<Sale>::from_dataframe(*frame).unwrap(), rows);
+        }
+        let DataFrameShape::Bare(part) = rows.into_dataframe_split() else {
+            panic!("a single-variant enum splits to a bare frame");
+        };
+        assert_eq!(part.names().unwrap(), labels);
     });
 }
 

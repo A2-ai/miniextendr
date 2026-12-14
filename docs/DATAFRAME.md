@@ -452,6 +452,17 @@ struct Row {
 | `unnest` | Alias for `expand` | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
 | `width = N` | Pin expansion width (truncates longer vecs/slices) | `Vec<T>`, `Box<[T]>`, `&[T]` |
 
+`rename` and `tag` take R column labels. Any nonempty string without a NUL
+byte works, including spaces, dots and quotes. For example, fields named
+`a_b` and `#[dataframe(rename = "a.b")] value` produce two distinct
+columns, `df[["a_b"]]` and `df[["a.b"]]`. Enum variants share a column when
+their final labels match, including expansion suffixes such as `a.b_1`.
+
+The Rust companion keeps a label as its field name when Rust permits it,
+using raw identifiers for keywords such as `r#gen`. Other labels get
+generated Rust field names. These also avoid an enum companion's `_tag`
+field when a tag is present. Use the original labels in R.
+
 Use `datetime` on its own or with `rename`. Combining it with `as_list`, `as_factor`, `expand`, `unnest` or `width` is a compile error. The derive also rejects `as_list` with expansion or a fixed width.
 
 **Round-tripping:** fixed-width and auto-expanded fields are read by regrouping
@@ -870,7 +881,8 @@ pub enum Reading {
 }
 ```
 
-`name` sets the companion type, which defaults to `ReadingDataFrame` here.
+`name` sets the Rust companion type and must be a Rust identifier. The
+default here is `ReadingDataFrame`.
 The `kind` column contains `"Count"` or `"Label"`. On a struct, `tag` fills
 the column with the struct name. The `value` column holds strings for both
 variants because of `conflicts = "string"`. Enum rows already align by field

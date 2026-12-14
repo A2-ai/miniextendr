@@ -1,0 +1,17 @@
+error: expected a Rust identifier for the companion data frame type
+ --> tests/ui/derive_dataframe_labels.rs:4:20
+  |
+4 | #[dataframe(name = "Bad-Name")]
+  |                    ^^^^^^^^^^
+
+error: a data frame column name must be nonempty and contain no NUL bytes
+  --> tests/ui/derive_dataframe_labels.rs:11:26
+   |
+11 |     #[dataframe(rename = "")]
+   |                          ^^
+
+error: a data frame column name must be nonempty and contain no NUL bytes
+  --> tests/ui/derive_dataframe_labels.rs:16:19
+   |
+16 | #[dataframe(tag = "row\0kind")]
+   |                   ^^^^^^^^^^^
