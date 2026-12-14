@@ -31,6 +31,11 @@
 #' never ships in the tarball. An `AGENTS.md` stub is
 #' written only if the file does not already exist -- it is user-owned content.
 #'
+#' When [create_miniextendr_monorepo()] or [use_miniextendr()] installs
+#' skills in a monorepo, `.agents/skills/MONOREPO.md` maps the package paths
+#' to the workspace. An `AGENTS.md` in the R package points back to the
+#' workspace instructions. These notes are yours to edit and survive refreshes.
+#'
 #' @param path Path to the project root, or `"."` to use the current directory.
 #'   For monorepo layouts call this at the workspace root (where agents run),
 #'   not inside the R package subdirectory.
@@ -130,26 +135,96 @@ replace_miniextendr_skills <- function(root, skills = project_skills(root)) {
   invisible()
 }
 
+#' Install workspace skills and explain package-relative paths
+#'
+#' @param pkg Package directory relative to the workspace root.
+#' @param manifest Absolute path to the core library's Cargo.toml.
+#' @param entry Absolute path to the core library source.
+#' @return Invisibly `TRUE` after installing the skills and any missing notes.
+#' @keywords internal
+install_monorepo_skills <- function(pkg, manifest, entry) {
+  root <- usethis::proj_get()
+  replace_miniextendr_skills(root)
+
+  # Both paths come from the selected library. A workspace member can live
+  # at the root or in a directory whose name differs from the crate name.
+  manifest <- fs::path_rel(manifest, start = root)
+  entry <- fs::path_rel(entry, start = root)
+  run_r <- c(
+    "Start R at the workspace root so its `.Rprofile` can activate the rv library.",
+    sprintf("Build the R package with `minirextendr::miniextendr_build(path = %s)`.",
+            encodeString(pkg, quote = '"'))
+  )
+
+  write_agent_note(".agents/skills/MONOREPO.md", c(
+    "# Workspace paths for the miniextendr skills",
+    "",
+    sprintf("The skills give paths relative to the R package in `%s/`.", pkg),
+    "From the workspace root, use the following paths.",
+    "",
+    sprintf("- `DESCRIPTION` is `%s/DESCRIPTION`", pkg),
+    sprintf("- `./configure` is `%s/configure`", pkg),
+    sprintf("- `src/rust/lib.rs` is `%s/src/rust/lib.rs`", pkg),
+    sprintf("- `inst/` is `%s/inst/`", pkg),
+    "",
+    sprintf("The Rust core uses `%s` and its library source is `%s`.", manifest, entry),
+    "",
+    run_r
+  ))
+  up <- fs::path_rel(root, start = file.path(root, pkg))
+  write_agent_note(file.path(pkg, "AGENTS.md"), c(
+    "# R package guidance",
+    "",
+    sprintf("Follow the [workspace instructions](%s/AGENTS.md).", up),
+    sprintf("See the [skill path guide](%s/.agents/skills/MONOREPO.md).", up),
+    "",
+    run_r
+  ))
+  write_agents_md_stub(pkg)
+  invisible(TRUE)
+}
+
+#' Create an agent note without replacing local instructions
+#'
+#' @param path Path relative to the active project.
+#' @param lines Markdown lines to write.
+#' @return Invisibly `TRUE` for a new file, `FALSE` for an existing path.
+#' @keywords internal
+write_agent_note <- function(path, lines) {
+  dest <- usethis::proj_path(path)
+  if (file.exists(dest) || fs::link_exists(dest)) {
+    cli::cli_alert_info("{.path {path}} already exists, leaving it unchanged")
+    return(invisible(FALSE))
+  }
+  writeLines(lines, dest)
+  bullet_created(path)
+  invisible(TRUE)
+}
+
 #' Write the AGENTS.md stub if absent
 #'
 #' AGENTS.md is user-owned once created, so this never overwrites.
 #'
+#' @param rpkg_name The R package subdirectory in a monorepo, or `NULL` for
+#'   a standalone package.
 #' @return Invisibly, `TRUE` if the active project's `AGENTS.md` was
 #'   written, `FALSE` if it already existed.
 #' @keywords internal
-write_agents_md_stub <- function() {
-  agents_path <- usethis::proj_path("AGENTS.md")
-  if (fs::file_exists(agents_path)) {
-    cli::cli_alert_info("{.path AGENTS.md} already exists, leaving it unchanged")
-    return(invisible(FALSE))
-  }
-  writeLines(
+write_agents_md_stub <- function(rpkg_name = NULL) {
+  arg <- if (is.null(rpkg_name)) "" else paste0("path = ", encodeString(rpkg_name, quote = '"'))
+  write_agent_note(
+    "AGENTS.md",
     c(
       "# Agent notes",
       "",
       "This R package has a Rust backend built with the",
       "[miniextendr](https://a2-ai.github.io/miniextendr) framework.",
       "",
+      if (!is.null(rpkg_name)) c(
+        sprintf("The skills use paths relative to `%s/`.", rpkg_name),
+        "Start R at the workspace root. See the [skill path guide](.agents/skills/MONOREPO.md).",
+        ""
+      ),
       "Task-specific context lives in `.agents/skills/miniextendr-*/SKILL.md`",
       "(build pipeline, type conversions, class systems, data.frames,",
       "parallelism, debugging, releasing). Start with",
@@ -158,16 +233,13 @@ write_agents_md_stub <- function() {
       "",
       "Ground rules:",
       "",
-      "- Rebuild after Rust changes with `minirextendr::miniextendr_build()`.",
+      sprintf("- Rebuild after Rust changes with `minirextendr::miniextendr_build(%s)`.", arg),
       "  A native install generates the R wrappers when it links the library.",
       "  The build helper also runs roxygen2 before installation so changes to",
       "  exports and help pages reach `NAMESPACE` and `man/`.",
       "- Never hand-edit generated files (`R/*-wrappers.R`, `src/Makevars`,",
       "  `configure`, `src/rust/wasm_registry.rs`).",
-      "- `minirextendr::miniextendr_doctor()` diagnoses most broken states."
-    ),
-    agents_path
+      sprintf("- `minirextendr::miniextendr_doctor(%s)` diagnoses most broken states.", arg)
+    )
   )
-  bullet_created("AGENTS.md")
-  invisible(TRUE)
 }

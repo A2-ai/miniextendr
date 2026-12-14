@@ -4,7 +4,11 @@
 \alias{write_agents_md_stub}
 \title{Write the AGENTS.md stub if absent}
 \usage{
-write_agents_md_stub()
+write_agents_md_stub(rpkg_name = NULL)
+}
+\arguments{
+\item{rpkg_name}{The R package subdirectory in a monorepo, or \code{NULL} for
+a standalone package.}
 }
 \value{
 Invisibly, \code{TRUE} if the active project's \code{AGENTS.md} was

@@ -44,4 +44,9 @@ When the project root is an R package (a \code{DESCRIPTION} is present),
 \verb{.agents/} and \code{AGENTS.md} are added to \code{.Rbuildignore} so agent guidance
 never ships in the tarball. An \code{AGENTS.md} stub is
 written only if the file does not already exist -- it is user-owned content.
+
+When \code{\link[=create_miniextendr_monorepo]{create_miniextendr_monorepo()}} or \code{\link[=use_miniextendr]{use_miniextendr()}} installs
+skills in a monorepo, \code{.agents/skills/MONOREPO.md} maps the package paths
+to the workspace. An \code{AGENTS.md} in the R package points back to the
+workspace instructions. These notes are yours to edit and survive refreshes.
 }
