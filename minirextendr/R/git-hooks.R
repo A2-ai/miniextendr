@@ -58,10 +58,12 @@ miniextendr_hook_marker <- "miniextendr_pre_commit\\(\\)|miniextendr_post_merge\
 #' @param force If `TRUE`, replaces an existing miniextendr hook section with
 #'   the current version from minirextendr. Useful after upgrading minirextendr.
 #'   Default is `FALSE` (skip if already installed).
+#' @param merge_drivers Also opt in to [use_miniextendr_merge_drivers()].
+#'   This is independent of the hooks and disabled by default.
 #' @return Invisibly returns `TRUE` if any hooks were installed or updated.
 #' @export
 use_miniextendr_git_hooks <- function(path = ".", hooks = miniextendr_hook_names,
-                                      force = FALSE) {
+                                      force = FALSE, merge_drivers = FALSE) {
   with_project(path, package = FALSE)
   changed <- FALSE
 
@@ -71,6 +73,8 @@ use_miniextendr_git_hooks <- function(path = ".", hooks = miniextendr_hook_names
     cli::cli_alert_warning("No git repository found for {.path {proj_dir}}. Initialize git first with {.code usethis::use_git()}.")
     return(invisible(FALSE))
   }
+
+  if (merge_drivers) use_miniextendr_merge_drivers(proj_dir)
 
   if (!dir.exists(hooks_dir)) {
     dir.create(hooks_dir, recursive = TRUE)

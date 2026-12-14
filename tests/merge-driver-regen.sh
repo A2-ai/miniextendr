@@ -90,6 +90,8 @@ make_repo() { # <dir> <feature libc version>
     cp "$root/tests/cross-package/$pkg/.gitattributes" "tests/cross-package/$pkg/.gitattributes"
   done
   cp "$root/scripts/merge-driver-regen.sh" scripts/
+  mkdir -p minirextendr/inst
+  cp "$root/minirextendr/inst/merge-driver-regen.sh" minirextendr/inst/
   write_lock rpkg/src/rust/Cargo.lock "$sha_base" 0.2.170
   printf 'export(a)\n' > rpkg/NAMESPACE
   printf 'a <- function() NULL\n' > "$cross_wrappers"
@@ -198,6 +200,15 @@ check "Cargo.lock is not listed for regeneration" not_listed rpkg/src/rust/Cargo
 no_lock_line() { ! grep -q 'mx-regen: kept .*Cargo.lock' "$tmp/rebase.log"; }
 check "the driver claims no kept side of a conflicted Cargo.lock" no_lock_line
 git rebase --abort
+# The maintainer re-stamp handles only pins, even for source-free packages.
+for n in 1 2 3; do
+  printf '[[package]]\nname = "local"\nversion = "1.0.%s"\n' "$n" > "$n"
+done
+local_version_stops() {
+  ! sh scripts/merge-driver-regen.sh 1 2 3 7 rpkg/src/rust/Cargo.lock
+}
+check "maintainer lock conflicts in local versions stay manual" local_version_stops
+check "local version conflict has markers" has_markers 2
 cd "$root"
 # endregion
 

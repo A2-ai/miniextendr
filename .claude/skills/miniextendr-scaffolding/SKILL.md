@@ -83,6 +83,23 @@ updates.
 
 After scaffolding, the user runs `bash ./configure && R CMD INSTALL .` to build.
 
+### Merging generated files
+
+Only on explicit opt-in, install `minirextendr::use_miniextendr_merge_drivers()`
+at the package root or pass `subdir = "rpkg"` from the workspace. Review
+and commit both Cargo locks when there is a separate root workspace.
+The Git common directory holds the driver and attributes for all linked
+worktrees, including older branches. Each worktree has its own queue.
+
+On rebase the driver keeps upstream generated files. Intermediate commits
+can be stale and generated-only commits can drop out. Resolve source and
+dependency conflicts, then run `minirextendr::regenerate_merged()` from
+the package directory in that worktree. Check `rv.lock` against the
+incoming copies in `$(git rev-parse --git-dir)/mx-regen-saved/` because
+`rv sync` can reuse current pins. Review generated files before committing.
+A failed step retains the queue. Use `minirextendr::miniextendr_doctor()`
+to check the driver and repeat setup to refresh it.
+
 ### Upgrading an existing package
 
 `upgrade_miniextendr_package()` in `minirextendr/R/upgrade.R` overwrites all
