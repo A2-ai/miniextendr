@@ -181,6 +181,59 @@ An enum also supports `rows.as_slice().into_dataframe_split()` and
 `(&rows).into_dataframe_split()`. The partitions own their contents.
 You can keep using the rows or drop them before returning the frames to R.
 
+## Rows from another crate
+
+Put `#[dataframe(remote = "path::Type")]` on a local definition that
+describes the public fields of a dependency's row type. Call the two
+conversion methods on that definition. Rust's orphan rule prevents a
+downstream crate from implementing the framework's traits directly on a
+dependency's type.
+
+For example, the `num-complex` crate's `Complex<f64>` exposes `re` and
+`im`. To return them as separate numeric columns, use this definition
+in a package that depends on `num-complex`.
+
+```rust
+use miniextendr_api::{BuiltDataFrame, DataFrameRow, miniextendr};
+use num_complex::Complex;
+
+#[derive(DataFrameRow)]
+#[dataframe(remote = "num_complex::Complex<f64>")]
+struct Coefficient {
+    #[dataframe(rename = "real.part")]
+    re: f64,
+    im: f64,
+}
+
+#[miniextendr]
+pub fn coefficients() -> BuiltDataFrame {
+    let rows = vec![Complex::new(1.0, -2.0), Complex::new(3.0, 4.0)];
+    Coefficient::from_remote(rows).unwrap()
+}
+```
+
+Use `Coefficient::from_remote_ref(&rows)?` to keep the input.
+Both methods return `Result<BuiltDataFrame, DataFrameError>` and fill
+the columns directly, without allocating a vector of local rows. The
+borrowed method requires the same field bounds as the borrowed
+row conversions above. The resulting frame owns its R columns. A struct
+tag uses the local definition's name. Enum tags use variant names.
+
+The local definition can be a named or tuple struct or an enum. Include
+every field and variant, even a field marked `skip`. Named fields match
+by Rust name, tuple fields by position. The local definition chooses
+column order and R labels. Rust checks the complete shape and field
+types when compiling the derive. Supply concrete type arguments in
+the path. For borrowed fields, declare the matching lifetimes on the
+definition, for example `#[dataframe(remote = "std::ops::Range<&'a str>")]`
+on a `struct Labels<'a>` with `start: &'a str` and `end: &'a str`.
+
+The remote type must allow exhaustive matching and moving its fields.
+For private fields, a non-exhaustive type or a type whose destructor
+prevents those moves, use the dependency's getters to construct ordinary
+local rows. The regular local row conversions remain available. A
+reader, where supported, reads the local definition.
+
 ## The `DataFrame` view and `BuiltDataFrame` handle
 
 `DataFrame` is a validated, cheap `Copy` view over a bare SEXP. It has no GC

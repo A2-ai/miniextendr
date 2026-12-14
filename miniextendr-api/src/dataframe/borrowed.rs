@@ -95,7 +95,7 @@ impl<T: DataFrameRowBorrow> ColumnSource for Vec<&T> {
 
 /// Root a freshly assembled column list as a [`BuiltDataFrame`], refusing the
 /// unclassed list the column engine returns for unnamed columns.
-fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
+pub fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
     let sexp = list.as_sexp();
     if !sexp.is_data_frame() {
         return Err(DataFrameError::UnnamedColumns);
