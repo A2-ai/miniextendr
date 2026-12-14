@@ -212,7 +212,8 @@ pub use crate::dataframe::ColumnSource;
 ///
 /// Must be called on the R main thread. `src` must be a valid SEXP of length
 /// `>= present_idx.len()`, kept reachable by the caller across this call.
-/// `n_rows` must equal the total row count of the parent data frame.
+/// `n_rows` must equal the total row count of the parent data frame and fit
+/// in an R vector length. Every destination in `present_idx` must be below it.
 #[doc(hidden)]
 pub unsafe fn scatter_column(
     src: crate::SEXP,
@@ -231,34 +232,28 @@ pub unsafe fn scatter_column(
             SEXPTYPE::RAWSXP => scatter_native::<u8>(src, present_idx, n_rows),
             SEXPTYPE::CPLXSXP => scatter_native::<Rcomplex>(src, present_idx, n_rows),
             SEXPTYPE::STRSXP => {
-                let out = crate::sys::Rf_allocVector(SEXPTYPE::STRSXP, n_rows as isize);
-                // Write-barriered CHARSXP-pointer array — fill NA_character_, then
-                // scatter present cells element-by-element.
+                // ALTREP element reads can allocate while the result is being filled.
+                let out = crate::OwnedProtect::new(crate::SEXP::alloc_strsxp(n_rows as isize));
                 for i in 0..(n_rows as isize) {
                     out.set_string_elt(i, crate::SEXP::na_string());
                 }
                 for (pi, &row_i) in present_idx.iter().enumerate() {
                     out.set_string_elt(row_i as isize, src.string_elt(pi as isize));
                 }
-                out
-            }
-            SEXPTYPE::VECSXP => {
-                let out = crate::sys::Rf_allocVector(SEXPTYPE::VECSXP, n_rows as isize);
-                // Write-barriered SEXP-pointer array. R_NilValue fill is automatic
-                // (Rf_allocVector zero-initialises VECSXP slots).
-                for (pi, &row_i) in present_idx.iter().enumerate() {
-                    out.set_vector_elt(row_i as isize, src.vector_elt(pi as isize));
-                }
-                out
+                *out
             }
             _ => {
-                // Unknown/unsupported type — produce a VECSXP list-column.
-                // Cells for absent rows remain R_NilValue.
-                let out = crate::sys::Rf_allocVector(SEXPTYPE::VECSXP, n_rows as isize);
+                // VECSXP starts filled with R_NilValue. An ALTREP list can
+                // allocate a fresh value on every read, just like ALTSTRING.
+                let out = crate::OwnedProtect::new(crate::SEXP::alloc_list(n_rows as isize));
                 for (pi, &row_i) in present_idx.iter().enumerate() {
                     out.set_vector_elt(row_i as isize, src.vector_elt(pi as isize));
                 }
-                return out;
+                if src.type_of() != SEXPTYPE::VECSXP {
+                    // The fallback list does not inherit the source attributes.
+                    return *out;
+                }
+                *out
             }
         };
         // Copying the attributes allocates, so root `out` until it returns.
@@ -373,24 +368,22 @@ pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SE
             SEXPTYPE::LGLSXP => gather_native::<RLogical>(src, idx),
             SEXPTYPE::RAWSXP => gather_native::<u8>(src, idx),
             SEXPTYPE::CPLXSXP => gather_native::<Rcomplex>(src, idx),
-            SEXPTYPE::STRSXP => {
-                // Write-barriered CHARSXP-pointer array — copy element-by-element.
-                // Reading an ALTREP string element can allocate while the gather is in progress.
-                let out = crate::OwnedProtect::new(crate::SEXP::alloc_strsxp(
-                    isize::try_from(idx.len()).expect("row count exceeds R's vector length limit"),
-                ));
-                for (j, &row_i) in idx.iter().enumerate() {
-                    out.set_string_elt(j as isize, src.string_elt(row_i as isize));
+            ty @ (SEXPTYPE::STRSXP | SEXPTYPE::VECSXP) => {
+                // Both ALTSTRING and ALTLIST can allocate on every read.
+                // A slice of usize takes at least one byte per element, so
+                // its length fits in isize. Source indices fit by contract.
+                let len = isize::try_from(idx.len()).expect("slice length fits isize");
+                let out = crate::OwnedProtect::new(crate::sys::Rf_allocVector(ty, len));
+                if ty == SEXPTYPE::STRSXP {
+                    for (j, &row_i) in (0..len).zip(idx) {
+                        out.set_string_elt(j, src.string_elt(row_i as isize));
+                    }
+                } else {
+                    for (j, &row_i) in (0..len).zip(idx) {
+                        out.set_vector_elt(j, src.vector_elt(row_i as isize));
+                    }
                 }
                 *out
-            }
-            SEXPTYPE::VECSXP => {
-                // Write-barriered SEXP-pointer array (list-column) — element-by-element.
-                let out = crate::sys::Rf_allocVector(SEXPTYPE::VECSXP, idx.len() as isize);
-                for (j, &row_i) in idx.iter().enumerate() {
-                    out.set_vector_elt(j as isize, src.vector_elt(row_i as isize));
-                }
-                out
             }
             _ => {
                 // Unknown SEXPTYPE: fall back to a logical NA column of the right length.
