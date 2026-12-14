@@ -182,6 +182,7 @@ mod class_system_matrix;
 mod classed_result_tests;
 mod coerce_input_tests;
 mod coerce_tests;
+mod coerced_source_tests;
 mod collect_tests;
 #[cfg(feature = "serde")]
 mod columnar_flatten_enum_tests;
