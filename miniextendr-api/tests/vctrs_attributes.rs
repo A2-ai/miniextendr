@@ -107,3 +107,49 @@ fn list_derive_keeps_the_payload_for_its_size_and_construction() {
         assert_eq!(output.vector_elt(1).as_slice::<i32>(), &[7]);
     });
 }
+
+#[derive(Vctrs)]
+#[vctrs(
+    class = "measurement",
+    base = "record",
+    extends = "point",
+    extends = "sample"
+)]
+struct Measurement {
+    #[vctrs(data)]
+    value: Vec<f64>,
+    r#type: Vec<i32>,
+    #[vctrs(skip)]
+    _cache: (),
+}
+
+#[test]
+fn record_derive_keeps_parent_order_and_private_field_names() {
+    use miniextendr_api::TryFromSexp;
+
+    r_test_utils::with_r_thread(|| {
+        let make = || {
+            Preserved::new(
+                Measurement {
+                    value: vec![1.0, 3.0],
+                    r#type: vec![2, 4],
+                    _cache: (),
+                }
+                .into_vctrs()
+                .unwrap(),
+            )
+        };
+        let first = with_gctorture(make);
+        first.get_names().set_string_elt(0, SEXP::charsxp("edited"));
+        let next = with_gctorture(make);
+        assert_eq!(
+            Vec::<String>::try_from_sexp(next.get_names()).unwrap(),
+            ["value", "type"]
+        );
+        assert_eq!(
+            Vec::<String>::try_from_sexp(next.get_class()).unwrap(),
+            ["measurement", "point", "sample", "vctrs_rcrd", "vctrs_vctr"]
+        );
+        assert_eq!(Measurement::additional_classes(), ["point", "sample"]);
+    });
+}

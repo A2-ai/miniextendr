@@ -135,8 +135,7 @@ impl NamedListBuilder {
         };
         let row_names = Preserved::new(row_names);
         self.values.set_row_names(row_names.as_sexp());
-        let class = Preserved::new("data.frame");
-        self.values.set_class(class.as_sexp());
+        list.set_data_frame_class();
         // SAFETY: equal lengths, names and valid row.names/class set above;
         // the frame takes the list's root over.
         Ok(unsafe { BuiltDataFrame::from_root(self.values) })

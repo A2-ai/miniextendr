@@ -1061,27 +1061,9 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     // Find data field for IntoVctrs
     let data_field = fields.iter().find(|f| f.attrs.is_data);
 
-    // Class slice passed to new_vctr/new_rcrd/new_list_of. Without `extends` this
-    // is the unchanged `&[CLASS_NAME]`; with `extends` it concatenates the
-    // parent classes (CLASS_NAME first, then each parent) so the constructed
-    // class vector matches the R-side `r_class_vector` ordering.
-    let (class_slice_binding, class_slice_expr) = if extends.is_empty() {
-        (
-            TokenStream::new(),
-            quote! { &[<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME] },
-        )
-    } else {
-        (
-            quote! {
-                let __mx_extra = <Self as ::miniextendr_api::vctrs::VctrsClass>::additional_classes();
-                let __mx_classes = ::core::iter::Iterator::chain(
-                    ::core::iter::once(<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME),
-                    ::core::iter::Iterator::copied(__mx_extra.iter()),
-                );
-                let __class: ::std::vec::Vec<&'static str> = ::core::iter::Iterator::collect(__mx_classes);
-            },
-            quote! { &__class },
-        )
+    // The derive already knows the parent classes in R dispatch order.
+    let class_slice_expr = quote! {
+        &[<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME #(, #extends)*]
     };
 
     // Generate IntoVctrs implementation if data field is marked
@@ -1101,34 +1083,28 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                     .iter()
                     .map(|f| crate::naming::ident_name(&f.ident))
                     .collect();
-                let field_idents: Vec<_> = record_fields.iter().map(|f| &f.ident).collect();
+                let values: Vec<_> = record_fields
+                    .iter()
+                    .map(|field| {
+                        let name = &field.ident;
+                        quote! { self.#name }
+                    })
+                    .collect();
+                let fields = crate::list_macro::fixed_list(
+                    TokenStream::new(),
+                    &values,
+                    Some(&field_names),
+                    None,
+                );
 
                 quote! {
                     impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
                             #rooted_attrs
-                            #class_slice_binding
 
-                            // Build the fields list from pairs.
-                            // Each `into_sexp()` is rooted via `__scope.protect_raw`
-                            // so prior field SEXPs stay alive across the next
-                            // field's allocations — UAF otherwise
-                            // (reviews/2026-05-07-gctorture-audit.md).
-                            // `new_rcrd` roots the list on entry, and the scope
-                            // stays open across the call, so neither the list nor
-                            // its fields are ever unrooted across an allocation
-                            // (#1759).
-                            // SAFETY: into_vctrs runs on the R main thread.
-                            unsafe {
-                                let pairs: ::std::vec::Vec<(&str, ::miniextendr_api::SEXP)> = ::std::vec![
-                                    #( (#field_names, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(self.#field_idents))), )*
-                                ];
-                                ::miniextendr_api::vctrs::new_rcrd(
-                                    ::miniextendr_api::list::List::from_raw_pairs(pairs),
-                                    #class_slice_expr,
-                                    &attrs,
-                                )
-                            }
+                            // new_rcrd roots the list on entry. Only the literal class
+                            // slice and the borrowed attributes follow the fill.
+                            ::miniextendr_api::vctrs::new_rcrd(#fields, #class_slice_expr, &attrs)
                         }
                     }
                 }
@@ -1142,7 +1118,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                             use ::miniextendr_api::list::List;
 
                             #rooted_attrs
-                            #class_slice_binding
                             // Hold the list across its length query and construction.
                             let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
                             let list = unsafe { List::from_raw(data.get()) };
@@ -1167,7 +1142,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                     impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
                             #rooted_attrs
-                            #class_slice_binding
                             // `new_vctr` roots `data` on entry; nothing allocates in between (#1759).
                             let data = ::miniextendr_api::IntoR::into_sexp(self.#data_ident);
                             ::miniextendr_api::vctrs::new_vctr(
