@@ -17,10 +17,10 @@
 //! # Example
 //!
 //! ```ignore
-//! use miniextendr_api::typed_list::{TypedListSpec, TypedEntry, TypeSpec, validate_list};
+//! use miniextendr_api::typed_list::{TypedListSpec, TypedEntry, TypeSpec};
 //!
 //! let spec = TypedListSpec {
-//!     entries: vec![
+//!     entries: &[
 //!         TypedEntry::required("alpha", TypeSpec::Numeric(Some(4))),
 //!         TypedEntry::required("beta", TypeSpec::List(None)),
 //!         TypedEntry::optional("gamma", TypeSpec::Character(None)),
@@ -28,7 +28,7 @@
 //!     allow_extra: true,
 //! };
 //!
-//! let validated = dots.typed(spec)?;
+//! let validated = dots.typed(&spec)?;
 //! let alpha: Vec<f64> = validated.get("alpha")?;
 //! ```
 
@@ -42,19 +42,21 @@ use std::collections::HashSet;
 /// Specification for validating a typed list.
 ///
 /// Describes the expected structure of an R list, including required and
-/// optional named entries with their type constraints.
+/// optional named entries with their type constraints. [`typed_list!`](crate::typed_list!)
+/// returns a reference to a static spec. A runtime spec can borrow entries
+/// from a local array or vector for the duration of validation and use.
 #[derive(Clone, Debug)]
-pub struct TypedListSpec {
+pub struct TypedListSpec<'a> {
     /// Expected entries in the list.
-    pub entries: Vec<TypedEntry>,
+    pub entries: &'a [TypedEntry],
     /// If `false`, reject lists with named entries not in the spec.
     /// Default is `true` (allow extra fields).
     pub allow_extra: bool,
 }
 
-impl TypedListSpec {
+impl<'a> TypedListSpec<'a> {
     /// Create a new spec that allows extra fields.
-    pub fn new(entries: Vec<TypedEntry>) -> Self {
+    pub const fn new(entries: &'a [TypedEntry]) -> Self {
         Self {
             entries,
             allow_extra: true,
@@ -62,7 +64,7 @@ impl TypedListSpec {
     }
 
     /// Create a strict spec that rejects extra named fields.
-    pub fn strict(entries: Vec<TypedEntry>) -> Self {
+    pub const fn strict(entries: &'a [TypedEntry]) -> Self {
         Self {
             entries,
             allow_extra: false,
@@ -267,14 +269,15 @@ impl std::error::Error for TypedListError {}
 
 /// A validated list that matches a [`TypedListSpec`].
 ///
-/// Provides typed accessors for list elements with good error messages.
+/// Borrows the spec used to validate the list. As with [`List`], the R
+/// object must remain reachable while using this view.
 #[derive(Clone, Debug)]
-pub struct TypedList {
+pub struct TypedList<'spec> {
     inner: List,
-    spec: TypedListSpec,
+    spec: &'spec TypedListSpec<'spec>,
 }
 
-impl TypedList {
+impl<'spec> TypedList<'spec> {
     /// Get the underlying [`List`].
     #[inline]
     pub fn as_list(&self) -> List {
@@ -283,8 +286,8 @@ impl TypedList {
 
     /// Get the specification this list was validated against.
     #[inline]
-    pub fn spec(&self) -> &TypedListSpec {
-        &self.spec
+    pub fn spec(&self) -> &'spec TypedListSpec<'spec> {
+        self.spec
     }
 
     /// Get an element by name and convert to type `T`.
@@ -352,7 +355,7 @@ impl TypedList {
 
     /// Get the expected type string for a field from the spec.
     fn expected_type_for(&self, name: &str) -> String {
-        for entry in &self.spec.entries {
+        for entry in self.spec.entries {
             if entry.name == name {
                 return entry.spec.type_name();
             }
@@ -373,7 +376,10 @@ impl TypedList {
 /// - [`TypedListError::WrongLen`] if a field has the wrong length
 /// - [`TypedListError::ExtraFields`] if `allow_extra = false` and extra named fields exist
 /// - [`TypedListError::DuplicateNames`] if the list has duplicate non-empty names
-pub fn validate_list(list: List, spec: &TypedListSpec) -> Result<TypedList, TypedListError> {
+pub fn validate_list<'spec>(
+    list: List,
+    spec: &'spec TypedListSpec<'_>,
+) -> Result<TypedList<'spec>, TypedListError> {
     // Build name index and check for duplicates. Names are read with their
     // own encoding; one that is not text (marked as bytes) indexes nothing.
     let n = list.len();
@@ -392,12 +398,7 @@ pub fn validate_list(list: List, spec: &TypedListSpec) -> Result<TypedList, Type
         name_to_idx.insert(s.to_string(), i);
     }
 
-    // Validate each spec entry
-    let mut validated_names: HashSet<&str> = HashSet::with_capacity(spec.entries.len());
-
-    for entry in &spec.entries {
-        validated_names.insert(entry.name);
-
+    for entry in spec.entries {
         match name_to_idx.get(entry.name) {
             None => {
                 if !entry.optional {
@@ -415,10 +416,10 @@ pub fn validate_list(list: List, spec: &TypedListSpec) -> Result<TypedList, Type
 
     // Check for extra fields if strict mode
     if !spec.allow_extra {
+        let declared: HashSet<_> = spec.entries.iter().map(|entry| entry.name).collect();
         let extra: Vec<String> = name_to_idx
-            .keys()
-            .filter(|k| !validated_names.contains(k.as_str()))
-            .cloned()
+            .into_keys()
+            .filter(|k| !declared.contains(k.as_str()))
             .collect();
 
         if !extra.is_empty() {
@@ -426,10 +427,7 @@ pub fn validate_list(list: List, spec: &TypedListSpec) -> Result<TypedList, Type
         }
     }
 
-    Ok(TypedList {
-        inner: list,
-        spec: spec.clone(),
-    })
+    Ok(TypedList { inner: list, spec })
 }
 
 /// Validate a single element against its type spec.

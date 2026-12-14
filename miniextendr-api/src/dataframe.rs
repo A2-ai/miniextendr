@@ -476,7 +476,10 @@ impl DataFrame {
     }
 
     /// Validate the data frame's column types against a [`TypedListSpec`].
-    pub fn validate(self, spec: &TypedListSpec) -> Result<TypedList, TypedListError> {
+    pub fn validate<'spec>(
+        self,
+        spec: &'spec TypedListSpec<'_>,
+    ) -> Result<TypedList<'spec>, TypedListError> {
         validate_list(unsafe { List::from_raw(self.sexp) }, spec)
     }
     // endregion
