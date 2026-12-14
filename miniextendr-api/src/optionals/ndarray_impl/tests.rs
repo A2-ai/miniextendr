@@ -372,6 +372,35 @@ fn rndindex_reshape() {
 }
 
 #[test]
+fn rndindex_reshape_checks_empty_and_overflowing_shapes() {
+    let ints = ArrayD::<i32>::from_shape_vec(IxDyn(&[0]), vec![]).unwrap();
+    let reals = ArrayD::<f64>::from_shape_vec(IxDyn(&[0]), vec![]).unwrap();
+    // The nonzero extents multiply to 2^64, wrapping to zero in release builds.
+    for shape in [
+        vec![-1],
+        vec![0, -1],
+        vec![i32::MIN, 0],
+        vec![1 << 22, 1 << 21, 1 << 21],
+    ] {
+        assert_eq!(RNdIndex::reshape(&ints, shape.clone()), None);
+        assert_eq!(RNdIndex::reshape(&reals, shape), None);
+    }
+    for shape in [
+        vec![0, 3],
+        vec![0, 1 << 22, 1 << 21, 1 << 21],
+        vec![1 << 22, 1 << 21, 1 << 21, 0],
+    ] {
+        assert_eq!(RNdIndex::reshape(&ints, shape.clone()), Some(vec![]));
+        assert_eq!(RNdIndex::reshape(&reals, shape), Some(vec![]));
+    }
+
+    // A rank-zero shape represents one scalar.
+    let scalar = ArrayD::from_shape_vec(IxDyn(&[1]), vec![7]).unwrap();
+    assert_eq!(RNdIndex::reshape(&scalar, vec![]), Some(vec![7]));
+    assert_eq!(RNdIndex::reshape(&ints, vec![]), None);
+}
+
+#[test]
 fn rndindex_i32_impl() {
     // Test i32 implementation
     let arr = ArrayD::from_shape_vec(IxDyn(&[2, 2]), vec![1i32, 2, 3, 4]).unwrap();

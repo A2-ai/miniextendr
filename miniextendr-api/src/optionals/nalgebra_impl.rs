@@ -67,7 +67,7 @@ use crate::from_r::{SexpError, SexpLengthError, TryFromSexp};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
 use crate::into_r_error::{IntoRError, r_dimension};
-use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, Preserved, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 use nalgebra::Scalar;
 
 // region: Blanket implementations for DVector and DMatrix
@@ -956,8 +956,7 @@ where
 // enabling nalgebra matrices/vectors to operate directly on R-allocated memory.
 // This eliminates copies on both input (R → Rust) and output (Rust → R).
 //
-// GC protection uses R_PreserveObject/R_ReleaseObject (arbitrary-order release, survives
-// across .Call boundaries). Types are !Send + !Sync.
+// A Preserved root survives across .Call boundaries. Types are !Send + !Sync.
 
 use crate::from_r::SexpTypeError;
 use crate::sys;
@@ -972,7 +971,7 @@ use std::marker::PhantomData;
 ///
 /// This type wraps an R SEXP (REALSXP, INTSXP, or RAWSXP) and implements
 /// nalgebra's storage traits. The underlying data is R-allocated memory,
-/// protected from garbage collection via `R_PreserveObject`.
+/// protected from garbage collection by a [`Preserved`] root.
 ///
 /// # Zero-Copy Guarantee
 ///
@@ -991,7 +990,7 @@ use std::marker::PhantomData;
 /// If the input R vector is an ALTREP object, accessing its data pointer will
 /// trigger materialization. This is unavoidable for contiguous memory access.
 pub struct RVecStorage<T: RNativeType, R: Dim = Dyn, C: Dim = Dyn> {
-    sexp: SEXP,
+    root: Preserved,
     nrows: R,
     ncols: C,
     _marker: PhantomData<*const T>, // !Send + !Sync
@@ -1043,9 +1042,8 @@ impl<T: RNativeType> RVecStorage<T, Dyn, U1> {
             .into());
         }
         let len = sexp.len();
-        unsafe { crate::sys::R_PreserveObject(sexp) };
         Ok(Self {
-            sexp,
+            root: Preserved::new(sexp),
             nrows: Dyn(len),
             ncols: U1,
             _marker: PhantomData,
@@ -1053,7 +1051,8 @@ impl<T: RNativeType> RVecStorage<T, Dyn, U1> {
     }
 
     /// Allocate a new R vector and initialize it. `init` receives the
-    /// elements, each `NA` (`0` for raw) until it writes one.
+    /// elements, each `NA` (`0` for raw) until it writes one. The root is
+    /// released if `init` panics.
     ///
     /// # Safety
     ///
@@ -1061,7 +1060,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, U1> {
     pub unsafe fn new_vector(len: usize, init: impl FnOnce(&mut [T])) -> Self {
         let r_len = R_xlen_t::try_from(len).expect("vector length exceeds R_xlen_t");
         let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
-        unsafe { crate::sys::R_PreserveObject(sexp) };
+        let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
         let ptr = unsafe { T::dataptr_mut(sexp) };
         for i in 0..len {
@@ -1070,7 +1069,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, U1> {
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, len) };
         init(slice);
         Self {
-            sexp,
+            root,
             nrows: Dyn(len),
             ncols: U1,
             _marker: PhantomData,
@@ -1110,9 +1109,8 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
             }
             .into());
         }
-        unsafe { crate::sys::R_PreserveObject(sexp) };
         Ok(Self {
-            sexp,
+            root: Preserved::new(sexp),
             nrows: Dyn(nrows),
             ncols: Dyn(ncols),
             _marker: PhantomData,
@@ -1121,7 +1119,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
 
     /// Allocate a new R matrix and initialize it. `init` receives the
     /// elements in column-major order, each `NA` (`0` for raw) until it writes
-    /// one.
+    /// one. The root is released if `init` panics.
     ///
     /// # Safety
     ///
@@ -1132,7 +1130,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
             .expect("matrix size overflows usize");
         let r_total = R_xlen_t::try_from(total).expect("matrix length exceeds R_xlen_t");
         let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_total) };
-        unsafe { crate::sys::R_PreserveObject(sexp) };
+        let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
         let ptr = unsafe { T::dataptr_mut(sexp) };
         for i in 0..total {
@@ -1141,7 +1139,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, total) };
         init(slice);
         Self {
-            sexp,
+            root,
             nrows: Dyn(nrows),
             ncols: Dyn(ncols),
             _marker: PhantomData,
@@ -1153,13 +1151,12 @@ impl<T: RNativeType, R: Dim, C: Dim> RVecStorage<T, R, C> {
     /// Get the underlying SEXP.
     #[inline]
     pub fn as_sexp(&self) -> SEXP {
-        self.sexp
+        *self.root
     }
 
     /// Consume, transfer GC protection to the protect stack, and return the SEXP.
     pub fn into_sexp(self, scope: &crate::gc_protect::ProtectScope) -> SEXP {
-        // Drop runs → R_ReleaseObject, but sexp is now also on the protect stack.
-        unsafe { scope.protect_raw(self.sexp) }
+        unsafe { scope.protect_raw(*self.root) }
     }
 
     /// Consume, release GC protection, and return the raw SEXP.
@@ -1169,22 +1166,13 @@ impl<T: RNativeType, R: Dim, C: Dim> RVecStorage<T, R, C> {
     /// The returned SEXP is **unprotected**. The caller must either return it
     /// directly to R (`.Call` return) or protect it immediately.
     pub unsafe fn into_sexp_unprotected(self) -> SEXP {
-        let sexp = self.sexp;
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) };
-        std::mem::forget(self);
-        sexp
+        self.root.into_sexp()
     }
 
     /// Total number of elements.
     #[inline]
     fn total_len(&self) -> usize {
         self.nrows.value() * self.ncols.value()
-    }
-}
-
-impl<T: RNativeType, R: Dim, C: Dim> Drop for RVecStorage<T, R, C> {
-    fn drop(&mut self) {
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) }
     }
 }
 
@@ -1199,7 +1187,7 @@ unsafe impl<T: RNativeType, C: Dim> RawStorage<T, Dyn, C> for RVecStorage<T, Dyn
         if self.total_len() == 0 {
             std::ptr::NonNull::<T>::dangling().as_ptr()
         } else {
-            unsafe { sys::DATAPTR_RO(self.sexp).cast() }
+            unsafe { sys::DATAPTR_RO(*self.root).cast() }
         }
     }
 
@@ -1235,7 +1223,7 @@ unsafe impl<T: RNativeType, C: Dim> RawStorageMut<T, Dyn, C> for RVecStorage<T, 
         if self.total_len() == 0 {
             std::ptr::NonNull::<T>::dangling().as_ptr()
         } else {
-            unsafe { T::dataptr_mut(self.sexp) }
+            unsafe { T::dataptr_mut(*self.root) }
         }
     }
 

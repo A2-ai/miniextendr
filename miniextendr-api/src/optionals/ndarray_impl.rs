@@ -117,7 +117,7 @@ use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
 use crate::gc_protect::ProtectScope;
 use crate::into_r::IntoR;
 use crate::into_r_error::{IntoRError, r_dimension};
-use crate::{IsNA, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, Preserved, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 impl From<ndarray::ShapeError> for SexpError {
     fn from(error: ndarray::ShapeError) -> Self {
@@ -2307,8 +2307,20 @@ pub trait RNdIndex {
 
     /// Reshape the array to new dimensions (data must fit exactly).
     ///
-    /// Returns None if the total element count doesn't match.
+    /// Returns `None` if an extent is negative or the total element count
+    /// does not match. Any zero extent gives an empty shape, even if the
+    /// product of the other extents overflows.
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<Self::Elem>>;
+}
+
+fn reshape_fits(shape: &[i32], len: usize) -> bool {
+    if shape.contains(&0) {
+        return len == 0 && shape.iter().all(|&d| d >= 0);
+    }
+    shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
+        == Some(len)
 }
 
 impl RNdIndex for ArrayD<f64> {
@@ -2454,14 +2466,8 @@ impl RNdIndex for ArrayD<f64> {
         result
     }
 
-    #[allow(clippy::cast_sign_loss)]
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<f64>> {
-        let new_len: usize = new_shape.iter().map(|&d| d.max(0) as usize).product();
-        if new_len != self.len() {
-            return None;
-        }
-        // Return flattened data - reshaping is just reinterpretation
-        Some(RNdIndex::flatten(self))
+        reshape_fits(&new_shape, self.len()).then(|| RNdIndex::flatten(self))
     }
 }
 
@@ -2598,13 +2604,8 @@ impl RNdIndex for ArrayD<i32> {
         result
     }
 
-    #[allow(clippy::cast_sign_loss)]
     fn reshape(&self, new_shape: Vec<i32>) -> Option<Vec<i32>> {
-        let new_len: usize = new_shape.iter().map(|&d| d.max(0) as usize).product();
-        if new_len != self.len() {
-            return None;
-        }
-        Some(RNdIndex::flatten(self))
+        reshape_fits(&new_shape, self.len()).then(|| RNdIndex::flatten(self))
     }
 }
 
@@ -2623,7 +2624,7 @@ impl RNdIndex for ArrayD<i32> {
 ///
 /// # GC Protection
 ///
-/// Uses `R_PreserveObject` for GC protection — safe across `.Call` boundaries.
+/// A [`Preserved`] root keeps the vector alive across `.Call` boundaries.
 ///
 /// # Thread Safety
 ///
@@ -2641,7 +2642,7 @@ impl RNdIndex for ArrayD<i32> {
 /// }
 /// ```
 pub struct RndVec<T: RNativeType> {
-    sexp: SEXP,
+    root: Preserved,
     _marker: std::marker::PhantomData<*const T>,
 }
 
@@ -2659,7 +2660,7 @@ pub struct RndVec<T: RNativeType> {
 /// }
 /// ```
 pub struct RndMat<T: RNativeType> {
-    sexp: SEXP,
+    root: Preserved,
     nrow: usize,
     ncol: usize,
     _marker: std::marker::PhantomData<*const T>,
@@ -2680,15 +2681,15 @@ impl<T: RNativeType> RndVec<T> {
             }
             .into());
         }
-        unsafe { crate::sys::R_PreserveObject(sexp) };
         Ok(Self {
-            sexp,
+            root: Preserved::new(sexp),
             _marker: std::marker::PhantomData,
         })
     }
 
     /// Allocate a new R vector and initialize it. `init` receives the
-    /// elements, each `NA` (`0` for raw) until it writes one.
+    /// elements, each `NA` (`0` for raw) until it writes one. The root is
+    /// released if `init` panics.
     ///
     /// # Safety
     ///
@@ -2696,7 +2697,7 @@ impl<T: RNativeType> RndVec<T> {
     pub unsafe fn new(len: usize, init: impl FnOnce(&mut [T])) -> Self {
         let r_len = crate::R_xlen_t::try_from(len).expect("vector length exceeds R_xlen_t");
         let sexp = unsafe { crate::sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
-        unsafe { crate::sys::R_PreserveObject(sexp) };
+        let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
         let ptr = unsafe { T::dataptr_mut(sexp) };
         for i in 0..len {
@@ -2705,7 +2706,7 @@ impl<T: RNativeType> RndVec<T> {
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, len) };
         init(slice);
         Self {
-            sexp,
+            root,
             _marker: std::marker::PhantomData,
         }
     }
@@ -2725,15 +2726,15 @@ impl<T: RNativeType> RndVec<T> {
     /// Zero-copy read-only ndarray view.
     #[inline]
     pub fn view(&self) -> ArrayView1<'_, T> {
-        let slice = unsafe { self.sexp.as_slice::<T>() };
+        let slice = unsafe { self.root.as_slice::<T>() };
         ArrayView1::from(slice)
     }
 
     /// Zero-copy mutable ndarray view.
     #[inline]
     pub fn view_mut(&mut self) -> ArrayViewMut1<'_, T> {
-        let len = self.sexp.len();
-        let ptr = unsafe { T::dataptr_mut(self.sexp) };
+        let len = self.root.len();
+        let ptr = unsafe { T::dataptr_mut(*self.root) };
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, len) };
         ArrayViewMut1::from(slice)
     }
@@ -2741,7 +2742,7 @@ impl<T: RNativeType> RndVec<T> {
     /// Number of elements.
     #[inline]
     pub fn len(&self) -> usize {
-        self.sexp.len()
+        self.root.len()
     }
 
     /// Check if empty.
@@ -2753,7 +2754,7 @@ impl<T: RNativeType> RndVec<T> {
     /// Get the underlying SEXP.
     #[inline]
     pub fn as_sexp(&self) -> SEXP {
-        self.sexp
+        *self.root
     }
 
     /// Consume, transfer GC protection to the protect stack, and return the SEXP.
@@ -2761,8 +2762,7 @@ impl<T: RNativeType> RndVec<T> {
     /// The returned SEXP is protected on R's protect stack via the scope.
     /// It remains protected until the scope is dropped.
     pub fn into_sexp(self, scope: &crate::gc_protect::ProtectScope) -> SEXP {
-        // Drop runs → R_ReleaseObject, but sexp is now also on the protect stack.
-        unsafe { scope.protect_raw(self.sexp) }
+        unsafe { scope.protect_raw(*self.root) }
     }
 
     /// Consume, release GC protection, and return the raw SEXP.
@@ -2776,17 +2776,7 @@ impl<T: RNativeType> RndVec<T> {
     /// Any R allocation between this call and protection could trigger GC
     /// and collect the returned SEXP.
     pub unsafe fn into_sexp_unprotected(self) -> SEXP {
-        let sexp = self.sexp;
-        // Skip Drop (which would also call R_ReleaseObject)
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) };
-        std::mem::forget(self);
-        sexp
-    }
-}
-
-impl<T: RNativeType> Drop for RndVec<T> {
-    fn drop(&mut self) {
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) }
+        self.root.into_sexp()
     }
 }
 
@@ -2834,9 +2824,8 @@ impl<T: RNativeType> RndMat<T> {
             .into());
         }
         let (nrow, ncol) = get_matrix_dims(sexp)?;
-        unsafe { crate::sys::R_PreserveObject(sexp) };
         Ok(Self {
-            sexp,
+            root: Preserved::new(sexp),
             nrow,
             ncol,
             _marker: std::marker::PhantomData,
@@ -2845,7 +2834,7 @@ impl<T: RNativeType> RndMat<T> {
 
     /// Allocate a new R matrix and initialize it. `init` receives the
     /// elements in column-major order, each `NA` (`0` for raw) until it writes
-    /// one.
+    /// one. The root is released if `init` panics.
     ///
     /// # Safety
     ///
@@ -2858,7 +2847,7 @@ impl<T: RNativeType> RndMat<T> {
                 i32::try_from(ncol).expect("ncol exceeds i32"),
             )
         };
-        unsafe { crate::sys::R_PreserveObject(sexp) };
+        let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
         let ptr = unsafe { T::dataptr_mut(sexp) };
         let len = nrow * ncol;
@@ -2868,7 +2857,7 @@ impl<T: RNativeType> RndMat<T> {
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, len) };
         init(slice);
         Self {
-            sexp,
+            root,
             nrow,
             ncol,
             _marker: std::marker::PhantomData,
@@ -2890,14 +2879,14 @@ impl<T: RNativeType> RndMat<T> {
     /// Zero-copy Fortran-order (column-major) 2D view.
     #[inline]
     pub fn view(&self) -> ArrayView2<'_, T> {
-        let slice = unsafe { self.sexp.as_slice::<T>() };
+        let slice = unsafe { self.root.as_slice::<T>() };
         unsafe { ArrayView2::from_shape_ptr((self.nrow, self.ncol).f(), slice.as_ptr()) }
     }
 
     /// Zero-copy mutable Fortran-order 2D view.
     #[inline]
     pub fn view_mut(&mut self) -> ArrayViewMut2<'_, T> {
-        let ptr = unsafe { T::dataptr_mut(self.sexp) };
+        let ptr = unsafe { T::dataptr_mut(*self.root) };
         unsafe { ArrayViewMut2::from_shape_ptr((self.nrow, self.ncol).f(), ptr) }
     }
 
@@ -2916,12 +2905,12 @@ impl<T: RNativeType> RndMat<T> {
     /// Get the underlying SEXP.
     #[inline]
     pub fn as_sexp(&self) -> SEXP {
-        self.sexp
+        *self.root
     }
 
     /// Consume, transfer GC protection to the protect stack, and return the SEXP.
     pub fn into_sexp(self, scope: &crate::gc_protect::ProtectScope) -> SEXP {
-        unsafe { scope.protect_raw(self.sexp) }
+        unsafe { scope.protect_raw(*self.root) }
     }
 
     /// Consume, release GC protection, and return the raw SEXP.
@@ -2930,16 +2919,7 @@ impl<T: RNativeType> RndMat<T> {
     ///
     /// The returned SEXP is **unprotected**. See [`RndVec::into_sexp_unprotected`].
     pub unsafe fn into_sexp_unprotected(self) -> SEXP {
-        let sexp = self.sexp;
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) };
-        std::mem::forget(self);
-        sexp
-    }
-}
-
-impl<T: RNativeType> Drop for RndMat<T> {
-    fn drop(&mut self) {
-        unsafe { crate::sys::R_ReleaseObject(self.sexp) }
+        self.root.into_sexp()
     }
 }
 
