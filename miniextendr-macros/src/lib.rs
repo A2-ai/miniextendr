@@ -629,6 +629,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// | Impl option | Effect |
 /// |---|---|
+/// | `call = none` | Omit calls from conditions, including argument errors, on every method in this inherent or trait impl. A method can also opt out individually. |
 /// | `r6(inherit = "Base", portable = true, cloneable = true, lock_objects = false, lock_class = false)` | Set options on the generated `R6Class`. On a method, `r6(private)`, `r6(finalize)` and `r6(deep_clone)` select the corresponding R6 roles. |
 /// | `s7(parent = "Base", abstract = true)` | Set the S7 parent and mark the class abstract. |
 /// | `s7(parent = "pkg::Base", parent_args = "label = 'child'")` | Supply the parent constructor's complete R argument list. The external pointer is available as `.ptr`. |

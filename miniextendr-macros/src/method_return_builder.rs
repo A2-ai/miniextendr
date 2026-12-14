@@ -35,8 +35,8 @@ pub fn condition_check_lines(indent: &str) -> Vec<String> {
 }
 
 /// [`condition_check_lines`] with an explicit raise fallback
-/// (`CallAttribution::raise_default`): `environment()` for an S3 method, whose
-/// frame the raise helper turns into the generic's call (#1851).
+/// (`CallAttribution::raise_default`), such as `NULL` for `call = none` or
+/// `environment()` for S3 dispatch (#1851).
 pub fn condition_check_lines_with_default(indent: &str, raise_default: &str) -> Vec<String> {
     vec![format!(
         "{indent}if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, {raise_default}))"
@@ -50,12 +50,6 @@ pub(crate) fn plain_return(indent: &str, call_default: &str) -> String {
     format!(
         "{indent}if (inherits(.val, \"rust_condition_value\")) .miniextendr_value(.val, {call_default}) else .val"
     )
-}
-
-/// Generate an inline R error-check block for single-expression contexts (S7, S4).
-pub fn condition_check_inline_block(call_expr: &str, inner: &str, indent: &str) -> String {
-    let body = standalone_body(call_expr, inner, indent);
-    format!("{{\n{indent}{body}\n  }}")
 }
 
 /// Generate a standalone-function R wrapper body.
@@ -245,7 +239,8 @@ pub struct MethodReturnBuilder {
     /// Number of leading spaces for each generated line.
     indent: usize,
     /// The raise helper's fallback call (`CallAttribution::raise_default`):
-    /// `sys.call()` unless set, `environment()` for an S3 method (#1851).
+    /// `sys.call()` unless set, `environment()` for S3 dispatch (#1851),
+    /// `NULL` for `call = none` (#1868).
     raise_default: String,
 }
 
@@ -590,6 +585,13 @@ impl MethodReturnBuilder {
         })
     }
 
+    /// The condition check and return in one expression for S4 and S7.
+    fn inline_block(&self, inner: &str) -> String {
+        let body =
+            standalone_body_with_call_default(&self.call_expr, inner, "    ", &self.raise_default);
+        format!("{{\n    {body}\n  }}")
+    }
+
     /// Build S7-style return (creates new S7 object with .ptr).
     ///
     /// Returns a multi-line block expression that performs the condition check
@@ -617,7 +619,7 @@ impl MethodReturnBuilder {
             }
         };
         let inner = self.apply_visibility_expr(inner);
-        condition_check_inline_block(&self.call_expr, &inner, "    ")
+        self.inline_block(&inner)
     }
 
     /// Build S4-style return (uses methods::new()).
@@ -645,7 +647,7 @@ impl MethodReturnBuilder {
             }
         };
         let inner = self.apply_visibility_expr(inner);
-        condition_check_inline_block(&self.call_expr, &inner, "    ")
+        self.inline_block(&inner)
     }
 }
 

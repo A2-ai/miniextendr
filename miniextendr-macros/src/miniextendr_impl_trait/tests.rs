@@ -114,10 +114,7 @@ fn tpie_invocations_accept_bare_and_qualified_trait_names() {
         let output = generate_tpie_invocation(
             &syn::parse_str(path).unwrap(),
             &syn::parse_quote!(Host),
-            ClassSystem::Env,
-            false,
-            false,
-            false,
+            &syn::parse_quote!(env),
             false,
         );
         let file: syn::File = syn::parse2(output).unwrap();
@@ -170,6 +167,7 @@ fn make_test_method(name: &str, has_self: bool) -> TraitMethod {
         owns_s4_generic: false,
         per_param: Default::default(),
         preconditions: None,
+        no_call: false,
     }
 }
 
@@ -2187,6 +2185,7 @@ fn test_tpie_self_return_rewrapped() {
         internal = false;
         noexport = false;
         no_preconditions = false;
+        no_call = false;
         abi Bar false "test-only-tpie-tag" {}
         method { r_name = "dup"; fn dup(&self) -> Self; }
         method { r_name = "parse"; fn parse(s: &str) -> Option<Self>; }
@@ -3135,6 +3134,54 @@ fn scale_impl_expansion(attrs: proc_macro2::TokenStream) -> String {
 const K_TYPE_GUARD: &str = "if (!is.double(k))";
 const D_NO_NA_GUARD: &str = "if (!isTRUE(!anyNA(d)))";
 
+#[test]
+fn trait_impl_call_none_reaches_all_class_systems() {
+    for system in ["env", "s3", "s4", "s7", "r6", "vctrs"] {
+        let system = format_ident!("{system}");
+        let out = scale_impl_expansion(quote::quote!(#system, call = none));
+        for expected in [
+            ".call = FALSE",
+            ".miniextendr_value(.val, NULL)",
+            r#"must not be NA", NULL)"#,
+        ] {
+            assert!(out.contains(expected), "{system}: {expected}: {out}");
+        }
+        assert!(!out.contains(".call = sys.call()"), "{out}");
+    }
+}
+
+#[test]
+fn trait_method_rejects_standalone_call_values() {
+    let methods: syn::ItemImpl = syn::parse_quote! {
+        impl Scale for Meter {
+            #[miniextendr(call = wrapper)]
+            fn scaled(&self, k: f64) -> f64 { k }
+        }
+    };
+    let out = trait_impl_expansion(quote::quote!(s3), methods);
+    assert!(
+        out.contains("compile_error") && out.contains("call = none"),
+        "{out}"
+    );
+}
+
+#[test]
+fn trait_method_call_none_applies_to_its_own_dots_checks_and_statics() {
+    let methods: syn::ItemImpl = syn::parse_quote! {
+        impl Scale for Meter {
+            #[miniextendr(call = none, dots = empty)]
+            fn scaled(&self, k: f64) -> f64 { unimplemented!() }
+            #[miniextendr(call = none)]
+            fn zero() -> f64 { 0.0 }
+            fn read(&self) -> f64 { unimplemented!() }
+        }
+    };
+    let out = trait_impl_expansion(quote::quote!(s3), methods);
+    assert!(out.contains("call = NULL)"), "{out}");
+    assert_eq!(out.matches(".call = FALSE").count(), 2, "{out}");
+    assert!(out.contains(".call = environment()"), "{out}");
+}
+
 /// `no_preconditions` on a trait impl drops the type guards in every class
 /// system, as on an inherent impl, and keeps the `no_na` check. The bare
 /// `preconditions` keeps both.
@@ -3279,23 +3326,19 @@ fn trait_method_preconditions_list_names_a_parameter() {
     );
 }
 
-/// An empty-body (TPIE) impl hands its `no_preconditions` to the trait's
-/// `macro_rules!` helper as the last token, and the expansion input parses
-/// it back. The trait side's forwarding is in `miniextendr_trait/tests.rs`.
+/// An empty-body impl passes the same call and argument policies through
+/// the trait's metadata macro as a populated impl.
 #[test]
-fn tpie_carries_no_preconditions() {
+fn tpie_carries_method_policies() {
     let invocation = generate_tpie_invocation(
         &syn::parse_quote!(miniextendr_api::adapter_traits::RFromStr),
         &syn::parse_quote!(Meter),
-        ClassSystem::R6,
+        &syn::parse_quote!(r6, no_preconditions, call = none),
         false,
-        false,
-        false,
-        true,
     )
     .to_string();
     assert!(
-        invocation.contains("r6 , false , false , false , true)"),
+        invocation.contains("r6 , false , false , false , true , true)"),
         "{invocation}"
     );
 
@@ -3307,10 +3350,12 @@ fn tpie_carries_no_preconditions() {
         internal = false;
         noexport = false;
         no_preconditions = true;
+        no_call = true;
         abi RFromStr false "test-only-tpie-tag" {}
         method { r_name = "from_str"; fn r_from_str(s: &str) -> Option<Self>; }
     };
     assert!(input.no_preconditions);
+    assert!(input.no_call);
 }
 
 // endregion
@@ -3826,6 +3871,7 @@ fn tpie_methods_carry_the_declarations_docs() {
         internal = false;
         noexport = false;
         no_preconditions = false;
+        no_call = false;
         abi RDebug false "test-only-tag" {
             pub debug_str: ::miniextendr_api::abi::mx_meth,
         }

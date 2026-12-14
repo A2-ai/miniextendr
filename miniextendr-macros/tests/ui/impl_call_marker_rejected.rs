@@ -1,7 +1,7 @@
 //! Test: a `Call` marker parameter on a class method.
 //!
-//! Condition-call markers are a standalone-function feature; class and trait
-//! methods attribute conditions to the wrapper's own call (#1566).
+//! Condition-call markers are a standalone-function feature. A class or
+//! trait method can opt out with `call = none` (#1868).
 
 use miniextendr_api::{ExternalPtr, miniextendr};
 

@@ -630,7 +630,7 @@ impl RustConversionBuilder {
             let stmt = quote_spanned! {span=>
                 ::core::compile_error!(
                     "`Call` / `CallerCall` parameters are supported on standalone `#[miniextendr]` \
-                     functions only; class and trait methods attribute conditions to the wrapper's own call"
+                     functions only. Use `call = none` to omit the call on a class or trait method"
                 );
                 let #ident: #ty = <#ty>::__mx_from_sexp(#call);
             };

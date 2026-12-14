@@ -203,6 +203,8 @@ struct TraitMethod {
     /// for themselves (`preconditions(p)` / `no_preconditions(p)` land in
     /// [`Self::per_param`]). `None` defers to the impl block.
     preconditions: Option<bool>,
+    /// Suppress calls on this method or all methods of its impl block.
+    no_call: bool,
 }
 
 impl TraitMethod {
@@ -410,23 +412,7 @@ pub fn expand_miniextendr_impl_trait(
             impl_item.impl_token.span,
         );
         let no_rd = crate::roxygen::has_roxygen_tag(&doc_tags, "noRd");
-        let mut output = generate_tpie_invocation(
-            &trait_path,
-            &concrete_type,
-            impl_attrs.class_system,
-            no_rd,
-            impl_attrs.internal,
-            impl_attrs.noexport,
-            // The trait's signatures carry no method or parameter spellings,
-            // so the impl block, the crate default and the feature decide;
-            // the `macro_rules!` contract carries the decision as a bool.
-            !crate::r_preconditions::resolve_item_type_checks(
-                None,
-                impl_attrs.preconditions,
-                crate::crate_config::preconditions_default(),
-                cfg!(feature = "no-preconditions-default"),
-            ),
-        );
+        let mut output = generate_tpie_invocation(&trait_path, &concrete_type, &impl_attrs, no_rd);
         output.extend(param_warnings);
         return output.into();
     }
@@ -639,6 +625,7 @@ impl ImplWithMetadata {
 /// internal = false;
 /// noexport = false;
 /// no_preconditions = false;
+/// no_call = false;
 /// abi RDebug false "<declaration fingerprint>" {
 ///     pub debug_str: ::miniextendr_api::abi::mx_meth,
 ///     pub debug_str_pretty: ::miniextendr_api::abi::mx_meth,
@@ -664,6 +651,8 @@ struct TpieInput {
     /// `no-preconditions-default` feature, resolved in the implementing crate
     /// when the empty impl invoked the trait's `macro_rules!` helper.
     no_preconditions: bool,
+    /// Whether this impl block suppresses the call on every method.
+    no_call: bool,
     /// Method signatures and R-facing names from the trait definition.
     methods: Vec<TpieMethod>,
     abi: TraitAbiMetadata,
@@ -725,57 +714,24 @@ impl syn::parse::Parse for TpieInput {
             syn::Error::new_spanned(&cs_ident, format!("unknown class system: {}", cs_ident))
         })?;
 
-        // no_rd = true/false;
-        let kw: syn::Ident = input.parse()?;
-        if kw != "no_rd" {
-            return Err(syn::Error::new_spanned(
-                &kw,
-                format!("expected 'no_rd', got '{}'", kw),
-            ));
-        }
-        input.parse::<syn::Token![=]>()?;
-        let no_rd_lit: syn::LitBool = input.parse()?;
-        input.parse::<syn::Token![;]>()?;
-        let no_rd = no_rd_lit.value;
-
-        // internal = true/false;
-        let kw: syn::Ident = input.parse()?;
-        if kw != "internal" {
-            return Err(syn::Error::new_spanned(
-                &kw,
-                format!("expected 'internal', got '{}'", kw),
-            ));
-        }
-        input.parse::<syn::Token![=]>()?;
-        let internal_lit: syn::LitBool = input.parse()?;
-        input.parse::<syn::Token![;]>()?;
-        let internal = internal_lit.value;
-
-        // noexport = true/false;
-        let kw: syn::Ident = input.parse()?;
-        if kw != "noexport" {
-            return Err(syn::Error::new_spanned(
-                &kw,
-                format!("expected 'noexport', got '{}'", kw),
-            ));
-        }
-        input.parse::<syn::Token![=]>()?;
-        let noexport_lit: syn::LitBool = input.parse()?;
-        input.parse::<syn::Token![;]>()?;
-        let noexport = noexport_lit.value;
-
-        // no_preconditions = true/false;
-        let kw: syn::Ident = input.parse()?;
-        if kw != "no_preconditions" {
-            return Err(syn::Error::new_spanned(
-                &kw,
-                format!("expected 'no_preconditions', got '{}'", kw),
-            ));
-        }
-        input.parse::<syn::Token![=]>()?;
-        let no_preconditions_lit: syn::LitBool = input.parse()?;
-        input.parse::<syn::Token![;]>()?;
-        let no_preconditions = no_preconditions_lit.value;
+        let flag = |name: &str| -> syn::Result<bool> {
+            let kw: syn::Ident = input.parse()?;
+            if kw != name {
+                return Err(syn::Error::new_spanned(
+                    &kw,
+                    format!("expected '{name}', got '{kw}'"),
+                ));
+            }
+            input.parse::<syn::Token![=]>()?;
+            let value: syn::LitBool = input.parse()?;
+            input.parse::<syn::Token![;]>()?;
+            Ok(value.value)
+        };
+        let no_rd = flag("no_rd")?;
+        let internal = flag("internal")?;
+        let noexport = flag("noexport")?;
+        let no_preconditions = flag("no_preconditions")?;
+        let no_call = flag("no_call")?;
 
         let abi = input.parse()?;
 
@@ -802,6 +758,7 @@ impl syn::parse::Parse for TpieInput {
             internal,
             noexport,
             no_preconditions,
+            no_call,
             methods,
             abi,
         })
@@ -1008,6 +965,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                     per_param
                 },
                 preconditions: None,
+                no_call: tpie_input.no_call,
                 r_name: if tm.sig.ident == tm.r_name {
                     None // r_name matches ident → no override
                 } else {
@@ -1170,40 +1128,28 @@ fn trait_impl_registration(
 fn generate_tpie_invocation(
     trait_path: &syn::Path,
     concrete_type: &syn::Type,
-    class_system: ClassSystem,
-    class_has_no_rd: bool,
-    internal: bool,
-    noexport: bool,
-    no_preconditions: bool,
+    attrs: &ImplAttrs,
+    no_rd: bool,
 ) -> TokenStream {
     // Resolve metadata through the same path as the trait. The declaration
     // exports both in separate Rust namespaces.
     let mut macro_path = trait_path.clone();
     macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
-    let class_system_ident = class_system.to_ident();
-    let no_rd_ident = if class_has_no_rd {
-        format_ident!("true")
-    } else {
-        format_ident!("false")
-    };
-    let internal_ident = if internal {
-        format_ident!("true")
-    } else {
-        format_ident!("false")
-    };
-    let noexport_ident = if noexport {
-        format_ident!("true")
-    } else {
-        format_ident!("false")
-    };
-    let no_preconditions_ident = if no_preconditions {
-        format_ident!("true")
-    } else {
-        format_ident!("false")
-    };
+    let class_system = attrs.class_system.to_ident();
+    let internal = attrs.internal;
+    let noexport = attrs.noexport;
+    let no_call = attrs.no_call;
+    // The implementing crate decides the type checks even when the trait
+    // declaration is in another crate. Its metadata macro forwards the flags.
+    let no_preconditions = !crate::r_preconditions::resolve_item_type_checks(
+        None,
+        attrs.preconditions,
+        crate::crate_config::preconditions_default(),
+        cfg!(feature = "no-preconditions-default"),
+    );
 
     quote::quote! {
-        #macro_path !(#concrete_type, #trait_path, #class_system_ident, #no_rd_ident, #internal_ident, #noexport_ident, #no_preconditions_ident);
+        #macro_path !(#concrete_type, #trait_path, #class_system, #no_rd, #internal, #noexport, #no_preconditions, #no_call);
     }
 }
 

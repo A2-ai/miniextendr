@@ -796,8 +796,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // tagged condition before using it: a lambda that returned or discarded it
     // would hand R the condition object as the property value, or drop the
     // setter's refusal, and S7 calls a property's setter without checking the
-    // value's class first (#1675). `.call = NULL` in the slot, so the raise
-    // falls back to no call too.
+    // value's class first (#1675). Neither NULL nor FALSE names a call.
     let raise = crate::method_return_builder::condition_check_lines_with_default(
         "",
         crate::r_wrapper_builder::CallAttribution::NoCall.raise_default(),
@@ -834,10 +833,9 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         {
             let ctx = MethodContext::new(validator_method, type_ident);
             // Validator is called with just the value, not self.
-            // Use null_call_attribution: this runs inside S7's dispatch lambda, so
-            // sys.call() would name S7 internals, not the user's call site.
+            // sys.call() would name S7 internals here.
             let validator_call = crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
-                .null_call_attribution()
+                .with_lambda_call_attribution(ctx.call_attribution)
                 .with_args(&["value"])
                 .build();
             prop_parts.push(format!(
@@ -851,8 +849,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         {
             // The lambda runs no prelude (`without_prelude`).
             let ctx = MethodContext::new(getter_method, type_ident).without_prelude();
-            // Use null_call_attribution: runs inside S7's property dispatch lambda.
-            let getter_call = ctx.instance_call_null_attr("self@.ptr");
+            let getter_call = ctx.instance_lambda_call("self@.ptr");
             let get = format!(".val <- {getter_call}; {value}");
             if let Some(ref msg) = prop.deprecated {
                 // Deprecated getter: emit warning then return value
@@ -871,8 +868,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         {
             // The lambda runs no prelude (`without_prelude`).
             let ctx = MethodContext::new(setter_method, type_ident).without_prelude();
-            // Use null_call_attribution: runs inside S7's property dispatch lambda.
-            let setter_call = ctx.instance_call_null_attr("self@.ptr");
+            let setter_call = ctx.instance_lambda_call("self@.ptr");
             let set = format!(".val <- {setter_call}; {raise}");
 
             if prop.frozen {
@@ -965,7 +961,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         ));
         constructor.push("  } else {".to_string());
         constructor.push(format!("    .val <- {}", ctx.static_call()));
-        constructor.extend(crate::method_return_builder::condition_check_lines("    "));
+        constructor.extend(ctx.condition_check_lines("    "));
         constructor.push(format!(
             "    S7::new_object({}, .ptr = .val)",
             parent_object(".val")
@@ -1149,7 +1145,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         };
 
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
-        let body_lines = crate::MethodReturnBuilder::new(call)
+        let body_lines = ctx
+            .return_builder(call)
             .with_strategy(strategy)
             .with_invisible(ctx.method.is_invisible())
             .with_class_name(class_name.clone())
@@ -1250,7 +1247,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             }
 
             let strategy = crate::ReturnStrategy::for_method(ctx.method);
-            let shortcut_body = crate::MethodReturnBuilder::new(shortcut_call)
+            let shortcut_body = ctx
+                .return_builder(shortcut_call)
                 .with_strategy(strategy)
                 .with_invisible(ctx.method.is_invisible())
                 .with_class_name(class_name.clone())
@@ -1308,7 +1306,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         ctx.emit_method_prelude(&mut lines, "  ", &fn_name, &ctx.params);
 
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
-        let return_expr = crate::MethodReturnBuilder::new(ctx.static_call())
+        let return_expr = ctx
+            .return_builder(ctx.static_call())
             .with_strategy(strategy)
             .with_invisible(ctx.method.is_invisible())
             .with_class_name(class_name.clone())
@@ -1384,12 +1383,11 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // Generate: S7::method(S7::convert, list(FromType, ThisClass)) <- function(from, to, ...) ...
             // The convert_from method takes the source object as its sole parameter
             // We pass from@.ptr to extract the ExternalPtr from the S7 object
-            let call_with_from = crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
-                .with_self("from@.ptr")
-                .build();
+            let call_with_from = ctx.dot_call_builder().with_self("from@.ptr").build();
 
             let strategy = crate::ReturnStrategy::for_method(method);
-            let return_expr = crate::MethodReturnBuilder::new(call_with_from)
+            let return_expr = ctx
+                .return_builder(call_with_from)
                 .with_strategy(strategy)
                 .with_invisible(method.is_invisible())
                 .with_class_name(class_name.clone())
@@ -1445,9 +1443,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
             // Generate: S7::method(convert, list(ThisClass, ToType)) <- function(from, to, ...) ...
             // The convert_to method is an instance method where self is mapped to from@.ptr
-            let call = crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
-                .with_self("from@.ptr")
-                .build();
+            let call = ctx.dot_call_builder().with_self("from@.ptr").build();
 
             // to_type is a cross-reference → placeholder for resolver.
             // We also pass the placeholder to MethodReturnBuilder so the
@@ -1456,7 +1452,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
             // Force ReturnSelf strategy for convert methods since they return S7 class types
             // that need to be wrapped: ToType(.ptr = <result>)
-            let return_expr = crate::MethodReturnBuilder::new(call)
+            let return_expr = ctx
+                .return_builder(call)
                 .with_strategy(crate::ReturnStrategy::ReturnSelf)
                 .with_class_name(to_type_ref.clone())
                 .with_invisible(method.is_invisible())
