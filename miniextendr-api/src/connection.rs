@@ -66,7 +66,7 @@
 //!     .build(MyConnection { data: vec![1, 2, 3], position: 0 });
 //! ```
 
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, NulError};
 use std::os::raw::{c_char, c_int, c_void};
 
 use crate::sys::{R_CONNECTIONS_VERSION, Rconnection};
@@ -854,9 +854,9 @@ unsafe impl<T: ?Sized> CustomConnections for T {
 ///     .build(MyConnectionState::new());
 /// ```
 pub struct RCustomConnection {
-    description: CString,
-    mode: CString,
-    class_name: CString,
+    description: Result<CString, NulError>,
+    mode: Result<CString, NulError>,
+    class_name: Result<CString, NulError>,
     text: Option<bool>,
     can_read: Option<bool>,
     can_write: Option<bool>,
@@ -891,9 +891,9 @@ impl RCustomConnection {
     /// ```
     pub fn new() -> Self {
         Self {
-            description: CString::new("custom connection").expect("no null bytes in literal"),
-            mode: CString::new("r").expect("no null bytes in literal"),
-            class_name: CString::new("customConnection").expect("no null bytes in literal"),
+            description: Ok(c"custom connection".to_owned()),
+            mode: Ok(c"r".to_owned()),
+            class_name: Ok(c"customConnection".to_owned()),
             text: None,
             can_read: None,
             can_write: None,
@@ -904,11 +904,11 @@ impl RCustomConnection {
 
     /// Set the connection description (shown in `summary()`).
     pub fn description(mut self, desc: &str) -> Self {
-        self.description = CString::new(desc).expect("description contains null byte");
+        self.description = CString::new(desc);
         self
     }
 
-    /// Set the connection mode.
+    /// Set the connection mode (at most four bytes).
     ///
     /// Common modes:
     /// - `"r"` - read text
@@ -920,8 +920,7 @@ impl RCustomConnection {
     /// - `"r+"` - read/write text
     /// - `"rb+"` or `"r+b"` - read/write binary
     pub fn mode(mut self, mode: &str) -> Self {
-        assert!(mode.len() <= 4, "mode must be at most 4 characters");
-        self.mode = CString::new(mode).expect("mode contains null byte");
+        self.mode = CString::new(mode);
         self
     }
 
@@ -929,7 +928,7 @@ impl RCustomConnection {
     ///
     /// This becomes part of the connection's class vector (along with "connection").
     pub fn class_name(mut self, name: &str) -> Self {
-        self.class_name = CString::new(name).expect("class_name contains null byte");
+        self.class_name = CString::new(name);
         self
     }
 
@@ -993,6 +992,12 @@ impl RCustomConnection {
     ///   without relying on R's per-call auto-open path (which doesn't
     ///   fire for write/seek operations).
     ///
+    /// Only the last value of each setter counts. An embedded NUL in
+    /// `description`, `mode` or `class_name`, or a mode longer than four
+    /// bytes, raises [`arg_error!`](crate::arg_error) with that field as
+    /// `param` before opening the connection. Rust callers can handle it
+    /// with [`catch_condition`](crate::condition::catch_condition).
+    ///
     /// If the `open` callback fails, the boxed state is dropped via the
     /// destroy trampoline and `SEXP::nil()` is returned.
     ///
@@ -1014,12 +1019,31 @@ impl RCustomConnection {
         // Verify API version
         check_connections_version();
 
+        // Validate the final settings before transferring ownership of state.
+        fn checked(field: &str, value: Result<CString, NulError>) -> CString {
+            value.unwrap_or_else(|error| {
+                crate::arg_error!(
+                    param = field,
+                    "'{field}' contains a NUL at byte offset {}",
+                    error.nul_position()
+                )
+            })
+        }
+        let description = checked("description", self.description);
+        let mode = checked("mode", self.mode);
+        let len = mode.as_bytes().len();
+        // Rconn::mode has five bytes including the trailing NUL.
+        if len > 4 {
+            crate::arg_error!(param = "mode", "'mode' must be at most 4 bytes, got {len}");
+        }
+        let class_name = checked("class_name", self.class_name);
+
         // Infer text vs binary from the mode string when the caller did not
         // explicitly set `text`. R's `R_new_custom_connection` defaults
         // `text = TRUE` regardless of mode, so a builder like
         // `.mode("r+b")` without `.text(false)` would land as a text
         // connection that rejects `readBin` / `writeBin`.
-        let text_default = !self.mode.as_bytes().contains(&b'b');
+        let text_default = !mode.as_bytes().contains(&b'b');
         let text = self.text.unwrap_or(text_default);
 
         // Default `blocking = true`. R's `init_con` defaults blocking to
@@ -1037,8 +1061,8 @@ impl RCustomConnection {
 
             // Create the R connection object.
             //
-            // SAFETY: self.{description,mode,class_name} are owned `CString`
-            // field bindings on the builder, alive for the entirety of this
+            // SAFETY: description, mode and class_name are owned `CString`
+            // bindings above, alive for the entirety of this
             // call. R `strcpy`s them into its own malloc'd buffers inside
             // `init_con` (r-source `src/main/connections.c` ~line 710) and
             // frees those copies in `con_close1`; we only need the borrow
@@ -1049,9 +1073,9 @@ impl RCustomConnection {
             // by basic tests because R has already copied the bytes by then).
             let mut conn_ptr: Rconnection = std::ptr::null_mut();
             let sexp = T::new_custom_connection(
-                self.description.as_ptr(),
-                self.mode.as_ptr(),
-                self.class_name.as_ptr(),
+                description.as_ptr(),
+                mode.as_ptr(),
+                class_name.as_ptr(),
                 &mut conn_ptr,
             );
             // open() can defer a condition; signalling may allocate or run GC

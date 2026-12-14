@@ -21,11 +21,85 @@ fn connections_version_constant_matches() {
 }
 
 #[test]
-fn mode_panics_when_too_long() {
-    let result = std::panic::catch_unwind(|| {
-        let _ = RCustomConnection::new().mode("abcdef"); // >4 chars should panic
+fn invalid_connection_text_reports_the_setting_before_state_transfer() {
+    use miniextendr_api::condition::{ConditionKind, catch_condition};
+    use miniextendr_api::connection::IoRead;
+    use miniextendr_api::rvalue::RValue;
+
+    r_test_utils::with_r_thread(|| {
+        for (builder, field, reason) in [
+            (
+                RCustomConnection::new().description("ñ\0private"),
+                "description",
+                "contains a NUL at byte offset 2",
+            ),
+            (
+                RCustomConnection::new().mode("r\0"),
+                "mode",
+                "contains a NUL at byte offset 1",
+            ),
+            (
+                RCustomConnection::new().class_name("\0class"),
+                "class_name",
+                "contains a NUL at byte offset 0",
+            ),
+            (
+                RCustomConnection::new().mode("abcde"),
+                "mode",
+                "must be at most 4 bytes, got 5",
+            ),
+            (
+                RCustomConnection::new().mode("ééé"),
+                "mode",
+                "must be at most 4 bytes, got 6",
+            ),
+        ] {
+            let drops = Rc::new(Cell::new(0));
+            let reader = IoRead::new(Tracked {
+                inner: std::io::empty(),
+                drops: drops.clone(),
+            });
+            let error = catch_condition(|| builder.build(reader)).unwrap_err();
+            assert_eq!(drops.get(), 1);
+            assert_eq!(error.kind, ConditionKind::Conversion);
+            assert_eq!(error.message, format!("'{field}' {reason}"));
+            assert!(matches!(error.data.unwrap().as_slice(),
+                [(key, RValue::Character(v))] if key == "param" && v == &[Some(field.to_string())]));
+        }
+
+        let io = RConnectionIo::new(std::io::empty()).mode("longer");
+        let error = catch_condition(|| io.build_read()).unwrap_err();
+        assert_eq!(error.kind, ConditionKind::Conversion);
+        assert_eq!(error.message, "'mode' must be at most 4 bytes, got 6");
     });
-    assert!(result.is_err(), "mode longer than 4 chars should panic");
+}
+
+#[test]
+fn connection_uses_the_last_owned_setting() {
+    use miniextendr_api::connection::{
+        IoRead, connection_description, connection_mode, is_binary_mode,
+    };
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let builder = RCustomConnection::new()
+            .description("bad\0")
+            .mode("longer")
+            .class_name("\0")
+            .description(&format!("source {}", 42))
+            .mode("rb+x")
+            .class_name("ownedSource");
+        let conn = OwnedProtect::new(builder.build(IoRead::new(std::io::empty())));
+        RCall::new("gc").eval_base().unwrap();
+        assert_eq!(connection_description(conn.get()), "source 42");
+        assert_eq!(connection_mode(conn.get()), "rb+x");
+        assert!(is_binary_mode(conn.get()));
+        let class = OwnedProtect::new(RCall::new("class").arg(conn.get()).eval_base().unwrap());
+        assert_eq!(
+            Vec::<String>::try_from_sexp(class.get()).unwrap(),
+            ["ownedSource", "connection"]
+        );
+        RCall::new("close").arg(conn.get()).eval_base().unwrap();
+    });
 }
 
 // region: File access flags

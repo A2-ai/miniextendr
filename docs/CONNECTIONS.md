@@ -177,7 +177,17 @@ let conn_sexp = RCustomConnection::new()
 | `"r+"` | Read/write text |
 | `"r+b"` or `"rb+"` | Read/write binary |
 
-The mode string must be at most 4 characters.
+R reserves five bytes for the mode, including the terminating NUL. The mode
+can therefore contain at most four UTF-8 bytes. The description, mode and
+class name must all be free of embedded NULs.
+
+`RCustomConnection::build` and every `RConnectionIo` `build_*` method check
+the last value of each setting before handing the state to R. On invalid
+input the builder drops the state and raises an argument error. In R,
+`e$kind` is `"conversion"` and `e$param` names the setting. The message gives
+the zero-based byte offset of the NUL or the length of the overlong mode.
+Rust callers can use `miniextendr_api::condition::catch_condition(|| builder.build(state))`
+to handle the error as a `Result`.
 
 ### Return Value
 
