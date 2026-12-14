@@ -106,6 +106,20 @@ minirextendr::miniextendr_doctor()
 It checks the toolchain, `Cargo.toml`, stale vendor tarballs, missing
 `.cargo/config.toml`, stale generated files, and `NAMESPACE` `useDynLib`.
 
+### Use a project library with rv
+
+With rv 0.23.0 or newer, run `minirextendr::use_rv()` once in R at the
+repository root. Review the generated `rproject.toml`. If a project already
+uses rv, keep its config. For an R package under `rpkg/`, include a complete
+local dependency such as `{ name = "somedice", path = ".", directory = "rpkg" }`.
+This carries sibling Rust crates into the build. Some versions of `rv add`
+drop `directory` for local paths ([A2-ai/rv#538](https://github.com/A2-ai/rv/issues/538)).
+
+Close R sessions using the library, run `rv sync` at the root and start R
+there so the root profile activates the library. Sync can replace a local
+development install. For repeated builds use `R CMD INSTALL --library="$(rv library)" rpkg`
+from the repository root, substituting `.` for a standalone package.
+
 ### Check an export before adding a workaround
 
 1. Run `cargo expand` in `src/rust` with the package's build features. Read
