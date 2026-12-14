@@ -49,6 +49,9 @@
 //! - Owned scalars (`Option<i32>`, `Option<f64>`, `Option<bool>`,
 //!   `Option<String>`, and friends in [`large_integers`]) → the matching
 //!   `NA_<type>_`. R has a native NA sentinel for each of these.
+//! - A derived `RFactor` → a length-one factor with an NA code and all
+//!   levels. A derived `MatchArg` → `NA_character_`. A forwarding newtype
+//!   uses its inner type's `Option` conversion.
 //! - `Option<&T>` where `T: Copy` (e.g. `Option<&i32>`) → `NULL`. A
 //!   reference has nothing to copy on `None`, so there is no NA to
 //!   produce. See the impl doc on `Option<&T>` in [`large_integers`].
@@ -417,26 +420,43 @@ impl_into_r_vec_native!(u8);
 impl_into_r_vec_native!(crate::RLogical);
 impl_into_r_vec_native!(crate::Rcomplex);
 
-impl<T> IntoR for &[T]
-where
-    T: crate::RNativeType,
-{
+impl<T: crate::RNativeType> crate::newtype::ArrayElement for T {
+    const CHARACTER_ONLY: bool = false;
+
+    #[inline]
+    fn array_from_sexp<const N: usize>(sexp: crate::SEXP) -> Result<[Self; N], crate::SexpError> {
+        let slice: &[T] = crate::TryFromSexp::try_from_sexp(sexp)?;
+        crate::from_r::array_from_slice(slice)
+    }
+
+    #[inline]
+    fn slice_into_sexp(values: &[Self]) -> crate::SEXP {
+        unsafe { vec_to_sexp(values) }
+    }
+
+    #[inline]
+    unsafe fn slice_into_sexp_unchecked(values: &[Self]) -> crate::SEXP {
+        unsafe { vec_to_sexp_unchecked(values) }
+    }
+}
+
+impl<T: crate::newtype::ArrayElement> IntoR for &[T] {
     type Error = std::convert::Infallible;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { vec_to_sexp(self) })
+        Ok(T::slice_into_sexp(self))
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        Ok(unsafe { T::slice_into_sexp_unchecked(self) })
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
-        unsafe { vec_to_sexp(self) }
+        T::slice_into_sexp(self)
     }
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe { vec_to_sexp_unchecked(self) }
+        unsafe { T::slice_into_sexp_unchecked(self) }
     }
 }
 
@@ -721,8 +741,8 @@ pub use result::*;
 
 /// Convert a fixed-size array through its borrowed slice conversion.
 ///
-/// Native values, smart integers, strings and logicals keep the slice's R
-/// representation and error type, without allocating an intermediate `Vec`.
+/// Native values, smart integers, strings, logicals and derived choice or
+/// factor enums keep the slice's R representation and error type.
 impl<T, E, const N: usize> IntoR for [T; N]
 where
     for<'a> &'a [T]: IntoR<Error = E>,

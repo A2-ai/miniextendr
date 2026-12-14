@@ -171,6 +171,22 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
+    let array_element = crate::newtype_derive::array_element_impl(
+        name,
+        &impl_generics,
+        &ty_generics,
+        where_clause,
+        &quote!(::miniextendr_api::match_arg::match_arg_array_from_sexp),
+        &quote!(::miniextendr_api::match_arg::match_arg_elements_into_sexp),
+    );
+    let option_element = crate::newtype_derive::option_element_impl(
+        name,
+        &impl_generics,
+        &ty_generics,
+        where_clause,
+        &quote!(&'static str),
+        &quote!(::miniextendr_api::match_arg::MatchArg::to_choice),
+    );
     // Reject generics for v1
     if !input.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -293,6 +309,9 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
                 }
             }
         }
+
+        #array_element
+        #option_element
 
         impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #where_clause {
             type Error = ::miniextendr_api::SexpError;

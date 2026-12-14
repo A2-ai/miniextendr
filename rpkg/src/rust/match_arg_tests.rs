@@ -113,6 +113,19 @@ pub fn match_arg_priority_choices() -> Vec<&'static str> {
     Priority::CHOICES.to_vec()
 }
 
+// A plain choice stays character in both shapes (#2367).
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn match_arg_mode_optional(present: bool) -> Option<Mode> {
+    present.then_some(Mode::Fast)
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn match_arg_mode_array(modes: [Mode; 3]) -> [Mode; 3] {
+    modes
+}
+
 /// Test returning a MatchArg enum (uses IntoR -> character scalar).
 ///
 /// @param mode A Mode enum value.

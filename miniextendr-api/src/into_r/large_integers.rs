@@ -651,13 +651,9 @@ impl IntoR for &str {
 
 /// Convert `Option<&str>` to R: `Some(s)` → character, `None` → `NA_character_`.
 ///
-/// This is a deliberate **exception** to the generic `Option<&T> where T:
-/// Copy` blanket impl below (which returns `NULL` for `None`, not NA).
-/// `str` is unsized, so it can't satisfy that impl's `Copy` bound —
-/// `&str` gets its own hand-written impl here instead, and it's written to
-/// mirror `Option<String>`'s NA semantics rather than the reference-type
-/// NULL semantics. See the module-level "absence contract" doc on
-/// [`crate::into_r`] for the full return-category table.
+/// `str` is unsized, so it can't satisfy the generic reference impl's
+/// `Copy` bound. This conversion mirrors `Option<String>`'s NA semantics.
+/// See the absence contract in [`crate::into_r`].
 impl IntoR for Option<&str> {
     type Error = crate::into_r_error::IntoRError;
     #[inline]
@@ -715,49 +711,14 @@ impl IntoR for Option<String> {
     }
 }
 
-/// Convert `Option<&T>` to R SEXP by copying the value.
-///
-/// - `Some(&v)` → copies `v` and converts to R
-/// - `None` → returns `NULL` (R_NilValue)
-///
-/// Note: This returns NULL for None, not NA, since there's no reference to return.
-/// Use `Option<T>` directly if you want NA semantics for scalar types.
-///
-/// `T: Copy` excludes `str` (unsized), so `Option<&str>` does **not** go
-/// through this impl — see the dedicated `Option<&str>` impl above, which
-/// returns `NA_character_` instead of `NULL`.
-impl<T> IntoR for Option<&T>
-where
-    T: Copy + IntoR,
-{
-    type Error = T::Error;
+/// An optional reference copies its referent or returns `NULL`. The
+/// `Copy` bound leaves unsized `str` and slices to their own conversions.
+impl<T: Copy + IntoR> crate::newtype::IntoROptionElement for &T {
+    type Repr = crate::Nullable<T>;
+
     #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        match self {
-            Some(&v) => v.try_into_sexp(),
-            None => Ok(crate::SEXP::nil()),
-        }
-    }
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        match self {
-            Some(&v) => unsafe { v.try_into_sexp_unchecked() },
-            None => Ok(crate::SEXP::nil()),
-        }
-    }
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        match self {
-            Some(&v) => v.into_sexp(),
-            None => crate::SEXP::nil(),
-        }
-    }
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        match self {
-            Some(&v) => unsafe { v.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        }
+    fn option_repr(value: Option<Self>) -> Self::Repr {
+        crate::Nullable(value.copied())
     }
 }
 

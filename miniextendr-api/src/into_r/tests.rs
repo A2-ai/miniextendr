@@ -60,6 +60,34 @@ impl IntoR for &[Fallible] {
 }
 
 #[test]
+fn optional_references_forward_both_fallible_paths() {
+    #[derive(Clone, Copy)]
+    struct RefValue;
+
+    impl IntoR for RefValue {
+        type Error = SliceError;
+
+        fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+            Err(SliceError("checked reference"))
+        }
+
+        unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
+            Err(SliceError("unchecked reference"))
+        }
+    }
+
+    assert_eq!(
+        Some(&RefValue).try_into_sexp().unwrap_err(),
+        SliceError("checked reference")
+    );
+    // The test conversion performs no R calls.
+    assert_eq!(
+        unsafe { Some(&RefValue).try_into_sexp_unchecked() }.unwrap_err(),
+        SliceError("unchecked reference")
+    );
+}
+
+#[test]
 fn array_forwards_slice_errors_without_panicking() {
     assert_eq!(
         [Fallible].try_into_sexp().unwrap_err(),
