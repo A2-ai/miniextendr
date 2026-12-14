@@ -1,0 +1,149 @@
+error: cannot combine `strict` and `coerce` on one parameter
+ --> tests/ui/strict_lax_conflicts.rs:6:35
+  |
+6 | fn opposite(#[miniextendr(strict, coerce)] x: i64) {}
+  |                                   ^^^^^^
+
+error: cannot combine `strict` and `no_strict` on one parameter
+ --> tests/ui/strict_lax_conflicts.rs:9:32
+  |
+9 | fn both(#[miniextendr(strict)] #[miniextendr(no_strict)] x: i64) {}
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: cannot combine `coerce` and `no_coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:12:38
+   |
+12 | fn both_coerce(#[miniextendr(coerce, no_coerce)] x: i32) {}
+   |                                      ^^^^^^^^^
+
+error: `Strict` conflicts with the parameter attribute: cannot combine `strict` and `no_strict` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:15:40
+   |
+15 | fn marked(#[miniextendr(no_strict)] x: Strict<i64>) {}
+   |                                        ^^^^^^^^^^^
+
+error: `Lax` conflicts with the parameter attribute: cannot combine `strict` and `coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:18:34
+   |
+18 | fn lax(#[miniextendr(strict)] x: Lax<u64>) {}
+   |                                  ^^^^^^^^
+
+error: `Strict` conflicts with the parameter attribute: cannot combine `strict` and `coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:21:44
+   |
+21 | fn strict_coerce(#[miniextendr(coerce)] x: Strict<i64>) {}
+   |                                            ^^^^^^^^^^^
+
+error: cannot combine `strict` with `match_arg` or `choices` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:24:49
+   |
+24 | fn matched(#[miniextendr(strict, match_arg)] x: Mode) {}
+   |                                                 ^^^^
+
+error: cannot combine `strict` with `match_arg` or `choices` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:27:57
+   |
+27 | fn choices(#[miniextendr(strict, choices("a", "b"))] x: String) {}
+   |                                                         ^^^^^^
+
+error: at most one conversion marker per parameter: choose `Strict<T>` or `Lax<T>`
+  --> tests/ui/strict_lax_conflicts.rs:30:14
+   |
+30 | fn nested(x: Strict<Lax<i64>>) {}
+   |              ^^^^^^^^^^^^^^^^
+
+error: at most one conversion marker per parameter: choose `Strict<T>` or `Lax<T>`
+  --> tests/ui/strict_lax_conflicts.rs:33:18
+   |
+33 | fn nested_lax(x: Lax<Strict<i64>>) {}
+   |                  ^^^^^^^^^^^^^^^^
+
+error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec<Option<T>>
+  --> tests/ui/strict_lax_conflicts.rs:36:24
+   |
+36 | fn bad_inner(x: Strict<String>) {}
+   |                        ^^^^^^
+
+error: `coerce` on parameter `x` has no conversion for `String`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove `coerce` from this parameter.
+  --> tests/ui/strict_lax_conflicts.rs:39:12
+   |
+39 | fn bad_lax(x: Lax<String>) {}
+   |            ^^^^^^^^^^^^^
+
+error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec<Option<T>>
+  --> tests/ui/strict_lax_conflicts.rs:42:19
+   |
+42 | fn dots(x: Strict<&Dots>) {}
+   |                   ^^^^^
+
+error: `coerce` on parameter `x` has no conversion for `&Dots`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove `coerce` from this parameter.
+  --> tests/ui/strict_lax_conflicts.rs:45:13
+   |
+45 | fn lax_dots(x: Lax<&Dots>) {}
+   |             ^^^^^^^^^^^^
+
+error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec<Option<T>>
+  --> tests/ui/strict_lax_conflicts.rs:48:27
+   |
+48 | fn bad_return() -> Strict<f64> { todo!() }
+   |                           ^^^
+
+error: `Lax<T>` marks a parameter only; it cannot be used as a return type (return the inner `T`)
+  --> tests/ui/strict_lax_conflicts.rs:51:20
+   |
+51 | fn lax_return() -> Lax<u64> { todo!() }
+   |                    ^^^^^^^^
+
+error: cannot combine `strict` and `coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:57:37
+   |
+57 |     #[miniextendr(strict(x), coerce(x))]
+   |                                     ^
+
+error: `Lax` conflicts with the parameter attribute: cannot combine `coerce` and `no_coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:64:25
+   |
+64 |     fn marked(&self, x: Lax<i32>) {}
+   |                         ^^^^^^^^
+
+error: conversion policy references non-existent parameter `missing`
+  --> tests/ui/strict_lax_conflicts.rs:69:19
+   |
+69 |     #[miniextendr(strict(missing))]
+   |                   ^^^^^^
+
+error: `Strict<T>` in a `#[miniextendr]` trait method: the trait's View passes arguments on as R values, and each impl's wrapper checks them; spell it on the impl, `#[miniextendr(strict(x))]`
+  --> tests/ui/strict_lax_conflicts.rs:75:22
+   |
+75 |     fn arg(&self, x: Strict<i64>);
+   |                      ^^^^^^^^^^^
+
+error: a trait's View passes R values; put `#[miniextendr(strict)]` on the impl method instead of a `Strict<T>` return
+  --> tests/ui/strict_lax_conflicts.rs:80:22
+   |
+80 |     fn out(&self) -> Strict<i64>;
+   |                      ^^^^^^^^^^^
+
+error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec<Option<T>>
+  --> tests/ui/strict_lax_conflicts.rs:84:49
+   |
+84 | fn converted(#[miniextendr(strict, convert)] x: &i64) {}
+   |                                                 ^^^^
+
+error: put the conversion on the present value: `Missing<Strict<T>>`
+  --> tests/ui/strict_lax_conflicts.rs:87:16
+   |
+87 | fn omission(x: Strict<Missing<i64>>) {}
+   |                ^^^^^^^^^^^^^^^^^^^^
+
+error: put a single conversion marker inside `Missing`
+  --> tests/ui/strict_lax_conflicts.rs:90:20
+   |
+90 | fn more_markers(x: Missing<Lax<Strict<i64>>>) {}
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: a `Strict<T>` return cannot use `serialize`
+  --> tests/ui/strict_lax_conflicts.rs:93:20
+   |
+93 | fn serialized() -> Strict<usize> { todo!() }
+   |                    ^^^^^^^^^^^^^

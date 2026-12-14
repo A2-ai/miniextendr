@@ -1,0 +1,47 @@
+error: `Strict` conflicts with the parameter attribute: cannot combine `strict` and `coerce` on one parameter
+ --> tests/ui/strict_elements.rs:6:39
+  |
+6 | fn opposite(#[miniextendr(coerce)] x: Vec<Strict<i64>>) {}
+  |                                       ^^^^^^^^^^^^^^^^
+
+error: `Strict` conflicts with the parameter attribute: cannot combine `strict` and `no_strict` on one parameter
+ --> tests/ui/strict_elements.rs:9:40
+  |
+9 | fn denied(#[miniextendr(no_strict)] x: Vec<Strict<Option<usize>>>) {}
+  |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: choose one conversion marker on the vector or on its elements
+  --> tests/ui/strict_elements.rs:12:16
+   |
+12 | fn repeated(x: Strict<Vec<Strict<i64>>>) {}
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: put the optional value inside the marker: `Vec<Strict<Option<T>>>`
+  --> tests/ui/strict_elements.rs:15:16
+   |
+15 | fn optional(x: Vec<Option<Strict<u64>>>) {}
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: put the optional value inside the marker: `Vec<Strict<Option<T>>>`
+  --> tests/ui/strict_elements.rs:18:25
+   |
+18 | fn optional_return() -> Vec<Option<Strict<i64>>> { todo!() }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>` with i64, u64, isize or usize
+  --> tests/ui/strict_elements.rs:21:19
+   |
+21 | fn unsupported(x: Vec<Strict<i32>>) {}
+   |                   ^^^^^^^^^^^^^^^^
+
+error: use `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>` with i64, u64, isize or usize
+  --> tests/ui/strict_elements.rs:24:23
+   |
+24 | fn nested_return() -> Vec<Strict<Vec<i64>>> { todo!() }
+   |                       ^^^^^^^^^^^^^^^^^^^^^
+
+error: choose one conversion marker on the vector or on its elements
+  --> tests/ui/strict_elements.rs:27:19
+   |
+27 | fn wrong_order(x: Lax<Vec<Strict<u64>>>) {}
+   |                   ^^^^^^^^^^^^^^^^^^^^^

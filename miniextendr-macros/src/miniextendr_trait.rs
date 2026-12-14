@@ -1684,6 +1684,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             }
             let (_, ty) = crate::type_inspect::peel_visibility_marker(ty);
             let output: syn::ReturnType = syn::parse_quote!(-> #ty);
+            crate::conversion_policy::strict_return(&output, false, true)?;
             let (wrap, output) = crate::return_wrap::resolve(&output, None)?;
             if wrap.as_ref().is_some_and(|wrap| wrap.conversion.is_some()) {
                 return Err(syn::Error::new_spanned(

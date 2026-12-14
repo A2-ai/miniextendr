@@ -728,7 +728,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 | `no_coerce` | Reject type mismatches |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
-| `strict` | Panic on lossy conversions (i64/u64 overflow) |
+| `strict` | Check supported integer inputs and reject returns that would lose precision or overflow R integers |
 | `no_strict` | Allow lossy conversions |
 | `prefer = "..."` | Return type preference: `"list"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
 
@@ -739,6 +739,78 @@ pub fn exact_value(x: i64) -> i64 { x }
 #[miniextendr(prefer = "list")]
 pub fn get_record() -> MyStruct { /* ... */ }
 ```
+
+##### Choosing one input or return
+
+Use `Strict<T>` for a checked input or return. Use `Lax<T>` for a coercing
+input. Both markers are in the prelude. Each holds a `T` you can read with
+`*x` or take with `x.into_inner()`.
+
+```rust
+use miniextendr_api::prelude::*;
+
+#[miniextendr(no_strict)]
+pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
+    Strict::new(*x + i64::from(*step))
+}
+```
+
+`Strict` accepts `i64`, `u64`, `isize` and `usize`, including `Option<T>`,
+`Vec<T>` and `Vec<Option<T>>` of those integers. Values must come from R
+integer or whole-valued double inputs. For an optional scalar, `NULL` and
+`NA` both read as `None`, which returns as `NA_integer_`. A checked return
+must fit in an R integer and cannot collide with `NA_integer_`.
+`Lax` accepts the [coercible parameters](COERCE.md#the-coerce-attribute-recommended).
+A marker on an unsupported type is a compile error. A wider setting still
+leaves parameters outside its domain alone.
+
+To handle omission, write `Missing<Strict<i64>>` or `Missing<Lax<i32>>`.
+The conversion runs only for a supplied value. Other markers can make
+independent choices, for example `Checked<Strict<i64>>`.
+
+To keep each number marked in Rust, use `Vec<Strict<i64>>` or
+`Vec<Strict<Option<i64>>>` on an input or a return. Put the optional value
+inside `Strict`. The same spelling works for `u64`, `isize` and `usize`.
+Both return R integer vectors. Only the optional form accepts missing
+elements and writes them as `NA_integer_`. The return check and overflow
+message are the same as for `Strict<Vec<i64>>` and `Strict<Vec<Option<i64>>>`.
+Spell the marker in the generated signature so the macro can check it
+against parameter attributes. A type alias would hide that choice.
+
+For marked elements the R wrapper checks integer or double storage and
+lets Rust collect all failing positions. This way a fractional value,
+an out-of-range value and a disallowed `NA` can appear in the same error.
+An outer marker's R guards can reject fractional or negative inputs
+before the Rust conversion. An element marker also refuses integer factor
+codes in Rust even when R preconditions are disabled.
+
+In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
+and `SEXP::try_from(values)?` to write on R's main thread. Both return
+`SexpError` on failure. The message lists the first ten one-based positions
+and counts further failures. A generated argument error also includes the
+parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
+and `Strict<Option<T>>` for individual values.
+
+**Parameter grammar (#1338).** A boolean per-parameter conversion policy is
+spelled as a bare identifier on a standalone function parameter
+(`#[miniextendr(strict)] x: i64`) and as a `key(param1, param2, ...)` list
+on a method (`#[miniextendr(strict(x, y), coerce(z))]`). Valued policies
+use `key = "..."` and `key(param = "...")` respectively. Use the Rust
+parameter names, even with `formal`. On a trait, put these options on the
+impl method. The trait's View passes R values to the implementation.
+
+The marker and the parameter attribute have equal priority and must agree.
+Both override function or method flags. A method can override its impl's
+`strict` setting. The `strict-default` and `coerce-default` features supply
+the lowest priority defaults. Selecting `strict` for a parameter overrides
+inherited `coerce` and conversely. `no_strict` and `no_coerce` each switch
+off only the named setting. A `Strict<T>` return checks the return
+independently of all input settings. `Lax` is for inputs only.
+
+The macro looks at the final path segment of a marker type. Spell the name
+directly or qualify it. Type aliases and renamed imports hide the marker.
+The conversion markers have no independent `TryFromSexp` or `IntoR` impl,
+so a hidden marker fails to compile.
 
 #### Parameter Attributes
 
@@ -758,7 +830,8 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 
 | Attribute | Effect |
 |-----------|--------|
-| `coerce` | Coerce this argument only (see [COERCE.md](COERCE.md)) |
+| `strict` / `no_strict` | Select or disable checked integer conversion for this argument |
+| `coerce` / `no_coerce` | Select or disable coercion for this argument (see [COERCE.md](COERCE.md)) |
 | `convert` | On a `&T` / `&mut T` (or an `Option` of either): convert through the reference's own `TryFromSexp` instead of borrowing an external value. For a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type; not with `coerce`, `match_arg` or `choices` (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)) |
 | `default = "..."` | R formal default (an R expression). On a `Missing<T>` parameter it only writes the formal (#2161): an omitted argument is still `Absent` and the default is never evaluated, while a supplied value is `Present`, even one `identical()` to the default, as R's `missing()` says. The generated `@param` line reads "Omitting the argument means the function's own handling." Not on a `Missing<..>` `match_arg` / `choices` parameter (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)) |
 | `match_arg` | Validate against the parameter type's `MatchArg` choices (`Option<T>`: `NULL` is no choice; `Missing<..>`: the formal keeps the choices (none under `no_default`) and an omitted argument is `Absent`, as is the formal's own vector passed whole unless `several_ok`; `Either<T, R>` / `Either<Vec<T>, R>` (`several_ok`): non-character input goes to `R`, so `R` must read more than character or factor input; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)). The type's aliases (`#[match_arg(alias = "grey")]` on a variant) are accepted when typed in full, and the errors name them after the choices unless `listed = false` ([ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#aliases)) |
@@ -963,8 +1036,9 @@ it for the R string literal: quotes, backslashes, newlines and other control
 characters, and non-ASCII text as `\u{..}` (R code in a package must be
 ASCII).
 
-Impl and trait methods cannot carry parameter attributes, so the same options
-are method-level and name the parameter: `match_arg(p)`,
+On inherent and trait impls, put these options on the method and name
+the parameter. The spellings include `strict(p)`, `no_strict(p)`,
+`coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
 `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
 `no_na(p, q)`, `convert(p, q)`. A message goes in parentheses after the parameter:
@@ -1515,7 +1589,9 @@ impl Person {
 | `as = "..."` | Generate `as.<target>()` coercion method |
 | `defaults(p = "val")` | R-side parameter defaults (on `Missing<T>`, as `default = "..."` above) |
 | `check_interrupt` | Insert interrupt check |
+| `strict` / `no_strict` | Override checked integer conversion for this method |
 | `coerce` / `no_coerce` | Type coercion override |
+| `strict(p, ...)` / `no_strict(p, ...)` / `coerce(p, ...)` / `no_coerce(p, ...)` | Override conversion for the named parameters |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Convert the complete return value through `AsSerialize<T>` |
 | `rng` | RNG state management; a `&RngGuard` parameter receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |

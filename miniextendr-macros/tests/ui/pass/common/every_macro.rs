@@ -28,6 +28,22 @@ pub fn optional(x: i32) -> ::core::option::Option<i32> {
 }
 
 #[miniextendr]
+pub fn marked_integers(
+    x: ::miniextendr_api::Lax<i32>,
+    y: Missing<::miniextendr_api::Strict<::core::option::Option<i64>>>,
+) -> ::miniextendr_api::Strict<i64> {
+    let _ = y;
+    ::miniextendr_api::Strict(<i64 as ::core::convert::From<i32>>::from(*x))
+}
+
+#[miniextendr]
+pub fn strict_elements(
+    x: ::std::vec::Vec<::miniextendr_api::Strict<::core::option::Option<u64>>>,
+) -> ::std::vec::Vec<::miniextendr_api::Strict<::core::option::Option<u64>>> {
+    x
+}
+
+#[miniextendr]
 pub fn fallible(x: i32) -> ::core::result::Result<i32, ::std::string::String> {
     ::core::result::Result::Ok(x)
 }
