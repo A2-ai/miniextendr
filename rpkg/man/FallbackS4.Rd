@@ -4,17 +4,23 @@
 \name{FallbackS4}
 \alias{FallbackS4}
 \alias{$,FallbackS4-method}
+\alias{[[,FallbackS4-method}
 \alias{.DollarNames.FallbackS4}
 \alias{$<-,FallbackS4-method}
+\alias{[[<-,FallbackS4-method}
 \title{FallbackS4 S4 Class}
 \usage{
 FallbackS4(depth)
 
 \S4method{$}{FallbackS4}(x, name)
 
+\S4method{[[}{FallbackS4}(x, i, j, ...)
+
 \method{.DollarNames}{FallbackS4}(x, pattern = "")
 
 \S4method{$}{FallbackS4}(x, name) <- value
+
+\S4method{[[}{FallbackS4}(x, i, j, ...) <- value
 }
 \arguments{
 \item{depth}{The depth.}
@@ -22,6 +28,12 @@ FallbackS4(depth)
 \item{x}{An object.}
 
 \item{name}{A field name, or a name the class's fallback reads.}
+
+\item{i}{A field name, or a name the class's fallback reads.}
+
+\item{j}{Unused. Supply exactly one field name.}
+
+\item{...}{Only \code{exact} is accepted on reads. Names always match exactly.}
 
 \item{pattern}{A regular expression; the names matching it are the completions.}
 

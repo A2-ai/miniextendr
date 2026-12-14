@@ -2391,7 +2391,7 @@ fn read_only_sidecar_property_takes_no_setter_name() {
 #[test]
 fn duplicate_field_methods_name_both_producers() {
     let names = std::collections::HashMap::new();
-    for generic in ["$", "$<-"] {
+    for generic in ["$", "$<-", "[[", "[[<-"] {
         let field = format!(
             "# Generated from Rust impl Saved (fields.rs:10)\nmethods::setMethod(\"{generic}\", \"Record\", function(x, name) {{\n}}"
         );
@@ -2409,6 +2409,7 @@ fn duplicate_field_methods_name_both_producers() {
         for other in [
             other.replace("Record", "Other"),
             other.replace("c(x =", "c(value ="),
+            other.replace("c(x = \"Record\")", "c(x = \"Record\", i = \"integer\")"),
         ] {
             assert!(detect_duplicate_wrapper_defs(&format!("{field}\n{other}"), &names).is_ok());
         }

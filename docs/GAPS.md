@@ -317,8 +317,7 @@ cfg$extra <- data.frame(a = 1:3)
 **Class system support for sidecar field access:**
 - **R6**: Active bindings (`obj$field` for get, `obj$field <- value` for set) with `r6(r_data_accessors)`
 - **S7**: Properties (`obj@field`) with `s7(r_data_accessors)`
-- **S3, env**: `obj$field`, `obj[["field"]]` and their assignments with `s3(r_data_accessors)` / `env(r_data_accessors)`
-- **S4**: `obj$field` and `obj$field <- value` with `s4(r_data_accessors)`
+- **S3, S4, env**: `obj$field`, `obj[["field"]]` and their assignments with `s3(r_data_accessors)` / `s4(r_data_accessors)` / `env(r_data_accessors)`
 - **vctrs**, and any class without the option: Standalone functions (`Type_get_field()` / `Type_set_field()`)
 
 `#[r_data(read_only)]` makes a field read-only from R in every class system,

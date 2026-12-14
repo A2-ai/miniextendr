@@ -43,6 +43,32 @@ methods::setMethod("$", "Engine", function(x, name) {
 
 #' @rdname Engine
 #' @param x An object.
+#' @param i A field name.
+#' @param j Unused. Supply exactly one field name.
+#' @param ... Only `exact` is accepted on reads. Names always match exactly.
+#' @exportMethod [[
+methods::setMethod("[[", "Engine", function(x, i, j, ...) {
+  if (.rdata_every_read_Engine) {
+    .val <- .rdata_live_Engine(x@ptr, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (...length() || !missing(j) || nargs() > 2L) {
+    .extra <- ...names()
+    if (is.null(.extra)) .extra <- character(...length())
+    if (!missing(j) || nargs() > 2L + ...length()) .extra <- c(if ("j" %in% names(sys.call())) "j" else "", .extra)
+    if ("exact" %in% .extra) .extra <- .extra[-match("exact", .extra)]
+    .miniextendr_check_dots(.extra, length(.extra), base::setdiff(c("x", "i", "exact"), .extra), class = .rdata_error_class_Engine, call = environment())
+  }
+  if (missing(i) || !is.character(i) || length(i) != 1L || is.na(i)) stop(base::errorCondition(sprintf("Expected one field name for `%s`", "Engine"), class = c(.rdata_error_class_Engine, "miniextendr_no_field"), call = .miniextendr_frame_call(environment())))
+  if (is.na(match(i, .rdata_fields_Engine))) {
+    .rdata_no_field_Engine(i, environment(), "Engine")
+  }
+  .val <- .rdata_get_Engine(x@ptr, i)
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
+})
+
+#' @rdname Engine
+#' @param x An object.
 #' @param pattern A regular expression; the names matching it are the completions.
 #' @exportS3Method utils::.DollarNames
 .DollarNames.Engine <- function(x, pattern = "") {
@@ -57,6 +83,27 @@ methods::setMethod("$", "Engine", function(x, name) {
 methods::setMethod("$<-", "Engine", function(x, name, value) {
   if (is.na(match(name, .rdata_fields_Engine))) .rdata_no_field_Engine(name, environment(), "Engine")
   .val <- .rdata_set_Engine(x@ptr, name, value)
+  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  x
+})
+
+#' @rdname Engine
+#' @param x An object.
+#' @param i A field name.
+#' @param j Unused. Supply exactly one field name.
+#' @param ... Only `exact` is accepted on reads. Names always match exactly.
+#' @param value The new value of the field.
+#' @exportMethod [[<-
+methods::setMethod("[[<-", "Engine", function(x, i, j, ..., value) {
+  if (...length() || !missing(j) || nargs() > 3L) {
+    .extra <- ...names()
+    if (is.null(.extra)) .extra <- character(...length())
+    if (!missing(j) || nargs() > 3L + ...length()) .extra <- c(if ("j" %in% names(sys.call())) "j" else "", .extra)
+    .miniextendr_check_dots(.extra, length(.extra), c("x", "i", "value"), class = .rdata_error_class_Engine, call = environment())
+  }
+  if (missing(i) || !is.character(i) || length(i) != 1L || is.na(i)) stop(base::errorCondition(sprintf("Expected one field name for `%s`", "Engine"), class = c(.rdata_error_class_Engine, "miniextendr_no_field"), call = .miniextendr_frame_call(environment())))
+  if (is.na(match(i, .rdata_fields_Engine))) .rdata_no_field_Engine(i, environment(), "Engine")
+  .val <- .rdata_set_Engine(x@ptr, i, value)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
   x
 })

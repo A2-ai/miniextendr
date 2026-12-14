@@ -1432,9 +1432,9 @@ impl MyClass { /* ... */ }
 
 `r_data_accessors` gives the class `$` / `[[` methods that read the `pub`
 `#[r_data]` fields of the type and `$<-` / `[[<-` methods that write them in
-place (S4: `$` and `$<-` only). On an S3 bare pointer `[[`, `as.list()` and
-`[[<-` refuse an unused argument, as `dots = empty` does; `[[` takes `exact`,
-as an env class's `[[` does.
+place. S4 takes one exact field name. Its `[[` and `[[<-` refuse unused
+arguments, as `dots = empty` does, as do `[[`, `as.list()` and `[[<-` on an
+S3 bare pointer. All three systems accept `exact` on reads via `[[`.
 `r_data_accessors = "get"` generates the
 reading methods only, for a class that keeps its own `$<-`.
 `r_data_accessors = "read_only"` generates the reading methods and a `$<-` /

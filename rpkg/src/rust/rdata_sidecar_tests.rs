@@ -639,7 +639,7 @@ pub struct SidecarS4 {
 
 /// S4 class registration for SidecarS4: the methods take the handle, which
 /// is how a method reads a `Sidecar` value. With `s4(r_data_accessors)`,
-/// `o$history` reads a field and `o$history <- value` writes it.
+/// `o$history` and `o[["history"]]` both read and write the same field.
 #[miniextendr(s4(r_data_accessors))]
 impl SidecarS4 {
     /// Create a SidecarS4 with an empty history.

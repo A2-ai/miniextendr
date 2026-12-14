@@ -1918,9 +1918,9 @@ field and on the `RSidecar` selector.
 | **R6** with `r6(r_data_accessors)` | `obj$name` (active binding) | `obj$name <- "new"` | `obj$cache_size`; the assignment raises `miniextendr_read_only_field` (no call) | the bindings read and write the save's `Sidecar` values |
 | **S7** with `s7(r_data_accessors)` | `obj@name` (S7 property) | `obj@name <- "new"` | `obj@cache_size`; a property without a setter, which S7 refuses to assign | the properties read and write the save's `Sidecar` values |
 | **S3** with `s3(r_data_accessors)` | `obj$name`, `obj[["name"]]` | `obj$name <- "new"`, `obj[["name"]] <- "new"` | `obj$cache_size`; `obj$cache_size <- v` raises `miniextendr_read_only_field` | the field methods refuse it |
-| **S4** with `s4(r_data_accessors)` | `obj$name` | `obj$name <- "new"` | `obj$cache_size`; the assignment raises `miniextendr_read_only_field` | the field methods refuse it |
+| **S4** with `s4(r_data_accessors)` | `obj$name`, `obj[["name"]]` | `obj$name <- "new"`, `obj[["name"]] <- "new"` | `obj$cache_size`; the assignment raises `miniextendr_read_only_field` | the field methods refuse it |
 | **Env** with `env(r_data_accessors)` | `obj$name`, `obj[["name"]]` | `obj$name <- "new"`, `obj[["name"]] <- "new"` | `obj$cache_size`; the assignment raises `miniextendr_read_only_field` | the field methods refuse it |
-| **S3, S4, env** with `r_data_accessors = "get"` | as above | the class's own `$<-`, which can call the internal `MyConfig_set_name(x, "new")` | `obj$cache_size`; no generated assignment | the field methods refuse it |
+| **S3, S4, env** with `r_data_accessors = "get"` | as above | the class's own `$<-` or `[[<-`, which can call the internal `MyConfig_set_name(x, "new")` | `obj$cache_size`; no generated assignment | the field methods refuse it |
 | **S3, S4, env** with `r_data_accessors = "read_only"` | as above | every field: `miniextendr_read_only_field` | `obj$cache_size`; the assignment raises `miniextendr_read_only_field` | the field methods refuse it |
 | **vctrs**, and any class without the option | `MyConfig_get_name(x)` | `MyConfig_set_name(x, "new")` | `MyConfig_get_cache_size(x)` | the standalone accessors read and write the save's `Sidecar` values |
 
@@ -1937,8 +1937,8 @@ still calls them, e.g. to read a saved object's `Sidecar` values (below).
 The field methods are documented on the class's page, or on the topic an
 `@rdname` in the impl block's doc comment names. On the author's topic they
 add no `@param` lines (the topic's own block documents `x`, `name`, `i`,
-`...`, `exact`, `value` and `pattern`) and sort after its block (`@order NaN`). The
-class's other members follow the same topic
+`j`, `...`, `exact`, `value` and `pattern` as applicable) and sort after its
+block (`@order NaN`). The class's other members follow the same topic
 ([Multiple Impl Blocks](#multiple-impl-blocks)).
 
 #### Field syntax on S3, S4 and env classes
@@ -1946,7 +1946,7 @@ class's other members follow the same topic
 The generated methods call the same accessors as the standalone functions, so
 a value is converted, checked and stored the same way, and a failed
 conversion raises the setter's argument error with the call as written
-(`x$score <- value`). They differ from list fields in two ways:
+(`x$score <- value`). The lookup and assignment rules depend on the receiver.
 
 - **A write changes the object in place.** The field lives in the Rust value
   or the pointer's protection list, and every copy of the R object shares the
@@ -1982,9 +1982,9 @@ conversion raises the setter's argument error with the call as written
   name: `$` reads a list's element with `.subset2()` (R's own `$` on a list
   would match a prefix) and an environment's binding with R's `$`, and `[[`
   goes to R's own `[[` with `exact = TRUE` whatever the call passed. On an
-  S4 object it raises `miniextendr_no_field`. On an env class, `$` looks the
-  name up among the fields first, then among the methods, and gives `NULL`
-  for neither.
+  S4 object it raises `miniextendr_no_field` unless the class's fallback
+  reads the name. An env class tries the fields, then methods, then its
+  fallback. It gives `NULL` when none answers.
 
 The rule for each receiver:
 
@@ -1994,7 +1994,7 @@ The rule for each receiver:
 | S3 bare pointer, `lookup = "list"` | exact, else the fallback's value, else `NULL` | exact, else the fallback's value, else `NULL` | field order, as a list's (truncated, a logical too, `NA` is `NULL`); a position that picks no field, `subscriptOutOfBoundsError` | `miniextendr_no_field` |
 | S3 list or environment carrying `.ptr` | an exact field, else its own element by the exact name | an exact field, else its own `[[` with `exact = TRUE` | its own `[[` | its own |
 | env class | a field, then a method, then the fallback's value, else `NULL` | the same | none | `miniextendr_no_field` |
-| S4 | an exact field, else the fallback's value, else `miniextendr_no_field` | none | none | `miniextendr_no_field` |
+| S4 | an exact field, else the fallback's value, else `miniextendr_no_field` | the same | `miniextendr_no_field` | `miniextendr_no_field` |
 
 "The fallback's value" applies to a class with `fallback = "..."` (below).
 
@@ -2031,7 +2031,14 @@ before: `[[` to its own `[[`, with `exact = TRUE` whatever the call passed,
 (`function(self, name, ..., exact = TRUE)`) takes `exact` too, ignored, and
 refuses every other argument on any receiver, since it hands none on; its
 `$<-` / `[[<-` (`function(x, name, value)`) have no `...`, so R refuses an
-extra argument there itself. S4 field syntax has no `[[`.
+extra argument there itself.
+
+**S4 takes a single field name.** With `field <- "data"`, `x[[field]]` and
+`x[[field]] <- value` use the same accessors as `x$data` and `x$data <- value`.
+A missing index, `NA`, a position or a vector of several names raises
+`miniextendr_no_field`. The reader accepts a named `exact` and still matches
+exactly. A second index (even `x[[field, ]]`) or another argument raises
+`miniextendr_error_unused_argument`. The writer takes no extra arguments.
 
 **`names()`, `as.list()` and `.DollarNames()`.** On an S3 bare pointer,
 `names(x)` is the field names in declared order (computed fields included)
@@ -2055,15 +2062,15 @@ same S3 method.
 | | `$` | `[[` | `names()` | `as.list()` | `.DollarNames()` | `$<-` | `[[<-` |
 |-|-----|------|-----------|-------------|------------------|-------|--------|
 | S3 | `$.Class` | `[[.Class` | `names.Class` | `as.list.Class` | `.DollarNames.Class` | `$<-.Class` | `[[<-.Class` |
-| S4 | `setMethod("$")` | (none) | (none) | (none) | `.DollarNames.Class` | `setMethod("$<-")` | (none) |
+| S4 | `setMethod("$")` | `setMethod("[[")` | (none) | (none) | `.DollarNames.Class` | `setMethod("$<-")` | `setMethod("[[<-")` |
 | env | `$.Class` (fields, then methods) | `[[.Class` (same) | (none) | (none) | `.DollarNames.Class` (fields, then methods) | `$<-.Class` | `[[<-.Class` |
 
 The class can't define these methods itself next to the option: the impl
 block is refused at compile time when one of its methods is a method the
 option generates (`$`, `[[`, `names`, `as.list`, `.DollarNames`, `$<-` and
-`[[<-` on S3; `$`, `.DollarNames` and `$<-` on S4). A class that writes its
-own `$<-` takes `r_data_accessors = "get"`, which generates the readers
-only. The impl block needs no constructor: a package that builds its
+`[[<-` on S3, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
+that writes its own `$<-` or `[[<-` takes `r_data_accessors = "get"`, which
+generates the readers only. The impl block needs no constructor. A package that builds its
 objects itself (`structure(make_engine(), class = "engine")`) writes
 `#[miniextendr(s3(r_data_accessors = "get"), class = "engine")] impl Engine
 {}` and gets the readers for the pointer it classes by hand. Such an impl
@@ -2315,9 +2322,9 @@ conditionMessage(tryCatch(x$value, error = identity))
 | a pointer of another type under the class | `rust_error`, behind the type's `field_error(class = ...)` | every accessor |
 | a receiver of the class with no pointer | `miniextendr_no_handle`, behind the type's `field_error(class = ...)`, and `restored(class = ...)` for a list or environment | every accessor; every S3 reader under `refuse = "every_read"` |
 | `[[` with an index that is neither a name nor a whole-number position (under `lookup = "list"`, a logical or a fraction is a position) | `notSubsettableError` (R's own class), behind the type's `field_error(class = ...)` | an S3 bare pointer |
-| no such field (the message lists the fields, then the type's `field_error(no_field_hint = ...)`) | `miniextendr_no_field`, behind the type's `field_error(class = ...)` | S4 `$`; `$`, `[[`, `$<-` and `[[<-` on an S3 bare pointer (`lookup = "list"` reads `NULL` instead); with a fallback, the reads when it has no value for the name |
+| no such field (the message lists the fields, then the type's `field_error(no_field_hint = ...)`) | `miniextendr_no_field`, behind the type's `field_error(class = ...)` | `$`, `[[`, `$<-` and `[[<-` on an S4 object or an S3 bare pointer (`lookup = "list"` reads `NULL` instead); with a fallback, the reads when it has no value for the name |
 | the field fallback's own error | whatever the function raises (`rust_error!(class = ...)`) | the reads of a name no field has |
-| an argument in `...` (the message names each one, and the formal it most likely meant) | `miniextendr_error_unused_argument`, behind the type's `field_error(class = ...)`, then the crate's `conversion_error_class` (minus any class `field_error` already names) and `rust_error` | `[[`, `as.list()` and `[[<-` on an S3 bare pointer; an env class's `[[` |
+| an argument in `...` (the message names each one, and the formal it most likely meant) | `miniextendr_error_unused_argument`, behind the type's `field_error(class = ...)`, then the crate's `conversion_error_class` (minus any class `field_error` already names) and `rust_error` | `[[`, `as.list()` and `[[<-` on an S3 bare pointer, `[[` and `[[<-` on S4, an env class's `[[` |
 | an assignment to a computed field | `miniextendr_read_only_field` | `$<-` / `[[<-` in the get/set form |
 | a failed conversion | `rust_error` plus the crate's `conversion_error_class` | the setters, with `'name' must be ...` and `e$param == "value"` |
 | a computed field's getter | whatever the getter raises (`rust_error!(class = ...)`) | the computed field's reads |

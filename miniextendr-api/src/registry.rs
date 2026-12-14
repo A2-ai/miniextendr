@@ -4708,7 +4708,7 @@ fn wrapper_definitions(content: &str) -> WrapperDefinitions<'_> {
         if let Some((generic, rest)) = line
             .strip_prefix("methods::setMethod(\"")
             .and_then(|call| call.split_once("\", "))
-            && matches!(generic, "$" | "$<-")
+            && matches!(generic, "$" | "$<-" | "[[" | "[[<-")
             && let Some((signature, _)) = rest.split_once(", function(")
         {
             let signature = signature
