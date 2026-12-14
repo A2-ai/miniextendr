@@ -208,3 +208,71 @@ test_that("miniextendr_webr_import_lint runs end-to-end on a fixture package", {
   expect_identical(findings$package, "fakecompiled")
   expect_identical(findings$status, "compiled")
 })
+
+# Match wasm_registry_writer::format_call_defs_slice, including a declaration
+# outside the table so the check can only use registered calls.
+write_call_registry <- function(pkg, symbols) {
+  path <- file.path(pkg, "src", "rust", "wasm_registry.rs")
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  writeLines(c(
+    "// generator-version: 6",
+    'unsafe extern "C-unwind" { pub fn C_unregistered() -> SEXP; }',
+    "pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[",
+    unlist(lapply(symbols, function(symbol) c(
+      "    R_CallMethodDef {",
+      sprintf('        name: c"%s".as_ptr(),', symbol),
+      sprintf('        fun: Some(unsafe { ::core::mem::transmute::<unsafe extern "C-unwind" fn() -> SEXP, _>(%s) }),', symbol),
+      "        numArgs: 0,",
+      "    },"
+    ))),
+    "];"
+  ), path)
+  path
+}
+
+test_that("webR doctor warns on manual and crate prefixes unrelated to the R package", {
+  pkg <- make_target_pkg(withr::local_tempdir(), "useDynLib(my.pkg)", "my.pkg")
+  good <- c("C_my_pkg_add", "my_pkg_fit", "C_my_pkg_core_add")
+  bad <- c("C_add", "mx_custom_c_symbol_fixture", "C_rust_add", "C_my_pkg2_add")
+  snapshot <- write_call_registry(pkg, c(good, bad))
+  before <- readLines(snapshot)
+
+  plain <- suppressMessages(miniextendr_doctor(pkg))
+  expect_false(any(grepl("webR", unlist(plain), fixed = TRUE)))
+  msgs <- capture_messages(result <- miniextendr_doctor(pkg, webr = TRUE))
+  warnings <- grep("webR", result$warn, value = TRUE)
+  expect_length(warnings, length(bad))
+  for (symbol in bad) expect_true(any(endsWith(warnings, symbol)))
+  expect_false(any(grepl("webR", result$fail, fixed = TRUE)))
+  advice <- gsub("\\s+", " ", paste(msgs, collapse = " "))
+  expect_match(advice, "C_my_pkg_", fixed = TRUE)
+  expect_match(advice, "c_symbol", fixed = TRUE)
+  expect_match(advice, "[lib]", fixed = TRUE)
+  expect_match(advice, "[package]", fixed = TRUE)
+  expect_identical(readLines(snapshot), before)
+
+  write_call_registry(pkg, good)
+  clean <- suppressMessages(miniextendr_doctor(pkg, webr = TRUE))
+  expect_true(any(grepl("webR .Call", clean$pass, fixed = TRUE)))
+  expect_false(any(grepl("webR", clean$warn, fixed = TRUE)))
+})
+
+test_that("webR symbol checks skip a missing, stub or incomplete snapshot", {
+  pkg <- make_target_pkg(withr::local_tempdir(), "useDynLib(testpkg)", "testpkg")
+  expect_null(webr_call_symbols(pkg))
+  msgs <- capture_messages(result <- miniextendr_doctor(pkg, webr = TRUE))
+  expect_false(any(grepl("webR .Call", unlist(result), fixed = TRUE)))
+  expect_match(paste(msgs, collapse = " "), "wasm_registry.rs", fixed = TRUE)
+
+  path <- write_call_registry(pkg, "C_add")
+  writeLines("pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[];", path)
+  expect_null(webr_call_symbols(pkg))
+  path <- write_call_registry(pkg, "C_add")
+  lines <- readLines(path)
+  writeLines(lines[-length(lines)], path)
+  expect_null(webr_call_symbols(pkg))
+  writeLines(lines[trimws(lines) != "},"], path)
+  expect_null(webr_call_symbols(pkg))
+  writeLines(sub("name: ", "renamed: ", lines), path)
+  expect_null(webr_call_symbols(pkg))
+})

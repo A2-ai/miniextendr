@@ -11,9 +11,13 @@ miniextendr_doctor(path = ".", webr = FALSE)
 From a monorepo workspace root the miniextendr package subdirectory is
 checked; any other directory without a \code{DESCRIPTION} is an error.}
 
-\item{webr}{Also lint namespace-level imports for webR compatibility (see
-\code{\link[=miniextendr_webr_import_lint]{miniextendr_webr_import_lint()}}). Off by default so packages that never
-target webR see no noise.}
+\item{webr}{Also check namespace-level imports for webR compatibility
+(see \code{\link[=miniextendr_webr_import_lint]{miniextendr_webr_import_lint()}}) and warn about registered
+\code{.Call} symbols without the R package prefix. For \code{my.pkg}, the
+accepted prefixes are \code{C_my_pkg_} and \code{my_pkg_}. This checks the
+\code{src/rust/wasm_registry.rs} snapshot from the last native install.
+Reinstall after changing Rust code, features or the crate name.
+Matching prefixes alone cannot guarantee uniqueness across packages.}
 }
 \value{
 Invisibly returns a list with \code{pass}, \code{warn}, and \code{fail} entries.
