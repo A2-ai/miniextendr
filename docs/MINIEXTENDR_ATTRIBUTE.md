@@ -837,6 +837,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `match_arg` | Validate against the parameter type's `MatchArg` choices (`Option<T>`: `NULL` is no choice; `Missing<..>`: the formal keeps the choices (none under `no_default`) and an omitted argument is `Absent`, as is the formal's own vector passed whole unless `several_ok`; `Either<T, R>` / `Either<Vec<T>, R>` (`several_ok`): non-character input goes to `R`, so `R` must read more than character or factor input; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)). The type's aliases (`#[match_arg(alias = "grey")]` on a variant) are accepted when typed in full, and the errors name them after the choices unless `listed = false` ([ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#aliases)) |
 | `choices("a", "b")` | Validate a string against a literal choice list (the formal is `c("a", "b")`; the same type layers and `no_default` as `match_arg`, no aliases) |
 | `several_ok` | With `match_arg` / `choices`: accept several values (`Either<Vec<T>, R>`: several values or a value of another kind; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#several-choices-or-another-value)) |
+| `option = "pkg.mode"` | For `match_arg` or `choices`, read `getOption("pkg.mode")` for an omitted or `NULL` argument. An unset option keeps the usual default. Choice errors name the option and keep the original parameter and call ([Choice from an R option](ENUMS_AND_FACTORS.md#choice-from-an-r-option)). |
 | `no_default` | With `match_arg` / `choices`: the R formal has no default (the bare name instead of the choice vector or `NULL`), and the generated `@param` line drops its omission note. An omitted `Missing<..>` argument is still `Absent`; any other type gets R's missing-argument error. Not with `default` (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#without-a-default-no-default)) |
 | `inherits = "cls"` / `inherits("a", "b")` | R check `inherits(x, c(...))`: the argument must inherit from one of the classes |
 | `inherits(class = "cls", message = "...")` / `inherits("a", "b", message = "...")` | The same check, failing with your message |
@@ -1068,7 +1069,7 @@ functions or inherent methods.
 The method-level spellings include `strict(p)`, `no_strict(p)`,
 `coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
-`no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
+`option(p = "pkg.mode")`, `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
 `no_na(p, q)`, `convert(p, q)`. A message goes in parentheses after the parameter:
 `inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `not_inherits(p(class = "cls_a, cls_b", message = "..."))`,
@@ -1630,6 +1631,7 @@ impl Person {
 | `r_on_exit = "..."` | Register `on.exit()` cleanup |
 | `match_arg(p)` / `choices(p = "a, b")` | Validate `p` with `match.arg()` (see [Parameter Attributes](#parameter-attributes)) |
 | `match_arg_several_ok(p)` / `choices_several_ok(p = "a, b")` | Accept multiple choices for the named parameter. For the inline spelling, put `several_ok` alongside `match_arg` or `choices(...)` on the parameter. |
+| `option(p = "pkg.mode")` | Use the R option for an omitted or `NULL` choice parameter `p` ([Parameter Attributes](#parameter-attributes)) |
 | `no_default(p, q)` | The R formals of the choice parameters `p` and `q` have no default ([Parameter Attributes](#parameter-attributes)) |
 | `inherits(p = "cls_a, cls_b")` | R check `inherits(p, c(...))` |
 | `inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |

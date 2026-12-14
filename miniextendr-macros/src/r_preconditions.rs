@@ -117,7 +117,7 @@ impl RAssertion {
     /// helper's default, the wrapper's own call (what `stopifnot()` reported);
     /// a `call = caller` wrapper passes `.mx_call` (#1548). Next to a named
     /// `message` the call is named too: positionally it would bind to `what`.
-    fn to_guard(&self, call: Option<&str>) -> String {
+    fn to_guard(&self, call: Option<&str>, has_option: bool) -> String {
         let condition = if matches!(self.skip, Skip::NullOrPlainNa | Skip::NullOrClassedNa) {
             // A classed logical can dispatch length() and is.na(). Repeat
             // those calls in their original order for every scalar check.
@@ -131,10 +131,10 @@ impl RAssertion {
         } else {
             format!("isTRUE({})", self.condition)
         };
-        self.guard_for(&condition, call)
+        self.guard_for(&condition, call, has_option)
     }
 
-    fn guard_for(&self, condition: &str, call: Option<&str>) -> String {
+    fn guard_for(&self, condition: &str, call: Option<&str>, has_option: bool) -> String {
         let message = |text: &str| {
             let call_arg = call.map(|c| format!(", call = {c}")).unwrap_or_default();
             format!(
@@ -146,7 +146,10 @@ impl RAssertion {
         };
         let failure = match &self.message {
             None => {
-                let call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
+                let mut call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
+                if has_option {
+                    call_arg.push_str(&format!(", label = .mx_option_{}", self.param));
+                }
                 format!(
                     ".miniextendr_arg_error(\"{}\", \"{}\"{})",
                     self.param, self.requirement, call_arg
@@ -1408,7 +1411,7 @@ pub struct FallbackParam {
 pub struct PreconditionOutput {
     /// The checks, in parameter order: each parameter's NA check, its class
     /// checks, then its type checks ([`ExplicitChecks`]). Rendered by
-    /// [`PreconditionOutput::guards`].
+    /// [`PreconditionOutput::guards_with_options`].
     assertions: Vec<RAssertion>,
     /// Parameters with unknown custom types that were not prechecked.
     #[allow(dead_code)] // Read in tests
@@ -1416,20 +1419,41 @@ pub struct PreconditionOutput {
 }
 
 impl PreconditionOutput {
-    /// One block per parameter, in formal order. Keep the shared NULL
-    /// check outside the explicit guards. Only the type checks on an
-    /// optional scalar skip plain NA (#2305).
+    /// Read any configured choice options, then one block per parameter, in
+    /// formal order. Keep the shared NULL check outside the explicit guards.
+    /// Only the type checks on an optional scalar skip plain NA (#2305). A
+    /// failed check raises through `.miniextendr_arg_error` (#1591).
     ///
     /// `call` is the call every failure is attributed to: `None` for the
     /// wrapper's own call (the helper's default, the call `stopifnot()`
     /// reported), or `.mx_call` for a `call = caller` wrapper, which binds the
     /// caller's matched call before the checks run (#1548).
-    pub fn guards(&self, call: Option<&str>) -> Vec<String> {
+    pub fn guards_with_options(
+        &self,
+        call: Option<&str>,
+        options: &[(String, String)],
+    ) -> Vec<String> {
         let mut lines = Vec::new();
+        // Force neither an omitted formal nor an option for an explicit value.
+        // An unset option must not assign the formal: missing() still matters
+        // to Missing<T>, and an explicit NULL can differ from omission.
+        for (param, key) in options {
+            let option = r_string_escape(key);
+            let name = r_string_escape(&crate::naming::r_namespace_name(key));
+            // The value is temporary. Keep the label (or NULL) per formal
+            // so several choice parameters can use independent options.
+            lines.push(format!(
+                ".mx_option <- if (missing({param}) || is.null({param})) base::getOption(\"{option}\")"
+            ));
+            lines.push(format!(
+                ".mx_option_{param} <- if (!is.null(.mx_option)) {{ {param} <- .mx_option; \"`options({name})`\" }}"
+            ));
+        }
         for group in self.assertions.chunk_by(|a, b| a.param == b.param) {
             let Some(first) = group.first() else { continue };
+            let has_option = options.iter().any(|(param, _)| param == &first.param);
             if first.skip == Skip::Never {
-                lines.extend(group.iter().map(|a| a.to_guard(call)));
+                lines.extend(group.iter().map(|a| a.to_guard(call, has_option)));
                 continue;
             }
 
@@ -1438,20 +1462,33 @@ impl PreconditionOutput {
             // checks and dispatch on classed inputs in their original order.
             if group.iter().all(|a| a.skip == Skip::NullOrClassedNa) {
                 lines.push(format!("  if (is.object({})) {{", first.param));
-                lines.extend(group.iter().map(|a| format!("    {}", a.to_guard(call))));
+                lines.extend(
+                    group
+                        .iter()
+                        .map(|a| format!("    {}", a.to_guard(call, has_option))),
+                );
                 lines.push("  } else {".to_owned());
                 for a in group {
                     // Storage and length are scalar, nonmissing predicates here.
-                    let guard = a.guard_for(&format!("({})", a.condition), call);
+                    let guard = a.guard_for(&format!("({})", a.condition), call, has_option);
                     lines.push(format!("    {guard}"));
                 }
                 lines.push("  }".to_owned());
             } else {
-                lines.extend(group.iter().map(|a| format!("  {}", a.to_guard(call))));
+                lines.extend(
+                    group
+                        .iter()
+                        .map(|a| format!("  {}", a.to_guard(call, has_option))),
+                );
             }
             lines.push("}".to_owned());
         }
         lines
+    }
+
+    #[cfg(test)]
+    pub fn guards(&self, call: Option<&str>) -> Vec<String> {
+        self.guards_with_options(call, &[])
     }
 }
 
@@ -1489,7 +1526,7 @@ fn needs_fallback(ty: &syn::Type) -> bool {
 /// Build precondition checks for a function's parameters.
 ///
 /// Returns the checks for known types (render them with
-/// [`PreconditionOutput::guards`]) and the parameters with unknown custom
+/// [`PreconditionOutput::guards_with_options`]) and the parameters with unknown custom
 /// types (`fallback_params`). The guards read:
 /// ```r
 /// if (!is.integer(a)) .miniextendr_arg_error("a", "must be integer")

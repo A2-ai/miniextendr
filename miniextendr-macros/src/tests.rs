@@ -2263,6 +2263,62 @@ fn parsed_fn_missing_choice_refuses_default() {
 
 // endregion
 
+#[test]
+fn option_names_follow_the_formal_and_signature_order() {
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(match_arg, formal = "z.name", option = "pkg.z")] z: Mode,
+            #[miniextendr(choices("low", "high"), several_ok)]
+            #[miniextendr(option = "pkg.a")] a: Vec<String>,
+            #[miniextendr(match_arg)] other: Mode,
+        ) {}
+    });
+    assert_eq!(
+        parsed.choice_options(),
+        [
+            ("z.name".to_string(), "pkg.z".to_string()),
+            ("a".to_string(), "pkg.a".to_string())
+        ],
+    );
+}
+
+#[test]
+fn option_requires_one_nonempty_name_and_a_choice() {
+    for (tokens, expected) in [
+        (
+            quote::quote! { fn f(#[miniextendr(option = "pkg.x")] x: i32) {} },
+            "requires `match_arg` or `choices(...)`",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "")] x: Mode) {} },
+            "nonempty",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "a\0b")] x: Mode) {} },
+            "no NUL",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = 2)] x: Mode) {} },
+            "expected `option =",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option)] x: Mode) {} },
+            "expected `option =",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "x", option = "y")] x: Mode) {} },
+            "only one R option",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "x")] #[miniextendr(option = "y")] x: Mode) {} },
+            "only one R option",
+        ),
+    ] {
+        let err = param_attr_error(tokens);
+        assert!(err.contains(expected), "{err}");
+    }
+}
+
 // region: `no_default` on a choice parameter (#1828)
 
 /// `no_default` reads the same in one attribute or its own, on `match_arg`

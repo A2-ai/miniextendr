@@ -527,7 +527,10 @@ impl OmitGrade for OmitPickEnv {
     }
 
     /// @param grades The grades to pick; all of them for NULL.
-    #[miniextendr(choices_several_ok(grades = "low, mid, high"))]
+    #[miniextendr(
+        choices_several_ok(grades = "low, mid, high"),
+        option(grades = "miniextendr.test.grades")
+    )]
     fn omit_grades(&self, grades: Missing<Vec<String>>) -> String {
         omitted_grades(grades)
     }
