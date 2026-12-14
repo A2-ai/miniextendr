@@ -290,6 +290,26 @@ pub fn gc_stress_vec_class_return() {
     }
 }
 
+/// Read back each live pointer across the intervening allocations and
+/// missing entries of a `Vec<Option<Class>>` return (#1374).
+#[miniextendr(noexport)]
+pub fn gc_stress_vec_option_class_return() {
+    use miniextendr_api::{ExternalPtr, TryFromSexp};
+
+    let values: Vec<_> = (0..24)
+        .map(|i| (i % 3 != 0).then(|| SharedData::new(f64::from(i), 0.0, format!("item-{i}"))))
+        .collect();
+    let list = unsafe { OwnedProtect::new(values.into_sexp()) };
+    let items = Vec::<Option<ExternalPtr<SharedData>>>::try_from_sexp(list.get()).unwrap();
+    assert_eq!(items.len(), 24);
+    for (i, item) in items.iter().enumerate() {
+        assert_eq!(item.is_none(), i % 3 == 0);
+        if let Some(ptr) = item {
+            assert_eq!(ptr.borrow().get_label(), format!("item-{i}"));
+        }
+    }
+}
+
 /// Exercise `Vec<Option<collection>>` conversions under GC pressure.
 ///
 /// Allocates `Vec<Option<Vec<i32>>>`, `Vec<Option<HashSet<String>>>`, and

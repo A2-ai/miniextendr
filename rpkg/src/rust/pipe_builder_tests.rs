@@ -416,6 +416,20 @@ impl R6CrossPlan {
             .collect()
     }
 
+    /// Build a board for each width, keeping missing widths as `NULL` list entries.
+    /// @param widths Integer widths, possibly including `NA`.
+    /// @param height Common board height.
+    pub fn build_for_widths(
+        &self,
+        widths: Vec<Option<i32>>,
+        height: i32,
+    ) -> Vec<Option<R6CrossBoard>> {
+        widths
+            .into_iter()
+            .map(|w| w.map(|width| self.build(width, height)))
+            .collect()
+    }
+
     /// Materialize this plan into `count` `S7CrossBoard`s (R6 source, S7
     /// element target).
     ///

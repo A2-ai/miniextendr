@@ -108,8 +108,9 @@
 //!   factor for an `RFactor` enum). Rather
 //!   than a second, conflicting `Vec<T>` blanket (E0119), both paths funnel
 //!   through [`IntoRVecElement`]: `MatchArg` types reach it via a bridge blanket
-//!   in `match_arg.rs`, newtypes via a concrete impl emitted by
-//!   `#[derive(IntoR)]`. A type that is *both* a `MatchArg` enum and an `IntoR`
+//!   in `match_arg.rs`, newtypes and classes via concrete impls emitted by
+//!   `#[derive(IntoR)]` and `#[derive(ExternalPtr)]` respectively.
+//!   A type that is *both* a `MatchArg` enum and an `IntoR`
 //!   newtype is a coherence error — don't derive both on one type.
 //! - **`IntoR for Option<T>`.** [`IntoROptionElement`] chooses the representation
 //!   of the whole optional value, including its absence policy. The derives
@@ -117,8 +118,13 @@
 //!   `MatchArg` would overlap the reference case, since a downstream crate
 //!   can implement either trait on `&LocalType` (#844, #2367).
 //!
-//! `TryFromSexp for Vec<T>` / `Option<T>` / `Vec<Option<T>>` and `IntoR for
-//! Vec<Option<T>>` are coherence-free: no other blanket occupies those slots.
+//! `Vec<Option<T>>` uses [`IntoROptionVecElement`](crate::newtype::IntoROptionVecElement)
+//! to forward newtypes and factors to their inner vector. A concrete impl from
+//! `#[derive(ExternalPtr)]` builds a list of pointers with `NULL` for missing
+//! elements (#1374).
+//!
+//! `TryFromSexp for Vec<T>` / `Option<T>` / `Vec<Option<T>>` are coherence-free:
+//! no other blanket occupies those slots.
 //! The concrete `TryFromSexp for Vec<List>` / `Vec<Option<List>>` impls sit
 //! beside them because `List` is not a `TryFromSexpElement`, and no other
 //! crate can make it one (both are `miniextendr-api`'s).
@@ -201,9 +207,8 @@ pub trait TryFromSexpElement: Sized {
     }
 }
 
-/// Unwrap a forwarding newtype into its inner value (Rust → R side): the
-/// element side of the `IntoR` blanket for `Vec<Option<T>>` in this module,
-/// which converts `Vec<Option<Self::Inner>>`.
+/// Unwrap a forwarding newtype into its inner value (Rust → R).
+/// [`IntoROptionVecElement`] uses this to convert `Vec<Option<Self::Inner>>`.
 ///
 /// Emitted by `#[derive(IntoR)]` (the inner type is the newtype's field) and
 /// by `#[derive(RFactor)]` (the inner type is
@@ -267,6 +272,29 @@ pub trait ArrayElement: Copy + 'static {
 pub trait IntoRVecElement: Sized {
     /// Convert all elements into one R vector SEXP.
     fn elements_into_sexp(values: Vec<Self>) -> SEXP;
+}
+
+/// How `Vec<Option<Self>>` converts to R. One blanket covers both
+/// [`IntoRNewtype`] and the concrete impls from `#[derive(ExternalPtr)]`.
+/// The representation determines the error type and missing-value policy.
+pub trait IntoROptionVecElement: Sized {
+    /// The inner vector for forwarding types, or the finished list for classes.
+    type Repr;
+
+    /// Convert the whole vector so a class can root pointers directly in the list.
+    fn option_vec_repr(values: Vec<Option<Self>>) -> Self::Repr;
+}
+
+impl<T: IntoRNewtype> IntoROptionVecElement for T {
+    type Repr = Vec<Option<T::Inner>>;
+
+    #[inline]
+    fn option_vec_repr(values: Vec<Option<Self>>) -> Self::Repr {
+        values
+            .into_iter()
+            .map(|opt| opt.map(T::into_inner))
+            .collect()
+    }
 }
 
 // endregion
@@ -676,46 +704,30 @@ where
     }
 }
 
-impl<T: IntoRNewtype> IntoR for Vec<Option<T>>
+impl<T: IntoROptionVecElement> IntoR for Vec<Option<T>>
 where
-    Vec<Option<T::Inner>>: IntoR,
+    T::Repr: IntoR,
 {
-    type Error = <Vec<Option<T::Inner>> as IntoR>::Error;
+    type Error = <T::Repr as IntoR>::Error;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        self.into_iter()
-            .map(|opt| opt.map(T::into_inner))
-            .collect::<Vec<Option<T::Inner>>>()
-            .try_into_sexp()
+        T::option_vec_repr(self).try_into_sexp()
     }
 
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        unsafe {
-            self.into_iter()
-                .map(|opt| opt.map(T::into_inner))
-                .collect::<Vec<Option<T::Inner>>>()
-                .try_into_sexp_unchecked()
-        }
+        unsafe { T::option_vec_repr(self).try_into_sexp_unchecked() }
     }
 
     #[inline]
     fn into_sexp(self) -> SEXP {
-        self.into_iter()
-            .map(|opt| opt.map(T::into_inner))
-            .collect::<Vec<Option<T::Inner>>>()
-            .into_sexp()
+        T::option_vec_repr(self).into_sexp()
     }
 
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> SEXP {
-        unsafe {
-            self.into_iter()
-                .map(|opt| opt.map(T::into_inner))
-                .collect::<Vec<Option<T::Inner>>>()
-                .into_sexp_unchecked()
-        }
+        unsafe { T::option_vec_repr(self).into_sexp_unchecked() }
     }
 }
 

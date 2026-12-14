@@ -236,6 +236,18 @@ test_that("R6 builder build_many() returns an empty list for count = 0", {
   expect_identical(boards, list())
 })
 
+test_that("Vec<Option<Class>> keeps NULL positions and wraps each present board", {
+  plan <- R6CrossPlan$new(7L)
+  widths <- c(NA_integer_, 4L, NA_integer_, 6L, NA_integer_)
+  boards <- plan$build_for_widths(widths, 5L)
+  expect_identical(vapply(boards, is.null, logical(1)), is.na(widths))
+  expect_s3_class(boards[[2L]], "R6CrossBoard")
+  expect_identical(boards[[2L]]$signature(), "4x5@7")
+  expect_identical(boards[[4L]]$signature(), "6x5@7")
+  expect_identical(plan$build_for_widths(integer(), 5L), list())
+  expect_identical(plan$build_for_widths(rep(NA_integer_, 2L), 5L), list(NULL, NULL))
+})
+
 test_that("R6 method returning Vec<S7 class> wraps elements with the S7 constructor", {
   # Mixed-system list return: source method lives on an R6 class, elements
   # are S7. The write-time lapply resolver keys off the element class.

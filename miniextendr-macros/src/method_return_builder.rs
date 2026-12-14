@@ -119,7 +119,11 @@ pub enum ReturnStrategy {
     /// `.__MX_WRAP_RETURN_` family: the scalar resolver rewrites unrecognized
     /// markers of its own prefix to the bare expression, so a shared prefix
     /// would consume list markers before the list resolver ran.
-    ReturnOtherClassList,
+    ReturnOtherClassList {
+        /// `Vec<Option<Class>>` allows `NULL` elements independently of an
+        /// outer `Option`, which allows the whole list to be `NULL`.
+        optional: bool,
+    },
     /// The method is a `&mut self` method returning `()`. The wrapper calls the
     /// `.Call()` for its side effect and returns the receiver (`self`/`x`) for
     /// method chaining. The receiver is returned visibly unless the method is
@@ -155,10 +159,10 @@ impl ReturnStrategy {
     ///   classes and leaves false positives unchanged. This also covers the
     ///   explicit-handle spelling `ExternalPtr<Class>` (#1375) — the detector
     ///   peels through it to the same wrapped name.
-    /// - `Vec<Class>` (and its `Option`/`Result` wrappers; an `Option` return's
-    ///   `NULL` passes through) use `ReturnOtherClassList`; write-time registry lookup wraps
-    ///   registered element classes via `lapply` and leaves false positives
-    ///   unchanged (#1284). Both scalar and list results can spell the class
+    /// - `Vec<Class>`, `Vec<Option<Class>>` and their `Option`/`Result` wrappers
+    ///   use `ReturnOtherClassList`. For registered classes the wrapper applies
+    ///   the constructor to each present element via `lapply`. Other types
+    ///   pass through unchanged (#1284). Scalar and list results can spell the class
     ///   with an explicit handle and can name the enclosing type as `Self`.
     /// - All other methods use `Direct`.
     pub fn for_method(method: &ParsedMethod) -> Self {
@@ -334,7 +338,7 @@ impl MethodReturnBuilder {
         self.nullable = method.returns_option();
         if matches!(
             self.strategy,
-            ReturnStrategy::ReturnOtherClass | ReturnStrategy::ReturnOtherClassList
+            ReturnStrategy::ReturnOtherClass | ReturnStrategy::ReturnOtherClassList { .. }
         ) {
             let (_, name) = method
                 .return_class()
@@ -400,12 +404,17 @@ impl MethodReturnBuilder {
     /// `.__MX_WRAP_RETURN_` prefix: the scalar resolver rewrites unrecognized
     /// markers of its own prefix to the bare expression, so a shared prefix
     /// would destroy list markers before the list resolver saw them.
-    fn return_other_class_list_expr(&self) -> String {
+    fn return_other_class_list_expr(&self, optional: bool) -> String {
         let return_class = self
             .return_class
             .as_ref()
             .expect("return_class required for ReturnOtherClassList strategy");
-        self.null_passes(format!(".__MX_WRAP_LIST_RETURN_{return_class}__(.val)"))
+        // A dot can't be part of a Rust identifier, so no class name can
+        // collide with the optional-element flag.
+        let flag = if optional { "OPTIONAL." } else { "" };
+        self.null_passes(format!(
+            ".__MX_WRAP_LIST_RETURN_{flag}{return_class}__(.val)"
+        ))
     }
 
     // region: Core shared build path
@@ -463,8 +472,12 @@ impl MethodReturnBuilder {
             ReturnStrategy::ReturnOtherClass => {
                 lines.push(format!("{}{}", indent, self.return_other_class_expr()));
             }
-            ReturnStrategy::ReturnOtherClassList => {
-                lines.push(format!("{}{}", indent, self.return_other_class_list_expr()));
+            ReturnStrategy::ReturnOtherClassList { optional } => {
+                lines.push(format!(
+                    "{}{}",
+                    indent,
+                    self.return_other_class_list_expr(optional)
+                ));
             }
             ReturnStrategy::Direct => {
                 lines.push(format!("{indent}.val"));
@@ -597,7 +610,9 @@ impl MethodReturnBuilder {
                 }
                 ReturnStrategy::ChainableMutation => self.null_passes("x".to_string()),
                 ReturnStrategy::ReturnOtherClass => self.return_other_class_expr(),
-                ReturnStrategy::ReturnOtherClassList => self.return_other_class_list_expr(),
+                ReturnStrategy::ReturnOtherClassList { optional } => {
+                    self.return_other_class_list_expr(optional)
+                }
                 ReturnStrategy::Direct => ".val".to_string(),
             }
         };
@@ -623,7 +638,9 @@ impl MethodReturnBuilder {
                 }
                 ReturnStrategy::ChainableMutation => self.null_passes("x".to_string()),
                 ReturnStrategy::ReturnOtherClass => self.return_other_class_expr(),
-                ReturnStrategy::ReturnOtherClassList => self.return_other_class_list_expr(),
+                ReturnStrategy::ReturnOtherClassList { optional } => {
+                    self.return_other_class_list_expr(optional)
+                }
                 ReturnStrategy::Direct => ".val".to_string(),
             }
         };

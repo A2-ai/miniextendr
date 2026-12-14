@@ -3742,7 +3742,7 @@ fn other_class_return_strategy_detects_bare_capitalized_type_only() {
     let many = parsed.methods.iter().find(|m| m.ident == "many").unwrap();
     assert_eq!(
         crate::ReturnStrategy::for_method(many),
-        crate::ReturnStrategy::ReturnOtherClassList
+        crate::ReturnStrategy::ReturnOtherClassList { optional: false }
     );
 }
 
@@ -3817,7 +3817,7 @@ fn other_class_return_strategy_detects_option_and_result_containers() {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert_eq!(
             crate::ReturnStrategy::for_method(method),
-            crate::ReturnStrategy::ReturnOtherClassList
+            crate::ReturnStrategy::ReturnOtherClassList { optional: false }
         );
     }
 }
@@ -3836,6 +3836,12 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
             pub fn many_strings(&self) -> Vec<String> { unimplemented!() }
             pub fn maybe_many_scalars(&self) -> Option<Vec<i32>> { unimplemented!() }
             pub fn many_options(&self) -> Vec<Option<Board>> { unimplemented!() }
+            pub fn checked_options(&self) -> Result<Vec<Option<Board>>, String> { unimplemented!() }
+            pub fn maybe_options(&self) -> Option<Vec<Option<ExternalPtr<Board>>>> { unimplemented!() }
+            pub fn optional_selves(&self) -> Vec<std::option::Option<Self>> { unimplemented!() }
+            pub fn optional_numbers(&self) -> Vec<Option<i32>> { unimplemented!() }
+            pub fn nested_options(&self) -> Vec<Option<Option<Board>>> { unimplemented!() }
+            pub fn null_on_err_options(&self) -> Result<Vec<Option<Board>>, ()> { unimplemented!() }
             pub fn nested_many(&self) -> Vec<Vec<Board>> { unimplemented!() }
         }
     };
@@ -3853,13 +3859,27 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
         );
         assert_eq!(
             crate::ReturnStrategy::for_method(method),
-            crate::ReturnStrategy::ReturnOtherClassList
+            crate::ReturnStrategy::ReturnOtherClassList { optional: false }
         );
         // The two families never overlap on one method.
         assert!(!matches!(
             method.return_class(),
             Some((crate::ReturnStrategy::ReturnOtherClass, _))
         ));
+    }
+
+    for (name, class) in [
+        ("many_options", "Board"),
+        ("checked_options", "Board"),
+        ("maybe_options", "Board"),
+        ("optional_selves", "Self"),
+    ] {
+        let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
+        assert_eq!(method.return_class().unwrap().1, class);
+        assert_eq!(
+            crate::ReturnStrategy::for_method(method),
+            crate::ReturnStrategy::ReturnOtherClassList { optional: true }
+        );
     }
 
     // The writer substitutes the enclosing Rust type for the inferred `Self`.
@@ -3871,7 +3891,7 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
     assert_eq!(many_selves.return_class().unwrap().1, "Self");
     assert_eq!(
         crate::ReturnStrategy::for_method(many_selves),
-        crate::ReturnStrategy::ReturnOtherClassList
+        crate::ReturnStrategy::ReturnOtherClassList { optional: false }
     );
 
     for name in [
@@ -3879,14 +3899,16 @@ fn list_return_strategy_detects_vec_of_class_shapes() {
         "many_scalars",
         "many_strings",
         "maybe_many_scalars",
-        "many_options",
+        "optional_numbers",
+        "nested_options",
+        "null_on_err_options",
         "nested_many",
     ] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
         assert!(
             !matches!(
                 method.return_class(),
-                Some((crate::ReturnStrategy::ReturnOtherClassList, _))
+                Some((crate::ReturnStrategy::ReturnOtherClassList { .. }, _))
             ),
             "{name} should not be treated as a list cross-class return"
         );
@@ -3931,7 +3953,7 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
         );
         assert!(!matches!(
             method.return_class(),
-            Some((crate::ReturnStrategy::ReturnOtherClassList, _))
+            Some((crate::ReturnStrategy::ReturnOtherClassList { .. }, _))
         ));
     }
 
@@ -3939,7 +3961,7 @@ fn scalar_return_strategy_detects_external_ptr_handle_shapes() {
         ("maybe_self", crate::ReturnStrategy::ReturnOtherClass),
         (
             "checked_selves",
-            crate::ReturnStrategy::ReturnOtherClassList,
+            crate::ReturnStrategy::ReturnOtherClassList { optional: false },
         ),
     ] {
         let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
@@ -3988,6 +4010,8 @@ fn optional_class_returns_let_null_through_in_every_class_system() {
             pub fn maybe_handle() -> Option<ExternalPtr<Board>> { unimplemented!() }
             pub fn handle() -> ExternalPtr<Board> { unimplemented!() }
             pub fn maybe_selves() -> Option<Vec<Self>> { unimplemented!() }
+            pub fn some_boards() -> Vec<Option<Board>> { unimplemented!() }
+            pub fn maybe_boards() -> Option<Vec<Option<Board>>> { unimplemented!() }
             pub fn selves() -> Vec<Self> { unimplemented!() }
         }
     };
@@ -3999,6 +4023,8 @@ fn optional_class_returns_let_null_through_in_every_class_system() {
             pub fn maybe_handle(&self) -> Option<ExternalPtr<Board>> { unimplemented!() }
             pub fn handle(&self) -> ExternalPtr<Board> { unimplemented!() }
             pub fn maybe_selves(&self) -> Option<Vec<Self>> { unimplemented!() }
+            pub fn some_boards(&self) -> Vec<Option<Board>> { unimplemented!() }
+            pub fn maybe_boards(&self) -> Option<Vec<Option<Board>>> { unimplemented!() }
             pub fn selves(&self) -> Vec<Self> { unimplemented!() }
         }
     };
@@ -4032,6 +4058,7 @@ fn optional_class_returns_let_null_through_in_every_class_system() {
                 ".__MX_WRAP_LIST_RETURN_Board__(.val)",
                 ".__MX_WRAP_RETURN_Board__(.val)",
                 ".__MX_WRAP_LIST_RETURN_Builder__(.val)",
+                ".__MX_WRAP_LIST_RETURN_OPTIONAL.Board__(.val)",
             ] {
                 let all = wrapper.matches(marker).count();
                 let guarded = wrapper
