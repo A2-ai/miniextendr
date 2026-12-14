@@ -24,11 +24,16 @@ skip_gc_stress_if_disabled <- function() {
   }
 }
 
-# Collect on every allocation in the expression under test. Restore the
-# caller's interval before testthat inspects the result, even on an R error.
+# Keep automatic byte compilation out of the allocation-by-allocation
+# sweep. In particular, R can compile a callback on its second invocation.
+# Already compiled functions retain their bytecode.
 with_gc_torture <- function(code) {
+  previous_jit <- compiler::enableJIT(0L)
   previous_step <- gctorture2(1L)
-  on.exit(gctorture2(previous_step))
+  on.exit({
+    gctorture2(previous_step)
+    compiler::enableJIT(previous_jit)
+  })
   force(code)
 }
 

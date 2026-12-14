@@ -60,7 +60,15 @@ result <- with_gc_torture(miniextendr:::gc_stress_altrep_checked_borrow())
 expect_identical(result, 37L)
 ```
 
-The helper restores the previous GC interval on return or error. This matters
+The helper suspends R's automatic just-in-time compilation while it forces
+the expression. This keeps the compiler's own allocations out of the stress
+test when R would compile a callback on its second invocation. A closure
+that would normally be compiled during the call stays interpreted. Previously
+compiled functions still run their bytecode. To exercise a compiled caller,
+use `compiler::cmpfun()` before entering the helper.
+
+The helper restores the previous GC interval and JIT level on return or
+error, including when nested. Preserving the GC interval matters
 during the manual full-suite sweep, where `test_dir()` and its reporter run
 at the requested interval (100 by default). A targeted fixture temporarily
 collects on every allocation, then hands control back at that interval.
