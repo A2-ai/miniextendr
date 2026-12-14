@@ -6,9 +6,11 @@
 //! `jiff::SignedDuration`. The writer and the generated reader agree, so the
 //! frames round-trip.
 
+use jiff::Timestamp;
 use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, miniextendr};
 use miniextendr_api::{jiff, time};
+use std::collections::BTreeMap;
 
 /// One reading with a column per datetime type.
 #[derive(DataFrameRow)]
@@ -76,7 +78,8 @@ pub enum Shift {
         at: jiff::Timestamp,
     },
     Stop {
-        at: ::miniextendr_api::jiff::Timestamp,
+        #[dataframe(datetime)]
+        at: Timestamp,
         day: time::Date,
     },
 }
@@ -105,6 +108,92 @@ pub fn df_datetime_enum_rows() -> BuiltDataFrame {
 #[miniextendr(noexport)]
 pub fn df_datetime_enum_roundtrip(df: DataFrame) -> BuiltDataFrame {
     Vec::<Shift>::from_dataframe(df)
+        .unwrap()
+        .into_dataframe()
+        .unwrap()
+}
+
+/// Owned list, nullable list, fixed and expanded columns and both map layouts.
+#[derive(DataFrameRow)]
+pub struct Schedule {
+    pub times: Vec<jiff::Timestamp>,
+    pub windows: Option<Vec<time::Date>>,
+    pub days: [time::Date; 2],
+    #[dataframe(expand)]
+    pub offsets: Vec<jiff::SignedDuration>,
+    #[dataframe(width = 2)]
+    pub due: Vec<time::OffsetDateTime>,
+    pub dates: BTreeMap<String, jiff::civil::Date>,
+    pub by_id: BTreeMap<i32, jiff::Timestamp>,
+    pub zone: Option<jiff::Zoned>,
+    pub regional: Option<Vec<jiff::Zoned>>,
+    #[dataframe(datetime)]
+    pub imported: Option<Timestamp>,
+}
+
+fn schedule() -> Vec<Schedule> {
+    let epoch = jiff::Timestamp::from_second(0).expect("epoch");
+    let day = time::Date::from_calendar_date(2024, time::Month::February, 29).unwrap();
+    [None, Some("Europe/Oslo"), Some("America/New_York")]
+        .into_iter()
+        .enumerate()
+        .map(|(i, zone)| {
+            let at = jiff::Timestamp::from_second(i64::try_from(i).unwrap() * 60).unwrap();
+            Schedule {
+                times: vec![epoch, at],
+                windows: zone.map(|_| if i == 1 { vec![] } else { vec![day] }),
+                days: [day, day.next_day().unwrap()],
+                offsets: vec![jiff::SignedDuration::from_secs(30); i],
+                due: vec![time::OffsetDateTime::UNIX_EPOCH; i],
+                dates: BTreeMap::from([("leap".to_string(), jiff::civil::date(2024, 2, 29))]),
+                by_id: BTreeMap::from([(1, at)]),
+                zone: zone.map(|name| at.in_tz(name).unwrap()),
+                regional: zone.map(|name| vec![at.in_tz(name).unwrap()]),
+                imported: zone.map(|_| at),
+            }
+        })
+        .collect()
+}
+
+/// Exercise both writers. The input rows do not implement Clone.
+#[miniextendr(noexport)]
+pub fn df_datetime_collections(borrow: bool) -> BuiltDataFrame {
+    let rows = schedule();
+    if borrow {
+        rows.as_slice().into_dataframe().unwrap()
+    } else {
+        rows.into_dataframe().unwrap()
+    }
+}
+
+/// Read a schedule and return the reconstructed columns.
+#[miniextendr(noexport)]
+pub fn df_datetime_collections_roundtrip(df: DataFrame) -> BuiltDataFrame {
+    Vec::<Schedule>::from_dataframe(df)
+        .unwrap()
+        .into_dataframe()
+        .unwrap()
+}
+
+/// Variants without a collection share its NULL-padded column.
+#[derive(DataFrameRow)]
+#[dataframe(tag = "kind")]
+pub enum Batch {
+    Dates { days: Vec<time::Date> },
+    Empty,
+}
+
+#[miniextendr(noexport)]
+pub fn df_datetime_batches() -> BuiltDataFrame {
+    let rows = vec![
+        Batch::Empty,
+        Batch::Dates { days: vec![] },
+        Batch::Dates {
+            days: vec![time::Date::from_calendar_date(2024, time::Month::February, 29).unwrap()],
+        },
+    ];
+    let df = rows.into_dataframe().unwrap();
+    Vec::<Batch>::from_dataframe(*df)
         .unwrap()
         .into_dataframe()
         .unwrap()

@@ -134,6 +134,9 @@ pub(super) struct FieldAttrs {
     /// `#[dataframe(as_list)]` -- keep a collection field as a single R list column
     /// (suppresses automatic expansion into suffixed columns).
     pub(super) as_list: bool,
+    /// Use a datetime column for an imported type
+    /// that would otherwise be flattened as a nested row.
+    pub(super) datetime: bool,
     /// `#[dataframe(as_factor)]` -- treat a unit-only inner enum field as an R factor column.
     /// Only valid on bare-ident enum types (no generic parameters). The inner enum must be
     /// unit-only (`#[derive(DataFrameRow)]` emits `IntoR` and `IntoR for Vec<Option<Self>>`).
@@ -148,7 +151,7 @@ pub(super) struct FieldAttrs {
 
 /// Parse field-level `#[dataframe(...)]` attributes from a `syn::Field`.
 ///
-/// Recognizes: `skip`, `rename`, `as_list`, `as_factor`, `expand` (alias `unnest`), and `width`.
+/// Recognizes: `skip`, `rename`, `datetime`, `as_list`, `as_factor`, `expand` (alias `unnest`), and `width`.
 /// Validates mutual exclusivity of conflicting options (`as_list` vs `expand`/`width`,
 /// `as_factor` vs `as_list`/`expand`/`width`).
 /// Returns `Err` for unknown keys, invalid width values, or conflicting options.
@@ -171,6 +174,10 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
                 attrs.rename = Some(lit.value());
+                Ok(())
+            } else if meta.path.is_ident("datetime") {
+                attrs.datetime = true;
+                exclusive.push(("datetime", syn::spanned::Spanned::span(&meta.path)));
                 Ok(())
             } else if meta.path.is_ident("as_list") {
                 attrs.as_list = true;
@@ -196,7 +203,7 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unknown field attribute; expected `skip`, `rename`, `as_list`, `as_factor`, `expand`, `unnest`, or `width`",
+                    "unknown field attribute; expected `skip`, `rename`, `datetime`, `as_list`, `as_factor`, `expand`, `unnest`, or `width`",
                 ))
             }
         })?;
@@ -204,6 +211,12 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
 
     // Validation: conflicting options, at the one of the pair written second
     // (a tuple field has no name to point at instead).
+    if attrs.datetime && exclusive.len() > 1 {
+        return Err(syn::Error::new(
+            exclusive[1].1,
+            "`datetime` cannot be combined with another column representation",
+        ));
+    }
     const CONFLICTS: [(&str, &str, &str); 5] = [
         (
             "as_list",
@@ -282,6 +295,7 @@ pub(super) enum FieldTypeKind<'a> {
     /// writes `None` as the typed `NA` and whose `TryFromSexp` reads `NA` back
     /// as `None`; the inner type is never needed separately.
     ///
+    /// A datetime vector also uses this shape, with NULL for absent rows.
     /// Only the **struct** path accepts this shape. Enum variant fields are
     /// already wrapped in `Option` (absent for other variants), so an
     /// `Option<scalar>` field there would need `Vec<Option<Option<T>>>`, which
@@ -404,7 +418,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
                      `Option<u16>` / `Option<i32>` for a nullable integer column.",
                 ));
             }
-            if is_option_scalar_inner(inner) || is_datetime_ty(inner) {
+            if is_option_scalar_inner(inner) || datetime_payload(inner).is_some() {
                 return Ok(FieldTypeKind::OptionScalar);
             }
         }
@@ -592,12 +606,25 @@ pub(super) fn is_datetime_ty(ty: &syn::Type) -> bool {
     matches!(field_type(ty), syn::Type::Path(tp) if datetime_path(tp).is_some())
 }
 
-/// The datetime type of a `T` or `Option<T>` field ([`DATETIME_PATHS`]).
+/// A datetime vector occupies a single list-column. Each cell has the same
+/// class as the corresponding scalar column, including typed empty vectors.
+fn datetime_payload(ty: &syn::Type) -> Option<&syn::Type> {
+    let elem = container_payload(ty, "Vec").unwrap_or(ty);
+    is_datetime_ty(elem).then_some(elem)
+}
+
+/// Datetime payload of a single column, including a nullable list-column.
 pub(super) fn datetime_column_ty(ty: &syn::Type) -> Option<&syn::Type> {
-    if is_datetime_ty(ty) {
-        Some(ty)
+    datetime_payload(option_payload(ty).unwrap_or(ty))
+}
+
+/// Report a missing feature at the datetime type, including expanded fields
+/// and the value type of a string-keyed map.
+fn datetime_single_field(ty: &syn::Type) -> Option<&syn::Type> {
+    if let Ok(FieldTypeKind::Map { val_ty, .. }) = classify_field_type(ty) {
+        datetime_column_ty(val_ty)
     } else {
-        option_payload(ty).filter(|inner| is_datetime_ty(inner))
+        datetime_column_ty(ty)
     }
 }
 
@@ -644,10 +671,14 @@ pub(super) fn is_raw_scalar_ty(ty: &syn::Type) -> bool {
 
 /// The payload of `Option<T>` (possibly qualified), if `ty` is one.
 pub(super) fn option_payload(ty: &syn::Type) -> Option<&syn::Type> {
+    container_payload(ty, "Option")
+}
+
+fn container_payload<'a>(ty: &'a syn::Type, name: &str) -> Option<&'a syn::Type> {
     if let syn::Type::Path(tp) = field_type(ty)
         && tp.qself.is_none()
         && let Some(seg) = tp.path.segments.last()
-        && seg.ident == "Option"
+        && seg.ident == name
         && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
         && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
     {
@@ -685,7 +716,7 @@ pub(super) fn is_option_scalar_inner(ty: &syn::Type) -> bool {
 ///
 /// `pub(super)` so `enum_expansion.rs` can reuse it.
 pub(super) fn is_bare_reader_scalar_ty(ty: &syn::Type) -> bool {
-    is_known_scalar_ty(ty, READER_SCALAR_NAMES)
+    is_known_scalar_ty(ty, READER_SCALAR_NAMES) || is_datetime_ty(ty)
 }
 
 /// True if `ty` is a known scalar path, or `Option<known-scalar>`.
@@ -761,6 +792,7 @@ fn field_reader_capable(rf: &ResolvedField) -> bool {
                 && (d.is_factor
                     || is_reader_scalar_ty(&d.ty)
                     || datetime_column_ty(&d.ty).is_some()
+                    || d.datetime
                     || d.map_reader
                     || d.list_elem_ty
                         .as_ref()
@@ -855,12 +887,10 @@ struct SingleFieldData {
     /// `None` for scalar Single, `as_list`, opaque `Map`/set columns, and borrowed
     /// `&[T]` (not readable).
     list_elem_ty: Option<syn::Type>,
-    /// `true` when this Single field is a reader-capable map column (#764):
-    /// `HashMap<String, V>` / `BTreeMap<String, V>` with a reader-scalar `V`
-    /// and no custom hasher. The column is read whole as `Vec<#ty>` via the
-    /// `Vec<map>: TryFromSexp` list-of-named-lists impl — the same `pull_col`
-    /// path scalar Singles use, so it only widens the capability gate.
+    /// Read a string-keyed map via `Vec<#ty>: TryFromSexp` as for scalars (#764).
     map_reader: bool,
+    /// Imported datetime types need a marker check even for an alias.
+    datetime: bool,
     /// A unit-only enum stored as one factor column via `UnitEnumFactor`.
     is_factor: bool,
 }
@@ -1017,10 +1047,12 @@ fn resolve_struct_field(
     // not set.  The as_list branch below uses `.ok()` to suppress errors.
     let kind = classify_field_type(ty);
 
-    if field_attrs.as_factor {
+    if field_attrs.as_factor || field_attrs.datetime {
         // `Option<T>` is an NA-able factor column (#2133), as `Option<scalar>`
         // is an NA-able column (#1437).
-        validate_factor_field_type(option_payload(ty).unwrap_or(ty))?;
+        if field_attrs.as_factor {
+            validate_factor_field_type(option_payload(ty).unwrap_or(ty))?;
+        }
         return Ok(Some(ResolvedField::Single(Box::new(SingleFieldData {
             rust_name,
             col_name,
@@ -1030,7 +1062,8 @@ fn resolve_struct_field(
             needs_into_list: false,
             list_elem_ty: None,
             map_reader: false,
-            is_factor: true,
+            datetime: field_attrs.datetime,
+            is_factor: field_attrs.as_factor,
         }))));
     }
 
@@ -1057,6 +1090,7 @@ fn resolve_struct_field(
             needs_into_list,
             list_elem_ty: None,
             map_reader: false,
+            datetime: false,
             is_factor: false,
         }))));
     }
@@ -1134,6 +1168,7 @@ fn resolve_struct_field(
                         Some((*elem_ty).clone())
                     },
                     map_reader: false,
+                    datetime: false,
                     is_factor: false,
                 }))))
             }
@@ -1207,6 +1242,7 @@ fn resolve_struct_field(
                         needs_into_list: false,
                         list_elem_ty: None,
                         map_reader: true,
+                        datetime: false,
                         is_factor: false,
                     }))));
                 }
@@ -1250,6 +1286,7 @@ fn resolve_struct_field(
                 needs_into_list: false,
                 list_elem_ty: None,
                 map_reader,
+                datetime: false,
                 is_factor: false,
             }))))
         }
@@ -3729,8 +3766,13 @@ fn derive_struct_dataframe(
         .collect();
     let datetime_assertions =
         datetime_feature_assertions(resolved.iter().filter_map(|rf| match rf {
-            ResolvedField::Single(d) => datetime_column_ty(&d.ty),
-            _ => None,
+            ResolvedField::Single(d) if d.datetime => Some(option_payload(&d.ty).unwrap_or(&d.ty)),
+            ResolvedField::Single(d) => datetime_single_field(&d.ty),
+            ResolvedField::ExpandedFixed(d) => datetime_column_ty(&d.elem_ty),
+            ResolvedField::ExpandedVec(d) => datetime_column_ty(&d.elem_ty),
+            ResolvedField::AutoExpandVec(d) => datetime_column_ty(&d.elem_ty),
+            ResolvedField::Map(d) => datetime_column_ty(&d.val_ty),
+            ResolvedField::Struct(_) => None,
         }));
 
     // region: DataFrameRowConvert on Row — orphan-rule bridge for the public verbs
@@ -4173,6 +4215,8 @@ pub(super) struct EnumSingleFieldData {
     /// `into_data_frame` wraps it in `FactorOptionVec<T>` to use the
     /// `UnitEnumFactor`-based blanket `IntoR` impl.
     pub(super) is_factor: bool,
+    /// Check an imported name against the datetime marker before reading it.
+    pub(super) datetime: bool,
 }
 
 /// Data for [`EnumResolvedField::ExpandedFixed`].

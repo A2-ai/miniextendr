@@ -3318,6 +3318,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// - `#[dataframe(skip)]` — omit this field from the DataFrame
 /// - `#[dataframe(rename = "col")]` — custom column name
+/// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type.
+///   The resolved type must implement `DataFrameDateTime`.
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)
 /// - `#[dataframe(as_factor)]` — store a unit-enum field as one factor column. On a struct,
 ///   an `Option<T>` field gives `NA` for `None`.

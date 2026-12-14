@@ -284,8 +284,12 @@ so the rows read back:
 | `jiff::civil::Date`, `time::Date` | `Date` |
 | `jiff::SignedDuration` | `difftime` in seconds |
 
-A `jiff::Zoned` column has one `tzone`, so values in other zones keep their
-instant but print in the first value's zone.
+R stores one display zone per `POSIXct` vector. In a `jiff::Zoned` column,
+the first non-missing value sets the display zone. All instants survive a
+round trip, but the original zone names of later values can be lost. To
+keep a zone per row, store a single-element `Vec<jiff::Zoned>` in each
+row. Each list cell then has its own `tzone`. Another option is a separate
+string column containing the zone names.
 
 ```rust
 use miniextendr_api::{jiff, time};
@@ -299,15 +303,38 @@ struct Reading {
 }
 ```
 
-Spell the type by its crate path: `jiff::Timestamp`, `::jiff::Timestamp` or
-`miniextendr_api::jiff::Timestamp`. A derive sees only the tokens written, not
-imports, so a bare `Timestamp` or `Date` (after `use jiff::Timestamp`) is read
-as your own struct and flattened as a nested `DataFrameRow`, as it always was.
-Conversely, a local module named `jiff` or `time` with a struct of one of
-these names reads as the crate's type; spell that one `self::time::Date` or
-`crate::time::Date`. In an enum, `jiff::Timestamp` in one variant and
-`::jiff::Timestamp` in another share one column. Without the feature, the
-field reports which feature of miniextendr-api to enable.
+The derive recognizes `jiff::Timestamp`, `::jiff::Timestamp` and
+`miniextendr_api::jiff::Timestamp` by path and reports a missing feature at
+the field. A bare name such as `Timestamp` still denotes a nested row by
+default. For a local module that shadows a datetime crate, write
+`self::time::Date` or `crate::time::Date` to flatten the local type.
+
+Use `#[dataframe(datetime)]` on an imported datetime type or an alias of
+one. Rust checks the resolved type against the six datetime types above.
+Struct fields can also use `Option<T>`. An enum uses optional values
+automatically because other variants may omit the field. An annotated
+`Timestamp` and a fully qualified `jiff::Timestamp` can share a column.
+
+```rust
+use miniextendr_api::jiff::{self, Timestamp};
+
+#[derive(DataFrameRow)]
+struct Schedule {
+    #[dataframe(datetime)]
+    start: Timestamp,
+    stops: Vec<jiff::Timestamp>,
+    holidays: Option<Vec<jiff::civil::Date>>,
+}
+```
+
+For any datetime type `T` in the table, `Vec<T>` creates one list cell per
+row. In a struct, `Option<Vec<T>>` distinguishes a missing collection
+(`NULL`) from a present, typed vector of length zero. Enum rows missing a
+`Vec<T>` field also have `NULL` in that cell.
+
+Arrays, `width` and `expand` produce suffixed datetime columns. Map values
+keep their datetime classes both in a string-keyed struct field's named
+list and in the paired `_keys` and `_values` columns of other maps.
 
 ### Collection expansion
 
@@ -385,12 +412,13 @@ struct Row {
 |-----------|--------|----------|
 | `skip` | Omit field from data frame | Any field |
 | `rename = "name"` | Custom column name | Any field |
+| `datetime` | Read and write a datetime column | An imported datetime type, or a struct field with an optional datetime |
 | `as_list` | Suppress expansion (keep one list-column) | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]`, maps, wrapper types; a struct or enum type that implements `IntoList` |
 | `expand` | Explicit expansion (default for `[T; N]`; auto-expand for `Vec<T>`/`Box<[T]>`/`&[T]`) | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
 | `unnest` | Alias for `expand` | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
 | `width = N` | Pin expansion width (truncates longer vecs/slices) | `Vec<T>`, `Box<[T]>`, `&[T]` |
 
-**Conflicts:** `as_list + expand`/`unnest`, `as_list + width` are compile errors.
+Use `datetime` on its own or with `rename`. Combining it with `as_list`, `as_factor`, `expand`, `unnest` or `width` is a compile error. The derive also rejects `as_list` with expansion or a fixed width.
 
 **Round-tripping:** fixed-width and auto-expanded fields are read by regrouping
 their suffixed columns. Trailing `NA` padding is removed, so a ragged `Vec<T>`
@@ -471,7 +499,7 @@ Absent-variant rows produce `NULL` in both columns (not NA). An empty map produc
 
 The following shapes produce a compile error (since #484) because they cannot be automatically expanded and would otherwise silently produce a confusing opaque list-column:
 
-- `Option<T>` for a **non-scalar** `T` — `Option<HashMap<K,V>>`, `Option<UserStruct>`, `Option<Vec<T>>`, etc. (`Option<f64>`, `Option<String>`, the other scalar payloads and `Option<jiff::Timestamp>`-style datetime paths are the NA contract and are accepted; see [Missing data](#missing-data))
+- `Option<T>` for a non-scalar `T` such as `HashMap<K, V>`, a nested row or `Vec<f64>`. Struct fields accept optional datetime vectors as described under [Datetime columns](#datetime-columns).
 - `Cow<T>`, `Rc<T>`, `Arc<T>`, `RefCell<T>`, `Cell<T>`, `Mutex<T>`, `RwLock<T>`
 
 For all of these, use `#[dataframe(as_list)]` to opt into an explicit opaque list-column, or unwrap to the inner type (e.g. store `HashMap<K,V>` directly and use an empty map for the absent case):
@@ -657,7 +685,8 @@ The fields must be the same kind of column, too: a value, an `as_factor`
 value, or a nested struct flattened into `<field>_*` columns; the derive
 refuses a mix. A bare type name other than a primitive or `String` is read as
 a nested struct, so `id: i32` in one variant and `id: Id` in another are
-refused as a value column and a nested struct, whatever `Id` is.
+refused as a value column and a nested struct, whatever `Id` is. For an
+imported datetime type, `#[dataframe(datetime)]` selects a value column.
 
 If two variants use the same field name with different types, use
 `conflicts = "string"` to store them as text. That choice is made while the
