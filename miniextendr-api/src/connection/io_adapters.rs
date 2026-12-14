@@ -377,6 +377,8 @@ define_io_adapter! {
 /// The `build_*` methods require [`CustomConnections`], available with R 4.6
 /// or later or the `nonapi` feature. For files, [`super::FileOpenOptions`]
 /// configures the builder with the access requested when opening the file.
+/// All `build_*` methods check the final description, mode and class name
+/// as in [`RCustomConnection::build`], including the four-byte mode limit.
 ///
 /// # Example
 ///
