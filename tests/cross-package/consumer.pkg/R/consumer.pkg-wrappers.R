@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 34f72292c468bc9b
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 3d46afcef1afc2cf
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -208,7 +208,8 @@
 }
 
 # Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what)) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = NULL, label = NULL) {
+  if (is.null(message)) message <- if (is.null(label)) sprintf("'%s' %s", param, what) else sprintf("%s %s", label, what)
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
   stop(structure(
     list(message = message, call = call, kind = "conversion", param = param),
