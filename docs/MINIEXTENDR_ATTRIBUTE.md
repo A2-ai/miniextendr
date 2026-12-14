@@ -801,9 +801,10 @@ with the message `'x' must inherit from 'pkg_obj'`
 ([ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)). The
 `match_arg` / `choices` validation raises it too
 (`'mode' should be one of "fast", "slow"`, and `'mode' must not be NA` for an
-`NA` that matches no choice, `no_na` or not). An `Option<T>` parameter passes
-`NULL` and a `Missing<T>`
-parameter an omitted argument. Unlike the type checks, they stay under
+`NA` that matches no choice, `no_na` or not). An `Option<T>` or `Nullable<T>` parameter checks for `NULL` once and
+skips the whole block for it. A plain `NA` skips only an optional scalar's
+type and length checks. The explicit `no_na` and class checks run first.
+`Missing<T>` skips the checks when omitted. The explicit checks stay under
 `Unchecked` / `no_preconditions` / the crate's `preconditions = false`: the
 Rust conversion does not repeat them. A
 plain `f64` accepts `NA_real_` (it is a valid double; `Option<f64>` is the
@@ -998,19 +999,18 @@ pub fn set_dose(
 ```
 
 ```r
-if (!isTRUE(inherits(model, "pkg_model") || !inherits(model, "data.frame"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`. To name the dose column of a data frame, use `col_dose()`.")
-if (!isTRUE(inherits(model, "pkg_model") || !inherits(model, c("pkg_fit", "pkg_results")))) .miniextendr_arg_error("model", message = "`model` is a fit; pass its `$model`.")
-if (!isTRUE(inherits(model, "pkg_model"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
+if (!isTRUE(inherits(model, "pkg_model"))) {
+  if (inherits(model, "data.frame")) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`. To name the dose column of a data frame, use `col_dose()`.")
+  if (inherits(model, c("pkg_fit", "pkg_results"))) .miniextendr_arg_error("model", message = "`model` is a fit; pass its `$model`.")
+  .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
+}
 if (!is.list(model)) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; start from `pkg_model()`.")
 ```
 
-Each hint is one more guard ahead of the `inherits` guard, so the hints are
-tried in the order written and the first one naming a class of the value is
-raised. A value that passes `inherits` passes every hint: an object whose
-class is `c("pkg_model", "data.frame")` is accepted. A hint changes the
-message of a refusal, never what the function accepts. A value of no hinted
-class gets the check's own message, or the generated
-`'model' must inherit from 'pkg_model'` without one.
+The wrapper tests the required classes once. A `c("pkg_model", "data.frame")`
+object passes without consulting the hints. On failure the first matching
+hint in declaration order supplies the message. If none matches, the check
+uses its own message, or `'model' must inherit from 'pkg_model'` by default.
 
 A hint raises the condition the check raises (the classes,
 `kind = "conversion"`, `e$param`, the call, under `call = caller` the
