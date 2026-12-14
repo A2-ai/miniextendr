@@ -260,18 +260,6 @@ mx_erased *mx_get(SEXP sexp);
  */
 const void *mx_query(SEXP sexp, mx_tag tag);
 
-/* ============================================================================
- * Registration (called from R_init_*)
- * ============================================================================ */
-
-/**
- * Register the mx_* C-callables with R.
- *
- * Must be called from R_init_<pkg>() in the package.
- * Other packages load these via R_GetCCallable.
- */
-void mx_abi_register(void);
-
 #ifdef __cplusplus
 }
 #endif

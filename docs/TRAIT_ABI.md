@@ -452,8 +452,8 @@ The trait ABI enables cross-package dispatch where:
 Every package (rpkg, producer.pkg, consumer.pkg, ...)
 ────────────────────────────────────────────────────
 mx_abi.rs (compiled into each package's staticlib via miniextendr-api)
-  mx_abi_register()                  ← called by package_init() via miniextendr_init!
-    init_tag()                       ← Rf_install("miniextendr::mx_erased")
+  mx_abi_register(pkg_name)          ← called by package_init() via miniextendr_init!
+    get_tag()                        ← Rf_install("miniextendr::mx_erased")
     R_RegisterCCallable(...)         ← registers for cross-package use
   mx_wrap() / mx_get() / mx_query() ← linked directly via extern "C"
 ```
@@ -461,6 +461,18 @@ mx_abi.rs (compiled into each package's staticlib via miniextendr-api)
 - Each package includes `mx_abi.rs` from miniextendr-api (compiled into the Rust staticlib)
 - Rust calls `mx_wrap`/`mx_get`/`mx_query` directly (no `R_GetCCallable` indirection)
 - Cross-package dispatch works because all packages share the same `Rf_install("miniextendr::mx_erased")` tag symbol
+
+### C consumers
+
+Include `<mx_abi.h>` from the producer package and load its namespace before
+calling `R_GetCCallable()` with the producer's package name and `"mx_wrap"`,
+`"mx_get"` or `"mx_query"`. Package initialization handles registration in Rust.
+The method shim receives the pointer at `data_offset`. Only the producer can
+interpret its storage.
+
+After installing `rpkg`, run `Rscript rpkg/dev/test-mx-abi.R` from the repository
+root. It compiles a C consumer against the installed header, exercises both
+method signatures and verifies that R finalizes the wrapped object once.
 
 ### Requirements
 

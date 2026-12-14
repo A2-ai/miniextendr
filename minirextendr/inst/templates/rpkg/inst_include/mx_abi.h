@@ -12,31 +12,18 @@
  *
  * USAGE FOR CONSUMER PACKAGES:
  *
- * 1. Add to DESCRIPTION file:
- *      LinkingTo: {{package}}
- *      Imports: {{package}}
+ * Add the producer to LinkingTo and Imports in DESCRIPTION. Import from it
+ * in NAMESPACE so its initialization runs before you look up its functions.
  *
- *    LinkingTo makes this header available via:
  *      #include <mx_abi.h>
+ *      #include <R_ext/Rdynload.h>
  *
- *    Imports ensures the package is loaded first (so C-callables are registered).
+ * Set producer_name to the producer's R package name.
  *
- * 2. In R_init_<yourpkg>(), load C-callables:
+ *      typedef mx_erased *(*mx_get_fn)(SEXP);
+ *      mx_get_fn get = (mx_get_fn) R_GetCCallable(producer_name, "mx_get");
  *
- *      #include <R_ext/Rdynload.h>  // R_GetCCallable(), DllInfo
- *
- *      typedef SEXP (*mx_wrap_fn)(mx_erased*);
- *      static mx_wrap_fn p_mx_wrap = NULL;
- *
- *      void R_init_yourpkg(DllInfo *dll) {
- *          p_mx_wrap = (mx_wrap_fn) R_GetCCallable("{{package}}", "mx_wrap");
- *          // ... similarly for mx_get, mx_query
- *      }
- *
- * 3. Use via function pointers:
- *      SEXP result = p_mx_wrap(my_erased_ptr);
- *
- * See R-exts section 5.4.3 "Linking to native routines in other packages" for details.
+ * Package initialization registers mx_wrap, mx_get and mx_query automatically.
  *
  * THREAD SAFETY:
  * All functions must be called from R's main thread only.
@@ -180,9 +167,8 @@ typedef struct mx_base_vtable {
     /**
      * Byte offset from wrapper struct start to the data field.
      *
-     * The wrapper is laid out as: { mx_erased erased; T data; }.
-     * When T has stricter alignment than mx_erased, padding exists
-     * between erased and data. This field stores the correct offset.
+     * Padding may follow mx_erased. Pass the pointer at this offset to
+     * the producer's method shim. Only the producer knows its layout.
      */
     size_t data_offset;
 } mx_base_vtable;
@@ -217,7 +203,7 @@ struct mx_erased {
  * ============================================================================
  *
  * These functions are registered with R_RegisterCCallable and can be
- * obtained via R_GetCCallable("{{package}}", "mx_*").
+ * obtained via R_GetCCallable(producer_name, "mx_*").
  *
  * NOTE: Function bodies are defined in mx_abi.rs (miniextendr-api).
  */
@@ -262,18 +248,6 @@ mx_erased *mx_get(SEXP sexp);
  * - Returned pointer must be cast to correct vtable type
  */
 const void *mx_query(SEXP sexp, mx_tag tag);
-
-/* ============================================================================
- * Registration (called from R_init_*)
- * ============================================================================ */
-
-/**
- * Register the mx_* C-callables with R.
- *
- * Must be called from R_init_<pkg>() in the package.
- * Other packages load these via R_GetCCallable.
- */
-void mx_abi_register(void);
 
 #ifdef __cplusplus
 }

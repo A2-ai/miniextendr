@@ -12,6 +12,7 @@ rpkg/configure.ucrt	rpkg/configure.ucrt
 rpkg/configure.win	rpkg/configure.win
 rpkg/gitattributes	rpkg/.gitattributes
 rpkg/gitignore	rpkg/.gitignore
+rpkg/inst_include/mx_abi.h	rpkg/inst/include/mx_abi.h
 rpkg/r_shim.h	rpkg/src/r_shim.h
 rpkg/stub.c	rpkg/src/stub.c
 rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
@@ -35,6 +36,7 @@ monorepo/rpkg/configure.ucrt	rpkg/configure.ucrt
 monorepo/rpkg/configure.win	rpkg/configure.win
 monorepo/rpkg/gitattributes	rpkg/.gitattributes
 monorepo/rpkg/gitignore	rpkg/.gitignore
+monorepo/rpkg/inst_include/mx_abi.h	rpkg/inst/include/mx_abi.h
 monorepo/rpkg/r_shim.h	rpkg/src/r_shim.h
 monorepo/rpkg/stub.c	rpkg/src/stub.c
 monorepo/rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
