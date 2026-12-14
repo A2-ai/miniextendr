@@ -2,6 +2,54 @@ use super::*;
 use crate::altrep_traits::NA_LOGICAL;
 use serde::Serialize;
 
+#[test]
+fn row_limit_precedes_schema_discovery_and_wrapping() {
+    // A zero-size row lets us cross the compact row.names limit without
+    // allocating a large buffer. No row should be visited at this size.
+    let max = i32::MAX as usize;
+    assert_eq!(dataframe_nrow(max).unwrap(), i32::MAX);
+    let rows = vec![(); max + 1];
+    let overflow = |e| {
+        matches!(
+            e,
+            RSerdeError::Overflow {
+                from: "data.frame row count",
+                to: "i32"
+            }
+        )
+    };
+    assert!(vec_to_dataframe(&rows).is_err_and(overflow));
+    assert!(vec_to_dataframe_flatten_enums(&rows, &[]).is_err_and(overflow));
+    let collated = SplitShape::Collated {
+        column: "tag".into(),
+    };
+    assert!(vec_to_dataframe_split(&rows, collated).is_err_and(overflow));
+    #[cfg(feature = "rayon")]
+    {
+        assert!(par_build_columns(&rows, None).is_err_and(overflow));
+        assert!(par_build_columns_growing(&rows, None).is_err_and(overflow));
+    }
+}
+
+#[cfg(not(miri))]
+#[test]
+fn rejected_push_keeps_the_last_representable_row_count() {
+    crate::tests::with_r_thread(|| {
+        // A zero-column schema needs no buffers for the preceding rows.
+        let mut builder =
+            SerdeRowBuilder::<()>::with_schema(std::iter::empty::<(&str, TypeSpec)>(), None);
+        builder.nrow = i32::MAX;
+        assert!(matches!(
+            builder.push(()),
+            Err(RSerdeError::Overflow { .. })
+        ));
+        assert_eq!(builder.len(), i32::MAX as usize);
+        let frame = builder.finish();
+        assert_eq!(frame.nrow(), i32::MAX as usize);
+        assert_eq!(frame.ncol(), 0);
+    });
+}
+
 // region: TypeSpec → ColumnType collapse
 
 /// Each `TypeSpec` variant maps to the expected `ColumnType`. `Optional`
