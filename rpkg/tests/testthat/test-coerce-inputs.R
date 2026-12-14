@@ -38,9 +38,10 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(int_scalar(x), 3L, info = typeof(x))
   expect_identical(int_scalar(TRUE), 1L)
   expect_identical(int_scalar(-2), -2L)
-  # The R gate names the widened domain and rejects what Rust would reject.
+  # The R wrapper checks storage and length. Rust rejects precision loss.
   err <- expect_error(int_scalar(3.5))
-  expect_match(conditionMessage(err), "must be integer or whole-number numeric", fixed = TRUE)
+  expect_identical(conditionMessage(err), "'x' must be a single whole number: precision loss")
+  expect_identical(err$rust_type, "i32")
   # A scalar i32 cannot carry NA, so every NA stays an error, as without coerce.
   for (x in list(NA_integer_, NA_real_, NA, 2^31, Inf, "3", c(1, 2))) expect_error(int_scalar(x))
 
@@ -54,7 +55,10 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   expect_identical(int_vector(c(1, NA)), c(1L, NA))
   expect_identical(int_vector(c(TRUE, NA)), c(1L, NA))
   err <- expect_error(int_vector(c(1, 2.5)))
-  expect_match(conditionMessage(err), "must be integer or whole-number numeric", fixed = TRUE)
+  expect_identical(
+    conditionMessage(err),
+    "'x' must be integer or whole-number numeric: precision loss (element 2)"
+  )
 
   real_scalar <- coerce_input_fixture("scalar", "f64")
   for (x in list(2L, 2, as.raw(2))) expect_identical(real_scalar(x), 2, info = typeof(x))
@@ -71,9 +75,19 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   expect_identical(real_vector(c(TRUE, FALSE, NA)), c(1, 0, NA))
   expect_identical(real_vector(c(1L, NA_integer_)), c(1, NA))
 
-  # Without the R gate (no_preconditions), the Rust side batches every failing element,
-  # by reason and 1-based position; the NA (element 5) is a valid NA_integer_.
-  err <- expect_error(miniextendr:::coerce_input_no_preconditions_i32(c(1, 2.5, NaN, 2^31, NA)))
+  # A fraction must not hide other conversion failures. The fifth element
+  # is a valid NA_integer_. Compare the wrapper and the native entry point.
+  x <- c(1, 2.5, NaN, 2^31, NA)
+  err <- tryCatch(int_vector(x), error = identity)
+  direct <- .Call(miniextendr:::C_miniextendr_coerce_input_vector_i32, NULL, x)
+  expect_s3_class(err, "rust_error")
+  expect_identical(err$kind, "conversion")
+  expect_identical(err$param, "x")
+  expect_identical(conditionCall(err), quote(int_vector(x)))
+  expect_identical(direct$error, conditionMessage(err))
+  expect_identical(direct$kind, err$kind)
+  unchecked <- expect_error(miniextendr:::coerce_input_no_preconditions_i32(x))
+  expect_identical(conditionMessage(unchecked), conditionMessage(err))
   expect_identical(
     conditionMessage(err),
     paste0(
@@ -114,11 +128,11 @@ test_that("coerced Option<i32> widens and reads NULL and every NA as None", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(fun(x), 3L, info = typeof(x))
   expect_identical(fun(TRUE), 1L)
   for (x in list(NULL, NA_integer_, NA_real_, NA)) expect_identical(fun(x), NA_integer_)
-  # The R gate is the scalar's widened check behind is.null().
+  # NULL and NA keep their optional treatment. A fractional value reaches Rust.
   err <- expect_error(fun(3.5))
   expect_identical(
     conditionMessage(err),
-    "'x' must be NULL or integer or whole-number numeric"
+    "'x' must be NULL or a single whole number: precision loss"
   )
   for (x in list("3", c(1L, 2L), integer(), 2^31, Inf, NaN)) expect_error(fun(x))
   # Without the gate, the Rust conversion refuses the same values.
@@ -165,7 +179,10 @@ test_that("coerced Vec<Option<T>> widens element-wise and reads NA as None", {
   expect_identical(int_vector(as.raw(c(1, 2))), c(1L, 2L))
   expect_identical(int_vector(numeric()), integer())
   err <- expect_error(int_vector(c(1, 2.5)))
-  expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
+  expect_identical(
+    conditionMessage(err),
+    "'x' must be integer or whole-number numeric: precision loss (element 2)"
+  )
   # A vector reads NULL no more than Vec<T> does.
   expect_error(int_vector(NULL))
 

@@ -742,17 +742,9 @@ enum RTypeCheck {
     /// `double` (whole or fractional) at the boundary with a clean message,
     /// matching the actual Rust behaviour and closing the silent-truncation gap.
     VectorIntegerStrict,
-    /// **Wide** integer vector accepting `REALSXP` whole-number values: the
-    /// lossless whole-number predicate (1 assertion). Used for every non-`i32`
-    /// integer element type — `Vec<i8>` / `Vec<i16>` / `Vec<u16>` / `Vec<u32>`
-    /// and the 64-bit family `Vec<i64>` / `Vec<u64>` / `Vec<isize>` / `Vec<usize>`
-    /// (issue #616). These use the coercing inbound path
-    /// (`impl_vec_try_from_sexp_numeric!` → `from_numeric_vec_with`) which accepts
-    /// INTSXP/REALSXP/RAWSXP/LGLSXP and rejects fractional doubles element-wise
-    /// (`f64: TryCoerce<T>` checks `self.fract() != 0`). We accept
-    /// integer/logical/raw **and** whole-number doubles, and reject genuinely
-    /// lossy fractional doubles (`1.5`) at the boundary. The unsigned element
-    /// types use [`RTypeCheck::VectorNonNegIntegerWide`].
+    /// An integer vector read from several storage types (one assertion).
+    /// Rust checks each double during conversion, including `Vec<i32>` under
+    /// `coerce`. Unsigned vectors add the non-negative guard below.
     VectorIntegerWide,
     /// Unsigned integer vector (`Vec<u16>` / `Vec<u32>` / `Vec<u64>` /
     /// `Vec<usize>`, their slices and `Vec<Option<_>>` forms): the
@@ -802,20 +794,13 @@ fn numeric_type_check(param: &str) -> String {
     )
 }
 
-/// Build the lossless whole-number predicate for a `REALSXP`-accepting integer
-/// vector (the `i64` / `u64` / `isize` / `usize` family).
-///
-/// Accepts integer/logical/raw and whole-number doubles, rejects fractional
-/// doubles. The whole-number test is NA-safe (`is.na(p) | p == trunc(p)`):
-/// `NA_real_` passes (maps to `NA_integer_`), `1.5` fails. `Inf`/`NaN` satisfy
-/// `x == trunc(x)` in R but are caught by the Rust-side range/NaN conversion
-/// check instead.
-fn integer_vector_wide_check(param: &str) -> String {
-    format!(
-        "is.integer({p}) || is.logical({p}) || is.raw({p}) || \
-         (is.numeric({p}) && all(is.na({p}) | {p} == trunc({p})))",
-        p = param
-    )
+/// Accept the storage types used by the wide integer conversions. Keep the
+/// integer test first because `is.numeric()` can dispatch on a classed integer.
+/// Rust checks integrality while converting and reports all failing indices.
+/// Scanning doubles here with `trunc()` would allocate R temporaries, invoke
+/// class methods and hide the conversion's diagnostics (#1661).
+fn wide_integer_type_check(param: &str) -> String {
+    format!("is.integer({param}) || is.logical({param}) || is.raw({param}) || is.numeric({param})")
 }
 
 /// Build the predicate for the `AsNumeric*` / `AsInteger*` markers.
@@ -869,7 +854,7 @@ impl RTypeCheck {
                 RAssertion::new(
                     param,
                     "must be integer or whole-number numeric",
-                    integer_vector_wide_check(param),
+                    wide_integer_type_check(param),
                 ),
                 length_one(),
             ],
@@ -905,13 +890,13 @@ impl RTypeCheck {
             RTypeCheck::VectorIntegerWide => vec![RAssertion::new(
                 param,
                 "must be integer or whole-number numeric",
-                integer_vector_wide_check(param),
+                wide_integer_type_check(param),
             )],
             RTypeCheck::VectorNonNegIntegerWide => vec![
                 RAssertion::new(
                     param,
                     "must be integer or whole-number numeric",
-                    integer_vector_wide_check(param),
+                    wide_integer_type_check(param),
                 ),
                 RAssertion::new(
                     param,
@@ -1133,10 +1118,9 @@ pub(crate) fn strict_conversion_expectation(ty: &syn::Type) -> Option<String> {
 
 /// Keep the R gate in sync with the conversion actually selected for this type.
 ///
-/// Native `i32` widens to whole-number doubles (plus logical/raw), so its gate
-/// becomes the lossless whole-number predicate; `Vec<i32>` moves from the
-/// INTSXP-only gate (#616) to the same wide predicate the other integer vectors
-/// use. Native `f64` / `Vec<f64>` move from the `is.double` gate to the loose
+/// Native `i32` / `Vec<i32>` widen to whole-number doubles, logical and raw,
+/// so they use the same storage check as other integer vectors. Native `f64` /
+/// `Vec<f64>` move from the `is.double` gate to the loose
 /// numeric predicate. `Option<T>` of these types takes its scalar's widened
 /// check under [`RTypeCheck::Nullable`], and `Vec<Option<T>>` its vector's
 /// (#2274): the vector checks already let `NA` elements through, and a
@@ -1318,15 +1302,8 @@ fn r_check_for_vec_element(elem_ty: &syn::Type) -> Option<RTypeCheck> {
         // below as a raw vector.
         "i32" => Some(RTypeCheck::VectorIntegerStrict),
 
-        // Every other integer-element vector (`i8`/`i16`/`u16`/`u32` and the
-        // 64-bit family `i64`/`u64`/`isize`/`usize`) uses the coercing inbound
-        // path (`impl_vec_try_from_sexp_numeric!` → `from_numeric_vec_with`),
-        // which accepts INTSXP/REALSXP/RAWSXP/LGLSXP and rejects fractional
-        // doubles element-wise via `f64: TryCoerce<T>` (the `self.fract() != 0`
-        // check in `coerce.rs`). The R gate mirrors that: accept integer/logical/
-        // raw + whole-number doubles, reject fractional. (64-bit ints also arrive
-        // as REALSXP since R has no native 64-bit integer type.) The unsigned
-        // ones also refuse a negative element, as their scalars do (#2290).
+        // The multi-source integer readers check each value in Rust.
+        // Unsigned types also refuse a negative element in R (#2290).
         "i8" | "i16" | "i64" | "isize" => Some(RTypeCheck::VectorIntegerWide),
         "u16" | "u32" | "u64" | "usize" => Some(RTypeCheck::VectorNonNegIntegerWide),
 
