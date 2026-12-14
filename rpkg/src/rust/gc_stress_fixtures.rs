@@ -4546,6 +4546,36 @@ pub fn gc_stress_str_borrow() {
 
 // endregion
 
+// region: satellite serde bridge (#1069)
+
+/// Keep the readings alive while the event partitions and their list allocate.
+#[cfg(feature = "satellite")]
+#[miniextendr(noexport)]
+pub fn gc_stress_satellite() {
+    use crate::satellite_bridge::{satellite_events_split, satellite_readings_df};
+
+    let readings = satellite_readings_df().expect("satellite readings");
+    let events = satellite_events_split().expect("satellite events");
+    // SAFETY: R main thread. Protect the list before inspecting either result.
+    let split = unsafe { OwnedProtect::new(events.into_sexp()) };
+    expect_data_frame(
+        readings.as_sexp(),
+        "readings",
+        3,
+        &["sensor", "value", "ok", "note"],
+    );
+    assert_eq!(
+        readings.column::<Vec<Option<String>>>("note"),
+        Some(vec![Some("nominal".into()), None, Some("drift".into())])
+    );
+    expect_split_partition(split.get(), "Started", 1, &["at"]);
+    let measured = expect_split_partition(split.get(), "Measured", 1, &["sensor", "value"]);
+    assert_eq!(measured.column::<Vec<f64>>("value"), Some(vec![21.5]));
+    expect_split_partition(split.get(), "Failed", 1, &["code"]);
+}
+
+// endregion
+
 // region: serde RSerializer state machines (#943)
 
 /// Drive every `ser.rs` serializer state machine under GC pressure.
