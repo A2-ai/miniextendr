@@ -78,13 +78,12 @@ pub(crate) fn self_sexp_ident() -> syn::Ident {
     syn::Ident::new("self_sexp", proc_macro2::Span::mixed_site())
 }
 
-/// The C wrapper's call slot, declared by `CWrapperContext` with `quote!`.
-/// A reference inside a `quote_spanned!` template would take the user type's
-/// span instead. That only resolves while the macro's call site is the
-/// user's, not when the wrapper is generated inside a `macro_rules!`
-/// expansion, as a trait impl's is (#1489). So references interpolate this.
+/// The C wrapper's call slot. Use the same mixed-site span for the parameter
+/// and every reference, including those in `quote_spanned!` conversions:
+/// the slot must survive a `macro_rules!` expansion (#1489) and stay distinct
+/// from a user argument named `__miniextendr_call` (#1677).
 pub(crate) fn call_slot_ident() -> syn::Ident {
-    syn::Ident::new("__miniextendr_call", proc_macro2::Span::call_site())
+    syn::Ident::new("__miniextendr_call", proc_macro2::Span::mixed_site())
 }
 
 /// The error a failed argument conversion binds, for the same reason as

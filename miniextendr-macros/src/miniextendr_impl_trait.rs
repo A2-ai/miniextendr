@@ -1143,6 +1143,8 @@ fn trait_impl_registration(
     wrapper: &syn::Ident,
 ) -> TokenStream {
     let system = system.to_ident().to_string();
+    let r6_generator_binding = crate::miniextendr_impl::R6_GENERATOR_BINDINGS
+        .contains(&crate::naming::ident_name(trait_name).as_str());
     quote::quote! {
         #[cfg(not(target_arch = "wasm32"))]
         const _: () = {
@@ -1154,6 +1156,7 @@ fn trait_impl_registration(
                     trait_name: ::core::stringify!(#trait_name),
                     class_system: #system,
                     binds_namespace: #binds_namespace,
+                    r6_generator_binding: #r6_generator_binding,
                     default_topic: ::core::stringify!(#type_ident),
                     wrapper: &#wrapper,
                 };

@@ -4844,7 +4844,7 @@ fn check_r6_member_names(parsed: &ParsedImpl) -> syn::Result<()> {
 /// so a static method under one of these names silently replaces R6's own:
 /// `new` stops creating objects, `set` and `lock` are the generated `$set()` /
 /// `$lock()` calls, and `$new()` reads the data fields.
-const R6_GENERATOR_BINDINGS: &[&str] = &[
+pub(crate) const R6_GENERATOR_BINDINGS: &[&str] = &[
     "active",
     "class",
     "classname",

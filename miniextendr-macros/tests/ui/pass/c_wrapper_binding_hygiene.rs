@@ -3,11 +3,21 @@
 use miniextendr_api::dots::Dots;
 use miniextendr_api::{ExternalPtr, miniextendr};
 
+// The hidden R call object and the argument must have distinct bindings,
+// including while handling a fallible return.
+#[miniextendr]
+pub fn call_slot(__miniextendr_call: i32) -> Result<i32, String> {
+    Ok(__miniextendr_call)
+}
+
 #[derive(Clone, ExternalPtr)]
 pub struct Builder { value: i32 }
 
 #[miniextendr(env)]
 impl Builder {
+    pub fn call_slot(&self, __miniextendr_call: i32) -> Option<i32> {
+        Some(self.value + __miniextendr_call)
+    }
     // The first conversion used to overwrite the second raw SEXP slot.
     pub fn numbered(&self, arg_1: i32, value: i32) -> i32 {
         self.value + arg_1 + value

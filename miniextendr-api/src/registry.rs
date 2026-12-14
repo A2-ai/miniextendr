@@ -630,6 +630,9 @@ pub struct TraitImplEntry {
     pub class_system: &'static str,
     /// Whether this impl writes into `Class$Trait` (#2264, #2289).
     pub binds_namespace: bool,
+    /// Whether R6 already owns this name on its generator. The class system
+    /// of the implementing type may differ from this trait's (S3 on R6).
+    pub r6_generator_binding: bool,
     /// Page used when no inherent class is registered in this package.
     pub default_topic: &'static str,
     /// Generated trait methods and constants with their source location.
@@ -1530,6 +1533,7 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 ///   page other than the defining block's ([`class_doc_conflicts`]);
 /// - two blocks of a type bind the same member name
 ///   ([`ClassBlockEntry::member_names`]), the later replacing the earlier;
+/// - a trait namespace would overwrite a member of the class object (#1677);
 /// - a type without a declared constructor has several methods that could be
 ///   one ([`resolve_class_constructor`], which first picks each block's
 ///   rendering).
@@ -1538,7 +1542,7 @@ fn merge_class_blocks(
     blocks: &[ClassBlockEntry],
     trait_impls: &[TraitImplEntry],
 ) -> Result<Vec<WrapperFragment>, String> {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     let mut ordered: Vec<&ClassBlockEntry> = blocks.iter().collect();
     ordered.sort_by_key(|b| (b.source_file, b.source_line, b.source_column));
@@ -1581,7 +1585,7 @@ fn merge_class_blocks(
         }
     }
 
-    let mut namespaced = HashSet::new();
+    let mut namespaces: HashMap<_, Vec<_>> = HashMap::new();
     let mut impls: Vec<_> = trait_impls.iter().collect();
     impls.sort_unstable_by_key(|entry| {
         (
@@ -1593,7 +1597,7 @@ fn merge_class_blocks(
     for entry in impls {
         let path = (entry.type_path)();
         if entry.binds_namespace {
-            namespaced.insert(path);
+            namespaces.entry(path).or_default().push(entry);
         }
         // S3 dispatch also works on objects created by other class systems.
         if entry.class_system != "s3"
@@ -1694,11 +1698,39 @@ fn merge_class_blocks(
             }
         }
 
+        // A trait namespace assigns Class$Trait on the class object, just
+        // like an Env method, an S3 constructor or an R6 static. An R6
+        // instance member has a different key and can share the name.
+        let trait_namespaces = namespaces.remove(*path).unwrap_or_default();
+        for entry in &trait_namespaces {
+            let name = format!("`{}${}`", definer.r_class_name, entry.trait_name);
+            if definer.class_system == "r6" && entry.r6_generator_binding {
+                errors.push(format!(
+                    "miniextendr: the trait namespace {name} at {}:{} would overwrite \
+                     the R6 generator's own `{}` binding. Rename the trait.",
+                    entry.wrapper.source_file, entry.wrapper.source_line, entry.trait_name,
+                ));
+            } else if let Some(block) = members.get(name.as_str()) {
+                let remedy = if entry.trait_name == "new" && !block.constructor.is_empty() {
+                    "Rename the trait. The constructor always binds `new`."
+                } else {
+                    "Rename the trait or give the method another R name with `#[miniextendr(r_name = \"...\")]`."
+                };
+                errors.push(format!(
+                    "miniextendr: the trait namespace {name} at {}:{} would overwrite \
+                     a member of {}. {remedy}",
+                    entry.wrapper.source_file,
+                    entry.wrapper.source_line,
+                    class_block_name(block),
+                ));
+            }
+        }
+
         if errors.len() > type_errors {
             continue;
         }
         let (content, topic) =
-            merged_class_content(definer, &type_blocks, namespaced.contains(path));
+            merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
         topics.insert(*path, (definer.r_class_name, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,

@@ -441,7 +441,8 @@ impl CWrapperContext {
         let mut sexp_idents: Vec<syn::Ident> = Vec::new();
 
         // First param is always __miniextendr_call for error context
-        c_params.push(quote!(__miniextendr_call: ::miniextendr_api::SEXP));
+        let call_slot = crate::naming::call_slot_ident();
+        c_params.push(quote!(#call_slot: ::miniextendr_api::SEXP));
 
         // For instance methods, add self_sexp parameter
         if self.has_self {
@@ -616,6 +617,7 @@ impl CWrapperContext {
     /// state. The inner guard converts Rust panics to values so `PutRNGstate()` still
     /// runs; the result stays rooted while that call may allocate.
     fn generate_wrapper(&self) -> TokenStream {
+        let call_slot = crate::naming::call_slot_ident();
         let c_ident = &self.c_ident;
         let vis = &self.vis;
         let generics = &self.generics;
@@ -667,7 +669,7 @@ impl CWrapperContext {
                     ::miniextendr_api::deferred_condition::finish(
                         __miniextendr_deferred_mark,
                         __miniextendr_value,
-                        ::core::option::Option::Some(__miniextendr_call),
+                        ::core::option::Option::Some(#call_slot),
                     )
                 }
             }
@@ -680,10 +682,11 @@ impl CWrapperContext {
     /// state is saved on both success and panic. The outer guard covers RNG
     /// loading, result protection, and saving; either RNG call can raise in R.
     fn protect_wrapper_body(&self, body: TokenStream) -> TokenStream {
+        let call_slot = crate::naming::call_slot_ident();
         let guarded_body = quote! {
             ::miniextendr_api::unwind_protect::with_r_unwind_protect(
                 move || { #body },
-                ::core::option::Option::Some(__miniextendr_call),
+                ::core::option::Option::Some(#call_slot),
             )
         };
         if self.rng {
@@ -698,7 +701,7 @@ impl CWrapperContext {
                         unsafe { ::miniextendr_api::sys::PutRNGstate_unchecked(); }
                         __miniextendr_rng_result.get()
                     },
-                    ::core::option::Option::Some(__miniextendr_call),
+                    ::core::option::Option::Some(#call_slot),
                 )
             }
         } else {
@@ -715,7 +718,8 @@ impl CWrapperContext {
         let fn_name = self.message_name();
         let err_parts = self.err_parts.expr();
         let self_sexp = crate::naming::self_sexp_ident();
-        let wrapper_call = quote!(::core::option::Option::Some(__miniextendr_call));
+        let call_slot = crate::naming::call_slot_ident();
+        let wrapper_call = quote!(::core::option::Option::Some(#call_slot));
 
         match &self.return_handling {
             ReturnHandling::Unit => {
@@ -755,7 +759,7 @@ impl CWrapperContext {
                     let __result: ::core::result::Result<(), _> = #call_expr;
                     if let ::core::result::Result::Err(e) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
-                            #err_parts, ::core::option::Option::Some(__miniextendr_call),
+                            #err_parts, #wrapper_call,
                         ) };
                     }
                     #self_sexp
@@ -782,7 +786,7 @@ impl CWrapperContext {
                 let error_msg = format!("`{fn_name}()` returned no value");
                 let none = if self.type_context.is_some() {
                     quote! { ::miniextendr_api::error_value::method_none_condition_value(
-                        #error_msg, __miniextendr_call
+                        #error_msg, #call_slot
                     ) }
                 } else {
                     quote! { ::miniextendr_api::error_value::make_rust_condition_value(
@@ -843,7 +847,7 @@ impl CWrapperContext {
                     let __result = #call_expr;
                     if let ::core::result::Result::Err(e) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
-                            #err_parts, ::core::option::Option::Some(__miniextendr_call),
+                            #err_parts, #wrapper_call,
                         ) };
                     }
                     ::miniextendr_api::SEXP::nil()
@@ -855,7 +859,7 @@ impl CWrapperContext {
                     match __result {
                         ::core::result::Result::Ok(v) => v,
                         ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
-                            #err_parts, ::core::option::Option::Some(__miniextendr_call),
+                            #err_parts, #wrapper_call,
                         ) },
                     }
                 }
@@ -868,7 +872,7 @@ impl CWrapperContext {
                     let #result_ident = match __result {
                         ::core::result::Result::Ok(v) => v,
                         ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
-                            #err_parts, ::core::option::Option::Some(__miniextendr_call),
+                            #err_parts, #wrapper_call,
                         ) },
                     };
                     #conversion
@@ -898,7 +902,7 @@ impl CWrapperContext {
                     let __result = match __result {
                         ::core::result::Result::Ok(v) => v,
                         ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
-                            #err_parts, ::core::option::Option::Some(__miniextendr_call),
+                            #err_parts, #wrapper_call,
                         ) },
                     };
                     #conversion
@@ -986,9 +990,10 @@ impl CWrapperContext {
             }
         }
 
+        let call_slot = crate::naming::call_slot_ident();
         return_conversion(
             &quote!(#result_ident),
-            &quote!(::core::option::Option::Some(__miniextendr_call)),
+            &quote!(::core::option::Option::Some(#call_slot)),
         )
     }
 

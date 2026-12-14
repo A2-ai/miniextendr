@@ -160,6 +160,13 @@ the matching trait names in `condition$traits`, reporting the call as written
 with `obj$Trait$method()`. An inherent method of that name takes precedence.
 The same rule applies to trait static methods and associated constants.
 
+The trait namespace itself needs a free name on the class object. For example,
+implementing `Measure` for `Gauge` creates `Gauge$Measure`. If an Env method
+already uses that name, wrapper generation reports both locations. Rename the
+method with `#[miniextendr(r_name = "measure_value")]` or rename the trait.
+The same check protects S3 constructors, R6 static methods and R6's own
+generator bindings. An R6 instance method can still share a trait's name.
+
 ### Usage
 
 ```r
