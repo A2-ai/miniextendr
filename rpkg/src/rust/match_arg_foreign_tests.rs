@@ -2,18 +2,18 @@
 //!
 //! `#[derive(MatchArg)]` can only be attached to an enum declared in a crate
 //! that depends on miniextendr. When the enum belongs to a wrapped library,
-//! the bridge wraps it in a newtype and implements the three traits the derive
-//! would have generated (`MatchArg`, `TryFromSexp`, `IntoR`) by hand. Every
-//! `match_arg` feature then works unchanged: the `match.arg()` prelude, the
-//! choices spliced into the R formal default, `several_ok`, factor input, the
-//! `Vec<T>` return path, the auto-injected `@param` choices doc, and aliases
-//! (`MatchArg::ALIASES`, one listed in the errors and one not, #2148).
+//! the bridge wraps it in a newtype, implements `MatchArg` and `TryFromSexp`
+//! by hand, and derives `MatchArgIntoR` (#1568). This preserves the
+//! `match.arg()` prelude, the choices spliced into the R formal default,
+//! `several_ok`, factor input, the `Vec<T>` return path, the auto-injected
+//! `@param` choices doc, and aliases (`MatchArg::ALIASES`, one listed in
+//! the errors and one not, #2148).
 //!
 //! `wrapped` below stands in for that foreign crate: plain Rust, no
 //! miniextendr types anywhere.
 
 use miniextendr_api::match_arg::{MatchArg, MatchArgAlias};
-use miniextendr_api::{IntoR, SEXP, SexpError, TryFromSexp, miniextendr};
+use miniextendr_api::{MatchArgIntoR, SEXP, SexpError, TryFromSexp, miniextendr};
 
 /// Stand-in for a library crate that knows nothing about R.
 pub mod wrapped {
@@ -28,12 +28,9 @@ pub mod wrapped {
 
 /// Bridge newtype over [`wrapped::Interp`] carrying the `match.arg` contract.
 ///
-/// The three impls below are exactly what `#[derive(MatchArg)]` emits for an
-/// owned enum; only the variant table is hand-written. Adding a variant to the
-/// wrapped enum without updating `CHOICES` / `from_choice` / `to_choice` is a
-/// non-exhaustive-match compile error in `to_choice`, so the two cannot drift
-/// silently.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+/// Adding a variant to the wrapped enum makes the match in `to_choice`
+/// non-exhaustive until the bridge handles that variant.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, MatchArgIntoR)]
 pub struct InterpChoice(pub wrapped::Interp);
 
 impl MatchArg for InterpChoice {
@@ -73,19 +70,32 @@ impl TryFromSexp for InterpChoice {
     }
 }
 
-impl IntoR for InterpChoice {
-    type Error = std::convert::Infallible;
+/// A different default and an explicit token to reset the setting (#1568).
+#[derive(Copy, Clone, MatchArgIntoR)]
+pub struct ResetChoice(Option<InterpChoice>);
 
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
+impl MatchArg for ResetChoice {
+    const CHOICES: &'static [&'static str] = &["cubic", "linear", "nearest", "auto"];
+    const ALIASES: &'static [MatchArgAlias] = InterpChoice::ALIASES;
+
+    fn from_choice(choice: &str) -> Option<Self> {
+        match choice {
+            "auto" => Some(Self(None)),
+            _ => InterpChoice::from_choice(choice).map(|method| Self(Some(method))),
+        }
     }
 
-    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        self.try_into_sexp()
+    fn to_choice(self) -> &'static str {
+        self.0.map_or("auto", MatchArg::to_choice)
     }
+}
 
-    fn into_sexp(self) -> SEXP {
-        self.to_choice().into_sexp()
+impl TryFromSexp for ResetChoice {
+    type Error = SexpError;
+    const CHARACTER_ONLY: bool = true;
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        miniextendr_api::match_arg_from_sexp(sexp).map_err(Into::into)
     }
 }
 
@@ -113,6 +123,14 @@ pub fn foreign_enum_interps(
 #[miniextendr]
 pub fn foreign_enum_default() -> InterpChoice {
     InterpChoice(wrapped::Interp::Cubic)
+}
+
+/// Return the selected method, including the explicit reset token.
+/// @param method Interpolation method or `"auto"` to reset it.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn foreign_enum_reset(#[miniextendr(match_arg)] method: ResetChoice) -> ResetChoice {
+    method
 }
 
 // endregion

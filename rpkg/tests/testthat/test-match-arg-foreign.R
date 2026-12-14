@@ -49,3 +49,18 @@ test_that("hand-written MatchArg newtype: ALIASES, listed and unlisted", {
 test_that("hand-written MatchArg newtype: scalar return renders the choice string", {
   expect_identical(foreign_enum_default(), "cubic")
 })
+
+test_that("MatchArgIntoR returns canonical choices and an explicit reset token", {
+  expect_identical(
+    formals(foreign_enum_reset)$method,
+    quote(c("cubic", "linear", "nearest", "auto"))
+  )
+  expect_identical(foreign_enum_reset(), "cubic")
+  expect_identical(foreign_enum_reset(NULL), "cubic")
+  expect_identical(foreign_enum_reset("l"), "linear")
+  expect_identical(foreign_enum_reset("nn"), "nearest")
+  expect_identical(foreign_enum_reset(factor("nearest")), "nearest")
+  expect_identical(foreign_enum_reset("auto"), "auto")
+  expect_identical(foreign_enum_reset("au"), "auto")
+  expect_error(foreign_enum_reset("spline"), "should be one of")
+})

@@ -28,7 +28,7 @@ use miniextendr_api::{
 /// (listed) or `unlisted(alias, choice)` entries, as the derive writes them.
 macro_rules! choice_type {
     ($name:ident, [$($choice:literal),+ $(,)?] $(, aliases = [$($kind:ident($alias:literal, $target:literal)),+ $(,)?])?) => {
-        #[derive(Clone, Copy, Debug, PartialEq)]
+        #[derive(Clone, Copy, Debug, PartialEq, miniextendr_api::prelude::MatchArgIntoR)]
         struct $name(usize);
 
         impl MatchArg for $name {
@@ -86,6 +86,30 @@ choice_type!(
         unlisted("rouge", "red"),
     ]
 );
+
+/// A hand-written choice returns its canonical token on each scalar path,
+/// while an unrelated newtype still forwards to its inner type (#1568).
+#[test]
+fn match_arg_into_r_returns_the_canonical_token() {
+    use miniextendr_api::{IntoR, SexpExt};
+
+    #[derive(IntoR)]
+    struct Count(i32);
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let input = OwnedProtect::new("grey".into_sexp());
+        let shade = match_arg_from_sexp::<Shade>(input.get()).unwrap();
+        let checked = OwnedProtect::new(shade.try_into_sexp().unwrap());
+        let unchecked = OwnedProtect::new(shade.try_into_sexp_unchecked().unwrap());
+        let direct = OwnedProtect::new(shade.into_sexp());
+        for value in [&checked, &unchecked, &direct] {
+            assert_eq!(value.get().string_elt_str(0), Some("gray"));
+        }
+
+        let counts = OwnedProtect::new(vec![Count(7), Count(5)].into_sexp());
+        assert_eq!(Vec::<i32>::try_from_sexp(counts.get()).unwrap(), [7, 5]);
+    });
+}
 
 /// `c("a", "b")`: the formal the wrappers writer splices for a `match_arg`
 /// parameter of type `T`, with `default = "<preferred>"` (`""` for none).

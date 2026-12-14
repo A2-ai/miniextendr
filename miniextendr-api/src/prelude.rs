@@ -55,6 +55,7 @@ pub use crate::{
     AltrepString,
     ExternalPtr,
     MatchArg,
+    MatchArgIntoR,
     RFactor,
     list,
     miniextendr,

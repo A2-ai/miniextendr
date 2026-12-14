@@ -3477,6 +3477,21 @@ pub fn derive_match_arg(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         .into()
 }
 
+/// Return a hand-written `MatchArg` choice to R as a character scalar.
+///
+/// This derives only `IntoR`, using `MatchArg::to_choice` for the canonical
+/// spelling. Use it on a wrapper around a foreign enum, for example. The
+/// wrapper supplies `MatchArg` and, for input, `TryFromSexp`. A vector of
+/// choices already converts through `MatchArg`.
+///
+/// `#[derive(MatchArg)]` on an enum includes this conversion. Use just that
+/// derive when you own the enum.
+#[proc_macro_derive(MatchArgIntoR)]
+pub fn derive_match_arg_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    match_arg_derive::derive_match_arg_into_r(&input).into()
+}
+
 /// Derive an R condition type for a struct or enum: `RConditionData` (the R
 /// class vector, the message and the `data` fields handlers read as
 /// `e$<name>`) and `From<Self>` for `miniextendr_api::RCondition`.
