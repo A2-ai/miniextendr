@@ -1613,7 +1613,7 @@ pub(super) fn derive_enum_dataframe(
     }
     let borrow_arms = fill_arms(true, &local_column);
     let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
-    let borrow_where = conditional_where(where_clause, &borrow_bounds);
+    let borrow_where = conditional_where(&input.generics, &borrow_bounds);
     let borrow_impl = quote! {
         #[automatically_derived]
         #[allow(unused_lifetimes)]
