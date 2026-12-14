@@ -8,7 +8,9 @@
 //! columns are written from `&str` (no `String` is cloned); every other value
 //! is cloned once into its column.
 
-use super::{BuiltDataFrame, DataFrame, DataFrameError, IntoDataFrame};
+use super::{
+    BuiltDataFrame, DataFrame, DataFrameError, DataFrameShape, IntoDataFrame, IntoDataFrameSplit,
+};
 use crate::SexpExt as _;
 use crate::list::List;
 
@@ -84,6 +86,30 @@ impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
 impl<T: DataFrameRowBorrow> IntoDataFrame for &Vec<T> {
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
         self.as_slice().into_dataframe()
+    }
+}
+// endregion
+
+// region: Borrowed enum partitions
+
+/// Borrowed counterpart of [`DataFrameRowSplit`](super::DataFrameRowSplit).
+/// The enum derive supplies this bridge under the field bounds of the split
+/// fill. Call [`IntoDataFrameSplit::into_dataframe_split`] on the rows.
+#[doc(hidden)]
+pub trait DataFrameRowSplitBorrow: Sized {
+    /// Build one rooted frame per variant, leaving the rows in place.
+    fn rows_ref_into_dataframe_split(rows: &[Self]) -> DataFrameShape;
+}
+
+impl<T: DataFrameRowSplitBorrow> IntoDataFrameSplit for &[T] {
+    fn into_dataframe_split(self) -> DataFrameShape {
+        T::rows_ref_into_dataframe_split(self)
+    }
+}
+
+impl<T: DataFrameRowSplitBorrow> IntoDataFrameSplit for &Vec<T> {
+    fn into_dataframe_split(self) -> DataFrameShape {
+        self.as_slice().into_dataframe_split()
     }
 }
 // endregion

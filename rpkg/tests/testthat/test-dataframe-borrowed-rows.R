@@ -13,6 +13,19 @@ test_that("borrowed struct rows build the owned conversion's frame", {
   }
 })
 
+test_that("borrowed enum splits match all owned partitions", {
+  for (case in cases) {
+    owned <- df_borrowed_events_split(case, "owned")
+    expect_named(owned, c("point", "tagged", "nested", "empty"))
+    expect_identical(df_borrowed_events_split(case, "slice"), owned, info = case)
+    expect_identical(df_borrowed_events_split(case, "vec"), owned, info = case)
+    counts <- switch(case, full = c(1L, 2L, 1L, 1L), na = c(0L, 0L, 0L, 2L),
+                     empty = integer(4))
+    expect_identical(unname(vapply(owned, nrow, integer(1))), counts)
+    expect_identical(ncol(owned$empty), 0L)
+  }
+})
+
 test_that("borrowed enum rows build the owned conversion's frame", {
   for (case in cases) {
     store <- BorrowedRowsStore$new(case)
