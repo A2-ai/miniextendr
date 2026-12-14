@@ -271,9 +271,8 @@ pub struct CWrapperContext {
     /// When `true`, all parameters use coercing conversion (`Rf_coerceVector`) instead
     /// of strict type-matching. Set by `#[miniextendr(coerce)]`.
     pub coerce_all: bool,
-    /// Names of individual parameters that use coercing conversion.
-    /// Set by `#[miniextendr(coerce = "param_name")]`.
-    pub coerce_params: Vec<String>,
+    /// Per-parameter input policy overrides.
+    pub conversions: Vec<(String, crate::conversion_policy::Conversion)>,
     /// Borrowed parameters using their explicit conversion.
     pub convert_params: Vec<String>,
     /// When `true`, emits `R_CheckUserInterrupt()` before the call expression.
@@ -367,7 +366,7 @@ impl CWrapperContext {
             call_expr: None,
             return_handling: None,
             coerce_all: false,
-            coerce_params: Vec::new(),
+            conversions: Vec::new(),
             convert_params: Vec::new(),
             check_interrupt: false,
             rng: false,
@@ -514,8 +513,8 @@ impl CWrapperContext {
         for param in &self.convert_params {
             builder = builder.with_convert_param(param.clone());
         }
-        for param in &self.coerce_params {
-            builder = builder.with_coerce_param(param.clone());
+        for (param, policy) in &self.conversions {
+            builder = builder.with_conversion(param.clone(), *policy);
         }
         for param in &self.match_arg_several_ok_params {
             builder = builder.with_match_arg_several_ok(param.clone());
@@ -953,6 +952,11 @@ impl CWrapperContext {
         result_ident: &syn::Ident,
         result_holds_unwrapped: bool,
     ) -> TokenStream {
+        if let Some(checked) =
+            crate::conversion_policy::return_conversion(&self.output, result_ident)
+        {
+            return checked;
+        }
         if self.strict {
             // Extract the type `result_ident` actually holds from the output type
             let inner_ty = match &self.output {
@@ -1104,8 +1108,8 @@ pub struct CWrapperContextBuilder {
     return_handling: Option<ReturnHandling>,
     /// Enable coercing conversion for all parameters.
     coerce_all: bool,
-    /// Names of individual parameters with coercing conversion enabled.
-    coerce_params: Vec<String>,
+    /// Per-parameter input policy overrides.
+    conversions: Vec<(String, crate::conversion_policy::Conversion)>,
     convert_params: Vec<String>,
     /// Emit `R_CheckUserInterrupt()` before the call.
     check_interrupt: bool,
@@ -1220,9 +1224,13 @@ impl CWrapperContextBuilder {
         self
     }
 
-    /// Enables coercing conversion for a specific named parameter.
-    pub fn with_coerce_param(mut self, param_name: String) -> Self {
-        self.coerce_params.push(param_name);
+    /// Override the input conversion for a specific parameter.
+    pub fn with_conversion(
+        mut self,
+        param_name: String,
+        policy: crate::conversion_policy::Conversion,
+    ) -> Self {
+        self.conversions.push((param_name, policy));
         self
     }
 
@@ -1420,7 +1428,7 @@ impl CWrapperContextBuilder {
             call_expr,
             return_handling,
             coerce_all: self.coerce_all,
-            coerce_params: self.coerce_params,
+            conversions: self.conversions,
             convert_params: self.convert_params,
             check_interrupt: self.check_interrupt,
             rng: self.rng,

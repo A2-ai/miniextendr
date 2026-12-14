@@ -999,6 +999,44 @@ fn arg_types(inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::token::Comma>
         .collect()
 }
 
+#[test]
+fn conversion_markers_keep_missing_and_select_the_reader_before_defaults() {
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(strict)] a: Checked<Strict<i64>>,
+            #[miniextendr(coerce)] b: Lax<u64>,
+            c: Missing<Strict<usize>>,
+            d: Missing<Lax<i32>>,
+            #[miniextendr(no_strict)] e: i64,
+            #[miniextendr(no_coerce)] f: i64,
+        ) {}
+    });
+    assert_eq!(
+        arg_types(parsed.inputs()),
+        ["i64", "u64", "Missing<usize>", "Missing<i32>", "i64", "i64"]
+    );
+    let policy = |name| parsed.param_attrs(name).unwrap().conversion;
+    for default in [true, false] {
+        let strict = |name| {
+            policy(name)
+                .strict_input(default, &syn::parse_quote!(i64), &syn::parse_quote!(value))
+                .is_some()
+        };
+        for name in ["a", "c"] {
+            assert!(strict(name));
+            assert!(!policy(name).coerce(default));
+        }
+        for name in ["b", "d"] {
+            assert!(!strict(name));
+            assert!(policy(name).coerce(default));
+        }
+        assert!(!strict("e"));
+        assert_eq!(policy("e").coerce(default), default);
+        assert_eq!(strict("f"), default);
+        assert!(!policy("f").coerce(default));
+    }
+}
+
 /// `Checked<T>` / `Unchecked<T>` are peeled once, at parse: `inputs()` (what
 /// the R wrapper, the checks and the conversion see) has the inner type, the
 /// re-emitted item keeps the marker, and the marker is the parameter's
