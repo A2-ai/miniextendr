@@ -43,10 +43,6 @@ pub struct RustConversionBuilder {
     /// type converts, then the value is wrapped (see
     /// [`Self::with_param_markers`]).
     param_markers: Vec<(String, Vec<crate::type_inspect::ParamMarker>)>,
-    /// Whether `Quoted` / `Quosure` parameters are bound (a standalone fn,
-    /// whose R wrapper passes them unevaluated, #1835). Elsewhere they are a
-    /// compile error.
-    unevaluated_args: bool,
     /// The impl's type, for `Self` in a method's borrowed external argument
     /// (`other: &Self`): the wrapper is a free function.
     self_type: Option<syn::Type>,
@@ -72,7 +68,6 @@ impl RustConversionBuilder {
             no_na_params: Vec::new(),
             param_markers: Vec::new(),
             formals: crate::r_wrapper_builder::Formals::default(),
-            unevaluated_args: false,
             self_type: None,
             prepared_params: Vec::new(),
         }
@@ -185,15 +180,6 @@ impl RustConversionBuilder {
             return None;
         }
         crate::externalptr_args::external_arg(&pat_type.ty)
-    }
-
-    /// Bind `Quoted` / `Quosure` parameters (#1835): set for standalone fns,
-    /// whose R wrapper passes those arguments unevaluated
-    /// (`r_wrapper_builder::RArgumentBuilder::build_call_args_vec`). Without
-    /// it such a parameter is a compile error.
-    pub fn with_unevaluated_args(mut self) -> Self {
-        self.unevaluated_args = true;
-        self
     }
 
     /// Enable coercion for all parameters.
@@ -483,58 +469,30 @@ impl RustConversionBuilder {
     /// sentinel. `Missing<..>` reads the sentinel as `Missing::Absent`; a bare
     /// marker returns R's own error for a missing argument as a conversion
     /// condition naming the parameter (`e$param`). The marker borrows the
-    /// argument SEXP (rooted by `.Call()` for the call), so it cannot outlive
-    /// the call.
-    fn unevaluated_binding(
-        &self,
+    /// argument SEXP (rooted by `.Call()` or by the trait View for the
+    /// vtable call), so it cannot outlive the call.
+    pub(crate) fn unevaluated_binding(
         ident: &syn::Ident,
         sexp_ident: &syn::Ident,
         r_name: &str,
-        ty: &syn::Type,
+        span: proc_macro2::Span,
         param: crate::type_inspect::UnevaluatedParam,
+        call: TokenStream,
     ) -> TokenStream {
-        let span = ty.span();
         let marker = param.kind.api_path();
-        let bound_ty = crate::type_inspect::erase_lifetimes(ty);
-        if !self.unevaluated_args {
-            let message = format!(
-                "`{}` parameters are supported on standalone `#[miniextendr]` functions only \
-                 (standalone S3 methods included); a class or trait method's wrapper cannot \
-                 pass an argument unevaluated",
-                param.kind.name()
-            );
-            // The binding keeps the method's own use of the parameter from
-            // adding a follow-on "cannot find value" to the diagnostic.
-            let binding = if param.optional {
-                quote_spanned! {span=> unsafe { #marker::__mx_missing_from_wrapper_arg(&#sexp_ident) } }
-            } else {
-                quote_spanned! {span=>
-                    match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
-                        ::core::option::Option::Some(v) => v,
-                        ::core::option::Option::None => ::core::panic!(),
-                    }
-                }
-            };
-            return quote_spanned! {span=>
-                ::core::compile_error!(#message);
-                let #ident: #bound_ty = #binding;
-            };
-        }
         if param.optional {
-            // SAFETY (of the emitted `unsafe`): on the R main thread inside the
-            // wrapper's with_r_unwind_protect closure; `.Call()` roots the
-            // argument for the call.
+            // SAFETY (of the emitted `unsafe`): on R's main thread with
+            // the argument slot rooted by the caller for the entire call.
             return quote_spanned! {span=>
-                let #ident: #bound_ty = unsafe { #marker::__mx_missing_from_wrapper_arg(&#sexp_ident) };
+                let #ident = unsafe { #marker::__mx_missing_from_wrapper_arg(&#sexp_ident) };
             };
         }
         let message = format!("argument \"{r_name}\" is missing, with no default");
-        let call = crate::naming::call_slot_ident();
         // SAFETY (of the emitted `unsafe`): as above; the `None` arm returns
         // the tagged condition from inside the wrapper's closure, like a
         // conversion `Err` arm.
         quote_spanned! {span=>
-            let #ident: #bound_ty = match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
+            let #ident = match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
                 ::core::option::Option::Some(v) => v,
                 ::core::option::Option::None => {
                     return unsafe {
@@ -542,7 +500,7 @@ impl RustConversionBuilder {
                             #message,
                             #r_name,
                             ::miniextendr_api::registry::conversion_error_class(),
-                            ::core::option::Option::Some(#call),
+                            #call,
                         )
                     };
                 }
@@ -828,7 +786,15 @@ impl RustConversionBuilder {
         // unevaluated, behind the missing-argument sentinel; it never goes
         // through `TryFromSexp`.
         if let Some(param) = crate::type_inspect::unevaluated_param(ty) {
-            return vec![self.unevaluated_binding(ident, sexp_ident, &r_name, ty, param)];
+            let call = crate::naming::call_slot_ident();
+            return vec![Self::unevaluated_binding(
+                ident,
+                sexp_ident,
+                &r_name,
+                ty.span(),
+                param,
+                quote!(::core::option::Option::Some(#call)),
+            )];
         }
 
         match ty {

@@ -54,3 +54,20 @@ test_that("a wrong object is the producer's argument conversion error", {
   load_weight(counter, weight)
   expect_identical(weight_value(weight), 4L)
 })
+
+test_that("a View forwards captured arguments to the producer without forcing", {
+  skip_if_not_installed("producer.pkg")
+  obj <- producer.pkg::new_counter(3L)
+  caller <- environment()
+  expr <- view_capture(obj, stop("forced"), environment = FALSE)
+  expect_identical(expr, quote(stop("forced")))
+  expect_identical(view_capture(obj, stop("forced"), environment = TRUE), caller)
+  q <- view_capture(obj, stop("forced"), stop("tidy"), FALSE)
+  expect_identical(rlang::quo_get_expr(q), quote(stop("tidy")))
+  expect_identical(rlang::quo_get_env(q), caller)
+
+  # The producer's own R wrapper captures at the same boundary.
+  direct <- producer.pkg::SimpleCounter$Captures$capture
+  counter <- producer.pkg::new_counter_external(3L)
+  expect_identical(direct(counter, stop("forced"), environment = TRUE), caller)
+})

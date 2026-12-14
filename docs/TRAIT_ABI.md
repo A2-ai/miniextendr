@@ -311,6 +311,14 @@ the argument's conversion error, with `e$param`. The type check is the
 producer's `Any` downcast, so the object must be one the implementing package
 made (`EXTERNALPTR.md`, "Concrete Type Safety and Cross-Package Dispatch").
 
+[`Quoted` and `Quosure`](QUOTED_ARGUMENTS.md) cross as the original capture
+list and quosure respectively. A View accepts the same marker as the Rust
+method, roots the captured R object alongside the other arguments and
+keeps it alive through the call. The receiving shim borrows it for that
+call. `Missing<Quoted>` and `Missing<Quosure>` forward an omission as the
+missing-argument sentinel. Each package with an R wrapper taking a
+`Quosure` needs `rlang` in `Imports`.
+
 A `&Dots` parameter is the method's `...`. An impl's R wrapper passes
 `list(...)` as for an inherent method; the View passes the list its `Dots`
 holds (`dots.inner`), so a View caller builds `Dots { inner: list }` or passes

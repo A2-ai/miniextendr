@@ -332,6 +332,7 @@ mod precondition_marker_tests;
 mod property_condition_tests;
 mod protect_headroom_fixtures;
 mod protect_pool_tests;
+mod quoted_method_tests;
 mod quoted_tests;
 mod r6_default_tests;
 mod r6_noexport_field_tests;

@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 93463878161f5dae
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 34f72292c468bc9b
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -838,6 +838,17 @@ debug_consumer_tag_counter <- function() {
 #' @export
 inherited_values <- function(object, values) {
   .val <- .Call(C_consumer_pkg_inherited_values, .call = sys.call(), object, values)
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+}
+
+# Generated from Rust fn `view_capture` (lib.rs:718:8)
+#' @description Forward both kinds of unevaluated argument and a later allocating
+#' conversion through the View (#1839).
+#' @noRd
+view_capture <- function(obj, cond, tidy, environment) {
+  if (!is.logical(environment)) .miniextendr_arg_error("environment", "must be logical")
+  if (!isTRUE(length(environment) == 1L)) .miniextendr_arg_error("environment", "must have length 1")
+  .val <- .Call(C_consumer_pkg_view_capture, .call = sys.call(), obj, if (missing(cond)) quote(expr=) else list(substitute(cond), parent.frame()), if (missing(tidy)) quote(expr=) else rlang::enquo(tidy), environment)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 

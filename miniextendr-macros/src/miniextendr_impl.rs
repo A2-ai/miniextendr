@@ -5264,6 +5264,18 @@ fn check_s7_method_dispatch(m: &ParsedMethod, params: &str) -> Result<(), String
                  receiver); {listed}"
             ));
         }
+        if m.sig.inputs.iter().any(|arg| {
+            let syn::FnArg::Typed(pt) = arg else {
+                return false;
+            };
+            matches!(pt.pat.as_ref(), syn::Pat::Ident(pat)
+                if m.formals().of(&crate::naming::ident_name(&pat.ident)) == *d)
+                && crate::type_inspect::unevaluated_param(&pt.ty).is_some()
+        }) {
+            return Err(format!(
+                "S7 dispatch on `{d}` would force its unevaluated argument on `{rust_name}`"
+            ));
+        }
         if formals[i - 1].contains('=') {
             return Err(format!(
                 "`s7(dispatch = \"{spec}\")` on `{rust_name}`: dispatch argument `{d}` has a \
