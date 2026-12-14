@@ -620,9 +620,10 @@ and runs the suite against the installed package with `NOT_CRAN=true`.
 Test failures fail the job. Add any extra system libraries or test-only
 dependencies your package needs to the workflow.
 
-On pushes to `main` and manual runs, miniextendr's own CI scaffolds a fresh
-`mxmono` package and runs the native install, wasm install and Node smoke
-steps from the generated workflow, including a testthat check of `mxmono::add()`.
+On the weekly schedule, `v*` release tags and manual runs, miniextendr's
+own CI scaffolds a fresh `mxmono` package and runs the generated workflow's
+native install, wasm install and Node smoke steps. The smoke test checks
+`mxmono::add()` with testthat.
 
 ## CI
 
