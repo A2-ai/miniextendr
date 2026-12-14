@@ -707,7 +707,7 @@ fn generate_trait_s3_r_wrapper(
         let s3_method_name = format!("{generic_name}.{class_str}");
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions)
-            .with_call_attribution(crate::r_wrapper_builder::CallAttribution::Generic);
+            .with_s3_dispatch();
 
         if method.generic.is_none() {
             if !opts.internal && !opts.noexport && !opts.class_has_no_rd {

@@ -1474,6 +1474,46 @@ fn method_class_list(value: &syn::LitStr, check: ClassCheck) -> syn::Result<Vec<
 }
 // endregion
 
+// region: condition call attribution
+
+/// The bare and quoted spellings accepted by `call = ...`.
+fn call_value(value: &syn::Expr) -> Option<crate::r_wrapper_builder::CallAttribution> {
+    let name = match value {
+        syn::Expr::Path(p) => p.path.get_ident()?.to_string(),
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(s),
+            ..
+        }) => s.value(),
+        _ => return None,
+    };
+    crate::r_wrapper_builder::CallAttribution::parse_name(&name)
+}
+
+/// Parse the value after `call =` on an inherent or trait impl or method.
+pub(crate) fn parse_method_call(
+    input: syn::parse::ParseStream,
+    no_call: &mut bool,
+) -> syn::Result<()> {
+    let value: syn::Expr = input.parse()?;
+    if call_value(&value) != Some(crate::r_wrapper_builder::CallAttribution::NoCall) {
+        return Err(syn::Error::new_spanned(
+            value,
+            "`call = wrapper` and `call = caller` are only supported on standalone functions. \
+             Use `call = none` on a class or trait method or omit `call` for normal dispatch attribution",
+        ));
+    }
+    if *no_call {
+        return Err(syn::Error::new_spanned(
+            value,
+            "`call = ...` is set more than once",
+        ));
+    }
+    *no_call = true;
+    Ok(())
+}
+
+// endregion
+
 // region: per-parameter preconditions (#1566 §2)
 
 /// Method-level `preconditions(p, q)` / `no_preconditions(p)` on an impl or
@@ -4393,18 +4433,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         validate_postfix(&val, &nv.value)?;
                         postfix = Some(val);
                     } else if nv.path.is_ident("call") {
-                        let name = match &nv.value {
-                            syn::Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()),
-                            syn::Expr::Lit(syn::ExprLit {
-                                lit: syn::Lit::Str(s),
-                                ..
-                            }) => Some(s.value()),
-                            _ => None,
-                        };
-                        let Some(attribution) = name
-                            .as_deref()
-                            .and_then(crate::r_wrapper_builder::CallAttribution::parse_name)
-                        else {
+                        let Some(attribution) = call_value(&nv.value) else {
                             return Err(syn::Error::new_spanned(
                                 &nv.value,
                                 "`call = ...` accepts `wrapper` (the call as written, the \

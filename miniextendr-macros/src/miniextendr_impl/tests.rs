@@ -25,6 +25,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         // The impl keeps the checks, whatever the `no-preconditions-default`
         // feature of this build says, so the snapshots are the same under both.
         preconditions: Some(true),
+        no_call: false,
         internal: false,
         noexport: false,
         blanket: false,
@@ -7095,6 +7096,166 @@ fn method_postfix_validation() {
     )
     .expect_err("empty postfix must fail");
     assert!(err.to_string().contains("must not be empty"), "{err}");
+}
+
+/// Snapshot the slots independently of unrelated class boilerplate. Constructors
+/// and statics have separate emitters in each of the six class systems.
+#[test]
+fn impl_call_none_covers_constructors_statics_and_guards() {
+    let mut calls = Vec::new();
+    for system in ["env", "r6", "s3", "s4", "s7", "vctrs"] {
+        let attrs = syn::parse_str(&format!("{system}, call = none, preconditions")).unwrap();
+        let methods: syn::ItemImpl = if system == "vctrs" {
+            syn::parse_quote! {
+                impl Score {
+                    pub fn new(n: i32) -> Vec<i32> { unimplemented!() }
+                    pub fn limit(n: i32) -> i32 { n }
+                }
+            }
+        } else {
+            syn::parse_quote! {
+                impl Score {
+                    pub fn new(n: i32) -> Self { unimplemented!() }
+                    pub fn limit(n: i32) -> i32 { n }
+                }
+            }
+        };
+        let parsed = ParsedImpl::parse(attrs, methods).unwrap();
+        let wrapper = generate_class_wrapper(&parsed).render();
+        for line in wrapper.lines().filter(|line| line.contains(".Call(")) {
+            calls.push(format!("{system} {}", line.trim()));
+        }
+        assert!(
+            wrapper.contains(".miniextendr_raise_condition(.val, NULL)"),
+            "{wrapper}"
+        );
+        assert!(
+            wrapper.contains(".miniextendr_value(.val, NULL)"),
+            "{wrapper}"
+        );
+        assert!(
+            wrapper.contains("\"must have length 1\", NULL)"),
+            "{wrapper}"
+        );
+    }
+    insta::assert_snapshot!(calls.join("\n"));
+}
+
+#[test]
+fn method_call_none_overrides_dispatch_without_affecting_siblings() {
+    let parsed = parse_impl(
+        ClassSystem::S3,
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s3(call = none), choices(label = "low,high"), dots = empty)]
+                pub fn select(&self, label: String) -> i32 { unimplemented!() }
+                #[miniextendr(call = "none", as = "character")]
+                pub fn text(&self) -> String { unimplemented!() }
+                pub fn read(&self) -> i32 { unimplemented!() }
+            }
+        },
+    );
+    let wrapper = generate_class_wrapper(&parsed).render();
+    for expected in [
+        "Score__select, .call = FALSE",
+        "Score__text, .call = FALSE",
+        "Score__read, .call = environment()",
+        ".miniextendr_value(.val, environment())",
+        ".miniextendr_value(.val, NULL)",
+    ] {
+        assert!(wrapper.contains(expected), "{expected}: {wrapper}");
+    }
+    for helper in [".miniextendr_match_arg(", ".miniextendr_check_dots("] {
+        assert!(
+            wrapper
+                .lines()
+                .any(|line| line.contains(helper) && line.contains("NULL")),
+            "{wrapper}"
+        );
+    }
+}
+
+#[test]
+fn r6_active_setter_and_lambda_calls_are_independent() {
+    let parsed = parse_impl(
+        ClassSystem::R6,
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(r6(active))]
+                pub fn value(&self) -> f64 { unimplemented!() }
+                #[miniextendr(r6(setter, prop = "value"), call = none)]
+                pub fn set_value(&mut self, n: f64) { unimplemented!() }
+                #[miniextendr(r6(finalize), call = none)]
+                pub fn close(&mut self) {}
+                #[miniextendr(r6(deep_clone), call = none)]
+                pub fn clone_field(&self, name: &str, value: SEXP) -> SEXP { value }
+            }
+        },
+    );
+    let wrapper = generate_r6_r_wrapper(&parsed);
+    for expected in [
+        "Score__value, .call = sys.call()",
+        "Score__set_value, .call = FALSE, private$.ptr, value",
+        ".miniextendr_arg_error(\"value\", \"must be double\", NULL)",
+        "Score__close, .call = FALSE",
+        "Score__clone_field, .call = FALSE",
+    ] {
+        assert!(wrapper.contains(expected), "{expected}: {wrapper}");
+    }
+}
+
+#[test]
+fn s7_call_none_includes_properties_converters_and_shortcuts() {
+    let parsed = ParsedImpl::parse(
+        syn::parse_quote!(s7, call = none),
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(getter, prop = "score"))]
+                pub fn get_score(&self) -> f64 { unimplemented!() }
+                #[miniextendr(s7(setter, prop = "score"))]
+                pub fn set_score(&mut self, value: f64) { unimplemented!() }
+                #[miniextendr(s7(validate, prop = "score"))]
+                pub fn validate_score(value: f64) -> Result<(), String> { unimplemented!() }
+                #[miniextendr(s7(convert_from = "Point"))]
+                pub fn from_point(p: Point) -> Self { unimplemented!() }
+                #[miniextendr(s7(convert_to = "Point"))]
+                pub fn to_point(&self) -> Point { unimplemented!() }
+                pub fn read(&self) -> i32 { unimplemented!() }
+            }
+        },
+    )
+    .unwrap();
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    for method in [
+        "get_score",
+        "set_score",
+        "validate_score",
+        "from_point",
+        "to_point",
+    ] {
+        assert!(
+            wrapper.contains(&format!("Score__{method}, .call = FALSE")),
+            "{wrapper}"
+        );
+    }
+    assert_eq!(
+        wrapper.matches("Score__read, .call = FALSE").count(),
+        2,
+        "{wrapper}"
+    );
+    assert!(!wrapper.contains(".val, sys.call()"), "{wrapper}");
+}
+
+#[test]
+fn impl_call_option_requires_none_and_rejects_duplicates() {
+    for (attrs, expected) in [
+        ("r6, call = caller", "call = none"),
+        ("env, call = wrapper", "call = none"),
+        ("s3, call = none, call = none", "more than once"),
+    ] {
+        let err = syn::parse_str::<ImplAttrs>(attrs).err().unwrap();
+        assert!(err.to_string().contains(expected), "{err}");
+    }
 }
 
 /// `call = caller` is a standalone-fn option; on a method it is rejected with a

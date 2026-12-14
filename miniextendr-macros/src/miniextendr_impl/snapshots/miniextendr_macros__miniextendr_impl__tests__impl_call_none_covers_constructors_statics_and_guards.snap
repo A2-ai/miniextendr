@@ -1,0 +1,16 @@
+---
+source: miniextendr-macros/src/miniextendr_impl/tests.rs
+expression: "calls.join(\"\\n\")"
+---
+env .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+env .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)
+r6 .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+r6 .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)
+s3 .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+s3 .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)
+s4 .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+s4 .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)
+s7 .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+s7 .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)
+vctrs .val <- .Call(C_miniextendr_macros_Score__new, .call = FALSE, n)
+vctrs .val <- .Call(C_miniextendr_macros_Score__limit, .call = FALSE, n)

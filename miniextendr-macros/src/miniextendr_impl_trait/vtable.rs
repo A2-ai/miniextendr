@@ -97,6 +97,7 @@ pub(super) fn generate_vtable_static(
         Err(e) => return e.into_compile_error(),
     };
     for method in &mut all_methods {
+        method.no_call |= impl_attrs.no_call;
         let inherited = defaults
             .iter()
             .find(|default| default.sig.ident == method.ident);
@@ -1008,6 +1009,7 @@ pub(super) fn extract_methods(
                 dots_policy: attrs.dots_policy,
                 per_param: attrs.per_param,
                 preconditions: attrs.preconditions,
+                no_call: attrs.no_call,
             });
         }
     }
@@ -1094,6 +1096,7 @@ struct TraitMethodAttrs {
     /// The method's bare `preconditions` / `no_preconditions` (#1017); the
     /// last one written wins. See `TraitMethod::preconditions`.
     preconditions: Option<bool>,
+    no_call: bool,
     /// Per-parameter `match_arg`/`choices`/`several_ok` attributes, keyed by
     /// Rust parameter name. See `TraitMethod::per_param`.
     per_param: std::collections::HashMap<String, crate::miniextendr_fn::ParamAttrs>,
@@ -1137,6 +1140,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
     let mut no_dispatch_dots = false;
     let mut dots_policy = None;
     let mut preconditions: Option<bool> = None;
+    let mut no_call = false;
     let mut per_param: std::collections::HashMap<String, crate::miniextendr_fn::ParamAttrs> =
         std::collections::HashMap::new();
     let mut per_param_span: Option<proc_macro2::Span> = None;
@@ -1397,6 +1401,8 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 // `no_default(p, q)` — choice params whose R formal has no
                 // default (#1828).
                 crate::miniextendr_fn::parse_method_no_default(&meta, &mut per_param)?;
+            } else if meta.path.is_ident("call") {
+                crate::miniextendr_fn::parse_method_call(meta.value()?, &mut no_call)?;
             } else if meta.path.is_ident("preconditions") || meta.path.is_ident("no_preconditions")
             {
                 // Bare: the whole method keeps / drops its type-derived R-side
@@ -1431,7 +1437,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                      `check_interrupt`, `rng`, `unwrap_in_r`, `serialize`, `skip`, `no_shortcut`, `r_name`, \
                      `defaults`, `dots`, `strict`, `no_strict`, `lifecycle`, `r_entry`, `r_post_checks`, `r_on_exit`, \
                      `choices`, `choices_several_ok`, `no_default`, `inherits`, `not_inherits`, `no_na`, \
-                     `preconditions`, `no_preconditions`",
+                     `preconditions`, `no_preconditions`, `call = none`",
                 ));
             }
             Ok(())
@@ -1467,6 +1473,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
         no_dispatch_dots,
         dots_policy,
         preconditions,
+        no_call,
         per_param,
         per_param_span,
         defaults_span,

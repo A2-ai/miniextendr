@@ -92,7 +92,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             lines.push(format!("  {}", line));
         }
         lines.push(format!("  .val <- {}", ctx.static_call()));
-        lines.extend(crate::method_return_builder::condition_check_lines("  "));
+        lines.extend(ctx.condition_check_lines("  "));
         lines.push(format!("  structure(.val, class = \"{}\")", class_name));
         lines.push("}".to_string());
         lines.push(String::new());
@@ -119,7 +119,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // Instance methods as S3 generics + methods. Their conditions report the
     // generic's call, resolved from the method frame on a raise (#1851).
     for ctx in parsed_impl.instance_method_contexts() {
-        let ctx = ctx.with_call_attribution(crate::r_wrapper_builder::CallAttribution::Generic);
+        let ctx = ctx.with_s3_dispatch();
         lines.push(ctx.source_comment(type_ident));
         let qualified_generic = ctx.generic_name();
         let (generic_package, generic_name) = crate::naming::split_generic(&qualified_generic);
@@ -259,8 +259,8 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         let call = ctx.instance_call(receiver);
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
-        let return_builder = crate::MethodReturnBuilder::new(call)
-            .with_raise_default(ctx.call_attribution.raise_default())
+        let return_builder = ctx
+            .return_builder(call)
             .with_strategy(strategy)
             .with_invisible(ctx.method.is_invisible())
             .with_class_name(class_name.clone())
@@ -307,7 +307,8 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         ctx.emit_method_prelude(&mut lines, "  ", &fn_name, &ctx.params);
 
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
-        let return_builder = crate::MethodReturnBuilder::new(ctx.static_call())
+        let return_builder = ctx
+            .return_builder(ctx.static_call())
             .with_strategy(strategy)
             .with_invisible(ctx.method.is_invisible())
             .with_class_name(class_name.clone())

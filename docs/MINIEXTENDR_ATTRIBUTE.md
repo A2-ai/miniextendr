@@ -555,8 +555,8 @@ so the body sees exactly the call the wrapper attributed to. `caller`, in either
 functions only and leaves exported ones at `wrapper`, while `"none"` applies
 to every free function. Two spellings on one
 function must agree, a function takes at most one marker, per-parameter
-options do not apply to it, and class / trait methods accept none of the three
-(they keep the wrapper's own call). A `caller` standalone wrapper (S3 methods
+options do not apply to it. Class and trait methods accept only `call = none`,
+on the method or its impl block. A `caller` standalone wrapper (S3 methods
 aside) ends its formals with `.call = NULL`, so a hand-written helper in
 between can pass on its caller's frame (`call = parent.frame()`) or a call
 ([A helper in between](CALL_ATTRIBUTION.md#a-helper-in-between-call)).
@@ -1368,6 +1368,7 @@ impl Counter {
 | `internal` | All systems | `@keywords internal` on class |
 | `noexport` | All systems | Suppress `@export` on class |
 | `preconditions` / `no_preconditions` | All systems, trait impls too | Keep or drop the type-derived R checks of every method whose parameters and own attribute say nothing (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
+| `call = none` | All systems, trait impls too | Omit the call from conditions for every method in this block, including argument errors. Other impl blocks keep their own settings. |
 | `blanket` | Trait impls | Generate wrappers for a concrete type that already implements the trait through a blanket impl. |
 
 ```rust
@@ -1535,6 +1536,7 @@ impl Person {
 | `no_na(p(message = "..."))` | The same check, failing with your message |
 | `convert(p, q)` | Convert the reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
 | `preconditions` / `no_preconditions` | Keep or drop the type-derived R checks of this method's parameters, over the impl block's (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
+| `call = none` | Omit the call on this method, including on S3 dispatch. Omit the option on both method and impl for [normal attribution](CALL_ATTRIBUTION.md#omitting-calls-on-class-and-trait-methods). |
 | `preconditions(p, q)` / `no_preconditions(p)` | The same for the named parameters only, over the method's own |
 | `formal(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals-formal)); not on trait methods or S7 property accessors |
 

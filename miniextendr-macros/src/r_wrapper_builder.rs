@@ -751,9 +751,9 @@ pub enum CallAttribution {
     /// call.
     Argument,
     /// `.call = FALSE`: no call at all (#1851). Selected by
-    /// `#[miniextendr(call = none)]` on a standalone function (an S3 method
-    /// included) or by the crate default `call_attribution = "none"`, which
-    /// applies to every standalone function. Every condition the wrapper
+    /// `#[miniextendr(call = none)]` on a standalone function, an impl block
+    /// or one of its methods. The crate default `call_attribution = "none"`
+    /// applies only to standalone functions. Every condition the wrapper
     /// raises then has a `NULL` `conditionCall()`, like R's `call. = FALSE`:
     /// the R-side checks and the `match_arg` helpers are passed `NULL`, the
     /// slot carries `FALSE`, the marker the raise helper already reads as "no
@@ -829,6 +829,12 @@ impl CallAttribution {
         }
     }
 
+    /// Class and trait methods opt out individually or through their impl
+    /// block. A standalone function's crate default does not apply here.
+    pub fn for_method(no_call: bool) -> Self {
+        if no_call { Self::NoCall } else { Self::Wrapper }
+    }
+
     /// The attribution of a generated S3 method (#1851): `wrapper` becomes
     /// [`CallAttribution::Generic`], or [`CallAttribution::GenericEager`] when
     /// the method takes a `Call` parameter (`has_call_marker`), which needs
@@ -853,10 +859,8 @@ impl CallAttribution {
     /// crate default of `none` applies to every standalone function, like
     /// `wrapper` (#1851). The explicit spellings are validated before this
     /// runs (a `caller` marker or attribute on an exported function is a
-    /// compile error, not a fallback). Class and trait methods always use
-    /// `wrapper`, except the R6 / S7 lambda frames
-    /// ([`DotCallBuilder::null_call_attribution`]) and the S3 methods
-    /// ([`CallAttribution::for_s3_method`]).
+    /// compile error, not a fallback). Class and trait methods instead use
+    /// [`CallAttribution::for_method`].
     pub fn resolve(
         marker: Option<Self>,
         attribute: Option<Self>,
@@ -1182,7 +1186,7 @@ pub struct DotCallBuilder {
     /// Additional argument names passed after self (if any) in the `.Call()` invocation.
     args: Vec<String>,
     /// Expression for the `.call` named argument. `None` means `sys.call()` (the default).
-    /// Set via [`DotCallBuilder::null_call_attribution`] to emit `.call = NULL` instead.
+    /// Set via [`DotCallBuilder::with_lambda_call_attribution`] to emit `.call = NULL` instead.
     call_expr: Option<String>,
 }
 
@@ -1220,15 +1224,13 @@ impl DotCallBuilder {
         self
     }
 
-    /// Pass `.call = NULL` instead of `.call = sys.call()`: for the R6 / S7
-    /// lambda frames, which R6 / S7 dispatch calls (R6 finalizer / `deep_clone`, S7
-    /// property getter / setter / validator), where `sys.call()` names an
-    /// internal dispatch frame instead of the user's call. Not reachable from
-    /// any attribute. With `NULL`, the raise helper's fallback (a `NULL`
-    /// `.val$call` takes `.call_default`, the `sys.call()` in
-    /// `condition_check_lines`; only a call-less condition's `FALSE` marker
-    /// gives `NULL`) surfaces the nearest meaningful frame instead.
-    pub fn null_call_attribution(mut self) -> Self {
+    /// R6 finalizers and `deep_clone`, and S7 property lambdas, normally
+    /// pass `NULL` to avoid naming an internal dispatch frame. Preserve
+    /// `call = none`'s explicit `FALSE` marker even inside those lambdas.
+    pub fn with_lambda_call_attribution(mut self, attribution: CallAttribution) -> Self {
+        if attribution == CallAttribution::NoCall {
+            return self.with_call_attribution(attribution);
+        }
         self.call_expr = Some("NULL".to_string());
         self
     }

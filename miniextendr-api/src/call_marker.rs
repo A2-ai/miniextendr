@@ -47,7 +47,8 @@
 //! the call that resolves to. A marker and a `call = ...` attribute that disagree
 //! are a compile error, as are two markers on one
 //! function, a marker on an `extern "C-unwind"` function (no generated call
-//! slot) and a marker on a class method (methods keep the wrapper's own call).
+//! slot) and a marker on a class or trait method. Methods can instead
+//! omit the call with `call = none` on the method or its impl block.
 //! A function taking a marker runs on R's main thread, like one taking `SEXP`.
 //!
 //! Both types are transparent newtypes over [`SEXP`]: the language object of
