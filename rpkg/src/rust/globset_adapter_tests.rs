@@ -39,7 +39,7 @@ pub fn globset_is_match_opts(
 /// @param patterns Character vector of glob patterns.
 /// @param path Single path to test.
 #[miniextendr]
-pub fn globset_which_match(patterns: Vec<String>, path: String) -> Result<Vec<i32>, String> {
+pub fn globset_which_match(patterns: Vec<String>, path: String) -> Result<Vec<usize>, String> {
     let set = build_globset(&patterns, GlobOptions::default()).map_err(|e| e.to_string())?;
     Ok(globset_impl::globset_matches(&set, &path))
 }
