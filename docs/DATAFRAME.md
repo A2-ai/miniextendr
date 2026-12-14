@@ -776,6 +776,11 @@ variants because of `conflicts = "string"`. Enum rows already align by field
 name and fill absent fields with missing values. `#[dataframe(align)]`
 explicitly requests that default layout.
 
+In Rust, the enum companion stores `_tag` as a `Vec<&'static str>` of
+variant names. A struct companion has no `_tag` field. It fills the constant
+tag when building the R data frame. Both produce a character column, including
+for zero rows.
+
 ### Requirements
 
 A row needs no trait besides the derive. Of each field type the derive asks

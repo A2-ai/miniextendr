@@ -51,6 +51,13 @@ pub use borrowed::DataFrameRowBorrow;
 #[doc(hidden)]
 pub use borrowed::StringColumn;
 
+/// The generated struct tag is constant. The string writer interns it on
+/// the first row and reuses the character in the protected output vector.
+#[doc(hidden)]
+pub fn repeated_tag(tag: &'static str, len: usize) -> SEXP {
+    crate::into_r::str_iter_to_strsxp(std::iter::repeat_n(tag, len))
+}
+
 // region: Error type
 
 /// Error returned by any [`DataFrame`] construction, read, or conversion path.

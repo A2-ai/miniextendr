@@ -1,4 +1,4 @@
-//! Equivalent standard-library spellings must not change an enum's R columns.
+//! Generated tag columns and equivalent standard-library field spellings.
 extern crate alloc;
 mod r_test_utils;
 
@@ -6,6 +6,32 @@ use miniextendr_api::dataframe::{
     DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
 };
 use miniextendr_api::{DataFrameRow, TryFromSexp};
+
+/// No payload column is available to infer the length.
+#[derive(Clone, DataFrameRow)]
+#[dataframe(tag = "kind")]
+pub struct Marker;
+
+#[test]
+fn tag_only_struct_keeps_its_row_count() {
+    r_test_utils::with_r_thread(|| {
+        for n in [0, 3, 5_000] {
+            let rows = vec![Marker; n];
+            let check = |frame: miniextendr_api::BuiltDataFrame| {
+                assert_eq!(frame.nrow(), n);
+                assert_eq!(frame.names().unwrap(), ["kind"]);
+                assert_eq!(
+                    frame.column::<Vec<String>>("kind").unwrap(),
+                    vec!["Marker"; n]
+                );
+            };
+            check(rows.as_slice().into_dataframe().unwrap());
+            #[cfg(feature = "rayon")]
+            check(rows.clone().into_dataframe_par().unwrap());
+            check(rows.into_dataframe().unwrap());
+        }
+    });
+}
 
 #[derive(Clone, Debug, PartialEq, DataFrameRow)]
 #[dataframe(align, tag = "kind")]
@@ -20,6 +46,58 @@ pub enum KeywordColumns {
         #[dataframe(rename = "type")]
         category: String,
     },
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_static_tags_allow_borrowed_text() {
+    #[derive(DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Event<'a> {
+        Named { name: &'a str },
+        Bare,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let frame = {
+            let name = String::from("on the stack");
+            let events = vec![Event::Named { name: &name }, Event::Bare];
+            events.into_dataframe_par().unwrap()
+        };
+        assert_eq!(
+            frame.column::<Vec<String>>("kind").unwrap(),
+            ["Named", "Bare"]
+        );
+        assert_eq!(
+            frame.column::<Vec<Option<String>>>("name").unwrap(),
+            [Some(String::from("on the stack")), None]
+        );
+    });
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_tags_follow_variant_order() {
+    r_test_utils::with_r_thread(|| {
+        let rows: Vec<_> = (0..5_000)
+            .map(|i| {
+                if i % 2 == 0 {
+                    KeywordColumns::Direct {
+                        r#gen: i,
+                        r#type: String::new(),
+                    }
+                } else {
+                    KeywordColumns::Renamed {
+                        generation: i,
+                        category: String::new(),
+                    }
+                }
+            })
+            .collect();
+        let frame = rows.into_dataframe_par().unwrap();
+        let tags = frame.column::<Vec<String>>("kind").unwrap();
+        assert_eq!(tags, ["Direct", "Renamed"].repeat(2_500));
+    });
 }
 
 #[test]

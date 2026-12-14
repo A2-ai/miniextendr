@@ -34,7 +34,7 @@ use std::collections::HashMap;
 /// # Generated items
 ///
 /// - Companion struct `{Name}DataFrame` with `Vec<Option<T>>` columns (field-name union)
-/// - Optional `_tag: Vec<String>` column for variant discrimination
+/// - Optional `_tag: Vec<&'static str>` column for variant discrimination
 /// - `impl IntoDataFrame` (companion → R data.frame) and `impl ColumnarFrame`
 ///   (rows ↔ the pure-Rust companion: `from_rows` / `from_rows_par`)
 /// - `impl From<Vec<Enum>>` (sequential row->column transposition)
@@ -757,7 +757,7 @@ pub(super) fn derive_enum_dataframe(
     let has_tag = attrs.tag.is_some();
 
     let tag_field = if has_tag {
-        quote! { pub _tag: ::std::vec::Vec<::std::string::String>, }
+        quote! { pub _tag: ::std::vec::Vec<&'static ::core::primitive::str>, }
     } else {
         TokenStream::new()
     };
@@ -791,7 +791,7 @@ pub(super) fn derive_enum_dataframe(
     if has_tag {
         companion_fields.push((
             format_ident!("_tag"),
-            quote! { ::std::vec::Vec<::std::string::String> },
+            quote! { ::std::vec::Vec<&'static ::core::primitive::str> },
         ));
     }
 
@@ -1234,7 +1234,7 @@ pub(super) fn derive_enum_dataframe(
 
     let tag_init = if has_tag {
         let local = column_local(&format_ident!("_tag"));
-        quote! { let mut #local: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::with_capacity(__mx_len); }
+        quote! { let mut #local: ::std::vec::Vec<&'static ::core::primitive::str> = ::std::vec::Vec::with_capacity(__mx_len); }
     } else {
         TokenStream::new()
     };
@@ -1320,13 +1320,7 @@ pub(super) fn derive_enum_dataframe(
                 let variant_name = &vi.name;
                 let variant_name_str = variant_name.to_string();
 
-                let tag_push = if !has_tag {
-                    TokenStream::new()
-                } else if borrowed {
-                    quote! { ::std::vec::Vec::push(&mut #tag_col, #variant_name_str); }
-                } else {
-                    quote! { ::std::vec::Vec::push(&mut #tag_col, ::std::string::String::from(#variant_name_str)); }
-                };
+                let tag_push = has_tag.then(|| quote! { ::std::vec::Vec::push(&mut #tag_col, #variant_name_str); });
 
                 // Build push statements for each schema column.
                 // For present columns: push Some(value), for absent: push None.
@@ -1590,13 +1584,7 @@ pub(super) fn derive_enum_dataframe(
     // fill needs of a field type (`Clone`, `StringColumn`) is the impl's
     // conditional `where` clause, so a row with a non-`Clone` field still
     // derives: the borrowed conversion just does not apply to it.
-    let mut borrow_inits: Vec<TokenStream> = Vec::new();
-    if has_tag {
-        let local = column_local(&format_ident!("_tag"));
-        borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<&'static ::core::primitive::str> = ::std::vec::Vec::with_capacity(__mx_len);
-        });
-    }
+    let mut borrow_inits = vec![tag_init];
     for col in &columns {
         let local = column_local(&col.col_name);
         let elem_ty = if borrowed_string_cols.contains(&ident_name(&col.col_name)) {
@@ -1701,20 +1689,25 @@ pub(super) fn derive_enum_dataframe(
             quote! { #row_name #ty_generics },
             quote! { ::core::marker::Send },
         )];
-        for col in &columns {
-            let ty = &col.ty;
-            par_bounds.push((quote! { #ty }, quote! { ::core::marker::Send }));
-        }
-        for ac in &auto_expand_cols {
-            let cty = &ac.container_ty;
-            par_bounds.push((quote! { #cty }, quote! { ::core::marker::Send }));
+        // A payload writer scatters Option<T>. Bound that exact element type.
+        // A bound on T itself can make Rust use a borrowed field's `&'a str:
+        // Send` to prove the tag writer's independent `&'static str: Send`.
+        for ty in columns
+            .iter()
+            .map(|col| &col.ty)
+            .chain(auto_expand_cols.iter().map(|col| &col.container_ty))
+        {
+            par_bounds.push((
+                quote! { ::core::option::Option<#ty> },
+                quote! { ::core::marker::Send },
+            ));
         }
 
         // Column declarations
         let mut par_col_decls = Vec::new();
         if has_tag {
             par_col_decls.push(quote! {
-                let mut __mx_col__tag: ::std::vec::Vec<::std::string::String> = ::std::vec![::std::string::String::new(); __mx_len];
+                let mut __mx_col__tag: ::std::vec::Vec<&'static ::core::primitive::str> = ::std::vec![""; __mx_len];
             });
         }
         let nones = |name: &syn::Ident, ty: &syn::Type| {
@@ -1773,7 +1766,7 @@ pub(super) fn derive_enum_dataframe(
                 let variant_name_str = variant_name.to_string();
 
                 let tag_write = if has_tag {
-                    quote! { __w_tag.write(__i, ::std::string::String::from(#variant_name_str)); }
+                    quote! { __w_tag.write(__i, #variant_name_str); }
                 } else {
                     TokenStream::new()
                 };
