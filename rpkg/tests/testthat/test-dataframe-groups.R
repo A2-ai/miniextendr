@@ -462,6 +462,19 @@ test_that("select_rows slices arrays along their first dimension", {
   expect_identical(unclass(out$a), array(1:12, dim = c(3, 2, 2))[2:3, , , drop = FALSE])
 })
 
+test_that("select_rows keeps large dimensions of an empty array column", {
+  # The trailing extents would overflow even a 64-bit product.
+  d <- c(0L, 4194304L, 4194304L, 4194304L)
+  x <- structure(integer(), dim = d)
+  df <- structure(list(x = x), class = "data.frame", row.names = integer())
+  expect_identical(miniextendr:::dataframe_select_rows(df, integer())$x, x)
+
+  df <- data.frame(id = 1:3)
+  df$x <- I(array(integer(), c(3L, 0L, 2L)))
+  out <- miniextendr:::dataframe_select_rows(df, c(2L, 1L, 2L, 3L))
+  expect_identical(dim(out$x), c(4L, 0L, 2L))
+})
+
 test_that("select_rows with matrix columns survives gctorture", {
   skip_gc_stress_if_disabled()
   df <- row_shaped_frame()
