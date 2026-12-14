@@ -313,6 +313,12 @@ test_that("f64: stale bitmap when Rust mutates R-backed buffer after Arrow creat
   # This is the dangerous case: Rust allocates an R-backed buffer, creates an
   # Arrow array (bitmap says "no nulls"), then mutates the R buffer to contain
   # an NA sentinel. The Arrow bitmap is now stale.
+  for (n in -1:1) {
+    err <- tryCatch(arrow_na_f64_stale_bitmap_demo(n), error = identity)
+    expect_identical(err$kind, "result_err")
+    expect_match(conditionMessage(err), "n must be at least two")
+  }
+  expect_identical(arrow_na_f64_stale_bitmap_demo(2L), c(0, 2, 1, NA_real_))
   result <- arrow_na_f64_stale_bitmap_demo(3L)
   arrow_null_count <- result[1]
   r_len <- result[2]
