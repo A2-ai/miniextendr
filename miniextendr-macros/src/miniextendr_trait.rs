@@ -566,11 +566,10 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
                 });
             }
             if !has_generics && assoc_types.is_empty() && !info.skip {
+                // An R name such as `is.ready` is not a Rust identifier.
                 let r_name = info
                     .r_name
-                    .as_deref()
-                    .map(crate::naming::name_ident)
-                    .unwrap_or_else(|| name.clone());
+                    .unwrap_or_else(|| crate::naming::ident_name(name));
                 tpie_method_metadata.push(quote::quote! {
                     method { r_name = #r_name; #(#docs)* #convert_attr #sig; }
                 });
@@ -1596,6 +1595,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     let skip_count = if has_self { 1 } else { 0 };
     let mut param_types = Vec::new();
     let mut param_names = Vec::new();
+    let mut declared_formals = None;
     for (i, arg) in method.sig.inputs.iter().skip(skip_count).enumerate() {
         if let syn::FnArg::Typed(pat_type) = arg {
             if !skip {
@@ -1631,7 +1631,31 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() {
                 param_names.push(pat_ident.ident.clone());
             } else {
-                param_names.push(quote::format_ident!("arg{}", i));
+                // A pattern has no declared name. Reserve even later names
+                // before assigning its fallback: `convert(arg0)` belongs to
+                // the named argument, and `_arg0` also becomes `arg0` in R.
+                let taken = declared_formals.get_or_insert_with(|| {
+                    let formals = crate::r_wrapper_builder::Formals::default();
+                    method
+                        .sig
+                        .inputs
+                        .iter()
+                        .filter_map(|input| {
+                            if let syn::FnArg::Typed(pt) = input
+                                && let syn::Pat::Ident(pat) = pt.pat.as_ref()
+                            {
+                                Some(formals.of_ident(&pat.ident))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<std::collections::HashSet<_>>()
+                });
+                let mut name = format!("arg{i}");
+                while taken.contains(&name) {
+                    name.push('_');
+                }
+                param_names.push(quote::format_ident!("{name}"));
             }
         }
     }

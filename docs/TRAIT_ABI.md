@@ -6,7 +6,8 @@ The trait ABI lets R (and other packages) call Rust trait methods without knowin
 
 An annotated implementation inherits `#[miniextendr(r_name = "...")]` and
 `#[miniextendr(skip)]` from the trait declaration. This also applies to impls
-with method bodies, generic traits and traits with associated types. An
+with method bodies, generic traits and traits with associated types. A dotted
+R name such as `r_name = "is.ready"` works even on an empty impl. An
 explicit `r_name` on an impl method overrides the inherited R name; a method
 skipped by the declaration stays skipped. Other method options and parameter
 attributes belong to explicit implementation methods. The declaration's docs
@@ -25,8 +26,12 @@ implements it. With `fn scale(&self, factor: f64)` declared and
 `fn scale(&self, k: f64)` implemented, the wrapper's formal is `factor`:
 `obj$Scale$scale(factor = 2)` works, `k = 2` is an unused argument, and
 argument errors say `'factor'` from the impl's wrapper and through the vtable.
-A declaration parameter written as a pattern (`_`) is `arg<i>` for every
-implementation. The impl's body keeps its own names; the wrappers call it
+A pattern such as `_` gets the zero-based name `arg<i>` in every implementation.
+If a declared parameter already uses that R name, the generated name gains
+trailing underscores until it is distinct. For `fn total(&self, _: i32, arg0: &[i32])`,
+the formals are `arg0_` and `arg0`. The declaration's `convert(arg0)` applies
+to the slice even if an impl writes `arg0: i32, _: &[i32]`.
+The impl's body keeps its own names; the wrappers call it
 positionally. Method options and docs may name a parameter either way:
 `defaults(k = "2")`, `no_na(k)` and `@param k` apply to `factor`, and the
 generated `@param` tag says `factor`. Naming one parameter both ways is an

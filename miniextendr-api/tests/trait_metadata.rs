@@ -14,6 +14,12 @@ mod declarations {
     }
 
     #[miniextendr_api::miniextendr]
+    pub trait Measure {
+        #[miniextendr(r_name = "sum.values", convert(arg0))]
+        fn total(&self, _: i32, arg0: &[i32]) -> i32;
+    }
+
+    #[miniextendr_api::miniextendr]
     pub trait Associated {
         type Item;
         #[miniextendr(r_name = "value")]
@@ -55,6 +61,38 @@ impl declarations::Associated for Override {
 // Empty impls still consume the same metadata macro's signature arm.
 #[miniextendr(env, noexport)]
 impl miniextendr_api::adapter_traits::RDebug for Override {}
+
+impl declarations::Measure for Bag {
+    fn total(&self, _: i32, values: &[i32]) -> i32 {
+        values.iter().sum()
+    }
+}
+
+#[miniextendr(env, noexport)]
+impl declarations::Measure for Bag {}
+
+#[miniextendr(env, noexport)]
+impl declarations::Measure for Override {
+    // The impl's arg0 is the first parameter. convert(arg0) on the
+    // declaration must still apply to the second.
+    fn total(&self, arg0: i32, _: &[i32]) -> i32 {
+        arg0
+    }
+}
+
+#[test]
+fn empty_and_written_impls_keep_the_declared_method_and_parameter_names() {
+    for wrapper in [
+        R_WRAPPERS_Bag_Measure_IMPL.content,
+        R_WRAPPERS_Override_Measure_IMPL.content,
+    ] {
+        assert!(
+            wrapper.contains("$Measure$sum.values <- function("),
+            "{wrapper}"
+        );
+        assert!(wrapper.contains("arg0_, arg0)"), "{wrapper}");
+    }
+}
 
 // A blanket registration with signatures also inherits declaration metadata.
 #[derive(ExternalPtr)]
