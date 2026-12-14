@@ -500,14 +500,17 @@ fn named_list_builder() {
 fn rcall_build() {
     with_r(|| {
         let values = ints();
-        let len = under_headroom(|| unsafe {
+        let lengths = under_headroom(|| unsafe {
             let call = values
                 .into_iter()
                 .fold(RCall::new("list"), |call, value| call.arg_value(value));
-            sys::Rf_xlength(call.build())
+            let original = Preserved::new(call.build());
+            // Copying the published spine on append must stay flat too.
+            let extended = call.named_value("extra", 42);
+            (original.xlength(), extended.build().xlength())
         });
-        // The function and its N arguments.
-        assert_eq!(len, N as isize + 1);
+        // Lengths include the function.
+        assert_eq!(lengths, (N as isize + 1, N as isize + 2));
     });
 }
 

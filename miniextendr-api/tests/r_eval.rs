@@ -225,6 +225,8 @@ fn r_call_value_suite() {
     r_test_utils::with_r_thread(|| {
         test_arg_value_and_named_value();
         test_arg_value_rooted_under_gctorture();
+        test_build_then_append();
+        test_eval_then_append();
         test_eval_as_in_env();
         test_eval_as_r_error();
         test_eval_as_unreadable_result();
@@ -243,6 +245,56 @@ fn test_arg_value_and_named_value() {
     }
     .expect("paste() evaluates");
     assert_eq!(pasted, ["a-1", "a-2"]);
+}
+
+/// Repeated builds share argument cells. Editing a private copy and
+/// appending to the builder both leave previously built calls alone.
+fn test_build_then_append() {
+    use miniextendr_api::{OwnedProtect, PairListExt};
+
+    unsafe {
+        let empty = RCall::new("list");
+        let zero = OwnedProtect::new(empty.build());
+        let call = empty.arg_value(1).named_value("x", 2).named_value("x", 3);
+        let first = OwnedProtect::new(call.build());
+        let again = OwnedProtect::new(call.build());
+        assert_ne!(first.get(), again.get());
+        assert_eq!(first.get().cdr(), again.get().cdr());
+
+        let edit = OwnedProtect::new(first.get().shallow_duplicate());
+        edit.get().cdr().set_car(SEXP::scalar_integer(99));
+        assert_eq!(edit.get().cdr().car().as_integer(), Some(99));
+
+        let call = call.arg_value(4).named_value("y", 5);
+        let last = OwnedProtect::new(call.build());
+        drop(call);
+        assert!(zero.get().cdr().is_nil());
+        assert_eq!(first.get().cdr().car(), last.get().cdr().car());
+        let expected = OwnedProtect::new(r_str!("quote(list(1L, x = 2L, x = 3L))").unwrap());
+        assert_r_identical(first.get(), expected.get());
+        assert_r_identical(again.get(), expected.get());
+        assert_r_identical(
+            last.get(),
+            r_str!("quote(list(1L, x = 2L, x = 3L, 4L, y = 5L))").unwrap(),
+        );
+    }
+}
+
+/// Evaluation can hand the call back to R. Its arguments must stay put too.
+fn test_eval_then_append() {
+    use miniextendr_api::{OwnedProtect, PairListExt};
+
+    unsafe {
+        let call = RCall::from_sexp(r_str!("function(...) sys.call()").unwrap()).arg_value(1);
+        let first = OwnedProtect::new(call.eval_base().unwrap());
+        let again = OwnedProtect::new(call.eval_base().unwrap());
+        let call = call.named_value("more", 2);
+        let last = OwnedProtect::new(call.eval_base().unwrap());
+        assert_r_identical(first.get(), again.get());
+        assert_eq!(first.get().args().count(), 1);
+        assert_eq!(last.get().args().count(), 2);
+        assert_eq!(last.get().args().last().unwrap().0, Some("more"));
+    }
 }
 
 /// Every converted argument stays rooted while later ones allocate, with a
