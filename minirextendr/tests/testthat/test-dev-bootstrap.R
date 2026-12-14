@@ -131,7 +131,7 @@ test_that("the base-R stager reports every blocking dependency before staging", 
   expect_match(conditionMessage(err), "`inner-sib` has no version requirement; add `version = \"0.2.0\"`", fixed = TRUE)
   expect_match(conditionMessage(err), "`leaf` has no version requirement", fixed = TRUE)
   expect_match(conditionMessage(err), "[workspace.dependencies]", fixed = TRUE)
-  expect_match(conditionMessage(err), "`remote` is a git dependency", fixed = TRUE)
+  expect_match(conditionMessage(err), "Git dependency `remote` has no version requirement", fixed = TRUE)
   expect_false(dir.exists(file.path(pkg, "src/rust/vendor")))
   expect_false(file.exists(file.path(pkg, "src/rust/.dev-bootstrap.rds")))
   expect_false(file.exists(file.path(pkg, "src/rust/.Cargo.toml.dev")))
@@ -182,11 +182,13 @@ test_that("every pkgbuild frontend stages nested path siblings and never vendors
   writeLines(c('[package]', 'name = "innervalue"', 'version = "0.1.0"', 'edition = "2024"'),
              file.path(root, "inner/Cargo.toml"))
   writeLines('pub fn value() -> i32 { 3 }', file.path(root, "inner/src/lib.rs"))
-  # Only the sibling-to-sibling edge needs a version: `cargo package` rewrites it.
+  # Both edges of the sibling need versions for `cargo package`.
+  remote <- local_bootstrap_remote()
   writeLines(c('[package]', 'name = "devvalue"', 'version = "0.1.0"', 'edition = "2024"',
-               '[dependencies]', 'innervalue = { path = "../inner", version = "0.1" }'),
+               '[dependencies]', 'innervalue = { path = "../inner", version = "0.1" }',
+               sprintf('remote = { git = "%s", version = "0.1", rev = "%s" }', remote$url, remote$revision)),
              file.path(root, "core/Cargo.toml"))
-  writeLines('pub fn value() -> i32 { 4 + innervalue::value() }', file.path(root, "core/src/lib.rs"))
+  writeLines('pub fn value() -> i32 { remote::value() + innervalue::value() }', file.path(root, "core/src/lib.rs"))
   withr::local_envvar(c(
     R_LIBS = paste(c(lib, .libPaths()), collapse = .Platform$path.sep),
     CARGO_PROFILE = "dev", CARGO_FEATURES = "", CARGO_BUILD_TARGET = NA,
