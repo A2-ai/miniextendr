@@ -14,8 +14,9 @@ set -euo pipefail
 # Globals
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export MX_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-export MX_SMOKE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/mx-smoke-XXXXXX")"
+MX_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+MX_SMOKE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/mx-smoke-XXXXXX")"
+export MX_ROOT MX_SMOKE_ROOT
 export MX_ARTIFACTS="$MX_SMOKE_ROOT/artifacts"
 mkdir -p "$MX_ARTIFACTS"
 
@@ -32,6 +33,7 @@ PHASE_NAMES=""
 PHASE_RESULTS=""
 PHASE_DURATIONS=""
 PHASE_COUNT=0
+continue_after_failure=0
 TOTAL_START="$(date +%s)"
 
 # ---------------------------------------------------------------------------
@@ -73,8 +75,21 @@ run_phase() {
   PHASE_COUNT=$((PHASE_COUNT + 1))
   PHASE_NAMES="${PHASE_NAMES}${label}"$'\n'
 
-  local rc=0
-  "$@" > >(tee "$log_file") 2>&1 || rc=$?
+  # Calling a function on the left of || turns off errexit throughout
+  # its body. Let the child stop at the failing command, then record it.
+  local rc
+  set +e
+  if [[ ${MINIEXTENDR_TEST_VERBOSE:-0} == 1 ]]; then
+    ( set -e; "$@" ) 2>&1 | tee "$log_file"
+    rc=$?
+  else
+    ( set -e; "$@" ) >"$log_file" 2>&1
+    rc=$?
+    if (( rc != 0 )); then
+      cat "$log_file" >&2
+    fi
+  fi
+  set -e
 
   local phase_end
   phase_end="$(date +%s)"
@@ -89,12 +104,15 @@ run_phase() {
   fi
   PHASE_DURATIONS="${PHASE_DURATIONS}${elapsed}"$'\n'
 
-  return $rc
+  if (( rc != 0 && !continue_after_failure )); then
+    return "$rc"
+  fi
 }
 
-# Like run_phase but does not abort the script on failure (best-effort).
+# Continue the other failure-injection tests. Count failures in the summary.
 run_phase_optional() {
-  run_phase "$@" || true
+  local continue_after_failure=1
+  run_phase "$@"
 }
 
 # Record a skipped phase.
@@ -114,11 +132,11 @@ skip_phase() {
 log_versions() {
   log_header "Tool Versions"
 
-  R --version 2>&1 | head -n 3 | tee "$MX_ARTIFACTS/r-version.txt"
+  R --version 2>&1 | sed -n '1,3p' | tee "$MX_ARTIFACTS/r-version.txt"
   echo ""
   rustc --version | tee "$MX_ARTIFACTS/rustc-version.txt"
   cargo --version | tee "$MX_ARTIFACTS/cargo-version.txt"
-  autoconf --version 2>/dev/null | head -n 1 | tee "$MX_ARTIFACTS/autoconf-version.txt" || echo "autoconf: not found"
+  autoconf --version 2>/dev/null | sed -n '1p' | tee "$MX_ARTIFACTS/autoconf-version.txt" || echo "autoconf: not found"
   echo ""
 
   log_info "MX_ROOT=$MX_ROOT"
@@ -149,9 +167,9 @@ phase_a2_dev_build() {
   log_info "Installing rpkg..."
   R CMD INSTALL rpkg
   log_info "Running baseline tests (basic)..."
-  Rscript -e 'testthat::set_max_fails(Inf); devtools::test("rpkg", filter = "basic")'
+  Rscript scripts/r-test.R rpkg basic
   log_info "Running baseline tests (conversions)..."
-  Rscript -e 'testthat::set_max_fails(Inf); devtools::test("rpkg", filter = "conversions")'
+  Rscript scripts/r-test.R rpkg conversions
 }
 
 phase_a3_high_risk_tests() {
@@ -172,7 +190,7 @@ phase_a3_high_risk_tests() {
   # high-risk files carry (rpkg/tests/testthat/helper-gc-stress.R).
   for filter in "${filters[@]}"; do
     log_info "Running high-risk filter: $filter"
-    MINIEXTENDR_STRESS=true Rscript -e "testthat::set_max_fails(Inf); devtools::test('rpkg', filter = '${filter}')"
+    MINIEXTENDR_STRESS=true Rscript scripts/r-test.R rpkg "$filter"
   done
 }
 
@@ -183,8 +201,8 @@ phase_a4_cran_tarball() {
   log_info "Building tarball..."
   R CMD build --no-manual rpkg
   local tarball
-  tarball="$(ls -1t miniextendr_*.tar.gz 2>/dev/null | head -n1)"
-  if [ -z "$tarball" ]; then
+  tarball="miniextendr_$(Rscript -e 'cat(read.dcf("rpkg/DESCRIPTION")[1, "Version"])').tar.gz"
+  if [[ ! -f "$tarball" ]]; then
     echo "ERROR: No tarball found after R CMD build"
     return 1
   fi
@@ -253,7 +271,7 @@ RSCRIPT
   if command -v autoconf >/dev/null 2>&1; then
     autoconf
   fi
-  ./configure
+  bash ./configure
 
   # Build and install
   R CMD INSTALL --no-multiarch -l "$smoke_lib" .
@@ -313,16 +331,16 @@ RSCRIPT
   log_info "Building monorepo R package at $rpkg_dir..."
   cd "$rpkg_dir"
   if command -v autoconf >/dev/null 2>&1; then
-    autoconf 2>/dev/null || true
+    autoconf
   fi
   if [ -f "configure" ]; then
-    ./configure || true
+    bash ./configure
   fi
 
   # Try to build and install
   R CMD INSTALL --no-multiarch -l "$mono_lib" . || {
     log_info "Direct R CMD INSTALL failed, trying devtools..."
-    Rscript -e "devtools::install('.', lib = '${mono_lib}')" || true
+    Rscript -e "devtools::install('.', lib = '${mono_lib}')"
   }
 
   # Check if main Rust crate compiles
@@ -370,7 +388,7 @@ pub fn join_sorted(x: Vec<String>) -> String {
 RUSTEOF
 
   # Re-configure and rebuild
-  ./configure
+  bash ./configure
   R CMD INSTALL --no-multiarch -l "$smoke_lib" .
 
   # Test the new function
@@ -464,14 +482,16 @@ phase_c2_vendor_fallback() {
     just vendor
   fi
 
-  rm -rf rpkg/vendor
+  if [[ -d rpkg/vendor ]]; then
+    mv rpkg/vendor "$MX_SMOKE_ROOT/vendor-before-fallback"
+  fi
 
   log_info "Running configure in CRAN-like mode without vendor/..."
   cd rpkg
   if command -v autoconf >/dev/null 2>&1; then
     autoconf
   fi
-  ./configure
+  bash ./configure
 
   if [ -d vendor ] || [ -d src/rust/vendor ]; then
     log_info "Vendor fallback: configure restored vendored sources"
@@ -583,7 +603,10 @@ generate_summary() {
     echo ""
     echo "All logs and artifacts saved to: \`$MX_ARTIFACTS/\`"
     echo ""
-    ls -1 "$MX_ARTIFACTS/" | sed 's/^/- /'
+    local artifact
+    for artifact in "$MX_ARTIFACTS"/*; do
+      echo "- ${artifact##*/}"
+    done
   } >> "$summary_file"
 
   echo ""
@@ -640,19 +663,20 @@ main() {
     skip_phase "C2: Vendor fallback behavior"
     skip_phase "C3: Cross-package install order constraint"
   fi
-
-  # Summary (exit 1 if any hard-fail phases failed)
-  generate_summary || exit 1
 }
 
 # Cleanup trap: always print artifact location
 cleanup() {
   local rc=$?
+  if ! generate_summary && (( rc == 0 )); then
+    rc=1
+  fi
   echo ""
   echo "[smoke] Artifacts saved to: $MX_ARTIFACTS"
   if [ $rc -ne 0 ]; then
     echo "[smoke] Script exited with code $rc"
   fi
+  exit "$rc"
 }
 trap cleanup EXIT
 

@@ -321,6 +321,11 @@ jobs:
               - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
               - 'tests/standalone-rpkg.sh'
+              - 'scripts/test-report.sh'
+              - 'tests/test-reports.sh'
+              - 'scripts/test-lane.sh'
+              - 'tests/test-lanes.sh'
+              - 'tests/smoke/demanding-smoke.sh'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'
               - 'miniextendr-engine/**'
@@ -550,6 +555,12 @@ jobs:
 
       - name: Standalone rpkg pins the release revision
         run: just test-standalone-rpkg
+
+      - name: Test reports and failure status
+        run: just test-reports
+
+      - name: Test lane selection
+        run: just test-lanes
 
       - name: webR smoke Rosetta rerun helper
         run: just test-webr-smoke-retry

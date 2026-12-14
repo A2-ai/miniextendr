@@ -86,13 +86,13 @@ build-consumer: _r-lib build-producer configure-consumer
 [group("r")]
 [working-directory("../..")]
 test-producer: _r-lib configure-producer
-    Rscript -e '{{use_r_lib}}; testthat::test_local("tests/cross-package/producer.pkg", load_package = "installed")'
+    @bash scripts/test-report.sh producer.pkg Rscript scripts/r-test.R tests/cross-package/producer.pkg "" "{{r_lib}}"
 
 # Test consumer.pkg (includes cross-package tests, uses installed package)
 [group("r")]
 [working-directory("../..")]
 test-consumer: _r-lib configure-consumer
-    Rscript -e '{{use_r_lib}}; testthat::test_local("tests/cross-package/consumer.pkg", load_package = "installed")'
+    @bash scripts/test-report.sh consumer.pkg Rscript scripts/r-test.R tests/cross-package/consumer.pkg "" "{{r_lib}}"
 
 # Run all tests
 test-all: test-producer test-consumer
