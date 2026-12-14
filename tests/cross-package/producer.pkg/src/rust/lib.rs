@@ -1053,6 +1053,9 @@ impl shared_traits::Weighs for SimpleCounter {
         weight.value += self.value;
     }
 
+    // Only the producer's R wrapper restricts names. The consumer's View
+    // still passes the list through the same shared trait (#2175).
+    #[miniextendr(dots = empty(allow = ["trace"]))]
     fn count_dots(&self, dots: &miniextendr_api::dots::Dots) -> i32 {
         i32::try_from(dots.as_list().len()).unwrap()
     }

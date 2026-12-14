@@ -399,6 +399,7 @@ impl<'a> TraitMethodContext<'a> {
     /// Emit the shared method prelude into `lines`, each line prefixed with
     /// `indent` — the trait-impl twin of `MethodContext::emit_method_prelude`.
     /// In order: `r_entry`, `r_on_exit`, `lifecycle_prelude`,
+    /// the `dots = empty` check on the wrapper's `formals`,
     /// `precondition_checks`, `match_arg_prelude`, `r_post_checks`.
     ///
     /// `Missing<T>` forwarding is not a prelude step here either — it's inline
@@ -410,7 +411,13 @@ impl<'a> TraitMethodContext<'a> {
     /// system (inherent methods instead use a class-qualified label like
     /// `"Type.method"` — trait methods keep the simpler unqualified label to
     /// avoid changing existing lifecycle-warning wording).
-    pub(super) fn emit_method_prelude(&self, lines: &mut Vec<String>, indent: &str, what: &str) {
+    pub(super) fn emit_method_prelude(
+        &self,
+        lines: &mut Vec<String>,
+        indent: &str,
+        what: &str,
+        formals: &str,
+    ) {
         let m = self.method;
         if let Some(ref entry) = m.r_entry {
             for line in entry.lines() {
@@ -426,6 +433,13 @@ impl<'a> TraitMethodContext<'a> {
             for line in prelude.lines() {
                 lines.push(format!("{indent}{line}"));
             }
+        }
+        if let Some(check) = m
+            .dots_policy
+            .as_ref()
+            .and_then(|policy| policy.r_check(formals, self.call_attribution.r_check_call()))
+        {
+            lines.push(format!("{indent}{check}"));
         }
         for check in self.precondition_checks() {
             lines.push(format!("{indent}{check}"));

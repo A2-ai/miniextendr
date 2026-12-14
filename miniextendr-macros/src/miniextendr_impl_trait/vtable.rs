@@ -1060,6 +1060,7 @@ pub(super) fn extract_methods(
                 owns_s4_generic: attrs.owns_s4_generic,
                 receiver: attrs.receiver,
                 no_dispatch_dots: attrs.no_dispatch_dots,
+                dots_policy: attrs.dots_policy,
                 per_param: attrs.per_param,
                 preconditions: attrs.preconditions,
             });
@@ -1144,6 +1145,7 @@ struct TraitMethodAttrs {
     owns_s4_generic: bool,
     receiver: Option<String>,
     no_dispatch_dots: bool,
+    dots_policy: Option<crate::dots_policy::DotsPolicy>,
     /// The method's bare `preconditions` / `no_preconditions` (#1017); the
     /// last one written wins. See `TraitMethod::preconditions`.
     preconditions: Option<bool>,
@@ -1188,6 +1190,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
     let mut owns_s4_generic = false;
     let mut receiver = None;
     let mut no_dispatch_dots = false;
+    let mut dots_policy = None;
     let mut preconditions: Option<bool> = None;
     let mut per_param: std::collections::HashMap<String, crate::miniextendr_fn::ParamAttrs> =
         std::collections::HashMap::new();
@@ -1290,6 +1293,21 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 strict = Some(true);
             } else if meta.path.is_ident("no_strict") {
                 strict = Some(false);
+            } else if meta.path.is_ident("dots") {
+                use crate::dots_policy::{DotsAttr, DotsRole, parse_dots_attr};
+                let value: syn::Expr = meta.value()?.parse()?;
+                match parse_dots_attr(&value)? {
+                    DotsAttr::Policy(policy) if policy.role == DotsRole::Empty => {
+                        if dots_policy.replace(policy).is_some() {
+                            return Err(meta.error("`dots` may be specified only once"));
+                        }
+                    }
+                    _ => return Err(syn::Error::new_spanned(
+                        value,
+                        "trait impl methods accept only `dots = empty` or \
+                         `dots = empty(allow = [\"name\", ...])`",
+                    )),
+                }
             } else if meta.path.is_ident("defaults") {
                 // Parse defaults(param = "value", param2 = "value2", ...)
                 defaults_span.get_or_insert(meta.path.span());
@@ -1466,7 +1484,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     "unknown #[miniextendr] option on trait impl method; expected one of: \
                      `env`, `r6`, `s7`, `s3`, `s4`, `coerce`, `no_coerce`, \
                      `check_interrupt`, `rng`, `unwrap_in_r`, `serialize`, `skip`, `no_shortcut`, `r_name`, \
-                     `defaults`, `strict`, `no_strict`, `lifecycle`, `r_entry`, `r_post_checks`, `r_on_exit`, \
+                     `defaults`, `dots`, `strict`, `no_strict`, `lifecycle`, `r_entry`, `r_post_checks`, `r_on_exit`, \
                      `choices`, `choices_several_ok`, `no_default`, `inherits`, `not_inherits`, `no_na`, \
                      `preconditions`, `no_preconditions`",
                 ));
@@ -1502,6 +1520,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
         owns_s4_generic,
         receiver,
         no_dispatch_dots,
+        dots_policy,
         preconditions,
         per_param,
         per_param_span,

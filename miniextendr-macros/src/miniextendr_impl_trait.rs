@@ -190,6 +190,8 @@ struct TraitMethod {
     owns_s4_generic: bool,
     receiver: Option<String>,
     no_dispatch_dots: bool,
+    /// The impl's optional check on the R wrapper's `...` (#2175).
+    dots_policy: Option<crate::dots_policy::DotsPolicy>,
     /// Per-parameter `#[miniextendr(match_arg(...))]` / `choices(...)` /
     /// `several_ok` attributes, keyed by Rust parameter name. Mirrors
     /// `MethodAttrs::per_param` on the inherent-impl path (`miniextendr_impl.rs`)
@@ -996,6 +998,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 generic: None,
                 receiver: None,
                 no_dispatch_dots: false,
+                dots_policy: None,
                 owns_s4_generic: false,
                 // The declaration's `convert(...)` list (#2134), the one
                 // option the metadata carries per parameter.
