@@ -148,7 +148,7 @@ fn bit_vectors_keep_strict_type_and_missingness_checks() {
             BitVec::<u8, Msb0>::try_from_sexp(*input).unwrap_err(),
         ] {
             assert!(
-                matches!(error, SexpError::InvalidValue(msg) if msg == "NA is not allowed (elements 2, 4)")
+                matches!(error, SexpError::Elements { error, index } if index == [2, 4] && error.r_reason(false) == "NA is not allowed (elements 2, 4)")
             );
         }
     });

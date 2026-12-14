@@ -764,11 +764,16 @@ fn match_arg_from_sexp_takes_the_formal_default() {
             miniextendr_api::match_arg_from_sexp::<Single>(empty.get()),
             Err(MatchArgError::NoMatch { .. })
         ));
+        let several = eval(r#"c("bad", "drop", "wrong", NA_character_)"#);
+        assert!(matches!(
+            miniextendr_api::match_arg_vec_from_sexp::<Fill>(several.get()),
+            Err(MatchArgError::IsNa { index, .. }) if index == [1, 3, 4]
+        ));
         // The several-ok decoder shares the empty-string rule.
         let several = eval(r#"c("x", "")"#);
         assert!(matches!(
             miniextendr_api::match_arg_vec_from_sexp::<WithEmpty>(several.get()),
-            Err(MatchArgError::InvalidElement { position: 2, .. })
+            Err(MatchArgError::InvalidElement { index, .. }) if index == [2]
         ));
         assert_eq!(
             miniextendr_api::match_arg_vec_from_sexp::<WithEmpty>(miniextendr_api::SEXP::nil())

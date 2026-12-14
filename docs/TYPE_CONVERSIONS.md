@@ -439,7 +439,9 @@ total(list(1))
 | raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
 
 Every value that is not a number is reported in one error, with 1-based element
-numbers and at most 10 values listed (the rest counted as `and N more`). The
+numbers and at most 10 values listed (the rest counted as `and N more`).
+The condition's [`index` field](CONDITIONS.md) lists all the failing
+positions, including those omitted from the message. The
 token `"NA"` follows `scan()` / `type.convert()`: `as.numeric("NA")` also gives
 `NA`, but with a coercion warning. `Option<AsNumeric>` / `Option<AsNumericVec>`
 additionally accept `NULL` as `None`.

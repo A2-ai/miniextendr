@@ -76,10 +76,11 @@ fn batched_element_error_groups_reasons_with_one_based_positions() {
 
     let mut one = BatchedErrors::default();
     one.push(0, || "precision loss".to_string());
-    let SexpError::InvalidValue(msg) = one.into_element_error() else {
+    let SexpError::Elements { error, index } = one.into_element_error() else {
         unreachable!()
     };
-    assert_eq!(msg, "precision loss (element 1)");
+    assert_eq!(index, [1]);
+    assert_eq!(error.r_reason(false), "precision loss (element 1)");
 }
 
 #[test]
@@ -139,4 +140,69 @@ mod str_parse_enum_with_assoc_item_variants {
             assert!(<Vec<Option<Level>> as TryFromSexp>::CHARACTER_ONLY);
         }
     }
+}
+
+fn index_field(error: &SexpError) -> crate::RValue {
+    let parts = crate::__mx_conversion_err_parts!(error.clone(), false);
+    let mut fields = parts.data.unwrap();
+    assert_eq!(fields.len(), 1);
+    let (key, value) = fields.pop().unwrap();
+    assert_eq!(key, "index");
+    value
+}
+
+#[test]
+fn element_indices_survive_the_message_cap_and_outer_rows_win() {
+    let mut batch = BatchedErrors::default();
+    for i in 0..15 {
+        batch.push(i * 2, || {
+            assert!(i < BATCHED_ERROR_CAP);
+            "bad".to_string()
+        });
+    }
+    let error = batch.into_element_error();
+    assert!(error.r_reason(false).ends_with("and 5 more"));
+    let crate::RValue::Integer(index) = index_field(&error) else {
+        panic!("expected integer positions")
+    };
+    assert_eq!(index, (1..30).step_by(2).map(Some).collect::<Vec<_>>());
+
+    let mut rows = ElementErrors::default();
+    rows.push(3, error);
+    let error = rows.into_result((), "row").unwrap_err();
+    assert!(matches!(index_field(&error), crate::RValue::Integer(v) if v == [Some(4)]));
+}
+
+#[test]
+fn element_indices_preserve_author_fields_and_long_vector_positions() {
+    let mut rows = ElementErrors::default();
+    rows.push(
+        3,
+        SexpError::Condition(crate::condition::RError::new("bad").data("index", "custom")),
+    );
+    let error = rows.into_result((), "element").unwrap_err();
+    assert_eq!(index_field(&error).as_str(), Some("custom"));
+
+    let mut batch = BatchedErrors::default();
+    batch.push(usize::try_from(i32::MAX).unwrap(), || "bad".into());
+    let error = batch.into_value_error("invalid");
+    assert!(matches!(index_field(&error), crate::RValue::Double(v) if v == [2147483648.0]));
+}
+
+#[cfg(feature = "either")]
+#[test]
+fn both_either_arms_report_each_bad_position_once() {
+    let arm = |i| {
+        let mut batch = BatchedErrors::default();
+        batch.push(i, || "bad".into());
+        batch.push(5, || "bad".into());
+        Box::new(batch.into_element_error())
+    };
+    let error = SexpError::EitherConversion {
+        left_error: arm(2),
+        right_error: arm(0),
+    };
+    assert!(
+        matches!(index_field(&error), crate::RValue::Integer(v) if v == [Some(1), Some(3), Some(6)])
+    );
 }

@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 34f72292c468bc9b
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 4acc82254cc16b9e
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -208,10 +208,12 @@
 }
 
 # Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what)) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what), index = NULL) {
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
+  fields <- list(message = message, call = call, kind = "conversion", param = param)
+  if (length(index)) fields$index <- unname(index)
   stop(structure(
-    list(message = message, call = call, kind = "conversion", param = param),
+    fields,
     class = c(.miniextendr_conversion_error_class, "rust_error", "simpleError", "error", "condition")
   ))
 }

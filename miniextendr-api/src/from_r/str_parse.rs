@@ -76,7 +76,7 @@ impl<T: ParseRStr> TryFromSexp for Option<ParsedRStr<T>> {
 }
 
 /// `NA` elements and parse failures are collected across the whole vector
-/// into one batched `InvalidValue`, each reason followed by the
+/// into one batched `SexpError::Elements`, each reason followed by the
 /// 1-based positions that failed with it:
 /// `NA is not allowed (element 2); invalid <label>: <error> (elements 3, 5)`.
 impl<T: ParseRStr> TryFromSexp for Vec<ParsedRStr<T>> {
@@ -149,7 +149,7 @@ impl<T: ParseRStr> TryFromSexp for Vec<Option<ParsedRStr<T>>> {
 ///   `InvalidValue("invalid <label>: <err>")`.
 /// - `Option<T>`: `NA_character_` / `NULL` → `None`.
 /// - `Vec<T>`: `NA` elements and parse failures are collected across the
-///   whole vector into one batched `InvalidValue`, each reason followed by
+///   whole vector into one batched `SexpError::Elements`, each reason followed by
 ///   the 1-based positions that failed with it:
 ///   `NA is not allowed (element 2); invalid <label>: <err> (elements 3, 5)`.
 ///   The first 10 failures are listed and the remainder is summarized as

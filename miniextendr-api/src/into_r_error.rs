@@ -227,7 +227,7 @@ pub(crate) fn error_entry(
 
 /// A position path as R numbers it: an integer vector, or a double vector
 /// for a position past R's integer range (a row of a long list).
-fn index_rvalue(index: &[usize]) -> RValue {
+pub(crate) fn index_rvalue(index: &[usize]) -> RValue {
     match index
         .iter()
         .map(|&position| i32::try_from(position).map(Some))

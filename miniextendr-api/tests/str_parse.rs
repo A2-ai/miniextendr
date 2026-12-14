@@ -186,7 +186,7 @@ fn url_vec_batches_all_parse_failures() {
         ]
         .into_sexp();
         let err = <Vec<Url> as TryFromSexp>::try_from_sexp(sexp).unwrap_err();
-        assert!(matches!(err, SexpError::InvalidValue(_)), "got: {err:?}");
+        assert!(matches!(err, SexpError::Elements { .. }), "got: {err:?}");
         let msg = err.to_string();
         assert!(!msg.contains("Vec<Url>"), "got: {msg}");
         assert!(msg.contains("invalid URL: "), "got: {msg}");
@@ -211,7 +211,7 @@ fn bigint_vec_batches_all_parse_failures() {
         ]
         .into_sexp();
         let err = <Vec<BigInt> as TryFromSexp>::try_from_sexp(sexp).unwrap_err();
-        assert!(matches!(err, SexpError::InvalidValue(_)), "got: {err:?}");
+        assert!(matches!(err, SexpError::Elements { .. }), "got: {err:?}");
         let msg = err.to_string();
         assert!(!msg.contains("Vec<BigInt>"), "got: {msg}");
         assert!(msg.contains("invalid BigInt: "), "got: {msg}");

@@ -2212,6 +2212,7 @@ impl<E: RConditionData> From<E> for crate::from_r::SexpError {
 pub struct ArgError {
     param: String,
     message: String,
+    index: Vec<usize>,
 }
 
 impl ArgError {
@@ -2221,7 +2222,13 @@ impl ArgError {
         ArgError {
             param: param.into(),
             message: message.into(),
+            index: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_indices(mut self, index: &[usize]) -> Self {
+        self.index = index.to_vec();
+        self
     }
 
     /// The parameter's R name (`e$param`).
@@ -2238,11 +2245,10 @@ impl ArgError {
     /// condition is the one the generated wrapper raises for that parameter;
     /// see [`crate::arg_error!`].
     pub fn raise(self) -> ! {
-        std::panic::panic_any(RCondition::__mx_arg_error(
-            self.param,
-            self.message,
-            ConditionCall::Inherit,
-        ))
+        let mut condition =
+            RCondition::__mx_arg_error(self.param, self.message, ConditionCall::Inherit);
+        add_element_indices(&mut condition.data, &self.index);
+        std::panic::panic_any(condition)
     }
 }
 
@@ -2571,13 +2577,27 @@ impl ConversionErrBuiltin for crate::from_r::SexpError {
             }
         }
         parts.data = (!data.is_empty()).then_some(data);
+        add_element_indices(&mut parts.data, &self.element_indices());
         parts
+    }
+}
+
+// Add the framework field after collecting the author's fields. In particular,
+// a check can supply its own index, which takes precedence.
+fn add_element_indices(data: &mut Option<ConditionData>, index: &[usize]) {
+    if !index.is_empty() {
+        let data = data.get_or_insert_with(Vec::new);
+        if !data.iter().any(|(name, _)| name == "index") {
+            data.push(("index".into(), crate::into_r_error::index_rvalue(index)));
+        }
     }
 }
 
 impl ConversionErrBuiltin for crate::match_arg::MatchArgError {
     fn __mx_conversion_parts(&self, expected_known: bool) -> ErrParts {
-        plain_err_parts(self.r_reason(expected_known))
+        let mut parts = plain_err_parts(self.r_reason(expected_known));
+        add_element_indices(&mut parts.data, self.element_indices());
+        parts
     }
 }
 
