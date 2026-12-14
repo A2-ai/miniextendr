@@ -3,31 +3,30 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE_DIR="${1:-$ROOT/ISSUES}"
-LIMIT=1000
 
 mkdir -p "$CACHE_DIR"
 cd "$ROOT"
 
-open_json="$(gh issue list \
-  --state open \
-  --limit "$LIMIT" \
-  --json number,title,state,author,createdAt,updatedAt,labels,body,url)"
-closed_json="$(gh issue list \
-  --state closed \
-  --limit "$LIMIT" \
-  --json number,title,closedAt)"
+# gh paginates up to --limit. A full result can be an exact fit or a
+# truncated list. Refetch with room to spare before replacing either index
+# or moving stale issue bodies to Trash.
+list_issues() {
+  local state=$1 fields=$2 limit=1000 rows count
+  while true; do
+    rows="$(gh issue list --state "$state" --limit "$limit" --json "$fields")" || return
+    count="$(jq -er 'arrays | length' <<<"$rows")" || return
+    if (( count < limit )); then
+      printf '%s\n' "$rows"
+      return
+    fi
+    limit=$((limit * 2))
+  done
+}
 
+open_json="$(list_issues open number,title,state,author,createdAt,updatedAt,labels,body,url)"
+closed_json="$(list_issues closed number,title,closedAt)"
 open_count="$(jq 'length' <<<"$open_json")"
 closed_count="$(jq 'length' <<<"$closed_json")"
-
-# gh caps a single page at --limit; hitting it means the index is truncated.
-# Surface that instead of silently caching a partial ledger.
-if (( open_count >= LIMIT )); then
-  echo "WARNING: open-issue fetch hit the ${LIMIT}-issue cap; _open-index.json may be truncated. Raise LIMIT." >&2
-fi
-if (( closed_count >= LIMIT )); then
-  echo "WARNING: closed-issue fetch hit the ${LIMIT}-issue cap; _closed-index.json may be truncated. Raise LIMIT." >&2
-fi
 
 jq '
   sort_by(.number)
