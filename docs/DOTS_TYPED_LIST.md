@@ -37,7 +37,7 @@ Don't write a bare `...` with no pattern. rustc rejects it before `#[miniextendr
 
 - `as_list(&self) -> List` - Fast unchecked conversion to List
 - `try_list(&self) -> Result<List, SexpTypeError>` - Type-checked conversion (a list; a pairlist is refused, as `List` refuses one). Names are not checked: `f(a = 1, a = 2)` reaches the body, and `List::first_duplicate_name` finds the repeat
-- `typed(&self, spec: TypedListSpec) -> Result<TypedList, TypedListError>` - Validate against a spec
+- `typed<'spec>(&self, spec: &'spec TypedListSpec<'_>) -> Result<TypedList<'spec>, TypedListError>` validates the list and borrows the spec.
 
 ### Named Dots
 
@@ -342,7 +342,10 @@ format(fit, digts = 2, zzz = 1)
 
 ## typed_list! Macro
 
-The `typed_list!` macro creates a `TypedListSpec` for validating list structure.
+Each `typed_list!` invocation returns a reference to one static
+`TypedListSpec`. Repeated calls reuse the same table of entries. Pass the
+result directly to `Dots::typed`, `DataFrame::validate` or `validate_list`.
+Each call still checks the names and values of its own input.
 
 ### Basic Syntax
 
@@ -402,6 +405,29 @@ pub fn validate_args(dots: ...) -> Result<String, String> {
     Ok(format!("alpha has {} elements", alpha.len()))
 }
 ```
+
+### Runtime specifications
+
+When the set of fields depends on a runtime option, build the entries in
+an array or vector and pass a slice to `TypedListSpec::new` (extra fields
+allowed) or `TypedListSpec::strict`. The field names and class names must
+be static strings.
+
+```rust
+use miniextendr_api::{TypeSpec, TypedEntry, TypedListSpec};
+
+let mut entries = vec![TypedEntry::required("x", TypeSpec::Numeric(None))];
+if require_label {
+    entries.push(TypedEntry::required("label", TypeSpec::Character(Some(1))));
+}
+let spec = TypedListSpec::strict(&entries);
+let checked = dots.typed(&spec)?;
+let x: Vec<f64> = checked.get("x")?;
+```
+
+The validated list borrows the spec, so keep the spec and its entries in
+scope while using the result. The input list also needs to stay reachable
+from R, as it does during a call with `...`.
 
 ## Attribute Sugar (Recommended)
 

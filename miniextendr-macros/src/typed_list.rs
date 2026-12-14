@@ -6,8 +6,9 @@
 //! lifts that shape into the macro signature: writing
 //! `#[miniextendr(dots = typed_list!(alpha => numeric(4), beta? => "list"))]`
 //! generates a `dots_typed` binding with strongly-typed accessors, validates
-//! field names/types at the call boundary, and surfaces a single batched
-//! diagnostic on shape mismatch instead of one-error-per-field.
+//! field names and types at the call boundary, and reports the first
+//! invalid entry. Strict mode also checks for undeclared fields and
+//! reports their names together.
 //!
 //! Parses syntax like:
 //! ```ignore
@@ -20,7 +21,7 @@
 //! )
 //! ```
 //!
-//! Expands to a `TypedListSpec` from miniextendr-api.
+//! Expands to a reference to a static `TypedListSpec` from miniextendr-api.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -191,12 +192,8 @@ impl Parse for ParsedTypeSpec {
     }
 }
 
-/// Expands a parsed `typed_list!` invocation into a `TypedListSpec` token stream.
-///
-/// Converts each [`ParsedEntry`] into a `TypedEntry` constructor call and wraps
-/// the result in a `TypedListSpec { entries, allow_extra }` literal.
-///
-/// Returns a `TokenStream` that evaluates to `TypedListSpec` at runtime.
+/// Emit a block-local static per invocation. Both manual validation and
+/// attribute sugar pass its address directly to `Dots::typed`.
 pub fn expand_typed_list(input: TypedListInput) -> TokenStream {
     let allow_extra = input.allow_extra;
 
@@ -222,12 +219,14 @@ pub fn expand_typed_list(input: TypedListInput) -> TokenStream {
         })
         .collect();
 
-    quote! {
-        ::miniextendr_api::typed_list::TypedListSpec {
-            entries: ::std::vec![#(#entries),*],
-            allow_extra: #allow_extra,
-        }
-    }
+    quote! {{
+        static SPEC: ::miniextendr_api::typed_list::TypedListSpec<'static> =
+            ::miniextendr_api::typed_list::TypedListSpec {
+                entries: &[#(#entries),*],
+                allow_extra: #allow_extra,
+            };
+        &SPEC
+    }}
 }
 
 /// Converts a string literal type specification to `TypeSpec` tokens.

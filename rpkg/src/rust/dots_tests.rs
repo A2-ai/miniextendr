@@ -171,7 +171,7 @@ pub fn typed_list_get_vectors() -> Result<String, String> {
         labels? => character(),
         absent? => character()
     );
-    let args = validate_list(list, &spec).map_err(|e| e.to_string())?;
+    let args = validate_list(list, spec).map_err(|e| e.to_string())?;
 
     // The fix under test: vector target types now satisfy the get/get_opt bound.
     let weights_out: Vec<f64> = args.get("weights").map_err(|e| e.to_string())?;

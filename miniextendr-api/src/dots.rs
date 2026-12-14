@@ -20,9 +20,9 @@
 //! [`typed_list!`](crate::typed_list!) for structure validation:
 //!
 //! ```ignore
-//! #[miniextendr(dots = typed_list!(x: i32, y: f64))]
+//! #[miniextendr(dots = typed_list!(x => integer(1), y => numeric(1)))]
 //! pub fn validated(args: ...) {
-//!     // dots_typed.x and dots_typed.y are available
+//!     // Read the validated fields with dots_typed.get::<i32>("x"), etc.
 //! }
 //! ```
 
@@ -158,12 +158,12 @@ impl Dots {
     ///
     /// #[miniextendr]
     /// pub fn process_args(dots: ...) -> Result<i32, String> {
-    ///     let spec = TypedListSpec::new(vec![
+    ///     static SPEC: TypedListSpec<'static> = TypedListSpec::new(&[
     ///         TypedEntry::required("alpha", TypeSpec::Numeric(Some(4))),
     ///         TypedEntry::optional("beta", TypeSpec::List(None)),
     ///     ]);
     ///
-    ///     let validated = dots.typed(spec).map_err(|e| e.to_string())?;
+    ///     let validated = dots.typed(&SPEC).map_err(|e| e.to_string())?;
     ///     let alpha: Vec<f64> = validated.get("alpha").map_err(|e| e.to_string())?;
     ///     Ok(alpha.len() as i32)
     /// }
@@ -177,9 +177,12 @@ impl Dots {
     /// - A field has the wrong type or length
     /// - Extra fields exist when `allow_extra = false`
     #[inline]
-    pub fn typed(&self, spec: TypedListSpec) -> Result<TypedList, TypedListError> {
+    pub fn typed<'spec>(
+        &self,
+        spec: &'spec TypedListSpec<'_>,
+    ) -> Result<TypedList<'spec>, TypedListError> {
         let list = self.try_list().map_err(TypedListError::NotList)?;
-        validate_list(list, &spec)
+        validate_list(list, spec)
     }
 }
 
