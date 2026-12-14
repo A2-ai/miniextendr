@@ -5090,25 +5090,23 @@ pub fn gc_stress_as_named_list_deferred() {
 
 // region: expression RCall builder (SEXP args held across allocations)
 
-/// Drive the `RCall` builder + eval path under GC pressure. The builder holds
-/// its argument SEXPs in a `Vec<(Option<CString>, SEXP)>` while later
-/// arguments and the `build()` cons-chain allocate — exactly the
-/// SEXP-storage-across-allocations shape #430 requires a no-arg fixture for.
-/// The arguments are intentionally fresh inline allocations: `RCall` owns
-/// their roots while later arguments and the call pairlist allocate. Returns
-/// `paste("alpha", "beta", sep = "-")`, i.e. "alpha-beta".
-///
-/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+/// Keep a fresh closure and inline arguments alive through pairlist growth,
+/// then append a fresh named value after publishing the original call.
+/// Returns `paste("alpha", "beta", sep = "-")`, i.e. "alpha-beta".
 #[miniextendr(noexport)]
 pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> {
-    use miniextendr_api::expression::RCall;
+    use miniextendr_api::PairListExt;
+    use miniextendr_api::expression::{RCall, r_eval_str};
 
     unsafe {
-        RCall::new("paste")
+        let fun = r_eval_str("function(...) paste(...)", miniextendr_api::sys::R_BaseEnv)?;
+        let call = RCall::from_sexp(fun)
             .arg(SEXP::scalar_string_from_str("alpha"))
-            .arg(SEXP::scalar_string_from_str("beta"))
-            .named_arg("sep", SEXP::scalar_string_from_str("-"))
-            .eval_base()
+            .quoted_arg(SEXP::scalar_string_from_str("beta"));
+        let original = OwnedProtect::new(call.build());
+        let extended = call.named_arg("sep", SEXP::scalar_string_from_str("-"));
+        assert_eq!(original.get().args().count(), 2);
+        extended.eval_base()
     }
 }
 

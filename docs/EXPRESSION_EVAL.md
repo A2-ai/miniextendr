@@ -161,15 +161,20 @@ is evaluated before the function sees it. `quoted_arg(value)` /
 
 ### GC Protection
 
-`RCall` roots the callable and every positional or named argument for the
-builder's lifetime, including freshly allocated inline arguments
-(`.arg(x.into_sexp())`, `.arg_value(x)`). Symbols are
-the exception: R never frees a symbol (`install()` links it into the symbol
-table, which the collector marks on every collection), so a symbol callable or
-argument takes no root. It also
-protects the call object and intermediate pairlist during construction. The
-**returned SEXP is unprotected** -- caller must protect it if it will survive
-across R API calls.
+`RCall` keeps one preserved pairlist on R's main thread. Its private head
+holds the callable, even a freshly allocated closure. Positional and named
+arguments go straight into the following cells. Each fresh input is protected
+while its name is interned and its cell allocated, so inline arguments
+(`.arg(x.into_sexp())`, `.arg_value(x)`) are safe. R keeps symbols alive
+itself. Named arguments are validated when added.
+
+Each `build()` creates a fresh call head and reuses the argument cells.
+Appending after a build or evaluation copies those cells once, leaving
+earlier calls unchanged. To edit an argument yourself, take a
+[`shallow_duplicate()` of the call](#reading-a-call-pairlistext) first.
+
+The **returned SEXP is unprotected**. Protect a built call or an evaluation
+result before another R allocation, even if the builder is still alive.
 
 ## REnv
 

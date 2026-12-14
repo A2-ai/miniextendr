@@ -29,12 +29,12 @@
 use crate::from_r::TryFromSexp;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::into_r::IntoR;
-use crate::protect_pool::ProtectPool;
 use crate::sexp_ext::PairListExt;
 use crate::sys::{
     self, ParseStatus, R_BaseEnv, R_EmptyEnv, R_GlobalEnv, R_ParseVector, Rf_install,
 };
-use crate::{SEXP, SexpExt};
+use crate::{Preserved, SEXP, SexpExt};
+use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_void;
 
@@ -580,41 +580,23 @@ impl REnv {
 /// }
 /// ```
 pub struct RCall {
-    /// Function symbol or SEXP.
-    fun: SEXP,
-    /// Arguments as (optional_name, value) pairs.
-    args: Vec<(Option<CString>, SEXP)>,
-    /// Roots the callable and every argument for the builder's lifetime,
-    /// except symbols, which need no root ([`needs_root`]).
-    ///
-    /// Besides keeping inline allocations alive, `ProtectPool` makes `RCall`
-    /// `!Send + !Sync`: construction, mutation, and drop stay on R's thread.
-    roots: ProtectPool,
+    /// Private pairlist head. Its CAR roots the callable and its CDR reaches
+    /// every argument. One movable root also keeps the builder on R's thread.
+    head: Preserved,
+    /// Last node while the chain is private (the head for an empty call).
+    /// Building a call shares its arguments, invalidating the append cursor.
+    tail: Cell<Option<SEXP>>,
 }
 
 impl RCall {
-    /// Initialize an empty builder calling `fun`, rooted unless it is a symbol.
-    ///
-    /// `fun` may be a freshly allocated, unprotected closure. The temporary
-    /// stack root keeps it alive while the pool allocates its backing VECSXP.
+    /// Start with the callable in the private head. It may be a fresh closure.
     #[inline]
     unsafe fn from_callable(fun: SEXP) -> Self {
         unsafe {
-            if !needs_root(fun) {
-                return RCall {
-                    fun,
-                    args: Vec::new(),
-                    roots: ProtectPool::new(4),
-                };
-            }
-            let fun_guard = OwnedProtect::new(fun);
-            let mut roots = ProtectPool::new(4);
-            roots.insert(fun_guard.get());
-            RCall {
-                fun,
-                args: Vec::new(),
-                roots,
-            }
+            let _fun = needs_root(fun).then(|| OwnedProtect::new(fun));
+            let head = Preserved::new(fun.cons(SEXP::nil()));
+            let tail = Cell::new(Some(head.as_sexp()));
+            Self { head, tail }
         }
     }
 
@@ -661,35 +643,49 @@ impl RCall {
         unsafe { Self::from_callable(fun) }
     }
 
-    /// Root an argument for the builder's lifetime, unless it is a symbol.
-    ///
-    /// `value` may be fresh: the pool keeps it reachable while it grows.
-    #[inline]
-    fn root(&mut self, value: SEXP) {
-        if needs_root(value) {
-            self.roots.root(value);
+    /// Append directly to the final argument pairlist. After a build, copy
+    /// the spine once so the earlier call keeps its original arguments.
+    fn push(self, name: Option<&CStr>, value: SEXP) -> Self {
+        // SAFETY: the builder stays on R's thread. An inline argument must
+        // survive symbol installation, a possible copy and the cons itself.
+        let _value = needs_root(value).then(|| unsafe { OwnedProtect::new(value) });
+        let tag = name.map(|name| unsafe { RSymbol::from_cstr(name).as_sexp() });
+        let tail = self.tail.get().unwrap_or_else(|| {
+            // Only the arguments were shared. Keep the callable and its
+            // original preserve, and attach the copy before allocating again.
+            let mut last = self.head.as_sexp();
+            let mut next = last.cdr().shallow_duplicate();
+            last.set_cdr(next);
+            while !next.is_nil() {
+                last = next;
+                next = last.cdr();
+            }
+            last
+        });
+        let next = value.cons(SEXP::nil());
+        tail.set_cdr(next);
+        if let Some(tag) = tag {
+            next.set_tag(tag);
         }
+        self.tail.set(Some(next));
+        self
     }
 
     /// Add a positional argument.
     #[inline]
-    pub fn arg(mut self, value: SEXP) -> Self {
-        self.root(value);
-        self.args.push((None, value));
-        self
+    pub fn arg(self, value: SEXP) -> Self {
+        self.push(None, value)
     }
 
     /// Add a named argument.
     ///
     /// # Panics
     ///
-    /// Panics if `name` contains a null byte.
+    /// If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
-    pub fn named_arg(mut self, name: &str, value: SEXP) -> Self {
+    pub fn named_arg(self, name: &str, value: SEXP) -> Self {
         let c_name = CString::new(name).expect("argument name must not contain null bytes");
-        self.root(value);
-        self.args.push((Some(c_name), value));
-        self
+        self.push(Some(&c_name), value)
     }
 
     /// Convert a Rust value and add it as a positional argument.
@@ -713,7 +709,7 @@ impl RCall {
     ///
     /// # Panics
     ///
-    /// Panics if `name` contains a null byte, or if the conversion fails.
+    /// If the name is invalid (see [`named_arg`](Self::named_arg)) or conversion fails.
     #[inline]
     pub fn named_value(self, name: &str, value: impl IntoR) -> Self {
         self.named_arg(name, value.into_sexp())
@@ -739,9 +735,10 @@ impl RCall {
     pub(crate) fn has_dots(&self) -> bool {
         // SAFETY: as in `dots`.
         let dots = unsafe { dots_symbol() };
-        self.args
-            .iter()
-            .any(|(name, value)| name.is_none() && *value == dots)
+        self.head
+            .cdr()
+            .args()
+            .any(|(name, value)| name.is_none() && value == dots)
     }
 
     /// Add a positional argument passed as is: `quote(<value>)`.
@@ -762,18 +759,18 @@ impl RCall {
     ///
     /// # Panics
     ///
-    /// Panics if `name` contains a null byte.
+    /// If the name is invalid (see [`named_arg`](Self::named_arg)).
     #[inline]
     pub fn named_quoted_arg(self, name: &str, value: SEXP) -> Self {
         let quoted = unsafe { quote(value) };
         self.named_arg(name, quoted)
     }
 
-    /// Build the LANGSXP without evaluating it.
+    /// Build a fresh LANGSXP without evaluating it.
     ///
-    /// # Panics
-    ///
-    /// If an argument name is empty or longer than 10,000 bytes.
+    /// Repeated builds share the argument nodes. Appending to the builder
+    /// leaves earlier calls unchanged. To edit an argument, work on a
+    /// [`shallow_duplicate()`](SexpExt::shallow_duplicate) of the call.
     ///
     /// The returned SEXP is **unprotected**. The caller must protect it if
     /// further allocations will occur before use.
@@ -783,25 +780,8 @@ impl RCall {
     /// Must be called from the R main thread. The builder keeps the callable
     /// and every argument rooted until it is dropped.
     pub unsafe fn build(&self) -> SEXP {
-        unsafe {
-            // Build the argument pairlist from back to front using Rf_cons.
-            // The arguments are rooted by the builder. One slot holds the
-            // pairlist built so far, whose head cell reaches every cell after
-            // it, so the stack holds one entry whatever the argument count.
-            let scope = ProtectScope::new();
-            let tail = scope.protect_with_index(SEXP::nil());
-            for (name, value) in self.args.iter().rev() {
-                tail.set(value.cons(tail.get()));
-                if let Some(c_name) = name {
-                    tail.get().set_tag(RSymbol::from_cstr(c_name).as_sexp());
-                }
-            }
-
-            // Prepend the function as LANGSXP head. The scope drops here; the
-            // call is unprotected on return (callers re-protect via
-            // OwnedProtect before invoking eval).
-            self.fun.lcons(tail.get())
-        }
+        self.tail.set(None);
+        self.head.car().lcons(self.head.cdr())
     }
 
     /// Evaluate the call in the given environment, catching an R error.
@@ -964,7 +944,7 @@ impl RCall {
         unsafe { self.eval_using(env, try_eval_with_handlers) }
     }
 
-    /// Root the environment before allocating the call's pairlist.
+    /// Root the environment before allocating the call.
     unsafe fn eval_using<R>(&self, env: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
         unsafe {
             let env = OwnedProtect::new(env);
@@ -1092,12 +1072,9 @@ fn needs_root(value: SEXP) -> bool {
 /// R's main thread.
 unsafe fn quote(value: SEXP) -> SEXP {
     unsafe {
+        let _value = needs_root(value).then(|| OwnedProtect::new(value));
         let quote = Rf_install(c"quote".as_ptr());
-        if !needs_root(value) {
-            return crate::sys::Rf_lang2(quote, value);
-        }
-        let value = OwnedProtect::new(value);
-        crate::sys::Rf_lang2(quote, value.get())
+        crate::sys::Rf_lang2(quote, value)
     }
 }
 
