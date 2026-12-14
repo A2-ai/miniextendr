@@ -706,6 +706,7 @@ impl Scale {
 // The `TypedExternal` impl for a type the derive can't reach.
 pub struct Opaque(i32);
 miniextendr_api::impl_typed_external!(Opaque);
+miniextendr_api::register_external_snapshot!(::std::vec::Vec<f64>);
 
 // endregion
 

@@ -68,6 +68,7 @@
 //! - `serde_error_shape_tests`: `serde_error_shape!`, `serde_error(shape = ..)` + the `as_*` boundary options (feature: `serde`)
 //! - `serde_r_tests`: Serde R serialization tests (feature: `serde`)
 //! - `saved_value_tests`: serde types come back after `readRDS()` (#2186) (feature: `serde`)
+//! - `registered_snapshot_tests`: saved std and explicitly implemented pointer types (#2243) (feature: `serde`)
 //! - `ndarray_tests`: N-dimensional array tests (feature: `ndarray`)
 //! - `vctrs_tests`: vctrs compatibility tests (feature: `vctrs`)
 //! - `vctrs_class_example`: vctrs class implementation example (feature: `vctrs`)
@@ -359,6 +360,8 @@ mod reexport_tests;
 mod refcount_protect_tests;
 #[cfg(feature = "regex")]
 mod regex_adapter_tests;
+#[cfg(feature = "serde")]
+mod registered_snapshot_tests;
 mod renamed_class_tests;
 mod return_conversion_tests;
 mod rfunction_tests;
