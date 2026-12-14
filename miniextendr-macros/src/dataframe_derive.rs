@@ -2143,6 +2143,164 @@ impl<'a> BorrowedCell<'a> {
     }
 }
 
+/// The two borrowed fills share every cell conversion and the assembly of
+/// the R columns. A push targets either a Vec or one reserved row slot.
+#[derive(Default)]
+struct BorrowedFill {
+    columns: Vec<(syn::Ident, TokenStream)>,
+    placeholders: std::collections::HashMap<syn::Ident, TokenStream>,
+    parallel_bounds: Vec<(TokenStream, TokenStream)>,
+}
+
+impl BorrowedFill {
+    fn column(&mut self, name: &syn::Ident, ty: TokenStream) -> syn::Ident {
+        let local = column_local(name);
+        self.columns.push((local.clone(), ty));
+        local
+    }
+
+    /// The output of a clone crosses threads by value. References to
+    /// flattened children and auto-expand slices share their source.
+    /// Optional cells, list columns and borrowed strings already have
+    /// placeholders (None, an empty vector or an empty string).
+    fn require(&mut self, cell: BorrowedCell<'_>, needs_default: bool) {
+        let (ty, bound) = match cell {
+            BorrowedCell::Clone(ty) if needs_default => (
+                ty,
+                quote! { ::core::marker::Send + ::core::default::Default },
+            ),
+            BorrowedCell::Clone(ty) => (ty, quote! { ::core::marker::Send }),
+            BorrowedCell::Nested(ty) => (ty, quote! { ::core::marker::Sync }),
+            _ => return,
+        };
+        self.parallel_bounds.push((quote! { #ty }, bound));
+    }
+
+    fn share_slice(&mut self, elem: &syn::Type) {
+        self.parallel_bounds
+            .push((quote! { #elem }, quote! { ::core::marker::Sync }));
+    }
+
+    fn expand(
+        self,
+        input: &DeriveInput,
+        mut bounds: Vec<(TokenStream, TokenStream)>,
+        push_row: TokenStream,
+        assemble: TokenStream,
+    ) -> TokenStream {
+        let row = &input.ident;
+        let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+        let borrow_where = conditional_where(&input.generics, &bounds);
+        let inits: Vec<_> = self
+            .columns
+            .iter()
+            .map(|(local, ty)| {
+                quote! {
+                    let mut #local: ::std::vec::Vec<#ty> = ::std::vec::Vec::with_capacity(__mx_len);
+                }
+            })
+            .collect();
+
+        // Each borrowed fill uses the same conversion expressions. Bind the
+        // destination explicitly: a downstream trait's push(&self, ...) can
+        // otherwise win over Vec::push(&mut self, ...) during method lookup.
+        let mut sequential = TokenStream::new();
+        let mut select = TokenStream::new();
+        let mut parallel = TokenStream::new();
+        if !self.columns.is_empty() {
+            bounds.push((
+                quote! { #row #ty_generics },
+                quote! { ::core::marker::Sync },
+            ));
+            bounds.extend(self.parallel_bounds);
+            let par_where = conditional_where(&input.generics, &bounds);
+            let locals: Vec<_> = self.columns.iter().map(|(local, _)| local).collect();
+            let placeholders = locals.iter().map(|local| {
+                self.placeholders
+                    .get(*local)
+                    .cloned()
+                    .unwrap_or_else(|| quote! { ::core::default::Default::default })
+            });
+            sequential = quote! {
+                #[inline]
+                fn __mx_push<T>(column: &mut ::std::vec::Vec<T>, value: T) {
+                    ::std::vec::Vec::push(column, value);
+                }
+                #(let #locals = &mut #locals;)*
+            };
+            select = quote! {
+                ::miniextendr_api::__dataframe_row_when_rayon! {
+                    fn rows_ref_into_column_list_par(rows: &[Self]) -> ::miniextendr_api::List {
+                        #[allow(unused_imports)]
+                        use ::miniextendr_api::dataframe::BorrowedRowsSequential as _;
+                        ::miniextendr_api::dataframe::BorrowedRowsProbe(rows).fill()
+                    }
+                }
+            };
+            // SAFETY: all columns have exactly rows.len() initialized cells.
+            // Indexed enumeration gives each worker exclusive use of one
+            // index at a time. No vector moves, resizes or is read before
+            // for_each joins. A panic drops complete cells and placeholders.
+            parallel = quote! {
+                ::miniextendr_api::__dataframe_row_when_rayon! {
+                    #[automatically_derived]
+                    #[allow(unused_lifetimes)]
+                    impl #impl_generics ::miniextendr_api::dataframe::ParallelBorrowedRows
+                        for #row #ty_generics #par_where
+                    {
+                        fn fill_borrowed_parallel(rows: &[Self]) -> ::miniextendr_api::List {
+                            use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
+                            ::miniextendr_api::optionals::parallel::ensure_pool();
+                            let __mx_len = <[Self]>::len(rows);
+                            #(#inits)*
+                            #(::std::vec::Vec::resize_with(&mut #locals, __mx_len, #placeholders);)*
+                            {
+                                #(let #locals = unsafe {
+                                    ::miniextendr_api::rayon_bridge::ColumnWriter::new(&mut #locals)
+                                };)*
+                                let __mx_rows = __mx_rayon::IntoParallelIterator::into_par_iter(rows);
+                                let __mx_rows = __mx_rayon::IndexedParallelIterator::enumerate(__mx_rows);
+                                __mx_rayon::ParallelIterator::for_each(__mx_rows, |(__mx_i, __mx_row)| {
+                                    #[inline]
+                                    fn __mx_push<T>(slot: ::miniextendr_api::rayon_bridge::ColumnSlot<'_, T>, value: T) {
+                                        ::miniextendr_api::rayon_bridge::ColumnSlot::push(slot, value);
+                                    }
+                                    #(let #locals = unsafe {
+                                        ::miniextendr_api::rayon_bridge::ColumnWriter::slot(&#locals, __mx_i)
+                                    };)*
+                                    #push_row
+                                });
+                            }
+                            #assemble
+                        }
+                    }
+                }
+            };
+        }
+        quote! {
+            #[automatically_derived]
+            #[allow(unused_lifetimes)]
+            impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
+                for #row #ty_generics #borrow_where
+            {
+                fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
+                    let __mx_len = <[_]>::len(rows);
+                    #(#inits)*
+                    for __mx_row in rows {
+                        let __mx_row = ::core::borrow::Borrow::<Self>::borrow(__mx_row);
+                        #sequential
+                        #push_row
+                    }
+                    #assemble
+                }
+
+                #select
+            }
+            #parallel
+        }
+    }
+}
+
 /// Walk both sides of the map in one traversal, including for HashMap.
 fn borrowed_pairs(
     field: TokenStream,
@@ -2783,21 +2941,14 @@ fn derive_struct_dataframe(
         quote! { #local }
     };
     let mut borrow_bounds: Vec<(TokenStream, TokenStream)> = Vec::new();
-    let mut borrow_inits: Vec<TokenStream> = Vec::new();
+    let mut fill = BorrowedFill::default();
     let mut borrow_pushes: Vec<TokenStream> = Vec::new();
-    let mut borrow_column = |name: &syn::Ident, elem_ty: TokenStream| {
-        let local = column_local(name);
-        borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<#elem_ty> = ::std::vec::Vec::with_capacity(__mx_len);
-        });
-        local
-    };
     if has_tag {
-        let local = borrow_column(
+        let local = fill.column(
             &format_ident!("_tag"),
             quote! { &'static ::core::primitive::str },
         );
-        borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #row_name_str); });
+        borrow_pushes.push(quote! { __mx_push(#local, #row_name_str); });
     }
     for rf in &resolved {
         let (rust_name, tuple_index) = match rf {
@@ -2822,15 +2973,22 @@ fn derive_struct_dataframe(
                     let val = BorrowedCell::new(val_ty);
                     let value_ty = val.ty();
                     let pairs = borrowed_pairs(field, key, val);
-                    let local = borrow_column(
+                    let local = fill.column(
                         names.ident(&data.col_name_str),
                         quote! { ::miniextendr_api::into_r::BorrowedMap<'_, #value_ty> },
                     );
                     borrow_pushes.push(quote! {
-                        ::std::vec::Vec::push(&mut #local, ::miniextendr_api::into_r::BorrowedMap(
+                        __mx_push(#local, ::miniextendr_api::into_r::BorrowedMap(
                             ::core::iter::Iterator::collect(#pairs),
                         ));
                     });
+                    fill.placeholders.insert(
+                        local,
+                        quote! {
+                            || ::miniextendr_api::into_r::BorrowedMap(::std::vec::Vec::new())
+                        },
+                    );
+                    fill.require(val, false);
                     borrow_bounds.extend([key.bound(), val.bound()]);
                     continue;
                 }
@@ -2839,18 +2997,20 @@ fn derive_struct_dataframe(
                 } else {
                     BorrowedCell::new(ty)
                 };
-                let local = borrow_column(names.ident(&data.col_name_str), cell.ty());
+                let local = fill.column(names.ident(&data.col_name_str), cell.ty());
                 let value = cell.value(field);
-                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
+                borrow_pushes.push(quote! { __mx_push(#local, #value); });
+                fill.require(cell, true);
                 borrow_bounds.push(cell.bound());
             }
             ResolvedField::ExpandedFixed(data) => {
                 let cell = BorrowedCell::new(&data.elem_ty);
                 for i in 0..data.len {
-                    let local = borrow_column(names.suffixed(&data.base_name, i + 1), cell.ty());
+                    let local = fill.column(names.suffixed(&data.base_name, i + 1), cell.ty());
                     let value = cell.value(quote! { &#field[#i] });
-                    borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
+                    borrow_pushes.push(quote! { __mx_push(#local, #value); });
                 }
+                fill.require(cell, true);
                 borrow_bounds.push(cell.bound());
             }
             ResolvedField::ExpandedVec(data) => {
@@ -2858,20 +3018,22 @@ fn derive_struct_dataframe(
                 let elem_ty = cell.ty();
                 let value = cell.value(quote! { __mx_elem });
                 for i in 0..data.width {
-                    let local = borrow_column(
+                    let local = fill.column(
                         names.suffixed(&data.base_name, i + 1),
                         quote! { ::core::option::Option<#elem_ty> },
                     );
                     borrow_pushes.push(quote! {
-                        ::std::vec::Vec::push(&mut #local, ::core::option::Option::map(<[_]>::get(#field, #i), |__mx_elem| #value));
+                        __mx_push(#local, ::core::option::Option::map(<[_]>::get(#field, #i), |__mx_elem| #value));
                     });
                 }
+                fill.require(cell, false);
                 borrow_bounds.push(cell.bound());
             }
             ResolvedField::AutoExpandVec(data) => {
                 let elem_ty = &data.elem_ty;
-                let local = borrow_column(names.ident(&data.col_name_str), quote! { &[#elem_ty] });
-                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, &(#field)[..]); });
+                let local = fill.column(names.ident(&data.col_name_str), quote! { &[#elem_ty] });
+                borrow_pushes.push(quote! { __mx_push(#local, &(#field)[..]); });
+                fill.share_slice(elem_ty);
                 borrow_bounds.push(BorrowedCell::new(elem_ty).bound());
             }
             ResolvedField::Struct(data) => {
@@ -2886,51 +3048,53 @@ fn derive_struct_dataframe(
                         (ty, quote! { &#ty }, field)
                     }
                 };
-                let local = borrow_column(names.ident(&data.col_name_str), ty_ref);
-                borrow_pushes.push(quote! { ::std::vec::Vec::push(&mut #local, #value); });
+                let local = fill.column(names.ident(&data.col_name_str), ty_ref);
+                borrow_pushes.push(quote! { __mx_push(#local, #value); });
+                // A required child has no default reference. resize_with
+                // only calls the initializer for nonempty input.
+                if option_payload(&data.inner_ty).is_none() {
+                    fill.placeholders.insert(
+                        local,
+                        quote! { || {
+                            let __mx_row = &rows[0];
+                            #value
+                        } },
+                    );
+                }
+                fill.require(BorrowedCell::Nested(ty), false);
                 borrow_bounds.push(BorrowedCell::Nested(ty).bound());
             }
             ResolvedField::Map(data) => {
                 let key = BorrowedCell::new(&data.key_ty);
                 let val = BorrowedCell::new(&data.val_ty);
                 let (key_ty, val_ty) = (key.ty(), val.ty());
-                let keys = borrow_column(
+                let keys = fill.column(
                     names.suffixed(&data.base_name, "keys"),
                     quote! { ::std::vec::Vec<#key_ty> },
                 );
-                let vals = borrow_column(
+                let vals = fill.column(
                     names.suffixed(&data.base_name, "values"),
                     quote! { ::std::vec::Vec<#val_ty> },
                 );
                 let pairs = borrowed_pairs(field, key, val);
                 borrow_pushes.push(quote! {
                     let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip(#pairs);
-                    ::std::vec::Vec::push(&mut #keys, __mx_keys);
-                    ::std::vec::Vec::push(&mut #vals, __mx_vals);
+                    __mx_push(#keys, __mx_keys);
+                    __mx_push(#vals, __mx_vals);
                 });
+                fill.require(key, false);
+                fill.require(val, false);
                 borrow_bounds.extend([key.bound(), val.bound()]);
             }
         }
     }
     let borrowed_column_list = column_list_body(&borrowed_local, quote! { __mx_len }, true);
-    let borrow_where = conditional_where(&input.generics, &borrow_bounds);
-    let borrow_impl = quote! {
-        #[automatically_derived]
-        #[allow(unused_lifetimes)]
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
-            for #row_name #ty_generics #borrow_where
-        {
-            fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
-                let __mx_len = <[_]>::len(rows);
-                #(#borrow_inits)*
-                for __mx_row in rows {
-                    let __mx_row = ::core::borrow::Borrow::<Self>::borrow(__mx_row);
-                    #(#borrow_pushes)*
-                }
-                #borrowed_column_list
-            }
-        }
-    };
+    let borrow_impl = fill.expand(
+        input,
+        borrow_bounds,
+        quote! { #(#borrow_pushes)* },
+        borrowed_column_list,
+    );
     // endregion
 
     // region: From<Vec<RowType>>

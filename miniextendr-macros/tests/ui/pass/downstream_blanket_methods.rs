@@ -6,6 +6,8 @@ trait DownstreamMethods {
     fn len(&self) {}
     // A shared receiver can win even over Vec's inherent mutable method.
     fn push(&self, _: ()) {}
+    fn resize_with(&self, _: usize, _: ()) {}
+    fn slot(self, _: usize) where Self: Sized {}
     fn to_string(&self) {}
     fn as_ref(&self) {}
     fn as_ptr(&self) {}

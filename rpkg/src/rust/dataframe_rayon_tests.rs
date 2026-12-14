@@ -22,7 +22,7 @@ pub fn create_large_par_points(n: i32) -> BuiltDataFrame {
             label: format!("pt_{i}"),
         })
         .collect();
-    rows.into_dataframe().unwrap()
+    rows.as_slice().into_dataframe_par().unwrap()
 }
 
 /// Read a `ParPoint` data.frame in parallel and return the row count.
@@ -78,7 +78,20 @@ pub fn create_large_par_events(n: i32) -> BuiltDataFrame {
             }
         })
         .collect();
-    rows.into_dataframe().unwrap()
+    (&rows).into_dataframe_par().unwrap()
+}
+
+// BorrowedObs has a skipped Rc and must fall back. BorrowedEvent shares
+// its rows and fills all aligned columns before flattening the children.
+#[miniextendr(noexport)]
+pub fn df_borrowed_par(case: &str, events: bool) -> BuiltDataFrame {
+    use crate::dataframe_borrowed_rows_tests::{sample_events, sample_obs};
+
+    if events {
+        sample_events(case).as_slice().into_dataframe_par().unwrap()
+    } else {
+        (&sample_obs(case)).into_dataframe_par().unwrap()
+    }
 }
 
 /// GC-stress fixture for the parallel from-R reader (`try_from_dataframe_par`).

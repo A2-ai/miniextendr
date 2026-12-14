@@ -40,6 +40,46 @@ pub trait DataFrameRowBorrow: Sized {
     /// The top-level slice holds rows. Flattened columns hold references to
     /// the original child rows, which need not be contiguous or `Clone`.
     fn rows_ref_into_column_list(rows: &[impl std::borrow::Borrow<Self>]) -> List;
+
+    /// Fill the top-level columns in parallel when the row type permits it.
+    #[cfg(feature = "rayon")]
+    fn rows_ref_into_column_list_par(rows: &[Self]) -> List {
+        Self::rows_ref_into_column_list(rows)
+    }
+}
+
+// As in FromRowsParProbe, the derive selects this at the concrete row type.
+// A generic blanket impl of IntoDataFrame would always pick the fallback.
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub trait ParallelBorrowedRows: DataFrameRowBorrow {
+    fn fill_borrowed_parallel(rows: &[Self]) -> List;
+}
+
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub struct BorrowedRowsProbe<'a, T>(pub &'a [T]);
+
+#[cfg(feature = "rayon")]
+impl<T: ParallelBorrowedRows> BorrowedRowsProbe<'_, T> {
+    pub fn fill(self) -> List {
+        T::fill_borrowed_parallel(self.0)
+    }
+}
+
+/// Autoref fallback for rows that cannot share their inputs or send their
+/// column values between threads, or lack a placeholder for a required cell.
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub trait BorrowedRowsSequential {
+    fn fill(&self) -> List;
+}
+
+#[cfg(feature = "rayon")]
+impl<T: DataFrameRowBorrow> BorrowedRowsSequential for BorrowedRowsProbe<'_, T> {
+    fn fill(&self) -> List {
+        T::rows_ref_into_column_list(self.0)
+    }
 }
 
 // Let flattened borrowed rows use ColumnSource::into_named_columns. It
@@ -75,11 +115,18 @@ fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
 /// A bare `self.rows.into_dataframe()` resolves to the owned `Vec<Row>` impl
 /// and cannot move out of `&self`.
 ///
-/// `into_dataframe_par` (`feature = "rayon"`) on borrowed rows is the same
-/// sequential fill.
+/// With `rayon`, `into_dataframe_par` shares `Sync` rows between workers
+/// when the column cells can be sent and initialized. The fallback is this
+/// sequential fill. R allocation and nested frame assembly run on the caller's
+/// R thread after the workers finish.
 impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
         adopt_column_list(T::rows_ref_into_column_list(self))
+    }
+
+    #[cfg(feature = "rayon")]
+    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+        adopt_column_list(T::rows_ref_into_column_list_par(self))
     }
 }
 
@@ -94,6 +141,11 @@ impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
 impl<T: DataFrameRowBorrow> IntoDataFrame for &Vec<T> {
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
         self.as_slice().into_dataframe()
+    }
+
+    #[cfg(feature = "rayon")]
+    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+        self.as_slice().into_dataframe_par()
     }
 }
 // endregion

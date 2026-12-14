@@ -15,7 +15,7 @@ use super::{
     EnumExpandedFixedData, EnumExpandedVecData, EnumMapFieldData, EnumResolvedField,
     EnumSingleFieldData, EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo,
     VariantShape, borrowed_pairs, classify_field_type, column_local, companion_debug_clone,
-    companion_lifetime_marker, conditional_where, datetime_column_ty, datetime_feature_assertions,
+    companion_lifetime_marker, datetime_column_ty, datetime_feature_assertions,
     expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems, from_rows_par_override,
     is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn,
     option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
@@ -1294,6 +1294,11 @@ pub(super) fn derive_enum_dataframe(
     let fill_arms = |borrowed: bool,
                      col: &dyn Fn(&syn::Ident) -> TokenStream|
      -> Vec<TokenStream> {
+        let push = if borrowed {
+            quote! { __mx_push }
+        } else {
+            quote! { ::std::vec::Vec::push }
+        };
         let tag_col = col(&format_ident!("_tag"));
         variant_infos
             .iter()
@@ -1305,9 +1310,9 @@ pub(super) fn derive_enum_dataframe(
                 let tag_push = if !has_tag {
                     TokenStream::new()
                 } else if borrowed {
-                    quote! { ::std::vec::Vec::push(&mut #tag_col, #variant_name_str); }
+                    quote! { #push(#tag_col, #variant_name_str); }
                 } else {
-                    quote! { ::std::vec::Vec::push(&mut #tag_col, ::std::string::String::from(#variant_name_str)); }
+                    quote! { #push(#tag_col, ::std::string::String::from(#variant_name_str)); }
                 };
 
                 // Build push statements for each schema column.
@@ -1349,7 +1354,7 @@ pub(super) fn derive_enum_dataframe(
                                         } else {
                                             borrowed_cells[col_name_str].value(field)
                                         };
-                                        return quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(#value)); };
+                                        return quote! { #push(#target, ::core::option::Option::Some(#value)); };
                                     }
                                     EnumResolvedField::ExpandedFixed(data) => {
                                         let elems = enum_elem_idents(pos, data.len);
@@ -1369,7 +1374,7 @@ pub(super) fn derive_enum_dataframe(
                                                         <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#elem)
                                                     }
                                                 };
-                                                return quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(#value)); };
+                                                return quote! { #push(#target, ::core::option::Option::Some(#value)); };
                                             }
                                         }
                                     }
@@ -1394,7 +1399,7 @@ pub(super) fn derive_enum_dataframe(
                                                         ::core::option::Option::map(#elem, <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column)
                                                     }
                                                 };
-                                                return quote! { ::std::vec::Vec::push(&mut #target, #value); };
+                                                return quote! { #push(#target, #value); };
                                             }
                                         }
                                     }
@@ -1413,8 +1418,8 @@ pub(super) fn derive_enum_dataframe(
                                                 let pairs = borrowed_pairs(quote! { #binding }, key, val);
                                                 return quote! {
                                                     let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip(#pairs);
-                                                    ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(__mx_keys));
-                                                    ::std::vec::Vec::push(&mut #vals_col, ::core::option::Option::Some(__mx_vals));
+                                                    #push(#target, ::core::option::Option::Some(__mx_keys));
+                                                    #push(#vals_col, ::core::option::Option::Some(__mx_vals));
                                                 };
                                             }
                                             let pairs = quote! { ::core::iter::IntoIterator::into_iter(#binding) };
@@ -1430,8 +1435,8 @@ pub(super) fn derive_enum_dataframe(
                                             };
                                             return quote! {
                                                 let (__mx_keys, __mx_vals) = ::core::iter::Iterator::unzip::<_, _, ::std::vec::Vec<_>, ::std::vec::Vec<_>>(#pairs);
-                                                ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(#keys));
-                                                ::std::vec::Vec::push(&mut #vals_col, ::core::option::Option::Some(#vals));
+                                                #push(#target, ::core::option::Option::Some(#keys));
+                                                #push(#vals_col, ::core::option::Option::Some(#vals));
                                             };
                                         }
                                         if col_name_str == vals_name {
@@ -1454,15 +1459,15 @@ pub(super) fn derive_enum_dataframe(
                                                 <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::into_column(#binding)
                                             }
                                         };
-                                        return quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::Some(#value)); };
+                                        return quote! { #push(#target, ::core::option::Option::Some(#value)); };
                                     }
                                     // AutoExpandVec doesn't contribute to static columns
                                     _ => {}
                                 }
                             }
-                            quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::None); }
+                            quote! { #push(#target, ::core::option::Option::None); }
                         } else {
-                            quote! { ::std::vec::Vec::push(&mut #target, ::core::option::Option::None); }
+                            quote! { #push(#target, ::core::option::Option::None); }
                         }
                     })
                     .collect();
@@ -1475,7 +1480,7 @@ pub(super) fn derive_enum_dataframe(
                     .map(|ac| {
                         let target = col(names.ident(&ac.base_name));
                         let cell = auto_cell(ac, vi, borrowed);
-                        quote! { ::std::vec::Vec::push(&mut #target, #cell); }
+                        quote! { #push(#target, #cell); }
                     })
                     .collect();
 
@@ -1527,7 +1532,10 @@ pub(super) fn derive_enum_dataframe(
             })
             .collect()
     };
-    let match_arms = fill_arms(false, &local_column);
+    let match_arms = fill_arms(false, &|name| {
+        let local = column_local(name);
+        quote! { &mut #local }
+    });
 
     let tag_struct_field = if has_tag {
         let local = column_local(&format_ident!("_tag"));
@@ -1575,31 +1583,34 @@ pub(super) fn derive_enum_dataframe(
     //
     // Use the same cell representation for the locals, match arms and
     // conditional bounds. The owned fill remains available independently.
-    let mut borrow_inits: Vec<TokenStream> = Vec::new();
+    let mut fill = super::BorrowedFill::default();
     if has_tag {
-        let local = column_local(&format_ident!("_tag"));
-        borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<&'static ::core::primitive::str> = ::std::vec::Vec::with_capacity(__mx_len);
-        });
+        fill.column(
+            &format_ident!("_tag"),
+            quote! { &'static ::core::primitive::str },
+        );
     }
     for col in &columns {
-        let local = column_local(names.ident(&col.col_name));
-        let elem_ty = borrowed_cells[col.col_name.as_str()].ty();
-        borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<::core::option::Option<#elem_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
-        });
+        let cell = borrowed_cells[col.col_name.as_str()];
+        let elem_ty = cell.ty();
+        fill.require(cell, false);
+        fill.column(
+            names.ident(&col.col_name),
+            quote! { ::core::option::Option<#elem_ty> },
+        );
     }
     for ac in &auto_expand_cols {
-        let local = column_local(names.ident(&ac.base_name));
         let elem_ty = &ac.elem_ty;
         let row_ty = if ac.string_coerced {
             quote! { ::std::vec::Vec<#elem_ty> }
         } else {
+            fill.share_slice(elem_ty);
             quote! { &[#elem_ty] }
         };
-        borrow_inits.push(quote! {
-            let mut #local: ::std::vec::Vec<::core::option::Option<#row_ty>> = ::std::vec::Vec::with_capacity(__mx_len);
-        });
+        fill.column(
+            names.ident(&ac.base_name),
+            quote! { ::core::option::Option<#row_ty> },
+        );
     }
     let mut borrow_bounds: Vec<_> = columns
         .iter()
@@ -1625,25 +1636,12 @@ pub(super) fn derive_enum_dataframe(
     }
     let borrow_arms = fill_arms(true, &local_column);
     let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
-    let borrow_where = conditional_where(&input.generics, &borrow_bounds);
-    let borrow_impl = quote! {
-        #[automatically_derived]
-        #[allow(unused_lifetimes)]
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
-            for #row_name #ty_generics #borrow_where
-        {
-            fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
-                let __mx_len = <[_]>::len(rows);
-                #(#borrow_inits)*
-                for __mx_row in rows {
-                    match ::core::borrow::Borrow::<Self>::borrow(__mx_row) {
-                        #(#borrow_arms)*
-                    }
-                }
-                #borrowed_column_list
-            }
-        }
-    };
+    let borrow_impl = fill.expand(
+        input,
+        borrow_bounds,
+        quote! { match __mx_row { #(#borrow_arms)* } },
+        borrowed_column_list,
+    );
     // endregion
 
     // region: Generate from_rows_par (parallel scatter-write via ColumnWriter)
