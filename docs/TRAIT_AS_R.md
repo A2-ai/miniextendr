@@ -121,13 +121,16 @@ All types in `miniextendr_api::abi` are `#[repr(C)]` and append-only:
 pub struct mx_tag { lo: u64, hi: u64 }
 
 // Method signature: (data, argc, argv) -> SEXP
-pub type mx_meth = extern "C" fn(*mut c_void, i32, *const SEXP) -> SEXP;
+pub type mx_meth = unsafe extern "C-unwind" fn(*mut c_void, i32, *const SEXP) -> SEXP;
+pub type mx_owner_meth =
+    unsafe extern "C-unwind" fn(*mut c_void, SEXP, i32, *const SEXP) -> SEXP;
 
 // Base vtable (present in all erased objects)
 pub struct mx_base_vtable {
-    drop: extern "C" fn(*mut mx_erased),
+    drop: unsafe extern "C" fn(*mut mx_erased),
     concrete_tag: mx_tag,
-    query: extern "C" fn(*mut mx_erased, mx_tag) -> *const c_void,
+    query: unsafe extern "C" fn(*mut mx_erased, mx_tag) -> *const c_void,
+    data_offset: usize,
 }
 
 // Type-erased object header

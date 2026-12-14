@@ -10,7 +10,7 @@
 //! 1. **Type tag constant** (`TAG_<TraitName>`) - 128-bit identifier for runtime type checking
 //! 2. **Vtable struct** (`<TraitName>VTable`) - Function pointer table for method dispatch
 //! 3. **View struct** (`<TraitName>View`) - Runtime wrapper combining data pointer and vtable
-//! 4. **Method shims** - `extern "C"` functions that convert SEXP arguments and call methods
+//! 4. **Method shims** - `extern "C-unwind"` functions that convert SEXP arguments and call methods
 //! 5. **Vtable builder** - `__<trait>_build_vtable::<T>()` for impl blocks
 //!
 //! ## Usage
@@ -51,7 +51,7 @@
 //! }
 //!
 //! // Shim for each method
-//! unsafe extern "C" fn __Counter_value_shim<T: Counter>(
+//! unsafe extern "C-unwind" fn __Counter_value_shim<T: Counter>(
 //!     data: *mut c_void, argc: i32, argv: *const SEXP
 //! ) -> SEXP {
 //!     // 1. Check arity
@@ -891,7 +891,7 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
 
 /// Generate a method shim function for a trait method.
 ///
-/// The shim is an `extern "C"` function that, inside `with_r_unwind_protect_shim`:
+/// The shim is an `extern "C-unwind"` function that, inside `with_r_unwind_protect_shim`:
 /// 1. Checks argument arity
 /// 2. Refuses aliased native borrows among the arguments
 /// 3. Converts SEXP arguments to Rust types
@@ -1076,7 +1076,7 @@ fn generate_method_shim(
         /// Converts SEXP arguments, calls the method, and returns SEXP result.
         /// Both Rust panics and R longjmps are caught via `with_r_unwind_protect`.
         #[allow(non_snake_case)]
-        unsafe extern "C" fn #shim_name<#(#trait_type_params,)* #impl_t: #trait_bound #(+ #impl_bounds)*>(
+        unsafe extern "C-unwind" fn #shim_name<#(#trait_type_params,)* #impl_t: #trait_bound #(+ #impl_bounds)*>(
             #data: *mut ::std::os::raw::c_void,
             #owner_parameter
             #argc: i32,

@@ -144,12 +144,14 @@ Every erased object has a base vtable with:
 - `drop`: Destructor for cleanup when R garbage collects the object
 - `concrete_tag`: Type tag for downcasting to the concrete type
 - `query`: Function that returns trait vtables by tag
+- `data_offset`: Byte offset of the stored data from the start of the wrapper
 
 ```c
 typedef struct mx_base_vtable {
     void (*drop)(mx_erased *ptr);
     mx_tag concrete_tag;
     const void *(*query)(mx_erased *ptr, mx_tag trait_tag);
+    size_t data_offset;
 } mx_base_vtable;
 ```
 
@@ -362,6 +364,20 @@ View call takes the thread's spare continuation token and puts it back when the
 shim returns, so it allocates nothing. A nested call, or the first one after an
 R exit (which keeps its token until the boundary resumes it), makes a token
 with `R_MakeUnwindCont`.
+
+### R exits in webR
+
+Both method pointer types and their generated shims use Rust’s
+`extern "C-unwind"` ABI. The C signatures and vtable layout stay the same.
+Rebuild both packages together. In webR, `R_ContinueUnwind` sends a
+WebAssembly exception through the shim. A non-unwinding Rust function would
+trap before the caller could catch it. The webR smoke test catches a warning
+as the implementing shim signals it and then calls the View again (#1377).
+
+The base vtable has a different contract. Its query only reads registered
+tags and pointers. Its destructor runs in a finalizer, where a user `Drop`
+must return normally. A panic there aborts the process. A destructor must
+also avoid R calls that can jump out of the finalizer.
 
 ## Multiple Traits Per Type
 

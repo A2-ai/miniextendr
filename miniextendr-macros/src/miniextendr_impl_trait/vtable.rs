@@ -634,7 +634,7 @@ fn generate_concrete_vtable_shims(
 
         shims.push(quote::quote! {
             #[allow(non_snake_case)]
-            unsafe extern "C" fn #shim_name(
+            unsafe extern "C-unwind" fn #shim_name(
                 #data: *mut ::std::os::raw::c_void,
                 #owner_parameter
                 #argc: i32,

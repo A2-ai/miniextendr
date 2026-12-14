@@ -55,6 +55,9 @@ impl CallsInR for RCaller {
     }
 
     fn forward_in_r(&self, f: SEXP) -> SEXP {
+        // The implementing shim must signal this warning before it returns.
+        // An exiting handler then crosses the vtable slot (#1377).
+        miniextendr_api::defer_warning!("before the trait call");
         trait_view_calls_r(f, false)
     }
 }
@@ -72,7 +75,6 @@ pub fn trait_view_calls_r(f: SEXP, #[miniextendr(default = "FALSE")] forward: bo
         );
         let view = CallsInRView::from_sexp(sexp.get());
         if forward {
-            miniextendr_api::defer_warning!("before the trait call");
             view.forward_in_r(f)
         } else {
             view.call_in_r(f).0
