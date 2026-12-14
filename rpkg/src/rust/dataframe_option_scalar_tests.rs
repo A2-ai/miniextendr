@@ -82,3 +82,113 @@ pub fn df_option_scalar_none_count(df: DataFrame) -> i32 {
         })
         .sum()
 }
+
+// region: NaN as missing data
+
+#[derive(Clone, DataFrameRow)]
+struct Measurement {
+    raw: f64,
+    #[dataframe(nan_as_na, rename = "clean")]
+    value: f64,
+    #[dataframe(nan_as_na)]
+    maybe: Option<f64>,
+    #[dataframe(nan_as_na)]
+    pair: [f64; 2],
+    #[dataframe(nan_as_na, width = 2)]
+    samples: Vec<f64>,
+}
+
+#[miniextendr(noexport)]
+pub fn df_nan_fields(borrowed: bool) -> BuiltDataFrame {
+    let rows = [
+        f64::NAN,
+        miniextendr_api::altrep_traits::NA_REAL,
+        1.5,
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ]
+    .into_iter()
+    .map(|x| Measurement {
+        raw: x,
+        value: x,
+        maybe: (!x.is_infinite()).then_some(x),
+        pair: [x, 5.0],
+        samples: vec![x],
+    })
+    .collect::<Vec<_>>();
+    if borrowed {
+        rows.as_slice().into_dataframe().unwrap()
+    } else {
+        rows.into_dataframe().unwrap()
+    }
+}
+
+#[derive(Clone, DataFrameRow)]
+#[dataframe(nan_as_na)]
+struct Reading {
+    id: i32,
+    value: Option<f64>,
+    #[dataframe(expand)]
+    curve: Vec<f64>,
+    original: Vec<f64>,
+}
+
+#[miniextendr(noexport)]
+pub fn df_nan_all() -> BuiltDataFrame {
+    let rows = vec![
+        Reading {
+            id: 1,
+            value: Some(f64::NAN),
+            curve: vec![1.0, f64::NAN],
+            original: vec![f64::NAN],
+        },
+        Reading {
+            id: 2,
+            value: None,
+            curve: vec![f64::NAN],
+            original: vec![],
+        },
+    ];
+    rows.as_slice().into_dataframe().unwrap()
+}
+
+#[derive(Clone, DataFrameRow)]
+enum Sensor {
+    A {
+        #[dataframe(nan_as_na)]
+        value: f64,
+        #[dataframe(expand, nan_as_na)]
+        curve: Vec<f64>,
+    },
+    B {
+        value: f64,
+        raw: f64,
+    },
+}
+
+fn sensors() -> Vec<Sensor> {
+    vec![
+        Sensor::A {
+            value: f64::NAN,
+            curve: vec![f64::NAN],
+        },
+        Sensor::B {
+            value: f64::NAN,
+            raw: f64::NAN,
+        },
+    ]
+}
+
+#[miniextendr(noexport)]
+pub fn df_nan_sensors() -> BuiltDataFrame {
+    sensors().into_dataframe().unwrap()
+}
+
+#[miniextendr(noexport)]
+pub fn df_nan_split() -> miniextendr_api::DataFrameShape {
+    use miniextendr_api::IntoDataFrameSplit;
+    sensors().into_dataframe_split()
+}
+
+// endregion

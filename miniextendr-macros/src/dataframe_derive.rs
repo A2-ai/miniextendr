@@ -15,6 +15,8 @@ pub(super) struct DataFrameAttrs {
     pub(super) name: Option<syn::Ident>,
     /// Enum alignment mode — implicit for enums, accepted but not required.
     pub(super) align: bool,
+    /// Treat NaN as missing in every numeric f64 column.
+    nan_as_na: bool,
     /// Tag column name for variant discriminator (also supported on structs).
     pub(super) tag: Option<String>,
     /// Conflict resolution mode for type collisions across enum variants.
@@ -26,6 +28,7 @@ pub(super) struct DataFrameAttrs {
 ///
 /// Supported keys:
 /// - `name = "CustomName"` -- custom companion type name (default: `{TypeName}DataFrame`)
+/// - `nan_as_na` -- write NaN as NA in f64 columns
 /// - `align` -- enum alignment mode (field-name union across variants)
 /// - `tag = "col_name"` -- add a variant discriminator column (works on both structs and enums)
 /// - `conflicts = "string"` -- coerce type-conflicting columns to `String` via `ToString`
@@ -35,6 +38,7 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
     let mut attrs = DataFrameAttrs {
         name: None,
         align: false,
+        nan_as_na: false,
         tag: None,
         conflicts: None,
     };
@@ -100,13 +104,16 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
                         ));
                     }
                 }
+                syn::Meta::Path(path) if path.is_ident("nan_as_na") => {
+                    attrs.nan_as_na = true;
+                }
                 syn::Meta::Path(path) if path.is_ident("align") => {
                     attrs.align = true;
                 }
                 other => {
                     return Err(syn::Error::new_spanned(
                         other,
-                        "unknown dataframe attribute; expected `name`, `align`, `tag`, or `conflicts`",
+                        "unknown dataframe attribute; expected `name`, `align`, `tag`, `nan_as_na`, or `conflicts`",
                     ));
                 }
             }
@@ -129,6 +136,8 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
 pub(super) struct FieldAttrs {
     /// `#[dataframe(skip)]` -- omit this field from the DataFrame entirely.
     pub(super) skip: bool,
+    /// Write NaN as NA in the f64 columns of this field.
+    nan_as_na: bool,
     /// `#[dataframe(rename = "col")]` -- use a custom column name instead of the field name.
     pub(super) rename: Option<String>,
     /// `#[dataframe(as_list)]` -- keep a collection field as a single R list column
@@ -151,7 +160,7 @@ pub(super) struct FieldAttrs {
 
 /// Parse field-level `#[dataframe(...)]` attributes from a `syn::Field`.
 ///
-/// Recognizes: `skip`, `rename`, `datetime`, `as_list`, `as_factor`, `expand` (alias `unnest`), and `width`.
+/// Recognizes: `skip`, `rename`, `nan_as_na`, `datetime`, `as_list`, `as_factor`, `expand` (alias `unnest`), and `width`.
 /// Validates mutual exclusivity of conflicting options (`as_list` vs `expand`/`width`,
 /// `as_factor` vs `as_list`/`expand`/`width`).
 /// Returns `Err` for unknown keys, invalid width values, or conflicting options.
@@ -174,6 +183,9 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
                 let value = meta.value()?;
                 let lit: syn::LitStr = value.parse()?;
                 attrs.rename = Some(lit.value());
+                Ok(())
+            } else if meta.path.is_ident("nan_as_na") {
+                attrs.nan_as_na = true;
                 Ok(())
             } else if meta.path.is_ident("datetime") {
                 attrs.datetime = true;
@@ -203,7 +215,7 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unknown field attribute; expected `skip`, `rename`, `datetime`, `as_list`, `as_factor`, `expand`, `unnest`, or `width`",
+                    "unknown field attribute; expected `skip`, `rename`, `nan_as_na`, `datetime`, `as_list`, `as_factor`, `expand`, `unnest`, or `width`",
                 ))
             }
         })?;
@@ -211,6 +223,12 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
 
     // Validation: conflicting options, at the one of the pair written second
     // (a tuple field has no name to point at instead).
+    if attrs.nan_as_na && attrs.skip {
+        return Err(syn::Error::new_spanned(
+            &field.ty,
+            "`nan_as_na` cannot be used on a skipped field",
+        ));
+    }
     if attrs.datetime && exclusive.len() > 1 {
         return Err(syn::Error::new(
             exclusive[1].1,
@@ -256,6 +274,87 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
 // endregion
 
 // region: Type classification
+
+/// Column names after rename and expansion. A field in any variant can
+/// opt the shared column in, including when written by the split writer.
+#[derive(Default)]
+struct NanColumns {
+    all: bool,
+    named: std::collections::HashSet<String>,
+}
+
+impl NanColumns {
+    fn new(attrs: &DataFrameAttrs) -> Self {
+        Self {
+            all: attrs.nan_as_na,
+            ..Self::default()
+        }
+    }
+
+    fn register(&mut self, field: &syn::Field, attrs: &FieldAttrs, name: &str) -> syn::Result<()> {
+        if !attrs.nan_as_na {
+            return Ok(());
+        }
+        let invalid = || {
+            syn::Error::new_spanned(
+                &field.ty,
+                "`nan_as_na` requires an `f64`, `Option<f64>` or expanded `f64` column",
+            )
+        };
+        if attrs.as_list || attrs.as_factor || attrs.datetime {
+            return Err(invalid());
+        }
+        let (ty, width) = match classify_field_type(&field.ty)? {
+            FieldTypeKind::Scalar | FieldTypeKind::OptionScalar => {
+                (option_payload(&field.ty).unwrap_or(&field.ty), None)
+            }
+            FieldTypeKind::FixedArray(elem, n) => (elem, Some(n)),
+            FieldTypeKind::VariableVec(elem)
+            | FieldTypeKind::BoxedSlice(elem)
+            | FieldTypeKind::BorrowedSlice(elem)
+                if attrs.expand || attrs.width.is_some() =>
+            {
+                (elem, attrs.width)
+            }
+            _ => return Err(invalid()),
+        };
+        if !is_known_scalar_ty(ty, &["f64"]) {
+            return Err(invalid());
+        }
+        if let Some(n) = width {
+            self.named.extend((1..=n).map(|i| format!("{name}_{i}")));
+        } else {
+            self.named.insert(name.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Normalize only the owned buffer about to become an R column. This
+    /// leaves the row → companion → row round trip and list cells untouched.
+    fn column(&self, name: &str, ty: &syn::Type, padded: bool, column: TokenStream) -> TokenStream {
+        if !self.all && !self.named.contains(name) {
+            return column;
+        }
+        let payload = option_payload(ty);
+        if !is_known_scalar_ty(payload.unwrap_or(ty), &["f64"]) {
+            return column;
+        }
+        let iter = if padded || payload.is_some() {
+            quote! { ::core::iter::Iterator::flatten(::core::iter::IntoIterator::into_iter(&mut __mx_values)) }
+        } else {
+            quote! { &mut __mx_values }
+        };
+        quote! {{
+            let mut __mx_values = #column;
+            for __mx_value in #iter {
+                if ::core::primitive::f64::is_nan(*__mx_value) {
+                    *__mx_value = ::miniextendr_api::altrep_traits::NA_REAL;
+                }
+            }
+            __mx_values
+        }}
+    }
+}
 
 /// Classification of a field type for DataFrame column expansion.
 ///
@@ -1017,6 +1116,7 @@ fn resolve_struct_field(
     field: &syn::Field,
     index: usize,
     is_tuple: bool,
+    nan_columns: &mut NanColumns,
 ) -> syn::Result<Option<ResolvedField>> {
     let field_attrs = parse_field_attrs(field)?;
 
@@ -1034,6 +1134,7 @@ fn resolve_struct_field(
         .rename
         .clone()
         .unwrap_or_else(|| crate::naming::ident_name(&rust_name));
+    nan_columns.register(field, &field_attrs, &col_name_str)?;
     let col_name = crate::naming::name_ident(&col_name_str);
 
     let tuple_index = if is_tuple {
@@ -1795,11 +1896,12 @@ fn derive_struct_dataframe(
     let is_unit_struct = matches!(&data.fields, Fields::Unit);
 
     // Resolve fields through the new FieldAttrs + type classification system.
+    let mut nan_columns = NanColumns::new(attrs);
     let resolved: Vec<ResolvedField> = match &data.fields {
         Fields::Named(fields) => {
             let mut out = Vec::new();
             for (i, f) in fields.named.iter().enumerate() {
-                if let Some(rf) = resolve_struct_field(f, i, false)? {
+                if let Some(rf) = resolve_struct_field(f, i, false, &mut nan_columns)? {
                     out.push(rf);
                 }
             }
@@ -1808,7 +1910,7 @@ fn derive_struct_dataframe(
         Fields::Unnamed(fields) => {
             let mut out = Vec::new();
             for (i, f) in fields.unnamed.iter().enumerate() {
-                if let Some(rf) = resolve_struct_field(f, i, true)? {
+                if let Some(rf) = resolve_struct_field(f, i, true, &mut nan_columns)? {
                     out.push(rf);
                 }
             }
@@ -2100,7 +2202,7 @@ fn derive_struct_dataframe(
             .map(|fc| {
                 let name_str = &fc.col_name_str;
                 let column = column_sexp(
-                    &col(&fc.df_field),
+                    &nan_columns.column(name_str, &fc.vec_elem_ty, false, col(&fc.df_field)),
                     &fc.vec_elem_ty,
                     fc.needs_into_list,
                     fc.is_factor,
@@ -2159,7 +2261,7 @@ fn derive_struct_dataframe(
                     ResolvedField::Single(data) => {
                         let col_name_str = &data.col_name_str;
                         let column = column_sexp(
-                            &col(&data.col_name),
+                            &nan_columns.column(col_name_str, &data.ty, false, col(&data.col_name)),
                             &data.ty,
                             data.needs_into_list,
                             data.is_factor,
@@ -2176,6 +2278,7 @@ fn derive_struct_dataframe(
                             .map(|i| {
                                 let name = format!("{}_{}", data.base_name, i);
                                 let column = col(&format_ident!("{}_{}", data.base_name, i));
+                                let column = nan_columns.column(&name, &data.elem_ty, false, column);
                                 quote! {
                                     ::std::vec::Vec::push(&mut __df_pairs, (
                                         ::std::string::String::from(#name),
@@ -2191,6 +2294,7 @@ fn derive_struct_dataframe(
                             .map(|i| {
                                 let name = format!("{}_{}", data.base_name, i);
                                 let column = col(&format_ident!("{}_{}", data.base_name, i));
+                                let column = nan_columns.column(&name, &data.elem_ty, true, column);
                                 quote! {
                                     ::std::vec::Vec::push(&mut __df_pairs, (
                                         ::std::string::String::from(#name),
@@ -2205,6 +2309,7 @@ fn derive_struct_dataframe(
                         let column = col(&data.col_name);
                         let col_name_str = &data.col_name_str;
                         let elem_ty = &data.elem_ty;
+                        let cell = nan_columns.column(col_name_str, elem_ty, true, quote!{ __col });
                         let elems_iter = owned_elems_iter(
                             &quote! { __row_vec },
                             data.borrowed || borrowed_rows,
@@ -2225,7 +2330,7 @@ fn derive_struct_dataframe(
                                 for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
                                     ::std::vec::Vec::push(&mut __df_pairs, (
                                         ::std::format!("{}_{}", #col_name_str, __i + 1),
-                                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__col)),
+                                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
                                     ));
                                 }
                             }
