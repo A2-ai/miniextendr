@@ -3928,31 +3928,32 @@ pub fn list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
 /// Evaluate R code written as **Rust tokens**, validated at compile time.
 ///
-/// `r!` takes a single R expression as a token stream, `stringify!`s it into a
-/// static R source string at build time, and evaluates it via
-/// `miniextendr_api::expression::r_eval_str` (the same protect-safe parse + eval
-/// path as `r_str!`).
+/// Simple calls, including nested calls, namespaced functions, named
+/// arguments and constants such as `NA_complex_`, are built with `RCall`.
+/// Other expressions, including operators, indexing and assignments, use
+/// `stringify!` and `r_eval_str`. Neither path formats values as R source.
 ///
-/// # What you get today
+/// # Rust values
 ///
-/// Because the argument is a Rust token tree, the Rust front-end already
-/// rejects **unbalanced delimiters** (`r!(f(1, 2)` won't compile) and
-/// lexically invalid tokens before R ever sees the string — a cheap
-/// compile-time guard over the pure-runtime `r_str!`. The source is lowered to
-/// a `&'static str` (`stringify!`), so there is no `format!` allocation at the
-/// call site.
+/// A bare `x` looks up an R symbol. Use `#x` to pass a Rust binding as a
+/// value. Each distinct binding is moved through `IntoR` once, in order
+/// of first use. A conversion failure returns an `REvalError` before
+/// evaluation. Bind a Rust expression to a local first. `#(expr)` and
+/// `#f(args)` are unsupported.
 ///
-/// This proc-macro additionally validates a conservative subset of known-bad
-/// R syntax constructs (trailing binary operators, consecutive non-unary
-/// binary operators, bare `if`/`while`/`for` without a body, etc.) and emits
-/// a precise compile error pointing at the offending token. Empty (missing)
-/// call arguments — `f(, x)`, `matrix(, 2, 2)` — are valid R and pass.
+/// Direct calls receive the converted SEXPs as arguments. The string
+/// fallback binds them to private names in a child of the selected
+/// environment. In that case ordinary assignments stay in the child.
+/// For example, `r!(env: e; tmp <- #x; tmp + 1L)` leaves `e` unchanged.
+/// Without interpolation, assignments still run in the selected environment.
 ///
-/// # What is deferred
+/// # Syntax checks
 ///
-/// Direct `Rf_lang*` call-tree lowering (skipping the runtime parser entirely)
-/// is tracked as a follow-up in issue #938 (item 2). Until then `r!` parses
-/// its static string at first evaluation, exactly like `r_str!`.
+/// Rust checks balanced delimiters and token spelling.
+/// The macro also checks a conservative subset of R syntax, including
+/// trailing binary operators, consecutive non-unary binary operators and
+/// bare `if`/`while`/`for` without a body. Empty call arguments, as in
+/// `f(, x)` or `matrix(, 2, 2)`, are valid R and pass.
 ///
 /// # Non-goals
 ///
@@ -3979,7 +3980,10 @@ pub fn list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// # Example
 ///
 /// ```ignore
-/// let three = r!(1L + 2L)?;
+/// let x = 41i32;
+/// let one_more = r!(sum(#x, 1L))?;
+/// let text = String::from("rust");
+/// let twice = r!(nchar(#text) + nchar(#text))?;
 /// let rows = r!(getFromNamespace(".theoph_rows", "dataframeflows")())?;
 /// let in_env = r!(env: my_env; x + 1)?;
 /// ```

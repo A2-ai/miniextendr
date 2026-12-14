@@ -5114,6 +5114,22 @@ pub fn gc_stress_r_macro_lowering() {
     assert_eq!(seqed.xlength(), 3, "seq(1,6,by=2) should have length 3");
 }
 
+/// Reuse each Rust string across allocations and nested calls on both
+/// evaluation paths. Fresh environment expressions must also stay rooted.
+#[miniextendr(noexport)]
+pub fn gc_stress_r_macro_interp() -> Result<SEXP, miniextendr_api::REvalError> {
+    use miniextendr_api::r;
+
+    let text = String::from("rust");
+    let suffix = String::from("!");
+    let n = r!(env: r!(new.env())?; nchar(#text) + nchar(#suffix) + nchar(#text))?;
+    assert_eq!(n.as_integer(), Some(9));
+
+    let text = String::from("rust");
+    let suffix = String::from("!");
+    r!(env: r!(new.env())?; list(#text, paste0(#text, #suffix), NA_complex_))
+}
+
 // endregion
 
 // region: ProtectScope FFI wrapper alloc helpers (#509/#510)
@@ -5276,25 +5292,23 @@ pub fn gc_stress_as_named_list_deferred() {
 
 // region: expression RCall builder (SEXP args held across allocations)
 
-/// Drive the `RCall` builder + eval path under GC pressure. The builder holds
-/// its argument SEXPs in a `Vec<(Option<CString>, SEXP)>` while later
-/// arguments and the `build()` cons-chain allocate — exactly the
-/// SEXP-storage-across-allocations shape #430 requires a no-arg fixture for.
-/// The arguments are intentionally fresh inline allocations: `RCall` owns
-/// their roots while later arguments and the call pairlist allocate. Returns
-/// `paste("alpha", "beta", sep = "-")`, i.e. "alpha-beta".
-///
-/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+/// Keep a fresh closure and inline arguments alive through pairlist growth,
+/// then append a fresh named value after publishing the original call.
+/// Returns `paste("alpha", "beta", sep = "-")`, i.e. "alpha-beta".
 #[miniextendr(noexport)]
 pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> {
-    use miniextendr_api::expression::RCall;
+    use miniextendr_api::PairListExt;
+    use miniextendr_api::expression::{RCall, r_eval_str};
 
     unsafe {
-        RCall::new("paste")
+        let fun = r_eval_str("function(...) paste(...)", miniextendr_api::sys::R_BaseEnv)?;
+        let call = RCall::from_sexp(fun)
             .arg(SEXP::scalar_string_from_str("alpha"))
-            .arg(SEXP::scalar_string_from_str("beta"))
-            .named_arg("sep", SEXP::scalar_string_from_str("-"))
-            .eval_base()
+            .quoted_arg(SEXP::scalar_string_from_str("beta"));
+        let original = OwnedProtect::new(call.build());
+        let extended = call.named_arg("sep", SEXP::scalar_string_from_str("-"));
+        assert_eq!(original.get().args().count(), 2);
+        extended.eval_base()
     }
 }
 
