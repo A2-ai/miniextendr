@@ -18,6 +18,7 @@ SystemRequirements: Cargo (Rust package manager), rustc >= 1.88
 Imports:
     methods
 Suggests:
+    callr,
     producer.pkg,
     testthat (>= 3.0.0),
     vctrs

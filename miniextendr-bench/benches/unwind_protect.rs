@@ -105,6 +105,16 @@ unsafe extern "C-unwind" fn return_nil(_data: *mut std::ffi::c_void) -> miniexte
     miniextendr_api::SEXP::nil()
 }
 
+/// One idle poll inside a running miniextendr call. Keep the boundary
+/// outside the timed loop so the standalone embedding fallback stays off.
+#[divan::bench]
+fn check_user_interrupt(bencher: divan::Bencher) {
+    with_r_unwind_protect_or_raise(
+        || bencher.bench_local(miniextendr_api::check_user_interrupt),
+        None,
+    );
+}
+
 /// One evaluation under `call_unwinding` that returns: the continuation token
 /// and the `R_UnwindProtect` frame, with nothing evaluated (a View call's
 /// guard, `REnv::get`, `eval_with_handlers` pay this per call).
