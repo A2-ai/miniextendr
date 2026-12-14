@@ -179,6 +179,11 @@ test_that("#[derive(DataFrameRow)] over n rows", {
   expect_identical(nrow(fits_headroom(function() unified_roundtrip(df))), n)
 })
 
+test_that("optional nested DataFrameRow fields fit fixed protection headroom", {
+  df <- fits_headroom(function() miniextendr:::flat_optional_rows(n, FALSE, FALSE))
+  expect_identical(fits_headroom(function() miniextendr:::flat_optional_roundtrip(df)), df)
+})
+
 test_that("#[derive(DataFrameRow)] expanding a vector into n columns", {
   values <- as.list(as.double(seq_len(n)))
   names(values) <- paste0("values_", seq_len(n))

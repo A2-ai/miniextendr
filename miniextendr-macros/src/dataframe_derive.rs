@@ -236,7 +236,7 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
             ));
         }
         if !matches!(
-            classify_field_type(&field.ty)?,
+            classify_struct_field(&field.ty)?,
             FieldTypeKind::Struct { .. }
         ) {
             return Err(syn::Error::new_spanned(
@@ -300,6 +300,7 @@ pub(super) fn parse_field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
 /// Emit the same name tree for reader selection and collision diagnostics.
 /// Keep expanded families as prefixes: their width is known only at run time.
 fn frame_columns<'a>(
+    raw: bool,
     tag: Option<&str>,
     names: impl Iterator<Item = String>,
     expanded: impl Iterator<Item = String>,
@@ -309,7 +310,9 @@ fn frame_columns<'a>(
     let names = tag.map(str::to_owned).into_iter().chain(names);
     let prefixes = expanded.map(|base| format!("{base}_"));
     let mut check = None;
+    let mut children = Vec::new();
     let nested: Vec<_> = nested.map(|(base, ty, bare)| {
+        children.push(ty);
         let prefix = if bare {
             check = Some(ty);
             String::new()
@@ -328,7 +331,11 @@ fn frame_columns<'a>(
             const _: () = ::miniextendr_api::markers::assert_flatten_columns(#columns);
         }
     });
-    (columns, assertion)
+    let metadata = quote! {
+        const COLUMNS: &'static [#path<'static>] = #columns;
+        const HAS_RAW: bool = #raw #(|| <#children as ::miniextendr_api::markers::DataFramePayloadFields>::HAS_RAW)*;
+    };
+    (metadata, assertion)
 }
 
 fn nested_column_name(base: &str, bare: bool) -> TokenStream {
@@ -336,6 +343,51 @@ fn nested_column_name(base: &str, bare: bool) -> TokenStream {
         quote! { __inner_col_name }
     } else {
         quote! { ::std::format!("{}_{}", #base, __inner_col_name) }
+    }
+}
+
+/// Optional struct fields and aligned enum payloads both hold `Vec<Option<Row>>`.
+/// Even an empty dense input goes through the inner writer to get typed columns.
+fn optional_row_columns(
+    column: TokenStream,
+    name: TokenStream,
+    inner_ty: &syn::Type,
+) -> TokenStream {
+    quote! {
+        {
+            // Separate the Some/None rows — collect present rows densely
+            // (no Clone needed: we consume the Vec<Option<Inner>>).
+            let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
+            let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
+            for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
+                if let ::core::option::Option::Some(__inner) = __opt {
+                    ::std::vec::Vec::push(&mut __present_idx, __row_i);
+                    ::std::vec::Vec::push(&mut __inner_rows, __inner);
+                }
+            }
+            // Call Inner::to_dataframe and extract named column SEXPs.
+            let __inner_df = <#inner_ty>::to_dataframe(__inner_rows);
+            // into_named_columns roots the inner column list in __scope, so
+            // every source column outlives the scatter allocations below.
+            let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
+                __inner_df,
+                &__scope,
+            );
+            // Scatter each column back to full _n_rows with NA/NULL-fill,
+            // preserving the source column's SEXPTYPE and attributes (a factor
+            // stays a factor).
+            for (__inner_col_name, __inner_col_sexp) in __inner_cols {
+                let __prefixed = #name;
+                let __scattered = __scope.protect_raw(
+                    ::miniextendr_api::convert::scatter_column(
+                        __inner_col_sexp,
+                        &__present_idx,
+                        _n_rows,
+                    ),
+                );
+                ::std::vec::Vec::push(&mut __df_pairs, (__prefixed, __scattered));
+            }
+        }
     }
 }
 
@@ -482,7 +534,7 @@ pub(super) enum FieldTypeKind<'a> {
     /// already wrapped in `Option` (absent for other variants), so an
     /// `Option<scalar>` field there would need `Vec<Option<Option<T>>>`, which
     /// has no conversion; `enum_expansion.rs` rejects it with a pointer to the
-    /// bare scalar. Non-scalar `Option<…>` payloads (maps, structs, collections)
+    /// bare scalar. Other `Option<…>` payloads (maps, collections)
     /// are still rejected in `classify_field_type` (#484).
     OptionScalar,
     /// A struct-typed field whose inner type implements `DataFrameRow`.
@@ -510,6 +562,17 @@ fn field_type(mut ty: &syn::Type) -> &syn::Type {
             _ => return ty,
         };
     }
+}
+
+/// A struct field can hold an optional nested row. Keep the whole field type
+/// for the companion. Enum variants already have an outer layer of optionality.
+fn classify_struct_field(ty: &syn::Type) -> syn::Result<FieldTypeKind<'_>> {
+    if let Some(inner) = option_payload(ty)
+        && matches!(classify_field_type(inner), Ok(FieldTypeKind::Struct { .. }))
+    {
+        return Ok(FieldTypeKind::Struct { inner_ty: ty });
+    }
+    classify_field_type(ty)
 }
 
 /// Classify a field type for DataFrame column expansion.
@@ -607,9 +670,9 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
         if REJECTED_WRAPPERS.contains(&name.as_str()) {
             let hint = if name == "Option" {
                 "`Option<…>` is supported only around a scalar (`Option<f64>`, \
-                 `Option<String>`, …) or a datetime type spelled by its crate path \
-                 (`Option<jiff::Timestamp>`, `Option<time::Date>`, …), where it is the \
-                 NA-able column contract. "
+                 `Option<String>`, …), a datetime type spelled by its crate path \
+                 (`Option<jiff::Timestamp>`, `Option<time::Date>`, …), or a nested \
+                 DataFrameRow in a struct field. "
             } else {
                 ""
             };
@@ -1120,8 +1183,7 @@ struct ExpandedVecData {
 /// Data for [`ResolvedField::Struct`].
 ///
 /// A struct field whose inner type implements `DataFrameRow`. The companion
-/// struct holds `Vec<Inner>` (the same type users already pass into
-/// `to_dataframe(vec![...])`). At `into_data_frame()` time the inner rows are
+/// struct holds the field values, including any Option wrapper. Present rows are
 /// converted via `Inner::to_dataframe` → `into_named_columns()`, prefixed with
 /// `<base_name>_`, and pushed into the parent data.frame.
 struct StructFieldData {
@@ -1132,7 +1194,7 @@ struct StructFieldData {
     col_name: syn::Ident,
     /// Column name base used as the R-side prefix (`<base>_<inner_col>`).
     col_name_str: String,
-    /// Inner struct type (used for `to_dataframe` dispatch + DataFrameRow assertion).
+    /// Companion element type, including the optional wrapper.
     inner_ty: syn::Type,
     /// Index in tuple struct (None for named).
     tuple_index: Option<syn::Index>,
@@ -1228,9 +1290,6 @@ fn resolve_struct_field(
     };
 
     let ty = &field.ty;
-    // Propagate classification errors (e.g. Option<T>, Arc<T>) when as_list is
-    // not set.  The as_list branch below uses `.ok()` to suppress errors.
-    let kind = classify_field_type(ty);
 
     if field_attrs.as_factor || field_attrs.datetime {
         // `Option<T>` is an NA-able factor column (#2133), as `Option<scalar>`
@@ -1280,7 +1339,7 @@ fn resolve_struct_field(
         }))));
     }
 
-    match kind? {
+    match classify_struct_field(ty)? {
         FieldTypeKind::FixedArray(elem_ty, len) => Ok(Some(ResolvedField::ExpandedFixed(
             Box::new(ExpandedFixedData {
                 rust_name,
@@ -1360,7 +1419,7 @@ fn resolve_struct_field(
         }
         // Struct-in-struct flattening (issue #485): inner type must implement
         // `DataFrameRow`. Flattening happens at `into_data_frame()` time; the
-        // companion stores `Vec<Inner>`. `as_list` opts out (handled above).
+        // companion retains the field type. `as_list` opts out (handled above).
         FieldTypeKind::Struct { inner_ty } => {
             if field_attrs.width.is_some() {
                 return Err(syn::Error::new_spanned(
@@ -2417,6 +2476,9 @@ fn derive_struct_dataframe(
                         // extract its named columns, and push under `<base>_` prefix.
                         let column = col(&data.col_name);
                         let name = nested_column_name(&data.col_name_str, data.bare);
+                        if let Some(inner_ty) = option_payload(&data.inner_ty) {
+                            return optional_row_columns(column, name, inner_ty);
+                        }
                         let inner_ty = &data.inner_ty;
                         quote! {
                             {
@@ -2860,7 +2922,7 @@ fn derive_struct_dataframe(
     // which writes the row's values into columns pre-filled with `Default`
     // placeholders. Two field kinds keep their values in the companion and have
     // no placeholder:
-    //   - struct (DataFrameRow-flattened) fields (#485): companion stores `Vec<Inner>`.
+    //   - struct (DataFrameRow-flattened) fields (#485): companion retains the field type.
     //   - `as_list`-on-struct fields (#485 opt-out): converted to a list-column
     //     only at frame assembly.
     // Both are cloned in a sequential pre-pass (`for __prerow in &rows { ... }`)
@@ -3581,13 +3643,27 @@ fn derive_struct_dataframe(
                 // to a clear runtime error instead.
                 ResolvedField::Struct(data) => {
                     let rust_name = &data.rust_name;
-                    let inner_ty = &data.inner_ty;
+                    let ty = &data.inner_ty;
+                    let optional = option_payload(ty);
+                    let inner_ty = optional.unwrap_or(ty);
                     let vec_var = format_ident!("__sf_{}", crate::naming::unraw(rust_name));
                     let it_var = format_ident!("__sfit_{}", crate::naming::unraw(rust_name));
                     let base = &data.col_name_str;
-                    let (prefix_lit, belongs, strip) = nested_reader(base, inner_ty, data.bare);
+                    let (prefix_lit, mut belongs, strip) = nested_reader(base, inner_ty, data.bare);
+                    let require_prefix = !data.bare && optional.is_none();
+                    let read = if optional.is_some() {
+                        // A sibling can share the prefix without being part of the row.
+                        belongs = quote! { __n.strip_prefix(__prefix).is_some_and(|__name|
+                            ::miniextendr_api::markers::is_frame_column(
+                                <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::COLUMNS, __name
+                            )
+                        ) };
+                        quote! { ::core::option::Option::Some(::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(*__sub)) }
+                    } else {
+                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(*__sub) }
+                    };
                     extracts.push(quote! {
-                        let #vec_var: ::std::vec::Vec<#inner_ty> = {
+                        let #vec_var: ::std::vec::Vec<#ty> = {
                             let __prefix: &str = #prefix_lit;
                             let __names = match __view.names() {
                                 ::core::result::Result::Ok(__n) => __n,
@@ -3601,7 +3677,7 @@ fn derive_struct_dataframe(
                             let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
                                 <[_]>::iter(&__names), |__n| (#belongs).then_some(__n.as_str()),
                             ));
-                            if __sel.is_empty() && !__prefix.is_empty() {
+                            if #require_prefix && __sel.is_empty() {
                                 return ::core::result::Result::Err(::std::format!(
                                     "struct column `{}`: no columns with prefix `{}` found in the data.frame",
                                     #base, __prefix
@@ -3613,7 +3689,7 @@ fn derive_struct_dataframe(
                             // the sub-frame stays rooted across the CHARSXP
                             // allocations and the recursive read below.
                             let __sub = __view.select(&__sel) #strip;
-                            let __out = match <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(*__sub) {
+                            let __out = match #read {
                                 ::core::option::Option::Some(::core::result::Result::Ok(__v)) => __v,
                                 ::core::option::Option::Some(::core::result::Result::Err(__e)) => {
                                     return ::core::result::Result::Err(::std::format!(
@@ -3855,15 +3931,20 @@ fn derive_struct_dataframe(
         for sc in &struct_cols {
             field_names.push(sc.col_name_str.clone());
         }
-        let (columns, assertion) = frame_columns(
+        let (metadata, assertion) = frame_columns(
+            flat_cols.iter().any(|fc| is_raw_scalar_ty(&fc.vec_elem_ty)),
             attrs.tag.as_deref(),
             flat_cols.iter().map(|fc| fc.col_name_str.clone()),
             auto_expand_cols
                 .iter()
                 .map(|ac| crate::naming::ident_name(&ac.df_field)),
-            struct_cols
-                .iter()
-                .map(|sc| (sc.col_name_str.as_str(), &sc.inner_ty, sc.bare)),
+            struct_cols.iter().map(|sc| {
+                (
+                    sc.col_name_str.as_str(),
+                    option_payload(&sc.inner_ty).unwrap_or(&sc.inner_ty),
+                    sc.bare,
+                )
+            }),
         );
         let tag_str = attrs.tag.as_deref().unwrap_or("");
         quote! {
@@ -3872,7 +3953,7 @@ fn derive_struct_dataframe(
             {
                 const FIELDS: &'static [&'static str] = &[#(#field_names),*];
                 const TAG: &'static str = #tag_str;
-                const COLUMNS: &'static [::miniextendr_api::markers::FrameColumn<'static>] = #columns;
+                #metadata
             }
             #assertion
         }
@@ -3884,8 +3965,16 @@ fn derive_struct_dataframe(
     let struct_assertions: Vec<TokenStream> = struct_cols
         .iter()
         .map(|sc| {
-            let inner_ty = &sc.inner_ty;
+            let optional = option_payload(&sc.inner_ty);
+            let inner_ty = optional.unwrap_or(&sc.inner_ty);
+            let check = optional.map(|ty| quote_spanned! {syn::spanned::Spanned::span(ty)=>
+                const _: () = ::core::assert!(
+                    !<#ty as ::miniextendr_api::markers::DataFramePayloadFields>::HAS_RAW,
+                    "an optional nested row cannot contain a raw column. R raw vectors have no NA value. Use u16 or i32 for the column."
+                );
+            });
             quote! {
+                #check
                 const _: () = {
                     fn _assert_inner_is_dataframe_row<T: ::miniextendr_api::markers::DataFrameRow>() {}
                     fn _do_assert #impl_generics () #where_clause {

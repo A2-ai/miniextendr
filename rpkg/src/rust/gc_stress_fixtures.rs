@@ -561,6 +561,20 @@ pub fn gc_stress_dataframe_datetime_collections() {
     assert_eq!(df_datetime_batches().nrow(), 3);
 }
 
+/// Scatter optional nested rows and read their dense sub-frames under GC.
+#[miniextendr(noexport)]
+pub fn gc_stress_dataframe_optional_rows() {
+    use crate::dataframe_struct_flatten_test::{
+        flat_optional_presence, flat_optional_roundtrip, flat_optional_rows,
+    };
+    let frame = flat_optional_rows(3, false, true);
+    let restored = flat_optional_roundtrip(*frame);
+    assert_eq!(
+        flat_optional_presence(*restored),
+        [Some(true), None, Some(false)]
+    );
+}
+
 /// Exercise map-field `Vec<Vec<K>>` / `Vec<Vec<V>>` column codegen under GC pressure.
 ///
 /// Synthesizes realistic `HashMapEvent` and `BTreeMapEvent` rows and drives both

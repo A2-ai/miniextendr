@@ -712,3 +712,110 @@ pub fn flat_bare_events_split() -> miniextendr_api::DataFrameShape {
 }
 
 // endregion
+
+// region: Optional nested rows (#2311)
+
+#[derive(Clone, DataFrameRow)]
+enum Rating {
+    Low,
+    High,
+}
+
+#[derive(Clone, DataFrameRow)]
+struct Details {
+    estimate: Option<f64>,
+    valid: Option<bool>,
+    #[dataframe(as_factor)]
+    rating: Option<Rating>,
+}
+
+#[derive(Clone, DataFrameRow)]
+struct Observation {
+    count: i32,
+    label: Option<String>,
+    #[dataframe(flatten)]
+    details: Option<Details>,
+}
+
+#[derive(Clone, DataFrameRow)]
+struct Reading {
+    #[dataframe(rename = "obs")]
+    observation: Option<Observation>,
+    obs_note: i32,
+}
+
+fn readings(n: i32, absent: bool) -> Vec<Reading> {
+    (1..=n)
+        .map(|i| Reading {
+            observation: (!absent && i % 3 != 2).then(|| Observation {
+                count: i,
+                label: (i % 3 == 1).then(|| format!("row {i}")),
+                details: (i % 3 == 1).then_some(Details {
+                    estimate: Some(f64::from(i)),
+                    valid: Some(false),
+                    rating: Some(Rating::High),
+                }),
+            }),
+            obs_note: i,
+        })
+        .collect()
+}
+
+#[miniextendr(noexport)]
+pub fn flat_optional_rows(n: i32, absent: bool, borrowed: bool) -> BuiltDataFrame {
+    let rows = readings(n, absent);
+    if borrowed {
+        rows.as_slice().into_dataframe().unwrap()
+    } else {
+        rows.into_dataframe().unwrap()
+    }
+}
+
+#[miniextendr(noexport)]
+pub fn flat_optional_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+    use miniextendr_api::FromDataFrame;
+    let rows = Vec::<Reading>::from_dataframe(df).unwrap();
+    #[cfg(feature = "rayon")]
+    let result = rows.into_dataframe_par();
+    #[cfg(not(feature = "rayon"))]
+    let result = rows.into_dataframe();
+    result.unwrap()
+}
+
+#[miniextendr(noexport)]
+pub fn flat_optional_presence(df: miniextendr_api::DataFrame) -> Vec<Option<bool>> {
+    use miniextendr_api::FromDataFrame;
+    Vec::<Reading>::from_dataframe(df)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.observation.map(|obs| obs.details.is_some()))
+        .collect()
+}
+
+#[derive(DataFrameRow)]
+struct Samples {
+    #[dataframe(expand)]
+    values: Vec<i32>,
+}
+
+#[derive(DataFrameRow)]
+struct Series {
+    id: i32,
+    samples: Option<Samples>,
+}
+
+#[miniextendr(noexport)]
+pub fn flat_optional_empty_expansion() -> BuiltDataFrame {
+    use miniextendr_api::FromDataFrame;
+    let df = vec![Series {
+        id: 1,
+        samples: None,
+    }]
+    .into_dataframe()
+    .unwrap();
+    let rows = Vec::<Series>::from_dataframe(*df).unwrap();
+    assert!(rows[0].samples.is_none());
+    df
+}
+
+// endregion
