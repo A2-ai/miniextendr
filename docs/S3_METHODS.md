@@ -1086,19 +1086,18 @@ Trait-impl methods (`impl Trait for Type`) take the same page tags on their
 own wrapper block: `@describeIn`, `@rdname`, `@name`, `@order`, and the
 inheritance tags `@inheritParams`, `@inherit` and `@inheritDotParams`. Their
 prose, `@examples` and other tags are not forwarded, except on env trait
-methods, the `Type$Trait$method` statics of S3 and vctrs classes and the
-`attr(Type, "Trait")$method` statics of S7 classes, which are documented
-like env methods (see
+methods and the `Type$Trait$method` statics of S3 and vctrs classes, which
+are documented like env methods (see
 [Impl-block doc tags](CLASS_SYSTEMS.md#impl-block-doc-tags)). `@describeIn` works
 where that block documents an R function or method: S3 and vctrs instance
 methods (`generic.Type`), S4 instance methods (the block sits on the
 method's own `setMethod()` call, so unlike an inherent S4 method it is
-listed as `generic(Type)`), S4 static methods (`Type_Trait_method()`), and
+listed as `generic(Type)`), S4 and S7 static methods (`Type_Trait_method()`), and
 S7 instance methods through their fast-path shortcut (`Type_method()`). The
 S4 and S7 generics stay on the type page, and on a joined page the S7
 shortcut keeps only the first line of its advisory text, as its title. On
 the trait namespace members (Env and R6 methods, and the static methods of
-S3, vctrs and S7) and on S7 methods with
+S3 and vctrs) and on S7 instance methods with
 `s7(no_shortcut)`, `@describeIn` is a compile error that points at
 `@rdname`. `RangeMeasure for RangeBox` in
 `rpkg/src/rust/shared_param_docs.rs` is the fixture.

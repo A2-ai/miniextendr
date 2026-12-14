@@ -9,7 +9,7 @@
 \alias{CounterTraitS7_custom_get}
 \alias{s7_trait_MatrixCounter_custom_add}
 \alias{CounterTraitS7_custom_add}
-\alias{attr(CounterTraitS7, "MatrixCounter")$default_value}
+\alias{CounterTraitS7_MatrixCounter_default_value}
 \title{CounterTraitS7 S7 Class}
 \usage{
 CounterTraitS7(v, .ptr = NULL)
@@ -19,6 +19,8 @@ CounterTraitS7_get_value(.mx_self, ...)
 CounterTraitS7_custom_get(.mx_self, ...)
 
 CounterTraitS7_custom_add(.mx_self, n, ...)
+
+CounterTraitS7_MatrixCounter_default_value()
 }
 \arguments{
 \item{v}{Initial counter value.}

@@ -362,16 +362,16 @@ five generators previously hand-rolled independently, unified by #1141 / #1219:
 - **S7**: an S7 generic named `s7_trait_<Trait>_<method>` (via `S7::new_generic`),
   plus an optional per-method fast-path shortcut `Type_method(obj)` that bypasses
   `S7::S7_dispatch()` (opt out with `#[miniextendr(s7(no_shortcut))]`). Static
-  methods and consts are assigned into a local env (`.Type__Trait`) attached to
-  the class via `attr()`, and are called as `attr(Type, "Trait")$name()`, which
-  is also their help alias. `Type$Trait$name` does not work: S7's `$` method
-  errors on the class object ("Can't get S7 properties with `$`").
+  methods and constants use the same standalone functions as S4,
+  `Type_Trait_method()` and `Type_Trait_CONST()`. The zero-argument
+  constant wrapper calls Rust on demand, after the package's native library
+  has loaded. S7 class objects have no trait namespace attribute.
 
 `Type` in these names is the class's R name: a trait impl is a separate
 expansion that cannot see the type's `class = "..."`, so it names the class
 through the write-time placeholders resolved from `MX_CLASS_NAMES` (#2266 for
-class references; #2285 for the names built from the class, the S4 flat
-statics, the S7 shortcuts and the S7 local env, via
+class references; #2285 for the names built from the class, the S4 and S7 flat
+statics and the S7 shortcuts, via
 `method_context::class_name`). The `@rdname` page keeps the Rust name (#2144).
 A built name that the class's own impl block also binds is refused when the
 wrappers are written.

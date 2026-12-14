@@ -1404,9 +1404,9 @@ function or sidecar field, with its source position):
   replaced by it.
 - **Two functions of the same name**, such as an S7 shortcut and a sidecar
   accessor or a free function (#991), including two blocks of one type whose
-  S3 methods or static methods get one name, and a trait impl's S7 shortcut
-  or S4 static next to a member of the class's own impl block of that name
-  (both named after the class's R name, #2285).
+  S3 methods or static methods get one name. An S7 trait shortcut or a
+  static trait member on S4 or S7 can also share a name with a member of
+  the class's own impl block. Both use the class's R name (#2285).
 
 Rename the function or method with `r_name = "..."`, or the class with
 `class = "..."`.
@@ -1453,12 +1453,11 @@ class (S3, Env, vctrs), the fallback to the Rust name is quiet
 (`.__MX_CLASS_REF_OR_BARE_<Type>__`).
 
 The R names a trait impl builds from its class take the quiet form too
-(#2285): the S4 trait statics and consts (`Point_Trait_member()`), the S7
-trait shortcuts (`Point_method()`) and the S7 trait namespace variable
-(`.Point__Trait`), in their definitions, `@name` and `@export` lines and every
-use. With `class = "Point"` on `impl RustPoint`, they are named after `Point`,
-as the class's own statics and shortcuts are; a type with no impl block keeps
-its Rust name. Such a name can then be one the class's own impl block also
+(#2285). This applies to S4 and S7 trait statics and constants
+(`Point_Trait_member()`) and S7 trait shortcuts (`Point_method()`) in their
+definitions, `@name` and `@export` lines and every use. With `class = "Point"`
+on `impl RustPoint`, they use `Point`, just like the class's own statics and
+shortcuts. A type with no impl block keeps its Rust name. Such a name can then be one the class's own impl block also
 binds (a static, a shortcut, a sidecar accessor), which the wrapper writer
 refuses (see
 [Names the wrapper writer rejects](#names-the-wrapper-writer-rejects)).
@@ -1603,11 +1602,10 @@ methods, S4 constructors) and is a compile error elsewhere; see the same
 section. Trait-impl methods (`impl Trait for Type`) forward only their
 `@param` lines and these page tags: `@describeIn`, `@rdname`, `@name`,
 `@order`, `@inheritParams`, `@inherit` and `@inheritDotParams`. Env trait
-methods, the `Type$Trait$method` statics of S3 and vctrs classes and the
-`attr(Type, "Trait")$method` statics of S7 classes are documented like env
-methods: every tag but `@title` and a bare `@export` (which would export the
+methods and the `Type$Trait$method` statics of S3 and vctrs classes are
+documented like env methods. Every tag but `@title` and a bare `@export` (which would export the
 member itself) flows through, and their `@param` lines and choice text go into
-a `\describe` list. S4 statics
+a `\describe` list. S4 and S7 statics
 (`Type_Trait_method()`) get `@param` lines, generated ones included. R6
 constructor and instance methods are documented on the class page whatever
 their tags, so they keep the generated line. The one exception is class

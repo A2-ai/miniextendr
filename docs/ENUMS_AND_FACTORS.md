@@ -1154,13 +1154,11 @@ detached from any usage.
 
 Env classes have no usage section for
 their methods, inherent or trait, and neither do the `Type$Trait$method`
-statics of S3 and vctrs classes or the `attr(Type, "Trait")$method` statics
-of S7 classes, so there the text goes into a
+statics of S3 and vctrs classes, so there the text goes into a
 `\describe` list under the method's description instead of an `@param`
-line. Explicit `@param` lines you
-write yourself are preserved verbatim; only missing entries are
-auto-generated. A
-block with `@describeIn`, `@inheritParams`, or an `@rdname` naming another
+line. S4 and S7 trait statics are plain functions and get `@param` lines.
+Explicit `@param` lines are preserved verbatim. The generator fills in only
+missing entries. A block with `@describeIn`, `@inheritParams`, or an `@rdname` naming another
 page gets no generated line: the page it joins or the topic it inherits from
 documents the parameter. On a file-stem page several functions opt into
 (`@rdname <file stem>`) the line is kept only when no function there

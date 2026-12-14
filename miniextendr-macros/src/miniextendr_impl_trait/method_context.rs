@@ -27,9 +27,9 @@ pub(super) fn class_ref(class_system: ClassSystem, type_ident: &syn::Ident) -> S
 }
 
 /// The class part of an R name a trait impl builds from the class of
-/// `type_ident`: the S4 flat statics and consts (`Class_Trait_member`), the
-/// S7 shortcuts (`Class_method`), the S7 local variables (`.Class__Trait`,
-/// `.s7_class_Class`), and the prose of their blocks. The class's R name,
+/// `type_ident` includes the S4 and S7 flat statics and constants
+/// (`Class_Trait_member`), S7 shortcuts (`Class_method`), the S7 local
+/// `.s7_class_Class`, and the prose of their blocks. The class's R name,
 /// resolved when the wrappers are written, else the Rust name, quietly
 /// ([`quiet_class_ref`](crate::r_class_formatter::quiet_class_ref), #2265,
 /// #2285), so a `class = "..."` rename gives `Point_Trait_member()` and
@@ -63,15 +63,9 @@ pub(super) fn trait_namespace_env(
 ///   rather than a shared, unqualified `r6_trait_Trait_m` that aborted
 ///   wrapper-gen via the duplicate-definition guard. `Type` is the class's R
 ///   name ([`trait_namespace_env`]).
-/// - **S4**: flat `Type_Trait_member` standalone name. S4 objects intercept
-///   `$<-`, so `Type$Trait$member` cannot be assigned onto them; the class
-///   component in the flat name keeps it collision-free. `Type` is the
-///   class's R name ([`class_name`], #2285).
-/// - **S7**: `env_var$member`, where `env_var` = [`trait_namespace_env_var`]
-///   (`.Type__Trait`) is a local env attached to `Type` via `attr()` at the end
-///   of the generator. S7 objects also intercept `$<-`, and `$` too, so users
-///   reach the member as [`s7_trait_member_access`]'s
-///   `attr(Type, "Trait")$member`.
+/// - **S4 and S7** use a flat `Type_Trait_member` function because their class
+///   objects intercept `$<-`. The class's R name ([`class_name`], #2285)
+///   distinguishes implementations of the same trait on different types.
 pub(super) fn trait_namespace_target(
     class_system: ClassSystem,
     type_ident: &syn::Ident,
@@ -85,20 +79,15 @@ pub(super) fn trait_namespace_target(
                 trait_namespace_env(class_system, type_ident, trait_name)
             )
         }
-        ClassSystem::S4 => format!("{}_{trait_name}_{member}", class_name(type_ident)),
-        ClassSystem::S7 => {
-            format!(
-                "{}${member}",
-                trait_namespace_env_var(type_ident, trait_name)
-            )
+        ClassSystem::S4 | ClassSystem::S7 => {
+            format!("{}_{trait_name}_{member}", class_name(type_ident))
         }
     }
 }
 
-/// [`trait_namespace_target`] in R code position (the left of `<-`, the
-/// argument of `attr()`). A non-syntactic member (an operator `r_name`, #1475)
-/// is backtick-quoted: `Type$Trait$`[[``, or `` `Type_Trait_[[` `` for S4.
-/// Roxygen `@name` keeps the bare [`trait_namespace_target`] spelling.
+/// [`trait_namespace_target`] in R code position. Quote a non-syntactic
+/// member (an operator `r_name`, #1475) as a single symbol, including the
+/// whole flat name on S4 and S7. Roxygen `@name` keeps the bare spelling.
 pub(super) fn trait_namespace_symbol(
     class_system: ClassSystem,
     type_ident: &syn::Ident,
@@ -106,7 +95,7 @@ pub(super) fn trait_namespace_symbol(
     member: &str,
 ) -> String {
     match class_system {
-        ClassSystem::S4 => crate::naming::r_def_name(&trait_namespace_target(
+        ClassSystem::S4 | ClassSystem::S7 => crate::naming::r_def_name(&trait_namespace_target(
             class_system,
             type_ident,
             trait_name,
@@ -119,32 +108,6 @@ pub(super) fn trait_namespace_symbol(
             &crate::naming::r_def_name(member),
         ),
     }
-}
-
-/// The local environment variable S7 trait wrappers assign members into before
-/// attaching it to the class object via `attr()`, `.Type__Trait` with the
-/// class's R name ([`class_name`], #2285). One owner so
-/// [`trait_namespace_target`]'s S7 arm and the generator's `new.env` / `attr()`
-/// lines can't drift apart.
-pub(super) fn trait_namespace_env_var(type_ident: &syn::Ident, trait_name: &syn::Ident) -> String {
-    format!(".{}__{trait_name}", class_name(type_ident))
-}
-
-/// How R code reaches an S7 trait static or const: `attr(Type, "Trait")$member`,
-/// also the topic alias of its documentation block. The trait namespace is an
-/// attribute of the class object, and `Type$Trait$member` does not reach it:
-/// an S7 class object is a function, and S7's `$` method stops on any S7
-/// object that is not a list or an environment ("Can't get S7 properties with
-/// `$`").
-pub(super) fn s7_trait_member_access(
-    type_ident: &syn::Ident,
-    trait_name: &syn::Ident,
-    member: &str,
-) -> String {
-    format!(
-        "attr({}, \"{trait_name}\")${member}",
-        class_ref(ClassSystem::S7, type_ident)
-    )
 }
 
 /// Pre-computed context for a trait method, mirroring `MethodContext`

@@ -1,9 +1,8 @@
 //! Classes renamed with `class = "..."`, reached from other expansions
 //! (#2265, #2266): a free function's `WrapAs*` return and a trait impl name
 //! the class by its R name, resolved at write time through `MX_CLASS_NAMES`.
-//! So do the names a trait impl builds from the class (#2285): the S4 trait
-//! statics (`RenamedShape_Area_unit()`), the S7 trait shortcuts
-//! (`RenamedPoint_area()`) and the S7 trait namespace (`.RenamedPoint__Area`).
+//! So do the S4 and S7 trait statics (`RenamedShape_Area_unit()` and
+//! `RenamedPoint_Area_unit()`) and the S7 shortcut `RenamedPoint_area()` (#2285).
 
 use crate::class_system_matrix::MatrixCounter;
 use miniextendr_api::{WrapAsR6, WrapAsS3, WrapAsS7, miniextendr};
@@ -136,8 +135,7 @@ pub fn renamed_point_wrapped(x: f64) -> WrapAsS7<RenamedPointS7> {
     WrapAsS7(RenamedPointS7::new(x))
 }
 
-// The shortcut is `RenamedPoint_area()` and the static lives in
-// `attr(RenamedPoint, "Area")`, gathered in `.RenamedPoint__Area`.
+// Both `RenamedPoint_area()` and `RenamedPoint_Area_unit()` use the R class name.
 #[miniextendr(s7)]
 impl Area for RenamedPointS7 {
     fn area(&self) -> f64 {

@@ -609,7 +609,7 @@ fn test_trait_operator_r_names_are_quoted() {
         (ClassSystem::S3, "Foo$Bar$`[[` <- function() {"),
         (ClassSystem::R6, "Foo$Bar$`[[` <- function() {"),
         (ClassSystem::S4, "`Foo_Bar_[[` <- function() {"),
-        (ClassSystem::S7, ".Foo__Bar$`[[` <- function() {"),
+        (ClassSystem::S7, "`Foo_Bar_[[` <- function() {"),
     ] {
         let mut method = make_test_method("make", false);
         method.r_name = Some("[[".to_string());
@@ -1871,14 +1871,9 @@ fn env_trait_method_body_follows_suppression() {
     );
 }
 
-/// A static trait method of S3, vctrs and S7 is a namespace member without
-/// `\usage` (`Type$Trait$method`; `attr(Type, "Trait")$method` on S7, whose
-/// class object is a closure): after its intro line (the block's
-/// title) it gets the lead-in and the choice item. An S4 static documents
-/// the plain function `Foo_Bar_pick`, so it gets `@param` lines instead: the
-/// author's, then a filler for each other formal. A static without formals
-/// or tags keeps today's block, and an S4 `@describeIn` static gets no intro
-/// line and no filler.
+/// S3 and vctrs statics are namespace members without `\usage`. S4 and S7
+/// statics are plain functions. Their blocks get `@param` lines for all
+/// formals unless the topic they join documents the parameters.
 #[test]
 fn static_trait_methods_document_their_arguments() {
     let namespace_block = |intro: &str, name: &str| {
@@ -1896,11 +1891,6 @@ fn static_trait_methods_document_their_arguments() {
     for (class_system, def, name) in [
         (ClassSystem::S3, "Foo$Bar$pick <- ", "Foo$Bar$pick"),
         (ClassSystem::Vctrs, "Foo$Bar$pick <- ", "Foo$Bar$pick"),
-        (
-            ClassSystem::S7,
-            ".Foo__Bar$pick <- ",
-            "attr(Foo, \"Bar\")$pick",
-        ),
     ] {
         let r = page_tag_wrapper(class_system, &[static_choice_trait_method(&[])]).unwrap();
         assert_eq!(
@@ -1911,24 +1901,26 @@ fn static_trait_methods_document_their_arguments() {
         assert!(!r.contains("#' @param"), "{class_system:?}: got:\n{r}");
     }
 
-    let r = page_tag_wrapper(ClassSystem::S4, &[static_choice_trait_method(&[])]).unwrap();
-    assert_eq!(
-        block_above(&r, "Foo_Bar_pick <- "),
-        [
-            "#' Static trait method Bar::pick() for Foo",
-            "#' @name Foo_Bar_pick",
-            "#' @rdname Foo",
-            LEVEL_DOC,
-            "#' @param n (undocumented)",
-            "#' @export",
-        ],
-        "got:\n{r}"
-    );
-    assert!(!r.contains("\\describe"), "got:\n{r}");
-    // roxygen2 reads the block after `@importFrom` as one with it (a blank
-    // line does not end a block): the import would swallow the static's
-    // intro line, so a static-only impl emits none.
-    assert!(!r.contains("@importFrom"), "got:\n{r}");
+    for system in [ClassSystem::S4, ClassSystem::S7] {
+        let r = page_tag_wrapper(system, &[static_choice_trait_method(&[])]).unwrap();
+        assert_eq!(
+            block_above(&r, "Foo_Bar_pick <- "),
+            [
+                "#' Static trait method Bar::pick() for Foo",
+                "#' @name Foo_Bar_pick",
+                "#' @rdname Foo",
+                LEVEL_DOC,
+                "#' @param n (undocumented)",
+                "#' @export",
+            ],
+            "got:\n{r}"
+        );
+        assert!(!r.contains("\\describe"), "got:\n{r}");
+        // roxygen2 reads the block after `@importFrom` as one with it (a blank
+        // line does not end a block): the import would swallow the static's
+        // intro line, so a static-only impl emits none.
+        assert!(!r.contains("@importFrom"), "got:\n{r}");
+    }
     let with_instance = page_tag_wrapper(
         ClassSystem::S4,
         &[choice_trait_method(), static_choice_trait_method(&[])],
@@ -1968,11 +1960,12 @@ fn static_trait_methods_document_their_arguments() {
         ),
         (
             ClassSystem::S7,
-            ".Foo__Bar$make <- ",
+            "Foo_Bar_make <- ",
             &[
-                "#' Static trait method Bar::make()",
-                "#' @name attr(Foo, \"Bar\")$make",
+                "#' Static trait method Bar::make() for Foo",
+                "#' @name Foo_Bar_make",
                 "#' @rdname Foo",
+                "#' @export",
             ][..],
         ),
         (
@@ -2259,7 +2252,7 @@ fn test_tpie_self_return_rewrapped() {
 /// S7 class object and a `Self` return carry the class placeholder. It is the
 /// quiet one where any string is a class (S3, Env, vctrs), the loud one where
 /// the class object must exist (R6, S7, S4). The names built from the class
-/// (S4 flat statics, the S7 local namespace) carry the quiet one (#2285, see
+/// (S4 and S7 flat statics) carry the quiet one (#2285, see
 /// `trait_wrappers_build_names_from_the_class_name`). The C symbols, the
 /// `@rdname` page and the header keep the Rust name.
 #[test]
@@ -2333,9 +2326,8 @@ fn trait_wrappers_name_the_class_through_the_registry() {
         &[
             &format!(".s7_class_{QUIET} <- {LOUD}"),
             &format!("{CTOR}(.ptr = .val)"),
-            &format!("attr({LOUD}, \"Bar\") <- .{QUIET}__Bar"),
-            &format!("#' @name attr({LOUD}, \"Bar\")$make"),
-            &format!(".{QUIET}__Bar$make <- function() {{"),
+            &format!("{QUIET}_Bar_make <- function() {{"),
+            &format!("#' @name {QUIET}_Bar_make"),
         ],
     );
 }
@@ -2343,12 +2335,11 @@ fn trait_wrappers_name_the_class_through_the_registry() {
 /// The R names a trait impl builds from its class take the class's R name
 /// through the quiet placeholder, which the wrapper writer resolves through
 /// `MX_CLASS_NAMES` (the Rust name on a miss), so a `class = "..."` rename
-/// gives `Point_Bar_make()` and `Point_dup()` (#2285): the S4 flat statics
+/// gives `Point_Bar_make()` and `Point_dup()` (#2285): the S4 and S7 flat statics
 /// and consts (definition, `@name`, the intro line), the S7 shortcuts
-/// (definition, `@name`, the advisory and `.mx_self` prose) and the S7 local
-/// variables (`.Class__Bar`, `.s7_class_Class`) at their definition and every
-/// use. No Rust-named member name is left; the `@rdname` page and the header
-/// keep the Rust name (#2144).
+/// (definition, `@name`, the advisory and `.mx_self` prose) and the S7 class variable
+/// (`.s7_class_Class`) at its definition and every use. The `@rdname` page and
+/// the header keep the Rust name (#2144).
 #[test]
 fn trait_wrappers_build_names_from_the_class_name() {
     const QUIET: &str = ".__MX_CLASS_REF_OR_BARE_Foo__";
@@ -2424,10 +2415,11 @@ fn trait_wrappers_build_names_from_the_class_name() {
             format!("#' @param .mx_self A `{QUIET}` object."),
             format!("#' @name {QUIET}_dup"),
             format!("{QUIET}_dup <- function(.mx_self, ...) {{"),
-            format!(".{QUIET}__Bar <- new.env(parent = emptyenv())"),
-            format!(".{QUIET}__Bar$make <- function() {{"),
-            format!(".{QUIET}__Bar$MAX <- function() {{"),
-            format!("attr(.__MX_CLASS_REF_Foo__, \"Bar\") <- .{QUIET}__Bar"),
+            format!("#' @name {QUIET}_Bar_make"),
+            format!("{QUIET}_Bar_make <- function() {{"),
+            format!("`{QUIET}_Bar_[[` <- function() {{"),
+            format!("#' @name {QUIET}_Bar_MAX"),
+            format!("{QUIET}_Bar_MAX <- function() {{"),
             "# S7 trait methods for Foo implementing Bar".to_string(),
         ],
     );
@@ -2462,31 +2454,42 @@ fn trait_self_wrap_uses_the_markers_class_system() {
 }
 // endregion
 
-/// S7 statics and consts live in an env attached to the class object with
-/// `attr()`. S7's `$` stops on the class object, so their topic names the
-/// access that works, `attr(Foo, "Bar")$member`, not `Foo$Bar$member`.
+/// Static-only S7 impls have no class mutation or instance dispatch setup.
+/// Constants and statics obey the same visibility settings.
 #[test]
-fn test_s7_statics_documented_as_attr_access() {
+fn s7_trait_static_visibility() {
     let consts = [TraitConst {
         ident: format_ident!("MAX"),
         ty: syn::parse_quote!(i32),
     }];
-    let s7 = render_trait_r_wrapper(
-        &format_ident!("Foo"),
-        &format_ident!("Bar"),
-        &[make_test_method("make", false)],
-        &consts,
-        opts(ClassSystem::S7, false, false, false),
-    )
-    .unwrap();
-    for name in ["make", "MAX"] {
-        assert!(
-            s7.contains(&format!("#' @name attr(Foo, \"Bar\")${name}\n")),
-            "got:\n{s7}"
-        );
+    for (internal, noexport) in [(false, false), (true, false), (false, true)] {
+        let r = render_trait_r_wrapper(
+            &format_ident!("Foo"),
+            &format_ident!("Bar"),
+            &[make_test_method("make", false)],
+            &consts,
+            opts(ClassSystem::S7, false, internal, noexport),
+        )
+        .unwrap();
+        for name in ["make", "MAX"] {
+            assert!(
+                r.contains(&format!("Foo_Bar_{name} <- function() {{")),
+                "{r}"
+            );
+            assert!(r.contains(&format!("# Bar::{name}\n")), "{r}");
+            assert_eq!(
+                r.contains(&format!("#' @name Foo_Bar_{name}\n")),
+                !noexport,
+                "{r}"
+            );
+        }
+        let exports = if internal || noexport { 0 } else { 2 };
+        assert_eq!(r.matches("#' @export").count(), exports, "{r}");
+        assert_eq!(r.contains("#' @keywords internal"), internal, "{r}");
+        for absent in ["attr(Foo", ".Foo__Bar", "new.env(", ".s7_class_"] {
+            assert!(!r.contains(absent), "{r}");
+        }
     }
-    assert!(!s7.contains("Foo$Bar$"), "got:\n{s7}");
-    assert!(s7.contains("attr(Foo, \"Bar\") <- .Foo__Bar"), "got:\n{s7}");
 }
 
 /// A method-level `/// @rdname other` on a trait-impl method moves that
@@ -2739,7 +2742,7 @@ fn block_above<'a>(r: &'a str, anchor: &str) -> Vec<&'a str> {
 /// A method-level `@describeIn` lists the method's own block in the
 /// destination's "Functions" section wherever that block documents an R
 /// function or method: S3 / vctrs instance methods (`generic.Foo`), S4
-/// instance methods (`setMethod()`), S4 statics (`Foo_Bar_make`) and the S7
+/// instance methods (`setMethod()`), S4 and S7 statics (`Foo_Bar_make`) and the S7
 /// shortcut (`Foo_value`). The block then carries the author's (wrapped) tag
 /// but no generated `@name` / `@rdname` / structural title, which roxygen2
 /// rejects next to it, sorts after the topic's block, and leaves `x` / `...`
@@ -2769,7 +2772,11 @@ fn test_trait_method_describe_in_routes_own_block() {
                 "Foo_Bar_make <- ",
             ],
         ),
-        (ClassSystem::S7, vec![inst.clone()], vec!["Foo_value <- "]),
+        (
+            ClassSystem::S7,
+            vec![inst, stat],
+            vec!["Foo_value <- ", "Foo_Bar_make <- "],
+        ),
     ];
     for (class_system, methods, anchors) in cases {
         let r = page_tag_wrapper(class_system, &methods).unwrap();
@@ -2803,7 +2810,7 @@ fn test_trait_method_describe_in_routes_own_block() {
                 .count();
             // S7 keeps the advisory's first line: the block's title, inert on
             // the destination (the topic's block comes first).
-            let expected_prose = usize::from(matches!(class_system, ClassSystem::S7));
+            let expected_prose = usize::from(anchor == "Foo_value <- ");
             assert_eq!(prose, expected_prose, "{class_system:?}: got:\n{r}");
         }
         if matches!(class_system, ClassSystem::S3 | ClassSystem::Vctrs) {
@@ -2828,7 +2835,7 @@ fn test_trait_method_describe_in_routes_own_block() {
 }
 
 /// Where the method's own block is a `Type$Trait$method` namespace member
-/// (every static method except S4's, and Env / R6 instance methods), or an S7
+/// (Env, R6, S3 and vctrs statics, and Env / R6 instance methods), or an S7
 /// instance method has no shortcut, roxygen2 has no object to list, so
 /// `@describeIn` is a compile error naming `@rdname`.
 #[test]
@@ -2856,7 +2863,6 @@ fn test_trait_method_describe_in_rejected_without_listable_object() {
             &stat,
             "vctrs trait static method `make`:",
         ),
-        (ClassSystem::S7, &stat, "S7 trait static method `make`:"),
         (
             ClassSystem::S7,
             &no_shortcut,
@@ -2896,7 +2902,7 @@ fn test_trait_method_describe_in_rejected_without_listable_object() {
 /// `@order` replaces `@order NaN`, and `@inheritParams` / `@inherit` /
 /// `@inheritDotParams` are forwarded verbatim (roxygen2 fills the arguments
 /// the page leaves undocumented). The prose reaches the blocks without
-/// `\usage` (the Env, S3 and S7 namespace statics) and no other block.
+/// `\usage` (the Env and S3 namespace statics) and no other block.
 #[test]
 fn test_trait_method_forwards_author_page_tags() {
     let mut method = make_test_method("make", false);
@@ -2914,7 +2920,7 @@ fn test_trait_method_forwards_author_page_tags() {
         (ClassSystem::R6, "Foo$Bar$make"),
         (ClassSystem::S3, "Foo$Bar$make"),
         (ClassSystem::S4, "Foo_Bar_make"),
-        (ClassSystem::S7, "attr(Foo, \"Bar\")$make"),
+        (ClassSystem::S7, "Foo_Bar_make"),
     ] {
         let r = page_tag_wrapper(class_system, std::slice::from_ref(&method)).unwrap();
         for tag in &method.doc_tags[1..] {
@@ -2928,10 +2934,7 @@ fn test_trait_method_forwards_author_page_tags() {
             !r.contains(&format!("#' @name {generated_name}\n")),
             "got:\n{r}"
         );
-        let prose = usize::from(matches!(
-            class_system,
-            ClassSystem::Env | ClassSystem::S3 | ClassSystem::S7
-        ));
+        let prose = usize::from(matches!(class_system, ClassSystem::Env | ClassSystem::S3));
         assert_eq!(
             r.matches("#' @description Kept on namespace members.\n")
                 .count(),
