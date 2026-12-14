@@ -3575,12 +3575,14 @@ const FIELD_AT_HELPER: &str = r#"# Internal helper for selecting a field by posi
 pub(crate) const ARG_CHECK_HELPERS: [&str; 3] =
     [ARG_ERROR_HELPER, MATCH_ARG_SEVERAL_HELPER, MATCH_ARG_HELPER];
 
+/// A choice read from an option changes only the message label (#2254).
 /// R-side checks raise the conversion condition a Rust conversion would raise,
 /// with the same package classes, `kind` and `param`. Callers may supply the
 /// author's message and a caller call, an S3 frame, or NULL for `call = none`.
 #[cfg(not(target_arch = "wasm32"))]
 const ARG_ERROR_HELPER: &str = r#"# Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what)) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = NULL, label = NULL) {
+  if (is.null(message)) message <- if (is.null(label)) sprintf("'%s' %s", param, what) else sprintf("%s %s", label, what)
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
   stop(structure(
     list(message = message, call = call, kind = "conversion", param = param),
@@ -3663,17 +3665,17 @@ const DOTS_CHECK_HELPER: &str = r#"# Internal helper for reporting unused argume
 #[cfg(not(target_arch = "wasm32"))]
 const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
     r#"# Internal helper for matching every choice and reporting the first invalid element.
-.miniextendr_match_arg_several <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
+.miniextendr_match_arg_several <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "", label = NULL) {
   if (is.null(arg)) return(choices)
   if (is.factor(arg)) arg <- as.character(arg)
   if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) ""#,
     crate::match_arg::match_arg_wording!(is_na),
     r#"" else ""#,
     crate::match_arg::match_arg_wording!(not_character),
-    r#"", call)
+    r#"", call, label = label)
   if (length(arg) == 0L) .miniextendr_arg_error(arg_name, ""#,
     crate::match_arg::match_arg_wording!(empty_several),
-    r#"", call)
+    r#"", call, label = label)
   if (!is.null(aliases)) {
     a <- match(arg, names(aliases))
     arg[!is.na(a)] <- aliases[a[!is.na(a)]]
@@ -3682,11 +3684,11 @@ const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
   bad <- which(is.na(i) | i == 0L)
   if (anyNA(arg[bad])) .miniextendr_arg_error(arg_name, ""#,
     crate::match_arg::match_arg_wording!(is_na),
-    r#"", call)
+    r#"", call, label = label)
   if (length(bad)) {
     .miniextendr_arg_error(arg_name, sprintf("element %d (\"%s\") "#,
     crate::match_arg::match_arg_wording!(not_a_choice),
-    r#" %s%s", bad[[1L]], arg[[bad[[1L]]]], paste(dQuote(choices, FALSE), collapse = ", "), listed), call)
+    r#" %s%s", bad[[1L]], arg[[bad[[1L]]]], paste(dQuote(choices, FALSE), collapse = ", "), listed), call, label = label)
   }
   choices[i]
 }
@@ -3701,29 +3703,29 @@ const MATCH_ARG_SEVERAL_HELPER: &str = concat!(
 #[cfg(not(target_arch = "wasm32"))]
 const MATCH_ARG_HELPER: &str = concat!(
     r#"# Internal helper for matching one choice and attributing errors to the wrapper.
-.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
+.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "", label = NULL) {
   if (is.null(arg)) return(choices[[1L]])
   if (is.factor(arg)) arg <- as.character(arg)
   if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) ""#,
     crate::match_arg::match_arg_wording!(is_na),
     r#"" else ""#,
     crate::match_arg::match_arg_wording!(not_character),
-    r#"", call)
+    r#"", call, label = label)
   if (identical(arg, choices)) return(arg[[1L]])
   if (length(arg) != 1L) .miniextendr_arg_error(arg_name, if (anyNA(arg) && !pmatch(NA_character_, choices, nomatch = 0L)) ""#,
     crate::match_arg::match_arg_wording!(is_na),
     r#"" else ""#,
     crate::match_arg::match_arg_wording!(not_scalar),
-    r#"", call)
+    r#"", call, label = label)
   if (!is.null(aliases) && !is.na(a <- match(arg, names(aliases)))) return(aliases[[a]])
   i <- pmatch(arg, choices, nomatch = 0L, duplicates.ok = TRUE)
   if (is.na(i) || i == 0L) {
     if (is.na(arg)) .miniextendr_arg_error(arg_name, ""#,
     crate::match_arg::match_arg_wording!(is_na),
-    r#"", call)
+    r#"", call, label = label)
     .miniextendr_arg_error(arg_name, sprintf(""#,
     crate::match_arg::match_arg_wording!(not_a_choice),
-    r#" %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call)
+    r#" %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call, label = label)
   }
   choices[[i]]
 }

@@ -100,7 +100,7 @@ impl RAssertion {
     /// helper's default, the wrapper's own call (what `stopifnot()` reported);
     /// a `call = caller` wrapper passes `.mx_call` (#1548). Next to a named
     /// `message` the call is named too: positionally it would bind to `what`.
-    fn to_guard(&self, call: Option<&str>) -> String {
+    fn to_guard(&self, call: Option<&str>, has_option: bool) -> String {
         let condition = if self.type_predicate {
             self.condition.clone()
         } else {
@@ -108,7 +108,10 @@ impl RAssertion {
         };
         match &self.message {
             None => {
-                let call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
+                let mut call_arg = call.map(|c| format!(", {c}")).unwrap_or_default();
+                if has_option {
+                    call_arg.push_str(&format!(", label = .mx_option_{}", self.param));
+                }
                 format!(
                     "if (!{condition}) .miniextendr_arg_error(\"{}\", \"{}\"{})",
                     self.param, self.requirement, call_arg
@@ -1390,7 +1393,7 @@ pub struct FallbackParam {
 pub struct PreconditionOutput {
     /// The checks, in parameter order: each parameter's NA check, its class
     /// checks, then its type checks ([`ExplicitChecks`]). Rendered by
-    /// [`PreconditionOutput::guards`].
+    /// [`PreconditionOutput::guards_with_options`].
     assertions: Vec<RAssertion>,
     /// Parameters with unknown custom types that were not prechecked.
     #[allow(dead_code)] // Read in tests
@@ -1398,16 +1401,45 @@ pub struct PreconditionOutput {
 }
 
 impl PreconditionOutput {
-    /// One guard line per check, raising an argument error through
-    /// `.miniextendr_arg_error` when it fails (#1591); empty when there is
-    /// nothing to check.
+    /// Read any configured choice options, then one guard per check.
+    /// A failed check raises through `.miniextendr_arg_error` (#1591).
     ///
     /// `call` is the call every failure is attributed to: `None` for the
     /// wrapper's own call (the helper's default, the call `stopifnot()`
     /// reported), or `.mx_call` for a `call = caller` wrapper, which binds the
     /// caller's matched call before the checks run (#1548).
+    pub fn guards_with_options(
+        &self,
+        call: Option<&str>,
+        options: &[(String, String)],
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        // Force neither an omitted formal nor an option for an explicit value.
+        // An unset option must not assign the formal: missing() still matters
+        // to Missing<T>, and an explicit NULL can differ from omission.
+        for (param, key) in options {
+            let option = r_string_escape(key);
+            let name = r_string_escape(&crate::naming::r_namespace_name(key));
+            // The value is temporary. Keep the label (or NULL) per formal
+            // so several choice parameters can use independent options.
+            lines.push(format!(
+                ".mx_option <- if (missing({param}) || is.null({param})) base::getOption(\"{option}\")"
+            ));
+            lines.push(format!(
+                ".mx_option_{param} <- if (!is.null(.mx_option)) {{ {param} <- .mx_option; \"`options({name})`\" }}"
+            ));
+        }
+        lines.extend(
+            self.assertions
+                .iter()
+                .map(|a| a.to_guard(call, options.iter().any(|(param, _)| param == &a.param))),
+        );
+        lines
+    }
+
+    #[cfg(test)]
     pub fn guards(&self, call: Option<&str>) -> Vec<String> {
-        self.assertions.iter().map(|a| a.to_guard(call)).collect()
+        self.guards_with_options(call, &[])
     }
 }
 
@@ -1445,7 +1477,7 @@ fn needs_fallback(ty: &syn::Type) -> bool {
 /// Build precondition checks for a function's parameters.
 ///
 /// Returns the checks for known types (render them with
-/// [`PreconditionOutput::guards`]) and the parameters with unknown custom
+/// [`PreconditionOutput::guards_with_options`]) and the parameters with unknown custom
 /// types (`fallback_params`). The guards read:
 /// ```r
 /// if (!is.integer(a)) .miniextendr_arg_error("a", "must be integer")

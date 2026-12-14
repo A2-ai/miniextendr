@@ -1068,8 +1068,13 @@ impl CallAttribution {
             Some(placeholder) => format!(", {placeholder}"),
             None => String::new(),
         };
+        let label = if attrs.option.is_some() {
+            format!(", label = .mx_option_{param}")
+        } else {
+            String::new()
+        };
         let statement =
-            format!("{param} <- {helper}({param}, {choices}, \"{param}\"{call}{aliases})");
+            format!("{param} <- {helper}({param}, {choices}, \"{param}\"{call}{label}{aliases})");
         let mut guards = Vec::new();
         if attrs.omittable {
             // The formal itself reads as omitted too (#2152), as the flag
@@ -1102,7 +1107,13 @@ impl CallAttribution {
         if guards.is_empty() {
             statement
         } else {
-            format!("if ({}) {statement}", guards.join(" && "))
+            let mut guard = guards.join(" && ");
+            // An option supplies a choice, even for Either or Option.
+            // Their other arm and plain-NA shortcut are for direct input.
+            if attrs.option.is_some() && (attrs.either_noun.is_some() || attrs.optional) {
+                guard = format!("!is.null(.mx_option_{param}) || ({guard})");
+            }
+            format!("if ({guard}) {statement}")
         }
     }
 
@@ -1132,10 +1143,13 @@ impl CallAttribution {
     ) -> Vec<String> {
         let mut lines = Vec::new();
         if attrs.reads_formal_as_absent() {
-            lines.push(format!(
-                "{} <- missing({param}) || identical({param}, {choices})",
-                absent_flag(param)
-            ));
+            let mut absent = format!("missing({param}) || identical({param}, {choices})");
+            if attrs.option.is_some() {
+                // A supplied option is a selection, even if it equals the
+                // entire formal (notably a single-choice list).
+                absent = format!("is.null(.mx_option_{param}) && ({absent})");
+            }
+            lines.push(format!("{} <- {absent}", absent_flag(param)));
         }
         lines.push(self.match_arg_statement(param, choices, aliases, attrs));
         lines

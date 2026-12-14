@@ -313,20 +313,16 @@ pub(crate) fn match_arg_skip_set(
         .collect()
 }
 
-/// Build the R-side precondition guard lines for a parameter list, given
-/// its per-param map (match_arg/choices skips, `inherits` / `not_inherits` /
-/// `no_na` checks, each parameter's own `preconditions` decision), whether
-/// `coerce` is active
-/// for the whole method, and the method's and impl block's `preconditions` /
-/// `no_preconditions` (`method_level`, `impl_level`). Each parameter keeps
-/// its type-derived checks as `crate::r_preconditions::resolve_type_checks`
-/// decides, under the crate default and the `no-preconditions-default`
-/// feature; the named checks stay either way.
+/// Read any choice options before checking the supplied values. A choice
+/// skips its type-derived checks. The explicit class and NA checks still
+/// apply. For other parameters, `crate::r_preconditions::resolve_type_checks`
+/// combines the per-parameter decision with the method, impl and crate
+/// settings and the `no-preconditions-default` feature.
 ///
 /// Neither impl methods nor trait methods carry a per-param `coerce` flag
 /// (only function-wide `coerce`, see `ParsedMethod::per_param` docs), so
 /// `coerce_params` is always empty here. `call` is the call every failing
-/// guard is attributed to (`PreconditionOutput::guards`): `None` for the
+/// guard is attributed to (`PreconditionOutput::guards_with_options`): `None` for the
 /// method's own frame, `environment()` for an S3 method (#1851). Shared by
 /// `MethodContext::precondition_checks`,
 /// `TraitMethodContext::precondition_checks` and the R6 active-binding
@@ -355,7 +351,10 @@ pub(crate) fn build_method_precondition_checks(
         formals,
     };
     crate::r_preconditions::build_precondition_checks(inputs, &match_arg_skip_set(per_param), &opts)
-        .guards(call)
+        .guards_with_options(
+            call,
+            &crate::miniextendr_fn::choice_options(inputs, per_param, &opts.formals),
+        )
 }
 
 /// Effective R-formal defaults for a method.
