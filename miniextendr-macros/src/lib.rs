@@ -3322,6 +3322,9 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///   `f64` values). A shared enum column uses the setting across variants, even in split output.
 /// - `#[dataframe(skip)]` — omit this field from the DataFrame
 /// - `#[dataframe(rename = "col")]` — custom column name
+/// - `#[dataframe(flatten)]` — merge a nested row's columns without a prefix. Use this
+///   attribute alone. The names must be distinct from sibling columns and the tag.
+///   An expanded field reserves all its positive, one-based column suffixes.
 /// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type.
 ///   The resolved type must implement `DataFrameDateTime`.
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)

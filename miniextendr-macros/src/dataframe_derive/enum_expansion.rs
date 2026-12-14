@@ -236,6 +236,7 @@ pub(super) fn derive_enum_dataframe(
                                 }
                                 resolved.push(EnumResolvedField::Struct(Box::new(
                                     EnumStructFieldData {
+                                        bare: fa.flatten,
                                         base_name: col_name_str,
                                         binding: binding.clone(),
                                         rust_name: rust_name.clone(),
@@ -300,7 +301,9 @@ pub(super) fn derive_enum_dataframe(
                         .collect();
 
                     for r in &resolved {
-                        if let EnumResolvedField::Struct(struct_data) = r {
+                        if let EnumResolvedField::Struct(struct_data) = r
+                            && !struct_data.bare
+                        {
                             // Use hardcoded "variant" for the sibling check — this is the
                             // default inner tag. The inner-payload collision for non-default
                             // tags is caught by assert_no_payload_field_collision below.
@@ -486,6 +489,7 @@ pub(super) fn derive_enum_dataframe(
                                 }
                                 resolved.push(EnumResolvedField::Struct(Box::new(
                                     EnumStructFieldData {
+                                        bare: fa.flatten,
                                         base_name: col_name_str,
                                         binding,
                                         rust_name,
@@ -692,6 +696,7 @@ pub(super) fn derive_enum_dataframe(
 
     // region: Collect struct fields (for bespoke into_data_frame flatten)
     struct EnumStructCol {
+        bare: bool,
         /// Companion struct field name (matches base_name in registry).
         df_field: syn::Ident,
         /// Column prefix (same as df_field, used to prefix inner col names).
@@ -705,11 +710,18 @@ pub(super) fn derive_enum_dataframe(
 
     for vi in &variant_infos {
         for erf in &vi.fields {
-            if let EnumResolvedField::Struct(data) = erf
-                && !struct_col_index.contains_key(&data.base_name)
-            {
-                struct_col_index.insert(data.base_name.clone(), true);
+            if let EnumResolvedField::Struct(data) = erf {
+                if let Some(bare) = struct_col_index.insert(data.base_name.clone(), data.bare) {
+                    if bare != data.bare {
+                        return Err(syn::Error::new_spanned(
+                            &data.rust_name,
+                            "shared nested fields must agree on `#[dataframe(flatten)]` across variants",
+                        ));
+                    }
+                    continue;
+                }
                 struct_cols.push(EnumStructCol {
+                    bare: data.bare,
                     df_field: crate::naming::name_ident(&data.base_name),
                     base_name: data.base_name.clone(),
                     inner_ty: data.inner_ty.clone(),
@@ -1020,7 +1032,7 @@ pub(super) fn derive_enum_dataframe(
                 .iter()
                 .map(|sc| {
                     let column = col(&sc.df_field);
-                    let base_name_str = &sc.base_name;
+                    let name = super::nested_column_name(&sc.base_name, sc.bare);
                     let inner_ty = &sc.inner_ty;
                     quote! {
                         {
@@ -1046,7 +1058,7 @@ pub(super) fn derive_enum_dataframe(
                             // preserving the source column's SEXPTYPE and attributes (a factor
                             // stays a factor).
                             for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                                let __prefixed = ::std::format!("{}_{}", #base_name_str, __inner_col_name);
+                                let __prefixed = #name;
                                 let __scattered = __scope.protect_raw(
                                     ::miniextendr_api::convert::scatter_column(
                                         __inner_col_sexp,
@@ -1196,6 +1208,7 @@ pub(super) fn derive_enum_dataframe(
     };
     let sibling_collision_assertions: Vec<TokenStream> = struct_cols
         .iter()
+        .filter(|sc| !sc.bare)
         .map(|sc| {
             let inner_ty = &sc.inner_ty;
             let base_str = &sc.base_name;
@@ -2096,6 +2109,17 @@ pub(super) fn derive_enum_dataframe(
                 }
             }
         }
+        let (columns, assertion) = super::frame_columns(
+            attrs.tag.as_deref(),
+            columns
+                .iter()
+                .filter(|c| c.kind != ColumnKind::Struct)
+                .map(|c| ident_name(&c.col_name)),
+            auto_expand_cols.iter().map(|ac| ac.base_name.clone()),
+            struct_cols
+                .iter()
+                .map(|sc| (sc.base_name.as_str(), &sc.inner_ty, sc.bare)),
+        );
         let tag_str = attrs.tag.as_deref().unwrap_or("");
         quote! {
             impl #impl_generics ::miniextendr_api::markers::DataFramePayloadFields
@@ -2103,7 +2127,9 @@ pub(super) fn derive_enum_dataframe(
             {
                 const FIELDS: &'static [&'static str] = &[#(#field_names),*];
                 const TAG: &'static str = #tag_str;
+                const COLUMNS: &'static [::miniextendr_api::markers::FrameColumn<'static>] = #columns;
             }
+            #assertion
         }
     };
 
@@ -2361,10 +2387,10 @@ pub(super) fn derive_enum_dataframe(
         #row_methods
         #split_method
         #marker_impl
-        #payload_fields_impl
         #datarow_convert_impl
         #borrow_impl
         #(#struct_assertions)*
+        #payload_fields_impl
         #(#datetime_assertions)*
         #(#payload_collision_assertions)*
         #(#sibling_collision_assertions)*
@@ -2912,7 +2938,7 @@ fn generate_split_method(
                             // this variant so no scatter is needed.
                             EnumResolvedField::Struct(data) => {
                                 let buf = format_ident!("__s_{}_{}", snake, data.base_name);
-                                let base_str = &data.base_name;
+                                let name = super::nested_column_name(&data.base_name, data.bare);
                                 let inner_ty = &data.inner_ty;
                                 vec![quote! {
                                     {
@@ -2924,7 +2950,7 @@ fn generate_split_method(
                                             &__scope,
                                         );
                                         for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                                            let __prefixed = ::std::format!("{}_{}", #base_str, __inner_col_name);
+                                            let __prefixed = #name;
                                             #pairs_var.push((__prefixed, __inner_col_sexp));
                                         }
                                     }
@@ -3580,7 +3606,7 @@ fn build_enum_reader(
             {
                 let inner_ty = &data.inner_ty;
                 let base = &data.base_name;
-                let prefix_lit = format!("{}_", data.base_name);
+                let (prefix_lit, belongs, strip) = super::nested_reader(base, inner_ty, data.bare);
                 let vec_var = format_ident!("__sf_{}", data.base_name.replace('-', "_"));
 
                 // Collect the variant names that contribute this field (for the mask).
@@ -3619,9 +3645,9 @@ fn build_enum_reader(
                                 }
                             };
                             let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
-                                __names.iter(), |__n| __n.starts_with(__prefix).then_some(__n.as_str()),
+                                __names.iter(), |__n| (#belongs).then_some(__n.as_str()),
                             ));
-                            if __sel.is_empty() {
+                            if __sel.is_empty() && !__prefix.is_empty() {
                                 return ::core::result::Result::Err(::std::format!(
                                     "struct column `{}`: no columns with prefix `{}` found",
                                     #base, __prefix
@@ -3636,7 +3662,7 @@ fn build_enum_reader(
                             // the next step's allocations and the recursive read.
                             let __sub_dense = __view
                                 .select(&__sel)
-                                .strip_prefix(__prefix)
+                                #strip
                                 .select_rows(&__present_indices);
                             let __out = match <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(*__sub_dense) {
                                 ::core::option::Option::Some(::core::result::Result::Ok(__v)) => __v,

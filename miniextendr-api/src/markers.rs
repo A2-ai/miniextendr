@@ -101,9 +101,112 @@ pub trait DataFramePayloadFields {
     const FIELDS: &'static [&'static str];
     /// Value of `#[dataframe(tag = "...")]` on this type, or `""` if absent.
     const TAG: &'static str;
+    /// All written columns, including nested rows and expanded families.
+    const COLUMNS: &'static [FrameColumn<'static>];
 }
 
 // region: const-eval collision helper
+
+/// Names written by one field of a derived frame. A nested prefix includes
+/// its separator and is empty for `#[dataframe(flatten)]`. The shape is shared
+/// by compile-time collision checks and the reader's sub-frame selection.
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub enum FrameColumn<'a> {
+    Name(&'a str),
+    Expanded(&'a str),
+    Nested(&'a str, &'a [Self]),
+}
+
+impl<'a> FrameColumn<'a> {
+    const fn prefix(self) -> &'a [u8] {
+        match self {
+            Self::Name(s) | Self::Expanded(s) | Self::Nested(s, _) => s.as_bytes(),
+        }
+    }
+
+    /// Compare a pair of column paths without allocating a joined name.
+    /// Descending into a nested row consumes just its prefix on the other
+    /// side. An auto-expanded column reserves its positive decimal suffixes.
+    const fn overlaps(self, other: Self, mut i: usize, mut j: usize) -> bool {
+        let a = self.prefix();
+        let b = other.prefix();
+        while i < a.len() && j < b.len() {
+            if a[i] != b[j] {
+                return false;
+            }
+            i += 1;
+            j += 1;
+        }
+        if i == a.len()
+            && let Self::Nested(_, children) = self
+        {
+            let mut k = 0;
+            while k < children.len() {
+                if children[k].overlaps(other, 0, j) {
+                    return true;
+                }
+                k += 1;
+            }
+            return false;
+        }
+        if j == b.len() && matches!(other, Self::Nested(..)) {
+            return other.overlaps(self, j, i);
+        }
+        match (self, other) {
+            (Self::Name(_), Self::Name(_)) | (Self::Expanded(_), Self::Expanded(_)) => {
+                i == a.len() && j == b.len()
+            }
+            (Self::Expanded(_), Self::Name(_)) => i == a.len() && is_column_index(b, j),
+            (Self::Name(_), Self::Expanded(_)) => j == b.len() && is_column_index(a, i),
+            // An unconsumed nested prefix ends in '_', so it can neither
+            // match a finished name nor be an expansion's decimal suffix.
+            _ => false,
+        }
+    }
+}
+
+const fn is_column_index(name: &[u8], mut i: usize) -> bool {
+    if i == name.len() || name[i] == b'0' {
+        return false;
+    }
+    while i < name.len() {
+        if !name[i].is_ascii_digit() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Check each unprefixed field against its siblings at the derive site.
+#[doc(hidden)]
+pub const fn assert_flatten_columns(columns: &[FrameColumn<'_>]) {
+    let mut i = 0;
+    while i < columns.len() {
+        if let FrameColumn::Nested(prefix, _) = columns[i]
+            && prefix.is_empty()
+        {
+            let mut j = 0;
+            while j < columns.len() {
+                assert!(
+                    i == j || !columns[i].overlaps(columns[j], 0, 0),
+                    "DataFrameRow column name collision: `#[dataframe(flatten)]` shares a column with a sibling. Rename the column or keep the nested field's prefix."
+                );
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Select only the nested type's columns, even when it shares the outer namespace.
+#[doc(hidden)]
+pub fn is_frame_column(columns: &[FrameColumn<'_>], name: &str) -> bool {
+    columns
+        .iter()
+        .any(|c| c.overlaps(FrameColumn::Name(name), 0, 0))
+}
 
 /// Const-eval equality check for two `&str` values (stable since Rust 1.46).
 ///
@@ -261,3 +364,6 @@ impl WidensToF64 for u8 {}
 impl WidensToF64 for u16 {}
 impl WidensToF64 for u32 {}
 // endregion
+
+#[cfg(test)]
+mod tests;
