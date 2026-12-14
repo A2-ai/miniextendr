@@ -214,6 +214,19 @@ fn name_ident_makes_keywords_raw() {
 }
 
 #[test]
+fn rust_field_names_preserve_exact_labels() {
+    for name in ["value", "type", "gen", "東京"] {
+        assert_eq!(ident_name(&try_name_ident(name).unwrap()), name);
+    }
+    assert_eq!(try_name_ident("gen").unwrap().to_string(), "r#gen");
+    for label in [
+        "", "a.b", "a b", " value ", "r#gen", "_", "self", "Self", "super", "crate", "1st",
+    ] {
+        assert!(try_name_ident(label).is_none(), "{label}");
+    }
+}
+
+#[test]
 fn snake_case() {
     assert_eq!(to_snake_case("HelloWorld"), "hello_world");
     assert_eq!(to_snake_case("InProgress"), "in_progress");

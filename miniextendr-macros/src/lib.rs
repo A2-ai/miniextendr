@@ -3262,7 +3262,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// # Container attributes
 ///
-/// - `#[dataframe(name = "CustomDf")]` names the companion type, which defaults to `<Row>DataFrame`.
+/// - `#[dataframe(name = "CustomDf")]` supplies a Rust identifier for the companion
+///   type, which defaults to `<Row>DataFrame`.
 /// - `#[dataframe(tag = "kind")]` adds a character column named `kind`. Each row contains
 ///   its struct name or enum variant name.
 /// - `#[dataframe(nan_as_na)]` writes NaNs as `NA_real_` in every `f64` column.
@@ -3272,12 +3273,19 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// - `#[dataframe(conflicts = "string")]` converts conflicting value-column types across
 ///   enum variants to strings.
 ///
+/// A struct field of type `Option<Inner>` flattens like `Inner`. Each
+/// `None` writes typed NA values (NULL in list-columns). The reader treats
+/// all missing cells as `None`, including a present row with no values.
+/// Use a nonmissing field in each present row to distinguish it.
+///
 /// # Field-level attributes
 ///
 /// - `#[dataframe(nan_as_na)]` selects just this column (`f64`, `Option<f64>`, or expanded
 ///   `f64` values). A shared enum column uses the setting across variants, even in split output.
 /// - `#[dataframe(skip)]` — omit this field from the DataFrame
-/// - `#[dataframe(rename = "col")]` — custom column name
+/// - `#[dataframe(rename = "col")]` sets the R column label. Both `rename` and `tag`
+///   accept any nonempty string without NUL bytes. Labels such as `"a.b"` get a
+///   generated Rust field name and keep their original spelling in R.
 /// - `#[dataframe(flatten)]` — merge a nested row's columns without a prefix. Use this
 ///   attribute alone. The names must be distinct from sibling columns and the tag.
 ///   An expanded field reserves all its positive, one-based column suffixes.

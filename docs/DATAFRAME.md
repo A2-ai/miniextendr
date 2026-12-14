@@ -452,6 +452,17 @@ struct Row {
 | `unnest` | Alias for `expand` | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
 | `width = N` | Pin expansion width (truncates longer vecs/slices) | `Vec<T>`, `Box<[T]>`, `&[T]` |
 
+`rename` and `tag` take R column labels. Any nonempty string without a NUL
+byte works, including spaces, dots and quotes. For example, fields named
+`a_b` and `#[dataframe(rename = "a.b")] value` produce two distinct
+columns, `df[["a_b"]]` and `df[["a.b"]]`. Enum variants share a column when
+their final labels match, including expansion suffixes such as `a.b_1`.
+
+The Rust companion keeps a label as its field name when Rust permits it,
+using raw identifiers for keywords such as `r#gen`. Other labels get
+generated Rust field names. These also avoid an enum companion's `_tag`
+field when a tag is present. Use the original labels in R.
+
 Use `datetime` on its own or with `rename`. Combining it with `as_list`, `as_factor`, `expand`, `unnest` or `width` is a compile error. The derive also rejects `as_list` with expansion or a fixed width.
 
 **Round-tripping:** fixed-width and auto-expanded fields are read by regrouping
@@ -533,7 +544,7 @@ Absent-variant rows produce `NULL` in both columns (not NA). An empty map produc
 
 The following shapes produce a compile error (since #484) because they cannot be automatically expanded and would otherwise silently produce a confusing opaque list-column:
 
-- `Option<T>` for a non-scalar `T` such as `HashMap<K, V>`, a nested row or `Vec<f64>`. Struct fields accept optional datetime vectors as described under [Datetime columns](#datetime-columns).
+- `Option<T>` around a map or collection such as `HashMap<K, V>` or `Vec<f64>`. Struct fields accept [optional nested rows](#optional-nested-rows) and [optional datetime vectors](#datetime-columns).
 - `Cow<T>`, `Rc<T>`, `Arc<T>`, `RefCell<T>`, `Cell<T>`, `Mutex<T>`, `RwLock<T>`
 
 For all of these, use `#[dataframe(as_list)]` to opt into an explicit opaque list-column, or unwrap to the inner type (e.g. store `HashMap<K,V>` directly and use an empty map for the absent case):
@@ -585,6 +596,39 @@ The derive rejects duplicate names at compile time. For example, putting
 field such as `#[dataframe(expand)] samples: Vec<f64>` reserves `samples_1`,
 `samples_2` and every subsequent positive index, even for empty input.
 Names such as `samples_note` remain available.
+
+### Optional nested rows
+
+A struct field of type `Option<Inner>` contributes the same columns as
+`Inner`. Use `rename` to change the prefix or `flatten` to omit it.
+
+```rust
+#[derive(DataFrameRow)]
+struct Address {
+    city: String,
+    number: Option<i32>,
+}
+
+#[derive(DataFrameRow)]
+struct Customer {
+    id: i32,
+    address: Option<Address>,
+}
+```
+
+With `address: None`, the columns `address_city` and `address_number` get
+`NA_character_` and `NA_integer_`. With a city and no number, only the
+number is missing. Empty input and all-`None` input keep the declared
+column types and factor levels. A missing list cell is `NULL`.
+
+The reader treats a nested row as absent when all its cells are missing.
+Ordinary `NaN` counts as a value. A present row with only missing cells
+also reads as `None`, as does an expansion that contributes no columns
+when it is the row's only field.
+Include a field with a nonmissing value in each present row if this
+distinction matters. The inner type must support reading, even when every
+row is missing. For example, an inner type with skipped fields remains
+write-only.
 
 ### Nested enum fields: flatten and opt-outs
 
@@ -837,7 +881,8 @@ pub enum Reading {
 }
 ```
 
-`name` sets the companion type, which defaults to `ReadingDataFrame` here.
+`name` sets the Rust companion type and must be a Rust identifier. The
+default here is `ReadingDataFrame`.
 The `kind` column contains `"Count"` or `"Label"`. On a struct, `tag` fills
 the column with the struct name. The `value` column holds strings for both
 variants because of `conflicts = "string"`. Enum rows already align by field
@@ -1239,15 +1284,16 @@ struct Record {
 Accepted payloads: `bool`, `f32`, `f64`, `i8`..`i64`, `u16`..`u64`, `isize`,
 `usize`, `String` (the reader covers the same set as bare scalars: `u64`,
 `isize`, `usize` are write-only), and the datetime types spelled by crate path
-(see [Datetime columns](#datetime-columns)). `Option` around a map, a nested
-`DataFrameRow` struct, or a collection is rejected at compile time (see
-[Rejected wrapper types](#rejected-wrapper-types)); in **enum** row types the
-variant fields are already `Option` columns (absent for other variants), so
-write the bare scalar there.
+(see [Datetime columns](#datetime-columns)). Struct fields also accept
+[optional nested rows](#optional-nested-rows). For other wrappers see
+[Rejected wrapper types](#rejected-wrapper-types). In enum row types the
+variant fields are already optional across variants, so write the bare
+field type there.
 
 `u8` has no `NA`: R stores it in a raw vector. A column that would need an
 `NA` cell can't hold `u8`, and the derive rejects it at the field, suggesting
-`u16` or `i32`. That covers `Option<u8>`, any `u8` in an enum variant (scalar,
+`u16` or `i32`. That covers `Option<u8>`, raw columns inside an optional
+nested row, any `u8` in an enum variant (scalar,
 fixed array, `width` or `expand`), and `width` / `expand` over a `u8` slice
 in a struct, all of which pad with `NA`. Struct fields of type `u8`,
 `[u8; N]` and `Vec<u8>` still work, and so does a plain `Vec<u8>` variant

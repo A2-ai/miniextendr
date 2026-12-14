@@ -268,3 +268,57 @@ test_that("flatten applies to aligned and split enum data frames", {
   expect_identical(split$start, data.frame(x = 4, y = 5))
   expect_identical(names(split$end), "_0")
 })
+
+test_that("optional nested rows preserve typed NA, factor levels and row order", {
+  expected <- data.frame(
+    obs_count = c(1L, NA, 3L, 4L),
+    obs_label = c("row 1", NA, NA, "row 4"),
+    obs_estimate = c(1, NA, NA, 4),
+    obs_valid = c(FALSE, NA, NA, FALSE),
+    obs_rating = factor(c("High", NA, NA, "High"), levels = c("Low", "High")),
+    obs_note = 1:4
+  )
+  for (borrowed in c(FALSE, TRUE)) {
+    df <- miniextendr:::flat_optional_rows(4L, FALSE, borrowed)
+    expect_identical(df, expected)
+    expect_identical(miniextendr:::flat_optional_roundtrip(df), expected)
+    expect_identical(miniextendr:::flat_optional_presence(df), c(TRUE, NA, FALSE, TRUE))
+
+    missing <- miniextendr:::flat_optional_rows(2L, TRUE, borrowed)
+    expect_identical(missing, data.frame(
+      obs_count = rep(NA_integer_, 2),
+      obs_label = rep(NA_character_, 2),
+      obs_estimate = rep(NA_real_, 2),
+      obs_valid = rep(NA, 2),
+      obs_rating = factor(rep(NA_character_, 2), levels = c("Low", "High")),
+      obs_note = 1:2
+    ))
+    expect_identical(miniextendr:::flat_optional_roundtrip(missing), missing)
+    expect_identical(miniextendr:::flat_optional_presence(missing), c(NA, NA))
+
+    empty <- miniextendr:::flat_optional_rows(0L, TRUE, borrowed)
+    expect_identical(empty, expected[0, ])
+    expect_identical(miniextendr:::flat_optional_roundtrip(empty), empty)
+  }
+  expect_identical(miniextendr:::flat_optional_empty_expansion(), data.frame(id = 1L))
+})
+
+test_that("optional readers use only the nested columns and distinguish NaN from NA", {
+  df <- miniextendr:::flat_optional_rows(3L, FALSE, FALSE)
+  df$obs_extra <- TRUE
+  df$obs_estimate[3] <- NaN
+  expect_identical(miniextendr:::flat_optional_presence(df), c(TRUE, NA, TRUE))
+  df$obs_estimate[3] <- NA_real_
+  expect_identical(miniextendr:::flat_optional_presence(df), c(TRUE, NA, FALSE))
+  df$obs_valid[3] <- FALSE
+  expect_identical(miniextendr:::flat_optional_presence(df), c(TRUE, NA, TRUE))
+
+  missing <- miniextendr:::flat_optional_rows(2L, TRUE, FALSE)
+  missing$obs_count <- NULL
+  expect_error(miniextendr:::flat_optional_presence(missing), "count")
+  ragged <- unclass(df)
+  ragged$obs_count <- 1L
+  ragged$obs_label <- "x"
+  class(ragged) <- "data.frame"
+  expect_error(miniextendr:::flat_optional_presence(ragged), "count.*length 1.*label.*length 1")
+})
