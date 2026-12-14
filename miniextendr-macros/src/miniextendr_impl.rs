@@ -2839,9 +2839,13 @@ impl ParsedMethod {
         };
         let segment = path.path.segments.last()?;
         let (strategy, element) = if segment.ident == "Vec" {
+            let item = crate::first_type_argument(segment)?;
+            let inner = crate::type_inspect::option_inner_type(item);
             (
-                crate::ReturnStrategy::ReturnOtherClassList,
-                crate::first_type_argument(segment)?,
+                crate::ReturnStrategy::ReturnOtherClassList {
+                    optional: inner.is_some(),
+                },
+                inner.unwrap_or(item),
             )
         } else {
             (crate::ReturnStrategy::ReturnOtherClass, value)

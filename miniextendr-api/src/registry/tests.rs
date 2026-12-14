@@ -1079,6 +1079,33 @@ fn list_return_wrapper_resolves_attribute_classes_lapply() {
 }
 
 #[test]
+fn optional_class_list_only_wraps_present_elements_of_registered_types() {
+    for (system, constructor) in [
+        ("r6", ".miniextendr_namespace$Board$new(.ptr = .el)"),
+        ("s7", ".miniextendr_namespace$Board(.ptr = .el)"),
+        ("s4", "methods::new(\"Board\", ptr = .el)"),
+        ("s3", "structure(.el, class = \"Board\")"),
+    ] {
+        let entries = [ClassNameEntry {
+            rust_type: "RustBoard",
+            r_class_name: "Board",
+            class_system: system,
+            field_syntax: false,
+            read_only_fields: false,
+        }];
+        let input = ".__MX_WRAP_LIST_RETURN_OPTIONAL.RustBoard__(.val)";
+        assert_eq!(resolve_return_wrappers(input, &entries), input);
+        assert_eq!(
+            resolve_list_wrappers(input, &entries),
+            format!("lapply(.val, function(.el) if (is.null(.el)) NULL else {constructor})")
+        );
+    }
+
+    let input = ".__MX_WRAP_LIST_RETURN_OPTIONAL.UserId__(.val)";
+    assert_eq!(resolve_list_wrappers(input, &[]), ".val");
+}
+
+#[test]
 fn list_return_wrapper_unregistered_type_falls_back_to_bare_list() {
     let entries: [ClassNameEntry; 0] = [];
     let input = ".__MX_WRAP_LIST_RETURN_JsonValue__(.val)";

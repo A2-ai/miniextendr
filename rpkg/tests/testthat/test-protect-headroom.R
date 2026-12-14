@@ -81,6 +81,16 @@ test_that("an R error from the closure reaches the caller unchanged", {
 # Five times what 1 000 free entries hold.
 n <- 5000L
 
+test_that("Vec<Option<Class>> builds a large list with bounded protection", {
+  plan <- R6CrossPlan$new(7L)
+  widths <- seq_len(n)
+  widths[2L] <- NA_integer_
+  boards <- fits_headroom(function() plan$build_for_widths(widths, 5L))
+  expect_length(boards, n)
+  expect_null(boards[[2L]])
+  expect_identical(boards[[n]]$signature(), paste0(n, "x5@7"))
+})
+
 test_that("List::from_values and List::from_pairs", {
   values <- fits_headroom(function() miniextendr:::protect_headroom_list_from_values(n))
   expect_identical(values[[n]], n - 1L)

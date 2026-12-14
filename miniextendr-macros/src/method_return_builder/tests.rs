@@ -62,7 +62,7 @@ fn test_s7_style() {
 #[test]
 fn test_return_other_class_list_marker() {
     let builder = MethodReturnBuilder::new(".Call(C_Plan__build_many, self)".to_string())
-        .with_strategy(ReturnStrategy::ReturnOtherClassList)
+        .with_strategy(ReturnStrategy::ReturnOtherClassList { optional: false })
         .with_return_class("Board".to_string());
 
     let lines = builder.build();

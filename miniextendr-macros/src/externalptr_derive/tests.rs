@@ -1794,8 +1794,8 @@ fn bare_sexp_sidecar_field_is_refused() {
     );
 }
 
-/// `#[externalptr(no_into_r)]` leaves out `IntoExternalPtr` and the `Vec<T>`
-/// element conversion, keeping the rest; it combines with other options and
+/// `#[externalptr(no_into_r)]` leaves out `IntoExternalPtr` and both vector
+/// element conversions, keeping the rest; it combines with other options and
 /// may be repeated, as the `prefer = "native"` shorthand adds its own (#1283).
 #[test]
 fn no_into_r_leaves_out_the_into_r_impls() {
@@ -1807,6 +1807,7 @@ fn no_into_r_leaves_out_the_into_r_impls() {
     let default = derive("struct P { n: i32 }");
     assert!(default.contains("IntoExternalPtr for P"), "{default}");
     assert!(default.contains("IntoRVecElement for P"), "{default}");
+    assert!(default.contains("IntoROptionVecElement for P"), "{default}");
     for source in [
         "#[externalptr(no_into_r)] struct P { n: i32 }",
         "#[externalptr(no_into_r)] #[externalptr(s3, no_into_r)] struct P { n: i32 }",
@@ -1814,6 +1815,7 @@ fn no_into_r_leaves_out_the_into_r_impls() {
         let out = derive(source);
         assert!(!out.contains("IntoExternalPtr for P"), "{out}");
         assert!(!out.contains("IntoRVecElement for P"), "{out}");
+        assert!(!out.contains("IntoROptionVecElement for P"), "{out}");
         assert!(out.contains("TypedExternal for P"), "{out}");
     }
 }

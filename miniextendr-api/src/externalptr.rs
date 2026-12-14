@@ -1620,15 +1620,24 @@ impl<T: TypedExternal> ExternalPtr<T> {
     where
         I: IntoIterator<Item = T>,
     {
+        Self::collect_optional_into_r_list(items.into_iter().map(Some))
+    }
+
+    /// Like [`Self::collect_into_r_list`], keeping `None` entries as R `NULL`.
+    /// Return the unprotected result to R or protect it before allocating.
+    pub fn collect_optional_into_r_list<I>(items: I) -> SEXP
+    where
+        I: IntoIterator<Item = Option<T>>,
+    {
         // Box + type-erase every value first (no R API needed). Keep them owned
         // until each pointer's finalizer is registered: iterator or conversion
         // panics must drop every value that has not yet been transferred to R.
-        let allocations: Vec<Box<dyn Any>> = items
+        let allocations: Vec<Option<Box<dyn Any>>> = items
             .into_iter()
-            .map(|x| -> Box<dyn Any> { Box::new(RefCell::new(x)) })
+            .map(|item| item.map(|x| -> Box<dyn Any> { Box::new(RefCell::new(x)) }))
             .collect();
         crate::with_r_thread(move || {
-            // SAFETY: `with_r_thread` runs this on R's main thread; every entry
+            // SAFETY: `with_r_thread` runs this on R's main thread; each Some
             // owns a `RefCell<T>` in the ordinary ExternalPtr layout.
             unsafe { Self::build_extptr_list(allocations) }
         })
@@ -1637,14 +1646,14 @@ impl<T: TypedExternal> ExternalPtr<T> {
     /// Build a protected `VECSXP` of external pointers from already-erased boxes.
     ///
     /// Allocates the result list, protects it, then creates one `EXTPTRSXP` per
-    /// entry directly into its slot — rooted by the protected list, no pool. The
-    /// type symbols are interned once and reused (they are never GC'd, so they
-    /// stay valid across the allocating loop). Returns the list **unprotected**.
+    /// present entry directly into its slot. The list roots the pointers.
+    /// Interned type symbols survive GC and can be reused across the allocating
+    /// loop. Returns the list **unprotected**.
     ///
     /// # Safety
     ///
     /// Must run on R's main thread; each allocation must wrap a `RefCell<T>`.
-    unsafe fn build_extptr_list(allocations: Vec<Box<dyn Any>>) -> SEXP {
+    unsafe fn build_extptr_list(allocations: Vec<Option<Box<dyn Any>>>) -> SEXP {
         let n = R_xlen_t::try_from(allocations.len()).expect("list length exceeds R_xlen_t::MAX");
         let scope = unsafe { ProtectScope::new() };
         let list = unsafe { Rf_allocVector_unchecked(SEXPTYPE::VECSXP, n) };
@@ -1654,6 +1663,10 @@ impl<T: TypedExternal> ExternalPtr<T> {
         let type_id_sym = unsafe { type_id_symbol_unchecked::<T>() };
 
         for (i, allocation) in allocations.into_iter().enumerate() {
+            // R initializes every VECSXP slot to R_NilValue.
+            let Some(allocation) = allocation else {
+                continue;
+            };
             let idx = R_xlen_t::try_from(i).expect("index exceeds R_xlen_t::MAX");
             // Only now allocate the outer box that gives R a thin address.
             let any_raw = Box::into_raw(Box::new(allocation));

@@ -3086,9 +3086,8 @@ fn resolve_inherited_param_markers(content: String) -> String {
 
 // region: cross-class return wrapper resolvers
 
-/// Scan `content` for `<prefix><RustName>__(<expr>)` markers and replace each
-/// with whatever `emit` pushes for the resolved class entry (or `None` when
-/// `RustName` is not registered).
+/// Scan `content` for `<prefix><name>__(<expr>)` markers and let `emit` resolve
+/// the name (including any list flag) and expression.
 ///
 /// Shared scan loop behind [`resolve_scalar_return_wrappers`] and
 /// [`resolve_list_return_wrappers`]. The two marker families use
@@ -3103,8 +3102,7 @@ fn resolve_inherited_param_markers(content: String) -> String {
 fn resolve_wrap_return_markers(
     content: &str,
     prefix: &str,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
-    emit: impl Fn(&mut String, Option<&ClassNameEntry>, &str),
+    emit: impl Fn(&mut String, &str, &str),
 ) -> String {
     const ARG_OPEN: &str = "__(";
     const ARG_CLOSE: char = ')';
@@ -3131,7 +3129,7 @@ fn resolve_wrap_return_markers(
         };
         let expr = &after_open[..expr_end];
         remaining = &after_open[expr_end + ARG_CLOSE.len_utf8()..];
-        emit(&mut result, class_index.get(rust_name).copied(), expr);
+        emit(&mut result, rust_name, expr);
     }
     result.push_str(remaining);
     result
@@ -3235,6 +3233,19 @@ fn resolve_class_refs(
     (result, unresolved)
 }
 
+/// Wrap one present pointer using the registered class, whether the
+/// pointer was returned on its own or as a list element.
+#[cfg(not(target_arch = "wasm32"))]
+fn wrap_class_pointer(entry: &ClassNameEntry, expr: &str) -> String {
+    let class = entry.r_class_name;
+    match entry.class_system {
+        "r6" => format!(".miniextendr_namespace${class}$new(.ptr = {expr})"),
+        "s7" => format!(".miniextendr_namespace${class}(.ptr = {expr})"),
+        "s4" => format!("methods::new(\"{class}\", ptr = {expr})"),
+        _ => format!("structure({expr}, class = \"{class}\")"),
+    }
+}
+
 /// Resolve scalar `.__MX_WRAP_RETURN_<RustName>__(<expr>)` placeholders
 /// emitted by class-method wrappers whose Rust return type may name a
 /// different ExternalPtr-backed class.
@@ -3248,88 +3259,37 @@ fn resolve_scalar_return_wrappers(
     content: &str,
     class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
 ) -> String {
-    resolve_wrap_return_markers(
-        content,
-        ".__MX_WRAP_RETURN_",
-        class_index,
-        |result, entry, expr| match entry {
-            Some(entry) => match entry.class_system {
-                "r6" => {
-                    result.push_str(&format!(
-                        ".miniextendr_namespace${}$new(.ptr = {})",
-                        entry.r_class_name, expr
-                    ));
-                }
-                "s7" => {
-                    result.push_str(&format!(
-                        ".miniextendr_namespace${}(.ptr = {})",
-                        entry.r_class_name, expr
-                    ));
-                }
-                "s4" => {
-                    result.push_str(&format!(
-                        "methods::new(\"{}\", ptr = {})",
-                        entry.r_class_name, expr
-                    ));
-                }
-                _ => {
-                    result.push_str(&format!(
-                        "structure({}, class = \"{}\")",
-                        expr, entry.r_class_name
-                    ));
-                }
-            },
-            None => result.push_str(expr),
-        },
-    )
+    resolve_wrap_return_markers(content, ".__MX_WRAP_RETURN_", |result, name, expr| {
+        if let Some(entry) = class_index.get(name) {
+            result.push_str(&wrap_class_pointer(entry, expr));
+        } else {
+            result.push_str(expr);
+        }
+    })
 }
 
-/// Resolve list-shaped `.__MX_WRAP_LIST_RETURN_<RustName>__(<expr>)`
-/// placeholders emitted for `Vec<Class>`-returning class methods (#1284).
-///
-/// `<expr>` is a bare R list of external pointers (the `IntoRVecElement`
-/// conversion emitted by `#[derive(ExternalPtr)]`); each element gets the same
-/// per-element wrap the scalar resolver applies, via `lapply`. Unregistered
-/// element types fall back to the bare list, mirroring the scalar fallback.
+/// Resolve `.__MX_WRAP_LIST_RETURN_<RustName>__(<expr>)` for `Vec<Class>`
+/// (#1284). The `OPTIONAL.` flag before the name marks `Vec<Option<Class>>`
+/// (#1374), where a missing element must pass through as `NULL`.
+/// An unregistered type keeps its original value, including any atomic NAs.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_list_return_wrappers(
     content: &str,
     class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
 ) -> String {
-    resolve_wrap_return_markers(
-        content,
-        ".__MX_WRAP_LIST_RETURN_",
-        class_index,
-        |result, entry, expr| match entry {
-            Some(entry) => match entry.class_system {
-                "r6" => {
-                    result.push_str(&format!(
-                        "lapply({}, function(.el) .miniextendr_namespace${}$new(.ptr = .el))",
-                        expr, entry.r_class_name
-                    ));
-                }
-                "s7" => {
-                    result.push_str(&format!(
-                        "lapply({}, function(.el) .miniextendr_namespace${}(.ptr = .el))",
-                        expr, entry.r_class_name
-                    ));
-                }
-                "s4" => {
-                    result.push_str(&format!(
-                        "lapply({}, function(.el) methods::new(\"{}\", ptr = .el))",
-                        expr, entry.r_class_name
-                    ));
-                }
-                _ => {
-                    result.push_str(&format!(
-                        "lapply({}, function(.el) structure(.el, class = \"{}\"))",
-                        expr, entry.r_class_name
-                    ));
-                }
-            },
-            None => result.push_str(expr),
-        },
-    )
+    resolve_wrap_return_markers(content, ".__MX_WRAP_LIST_RETURN_", |result, name, expr| {
+        let optional = name.strip_prefix("OPTIONAL.");
+        let Some(entry) = class_index.get(optional.unwrap_or(name)) else {
+            result.push_str(expr);
+            return;
+        };
+        result.push_str(&format!("lapply({expr}, function(.el) "));
+        if optional.is_some() {
+            result.push_str("if (is.null(.el)) NULL else ");
+        }
+        result.push_str(&wrap_class_pointer(entry, ".el"));
+        result.push(')');
+    })
 }
 
 // endregion

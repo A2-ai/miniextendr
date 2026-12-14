@@ -378,6 +378,14 @@ through rather than constructing from it (or turning it into `list()`).
 Under an explicit wrap (`Option<WrapAsR6<Class>>`, `wrap = "r6"`) the macro
 converts the payload itself, and `None` is `NULL`.
 
+For an inherent method returning `Vec<Option<Class>>`, each `Some` becomes
+an object of the registered class and each `None` keeps its position as
+`NULL`. This also works for `Vec<Option<ExternalPtr<Class>>>` and for
+`Self` in place of the class name. With `Option<Vec<Option<Class>>>`,
+outer `None` gives `NULL`, `Some(vec![])` gives `list()` and
+`Some(vec![None])` gives `list(NULL)`. A standalone function returns the
+same list with bare external pointers for present elements.
+
 See also [COLUMNAR_OPTION_NONE.md](COLUMNAR_OPTION_NONE.md) for how an
 all-`None` `Option<T>` **column** in a `DataFrameRow`/columnar context (as
 opposed to a bare scalar return covered above) is downgraded to a typed NA
