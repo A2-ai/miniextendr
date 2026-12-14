@@ -120,6 +120,61 @@ test_that("AsNumeric reads one value of any accepted type", {
   expect_identical(as_num(TRUE), 1)
 })
 
+test_that("scalar markers agree with their vector readers through the native entry", {
+  numeric_entry <- miniextendr:::C_miniextendr_test_as_numeric
+  integer_entry <- miniextendr:::C_miniextendr_test_as_integer
+  for (x in list(2, 2L, TRUE, FALSE, NA, NA_integer_, NA_real_, NA_real_ * 2,
+                 NaN, NA_character_, "  ", "NA", "NaN", "2", as.character(2L),
+                 structure(2L, class = "id"), structure(2, class = "id"),
+                 ordered("2"), factor(NA), factor("2", levels = c("bad", "2")))) {
+    expected <- as_num_vec(x)
+    expect_identical(as_num(x), expected)
+    expect_identical(.Call(numeric_entry, NULL, x), expected)
+    expect_identical(.Call(integer_entry, NULL, x), miniextendr:::test_as_integer_vec(x))
+  }
+  for (x in list(Inf, -Inf, 3.5)) {
+    expect_identical(.Call(numeric_entry, NULL, x), x)
+    scalar <- .Call(integer_entry, NULL, x)
+    vector <- .Call(miniextendr:::C_miniextendr_test_as_integer_vec, NULL, x)
+    expect_match(scalar$error, paste0('non-integer value(s): "', x, '" (element 1)'), fixed = TRUE)
+    expect_match(vector$error, paste0('non-integer value(s): "', x, '" (element 1)'), fixed = TRUE)
+  }
+})
+
+test_that("scalar marker diagnostics survive bypassing R preconditions", {
+  native <- miniextendr:::C_miniextendr_param_no_na_number
+  cases <- list(
+    list(list(1, 2), "got list"),
+    list(c(1, 2), "got length 2"),
+    list("bad", 'non-numeric value(s): "bad" (element 1)'),
+    list(factor("bad"), 'non-numeric value(s): "bad" (element 1)'),
+    list(structure(2L, levels = "1", class = "factor"),
+         "malformed factor: code 2 at element 1 is outside levels 1..=1"),
+    list(structure(1L, class = "factor"), "malformed factor: levels are not a character vector"),
+    list(NA, "'x' must not be NA"),
+    list("NaN", "'x' must not be NA"),
+    list(" ", "'x' must not be NA")
+  )
+  for (case in cases) {
+    x <- case[[1L]]
+    direct <- .Call(native, NULL, x)
+    expect_identical(direct$kind, "conversion")
+    expect_identical(direct$data$param, "x")
+    expect_match(direct$error, case[[2L]], fixed = TRUE)
+    expect_error(miniextendr:::param_no_na_number(x))
+  }
+})
+
+test_that("scalar markers read element-only integer ALTREP without a data pointer", {
+  x <- miniextendr:::element_only_ints(42L)
+  expect_identical(as_num(x), 42)
+  expect_identical(.Call(miniextendr:::C_miniextendr_test_as_numeric, NULL, x), 42)
+  expect_identical(.Call(miniextendr:::C_miniextendr_test_as_integer, NULL, x), 42L)
+  bad <- miniextendr:::element_only_ints(42L, fail_length = TRUE)
+  expect_error(.Call(miniextendr:::C_miniextendr_test_as_numeric, NULL, bad),
+               class = "scalar_length_error")
+})
+
 test_that("no_na refuses the text \"NA\" the marker reads as missing", {
   # anyNA("NA") is FALSE, so the refusal comes from the check after the
   # conversion; the full table is in test-param-checks.R.

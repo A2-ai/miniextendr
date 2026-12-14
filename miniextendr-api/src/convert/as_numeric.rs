@@ -4,7 +4,8 @@
 
 use crate::from_r::{
     BatchedErrors, SexpError, SexpLengthError, SexpTypeError, TryFromSexp, charsxp_to_cow_lossy,
-    impl_option_try_from_sexp, map_strsxp_with, try_charsxp_to_str,
+    checked_is_factor, impl_option_try_from_sexp, map_strsxp_with, native_scalar_elt,
+    try_charsxp_to_str,
 };
 use crate::into_r::IntoR;
 use crate::{IsNA, RLogical, SEXP, SEXPTYPE, SexpExt};
@@ -13,7 +14,8 @@ use crate::{IsNA, RLogical, SEXP, SEXPTYPE, SexpExt};
 
 /// A numeric scalar read like R's `as.numeric()`: from a double, integer,
 /// logical, character, or factor (by its labels) of length 1. `NA` of any
-/// type is `None`.
+/// type is `None`. It reads a single element or factor label directly, without
+/// collecting a vector or requiring contiguous storage.
 ///
 /// It follows the same reading rules as [`AsNumericVec`], and also requires
 /// length 1 ([`SexpError::Length`] otherwise). A value that is not a number
@@ -255,16 +257,109 @@ fn check_type<T: ReadNumber>(actual: SEXPTYPE) -> Result<(), SexpError> {
 /// Read a scalar marker's value: an accepted type (checked before the length,
 /// so a length-1 list reports its type) of length 1.
 pub(super) fn read_scalar<T: ReadNumber>(sexp: SEXP) -> Result<Option<T>, SexpError> {
-    check_type::<T>(sexp.type_of())?;
-    let len = sexp.len();
-    if len != 1 {
-        return Err(SexpLengthError {
-            expected: 1,
-            actual: len,
+    let actual = sexp.type_of();
+    check_type::<T>(actual)?;
+    let mut rejected = Rejected::default();
+    // SAFETY: the matching native accessor checks length before reading
+    // element zero, including on an ALTREP with no data pointer.
+    let value = match actual {
+        SEXPTYPE::REALSXP => read_real(unsafe { native_scalar_elt(sexp)? }, 0, &mut rejected),
+        SEXPTYPE::INTSXP => {
+            let code = unsafe { native_scalar_elt::<i32>(sexp)? };
+            if unsafe { checked_is_factor(sexp)? } {
+                read_scalar_text(factor_levels(sexp)?, Some(code), &mut rejected)?
+            } else {
+                read_integer(code)
+            }
         }
-        .into());
+        SEXPTYPE::LGLSXP => read_integer(unsafe { native_scalar_elt::<RLogical>(sexp)? }.to_i32()),
+        // STRSXP: `check_type` admitted nothing else.
+        _ => read_scalar_text(sexp, None, &mut rejected)?,
+    };
+    finish::<T, _>(value, rejected)
+}
+
+/// A scalar character vector, or the one label selected by a factor code.
+/// Even an ALTREP level vector only needs to supply that one element.
+fn read_scalar_text<T: ReadNumber>(
+    labels: SEXP,
+    code: Option<i32>,
+    rejected: &mut Rejected,
+) -> Result<Option<T>, SexpError> {
+    if code.is_some_and(|c| c.is_na()) {
+        return Ok(None);
     }
-    Ok(read_numeric::<T>(sexp)?[0])
+    let read = || -> Result<SEXP, SexpError> {
+        let n = labels.len();
+        let k = match code {
+            Some(c) => level_index(c, 0, n)?,
+            None if n == 1 => 0,
+            None => {
+                return Err(SexpLengthError {
+                    expected: 1,
+                    actual: n,
+                }
+                .into());
+            }
+        };
+        Ok(labels.string_elt(isize::try_from(k).expect("level index fits in R_xlen_t")))
+    };
+    // ALTREP Length and Elt can run R code. Root the input and keep the
+    // exact CHARSXP alive across the callback's return and text conversion.
+    let scope = unsafe { crate::gc_protect::ProtectScope::new() };
+    let label = if labels.is_altrep() {
+        unsafe {
+            scope.protect_raw(labels);
+            let slot = scope.protect_with_index(SEXP::nil());
+            crate::unwind_protect::call_r_callback(|| read().map(|value| slot.set(value)))??
+        }
+    } else {
+        read()?
+    };
+    Ok(read_text(label, 0, rejected))
+}
+
+fn read_integer<T: ReadNumber>(v: i32) -> Option<T> {
+    if v.is_na() {
+        return None;
+    }
+    T::from_number(f64::from(v))
+        .unwrap_or_else(|Refused| unreachable!("an R integer or logical is stored by every marker"))
+}
+
+fn read_real<T: ReadNumber>(v: f64, i: usize, rejected: &mut Rejected) -> Option<T> {
+    if v.is_na() {
+        return None;
+    }
+    T::from_number(v).unwrap_or_else(|Refused| {
+        // As R prints it: at most 15 significant digits,
+        // fixed unless scientific is shorter (`3.5`, `Inf`,
+        // `2147483648`, `3e+10`, `1e-300`).
+        rejected.push(i, || {
+            if v.is_infinite() {
+                return if v > 0.0 { "Inf" } else { "-Inf" }.to_string();
+            }
+            let sci = format!("{v:.14e}");
+            let (mantissa, exp) = sci.split_once('e').expect("`{:e}` writes an exponent");
+            let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+            let exp: i32 = exp.parse().expect("`{:e}` writes an integer exponent");
+            let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
+            let digits = i32::try_from(digits).expect("at most 15 digits");
+            let decimals = usize::try_from(digits - 1 - exp).unwrap_or(0);
+            let fixed = format!("{v:.decimals$}");
+            let sign = if exp < 0 { '-' } else { '+' };
+            let sci = format!("{mantissa}e{sign}{:02}", exp.unsigned_abs());
+            if fixed.len() <= sci.len() { fixed } else { sci }
+        });
+        None
+    })
+}
+
+fn read_text<T: ReadNumber>(charsxp: SEXP, i: usize, rejected: &mut Rejected) -> Option<T> {
+    parse_charsxp::<T>(charsxp).unwrap_or_else(|Refused| {
+        rejected.push(i, || unsafe { charsxp_to_cow_lossy(charsxp) }.into_owned());
+        None
+    })
 }
 
 /// Read any accepted input into `Vec<Option<T>>`, collecting every refused
@@ -279,86 +374,53 @@ pub(super) fn read_numeric<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, 
             values
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| {
-                    if v.is_na() {
-                        return None;
-                    }
-                    T::from_number(v).unwrap_or_else(|Refused| {
-                        // As R prints it: at most 15 significant digits,
-                        // fixed unless scientific is shorter (`3.5`, `Inf`,
-                        // `2147483648`, `3e+10`, `1e-300`).
-                        rejected.push(i, || {
-                            if v.is_infinite() {
-                                return if v > 0.0 { "Inf" } else { "-Inf" }.to_string();
-                            }
-                            let sci = format!("{v:.14e}");
-                            let (mantissa, exp) =
-                                sci.split_once('e').expect("`{:e}` writes an exponent");
-                            let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-                            let exp: i32 = exp.parse().expect("`{:e}` writes an integer exponent");
-                            let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
-                            let digits = i32::try_from(digits).expect("at most 15 digits");
-                            let decimals = usize::try_from(digits - 1 - exp).unwrap_or(0);
-                            let fixed = format!("{v:.decimals$}");
-                            let sign = if exp < 0 { '-' } else { '+' };
-                            let sci = format!("{mantissa}e{sign}{:02}", exp.unsigned_abs());
-                            if fixed.len() <= sci.len() { fixed } else { sci }
-                        });
-                        None
-                    })
-                })
+                .map(|(i, &v)| read_real(v, i, &mut rejected))
                 .collect()
         }
         SEXPTYPE::INTSXP if sexp.is_factor() => return read_factor_labels::<T>(sexp),
         SEXPTYPE::INTSXP => {
             let values: &[i32] = unsafe { sexp.as_slice() };
-            values
-                .iter()
-                .map(|&v| {
-                    if v.is_na() {
-                        return None;
-                    }
-                    T::from_number(f64::from(v)).unwrap_or_else(|Refused| {
-                        unreachable!("an R integer is stored by every marker")
-                    })
-                })
-                .collect()
+            values.iter().copied().map(read_integer).collect()
         }
         SEXPTYPE::LGLSXP => {
             let values: &[RLogical] = unsafe { sexp.as_slice() };
-            values
-                .iter()
-                .map(|v| {
-                    if v.is_na() {
-                        return None;
-                    }
-                    T::from_number(f64::from(v.to_i32())).unwrap_or_else(|Refused| {
-                        unreachable!("an R logical is stored by every marker")
-                    })
-                })
-                .collect()
+            values.iter().map(|v| read_integer(v.to_i32())).collect()
         }
         // STRSXP: `check_type` admitted nothing else.
-        _ => map_strsxp_with(sexp, |charsxp, i| {
-            Ok(parse_charsxp::<T>(charsxp).unwrap_or_else(|Refused| {
-                rejected.push(i, || unsafe { charsxp_to_cow_lossy(charsxp) }.into_owned());
-                None
-            }))
-        })?,
+        _ => map_strsxp_with(sexp, |charsxp, i| Ok(read_text(charsxp, i, &mut rejected)))?,
     };
-    finish::<T>(values, rejected)
+    finish::<T, _>(values, rejected)
 }
 
-/// Read a factor by its labels: each level is parsed once, then every code
-/// looks its level up. Code `NA` is `None`; a code outside the levels is a
-/// malformed factor (R's `as.character()` refuses it too).
-fn read_factor_labels<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError> {
+fn factor_levels(sexp: SEXP) -> Result<SEXP, SexpError> {
     let levels = sexp.get_levels();
     if levels.type_of() != SEXPTYPE::STRSXP {
         return Err(SexpError::InvalidValue(
             "malformed factor: levels are not a character vector".to_string(),
         ));
     }
+    Ok(levels)
+}
+
+/// Convert a nonmissing R factor code to a zero-based level index.
+fn level_index(code: i32, index: usize, n: usize) -> Result<usize, SexpError> {
+    usize::try_from(code)
+        .ok()
+        .and_then(|c| c.checked_sub(1))
+        .filter(|&k| k < n)
+        .ok_or_else(|| {
+            SexpError::InvalidValue(format!(
+                "malformed factor: code {code} at element {} is outside levels 1..={n}",
+                index + 1
+            ))
+        })
+}
+
+/// Read a factor by its labels: each level is parsed once, then every code
+/// looks its level up. Code `NA` is `None`; a code outside the levels is a
+/// malformed factor (R's `as.character()` refuses it too).
+fn read_factor_labels<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError> {
+    let levels = factor_levels(sexp)?;
     let parsed: Vec<Result<Option<T>, Refused>> =
         map_strsxp_with(levels, |charsxp, _| Ok(parse_charsxp::<T>(charsxp)))?;
 
@@ -370,17 +432,7 @@ fn read_factor_labels<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpE
             values.push(None);
             continue;
         }
-        let level = usize::try_from(code)
-            .ok()
-            .and_then(|c| c.checked_sub(1))
-            .filter(|&k| k < parsed.len());
-        let Some(k) = level else {
-            return Err(SexpError::InvalidValue(format!(
-                "malformed factor: code {code} at element {} is outside levels 1..={}",
-                i + 1,
-                parsed.len()
-            )));
-        };
+        let k = level_index(code, i, parsed.len())?;
         match parsed[k] {
             Ok(v) => values.push(v),
             Err(Refused) => {
@@ -389,7 +441,7 @@ fn read_factor_labels<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpE
             }
         }
     }
-    finish::<T>(values, rejected)
+    finish::<T, _>(values, rejected)
 }
 
 /// The text of level `k` (0-based) of a factor's `levels` STRSXP.
@@ -401,10 +453,7 @@ fn level_label(levels: SEXP, k: usize) -> String {
 }
 
 /// Return the values, or the one batched error naming every rejected element.
-fn finish<T: ReadNumber>(
-    values: Vec<Option<T>>,
-    rejected: Rejected,
-) -> Result<Vec<Option<T>>, SexpError> {
+fn finish<T: ReadNumber, V>(values: V, rejected: Rejected) -> Result<V, SexpError> {
     if rejected.is_empty() {
         Ok(values)
     } else {

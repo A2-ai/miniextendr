@@ -16,7 +16,8 @@ use crate::into_r::IntoR;
 
 /// An integer scalar read like R's `as.integer()`: from an integer, logical,
 /// double, character, or factor (by its labels) of length 1. `NA` of any type
-/// is `None`.
+/// is `None`. It reads a single element or factor label directly, without
+/// collecting a vector or requiring contiguous storage.
 ///
 /// It follows the same reading rules as [`AsIntegerVec`], and also requires
 /// length 1 ([`SexpError::Length`] otherwise). A value it can't store fails

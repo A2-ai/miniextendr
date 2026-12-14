@@ -8,7 +8,7 @@ use miniextendr_api::condition::ConditionParent;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::prelude::{IntoR, SEXP, SexpExt};
 use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
-use miniextendr_api::{R_xlen_t, SEXPTYPE};
+use miniextendr_api::{AsInteger, AsNumeric, R_xlen_t, SEXPTYPE};
 use std::collections::{BTreeSet, HashSet};
 
 // A provider that signals a classed R condition when its Elt callback runs.
@@ -34,10 +34,12 @@ fn embedded_scalar_returns_a_provider_error_without_an_mx_boundary() {
         let root =
             miniextendr_api::gc_protect::OwnedProtect::new(EmbeddedFailingScalar.into_sexp());
         for result in [
-            i32::try_from_sexp(root.get()),
-            i32::try_from_sexp_unchecked(root.get()),
+            i32::try_from_sexp(root.get()).expect_err("an Elt error"),
+            i32::try_from_sexp_unchecked(root.get()).expect_err("an Elt error"),
+            AsNumeric::try_from_sexp(root.get()).expect_err("an Elt error"),
+            AsInteger::try_from_sexp(root.get()).expect_err("an Elt error"),
         ] {
-            let Err(SexpError::Condition(error)) = result else {
+            let SexpError::Condition(error) = result else {
                 panic!("expected the provider's condition, got {result:?}");
             };
             // R's message; R's classes belong with R's condition object, not
@@ -423,6 +425,18 @@ fn native_scalars_read_an_element_only_altrep() {
         let raw_x = Preserved::new(raw_class.new_altrep(SEXP::nil(), SEXP::nil()));
         let complex_x = Preserved::new(complex_class.new_altrep(SEXP::nil(), SEXP::nil()));
 
+        assert_eq!(
+            AsNumeric::try_from_sexp(real_x.as_sexp()).unwrap().0,
+            Some(2.5)
+        );
+        assert_eq!(
+            AsNumeric::try_from_sexp(logical_x.as_sexp()).unwrap().0,
+            Some(1.0)
+        );
+        assert_eq!(
+            AsInteger::try_from_sexp(logical_x.as_sexp()).unwrap().0,
+            Some(1)
+        );
         assert_eq!(f64::try_from_sexp(real_x.as_sexp()).unwrap(), 2.5);
         assert_eq!(f64::try_from_sexp_unchecked(real_x.as_sexp()).unwrap(), 2.5);
         assert_eq!(
