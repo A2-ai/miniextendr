@@ -51,3 +51,21 @@ note: required by a bound in `_assert_inner_is_dataframe_row`
 20 | #[derive(DataFrameRow)]
    |          ^^^^^^^^^^^^ required by this bound in `_assert_inner_is_dataframe_row`
    = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NotADataFrameRow: DataFramePayloadFields` is not satisfied
+  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:23:12
+   |
+23 |     label: local::NotADataFrameRow,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `DataFramePayloadFields` is not implemented for `NotADataFrameRow`
+  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:17:5
+   |
+17 |     pub struct NotADataFrameRow;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: the trait `DataFramePayloadFields` is implemented for `Wrapper`
+  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
+   |
+20 | #[derive(DataFrameRow)]
+   |          ^^^^^^^^^^^^
+   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)

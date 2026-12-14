@@ -337,6 +337,37 @@ Arrays, `width` and `expand` produce suffixed datetime columns. Map values
 keep their datetime classes both in a string-keyed struct field's named
 list and in the paired `_keys` and `_values` columns of other maps.
 
+### Treating NaN as missing
+
+By default, an `f64` NaN stays `NaN` in R. Use `nan_as_na` when a data
+source uses NaN for missing measurements.
+
+```rust
+#[derive(DataFrameRow)]
+struct Measurement {
+    raw: f64,
+    #[dataframe(nan_as_na)]
+    value: Option<f64>,
+    #[dataframe(expand, nan_as_na)]
+    samples: Vec<f64>,
+}
+```
+
+Here, `Some(f64::NAN)` and `None` both produce `NA_real_` in `value`.
+NaNs in `samples_1`, `samples_2` and subsequent columns do too. The same
+NaN in `raw` still satisfies `is.nan()`. R's `is.na()` is true in both cases.
+Infinities, signed zero, finite numbers and existing missing values keep
+their meaning.
+
+Put `#[dataframe(nan_as_na)]` on a struct or enum to select all its
+`f64` columns, including fixed arrays and expanded vectors and slices.
+For a shared enum column, opting in on any contributing field selects
+the column across variants, including split output. List cells, nested
+rows with their own derive and nonnumeric columns keep their own
+conversion rules. The option applies only when writing the R frame.
+Reading a frame and converting between Rust rows and the companion
+type are unchanged.
+
 ### Collection expansion
 
 Fixed-size arrays `[T; N]` are **automatically expanded** into N suffixed columns. `#[dataframe(expand)]` / `#[dataframe(unnest)]` request it explicitly, though arrays expand by default.
@@ -413,7 +444,9 @@ struct Row {
 |-----------|--------|----------|
 | `skip` | Omit field from data frame | Any field |
 | `rename = "name"` | Custom column name | Any field |
+| `flatten` | Keep inner column names without a prefix | Nested `DataFrameRow` structs and enums |
 | `datetime` | Read and write a datetime column | An imported datetime type, or a struct field with an optional datetime |
+| `nan_as_na` | Write NaN as `NA_real_` | `f64`, `Option<f64>`, expanded `f64` arrays, vectors and slices |
 | `as_list` | Suppress expansion (keep one list-column) | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]`, maps, wrapper types; a struct or enum type that implements `IntoList` |
 | `expand` | Explicit expansion (default for `[T; N]`; auto-expand for `Vec<T>`/`Box<[T]>`/`&[T]`) | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
 | `unnest` | Alias for `expand` | `[T; N]`, `Vec<T>`, `Box<[T]>`, `&[T]` |
@@ -518,6 +551,40 @@ struct Row {
 **Type aliases** are not automatically unwrapped — `type Counts = HashMap<String, i32>; field: Counts` has `Counts` as the last segment, so map expansion is not triggered. Use the concrete type directly (`field: HashMap<String, i32>`), or annotate with `#[dataframe(as_list)]`. See [#604](https://github.com/A2-ai/miniextendr/issues/604).
 
 Multi-segment paths whose last segment does NOT implement `DataFrameRow` (e.g. `std::ffi::CString`) produce a clear compile-time error from the `_assert_inner_is_dataframe_row` assertion — this is intentional. `#[dataframe(as_list)]` does not help there unless the type implements `IntoList` (see [List-columns of struct or enum values](#list-columns-of-struct-or-enum-values)), which `CString` doesn't: store a `String` instead, or wrap the value in a newtype that implements `IntoList`.
+
+### Keeping a nested row's own names
+
+A nested field normally contributes a prefix. To keep the inner column names,
+put `#[dataframe(flatten)]` on that field.
+
+```rust
+#[derive(Clone, DataFrameRow)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+#[derive(DataFrameRow)]
+struct Segment {
+    id: i32,
+    #[dataframe(flatten)]
+    start: Point,
+    end: Point,
+}
+```
+
+The columns are `id`, `x`, `y`, `end_x` and `end_y`. The reader uses the
+same names to reconstruct each point. A rename inside `Point` changes the
+corresponding column in both points. Deeper fields keep their own prefix
+rules. The attribute also works on tuple fields and enum payloads, including
+the per-variant frames returned by `into_dataframe_split()`.
+
+Use `flatten` alone. Variants that share a nested field must agree on it.
+The derive rejects duplicate names at compile time. For example, putting
+`flatten` on both points would give two columns called `x`. A variable-width
+field such as `#[dataframe(expand)] samples: Vec<f64>` reserves `samples_1`,
+`samples_2` and every subsequent positive index, even for empty input.
+Names such as `samples_note` remain available.
 
 ### Nested enum fields: flatten and opt-outs
 

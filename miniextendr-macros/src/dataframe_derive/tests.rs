@@ -16,9 +16,14 @@ fn struct_as_factor_is_one_readable_column() {
     let syn::Data::Struct(data) = &input.data else {
         unreachable!()
     };
-    let resolved = resolve_struct_field(data.fields.iter().next().unwrap(), 0, false)
-        .unwrap()
-        .unwrap();
+    let resolved = resolve_struct_field(
+        data.fields.iter().next().unwrap(),
+        0,
+        false,
+        &mut NanColumns::default(),
+    )
+    .unwrap()
+    .unwrap();
     assert!(matches!(&resolved, ResolvedField::Single(_)));
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
@@ -40,9 +45,14 @@ fn struct_as_factor_option_is_an_na_able_readable_column() {
     let syn::Data::Struct(data) = &input.data else {
         unreachable!()
     };
-    let resolved = resolve_struct_field(data.fields.iter().next().unwrap(), 0, false)
-        .unwrap()
-        .unwrap();
+    let resolved = resolve_struct_field(
+        data.fields.iter().next().unwrap(),
+        0,
+        false,
+        &mut NanColumns::default(),
+    )
+    .unwrap()
+    .unwrap();
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
     assert!(
@@ -536,6 +546,46 @@ fn option_non_scalar_struct_field_still_rejected() {
     }
 }
 
+#[test]
+fn nan_conversion_only_visits_selected_real_columns() {
+    let ordinary = expand(syn::parse_quote! { struct Raw { value: f64 } });
+    assert!(!ordinary.contains("is_nan"));
+    let other = expand(syn::parse_quote! {
+        #[dataframe(nan_as_na)]
+        struct Other { id: i32, values: Vec<f64> }
+    });
+    assert!(!other.contains("is_nan"));
+    let tuple = expand(syn::parse_quote! {
+        #[dataframe(nan_as_na)]
+        enum Reading { Single(::core::primitive::f64), Pair([f64; 2]) }
+    });
+    assert!(tuple.contains("is_nan"));
+    assert!(tuple.contains("NA_REAL"));
+}
+
+#[test]
+fn nan_conversion_tracks_renamed_and_expanded_columns() {
+    let fields: syn::FieldsNamed = syn::parse_quote! {{
+        #[dataframe(nan_as_na, rename = "xy")]
+        pair: &'a [f64; 2],
+        #[dataframe(nan_as_na, width = 2)]
+        fixed: Box<[f64]>,
+        #[dataframe(nan_as_na, expand)]
+        line: &'a [f64],
+    }};
+    let mut cols = NanColumns::default();
+    for (i, field) in fields.named.iter().enumerate() {
+        resolve_struct_field(field, i, false, &mut cols).unwrap();
+    }
+    assert_eq!(
+        cols.named,
+        ["xy_1", "xy_2", "fixed_1", "fixed_2", "line"]
+            .into_iter()
+            .map(String::from)
+            .collect()
+    );
+}
+
 /// A datetime type spelled by its crate path is one column, `Option<T>` an
 /// NA-able one, both read back; each field asserts the feature marker.
 #[test]
@@ -555,7 +605,9 @@ fn datetime_crate_paths_are_readable_columns() {
         unreachable!()
     };
     for (i, field) in data.fields.iter().enumerate() {
-        let resolved = resolve_struct_field(field, i, false).unwrap().unwrap();
+        let resolved = resolve_struct_field(field, i, false, &mut NanColumns::default())
+            .unwrap()
+            .unwrap();
         assert!(matches!(&resolved, ResolvedField::Single(_)), "field {i}");
         assert!(field_reader_capable(&resolved), "field {i}");
     }

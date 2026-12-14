@@ -618,3 +618,97 @@ pub fn flat_nested_par() -> BuiltDataFrame {
 mod tests;
 
 // endregion
+
+// region: unprefixed flattening (#2310)
+
+#[derive(Clone, DataFrameRow)]
+struct Trace {
+    #[dataframe(rename = "label")]
+    name: String,
+    #[dataframe(expand)]
+    samples: Vec<f64>,
+}
+
+#[derive(Clone, DataFrameRow)]
+struct BareRow {
+    id: i32,
+    #[dataframe(flatten)]
+    point: FlatPoint,
+    #[dataframe(flatten)]
+    trace: Trace,
+    samples_note: String,
+    end: FlatPoint,
+}
+
+#[miniextendr(noexport)]
+pub fn flat_bare_rows(borrowed: bool, empty: bool) -> BuiltDataFrame {
+    let rows = if empty {
+        Vec::new()
+    } else {
+        vec![BareRow {
+            id: 7,
+            point: FlatPoint { x: 1.0, y: 2.0 },
+            trace: Trace {
+                name: "sample".into(),
+                samples: vec![3.0, 4.0],
+            },
+            samples_note: "ok".into(),
+            end: FlatPoint { x: 5.0, y: 6.0 },
+        }]
+    };
+    if borrowed {
+        rows.as_slice().into_dataframe().unwrap()
+    } else {
+        rows.into_dataframe().unwrap()
+    }
+}
+
+#[miniextendr(noexport)]
+pub fn flat_bare_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+    use miniextendr_api::FromDataFrame;
+    Vec::<BareRow>::from_dataframe(df)
+        .unwrap()
+        .into_dataframe()
+        .unwrap()
+}
+
+#[derive(Clone, DataFrameRow)]
+#[dataframe(tag = "event")]
+enum BareEvent {
+    Start {
+        #[dataframe(flatten)]
+        point: FlatPoint,
+    },
+    End(i32),
+}
+
+fn bare_events() -> Vec<BareEvent> {
+    vec![
+        BareEvent::Start {
+            point: FlatPoint { x: 4.0, y: 5.0 },
+        },
+        BareEvent::End(9),
+    ]
+}
+
+#[miniextendr(noexport)]
+pub fn flat_bare_events() -> BuiltDataFrame {
+    bare_events().as_slice().into_dataframe().unwrap()
+}
+
+#[miniextendr(noexport)]
+pub fn flat_bare_events_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+    use miniextendr_api::FromDataFrame;
+    Vec::<BareEvent>::from_dataframe(df)
+        .unwrap()
+        .into_dataframe()
+        .unwrap()
+}
+
+#[miniextendr(noexport)]
+pub fn flat_bare_events_split() -> miniextendr_api::DataFrameShape {
+    use miniextendr_api::IntoDataFrameSplit;
+    bare_events().into_dataframe_split()
+}
+
+// endregion

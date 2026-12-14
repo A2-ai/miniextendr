@@ -3262,6 +3262,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// - `#[dataframe(name = "CustomDf")]` names the companion type, which defaults to `<Row>DataFrame`.
 /// - `#[dataframe(tag = "kind")]` adds a character column named `kind`. Each row contains
 ///   its struct name or enum variant name.
+/// - `#[dataframe(nan_as_na)]` writes NaNs as `NA_real_` in every `f64` column.
+///   The default preserves NaNs. List cells and the Rust companion are unchanged.
 /// - `#[dataframe(align)]` spells out the default enum layout. Fields shared by variants
 ///   occupy the same column, and rows of other variants get missing values.
 /// - `#[dataframe(conflicts = "string")]` converts conflicting value-column types across
@@ -3269,8 +3271,13 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// # Field-level attributes
 ///
+/// - `#[dataframe(nan_as_na)]` selects just this column (`f64`, `Option<f64>`, or expanded
+///   `f64` values). A shared enum column uses the setting across variants, even in split output.
 /// - `#[dataframe(skip)]` — omit this field from the DataFrame
 /// - `#[dataframe(rename = "col")]` — custom column name
+/// - `#[dataframe(flatten)]` — merge a nested row's columns without a prefix. Use this
+///   attribute alone. The names must be distinct from sibling columns and the tag.
+///   An expanded field reserves all its positive, one-based column suffixes.
 /// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type.
 ///   The resolved type must implement `DataFrameDateTime`.
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)
