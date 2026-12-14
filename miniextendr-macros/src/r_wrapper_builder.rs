@@ -1051,7 +1051,7 @@ impl CallAttribution {
     /// `match_arg_keys::aliases_placeholder`, written last as `, <placeholder>`:
     /// the wrapper writer turns it into the type's `aliases =` argument, or
     /// removes it for a type without aliases (#1843). `None` for a literal
-    /// `choices(...)` list, which has no aliases.
+    /// `choices(...)` list, whose aliases are already known here.
     pub fn match_arg_statement(
         self,
         param: &str,
@@ -1070,7 +1070,7 @@ impl CallAttribution {
         };
         let aliases = match aliases {
             Some(placeholder) => format!(", {placeholder}"),
-            None => String::new(),
+            None => crate::choice_aliases::r_args(&attrs.aliases),
         };
         let label = if attrs.option.is_some() {
             format!(", label = .mx_option_{param}")

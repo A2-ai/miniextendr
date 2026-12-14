@@ -156,6 +156,7 @@ mod altrep;
 mod c_wrapper_builder;
 mod call_method_def;
 mod cfg_gates;
+mod choice_aliases;
 mod conversion_policy;
 mod dots_policy;
 mod externalptr_args;

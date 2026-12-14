@@ -954,7 +954,44 @@ paint("gre")    # Error: 'color' should be one of "red", "gray", "blue" (or "gre
   "re"` on `Gray` would change what `"re"`, today `"red"`, selects). A prefix
   of its own choice is allowed.
 
-`choices("a", "b")` parameters take no aliases yet (#1873).
+For a literal `choices(...)` list, put `aliases(...)` on the same parameter.
+Each pair maps a spelling to an existing choice. Rust receives the canonical
+string. For example, `paint("grey")`, `paint("light grey")` and `paint("gris")`
+all return `"gray"`.
+
+```rust
+#[miniextendr]
+pub fn paint(
+    #[miniextendr(
+        choices("red", "gray", "blue"),
+        aliases(grey = "gray", "light grey" = "gray"),
+        aliases(gris = "gray", listed = false)
+    )]
+    color: String,
+) -> String {
+    color
+}
+```
+
+Write a spelling as an identifier or a quoted string. Quote `"listed"`
+when it is a spelling. The flag `listed = false` applies to its own
+`aliases(...)` group. Errors list aliases in choice order and then in
+declaration order within each choice. The compiler checks the same rules as
+for enums and rejects unknown targets. Prefixes, formals and generated help
+still use only the canonical choices.
+
+On an inherent or trait method, name the parameter inside `aliases(...)`.
+Use the same form with `choices_several_ok` to match each element.
+
+```rust
+#[miniextendr(
+    choices(color = "red, gray, blue"),
+    aliases(color(grey = "gray"))
+)]
+pub fn paint(&self, color: String) -> String {
+    color
+}
+```
 
 ### Via `#[miniextendr]`
 
