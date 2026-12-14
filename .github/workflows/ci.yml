@@ -243,7 +243,7 @@ jobs:
       # supported R (4.4); the current release is checked by cran-check, which
       # ran the same --as-cran check of the same vendored tarball as a release
       # leg here did (#2343). The weekly schedule, v* tags and manual runs
-      # add oldrel, devel and the heap rounds in r-tests (#2345).
+      # add oldrel, devel, heap rounds and all six GC shards (#2345).
       # On a PR, pick extra legs by R version alias label (`oldrel` or
       # `oldrel/N`, `devel`, `next`).
       # rig and r-lib/actions/setup-r spell the aliases the same way, so the
@@ -1591,7 +1591,8 @@ jobs:
   # ===========================================================================
   # R Package: GC-stress tests (gctorture) — sharded
   # ===========================================================================
-  # Run opt-in stress tests for R changes on main and on labelled PRs.
+  # Run all six shards on the weekly schedule, v* tags, manual dispatch
+  # and R changes on PRs labeled `gc-stress` (#2345).
   # Each shard takes a slice of the dynamic no-arg sweep. The explicit
   # fixture groups and the other stress-gated files each run in one shard.
   r-stress-tests:
@@ -1601,7 +1602,7 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.r == 'true' &&
-      (github.event_name != 'pull_request' ||
+      (needs.changes.outputs.extended_r == 'true' ||
        contains(fromJSON(needs.changes.outputs.labels), 'gc-stress'))
     strategy:
       fail-fast: false
@@ -1732,7 +1733,7 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
       # MINIEXTENDR_STRESS stays unset: gctorture coverage lives in the
-      # sharded r-stress-tests job + nightly.
+      # sharded r-stress-tests job and the manual full sweep.
 
     steps:
       - uses: actions/checkout@v7

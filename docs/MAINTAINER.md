@@ -140,8 +140,9 @@ green `CI Success` therefore means only that nothing which ran failed:
   only oldrel and devel. The devel and next legs may fail without failing the run.
 - **Heap and GC checks.** The three `MALLOC_CHECK_` rounds in R tests / Linux
   run on `v*` tags, the weekly schedule, manual dispatch and pull requests
-  labeled `heap-check`. The six GC-stress shards run on tags, the schedule,
-  manual dispatch and matching R changes on `main` or PRs labeled `gc-stress`.
+  labeled `heap-check`. The six GC-stress shards run on `v*` tags, the weekly
+  schedule, manual dispatch and R changes on PRs labeled `gc-stress`.
+  Ordinary pushes to `main` skip both checks.
   See [GCTORTURE_TESTING.md](GCTORTURE_TESTING.md#how-ci-runs-the-gctorture-tests-opt-in-per-pr).
   A job that runs and fails blocks `CI Success`.
 - **Cancellation.** A new push to a pull request cancels the superseded run. A

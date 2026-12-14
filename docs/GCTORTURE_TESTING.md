@@ -199,8 +199,10 @@ just devtools-test-stress gc-stress-fixtures  # FILTER is positional
 or use the per-function harness above for a faster loop.
 
 Only the sharded `r-stress-tests` job and the manual full sweep set
-`MINIEXTENDR_STRESS`. The six shards run on pushes to `main` that change R
-inputs and, for the same paths, **only on PRs labeled `gc-stress`**.
+`MINIEXTENDR_STRESS`. All six shards run on the weekly schedule (Saturday
+at 06:00 UTC), `v*` release tags and manual dispatch. On a pull request,
+they require both an R input change and the **`gc-stress` label**.
+Ordinary pushes to `main` skip the shards.
 Label a PR that adds or changes a path holding SEXPs across allocations
 (`Vec<SEXP>`, sidecar fields, generic-list buffers, a new `gc_stress_*`
 fixture) and re-label after a force-push if the label was removed.
@@ -208,12 +210,11 @@ CI reads the current labels at the start of each PR run. A skipped job
 passes `CI Success`. A failing shard fails that check. Changing an unrelated
 label lets running checks finish.
 
-Weekly runs, `v*` tags and manual dispatch also run the shards. These
-events add the three `MALLOC_CHECK_` rounds, oldrel and devel R checks
-and, in the webR workflow, the wasm install and smoke tests (#2345).
-On PRs, request these separately with `heap-check`, `full-ci` (both extra
-R versions) and `webr`. Keeping the shards on `main` means those pushes
-can still use substantially more runner time than an unlabeled PR.
+Weekly runs, `v*` tags and manual dispatch also add the three
+`MALLOC_CHECK_` rounds, oldrel and devel R checks and, in the webR workflow,
+the wasm install and smoke tests (#2345). On PRs, request these separately
+with `heap-check`, `full-ci` (both extra R versions) and `webr`.
+Without the label, a GC regression can go undetected until the weekly run.
 
 Two env vars, both handled by
 `helper-gc-stress.R`, orchestrate the split:

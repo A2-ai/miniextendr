@@ -181,9 +181,9 @@ so `1` leaves them off, see `rpkg/tests/testthat/helper-gc-stress.R`).
 `just devtools-test` skips them. `just devtools-test-stress [FILTER]` turns
 them on. In CI only the sharded `r-stress-tests` job and the manual full
 sweep set the variable. **Label any PR that adds SEXP storage `gc-stress`.**
-The shards run on matching R changes on labeled PRs and pushes to `main`,
-and on the weekly schedule, `v*` tags and manual dispatch. See
-`docs/GCTORTURE_TESTING.md`.
+All six shards run on the weekly schedule, `v*` tags, manual dispatch and
+matching R changes on PRs labeled `gc-stress`. Ordinary pushes to `main`
+skip them. See `docs/GCTORTURE_TESTING.md`.
 
 For R changes, PRs and pushes to `main` check R 4.4 and release (through
 the CRAN-like check, #2343). The weekly schedule, `v*` tags and manual

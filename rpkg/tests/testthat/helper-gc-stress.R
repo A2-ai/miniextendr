@@ -8,8 +8,8 @@
 # `just devtools-test` and every CI job that runs the suite (R CMD check legs,
 # CRAN-like check, r-tests and its heap-check rounds, feature legs, the webR
 # smoke) leave it unset and skip them. In CI only the sharded `r-stress-tests`
-# job (push-to-main / cron / dispatch, or a PR carrying the `gc-stress` label)
-# and the nightly gctorture2(step=100) full-suite sweep set it.
+# job (weekly, v* tags, dispatch, or R changes on a PR labeled `gc-stress`)
+# and the manual gctorture2(step=100) full-suite sweep set it.
 # Run the stress blocks when a change adds a path holding SEXPs across
 # allocations. See docs/GCTORTURE_TESTING.md.
 
