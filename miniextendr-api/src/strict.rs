@@ -446,6 +446,29 @@ pub fn checked_vec_option_try_from_sexp_usize(sexp: SEXP) -> Result<Vec<Option<u
     batch_elements(&vals, |opt| opt.map(narrow::<u64, usize>).transpose())
 }
 
+/// Explicit strict conversion of one optional scalar. Preserve `Option`'s
+/// missing values while keeping the checked scalar's input gate and errors.
+#[doc(hidden)]
+pub fn __mx_strict_option<T>(
+    sexp: SEXP,
+    read: fn(SEXP) -> Result<T, SexpError>,
+) -> Result<Option<T>, SexpError> {
+    if sexp.is_nil() {
+        return Ok(None);
+    }
+    if sexp.type_of() == SEXPTYPE::LGLSXP {
+        let value: crate::RLogical = TryFromSexp::try_from_sexp(sexp)?;
+        if value.is_na() {
+            return Ok(None);
+        }
+    }
+    match read(sexp) {
+        Ok(value) => Ok(Some(value)),
+        Err(SexpError::Na(_)) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// Narrow a 64-bit value to the pointer-sized type, with the reason of a
 /// failure (only reachable on a 32-bit target).
 fn narrow<S, T>(val: S) -> Result<T, String>

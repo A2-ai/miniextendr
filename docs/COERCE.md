@@ -237,6 +237,25 @@ fn process_silently(x: u16) -> i32 {
 }
 ```
 
+### Marker or explicit source type?
+
+Use `Lax<i32>` on a `#[miniextendr]` parameter to accept a whole-valued
+double such as `2` alongside an R integer such as `2L`. It selects the same
+reader as `#[miniextendr(coerce)] x: i32`, even when the function uses
+`no_coerce`. The reader still checks that the value fits. Some types,
+including `u16`, already read numeric inputs by default.
+
+Use `Strict<i64>` to limit an input to integers and whole-valued doubles,
+or to check that a returned value fits an R integer. The
+[parameter and return rules](MINIEXTENDR_ATTRIBUTE.md#choosing-one-input-or-return)
+also cover optional and omitted values and method syntax.
+
+For manual conversion or an explicit source type, `Coerced<T, R>` reads
+the R-native type `R` and converts it to `T`. For instance,
+`Vec<Coerced<i64, i32>>` reads an R integer vector. `Coerce<R>` and
+`TryCoerce<R>` remain the traits for converting Rust values. Neither
+signature marker supplies a runtime conversion for use inside a vector.
+
 ### Per-Parameter Coercion with `#[miniextendr(coerce)]`
 
 For selective coercion, add `#[miniextendr(coerce)]` to individual parameters:

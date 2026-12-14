@@ -9,6 +9,8 @@
 
 use crate::r_wrapper_const_ident_for;
 
+use crate::conversion_policy::Conversion;
+
 // region: Coercion analysis
 
 /// Conversion selected by `coerce`, shared by Rust conversion and R checks.
@@ -541,10 +543,15 @@ pub(crate) fn validate_per_param_attr_conflicts(
     ty: &syn::Type,
     span: proc_macro2::Span,
 ) -> syn::Result<()> {
+    attr.conversion
+        .validate_strict(ty, attr.has_match_arg || attr.choices.is_some())?;
     if attr.has_convert {
         validate_convert_param(
             ty,
-            attr.has_coerce || attr.has_match_arg || attr.choices.is_some(),
+            attr.conversion.explicit_coerce()
+                || attr.conversion.explicit_strict()
+                || attr.has_match_arg
+                || attr.choices.is_some(),
         )?;
     }
     if attr.has_no_default
@@ -557,7 +564,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
     {
         return Err(syn::Error::new(span, msg));
     }
-    if attr.has_coerce && attr.has_match_arg {
+    if attr.conversion.explicit_coerce() && attr.has_match_arg {
         return Err(syn::Error::new(
             span,
             format!(
@@ -567,7 +574,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
             ),
         ));
     }
-    if attr.has_coerce && attr.choices.is_some() {
+    if attr.conversion.explicit_coerce() && attr.choices.is_some() {
         return Err(syn::Error::new(
             span,
             format!(
@@ -728,9 +735,8 @@ const FORMAL_TWICE: &str = "`formal` is given twice on this parameter; a paramet
 /// several attributes gets them merged ([`PerParamMiniextendrAttr::merge`]).
 #[derive(Default)]
 pub(crate) struct PerParamMiniextendrAttr {
-    /// Whether `coerce` was present, enabling automatic type coercion for this parameter
-    /// (e.g., `i32` to `u16`, `f64` to `f32`).
-    pub has_coerce: bool,
+    /// One parameter's strict / coercing conversion overrides.
+    pub conversion: Conversion,
     /// Use the reference type's conversion instead of borrowing an ExternalPtr.
     pub has_convert: bool,
     /// Whether `match_arg` was present, generating R `match.arg()` validation for
@@ -778,7 +784,7 @@ impl PerParamMiniextendrAttr {
         if other.preconditions.is_some() {
             self.preconditions = other.preconditions;
         }
-        self.has_coerce |= other.has_coerce;
+        self.conversion.merge(other.conversion)?;
         self.has_convert |= other.has_convert;
         self.has_match_arg |= other.has_match_arg;
         self.has_several_ok |= other.has_several_ok;
@@ -800,7 +806,7 @@ impl PerParamMiniextendrAttr {
 ///
 /// Returns `Ok(None)` if `attr` is not a `#[miniextendr(...)]` attribute, if its
 /// content is not a list of options, or if it contains only function-level
-/// options (like `strict`) with no per-parameter options. A malformed
+/// options (like `serialize`) with no per-parameter options. A malformed
 /// `inherits(...)` / `not_inherits(...)` / `no_na(...)` is an error, as is
 /// `preconditions = bool` / `no_preconditions = bool`, a function-level form
 /// the parameter spells bare, and a `formal` that is not a string or is given
@@ -832,10 +838,19 @@ pub(crate) fn parse_per_param_attr(
     };
 
     for meta in &metas {
+        if !matches!(meta, syn::Meta::Path(_)) && Conversion::from_path(meta.path()).is_some() {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "on a parameter write a bare conversion key: `strict`, `no_strict`, `coerce` or `no_coerce`",
+            ));
+        }
         match meta {
             syn::Meta::Path(path) => {
-                if path.is_ident("coerce") {
-                    result.has_coerce = true;
+                if let Some(policy) = Conversion::from_path(path) {
+                    result
+                        .conversion
+                        .merge(policy)
+                        .map_err(|msg| syn::Error::new_spanned(path, msg))?;
                     is_per_param = true;
                 } else if path.is_ident("convert") {
                     result.has_convert = true;
@@ -859,7 +874,6 @@ pub(crate) fn parse_per_param_attr(
                     result.preconditions = Some(false);
                     is_per_param = true;
                 }
-                // Other paths (like `strict`) are function-level, ignore here
             }
             syn::Meta::NameValue(nv) => {
                 if nv.path.is_ident("default")
@@ -1658,7 +1672,7 @@ pub(crate) fn peeled_inputs(
         let name = crate::naming::ident_name(&pat_ident.ident);
         if markers.iter().any(|(n, _)| *n == name) {
             let (_, inner) = crate::type_inspect::peel_param_markers(pt.ty.as_ref())?;
-            *pt.ty = inner.clone();
+            *pt.ty = inner.into_owned();
         }
     }
     Ok(peeled)
@@ -1726,7 +1740,7 @@ pub(crate) struct MiniextendrFunctionParsed {
 /// through multiple side-tables.
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ParamAttrs {
-    pub coerce: bool,
+    pub conversion: Conversion,
     pub convert: bool,
     pub match_arg: bool,
     pub several_ok: bool,
@@ -1786,7 +1800,7 @@ impl ParamAttrs {
     /// writes the formal).
     pub(crate) fn leaves_argument_unforced(&self, default_ok: bool) -> bool {
         let ParamAttrs {
-            coerce,
+            conversion,
             convert,
             match_arg,
             several_ok,
@@ -1801,7 +1815,7 @@ impl ParamAttrs {
             formal: _,
         } = self;
         (default_ok || default.is_none())
-            && !coerce
+            && !conversion.is_set()
             && !convert
             && !match_arg
             && !several_ok
@@ -2321,6 +2335,7 @@ pub(crate) fn finalize_method_param_attrs(
         .iter()
         .filter(|(name, a)| {
             (a.convert
+                || a.conversion.is_set()
                 || a.match_arg
                 || a.choices.is_some()
                 || a.no_default
@@ -2332,6 +2347,12 @@ pub(crate) fn finalize_method_param_attrs(
         .collect();
     unknown.sort();
     if let Some(first) = unknown.first() {
+        if per_param[*first].conversion.is_set() {
+            return Err(syn::Error::new(
+                span,
+                format!("conversion policy references non-existent parameter `{first}`"),
+            ));
+        }
         if per_param[*first].convert {
             return Err(syn::Error::new(
                 span,
@@ -2389,8 +2410,24 @@ pub(crate) fn finalize_method_param_attrs(
         {
             return Err(dots_formal_error(formal, &name));
         }
+        let policy = attrs.conversion;
+        policy.validate_strict(&pt.ty, attrs.is_choice())?;
+        if policy.explicit_coerce() {
+            if attrs.is_choice() {
+                return Err(syn::Error::new_spanned(
+                    pt,
+                    "cannot combine `coerce` with `match_arg` or `choices` on one parameter",
+                ));
+            }
+            if CoercionMapping::from_type(&pt.ty).is_none() {
+                return Err(unmapped_coerce_error(pt, &name));
+            }
+        }
         if attrs.convert {
-            validate_convert_param(&pt.ty, attrs.coerce || attrs.is_choice())?;
+            validate_convert_param(
+                &pt.ty,
+                policy.explicit_coerce() || policy.explicit_strict() || attrs.is_choice(),
+            )?;
         }
         let has_default = attrs.default.is_some() || defaults.contains_key(&name);
         if attrs.no_default
@@ -2516,7 +2553,7 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             }
             pat_type.attrs = kept_attrs;
             let PerParamMiniextendrAttr {
-                has_coerce: had_coerce_attr,
+                mut conversion,
                 has_convert: had_convert,
                 has_match_arg: had_match_arg_attr,
                 default_value: default_with_span,
@@ -2541,7 +2578,7 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             // the C wrapper wraps the converted value before the call.
             let (markers, inner_ty) =
                 crate::type_inspect::peel_param_markers(pat_type.ty.as_ref())?;
-            let inner_ty = inner_ty.clone();
+            let inner_ty = inner_ty.into_owned();
             if is_extern && let Some(marker) = markers.first() {
                 return Err(syn::Error::new_spanned(
                     &pat_type.ty,
@@ -2623,9 +2660,10 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 &pat_type.ty,
             )?;
 
+            conversion.merge_markers(&markers, &pat_type.ty)?;
             // Validate per-parameter attribute conflicts (coerce+match_arg, coerce+choices, etc.)
             let per_param_combined = PerParamMiniextendrAttr {
-                has_coerce: had_coerce_attr,
+                conversion,
                 has_convert: had_convert,
                 has_match_arg: had_match_arg_attr,
                 default_value: default_with_span.clone(),
@@ -2645,7 +2683,7 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             )?;
 
             // Record per-parameter attrs in one entry instead of five side-tables.
-            if had_coerce_attr
+            if conversion.is_set()
                 || had_convert
                 || had_match_arg_attr
                 || had_several_ok
@@ -2658,7 +2696,7 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 let entry = per_param.entry(param_name.clone()).or_default();
                 entry.formal = had_formal;
                 entry.checks = had_checks;
-                entry.coerce = had_coerce_attr;
+                entry.conversion = conversion;
                 entry.convert = had_convert;
                 entry.match_arg = had_match_arg_attr;
                 entry.several_ok = had_several_ok;
@@ -2789,7 +2827,9 @@ impl MiniextendrFunctionParsed {
 
     /// Check if a parameter name had `#[miniextendr(coerce)]` attribute.
     pub(crate) fn has_coerce_attr(&self, param_name: &str) -> bool {
-        self.per_param.get(param_name).is_some_and(|a| a.coerce)
+        self.per_param
+            .get(param_name)
+            .is_some_and(|a| a.conversion.explicit_coerce())
     }
 
     /// Check if a parameter name had `#[miniextendr(match_arg)]` attribute.

@@ -156,6 +156,7 @@ mod altrep;
 mod c_wrapper_builder;
 mod call_method_def;
 mod cfg_gates;
+mod conversion_policy;
 mod dots_policy;
 mod externalptr_args;
 mod list_macro;
@@ -975,6 +976,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         }
         crate::type_inspect::peel_return_visibility(output)
     };
+    if let Err(error) = conversion_policy::strict_return(&peeled_output, serialize, false) {
+        return error.into_compile_error().into();
+    }
     let (return_wrap, peeled_output) = match crate::return_wrap::resolve(&peeled_output, wrap) {
         Ok(resolved) => resolved,
         Err(error) => return error.into_compile_error().into(),
@@ -1352,7 +1356,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Build individual per-parameter coerce, match_arg_several_ok, layered
     // choice (a choice type wrapped in `Missing` / `Option`, #1473 / #1551) and
     // `no_na` lists (the value is checked after the conversion too)
-    let mut coerce_params_list: Vec<String> = Vec::new();
+    let mut conversion_policies = Vec::new();
     let mut match_arg_several_ok_params_list: Vec<String> = Vec::new();
     let mut layered_choice_params_list: Vec<(String, rust_conversion_builder::ChoiceLeaf)> =
         Vec::new();
@@ -1372,7 +1376,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                         .into_compile_error()
                         .into();
                 }
-                coerce_params_list.push(param_name.clone());
+            }
+            if let Some(attrs) = parsed.param_attrs(&param_name)
+                && attrs.conversion.is_set()
+            {
+                conversion_policies.push((param_name.clone(), attrs.conversion));
             }
             if let Some(attrs) = parsed.param_attrs(&param_name)
                 && attrs.checks.no_na
@@ -1491,8 +1499,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     if coerce_all {
         c_wrapper_builder = c_wrapper_builder.coerce_all();
     }
-    for param in &coerce_params_list {
-        c_wrapper_builder = c_wrapper_builder.with_coerce_param(param.clone());
+    for (param, policy) in &conversion_policies {
+        c_wrapper_builder = c_wrapper_builder.with_conversion(param.clone(), *policy);
     }
     for param in match_arg_several_ok_params_list {
         c_wrapper_builder = c_wrapper_builder.match_arg_several_ok(param);
@@ -1938,12 +1946,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             crate_config.preconditions,
         );
         unchecked.extend(rng_seed_formal.iter().cloned());
-        // A coerced integer-element vector reads via `&[i32]` (INTSXP-only), so its
-        // precondition tightens to `is.integer` (issue #616). `coerce_params_list`
-        // holds Rust names; the options are keyed by R formal.
+        // Conversion overrides arrive by Rust name. The R guards use formals.
         let precondition_opts = r_preconditions::PreconditionOptions {
             coerce_all,
-            coerce_params: coerce_params_list.iter().map(|p| formals.of(p)).collect(),
+            coerce_params: conversion_policies
+                .iter()
+                .map(|(name, policy)| (formals.of(name), policy.coerce(coerce_all)))
+                .collect(),
             explicit: parsed.explicit_checks(),
             unchecked,
             formals: formals.clone(),

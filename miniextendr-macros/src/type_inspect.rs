@@ -135,6 +135,7 @@ pub(crate) fn visibility_marker_error(ty: &syn::Type, what: &str) -> Option<syn:
     let (marker, inner) = peel_visibility_marker(ty);
     if what == "return"
         && let Some((param_marker, _)) = outer_param_marker(inner)
+        && !matches!(param_marker, ParamMarker::Strict { .. })
     {
         return Some(syn::Error::new_spanned(
             ty,
@@ -636,6 +637,13 @@ pub(crate) enum ParamMarker {
     /// `NonNa<T>`: the parameter's `no_na` check, written in the type; the C
     /// wrapper also checks the argument before converting it.
     NonNa,
+    /// A conversion on the parameter, or on its present value in Missing.
+    Strict {
+        present: bool,
+    },
+    Lax {
+        present: bool,
+    },
 }
 
 /// The decision family a [`ParamMarker`] belongs to: a parameter carries at
@@ -646,6 +654,8 @@ pub(crate) enum ParamMarkerFamily {
     Preconditions,
     /// `NonNa`: the `no_na` check.
     NoNa,
+    /// `Strict` and `Lax` choose mutually exclusive input readers.
+    Conversion,
 }
 
 impl ParamMarker {
@@ -655,6 +665,8 @@ impl ParamMarker {
             "Checked" => Some(Self::Checked),
             "Unchecked" => Some(Self::Unchecked),
             "NonNa" => Some(Self::NonNa),
+            "Strict" => Some(Self::Strict { present: false }),
+            "Lax" => Some(Self::Lax { present: false }),
             _ => None,
         }
     }
@@ -665,6 +677,8 @@ impl ParamMarker {
             Self::Checked => "Checked",
             Self::Unchecked => "Unchecked",
             Self::NonNa => "NonNa",
+            Self::Strict { .. } => "Strict",
+            Self::Lax { .. } => "Lax",
         }
     }
 
@@ -673,6 +687,7 @@ impl ParamMarker {
         match self {
             Self::Checked | Self::Unchecked => ParamMarkerFamily::Preconditions,
             Self::NonNa => ParamMarkerFamily::NoNa,
+            Self::Strict { .. } | Self::Lax { .. } => ParamMarkerFamily::Conversion,
         }
     }
 
@@ -683,6 +698,14 @@ impl ParamMarker {
         match self {
             Self::Checked => quote::quote!(::miniextendr_api::Checked::__mx_from_inner(#value)),
             Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::__mx_from_inner(#value)),
+            Self::Strict { present: false } => quote::quote!(::miniextendr_api::Strict(#value)),
+            Self::Lax { present: false } => quote::quote!(::miniextendr_api::Lax(#value)),
+            Self::Strict { present: true } => {
+                quote::quote!(::miniextendr_api::Missing::map(#value, ::miniextendr_api::Strict))
+            }
+            Self::Lax { present: true } => {
+                quote::quote!(::miniextendr_api::Missing::map(#value, ::miniextendr_api::Lax))
+            }
             // SAFETY (of the emitted `unsafe`): the C wrapper ran the
             // marker's `__mx_any_na` check on the argument before converting
             // it, and returned the argument error when it held an `NA`.
@@ -699,7 +722,7 @@ impl ParamMarker {
         match self {
             Self::Checked => Some(true),
             Self::Unchecked => Some(false),
-            Self::NonNa => None,
+            Self::NonNa | Self::Strict { .. } | Self::Lax { .. } => None,
         }
     }
 
@@ -711,6 +734,8 @@ impl ParamMarker {
             Self::Checked => format!("preconditions({param})"),
             Self::Unchecked => format!("no_preconditions({param})"),
             Self::NonNa => format!("no_na({param})"),
+            Self::Strict { .. } => format!("strict({param})"),
+            Self::Lax { .. } => format!("coerce({param})"),
         }
     }
 }
@@ -743,10 +768,11 @@ fn outer_param_marker(ty: &syn::Type) -> Option<(ParamMarker, &syn::Type)> {
 /// the markers in the order written and the inner type the parameter
 /// converts as. `Checked<Strict<T>>`-style stacks of different families peel
 /// in one pass; two markers of one family (`Checked<Unchecked<T>>`) are an
-/// error, as is a marker nested inside `Option` / `Nullable` / `Missing` /
-/// `Vec` / `&` (at any depth of those), where the conversion has no marker
-/// to unwrap.
-pub(crate) fn peel_param_markers(ty: &syn::Type) -> syn::Result<(Vec<ParamMarker>, &syn::Type)> {
+/// error. Only conversion markers can also wrap the value of `Missing`,
+/// which must stay visible to both wrapper generators.
+pub(crate) fn peel_param_markers(
+    ty: &syn::Type,
+) -> syn::Result<(Vec<ParamMarker>, std::borrow::Cow<'_, syn::Type>)> {
     let mut markers: Vec<ParamMarker> = Vec::new();
     let mut inner = ty;
     while let Some((marker, next)) = outer_param_marker(inner) {
@@ -758,6 +784,10 @@ pub(crate) fn peel_param_markers(ty: &syn::Type) -> syn::Result<(Vec<ParamMarker
                     first.name(),
                     marker.name()
                 ),
+                ParamMarkerFamily::Conversion => {
+                    "at most one conversion marker per parameter: choose `Strict<T>` or `Lax<T>`"
+                        .to_owned()
+                }
                 ParamMarkerFamily::NoNa => {
                     "`NonNa<NonNa<T>>`: one `NonNa` already refuses an `NA`, so drop the \
                      inner one"
@@ -781,6 +811,39 @@ pub(crate) fn peel_param_markers(ty: &syn::Type) -> syn::Result<(Vec<ParamMarker
             ),
         ));
     }
+    if crate::miniextendr_fn::get_missing_inner_type(inner).is_some()
+        && let Some(marker) = marker_in_family(&markers, ParamMarkerFamily::Conversion)
+    {
+        return Err(syn::Error::new_spanned(
+            ty,
+            format!(
+                "put the conversion on the present value: `Missing<{}<T>>`",
+                marker.name()
+            ),
+        ));
+    }
+    if let Some(present) = crate::miniextendr_fn::get_missing_inner_type(inner)
+        && let Some((marker, value)) = outer_param_marker(present)
+        && marker.family() == ParamMarkerFamily::Conversion
+    {
+        if outer_param_marker(value).is_some() {
+            return Err(syn::Error::new_spanned(
+                ty,
+                "put a single conversion marker inside `Missing`",
+            ));
+        }
+        markers.push(match marker {
+            ParamMarker::Strict { .. } => ParamMarker::Strict { present: true },
+            _ => ParamMarker::Lax { present: true },
+        });
+        let mut peeled = inner.clone();
+        if let syn::Type::Path(path) = &mut peeled
+            && let Some(last) = path.path.segments.last_mut()
+        {
+            last.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<#value>));
+        }
+        return Ok((markers, std::borrow::Cow::Owned(peeled)));
+    }
     if let Some(nested) = nested_param_marker(inner) {
         return Err(syn::Error::new_spanned(
             ty,
@@ -791,7 +854,7 @@ pub(crate) fn peel_param_markers(ty: &syn::Type) -> syn::Result<(Vec<ParamMarker
             ),
         ));
     }
-    Ok((markers, inner))
+    Ok((markers, std::borrow::Cow::Borrowed(inner)))
 }
 
 /// A marker inside `Option<..>` / `Nullable<..>` / `Missing<..>` / `Vec<..>`
