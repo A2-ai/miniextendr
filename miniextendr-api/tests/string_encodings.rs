@@ -48,6 +48,21 @@ fn invalid_value<T: std::fmt::Debug>(result: Result<T, SexpError>) -> String {
     }
 }
 
+/// A vector keeps the encoding refusal and every failing position.
+fn invalid_elements<T: std::fmt::Debug>(
+    result: Result<T, SexpError>,
+    expected: &[usize],
+) -> String {
+    let SexpError::Elements { error, index } = result.unwrap_err() else {
+        panic!("expected a batched encoding error");
+    };
+    assert_eq!(index, expected);
+    let SexpError::InvalidValue(message) = *error else {
+        panic!("expected the original encoding refusal");
+    };
+    message
+}
+
 /// The text of the panic `f` raises.
 fn panic_message(f: impl FnOnce()) -> String {
     let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("expected a panic");
@@ -107,12 +122,18 @@ fn every_element_marked_as_bytes_is_listed_once() {
         ]);
         let x = x.get();
         let message = "marked as bytes, not text (elements 2, 4)";
-        assert_eq!(invalid_value(Vec::<String>::try_from_sexp(x)), message);
         assert_eq!(
-            invalid_value(Vec::<Option<String>>::try_from_sexp(x)),
+            invalid_elements(Vec::<String>::try_from_sexp(x), &[2, 4]),
             message
         );
-        assert_eq!(invalid_value(Vec::<&str>::try_from_sexp(x)), message);
+        assert_eq!(
+            invalid_elements(Vec::<Option<String>>::try_from_sexp(x), &[2, 4]),
+            message
+        );
+        assert_eq!(
+            invalid_elements(Vec::<&str>::try_from_sexp(x), &[2, 4]),
+            message
+        );
     });
 }
 
@@ -129,7 +150,7 @@ fn a_string_that_is_not_utf8_is_an_invalid_value() {
             Some((b"a\xff", cetype_t::CE_NATIVE)),
         ]);
         assert_eq!(
-            invalid_value(Vec::<String>::try_from_sexp(native.get())),
+            invalid_elements(Vec::<String>::try_from_sexp(native.get()), &[2]),
             "not valid UTF-8 (element 2)"
         );
     });

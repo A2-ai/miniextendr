@@ -18,7 +18,8 @@ test_that("factor arrays check length, levels and every code", {
   expect_error(echo(factor(input, levels = rev(levels))), "level 1")
   expect_error(echo(as.integer(input)), "expected a factor")
   input[c(1L, 3L)] <- NA
-  expect_error(echo(input), "elements 1, 3")
+  err <- expect_error(echo(input), "elements 1, 3")
+  expect_identical(err$index, c(1L, 3L))
 })
 
 test_that("choice arrays match labels individually and keep their length", {
@@ -29,5 +30,6 @@ test_that("choice arrays match labels individually and keep their length", {
   expect_identical(echo(factor(choices)), choices)
   expect_error(echo(NULL))
   expect_error(echo("Fast"), "length 3")
-  expect_error(echo(c("bad", "Safe", "bad")), "elements 1, 3")
+  err <- expect_error(echo(c("bad", "Safe", "bad")), "elements 1, 3")
+  expect_identical(err$index, c(1L, 3L))
 })

@@ -286,9 +286,10 @@ fn strict_input_vec_i64_batches_every_failing_element() {
         let mut g = Guard(0);
         let s = unsafe { vec_real(&[1.0, 1.5, NA_REAL, 2.5, 1e300], &mut g) };
         let err = checked_vec_try_from_sexp_i64(s).unwrap_err();
-        let SexpError::InvalidValue(msg) = err else {
-            panic!("expected a batched InvalidValue, got {err:?}");
+        let SexpError::Elements { error, .. } = err else {
+            panic!("expected a batched error, got {err:?}");
         };
+        let msg = error.r_reason(false);
         assert_eq!(
             msg,
             "precision loss (elements 2, 4); NA is not allowed (element 3); \
@@ -297,7 +298,7 @@ fn strict_input_vec_i64_batches_every_failing_element() {
         let s = unsafe { vec_int(&[1, NA_INTEGER], &mut g) };
         let err = checked_vec_try_from_sexp_i64(s).unwrap_err();
         assert!(
-            matches!(&err, SexpError::InvalidValue(m) if m == "NA is not allowed (element 2)"),
+            matches!(&err, SexpError::Elements { error, index } if index == &[2] && error.r_reason(false) == "NA is not allowed (element 2)"),
             "{err:?}"
         );
     });
@@ -373,7 +374,7 @@ fn strict_input_vec_option_i64_out_of_range_is_an_error() {
         let s = unsafe { vec_real(&[1.0, 1e300], &mut g) };
         let err = checked_vec_option_try_from_sexp_i64(s).unwrap_err();
         assert!(
-            matches!(&err, SexpError::InvalidValue(m) if m == "value out of range (element 2)"),
+            matches!(&err, SexpError::Elements { error, index } if index == &[2] && error.r_reason(false) == "value out of range (element 2)"),
             "{err:?}"
         );
     });
@@ -1476,8 +1477,8 @@ fn coerced_option_vec_i64_realsxp_regular_nan_errors_not_na() {
         // an integer fails, so the whole conversion errors rather than dropping it.
         let result: Result<Vec<Option<i64>>, SexpError> = TryFromSexp::try_from_sexp(s);
         assert!(
-            matches!(result, Err(SexpError::InvalidValue(_))),
-            "regular NaN must not be treated as NA"
+            matches!(result, Err(SexpError::Elements { index, .. }) if index == [1]),
+            "regular NaN must fail at the first element"
         );
     });
 }
@@ -1520,11 +1521,12 @@ fn coerced_plain_vec_i64_intsxp_na_is_indexed_error() {
         let s = unsafe { g.protect([1, NA_INTEGER, 3].into_sexp()) };
         let result: Result<Vec<i64>, SexpError> = TryFromSexp::try_from_sexp(s);
         match result {
-            Err(SexpError::InvalidValue(msg)) => {
+            Err(SexpError::Elements { error, .. }) => {
+                let msg = error.r_reason(false);
                 // Element 2 (1-based), and only it; no Rust type in the text.
                 assert_eq!(msg, "NA is not allowed (element 2)");
             }
-            other => panic!("expected batched InvalidValue, got {:?}", other.map(|_| ())),
+            other => panic!("expected batched error, got {:?}", other.map(|_| ())),
         }
     });
 }
@@ -1544,10 +1546,11 @@ fn coerced_plain_vec_i64_lglsxp_na_is_indexed_error() {
         };
         let result: Result<Vec<i64>, SexpError> = TryFromSexp::try_from_sexp(s);
         match result {
-            Err(SexpError::InvalidValue(msg)) => {
+            Err(SexpError::Elements { error, .. }) => {
+                let msg = error.r_reason(false);
                 assert_eq!(msg, "NA is not allowed (element 2)")
             }
-            other => panic!("expected batched InvalidValue, got {:?}", other.map(|_| ())),
+            other => panic!("expected batched error, got {:?}", other.map(|_| ())),
         }
         s.set_logical_elt(1, 0);
         let v: Vec<i64> = TryFromSexp::try_from_sexp(s).unwrap();
@@ -1949,10 +1952,11 @@ fn tuple_batches_all_element_errors() {
 
         let r: Result<(i32, i32, i32), SexpError> = TryFromSexp::try_from_sexp(s);
         match r {
-            Err(SexpError::InvalidValue(msg)) => {
+            Err(SexpError::Elements { error, .. }) => {
+                let msg = error.r_reason(false);
                 assert_eq!(msg, "expected integer, got character (elements 1, 3)");
             }
-            other => panic!("expected batched InvalidValue, got {:?}", other.map(|_| ())),
+            other => panic!("expected batched error, got {:?}", other.map(|_| ())),
         }
     });
 }

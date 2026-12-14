@@ -134,6 +134,24 @@ fn arg_error_payload() {
     assert_eq!(parts.message, "bad");
 }
 
+#[test]
+fn raised_several_choice_error_retains_positions() {
+    let error = crate::match_arg::MatchArgError::InvalidElement {
+        index: vec![2, 4],
+        input: "bad".into(),
+        choices: &["red", "blue"],
+        aliases: &[],
+    };
+    let condition = catch(|| error.arg_error("shade").raise());
+    assert_data(
+        condition.data.as_ref(),
+        &[
+            ("param", RValue::from("shade")),
+            ("index", RValue::Integer(vec![Some(2), Some(4)])),
+        ],
+    );
+}
+
 /// A raising guard resolves the marker in Rust: the crate's classes take
 /// its place, every other class keeps its position, and with no crate
 /// classes the marker just goes.
@@ -1022,6 +1040,7 @@ fn conversion_probe_rewords_builtin_errors() {
     use crate::match_arg::MatchArgError;
     const CHOICES: &[&str] = &["fast", "slow"];
     let e = MatchArgError::IsNa {
+        index: Vec::new(),
         choices: CHOICES,
         aliases: &[],
     };
@@ -1711,6 +1730,7 @@ fn conversion_arg_message_probe_words_match_arg_errors_as_the_check() {
         one_of
     );
     let na = MatchArgError::IsNa {
+        index: Vec::new(),
         choices: CHOICES,
         aliases: &[],
     };

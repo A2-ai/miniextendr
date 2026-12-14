@@ -49,7 +49,9 @@ fn list_trait_preserves_batched_field_errors() {
         let list = List::try_from_sexp(sexp).unwrap();
         let error = <(i32, i32, i32)>::try_from_list(list).unwrap_err();
         match error {
-            SexpError::InvalidValue(message) => {
+            SexpError::Elements { error, index } => {
+                let message = error.r_reason(false);
+                assert_eq!(index, [1, 3]);
                 assert_eq!(message, "expected integer, got character (elements 1, 3)");
             }
             other => panic!("expected batched field errors, got {other:?}"),
@@ -162,7 +164,11 @@ fn tuple_newtype_validators_run_on_rows_and_preserve_classed_errors() {
                 vec![Some(CheckedRow((1, "a".into()))), None]
             );
             match read(invalid).unwrap_err() {
-                SexpError::Condition(error) => {
+                SexpError::Elements { error, index } => {
+                    assert_eq!(index, [1, 3]);
+                    let SexpError::Condition(error) = *error else {
+                        panic!("expected a classed refusal");
+                    };
                     assert_eq!(error.classes(), ["tuple_row_required"]);
                     assert_eq!(error.message_str(), "expected a tuple_row (elements 1, 3)");
                 }
@@ -180,7 +186,9 @@ fn tuple_rows_batch_nested_field_errors() {
             .protect(vec![("bad", "bad"), ("bad", "bad")].into_sexp())
             .get();
         match Vec::<(i32, i32)>::try_from_sexp(sexp).unwrap_err() {
-            SexpError::InvalidValue(message) => {
+            SexpError::Elements { error, index } => {
+                let message = error.r_reason(false);
+                assert_eq!(index, [1, 2]);
                 assert_eq!(
                     message,
                     "expected integer, got character (elements 1, 2) (elements 1, 2)"
@@ -226,7 +234,11 @@ fn tuple_fields_preserve_classed_refusals_and_payloads_when_batched() {
                 Fields::try_from_list(List::try_from_sexp(input).unwrap())
             };
             match result.unwrap_err() {
-                SexpError::Condition(error) => {
+                SexpError::Elements { error, index } => {
+                    assert_eq!(index, [1, 3]);
+                    let SexpError::Condition(error) = *error else {
+                        panic!("expected a classed refusal");
+                    };
                     assert_eq!(error.classes(), ["tuple_row_required"]);
                     assert_eq!(error.message_str(), "expected a tuple_row (elements 1, 3)");
                     assert_eq!(error.fields().len(), 1);

@@ -32,6 +32,7 @@ fn round_trip<T: IntoR + TryFromSexp<Error = SexpError>>(value: T) -> (SEXPTYPE,
 
 fn invalid_message(err: SexpError) -> String {
     match err {
+        SexpError::Elements { error, .. } => error.r_reason(false),
         SexpError::InvalidValue(msg) => msg,
         other => panic!("expected InvalidValue, got {other:?}"),
     }

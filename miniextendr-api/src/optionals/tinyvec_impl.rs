@@ -287,7 +287,7 @@ use crate::coerce::{Coerced, TryCoerce};
 /// Helper to coerce a slice element-wise into a container.
 ///
 /// Walks the whole slice, accumulating every per-element coercion failure
-/// into one batched [`SexpError::InvalidValue`] via [`BatchedErrors`] (same
+/// into one [`SexpError::Elements`] via [`BatchedErrors`] (same
 /// grammar/cap as the runtime `Vec<T>` coercion path in `from_r.rs`, #1192)
 /// instead of bailing on the first `Err`. Uses `{e}` (Display) per element,
 /// matching every other coercion site — this one used to be the crate's last

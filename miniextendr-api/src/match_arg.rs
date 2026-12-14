@@ -247,9 +247,9 @@ pub enum MatchArgError {
     },
     /// A several-choice element matched no choice.
     InvalidElement {
-        /// The one-based position in the R vector.
-        position: usize,
-        /// The input string at that position.
+        /// One-based positions of all unmatched elements in input order.
+        index: Vec<usize>,
+        /// The first unmatched input string.
         input: String,
         /// The valid choices.
         choices: &'static [&'static str],
@@ -258,6 +258,8 @@ pub enum MatchArgError {
     },
     /// The input was NA.
     IsNa {
+        /// Every unmatched position for a several-choice vector, otherwise empty.
+        index: Vec<usize>,
         /// The valid choices.
         choices: &'static [&'static str],
         /// The type's aliases ([`MatchArg::ALIASES`]).
@@ -275,6 +277,14 @@ pub enum MatchArgError {
 }
 
 impl MatchArgError {
+    /// One-based positions for an invalid several-choice argument.
+    pub(crate) fn element_indices(&self) -> &[usize] {
+        match self {
+            Self::InvalidElement { index, .. } | Self::IsNa { index, .. } => index,
+            _ => &[],
+        }
+    }
+
     /// [`InvalidType`](Self::InvalidType) for the choices of `T`.
     fn invalid_type<T: MatchArg>(actual: SEXPTYPE) -> Self {
         MatchArgError::InvalidType {
@@ -296,6 +306,7 @@ impl MatchArgError {
     /// [`IsNa`](Self::IsNa) for the choices of `T`.
     fn is_na<T: MatchArg>() -> Self {
         MatchArgError::IsNa {
+            index: Vec::new(),
             choices: T::CHOICES,
             aliases: T::ALIASES,
         }
@@ -362,6 +373,7 @@ impl MatchArgError {
     /// too (#1767).
     pub fn arg_error(&self, param: &str) -> ArgError {
         ArgError::new(param, self.arg_message(param, self.choices()))
+            .with_indices(self.element_indices())
     }
 
     /// The message of [`arg_error`](Self::arg_error), with the choices listed
@@ -378,11 +390,10 @@ impl MatchArgError {
             MatchArgError::IsNa { .. } => match_arg_wording!(is_na).to_string(),
             MatchArgError::NoMatch { .. } | MatchArgError::InvalidElement { .. } => {
                 let element = match self {
-                    MatchArgError::InvalidElement {
-                        position, input, ..
-                    } => {
-                        format!("element {position} ({}) ", r_quote(input))
-                    }
+                    MatchArgError::InvalidElement { index, input, .. } => index
+                        .first()
+                        .map(|position| format!("element {position} ({}) ", r_quote(input)))
+                        .unwrap_or_default(),
                     _ => String::new(),
                 };
                 let quoted: Vec<String> = formal.iter().map(|c| r_quote(c)).collect();
@@ -412,13 +423,13 @@ impl MatchArgError {
             }
             MatchArgError::InvalidLength { actual, .. } => format!("got length {actual}"),
             MatchArgError::Empty { .. } => "got length 0".into(),
-            MatchArgError::InvalidElement {
-                position, input, ..
-            } => {
-                format!("got {input:?} at element {position}")
-            }
             MatchArgError::IsNa { .. } => "NA is not allowed".to_string(),
-            MatchArgError::NoMatch { input, .. } => format!("got {input:?}"),
+            MatchArgError::NoMatch { input, .. } | MatchArgError::InvalidElement { input, .. } => {
+                match self.element_indices().first() {
+                    Some(position) => format!("got {input:?} at element {position}"),
+                    None => format!("got {input:?}"),
+                }
+            }
         }
     }
 }
@@ -517,17 +528,9 @@ impl std::fmt::Display for MatchArgError {
                 write!(f, "expected {expected}, got length {actual}")
             }
             MatchArgError::Empty { .. } => write!(f, "expected {expected}, got length 0"),
-            MatchArgError::InvalidElement {
-                position, input, ..
-            } => {
-                write!(
-                    f,
-                    "expected {expected}, got {input:?} at element {position}"
-                )
-            }
             MatchArgError::IsNa { .. } => write!(f, "expected {expected}, got NA"),
-            MatchArgError::NoMatch { input, .. } => {
-                write!(f, "expected {expected}, got {input:?}")
+            MatchArgError::InvalidElement { .. } | MatchArgError::NoMatch { .. } => {
+                write!(f, "expected {expected}, {}", self.r_reason(true))
             }
         }
     }
@@ -1319,29 +1322,47 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             aliases: T::ALIASES,
         });
     }
-    (0..len)
-        .map(|i| match label(i) {
+    let mut matched = Vec::with_capacity(usize::try_from(len).expect("R length fits usize"));
+    let mut index = Vec::new();
+    let mut first = None;
+    let mut rejected_na = false;
+    for i in 0..len {
+        let choice = match label(i) {
             None => match_na::<T>(),
-            Some(input) => match_choice::<T>(&input).map_err(|error| {
-                let MatchArgError::NoMatch { input, .. } = error else {
-                    return error;
-                };
-                // The failed match owns its label before another ALTREP
-                // element can allocate. The R helper reports an unmatched NA anywhere before it
-                // names the first bad choice. Only scan ahead on failure.
-                if (i + 1..len).any(|j| label(j).is_none()) && match_na::<T>().is_err() {
-                    MatchArgError::is_na::<T>()
-                } else {
-                    MatchArgError::InvalidElement {
-                        position: usize::try_from(i + 1).expect("positive R index fits usize"),
-                        input,
-                        choices: T::CHOICES,
-                        aliases: T::ALIASES,
+            Some(input) => match_choice::<T>(&input),
+        };
+        match choice {
+            Ok(value) => matched.push(value),
+            Err(error) => {
+                index.push(usize::try_from(i + 1).expect("positive R index fits usize"));
+                match error {
+                    MatchArgError::IsNa { .. } => rejected_na = true,
+                    MatchArgError::NoMatch { input, .. } => {
+                        // Own the first label before another ALTREP read can allocate.
+                        first.get_or_insert(input);
                     }
+                    other => return Err(other),
                 }
-            }),
+            }
+        }
+    }
+    // Preserve the R helper's NA precedence without a second scan.
+    if rejected_na {
+        Err(MatchArgError::IsNa {
+            index,
+            choices: T::CHOICES,
+            aliases: T::ALIASES,
         })
-        .collect()
+    } else if let Some(input) = first {
+        Err(MatchArgError::InvalidElement {
+            index,
+            input,
+            choices: T::CHOICES,
+            aliases: T::ALIASES,
+        })
+    } else {
+        Ok(matched)
+    }
 }
 
 #[cfg(test)]

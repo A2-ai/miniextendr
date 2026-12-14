@@ -375,8 +375,8 @@ fn vec_ref_mut_list_duplicate_detection() {
 
         let err = <Vec<&'static mut i32> as TryFromSexp>::try_from_sexp(list).unwrap_err();
         assert!(
-            matches!(err, SexpError::InvalidValue(_)),
-            "expected duplicate-element InvalidValue, got {err:?}"
+            matches!(&err, SexpError::Elements { index, .. } if index == &[2]),
+            "expected duplicate-element position, got {err:?}"
         );
     }
 }
