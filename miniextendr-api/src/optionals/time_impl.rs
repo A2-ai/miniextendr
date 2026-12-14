@@ -233,6 +233,9 @@ impl RDuration for Duration {
 ///
 /// # Format Syntax
 ///
+/// Format descriptions use version 1 of the `time` syntax. Write `[[` for
+/// a literal opening bracket.
+///
 /// The format string uses bracketed component specifiers:
 /// - `[year]` - 4-digit year
 /// - `[month]` - Month (01-12)
@@ -274,24 +277,28 @@ pub trait RDateTimeFormat: Sized {
 
 impl RDateTimeFormat for OffsetDateTime {
     fn format(&self, fmt: &str) -> Result<String, String> {
-        let format = time::format_description::parse(fmt).map_err(|e| e.to_string())?;
+        let format =
+            time::format_description::parse_borrowed::<1>(fmt).map_err(|e| e.to_string())?;
         OffsetDateTime::format(*self, &format).map_err(|e| e.to_string())
     }
 
     fn parse(s: &str, fmt: &str) -> Result<Self, String> {
-        let format = time::format_description::parse(fmt).map_err(|e| e.to_string())?;
+        let format =
+            time::format_description::parse_borrowed::<1>(fmt).map_err(|e| e.to_string())?;
         OffsetDateTime::parse(s, &format).map_err(|e| e.to_string())
     }
 }
 
 impl RDateTimeFormat for Date {
     fn format(&self, fmt: &str) -> Result<String, String> {
-        let format = time::format_description::parse(fmt).map_err(|e| e.to_string())?;
+        let format =
+            time::format_description::parse_borrowed::<1>(fmt).map_err(|e| e.to_string())?;
         Date::format(*self, &format).map_err(|e| e.to_string())
     }
 
     fn parse(s: &str, fmt: &str) -> Result<Self, String> {
-        let format = time::format_description::parse(fmt).map_err(|e| e.to_string())?;
+        let format =
+            time::format_description::parse_borrowed::<1>(fmt).map_err(|e| e.to_string())?;
         Date::parse(s, &format).map_err(|e| e.to_string())
     }
 }
