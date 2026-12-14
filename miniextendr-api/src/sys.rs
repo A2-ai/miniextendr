@@ -1850,6 +1850,7 @@ pub type optimgr = unsafe extern "C-unwind" fn(
 unsafe extern "C-unwind" {
     /// Bound-constrained limited-memory BFGS minimiser: `lbfgsb` in
     /// `R_ext/Applic.h`, the routine behind `optim(method = "L-BFGS-B")`.
+    /// For Rust closures and checked bounds use [`crate::optim::lbfgsb`].
     ///
     /// # Arguments
     ///
