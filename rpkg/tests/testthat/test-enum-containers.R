@@ -33,3 +33,20 @@ test_that("choice arrays match labels individually and keep their length", {
   err <- expect_error(echo(c("bad", "Safe", "bad")), "elements 1, 3")
   expect_identical(err$index, c(1L, 3L))
 })
+
+test_that("hand-written factors use their own level order for scalars and containers", {
+  levels <- c("on", "off")
+  x <- factor(c("off", "on", "off"), levels = levels)
+  y <- factor("no", levels = c("yes", "no"))
+  expect_identical(miniextendr:::factor_manual_switch(x[1L]), x[1L])
+  expect_identical(miniextendr:::factor_manual_yes_no(y), y)
+  expect_identical(miniextendr:::factor_manual_switch(x[2L]), x[2L])
+  echo <- miniextendr:::factor_manual_values
+  expect_identical(echo(x), x)
+  expect_identical(echo(x[0L]), x[0L])
+  expect_error(echo(factor(x, levels = rev(levels))), "level 1")
+  expect_error(echo(as.character(x)), "expected a factor")
+  x[c(1L, 3L)] <- NA
+  expect_error(echo(x), "elements 1, 3")
+  expect_identical(miniextendr:::factor_manual_optional(x), x)
+})

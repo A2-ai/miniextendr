@@ -83,10 +83,10 @@ fn test_interaction_with_rename() {
     assert!(code.contains("green.L"));
 }
 
-/// Both paths make the enum's containers factors (#2365): the `MatchArg`
-/// hook for `Vec<T>` and the element impls through `FactorValue<T>`.
+/// The two derives and the manual opt-in emit the same scalar conversions,
+/// `MatchArg` hook and concrete element impls (#2365, #2367, #2370).
 #[test]
-fn both_paths_emit_the_container_impls() {
+fn factor_conversions_are_shared() {
     let simple: DeriveInput = syn::parse_quote! {
         enum Size { Small, Large }
     };
@@ -94,8 +94,16 @@ fn both_paths_emit_the_container_impls() {
         #[r_factor(interaction = ["Small", "Large"])]
         enum ColorSize { Red(Size), Green(Size) }
     };
-    for input in [simple, interaction] {
-        let code = derive_r_factor(input).unwrap().to_string();
+    let manual = syn::parse_quote! { impl miniextendr_api::MatchArg for bridge::Size {} };
+    for expansion in [
+        derive_r_factor(simple),
+        derive_r_factor(interaction),
+        rfactor_conversions(manual),
+    ] {
+        let code = expansion.unwrap().to_string();
+        assert_eq!(code.matches("IntoR for").count(), 1, "{code}");
+        assert_eq!(code.matches("TryFromSexp for").count(), 1, "{code}");
+        assert!(code.contains("build_levels_sexp_cached"), "{code}");
         assert!(code.contains("fn __mx_vec_into_sexp"), "{code}");
         assert!(code.contains("FactorVec (values)"), "{code}");
         assert!(code.contains("TryFromSexpElement for"), "{code}");
@@ -103,5 +111,16 @@ fn both_paths_emit_the_container_impls() {
         assert!(code.contains("IntoROptionElement for"), "{code}");
         assert!(code.contains("ArrayElement for"), "{code}");
         assert!(code.contains("FactorValue < Self >"), "{code}");
+    }
+}
+
+#[test]
+fn manual_conversions_go_on_the_match_arg_impl() {
+    for input in [
+        syn::parse_quote! { impl Size {} },
+        syn::parse_quote! { impl RFactor for Size {} },
+    ] {
+        let err = rfactor_conversions(input).unwrap_err();
+        assert!(err.to_string().contains("impl MatchArg for T"), "{err}");
     }
 }

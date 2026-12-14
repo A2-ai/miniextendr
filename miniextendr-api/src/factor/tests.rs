@@ -8,6 +8,7 @@ enum TestColor {
     Blue,
 }
 
+#[crate::rfactor_conversions]
 impl MatchArg for TestColor {
     const CHOICES: &'static [&'static str] = &["Red", "Green", "Blue"];
 
@@ -46,6 +47,53 @@ impl RFactor for TestColor {
             _ => None,
         }
     }
+}
+
+#[test]
+fn manual_factor_conversions_preserve_levels_and_missing_codes() {
+    crate::tests::with_r_thread(|| unsafe {
+        use TestColor::{Blue, Green, Red};
+        let scalar = OwnedProtect::new(Green.into_sexp());
+        assert_eq!(TestColor::try_from_sexp(scalar.get()).unwrap(), Green);
+        assert_eq!(
+            Option::<TestColor>::try_from_sexp(scalar.get()).unwrap(),
+            Some(Green)
+        );
+        let missing = OwnedProtect::new(Option::<TestColor>::None.into_sexp());
+        assert!(missing.get().is_factor());
+        assert_eq!(
+            Option::<TestColor>::try_from_sexp(missing.get()).unwrap(),
+            None
+        );
+        assert!(TestColor::try_from_sexp(missing.get()).is_err());
+
+        let values = [Blue, Red, Blue];
+        let array = OwnedProtect::new(values.into_sexp());
+        assert_eq!(
+            <[TestColor; 3]>::try_from_sexp(array.get()).unwrap(),
+            values
+        );
+        assert_eq!(
+            Vec::<TestColor>::try_from_sexp(array.get()).unwrap(),
+            values
+        );
+        let boxed = OwnedProtect::new(Box::<[TestColor]>::from(values).into_sexp());
+        assert_eq!(
+            &*Box::<[TestColor]>::try_from_sexp(boxed.get()).unwrap(),
+            &values
+        );
+        let some = OwnedProtect::new(Some(values.to_vec()).into_sexp());
+        assert_eq!(Vec::<TestColor>::try_from_sexp(some.get()).unwrap(), values);
+        assert!(Option::<Vec<TestColor>>::None.into_sexp().is_nil());
+
+        let values = vec![Some(Blue), None, Some(Green)];
+        let vector = OwnedProtect::new(values.clone().into_sexp());
+        assert_eq!(
+            Vec::<Option<TestColor>>::try_from_sexp(vector.get()).unwrap(),
+            values
+        );
+        assert!(Vec::<TestColor>::try_from_sexp(vector.get()).is_err());
+    });
 }
 
 #[test]
@@ -117,6 +165,17 @@ impl RFactor for Size {
             _ => None,
         }
     }
+}
+
+#[test]
+fn hand_written_factor_stays_character_without_opt_in() {
+    crate::tests::with_r_thread(|| {
+        let values = unsafe { OwnedProtect::new(vec![Size::Large, Size::Small].into_sexp()) };
+        let x = values.get();
+        assert!(!x.is_factor());
+        assert_eq!(x.string_elt_str(0), Some("Large"));
+        assert_eq!(x.string_elt_str(1), Some("Small"));
+    });
 }
 
 // Manual interaction factor impl (what derive should generate)
