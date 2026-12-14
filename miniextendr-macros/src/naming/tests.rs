@@ -137,6 +137,14 @@ fn fixed_pairs_keep_separators_in_the_last_component() {
 }
 
 #[test]
+fn derived_snapshot_symbols_keep_the_existing_webr_hash() {
+    assert_eq!(
+        snapshot_reg_fn_at(&syn::parse_quote!(Model), "model.rs", 17, 4),
+        "__mx_snapshot_reg_miniextendr_macros_Model_ff1247e23dd1d4dd"
+    );
+}
+
+#[test]
 fn trait_symbols_preserve_case_and_strip_raw_prefixes() {
     let upper = quote::format_ident!("Counter");
     let lower = quote::format_ident!("counter");

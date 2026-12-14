@@ -1128,10 +1128,10 @@ its refusal instead of returning `Err`.
 
 #### A serde type comes back after `readRDS()`
 
-A type that derives `Serialize` and `Deserialize` comes back after
-`readRDS()` with its value, when miniextendr-api's `serde` feature is on
-(#2186). There is no attribute: `#[derive(ExternalPtr)]` checks for the two
-traits, and every other type keeps the refusal above.
+A type implementing `Serialize` and `DeserializeOwned` can come back after
+`readRDS()` with its value when miniextendr-api's `serde` feature is on
+(#2186). Both `#[derive(ExternalPtr)]` and `impl_typed_external!(MyWrapper<i32>)`
+check the concrete type for these traits and register it automatically.
 
 ```rust
 use miniextendr_api::externalptr::{RSidecar, Sidecar};
@@ -1158,6 +1158,36 @@ saveRDS(m, "model.rds")
 m2 <- readRDS("model.rds") # in another session too: readRDS() loads the package
 m2$total()                 # the value came back
 ```
+
+A package with a **hand-written or standard-library** `TypedExternal`
+impl registers the concrete type at module scope (#2243). For example, a
+function returning `ExternalPtr<Vec<f64>>` and a function accepting that
+handle can pass it through `saveRDS()` and `readRDS()` after the following
+registration. A fresh session can read it before either function runs.
+
+```rust
+use miniextendr_api::register_external_snapshot;
+
+register_external_snapshot!(Vec<f64>);
+register_external_snapshot!(Vec<i32>);
+register_external_snapshot!(String);
+register_external_snapshot!(MyData); // hand-written TypedExternal impl
+```
+
+Register each concrete type once per package. A second registration through
+an alias or of a type already registered by the derive or `impl_typed_external!`
+fails at package load. Each registered vector above has its own carrier
+even though both display as `Vec`. An unregistered `Vec<u8>` keeps the
+restored-pointer refusal. Registration has no effect without the `serde`
+feature and both serde traits.
+
+The carrier name includes the registering crate and the type as written,
+including its arguments. The outer path is ignored, so `std::vec::Vec<f64>`
+and `Vec<f64>` have the same name. Changing an argument's path or renaming
+an alias changes the name. To keep it stable across import changes, register
+a stable local alias such as `type SavedRows = Vec<model::Row>;` with
+`register_external_snapshot!(SavedRows);`. Keep a hand-written
+`TYPE_ID_CSTR` stable too, since the pointer checks it separately.
 
 - **How.** The pointer's `prot` list ends with a carrier: a zero-length
   ALTREP raw vector of a class the package registers for the type when it
@@ -1241,8 +1271,7 @@ m2$total()                 # the value came back
   which writes no ALTREP class, nor when the package or the type's class
   can't be found (R warns `cannot unserialize ALTVEC object of class ...`):
   a type renamed, or one that dropped serde. The reload is refused, as for a
-  type without serde. Types with a hand-written `TypedExternal` impl
-  or one from `impl_typed_external!` still have no carrier (#2243).
+  type without serde.
 - **Trait objects.** A serde value wrapped with `mx_wrap` uses the same
   snapshot encoding. The first [trait lookup](TRAIT_ABI.md#saved-trait-objects)
   restores it in the producer package, including its sidecar fields (#2242).

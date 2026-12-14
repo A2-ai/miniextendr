@@ -338,7 +338,15 @@ fn saved_identity(id: &str) -> Option<(&str, &str, &str)> {
     let (Some(crate_name), Some(version), path) = split_type_id(id) else {
         return None;
     };
-    let name = path.rsplit_once("::").map_or(path, |(_, name)| name);
+    // Only strip the outer path. Generic arguments such as `Vec<m::Item>`
+    // belong to the type name itself, including any path separators.
+    let outer = path
+        .split_once(['<', '[', '('])
+        .map_or(path, |(outer, _)| outer);
+    // impl_typed_external! preserves token spacing in IDs such as m :: W<T>.
+    let name = outer
+        .rfind("::")
+        .map_or(path, |at| path[at + 2..].trim_start());
     Some((crate_name, version, name))
 }
 
@@ -870,17 +878,20 @@ pub trait TypedExternal: 'static {
     /// How a value of this type goes into a save and comes back after
     /// `readRDS()` (#2186): `Some` for a type that is `Serialize +
     /// DeserializeOwned` with miniextendr-api's `serde` feature.
-    /// `#[derive(ExternalPtr)]` emits the probe that decides it, in the
-    /// type's own impl; the default (`impl_typed_external!`, the standard
-    /// library types', a hand-written impl) is `None`, which keeps the
-    /// restored refusal.
+    /// The derive and `impl_typed_external!` supply a probe. Other impls
+    /// can use [`crate::register_external_snapshot!`] in the package for
+    /// each concrete type they want to save.
     #[doc(hidden)]
     #[inline]
     fn __mx_snapshot() -> Option<Snapshot<Self>>
     where
         Self: Sized,
     {
-        None
+        if cfg!(feature = "serde") {
+            snapshot::registered::<Self>()
+        } else {
+            None
+        }
     }
 }
 
@@ -3140,7 +3151,7 @@ pub use snapshot::DECODE_ERROR_CLASS;
 #[doc(hidden)]
 pub use snapshot::{
     Snapshot, SnapshotClass, SnapshotNone, SnapshotProbe, SnapshotSerde,
-    register as __mx_register_snapshot,
+    register as __mx_register_snapshot, register_explicit as __mx_register_external_snapshot,
 };
 pub(crate) use snapshot::{has_carrier_slot, restore_erased};
 
