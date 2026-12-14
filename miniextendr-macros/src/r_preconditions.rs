@@ -511,9 +511,20 @@ impl ExplicitChecks {
     /// argument (see [`guarded`]).
     fn value_assertions(&self, param: &str, ty: &syn::Type, choice: bool) -> Vec<RAssertion> {
         let mut out = Vec::new();
-        if self.no_na && (choice || !no_na_checked_after_conversion(ty)) {
+        let dense = is_dense_numeric(ty);
+        if dense || (self.no_na && (choice || !no_na_checked_after_conversion(ty))) {
+            // The dense reader checks plain native values while writing its
+            // output. Keep R dispatch for classed inputs, and keep the raw NA
+            // error ahead of bad text, class checks and unsupported types.
+            let condition = if dense && self.inherits.is_none() && self.not_inherits.is_none() {
+                format!(
+                    "(!is.object({param}) && (is.double({param}) || is.integer({param}) || is.logical({param}))) || !anyNA({param})"
+                )
+            } else {
+                format!("!anyNA({param})")
+            };
             out.push(
-                RAssertion::new(param, no_na_requirement(ty), format!("!anyNA({param})"))
+                RAssertion::new(param, no_na_requirement(ty), condition)
                     .with_message(self.no_na_message.as_ref()),
             );
         }
@@ -610,6 +621,15 @@ pub(crate) fn no_na_checked_after_conversion(ty: &syn::Type) -> bool {
     crate::type_inspect::choice_layers(ty)
         .either_right
         .is_some()
+}
+
+/// Dense numeric parameters enforce `no_na` during conversion. Their
+/// outer missing/nullable wrappers only change whether an argument is given.
+pub(crate) fn is_dense_numeric(ty: &syn::Type) -> bool {
+    let ty = crate::miniextendr_fn::get_missing_inner_type(ty).unwrap_or(ty);
+    let ty = crate::type_inspect::optional_inner_type(ty).unwrap_or(ty);
+    matches!(ty, syn::Type::Path(tp)
+        if tp.path.segments.last().is_some_and(|s| s.ident == "AsDenseNumericVec"))
 }
 
 /// What a `no_na` parameter of Rust type `ty` must satisfy, without the
@@ -1220,7 +1240,7 @@ fn r_check_for_type_path(type_path: &syn::TypePath) -> Option<RTypeCheck> {
 
         // `as.numeric()`-style markers: numbers, text, and factor labels.
         "AsNumeric" => Some(RTypeCheck::ScalarNumericOrText),
-        "AsNumericVec" => Some(RTypeCheck::VectorNumericOrText),
+        "AsNumericVec" | "AsDenseNumericVec" => Some(RTypeCheck::VectorNumericOrText),
         // `as.integer()`-style markers: the same inputs, stored as integers.
         "AsInteger" => Some(RTypeCheck::ScalarIntegerOrText),
         "AsIntegerVec" => Some(RTypeCheck::VectorIntegerOrText),
@@ -1499,14 +1519,16 @@ pub fn build_precondition_checks(
         // The NA check first, so an `NA` gets its message whatever its class
         // or type, then the class checks, so a value of the wrong class gets
         // their message whatever its type.
-        if let Some(checks) = explicit {
-            assertions.extend(checks.value_assertions(
-                &r_name,
-                pt.ty.as_ref(),
-                skip_params.contains(&r_name),
-            ));
-            assertions.extend(checks.class_assertions(&r_name, pt.ty.as_ref()));
-        }
+        // The dense numeric marker requests its own missingness check
+        // even in the absence of explicit parameter attributes.
+        let empty = ExplicitChecks::default();
+        let checks = explicit.unwrap_or(&empty);
+        assertions.extend(checks.value_assertions(
+            &r_name,
+            pt.ty.as_ref(),
+            skip_params.contains(&r_name),
+        ));
+        assertions.extend(checks.class_assertions(&r_name, pt.ty.as_ref()));
 
         // Type-derived checks: skipped for match_arg params (already validated
         // by match.arg()) and for the parameters that drop them.

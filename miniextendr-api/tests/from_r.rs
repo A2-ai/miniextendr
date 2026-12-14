@@ -8,7 +8,7 @@ use miniextendr_api::condition::ConditionParent;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::prelude::{IntoR, SEXP, SexpExt};
 use miniextendr_api::sys::{Rf_allocVector, Rf_protect, Rf_unprotect};
-use miniextendr_api::{AsInteger, AsNumeric, R_xlen_t, SEXPTYPE};
+use miniextendr_api::{AsDenseNumericVec, AsInteger, AsNumeric, R_xlen_t, SEXPTYPE};
 use std::collections::{BTreeSet, HashSet};
 
 // A provider that signals a classed R condition when its Elt callback runs.
@@ -29,7 +29,7 @@ impl miniextendr_api::altrep_data::AltIntegerData for EmbeddedFailingScalar {
 }
 
 #[test]
-fn embedded_scalar_returns_a_provider_error_without_an_mx_boundary() {
+fn embedded_numeric_reads_return_a_provider_error_without_an_mx_boundary() {
     r_test_utils::with_r_thread(|| unsafe {
         let root =
             miniextendr_api::gc_protect::OwnedProtect::new(EmbeddedFailingScalar.into_sexp());
@@ -38,6 +38,7 @@ fn embedded_scalar_returns_a_provider_error_without_an_mx_boundary() {
             i32::try_from_sexp_unchecked(root.get()).expect_err("an Elt error"),
             AsNumeric::try_from_sexp(root.get()).expect_err("an Elt error"),
             AsInteger::try_from_sexp(root.get()).expect_err("an Elt error"),
+            AsDenseNumericVec::try_from_sexp(root.get()).expect_err("a region error"),
         ] {
             let SexpError::Condition(error) = result else {
                 panic!("expected the provider's condition, got {result:?}");

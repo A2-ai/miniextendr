@@ -3,9 +3,9 @@
 //! rules are documented on [`AsNumericVec`].
 
 use crate::from_r::{
-    BatchedErrors, SexpError, SexpLengthError, SexpTypeError, TryFromSexp, charsxp_to_cow_lossy,
-    checked_is_factor, impl_option_try_from_sexp, map_strsxp_with, native_scalar_elt,
-    try_charsxp_to_str,
+    BatchedErrors, SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromSexp,
+    charsxp_to_cow_lossy, checked_is_factor, impl_option_try_from_sexp, map_strsxp_with,
+    native_scalar_elt, try_charsxp_to_str,
 };
 use crate::into_r::IntoR;
 use crate::{IsNA, RLogical, SEXP, SEXPTYPE, SexpExt};
@@ -120,6 +120,53 @@ pub struct AsNumeric(pub Option<f64>);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AsNumericVec(pub Vec<Option<f64>>);
 
+/// An owned vector of doubles read like [`AsNumericVec`] with `no_na`.
+/// The reader writes directly to a `Vec<f64>` and refuses missing values
+/// and NaNs during conversion. Positive and negative infinity are allowed.
+///
+/// The generated wrapper leaves the check of ordinary doubles, integers
+/// and logicals to the reader. It still calls R's `anyNA` for classed
+/// inputs and text. This preserves class methods and the priority of a
+/// missing string over a nonnumeric one. Invalid numbers are reported
+/// together before missing values introduced by parsing (blank strings,
+/// `"NA"`, `"NaN"` and factor labels). Direct [`TryFromSexp`] calls perform
+/// the conversion and reject missing values without running R methods.
+///
+/// ```ignore
+/// use miniextendr_api::{AsDenseNumericVec, miniextendr};
+///
+/// #[miniextendr]
+/// fn total(x: AsDenseNumericVec) -> f64 {
+///     x.0.iter().sum()
+/// }
+/// // R: total(factor(c("10", "2"))) → 12
+/// //    total(c("1", ""))           → error, 'x' must not contain NA
+/// ```
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AsDenseNumericVec(pub Vec<f64>);
+
+impl TryFromSexp for AsDenseNumericVec {
+    type Error = SexpError;
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        let mut missing = false;
+        // A bad number also leaves a missing slot. Finish collecting the
+        // conversion errors before testing the flag, as `no_na` does.
+        let values = read_numeric_with::<f64, _>(sexp, |value| {
+            let number = value.unwrap_or(f64::NAN);
+            missing |= number.is_nan();
+            number
+        })?;
+        if missing {
+            return Err(SexpNaError {
+                sexp_type: sexp.type_of(),
+            }
+            .into());
+        }
+        Ok(Self(values))
+    }
+}
+
 impl TryFromSexp for AsNumericVec {
     type Error = SexpError;
     #[inline]
@@ -148,6 +195,7 @@ impl TryFromSexp for AsNumeric {
 
 impl_option_try_from_sexp!(AsNumeric);
 impl_option_try_from_sexp!(AsNumericVec);
+impl_option_try_from_sexp!(AsDenseNumericVec);
 
 /// Whether `#[miniextendr(no_na)]` refuses a value the markers read: `None`
 /// (every kind of `NA`, the text `"NA"`, a blank string) and `NaN` (also read
@@ -207,6 +255,16 @@ impl IntoR for AsNumericVec {
 
 impl_option_into_r_null!(AsNumeric);
 impl_option_into_r_null!(AsNumericVec);
+
+impl IntoR for AsDenseNumericVec {
+    type Error = <Vec<f64> as IntoR>::Error;
+
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        self.0.try_into_sexp()
+    }
+}
+
+impl_option_into_r_null!(AsDenseNumericVec);
 // endregion
 
 // region: SEXP dispatch
@@ -365,31 +423,94 @@ fn read_text<T: ReadNumber>(charsxp: SEXP, i: usize, rejected: &mut Rejected) ->
 /// Read any accepted input into `Vec<Option<T>>`, collecting every refused
 /// element into one error.
 pub(super) fn read_numeric<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError> {
+    read_numeric_with(sexp, std::convert::identity)
+}
+
+/// Choose the destination element while decoding, so a dense consumer
+/// allocates only its final vector. Every marker shares the label parser
+/// and the same batched failure path.
+fn read_numeric_with<T: ReadNumber, U>(
+    sexp: SEXP,
+    mut store: impl FnMut(Option<T>) -> U,
+) -> Result<Vec<U>, SexpError> {
     let actual = sexp.type_of();
     check_type::<T>(actual)?;
     let mut rejected = Rejected::default();
     let values = match actual {
-        SEXPTYPE::REALSXP => {
-            let values: &[f64] = unsafe { sexp.as_slice() };
-            values
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| read_real(v, i, &mut rejected))
-                .collect()
+        SEXPTYPE::REALSXP => read_native(sexp, |values: &[f64], out| {
+            let start = out.len();
+            out.extend(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| store(read_real(v, start + i, &mut rejected))),
+            );
+            Ok(())
+        })?,
+        // SAFETY: this is a live INTSXP argument.
+        SEXPTYPE::INTSXP if unsafe { checked_is_factor(sexp)? } => {
+            return read_factor_labels(sexp, store);
         }
-        SEXPTYPE::INTSXP if sexp.is_factor() => return read_factor_labels::<T>(sexp),
-        SEXPTYPE::INTSXP => {
-            let values: &[i32] = unsafe { sexp.as_slice() };
-            values.iter().copied().map(read_integer).collect()
-        }
-        SEXPTYPE::LGLSXP => {
-            let values: &[RLogical] = unsafe { sexp.as_slice() };
-            values.iter().map(|v| read_integer(v.to_i32())).collect()
-        }
+        SEXPTYPE::INTSXP => read_native(sexp, |values: &[i32], out| {
+            out.extend(values.iter().map(|&v| store(read_integer(v))));
+            Ok(())
+        })?,
+        SEXPTYPE::LGLSXP => read_native(sexp, |values: &[RLogical], out| {
+            out.extend(values.iter().map(|v| store(read_integer(v.to_i32()))));
+            Ok(())
+        })?,
         // STRSXP: `check_type` admitted nothing else.
-        _ => map_strsxp_with(sexp, |charsxp, i| Ok(read_text(charsxp, i, &mut rejected)))?,
+        _ => map_strsxp_with(sexp, |charsxp, i| {
+            Ok(store(read_text(charsxp, i, &mut rejected)))
+        })?,
     };
     finish::<T, _>(values, rejected)
+}
+
+/// Read an ordinary native vector in place, or request bounded regions
+/// from an ALTREP that may supply elements without a data pointer. R can
+/// signal from either callback. Keep the output outside each callback so
+/// its Rust owner unwinds before R resumes the error.
+fn read_native<T: crate::RNativeType, U>(
+    sexp: SEXP,
+    mut append: impl FnMut(&[T], &mut Vec<U>) -> Result<(), SexpError>,
+) -> Result<Vec<U>, SexpError> {
+    assert_eq!(sexp.type_of(), T::SEXP_TYPE);
+    if !sexp.is_altrep() {
+        // SAFETY: the caller dispatched on T's native storage, and the
+        // ordinary vector stays rooted for the conversion.
+        let values = unsafe { sexp.as_slice::<T>() };
+        let mut out = Vec::with_capacity(values.len());
+        append(values, &mut out)?;
+        return Ok(out);
+    }
+
+    // SAFETY: root the source across callback dispatch. Only the plain
+    // length and a pointer into initialized stack storage cross the bridge.
+    let _root = unsafe { crate::gc_protect::OwnedProtect::new(sexp) };
+    let n = unsafe { crate::unwind_protect::call_r_callback(|| sexp.xlength())? };
+    let mut out = Vec::with_capacity(n.unsigned_abs());
+    const BLOCK: usize = 1024;
+    let mut scratch = [T::R_NA; BLOCK];
+    let block_len = crate::R_xlen_t::try_from(BLOCK).expect("bounded block length");
+    let mut start = 0;
+    while start < n {
+        let wanted = (n - start).min(block_len);
+        let buf = scratch.as_mut_ptr();
+        // SAFETY: the region fits the buffer and the receiver's type and
+        // length are fixed for the duration of this read.
+        let got = unsafe {
+            crate::unwind_protect::call_r_callback(|| T::get_region(sexp, start, wanted, buf))?
+        };
+        if !(1..=wanted).contains(&got) {
+            return Err(SexpError::InvalidValue(format!(
+                "ALTREP numeric reader returned {got} values for a request of {wanted}"
+            )));
+        }
+        append(&scratch[..got.unsigned_abs()], &mut out)?;
+        start += got;
+    }
+    Ok(out)
 }
 
 fn factor_levels(sexp: SEXP) -> Result<SEXP, SexpError> {
@@ -419,28 +540,33 @@ fn level_index(code: i32, index: usize, n: usize) -> Result<usize, SexpError> {
 /// Read a factor by its labels: each level is parsed once, then every code
 /// looks its level up. Code `NA` is `None`; a code outside the levels is a
 /// malformed factor (R's `as.character()` refuses it too).
-fn read_factor_labels<T: ReadNumber>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError> {
+fn read_factor_labels<T: ReadNumber, U>(
+    sexp: SEXP,
+    mut store: impl FnMut(Option<T>) -> U,
+) -> Result<Vec<U>, SexpError> {
     let levels = factor_levels(sexp)?;
     let parsed: Vec<Result<Option<T>, Refused>> =
         map_strsxp_with(levels, |charsxp, _| Ok(parse_charsxp::<T>(charsxp)))?;
 
-    let codes: &[i32] = unsafe { sexp.as_slice() };
-    let mut values = Vec::with_capacity(codes.len());
     let mut rejected = Rejected::default();
-    for (i, &code) in codes.iter().enumerate() {
-        if code.is_na() {
-            values.push(None);
-            continue;
-        }
-        let k = level_index(code, i, parsed.len())?;
-        match parsed[k] {
-            Ok(v) => values.push(v),
-            Err(Refused) => {
-                rejected.push(i, || level_label(levels, k));
-                values.push(None);
+    let values = read_native(sexp, |codes: &[i32], out| {
+        for &code in codes {
+            if code.is_na() {
+                out.push(store(None));
+                continue;
+            }
+            let i = out.len();
+            let k = level_index(code, i, parsed.len())?;
+            match parsed[k] {
+                Ok(v) => out.push(store(v)),
+                Err(Refused) => {
+                    rejected.push(i, || level_label(levels, k));
+                    out.push(store(None));
+                }
             }
         }
-    }
+        Ok(())
+    })?;
     finish::<T, _>(values, rejected)
 }
 

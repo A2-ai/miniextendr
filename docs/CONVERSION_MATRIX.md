@@ -200,6 +200,7 @@ value as returning `.0`; for these, returning `.0` stays the idiom.
 | Rust Type | Accepted R Type(s) | Element Behavior | On failure |
 |-----------|--------------------|------------------|------------|
 | `AsNumericVec` (`.0: Vec<Option<f64>>`) | REALSXP, INTSXP, LGLSXP, STRSXP, factor | Like `as.numeric()`: doubles as is (`NaN` stays `Some(NaN)`), integer/logical widened, character parsed with R's `R_strtod` (surrounding blanks, `Inf`, `NaN`, `1e3`, hex), factor read by its labels, never its codes. NA of any type, blank strings and the token `"NA"` → `None` | One `InvalidValue`: `non-numeric value(s): "n/a", "<0.1" (elements 2, 5)`, 1-based, at most 10 listed then `and N more`. Other types: `SexpError::Type` |
+| `AsDenseNumericVec` (`.0: Vec<f64>`) | Same as `AsNumericVec` | Converts directly to owned doubles and requires every value to be present | `NA` and `NaN` (including text and factor labels) raise `'x' must not contain NA`. Invalid text gets the same batched error as `AsNumericVec` |
 | `AsNumeric` (`.0: Option<f64>`) | Same, length 1 | Same | Same wording for the one value; wrong length: `SexpError::Length` |
 | `AsIntegerVec` (`.0: Vec<Option<i32>>`) | REALSXP, INTSXP, LGLSXP, STRSXP, factor | Like `as.integer()`, read as `AsNumericVec` reads (text and factor labels included), then stored as `i32`: integer/logical as is, a whole double in R's integer range as is, `NaN` → `None` (as `as.integer(NaN)`). NA of any type, blank strings and the tokens `"NA"` / `"NaN"` → `None`. Refused where `as.integer()` would truncate (`3.5`, `"2.5"`) or give `NA` with a warning (`Inf`, `1e10`, `-2^31`, which is `NA_integer_`'s bit pattern) | One `InvalidValue` naming every refused value, text as given and doubles as `as.character()` shows them: `non-integer value(s): "n/a", "3.5", "3e+10" (elements 2, 3, 5)`, 1-based, at most 10 listed then `and N more`. Other types: `SexpError::Type` |
 | `AsInteger` (`.0: Option<i32>`) | Same, length 1 | Same | Same wording for the one value; wrong length: `SexpError::Length` |
@@ -213,7 +214,33 @@ that supplies elements without a data pointer works too. For a factor they
 parse only the label selected by its code. The scalar and vector markers
 share the same rules for coercion, missing values and refused elements.
 
-The generated R precondition for `AsNumeric` / `AsNumericVec` (and
+Use `AsDenseNumericVec` for a function that needs an owned `Vec<f64>`
+and refuses missing values. Spell the marker directly in the signature
+so the wrapper can generate the class-aware check. Ordinary double,
+integer and logical inputs are checked while writing the destination.
+The numeric vector readers request bounded regions from native ALTREP
+inputs, so a provider with only element access works too. A provider can
+still materialize its own storage during a callback.
+
+```rust,ignore
+use miniextendr_api::{AsDenseNumericVec, miniextendr};
+
+#[miniextendr]
+pub fn total(x: AsDenseNumericVec) -> f64 {
+    x.0.iter().sum()
+}
+```
+
+`total(factor(c("10", "2")))` returns `12`. The wrapper keeps `anyNA` for
+text and classed inputs, even with `no_preconditions`. This preserves
+class methods and lets a raw `NA_character_` take precedence over bad
+text. The native entry also rejects missing values, without calling R's
+class methods. It reports invalid text before missingness introduced by
+conversion, so `c("bad", "")` reports `"bad"` and `c("1", "")` reports the
+missing value. `Option<AsDenseNumericVec>` accepts `NULL` as `None` and
+`no_na(message = "...")` customizes the refusal.
+
+The generated R type check for `AsNumeric` / `AsNumericVec` / `AsDenseNumericVec` (and
 `AsInteger` / `AsIntegerVec`, which read the same inputs) is
 `is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` ("'x' must
 be numeric, logical, character, or factor"; plus length 1 for `AsNumeric` and `AsInteger`, and
@@ -229,8 +256,8 @@ failure reads `'dv' must be numeric: non-numeric value(s): "BLQ" (element 2)`
 `AsIntegerVec` / `AsInteger`), with the Rust type in `e$rust_type`
 ([ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)).
 
-`#[miniextendr(no_na)]` on these reading markers is also a post-conversion check:
-the R guard `!anyNA(x)` runs first, then the C wrapper asks the converted value
+For the markers that retain missing values, `#[miniextendr(no_na)]` adds a post-conversion check.
+The R guard `!anyNA(x)` runs first, then the C wrapper asks the converted value
 and refuses what the marker read as `None` (`"NA"`, blank strings, a factor
 `NA` level, an `NA` from a class's `as.character()`), plus `NaN` for
 `AsNumeric*`. The refusal is the R guard's condition: same classes, `kind`,
@@ -574,7 +601,7 @@ not gaps:
 
 By contrast, `Url` and `Uuid` round-trip: both directions are implemented
 because the R representation (a string) is faithful in both directions. The
-reading markers round-trip too: `AsNumeric*` / `AsInteger*` / `AsCharacter*` convert to R as
+reading markers round-trip too. `AsDenseNumericVec` / `AsNumeric*` / `AsInteger*` / `AsCharacter*` convert to R as
 their inner value (`NA` for `None`, `NULL` for an `Option<marker>` that is
 `None`), and `AsFromStr<T>` / `AsFromStrVec<T>` as their `Display` text, which
 reads back unchanged when `T::from_str(&t.to_string()) == t`.
