@@ -8,7 +8,7 @@
 //!
 //! R's random number generators maintain internal state that must be synchronized
 //! with R's `.Random.seed` variable. Before drawing, `GetRNGstate()` loads the
-//! state; after drawing, `PutRNGstate()` saves it back, even if an error occurs.
+//! state. After drawing, `PutRNGstate()` saves it back.
 //!
 //! An [`RngGuard`] is the proof that the state is loaded on R's main thread, so
 //! drawing is a safe method on it, named after R's C function:
@@ -102,17 +102,13 @@
 //!
 //! # Important: R Longjumps
 //!
-//! [`RngGuard`] and [`with_rng`] rely on Rust's drop semantics. If R triggers a
-//! longjmp (via `Rf_error` etc.), the guard's destructor will NOT run unless
-//! the code is wrapped in `with_r_unwind_protect`.
+//! A manual guard saves the state when it drops, including on an R exit
+//! from [`crate::expression::eval_with_handlers`]. That operation catches
+//! the jump at the evaluation and unwinds the surrounding Rust frames.
+//! A raw jump can skip the destructor even inside `with_r_unwind_protect`.
 //!
-//! **For functions exposed to R, always prefer `#[miniextendr(rng)]`** which
-//! handles this correctly by using explicit placement of `PutRNGstate()`.
-//!
-//! Use [`with_rng`] / [`RngGuard`] for:
-//! - Internal helper functions not directly exposed to R
-//! - Code already wrapped in `with_r_unwind_protect`
-//! - Scoped RNG access within a larger function
+//! The generated `#[miniextendr(rng)]` wrapper saves after a normal return
+//! or a caught Rust panic. An R exit skips that explicit save.
 
 use crate::sys::{GetRNGstate, PutRNGstate};
 use std::marker::PhantomData;
@@ -146,10 +142,9 @@ type NoSendSync = PhantomData<Rc<()>>;
 ///
 /// # Warning: R Longjumps
 ///
-/// This guard relies on Rust's drop semantics. If R triggers a longjmp
-/// (via `Rf_error` etc.), the destructor will NOT run unless the code
-/// is wrapped in `with_r_unwind_protect`. For functions exposed to R,
-/// prefer using `#[miniextendr(rng)]` which handles this correctly.
+/// A manual guard saves during Rust unwinding. A raw R jump can skip
+/// this destructor even inside an outer `with_r_unwind_protect` guard.
+/// See the [module documentation](crate::rng) for the generated wrapper's behavior.
 #[derive(Debug)]
 pub struct RngGuard {
     /// Whether dropping the guard saves the state (`PutRNGstate()`). False
@@ -269,10 +264,10 @@ impl Drop for RngGuard {
 ///
 /// # Warning
 ///
-/// Like [`RngGuard`], this relies on Rust drop semantics and won't
-/// properly clean up if R longjumps. For R-exposed functions, use
-/// `#[miniextendr(rng)]` instead, and draw from its `&RngGuard` parameter
-/// rather than calling `with_rng` inside it (see the module docs).
+/// A raw R jump can skip the destructor. Use a protected operation such
+/// as [`crate::expression::eval_with_handlers`] when evaluating R here.
+/// Inside `#[miniextendr(rng)]`, draw from the wrapper's `&RngGuard`
+/// parameter. Nesting `with_rng` reloads the state.
 #[inline]
 pub fn with_rng<F, R>(f: F) -> R
 where

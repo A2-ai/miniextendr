@@ -7,7 +7,7 @@ This guide covers error handling patterns, panic safety, and best practices for 
 miniextendr handles three types of errors:
 
 1. **Rust panics** → Converted to R errors
-2. **R errors** (`Rf_error`) → Rust destructors run, then R unwinds
+2. **R exits from protected operations** → Rust locals drop, then R resumes the exit
 3. **Result errors** → Can be returned as R values or converted to R errors
 
 ---
@@ -53,7 +53,7 @@ pub fn process_file(path: &str) -> i32 {
 
 ### How It Works
 
-miniextendr uses `R_UnwindProtect` to ensure proper cleanup:
+A wrapper catches Rust panics. A protected R operation also catches an R jump at the call site.
 
 ```text
 ┌─────────────────────────────────────────────────────────┐
@@ -66,8 +66,8 @@ miniextendr uses `R_UnwindProtect` to ensure proper cleanup:
 │     ├── Panic: catch_unwind catches it                  │
 │     │   └── Drop all Rust resources                     │
 │     │   └── Convert panic message to R error            │
-│     └── R error (longjmp): cleanup handler triggers     │
-│         └── Drop all Rust resources                     │
+│     └── R exit caught at the individual operation       │
+│         ├── Unwind the surrounding Rust frames          │
 │         └── Continue R's unwind                         │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -355,10 +355,16 @@ and the `setjmp` point in R's evaluator. The consequence is that Rust destructor
 run -- any heap allocations, file handles, locks, or `Box<T>` values held by those
 frames leak or remain poisoned forever.
 
-The `R_UnwindProtect` wrapper that miniextendr uses internally is designed specifically
-to avoid this: it runs a cleanup handler before continuing R's unwind, which lets Rust
-drop everything properly. But that protection only exists when the Rust code enters
-`R_UnwindProtect`. Code that calls `Rf_error` directly skips the protection entirely.
+An outer `R_UnwindProtect` sees the jump only after it has skipped those
+frames. To evaluate R while holding Rust values, use `RCall::eval_with_handlers`
+or `expression::eval_with_handlers`. For a lower-level operation, use
+`unwind_protect::call_unwinding` with a callback that holds nothing to drop
+across the R call. A thread check alone gives no protection against a jump.
+
+These operations catch the exit immediately and carry its private, rooted
+continuation through the surrounding Rust frames. After their destructors
+run, the original boundary resumes the R exit. The caller's condition or
+restart survives even if cleanup triggers another protected call and GC.
 
 ### Use panic!() or Err(...) instead
 
@@ -402,18 +408,13 @@ To suppress a false positive on a single line (e.g., inside the framework itself
 unsafe { Rf_error(...) }
 ```
 
-### The ~8-byte leak on R_ContinueUnwind
+### Resources skipped by a raw R exit
 
-There is one documented, accepted cost in the unwind path: when an R error propagates
-through `with_r_unwind_protect`, the `R_ContinueUnwind` call that hands
-control back to R's evaluator leaks approximately 8 bytes (the `RErrorMarker` struct
-plus its `Box` header). This is not a bug -- it is a deliberate trade-off to keep the
-unwind path free of further R API calls that could themselves error.
-
-This cost does **not** apply to the normal Rust panic path, which returns to R via a
-tagged SEXP value without any `longjmp`. If you see this leak in valgrind, it is
-expected and bounded: one allocation per R error that crosses a `with_r_unwind_protect`
-boundary, not per call.
+The outer guard's cleanup marker accounts only for its own bookkeeping.
+There is no fixed bound on what a raw `longjmp` may skip. A file handle,
+lock or buffer owned by a skipped frame can remain live. A Rust panic
+caught by a generated wrapper instead unwinds Rust locals and returns a
+tagged condition to R.
 
 ### Warnings
 

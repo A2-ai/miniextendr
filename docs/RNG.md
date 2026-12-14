@@ -5,10 +5,9 @@ Safe access to R's random number generators from Rust.
 ## Overview
 
 R's RNG maintains internal state that must be synchronized with R's `.Random.seed`
-variable. Before drawing, `GetRNGstate()` loads the state; after drawing,
-`PutRNGstate()` saves it back -- even if an error occurs. miniextendr does both for
-you, and hands you an `RngGuard`: the proof that the state is loaded on R's main
-thread. Every draw is a safe method on the guard, named after R's C function.
+variable. `GetRNGstate()` loads the state and `PutRNGstate()` saves it back.
+An `RngGuard` proves that the state is loaded on R's main thread. Every draw
+is a safe method on the guard, named after R's C function.
 
 There are two ways to get a guard: the `#[miniextendr(rng)]` attribute
 (recommended for functions R calls) and `with_rng` / `RngGuard::new` for
@@ -290,7 +289,6 @@ R-facing boundary.
 |----------|-----|
 | Function exposed to R | `#[miniextendr(rng)]` with a `&RngGuard` parameter |
 | Internal helper (not `#[miniextendr]`) | `with_rng` or `RngGuard` |
-| Code already inside `with_r_unwind_protect` | `with_rng` or `RngGuard` |
 | Scoped RNG within a larger function | `RngGuard` |
 
 ## Drawing from the Guard
@@ -385,20 +383,22 @@ pub fn interruptible_random(n: i32, rng: &RngGuard) -> Vec<f64> {
 
 ## R Longjumps and Safety
 
-`RngGuard` and `with_rng` rely on Rust's drop semantics. If R triggers a longjmp
-(via `Rf_error`, etc.), the guard's destructor will NOT run unless the code is
-wrapped in `with_r_unwind_protect`.
+A manual guard saves the state when its destructor runs. A protected
+evaluation such as `RCall::eval_with_handlers` turns an R exit into a
+Rust unwind, so a manual guard around it saves any draws. A raw R call
+can jump past the destructor even inside `with_r_unwind_protect`.
 
-This is why **`#[miniextendr(rng)]` is preferred for R-exposed functions** -- the
-outer unwind guard covers loading and saving the state, and `PutRNGstate()` runs
-after the body's own guard has turned a panic into a value.
+The generated wrapper saves the state after its inner guard returns a
+value or a caught Rust panic. An R exit resumes directly in R and skips
+that save. For example, if the only draw was just before an active
+binding raised an error, the caller's next draw repeats that value with
+the generated wrapper and advances to the following value with a manual guard.
 
-Summary:
-
-| Approach | Handles panics | Handles R longjumps |
-|----------|---------------|-------------------|
-| `#[miniextendr(rng)]` | Yes | Yes |
-| `RngGuard` / `with_rng` | Yes (drop runs) | Only inside `with_r_unwind_protect` |
+| How the body exits | `#[miniextendr(rng)]` saves | Manual guard saves |
+|---|---|---|
+| Return or Rust panic caught by the wrapper | Yes | Yes |
+| R exit from a protected evaluation | No | Yes |
+| Raw R jump across the guard | No | No |
 
 ## Parallel Code (Rayon)
 
