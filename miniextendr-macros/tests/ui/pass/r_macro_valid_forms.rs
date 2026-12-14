@@ -55,6 +55,18 @@ fn _check_r_macro_forms() {
 
     // `env` followed by `::` is R namespace access, not the env head
     let _: Result<miniextendr_api::SEXP, miniextendr_api::REvalError> = r!(env::foo());
+
+    // Move each String once, including across nested calls and marker spacing.
+    let text = String::from("rust");
+    let _ = r!(base::list(#text, nchar(# text), missing = NA_complex_));
+    let text = String::from("rust");
+    let _ = r!(nchar(#text) + nchar(#text));
+
+    // Generated locals must never shadow user bindings.
+    let (__mx_scope, __mx_env, x, __mx_interp_x) = (1, 2, 3, 4);
+    let _ = r!(sum(#__mx_scope, #__mx_env, #x, #__mx_interp_x));
+    let r#type = 1;
+    let _ = r!(identity(#r#type));
 }
 
 fn main() {}

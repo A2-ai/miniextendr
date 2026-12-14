@@ -43,6 +43,9 @@ fn r_lowering_suite() {
         test_lowering_identity_true();
         test_lowering_is_null_null();
         test_lowering_bare_na_is_logical();
+        test_lowering_complex_na();
+        test_r_interpolation();
+        test_r_interpolation_errors();
         test_lowering_plain_numeric_is_double();
         test_lowering_fallback_arithmetic();
         test_lowering_fallback_assignment_sequence();
@@ -225,6 +228,8 @@ fn r_call_value_suite() {
     r_test_utils::with_r_thread(|| {
         test_arg_value_and_named_value();
         test_arg_value_rooted_under_gctorture();
+        test_build_then_append();
+        test_eval_then_append();
         test_eval_as_in_env();
         test_eval_as_r_error();
         test_eval_as_unreadable_result();
@@ -243,6 +248,56 @@ fn test_arg_value_and_named_value() {
     }
     .expect("paste() evaluates");
     assert_eq!(pasted, ["a-1", "a-2"]);
+}
+
+/// Repeated builds share argument cells. Editing a private copy and
+/// appending to the builder both leave previously built calls alone.
+fn test_build_then_append() {
+    use miniextendr_api::{OwnedProtect, PairListExt};
+
+    unsafe {
+        let empty = RCall::new("list");
+        let zero = OwnedProtect::new(empty.build());
+        let call = empty.arg_value(1).named_value("x", 2).named_value("x", 3);
+        let first = OwnedProtect::new(call.build());
+        let again = OwnedProtect::new(call.build());
+        assert_ne!(first.get(), again.get());
+        assert_eq!(first.get().cdr(), again.get().cdr());
+
+        let edit = OwnedProtect::new(first.get().shallow_duplicate());
+        edit.get().cdr().set_car(SEXP::scalar_integer(99));
+        assert_eq!(edit.get().cdr().car().as_integer(), Some(99));
+
+        let call = call.arg_value(4).named_value("y", 5);
+        let last = OwnedProtect::new(call.build());
+        drop(call);
+        assert!(zero.get().cdr().is_nil());
+        assert_eq!(first.get().cdr().car(), last.get().cdr().car());
+        let expected = OwnedProtect::new(r_str!("quote(list(1L, x = 2L, x = 3L))").unwrap());
+        assert_r_identical(first.get(), expected.get());
+        assert_r_identical(again.get(), expected.get());
+        assert_r_identical(
+            last.get(),
+            r_str!("quote(list(1L, x = 2L, x = 3L, 4L, y = 5L))").unwrap(),
+        );
+    }
+}
+
+/// Evaluation can hand the call back to R. Its arguments must stay put too.
+fn test_eval_then_append() {
+    use miniextendr_api::{OwnedProtect, PairListExt};
+
+    unsafe {
+        let call = RCall::from_sexp(r_str!("function(...) sys.call()").unwrap()).arg_value(1);
+        let first = OwnedProtect::new(call.eval_base().unwrap());
+        let again = OwnedProtect::new(call.eval_base().unwrap());
+        let call = call.named_value("more", 2);
+        let last = OwnedProtect::new(call.eval_base().unwrap());
+        assert_r_identical(first.get(), again.get());
+        assert_eq!(first.get().args().count(), 1);
+        assert_eq!(last.get().args().count(), 2);
+        assert_eq!(last.get().args().last().unwrap().0, Some("more"));
+    }
 }
 
 /// Every converted argument stays rooted while later ones allocate, with a
@@ -538,6 +593,57 @@ fn test_lowering_bare_na_is_logical() {
     let lowered = r!(identity(NA)).expect("lowered identity(NA)");
     let string = r_str!("identity(NA)").expect("string identity(NA)");
     assert_r_identical(lowered, string);
+}
+
+fn test_lowering_complex_na() {
+    let value = r!(identity(NA_complex_)).expect("lowered NA_complex_");
+    let value = unsafe { miniextendr_api::OwnedProtect::new(value) };
+    let expected = r_str!("NA_complex_").expect("R's NA_complex_");
+    assert_r_identical(value.get(), expected);
+    let z = value.get().complex_elt(0);
+    for part in [z.r, z.i] {
+        assert_eq!(
+            part.to_bits(),
+            miniextendr_api::altrep_traits::NA_REAL.to_bits()
+        );
+    }
+}
+
+fn test_r_interpolation() {
+    // Use the same spelling for the R symbol and Rust value. The fallback
+    // must also leave a user-supplied mx_interp_0 untouched.
+    let env = r_str!("list2env(list(x = 1L, mx_interp_0 = 2L))").expect("environment");
+    let _guard = unsafe { miniextendr_api::OwnedProtect::new(env) };
+    let x = 40i32;
+    let direct = r!(env: env; base::sum(#x, x, x)).expect("lowered call");
+    assert_eq!(direct.as_integer(), Some(42));
+    let fallback = r!(env: env; { .tmp <- #x; .tmp + mx_interp_0 }).expect("fallback");
+    assert_eq!(fallback.as_integer(), Some(42));
+    let frame = unsafe { REnv::from_sexp(env) };
+    assert!(!unsafe { frame.exists(".tmp") });
+    assert!(!unsafe { frame.exists("mx_interp__0") });
+
+    let v = vec![40i32, 2];
+    let indexed = r!(#v[1L] + list(a = #v[2L])$a).expect("index and field lookup");
+    assert_eq!(indexed.as_integer(), Some(42));
+}
+
+fn test_r_interpolation_errors() {
+    struct Fails;
+    impl miniextendr_api::into_r::IntoR for Fails {
+        type Error = RError;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            Err(RError::new("could not convert value"))
+        }
+    }
+
+    let x = Fails;
+    let y = Fails;
+    for result in [r!(identity(#x)), r!(identity(#y) + 1L)] {
+        let error = result.expect_err("conversion should fail before evaluation");
+        assert!(error.inherits("simpleError"));
+        assert_eq!(error.message(), "could not convert value");
+    }
 }
 
 /// `r!(identity(42))` — unsuffixed numeric literals are DOUBLE in R
