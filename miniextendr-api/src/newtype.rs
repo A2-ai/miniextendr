@@ -116,8 +116,8 @@
 //!   `Option<Inner>` (`opt.map(|x| x.0)`) instead. See the note on the missing
 //!   blanket below.
 //!
-//! `Vec<Option<T>>` uses [`IntoROptionVecElement`] to forward newtypes and
-//! factors to their inner vector. A concrete impl from
+//! `Vec<Option<T>>` uses [`IntoROptionVecElement`](crate::newtype::IntoROptionVecElement)
+//! to forward newtypes and factors to their inner vector. A concrete impl from
 //! `#[derive(ExternalPtr)]` builds a list of pointers with `NULL` for missing
 //! elements (#1374).
 //!
