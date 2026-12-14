@@ -169,7 +169,7 @@ impl FallbackList {
 
 // region: S4
 
-/// An S4 object whose `$` reads `twice` through the fallback, a scalar: its
+/// An S4 object whose `$` and `[[` read `twice` through the fallback. Its
 /// `None` raises `miniextendr_no_field`, as an unknown name does.
 #[derive(miniextendr_api::ExternalPtr, Debug)]
 #[externalptr(s4)]

@@ -166,6 +166,11 @@ test_that("S4 `r_data_accessors = \"read_only\"` reads every field and refuses e
   expect_s3_class(caught(o$nope <- 4L), "miniextendr_no_field")
   expect_identical(o$depth, 1L)
   expect_true(methods::existsMethod("$<-", "FrozenS4"))
+  e <- caught(o[["label"]] <- "new")
+  expect_s3_class(e, "miniextendr_read_only_field")
+  expect_equal(conditionCall(e), quote(x[["label"]] <- value))
+  expect_identical(o[["label"]], "s")
+  expect_s3_class(caught(o[["nope"]] <- 4L), "miniextendr_no_field")
 })
 
 test_that("env `r_data_accessors = \"read_only\"` reads the field and refuses its write", {

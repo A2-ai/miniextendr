@@ -893,12 +893,12 @@ marker) and `` `Invisible<T>` / `Visible<T>` mark the return type only ``
 
 ### "`f` defines the `$<-` method of `Class`, which `s3(r_data_accessors)` generates for the `#[r_data]` fields"
 
-`s3(r_data_accessors)` generates `$`, `[[`, `$<-` and `[[<-` methods for the
-class, and `s4(r_data_accessors)` `$` and `$<-`, so an impl method on one of
-those generics would define the class's method a second time. Remove the
+Both `s3(r_data_accessors)` and `s4(r_data_accessors)` generate `$`, `[[`, `$<-`
+and `[[<-` methods for the class. An impl method for the same generic and
+dispatch signature would define the class's method a second time. Remove the
 method or the option. To keep your own `$<-` / `[[<-` (a copy-on-modify
-setter, say), use the getters-only form `s3(r_data_accessors = "get")`, which
-generates only the reading methods. A method on another class
+setter, say), use `s3(r_data_accessors = "get")` or `s4(r_data_accessors = "get")`
+to generate only the reading methods. A method on another class
 (`s3(generic = "$", class = "other")`) is no collision.
 
 ### "the getters-only form `r_data_accessors = "get"` applies to `s3`, `s4` and `env` classes"

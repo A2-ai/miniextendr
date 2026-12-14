@@ -9756,6 +9756,8 @@ fn field_methods_read_only_form() {
         "{s4}"
     );
     assert!(s4.contains("#' @exportMethod $<-"), "{s4}");
+    assert!(s4.contains("#' @exportMethod [[<-"), "{s4}");
+    assert!(s4.contains(&refuse("i")), "{s4}");
     assert!(s4.contains(value), "{s4}");
     assert!(!s4.contains(".rdata_set_Engine"), "{s4}");
 
@@ -9938,6 +9940,8 @@ fn field_methods_follow_the_impl_rdname() {
             ".DollarNames.Engine <- function",
             "`$<-.Engine` <- function",
             "methods::setMethod(\"$<-\", \"Engine\"",
+            "methods::setMethod(\"[[\", \"Engine\"",
+            "methods::setMethod(\"[[<-\", \"Engine\"",
         ] {
             let Some(at) = wrapper.find(definition) else {
                 continue;
@@ -9975,6 +9979,19 @@ fn s4_field_methods() {
         "{wrapper}"
     );
     assert!(wrapper.contains("#' @exportMethod $<-"), "{wrapper}");
+    for expected in [
+        "methods::setMethod(\"[[\", \"Engine\", function(x, i, j, ...) {",
+        "methods::setMethod(\"[[<-\", \"Engine\", function(x, i, j, ..., value) {",
+        ".rdata_get_Engine(x@ptr, i)",
+        ".rdata_set_Engine(x@ptr, i, value)",
+        "#' @exportMethod [[",
+        "#' @exportMethod [[<-",
+    ] {
+        assert!(
+            wrapper.contains(expected),
+            "missing {expected} in {wrapper}"
+        );
+    }
     // `.DollarNames` is an S3 method on the S4 class, registered with the
     // qualified generic; it lists the fields only (an S4 object is no list).
     let dollar_names = "#' @exportS3Method utils::.DollarNames\n.DollarNames.Engine <- function(x, pattern = \"\") {\n  grep(pattern, .rdata_fields_Engine, value = TRUE)\n}\n";
@@ -9987,6 +10004,11 @@ fn s4_field_methods() {
     assert!(getters.contains("methods::setMethod(\"$\""), "{getters}");
     assert!(getters.contains(dollar_names), "{getters}");
     assert!(!getters.contains("methods::setMethod(\"$<-\""), "{getters}");
+    assert!(getters.contains("methods::setMethod(\"[[\""), "{getters}");
+    assert!(
+        !getters.contains("methods::setMethod(\"[[<-\""),
+        "{getters}"
+    );
 }
 
 #[test]
@@ -10263,7 +10285,7 @@ fn s3_field_methods_with_a_fallback_under_list_lookup() {
     );
 }
 
-/// S4: `$` asks the fallback after the liveness check, then raises
+/// S4: `$` and `[[` consult the fallback after the liveness check, then raise
 /// `miniextendr_no_field`; `.DollarNames()` adds the fallback's names.
 #[test]
 fn s4_field_methods_with_a_fallback() {
@@ -10275,6 +10297,10 @@ fn s4_field_methods_with_a_fallback() {
         fallback_read("x@ptr", "name", "    ")
     );
     assert!(wrapper.contains(&dollar), "{wrapper}");
+    assert!(
+        wrapper.contains(&fallback_read("x@ptr", "i", "    ")),
+        "{wrapper}"
+    );
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
@@ -10489,8 +10515,52 @@ fn field_methods_collide_with_impl_methods() {
         err.contains("defines the `.DollarNames` method of `Engine`"),
         "{err}"
     );
-    // `names` is no S4 collision: only `$`, `.DollarNames` and `$<-` are
-    // generated there.
+    // A getter is always generated. A setter is available to the
+    // class only in the getters-only form, even with refusing writers.
+    let subset: syn::ItemImpl = syn::parse_quote! {
+        impl Engine {
+            #[miniextendr(s4(generic = "[["))]
+            pub fn get(&self, i: &str) -> i32 { unimplemented!() }
+        }
+    };
+    let mut attrs = default_impl_attrs(ClassSystem::S4);
+    attrs.r_data_accessors = RDataAccessors::GetOnly;
+    let err = ParsedImpl::parse(attrs, subset).unwrap_err().to_string();
+    assert!(err.contains("defines the `[[` method of `Engine`"), "{err}");
+
+    let replace: syn::ItemImpl = syn::parse_quote! {
+        impl Engine {
+            #[miniextendr(s4(generic = "[[<-"))]
+            pub fn set(&self, i: &str, value: i32) -> Self { unimplemented!() }
+        }
+    };
+    for mode in [RDataAccessors::GetSet, RDataAccessors::ReadOnly] {
+        let mut attrs = default_impl_attrs(ClassSystem::S4);
+        attrs.r_data_accessors = mode;
+        let err = ParsedImpl::parse(attrs, replace.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("defines the `[[<-` method of `Engine`"),
+            "{err}"
+        );
+    }
+    let mut attrs = default_impl_attrs(ClassSystem::S4);
+    attrs.r_data_accessors = RDataAccessors::GetOnly;
+    assert!(ParsedImpl::parse(attrs, replace).is_ok());
+
+    // A method dispatching on i leaves the field method on x alone.
+    let other: syn::ItemImpl = syn::parse_quote! {
+        impl Engine {
+            #[miniextendr(s4(generic = "[[", receiver = "i"))]
+            pub fn index(&self, x: i32) -> i32 { unimplemented!() }
+        }
+    };
+    let mut attrs = default_impl_attrs(ClassSystem::S4);
+    attrs.r_data_accessors = RDataAccessors::GetSet;
+    assert!(ParsedImpl::parse(attrs, other).is_ok());
+
+    // `names` is only generated on S3.
     let s4_names: syn::ItemImpl = syn::parse_quote! {
         impl Engine {
             pub fn new(n: i32) -> Self { unimplemented!() }

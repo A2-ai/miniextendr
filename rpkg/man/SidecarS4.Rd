@@ -4,8 +4,10 @@
 \name{SidecarS4}
 \alias{SidecarS4}
 \alias{$,SidecarS4-method}
+\alias{[[,SidecarS4-method}
 \alias{.DollarNames.SidecarS4}
 \alias{$<-,SidecarS4-method}
+\alias{[[<-,SidecarS4-method}
 \alias{SidecarS4-s4_history_len}
 \alias{s4_history_len,SidecarS4-method}
 \alias{SidecarS4-s4_record}
@@ -16,9 +18,13 @@ SidecarS4(slot_int, slot_real, slot_str)
 
 \S4method{$}{SidecarS4}(x, name)
 
+\S4method{[[}{SidecarS4}(x, i, j, ...)
+
 \method{.DollarNames}{SidecarS4}(x, pattern = "")
 
 \S4method{$}{SidecarS4}(x, name) <- value
+
+\S4method{[[}{SidecarS4}(x, i, j, ...) <- value
 }
 \arguments{
 \item{slot_int}{Integer sidecar field.}
@@ -31,6 +37,12 @@ SidecarS4(slot_int, slot_real, slot_str)
 
 \item{name}{A field name.}
 
+\item{i}{A field name.}
+
+\item{j}{Unused. Supply exactly one field name.}
+
+\item{...}{Only \code{exact} is accepted on reads. Names always match exactly.}
+
 \item{pattern}{A regular expression; the names matching it are the completions.}
 
 \item{value}{The new value of the field.}
@@ -38,7 +50,7 @@ SidecarS4(slot_int, slot_real, slot_str)
 \description{
 S4 class registration for SidecarS4: the methods take the handle, which
 is how a method reads a \code{Sidecar} value. With \code{s4(r_data_accessors)},
-\code{o$history} reads a field and \code{o$history <- value} writes it.
+\code{o$history} and \code{o[["history"]]} both read and write the same field.
 
 Create a SidecarS4 with an empty history.
 
