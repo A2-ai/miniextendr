@@ -566,6 +566,79 @@ Otherwise, choose which commit to keep.
   `rv add minirextendr --git <url> --commit <sha> --directory minirextendr`
   in the directory containing `rv.lock`. This replaces the branch with a commit pin.
 
+## Regenerate files after Git merges
+
+Opt in once per clone. Pick the call that matches your layout.
+
+```r
+# Standalone R package at the repository root
+minirextendr::use_miniextendr_merge_drivers()
+
+# R package in rpkg/ with a separate Cargo workspace at the root
+minirextendr::use_miniextendr_merge_drivers(subdir = "rpkg")
+```
+
+You can also opt in with `use_miniextendr_git_hooks(merge_drivers = TRUE)`.
+Scaffolding and upgrades leave this choice alone. Setup requires Git and
+POSIX sh. It tries to create missing Cargo locks from the offline cache.
+If the cache is incomplete, build the project first. Review and commit
+`src/rust/Cargo.lock` in the package and `Cargo.lock` for the root workspace.
+Setup leaves existing locks alone and stages nothing.
+
+The `mx-regen` driver keeps the current side of conflicting `NAMESPACE`,
+`man/*.Rd`, `configure` and tracked `R/*-wrappers.R` files. It prints each
+kept path and records it in `$(git rev-parse --git-dir)/mx-regenerate`.
+On a rebase, the current side (`%A`) is upstream, including earlier
+replayed commits. A commit changing only these generated files can become
+empty and drop out. Intermediate commits can therefore have stale generated
+files. For a history in which each commit builds independently, use
+`git rebase --exec` with a step that regenerates, reviews and amends each
+affected commit.
+
+Resolve source conflicts first. Reconcile `DESCRIPTION` and crate versions
+by choosing the intended release version, usually the higher one. Keep
+both sets of `NEWS.md` entries. Git's built-in `merge=union` can keep both
+sides of a NEWS conflict, but the order needs checking. Then regenerate in
+the **same worktree** and review the diff before committing.
+
+```r
+minirextendr::regenerate_merged()        # standalone
+minirextendr::regenerate_merged("rpkg")  # monorepo
+```
+
+- `configure` uses autoconf. R outputs use `miniextendr_build(install = FALSE)`
+  to regenerate wrappers before roxygen2. This also runs autoconf.
+- Cargo locks get a three-way merge. The driver accepts conflicts limited
+  to miniextendr Git commit IDs or version lines of local packages with no
+  source. Other conflicts stop with markers. Regeneration runs
+  `cargo update --workspace --offline` for each affected workspace.
+- For `rv.lock`, the driver saves each incoming copy under
+  `$(git rev-parse --git-dir)/mx-regen-saved/rv.lock.*`. Regeneration runs
+  `rv sync` beside `rproject.toml`, which may install or remove packages.
+  **Compare the saved copies with the result.** rv can reuse current pins
+  and miss a lock-only change. Use `git diff --no-index` with each saved
+  file and the regenerated lock, then check the R and Rust pins together.
+
+If a tool fails or a path is unknown, the queue remains for retry. The
+driver and `info/attributes` live in the common Git directory and the
+configuration is local to the clone. All linked worktrees share setup,
+even branches predating it. Each worktree has its own queue and saved
+locks. Setup warns about `rerere.enabled` because Git can replay old
+resolutions, and leaves that setting unchanged.
+
+A fresh clone retains the scaffold's `-merge` rules. If attributes name
+an undefined driver, Git falls back to a text merge. A missing script for
+a configured driver stops the merge with the current file intact.
+`miniextendr_doctor()` reports missing configuration or a missing or stale
+installed script. Repeat setup to refresh it.
+
+To opt out, remove this package's `# minirextendr mx-regen: begin` through
+`# minirextendr mx-regen: end` block from the file printed by
+`git rev-parse --git-path info/attributes`. Once no packages use the
+driver, run `git config --local --unset merge.mx-regen.driver` and move
+`minirextendr/merge-driver-regen.sh` inside the Git common directory to
+the trash.
+
 ## knitr / Rmarkdown / Quarto Integration
 
 ### Package Mode (in a package vignette)
@@ -692,7 +765,7 @@ Cache location: `rappdirs::user_cache_dir("minirextendr")`.
 | **Cargo wrappers** | `cargo_add`, `cargo_rm`, `cargo_build`, `cargo_check`, `cargo_test`, `cargo_clippy`, `cargo_fmt`, `cargo_doc`, `cargo_search`, `cargo_deps`, `cargo_update`, `cargo_init`, `cargo_new` |
 | **Feature scaffolding** | `use_miniextendr`, `use_rayon`, `use_serde`, `use_vctrs`, `use_r6`, `use_s3`, `use_s4`, `use_s7`, `use_feature_detection`, `update_feature_detection`, `use_configure_feature_detection`, `add_feature_rule`, `remove_feature_rule`, `list_feature_rules`, `use_vendor_lib` |
 | **Native R package FFI** | `use_native_package`, `check_native_package` (see [NATIVE_R_PACKAGES.md](NATIVE_R_PACKAGES.md)) |
-| **Git hooks** | `use_miniextendr_git_hooks` (pre-commit + post-merge reminders) |
+| **Git integration** | `use_miniextendr_git_hooks`, `use_miniextendr_merge_drivers`, `regenerate_merged` |
 | **Vendoring** | `vendor_miniextendr`, `vendor_crates_io`, `vendor_sync`, `miniextendr_vendor`, `miniextendr_available_versions` |
 | **Diagnostics** | `has_miniextendr`, `miniextendr_status`, `miniextendr_validate`, `miniextendr_doctor`, `miniextendr_check_rust` |
 | **knitr/render** | `miniextendr_knitr_setup`, `miniextendr_html_document`, `miniextendr_pdf_document`, `miniextendr_word_document`, `miniextendr_quarto_pre_render`, `use_miniextendr_knitr`, `use_miniextendr_rmarkdown`, `use_miniextendr_quarto` |

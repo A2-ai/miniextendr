@@ -85,4 +85,8 @@ the corresponding check for staged files.
 
 For more targeted checks, see \code{\link[=miniextendr_status]{miniextendr_status()}} (file presence)
 and \code{\link[=miniextendr_validate]{miniextendr_validate()}} (configuration correctness).
+
+For packages using mx-regen, the doctor also checks for a missing
+configuration, missing driver script or outdated installed copy.
+Re-run \code{\link[=use_miniextendr_merge_drivers]{use_miniextendr_merge_drivers()}} to refresh the setup.
 }
