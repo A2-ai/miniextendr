@@ -186,9 +186,14 @@ pub fn df_nan_sensors() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn df_nan_split() -> miniextendr_api::DataFrameShape {
+pub fn df_nan_split(borrowed: bool) -> miniextendr_api::DataFrameShape {
     use miniextendr_api::IntoDataFrameSplit;
-    sensors().into_dataframe_split()
+    let rows = sensors();
+    if borrowed {
+        rows.as_slice().into_dataframe_split()
+    } else {
+        rows.into_dataframe_split()
+    }
 }
 
 // endregion
