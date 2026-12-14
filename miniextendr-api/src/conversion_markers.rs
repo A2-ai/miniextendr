@@ -19,9 +19,9 @@
 //! contributes its one-based position to the same diagnostic.
 //!
 //! Direct Rust code on R's main thread can use [`TryFrom`] in both
-//! directions between [`SEXP`](crate::SEXP) and `Strict<T>`,
+//! directions between [`crate::SEXP`] and `Strict<T>`,
 //! `Strict<Option<T>>`, `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
-//! Failures are [`SexpError`](crate::SexpError) values. Direct calls have
+//! Failures are [`crate::SexpError`] values. Direct calls have
 //! no parameter name. A generated wrapper adds the R argument's name.
 //!
 //! ```
