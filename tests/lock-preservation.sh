@@ -94,12 +94,15 @@ cat > "$mx_tmp/bin/just" <<'JUST'
 set -euo pipefail
 [[ "$CARGO_PROFILE" == release ]]
 case "$1" in
-    r-cmd-install|configure)
+    gen-wrappers)
+        [[ "$*" == "gen-wrappers devtools-document" ]]
         [[ "$(cat rpkg/src/rust/Cargo.toml)" == 'source manifest' ]]
         [[ ! -e rpkg/inst/vendor.tar.xz && ! -e rpkg/vendor && ! -e rpkg/src/rust/.Cargo.toml.prefreeze ]]
-        printf 'installed\n' > "$MX_TEST_LOCK"
+        printf 'documented\n' > "$MX_TEST_LOCK"
+        exit "${MX_GEN_STATUS:-0}"
         ;;
     vendor)
+        [[ "$(cat "$MX_TEST_LOCK")" == documented ]]
         cp rpkg/src/rust/Cargo.toml rpkg/src/rust/.Cargo.toml.prefreeze
         printf 'frozen manifest\n' > rpkg/src/rust/Cargo.toml
         printf 'vendored\n' > "$MX_TEST_LOCK"
@@ -134,9 +137,10 @@ for initial in clean sealed; do
         printf 'untouched\n' > rpkg/vendor/user-edit
     fi
     for recipe in devtools-build r-cmd-build r-cmd-check; do
-        for outcome in success vendor-failure build-failure; do
+        for outcome in success generation-failure vendor-failure build-failure; do
             case "$outcome" in
                 success) mx_run 0 "$mx_just" "$recipe" ;;
+                generation-failure) MX_GEN_STATUS=26 mx_run 26 "$mx_just" "$recipe" ;;
                 vendor-failure) MX_VENDOR_STATUS=24 mx_run 24 "$mx_just" "$recipe" ;;
                 build-failure) MX_TEST_STATUS=25 mx_run 25 "$mx_just" "$recipe" ;;
             esac

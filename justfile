@@ -20,7 +20,9 @@
 #     just devtools-test      - Run R package tests (skips the gctorture stress blocks)
 #     just devtools-test-stress - Run R package tests with the gctorture stress blocks
 #     just devtools-document  - Run roxygen2 (NAMESPACE + man pages)
-#     just rcmdinstall        - Build and install R package
+#     just gen-wrappers       - Refresh source wrappers in a temporary library
+#     just build-rpkg         - Refresh wrappers and docs, then install
+#     just rcmdinstall        - Install when NAMESPACE is current
 #
 #   minirextendr (helper R package):
 #     just minirextendr-document  - Generate documentation
@@ -220,6 +222,10 @@ cargo-lock-restore:
 # Exercise lock preservation with fake commands; no cargo/R compilation.
 test-lock-preservation:
     bash tests/lock-preservation.sh
+
+# Exercise renamed exports with a tiny R package and a private library.
+test-gen-wrappers:
+    Rscript tests/gen-wrappers.R
 
 # Check all crates
 alias cargo-check := check
@@ -985,7 +991,7 @@ minirextendr-install-deps:
 [script("bash", "scripts/with-rpkg-release.sh", "bash")]
 devtools-build:
     set -euo pipefail
-    just configure
+    just gen-wrappers devtools-document
     just vendor
     Rscript -e 'devtools::build("rpkg")'
 
@@ -998,14 +1004,43 @@ devtools-build:
 # check_dir preserves output for investigation (not auto-cleaned)
 [doc("Check rpkg with devtools::check (the unvendored built-tarball path)")]
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
-devtools-check: _assert-no-vendor-leak devtools-document
+devtools-check: gen-wrappers devtools-document
     set -euo pipefail
     Rscript -e 'devtools::check("rpkg", error_on = "error", check_dir = "{{check_output_dir}}")'
 
-# Regenerate rpkg's NAMESPACE + man/ with roxygen2 (run after rcmdinstall so wrappers.R is current)
+# Follow minirextendr_build() (#1578): pkgbuild runs R CMD INSTALL with
+# --no-R --no-test-load into a temporary library. Make can link the SHLIB
+# and run its wrapper writers without loading a stale NAMESPACE (#1553).
+[doc("Regenerate rpkg wrappers and wasm registry without installing the package")]
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
-devtools-document: configure-fast
+gen-wrappers: _assert-no-vendor-leak
     set -euo pipefail
+    just configure
+    # force=TRUE skips pkgbuild's mtime check. Invalidate Make's stamp too,
+    # leaving the previous wrappers intact if compilation fails.
+    stamp=rpkg/rust-target/.miniextendr-wrappers
+    if [[ -f "$stamp" ]]; then mv "$stamp" "$(mktemp)"; fi
+    # The final install can reuse these objects, so keep its normal C flags.
+    PKG_BUILD_EXTRA_FLAGS=false Rscript -e 'pkgbuild::compile_dll("rpkg", force = TRUE)'
+    if [[ ! -f "$stamp" || ! -s rpkg/R/miniextendr-wrappers.R ]]; then
+        echo "error: rpkg did not regenerate R/miniextendr-wrappers.R" >&2
+        exit 1
+    fi
+    if ! awk '$2 == "content-hash:" && length($3) == 16 && $3 != "0000000000000000" { ok = 1 }
+              END { exit !ok }' rpkg/src/rust/wasm_registry.rs; then
+        echo "error: rpkg/src/rust/wasm_registry.rs is missing or a stub" >&2
+        exit 1
+    fi
+
+# Update exports before R CMD INSTALL test-loads the package.
+[doc("Regenerate rpkg wrappers, document, then install with the updated NAMESPACE")]
+build-rpkg: gen-wrappers devtools-document r-cmd-install
+
+# Regenerate rpkg's NAMESPACE + man/ with roxygen2 (after gen-wrappers for Rust changes)
+[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+devtools-document:
+    set -euo pipefail
+    just configure-fast
     Rscript -e 'devtools::document("rpkg")'
 
 # This includes: rpkg, minirextendr, and cross-package test packages
@@ -1021,41 +1056,32 @@ configure-all: configure cross-configure
 # restore the exact starting lock afterwards.
 alias rcmdinstall := r-cmd-install
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
-r-cmd-install *args: _assert-no-vendor-leak configure
+r-cmd-install *args: _assert-no-vendor-leak
     set -euo pipefail
+    just configure
     R CMD INSTALL {{args}} rpkg
 
 # Build R package tarball
-# Depends on `r-cmd-install` so the host wrapper-gen pass regenerates the UNTRACKED
-# generated files (R/miniextendr-wrappers.R + src/rust/wasm_registry.rs) on disk
-# before `R CMD build` packs them into the tarball. These are gitignored, so the
-# only way they reach the tarball is from disk — and a stale/absent wasm_registry.rs
-# silently breaks wasm-from-tarball installs (the wasm .so is a SIDE_MODULE host
-# R cannot dyn.load, so there is NO wasm-side regeneration fallback). r-cmd-install
-# runs in source mode (its _assert-no-vendor-leak dep refuses if a tarball exists),
-# so it must complete before `vendor` seals inst/vendor.tar.xz.
+# Generate and document in source mode before sealing inst/vendor.tar.xz.
+# Both the wrappers and wasm registry are gitignored, so they must reach the
+# tarball from disk. Host R cannot load a wasm SIDE_MODULE to recreate them.
+# The same order applies to devtools-build and r-cmd-check. It leaves the
+# installed package alone and packages the exports from the new wrappers.
 #
-# Also depends (transitively, via r-cmd-install) on `vendor` so the tarball ships
-# inst/vendor.tar.xz, which is what triggers tarball-mode install (offline, vendored
-# sources). Without this a maintainer can silently produce a tarball that
-# source-mode-installs over the network — defeating the point for CRAN submission.
-#
-# The release interpreter gives the install a source-mode tree, then restores
-# the exact starting manifest, lock, pre-freeze snapshot, archive and vendor
-# directory on exit. The tarball keeps the vendored inputs used to build it.
+# The release interpreter supplies the source-mode tree, then restores the
+# exact starting manifest, lock, pre-freeze snapshot, archive and vendor
+# directory on exit. The tarball keeps the vendored inputs for offline installs.
 # `--log` writes rpkg-00build.log in the repository root.
 alias rcmdbuild := r-cmd-build
 [script("bash", "scripts/with-rpkg-release.sh", "bash")]
 r-cmd-build *args:
     set -euo pipefail
-    just r-cmd-install
+    just gen-wrappers devtools-document
     just vendor
     R CMD build {{args}} --no-manual --log rpkg
 
 # Run R CMD check on rpkg
-# Depends on `r-cmd-install` (regenerates the untracked generated files into the
-# source tree before the tarball is built — see r-cmd-build for the full rationale)
-# and `vendor` (ensures inst/vendor.tar.xz ships so the tarball installs offline).
+# See r-cmd-build for the generation and vendoring order.
 # R CMD check copies the tarball to a temp dir where monorepo [patch] paths
 # are unavailable — configure detects this and uses vendored sources instead.
 #
@@ -1064,7 +1090,7 @@ alias rcmdcheck := r-cmd-check
 [script("bash", "scripts/with-rpkg-release.sh", "bash")]
 r-cmd-check *args:
     set -euo pipefail
-    just r-cmd-install
+    just gen-wrappers devtools-document
     just vendor
     ERROR_ON="warning"
     CHECK_DIR=""
@@ -1512,9 +1538,7 @@ regenerate-merged:
     sort -u "$list" | sed 's/^/  /'
     if [ "$rpkg_docs" = 1 ]; then
       # `just configure` also runs autoconf, which covers rpkg/configure.
-      just configure
-      just rcmdinstall
-      just devtools-document
+      just gen-wrappers devtools-document
     elif [ "$configure" = 1 ]; then
       (cd rpkg && autoconf)
     fi
@@ -1619,17 +1643,13 @@ lint-sync-check:
 # without the corresponding regenerated NAMESPACE / man/ (see #602).
 [doc("Check that the committed NAMESPACE and man/ match the Rust source")]
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
-wrappers-sync-check: _assert-no-vendor-leak configure
+wrappers-sync-check: _assert-no-vendor-leak
     set -euo pipefail
-    # The source-mode `R CMD INSTALL` below drifts rpkg/src/rust/Cargo.lock; restore
-    # it on every exit path, incl. the exit-1 diff-failure branches. (#1052)
     install_log="$(mktemp)"
     trap 'rm -f "$install_log"' EXIT
 
-    # Install regenerates R/miniextendr-wrappers.R + src/rust/wasm_registry.rs on disk.
-    # Capture output (instead of >/dev/null) so the audit grep-gate below can scan
-    # it; print the log only if the install itself fails, to preserve diagnostics.
-    if ! R CMD INSTALL rpkg >"$install_log" 2>&1; then
+    # Capture the libs-only install for the macro warning check below.
+    if ! just gen-wrappers >"$install_log" 2>&1; then
       cat "$install_log" >&2
       exit 1
     fi
@@ -1650,18 +1670,6 @@ wrappers-sync-check: _assert-no-vendor-leak configure
       exit 1
     fi
 
-    # The generated (untracked) files must exist and be real, not stubs.
-    if [ ! -s rpkg/R/miniextendr-wrappers.R ]; then
-      echo "ERROR: R CMD INSTALL did not produce rpkg/R/miniextendr-wrappers.R." >&2
-      exit 1
-    fi
-    wasm_hash=$(grep 'content-hash:' rpkg/src/rust/wasm_registry.rs | awk '{print $NF}')
-    if [ ! -s rpkg/src/rust/wasm_registry.rs ] || [ "$wasm_hash" = "0000000000000000" ]; then
-      echo "ERROR: rpkg/src/rust/wasm_registry.rs is missing or a stub (content-hash=$wasm_hash)." >&2
-      echo "The wrapper-gen pass must produce a real wasm32 snapshot." >&2
-      exit 1
-    fi
-
     # NAMESPACE / man derive from the freshly-regenerated wrappers.R — regenerate
     # and verify the committed copies match.
     Rscript -e 'devtools::document("rpkg")' >/dev/null
@@ -1669,7 +1677,7 @@ wrappers-sync-check: _assert-no-vendor-leak configure
     if ! git diff --exit-code -- rpkg/NAMESPACE rpkg/man; then
       echo ""
       echo "Committed NAMESPACE / man drift from #[miniextendr] Rust source."
-      echo "Run 'just rcmdinstall && just devtools-document' and commit the regenerated NAMESPACE + man/."
+      echo "Run 'just gen-wrappers devtools-document' and commit the regenerated NAMESPACE + man/."
       exit 1
     fi
 
