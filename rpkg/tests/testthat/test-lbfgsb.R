@@ -69,6 +69,14 @@ test_that("lbfgsb agrees with stats::optim(method = 'L-BFGS-B')", {
   expect_identical(res$fail, ref$convergence)
   expect_match(ref$message, "^CONVERGENCE")
   expect_match(res$message, "^CONVERGENCE")
+
+  safe <- miniextendr:::lbfgsb_safe_quadratic(centre, weight, c(4, -4, 1),
+                                             lower, upper, 100L, 0L)
+  expect_equal(safe$par, ref$par, tolerance = 1e-8)
+  expect_equal(safe$value, ref$value, tolerance = 1e-8)
+  expect_identical(safe$fail, ref$convergence)
+  expect_identical(safe$message, ref$message)
+  expect_counts(safe)
 })
 
 test_that("lbfgsb reports the iteration limit", {
@@ -106,6 +114,20 @@ test_that("a panic in the objective is caught and raised after lbfgsb returns", 
   )
   # The package stays usable.
   expect_identical(quad(1)$fail, 0L)
+})
+
+test_that("the safe adapter recovers from invalid values, panics and R exits", {
+  fit <- miniextendr:::lbfgsb_safe_quadratic
+  expect_error(fit(1, 1, 0, 3, 2, 100L, 0L), "lower <= upper", fixed = TRUE)
+  expect_error(fit(1, Inf, 0, -Inf, Inf, 100L, 0L), "objective must return a finite value")
+  expect_error(fit(1, 1, 0, -Inf, Inf, 100L, 2L), "objective panicked on call 2")
+  condition <- tryCatch(
+    miniextendr:::lbfgsb_callback_exit(quote(stop(errorCondition("stop fitting", class = "fit_error")))),
+    error = identity
+  )
+  expect_s3_class(condition, "fit_error")
+  expect_identical(conditionMessage(condition), "stop fitting")
+  expect_identical(fit(1, 1, 0, -Inf, Inf, 100L, 0L)$fail, 0L)
 })
 
 test_that("lbfgsb's own R errors reach R as errors", {

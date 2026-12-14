@@ -202,6 +202,104 @@ pub fn lbfgsb_quadratic(
 
 // endregion
 
+// region: safe adapter
+
+/// Drive the same objective through the safe closure API, including its
+/// non-Send, borrowed state. The raw fixture also accepts invalid nbd codes.
+#[miniextendr(noexport)]
+pub fn lbfgsb_safe_quadratic(
+    centre: Vec<f64>,
+    weight: Vec<f64>,
+    x0: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    maxit: i32,
+    panic_on_fn_call: i32,
+) -> Result<List, miniextendr_api::optim::LbfgsbError> {
+    use miniextendr_api::optim::{Bound, LbfgsbError, LbfgsbOptions, LbfgsbStatus, lbfgsb};
+
+    if [weight.len(), x0.len(), lower.len(), upper.len()]
+        .iter()
+        .any(|&n| n != centre.len())
+    {
+        return Err(LbfgsbError::InvalidInput(
+            "quadratic inputs must have equal lengths",
+        ));
+    }
+    let bounds: Vec<_> = lower
+        .into_iter()
+        .zip(upper)
+        .map(
+            |(lo, hi)| match (lo == f64::NEG_INFINITY, hi == f64::INFINITY) {
+                (true, true) => Bound::Free,
+                (true, false) => Bound::Upper(hi),
+                (false, true) => Bound::Lower(lo),
+                (false, false) if lo == hi => Bound::Fixed(lo),
+                (false, false) => Bound::Both(lo, hi),
+            },
+        )
+        .collect();
+    let state = std::cell::RefCell::new(Quadratic {
+        centre: &centre,
+        weight: &weight,
+        fn_calls: 0,
+        gr_calls: 0,
+        panic_on_fn_call,
+        panic: None,
+    });
+    let fit = lbfgsb(
+        |x| state.borrow_mut().value(x),
+        |x, g| state.borrow_mut().gradient(x, g),
+        &x0,
+        &bounds,
+        LbfgsbOptions {
+            maxit,
+            ..Default::default()
+        },
+    )?;
+    let state = state.into_inner();
+    Ok(LbfgsbOutcome {
+        par: fit.par,
+        value: fit.value,
+        fail: match fit.status {
+            LbfgsbStatus::Converged => 0,
+            LbfgsbStatus::MaxIter => 1,
+            LbfgsbStatus::Warning => 51,
+            LbfgsbStatus::Error => 52,
+        },
+        fncount: fit.fncount,
+        grcount: fit.grcount,
+        message: fit.message,
+        fn_calls: state.fn_calls,
+        gr_calls: state.gr_calls,
+    }
+    .into_list())
+}
+
+/// Force an R exit inside the native call. The protected adapter must
+/// restore its workspace and release its recursion guard before R resumes.
+#[miniextendr(noexport)]
+pub fn lbfgsb_callback_exit(
+    expr: miniextendr_api::SEXP,
+) -> Result<f64, miniextendr_api::optim::LbfgsbError> {
+    use miniextendr_api::optim::{Bound, lbfgsb};
+    let fit = lbfgsb(
+        |_| {
+            // SAFETY: expr is a .Call argument. This stack-only callback
+            // owns nothing across the R exit and the adapter guards the call.
+            unsafe { miniextendr_api::sys::Rf_eval(expr, miniextendr_api::sys::R_BaseEnv) };
+            0.0
+        },
+        |_, g| g.fill(0.0),
+        &[0.0],
+        &[Bound::Free],
+        Default::default(),
+    )?;
+    Ok(fit.value)
+}
+
+// endregion
+
 // region: lbfgsb's own R errors
 
 /// Objective that is never finite, to reach lbfgsb's "finite values" error.

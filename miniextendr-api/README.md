@@ -179,6 +179,15 @@ arranged safe context.
 Use `RThreadBuilder` to set the stack size for Rust computation on a spawned
 thread. Join the thread and convert the Rust result to R on the main thread.
 
+## Box-constrained optimisation
+
+Use [`miniextendr_api::optim::lbfgsb`](src/optim.rs)
+on R's main thread with an objective, its gradient, a starting point and one
+`Bound` per parameter. The adapter calls the same solver as
+`stats::optim(method = "L-BFGS-B")` without a feature flag. Inspect the
+returned `status`, `message` and evaluation counts before using `par` and
+`value`. Keep the callbacks numerical because R's solver cannot be nested.
+
 ## Rayon integration (`rayon` feature)
 
 Rayon helpers allow parallel Rust computation with R-safe boundaries:
