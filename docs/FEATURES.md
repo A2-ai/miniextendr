@@ -838,7 +838,9 @@ Shell-style glob matching (`*.R`, `**/*.rs`, `{foo,bar}/*`).
 - `GlobOptions` -- builder options (`literal_separator`, `case_insensitive`, `backslash_escape`)
 - `build_globset(patterns, opts) -> Result<GlobSet, Error>`
 - `globset_is_match(set, paths) -> Vec<bool>` -- TRUE if any pattern matches
-- `globset_matches(set, path) -> Vec<i32>` -- 1-based indices of matching patterns
+- `globset_matches(set, path) -> Vec<usize>` returns one-based pattern indices.
+  R receives integers unless a position exceeds `i32::MAX`, in which case
+  the whole vector uses doubles.
 - `globset_matches_candidate(set, &candidate)` reuses a prepared path
 - `TryFromSexp for GlobSet` -- character vector of patterns, path-aware defaults
 
