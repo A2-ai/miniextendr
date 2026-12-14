@@ -156,6 +156,26 @@ test_that("an impl-block S3 method checks the generic's dispatch `...`", {
   expect_identical(conditionCall(e), quote(format(counter, widht = 3L)))
 })
 
+test_that("trait methods check dispatch dots before forcing arguments or mutating", {
+  counter <- s3traitcounter_new_s3trait(5L)
+  e <- caught(increment(counter, by = stop("forced")))
+  expect_s3_class(e, "miniextendr_error_unused_argument")
+  expect_identical(e$argument, "by")
+  expect_identical(conditionCall(e), quote(increment(counter, by = stop("forced"))))
+
+  # Report both errors in the dots even though the required n is missing.
+  e <- caught(checked_add(counter, verbsoe = TRUE, extra = 1L))
+  expect_s3_class(e, "counter_unused")
+  expect_identical(e$argument, c("verbsoe", "extra"))
+  expect_identical(e$suggestion, c("verbose", NA_character_))
+  expect_identical(conditionCall(e), quote(checked_add(counter, verbsoe = TRUE, extra = 1L)))
+  expect_identical(value(counter), 5L)
+
+  checked_add(counter, 2L, verbose = stop("forced"))
+  checked_add(counter, 3L, TRUE)
+  expect_identical(value(counter, unchecked = TRUE), 10L)
+})
+
 test_that("an R6 method with a `...` parameter passes the listed names on", {
   tally <- MxDotsTally$new()
   expect_equal(tally$add(), 1)

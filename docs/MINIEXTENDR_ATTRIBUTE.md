@@ -1670,9 +1670,15 @@ three options describe the interface inherited by its implementations:
 #[miniextendr(s3)]
 impl Counter for MyCounter {
     fn value(&self) -> i32 { self.val }
+    #[miniextendr(dots = empty)]
     fn increment(&mut self) { self.val += 1; }
 }
 ```
+
+Here `increment(counter, by = 2)` reports an unused argument before mutating
+the counter. Put the [dots check](DOTS_TYPED_LIST.md#refusing-unused-arguments-the-dots-role)
+on the impl method whose R wrapper accepts `...`. Trait methods support
+`empty` and `empty(allow = [...], class = ...)` only.
 
 Use `#[miniextendr(env, blanket)]` on `impl Trait for ConcreteType` when a
 blanket Rust implementation already covers that type. The macro uses the

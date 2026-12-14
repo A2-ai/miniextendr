@@ -3974,7 +3974,7 @@ pub(crate) fn refuse_rng_seed_on_method(
 /// Refuse a `LazyDots` parameter on a trait method (#1892), in any shape:
 /// the trait declaration (`#[miniextendr_trait]`) and a trait impl. A trait
 /// method's arguments cross the vtable as values its shim converts with
-/// `TryFromSexp`, as for `&Dots`, which trait methods don't take either;
+/// `TryFromSexp`. An explicit `&Dots` carries a forced list across the ABI.
 /// `LazyDots` is the generated wrapper's frame, which has no such value.
 pub(crate) fn refuse_lazy_dots_in_trait_method(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
