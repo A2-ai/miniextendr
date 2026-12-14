@@ -1099,12 +1099,32 @@ pub mod prepared;
 /// }
 /// ```
 pub trait TryFromSexp: Sized {
+    /// A zero-sized proof that any borrowed leaves live no longer than
+    /// the wrapper's scope. An owned conversion needs no proof. A wrapper
+    /// around another conversion must forward its witness, as it forwards
+    /// its native borrow metadata. The generated wrapper checks the proof
+    /// after preflight and conversion, without reading the value again.
+    #[doc(hidden)]
+    #[inline]
+    fn __mx_call_witness(_scope: &()) -> impl Sized {
+        const {
+            assert!(
+                Self::NATIVE_BORROW.is_none(),
+                "a custom TryFromSexp with NATIVE_BORROW must forward its borrow's \
+                 __mx_call_witness(scope). Derive TryFromSexp for a newtype, or see \
+                 docs/TYPE_CONVERSIONS.md for a manual implementation"
+            );
+        }
+    }
+
     /// Native vector storage retained by this conversion, if any.
     ///
     /// Generated wrappers use this before conversion to reject aliased mutable
     /// borrows. Owned and custom object conversions default to no native borrow.
     /// Conversions that retain native references must describe their leaf and
-    /// forward this metadata through their containers.
+    /// forward this metadata and the inner conversion's
+    /// `__mx_call_witness(scope)` through their containers. A newtype's
+    /// `#[derive(TryFromSexp)]` does both.
     const NATIVE_BORROW: Option<NativeBorrow> = None;
 
     /// Whether this conversion accepts only character input: every value it
@@ -1349,6 +1369,19 @@ pub(crate) fn no_element_check(_sexp: SEXP) -> Result<(), SexpError> {
     Ok(())
 }
 
+// Carry the proof of every input, including a branch not taken by this
+// particular call. Only zero-sized witnesses enter the tuple.
+macro_rules! forward_call_witness {
+    ($($ty:ty),+) => {
+        #[inline]
+        fn __mx_call_witness(scope: &()) -> impl Sized {
+            ($(<$ty as $crate::TryFromSexp>::__mx_call_witness(scope),)+)
+        }
+    };
+}
+
+pub(crate) use forward_call_witness;
+
 // region: Box<[T]> delegates to Vec<T>
 //
 // A boxed slice converts exactly like the owned vector — read the vector, then
@@ -1361,6 +1394,7 @@ impl<T> TryFromSexp for Box<[T]>
 where
     Vec<T>: TryFromSexp,
 {
+    crate::from_r::forward_call_witness!(Vec<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Vec<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
@@ -1586,7 +1620,7 @@ pub(crate) use coerced_scalars::{coerce_real_value, coerce_value};
 
 mod references;
 #[doc(hidden)]
-pub use references::BindCall as __MxBindCall;
+pub use references::{BindCall as __MxBindCall, require_call_witness as __mx_require_call};
 
 // region: Blanket implementations for slices with arbitrary lifetimes
 
@@ -1622,6 +1656,7 @@ impl<T> TryFromSexp for &[T]
 where
     T: crate::RNativeType + Copy,
 {
+    references::call_borrow!();
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::slice(T::SEXP_TYPE, false));
 
     type Error = SexpError;
@@ -1659,6 +1694,7 @@ impl<T> TryFromSexp for &mut [T]
 where
     T: crate::RNativeType + Copy,
 {
+    references::call_borrow!();
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::slice(T::SEXP_TYPE, true));
 
     type Error = SexpError;
@@ -1689,6 +1725,7 @@ impl<T> TryFromSexp for Option<&[T]>
 where
     T: crate::RNativeType + Copy,
 {
+    references::call_borrow!();
     const NATIVE_BORROW: Option<NativeBorrow> = <&[T] as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
@@ -1724,6 +1761,7 @@ impl<T> TryFromSexp for Option<&mut [T]>
 where
     T: crate::RNativeType + Copy,
 {
+    references::call_borrow!();
     const NATIVE_BORROW: Option<NativeBorrow> = <&mut [T] as TryFromSexp>::NATIVE_BORROW;
 
     type Error = SexpError;
@@ -1767,6 +1805,7 @@ where
     T: TryFromSexp,
     T::Error: Into<SexpError>,
 {
+    crate::from_r::forward_call_witness!(T);
     const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> = T::NATIVE_BORROW;
 
     type Error = SexpError;
@@ -1915,6 +1954,7 @@ where
     Vec<T>: TryFromSexp,
     <Vec<T> as TryFromSexp>::Error: Into<SexpError>,
 {
+    crate::from_r::forward_call_witness!(Vec<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Vec<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Vec<T> as TryFromSexp>::CHARACTER_ONLY;
 
@@ -1950,6 +1990,7 @@ macro_rules! impl_option_map_try_from_sexp {
         where
             V::Error: Into<SexpError>,
         {
+            crate::from_r::forward_call_witness!($map_ty<String, V>);
             const NATIVE_BORROW: Option<NativeBorrow> =
                 <$map_ty<String, V> as TryFromSexp>::NATIVE_BORROW;
 
@@ -2072,6 +2113,7 @@ where
     Vec<T>: TryFromSexp,
     <Vec<T> as TryFromSexp>::Error: Into<SexpError>,
 {
+    crate::from_r::forward_call_witness!(Vec<T>);
     const NATIVE_BORROW: Option<NativeBorrow> =
         NativeBorrow::in_list(<Vec<T> as TryFromSexp>::NATIVE_BORROW);
 
@@ -2105,6 +2147,10 @@ where
     <R as TryFromSexp>::Error: Into<SexpError>,
     <R as TryCoerce<T>>::Error: std::fmt::Display,
 {
+    // A user coercion may retain the source's native reference.
+    forward_call_witness!(R);
+    const NATIVE_BORROW: Option<NativeBorrow> = R::NATIVE_BORROW;
+
     type Error = SexpError;
 
     #[inline]
@@ -3197,6 +3243,7 @@ mod txt_progress_bar_from_r {
 macro_rules! impl_option_try_from_sexp {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Option<$t> {
+            $crate::from_r::forward_call_witness!($t);
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW;
             const CHARACTER_ONLY: bool = <$t as $crate::from_r::TryFromSexp>::CHARACTER_ONLY;
@@ -3239,6 +3286,7 @@ pub(crate) use impl_option_try_from_sexp;
 macro_rules! impl_vec_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<$t> {
+            $crate::from_r::forward_call_witness!($t);
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(
                     <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW,
@@ -3262,6 +3310,7 @@ pub(crate) use impl_vec_try_from_sexp_list;
 macro_rules! impl_vec_option_try_from_sexp_list {
     ($t:ty) => {
         impl $crate::from_r::TryFromSexp for Vec<Option<$t>> {
+            $crate::from_r::forward_call_witness!($t);
             const NATIVE_BORROW: Option<$crate::from_r::NativeBorrow> =
                 $crate::from_r::NativeBorrow::in_list(
                     <$t as $crate::from_r::TryFromSexp>::NATIVE_BORROW,

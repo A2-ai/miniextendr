@@ -241,6 +241,7 @@ pub trait IntoRVecElement: Sized {
 ///
 /// Plumbing for the `Vec<T>` blanket below: see the module docs (#1682).
 pub(crate) trait VecInner: Sized {
+    fn vec_call_witness(scope: &()) -> impl Sized;
     /// `<Vec<Self> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -264,6 +265,11 @@ where
     Vec<I>: TryFromSexp,
     <Vec<I> as TryFromSexp>::Error: Into<SexpError>,
 {
+    #[inline]
+    fn vec_call_witness(scope: &()) -> impl Sized {
+        <Vec<I> as TryFromSexp>::__mx_call_witness(scope)
+    }
+
     const VEC_NATIVE_BORROW: Option<NativeBorrow> = <Vec<I> as TryFromSexp>::NATIVE_BORROW;
     const VEC_CHARACTER_ONLY: bool = <Vec<I> as TryFromSexp>::CHARACTER_ONLY;
 
@@ -286,6 +292,7 @@ where
 ///
 /// Plumbing for the `Option<T>` blanket below: see the module docs (#1682).
 pub(crate) trait OptionInner: Sized {
+    fn option_call_witness(scope: &()) -> impl Sized;
     /// `<Option<Self> as TryFromSexp>::NATIVE_BORROW`.
     const OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Option<Self> as TryFromSexp>::CHARACTER_ONLY`.
@@ -307,6 +314,11 @@ where
     Option<I>: TryFromSexp,
     <Option<I> as TryFromSexp>::Error: Into<SexpError>,
 {
+    #[inline]
+    fn option_call_witness(scope: &()) -> impl Sized {
+        <Option<I> as TryFromSexp>::__mx_call_witness(scope)
+    }
+
     const OPTION_NATIVE_BORROW: Option<NativeBorrow> = <Option<I> as TryFromSexp>::NATIVE_BORROW;
     const OPTION_CHARACTER_ONLY: bool = <Option<I> as TryFromSexp>::CHARACTER_ONLY;
 
@@ -327,6 +339,7 @@ where
 /// Plumbing for the `Vec<Option<T>>` blanket below: see the module docs
 /// (#1682).
 pub(crate) trait VecOptionInner: Sized {
+    fn vec_option_call_witness(scope: &()) -> impl Sized;
     /// `<Vec<Option<Self>> as TryFromSexp>::NATIVE_BORROW`.
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow>;
     /// `<Vec<Option<Self>> as TryFromSexp>::CHARACTER_ONLY`.
@@ -354,6 +367,11 @@ where
     Vec<Option<I>>: TryFromSexp,
     <Vec<Option<I>> as TryFromSexp>::Error: Into<SexpError>,
 {
+    #[inline]
+    fn vec_option_call_witness(scope: &()) -> impl Sized {
+        <Vec<Option<I>> as TryFromSexp>::__mx_call_witness(scope)
+    }
+
     const VEC_OPTION_NATIVE_BORROW: Option<NativeBorrow> =
         <Vec<Option<I>> as TryFromSexp>::NATIVE_BORROW;
     const VEC_OPTION_CHARACTER_ONLY: bool = <Vec<Option<I>> as TryFromSexp>::CHARACTER_ONLY;
@@ -421,6 +439,11 @@ impl<T: TryFromSexpElement> TryFromSexp for Vec<T>
 where
     T::Inner: VecInner,
 {
+    #[inline]
+    fn __mx_call_witness(scope: &()) -> impl Sized {
+        <T::Inner as VecInner>::vec_call_witness(scope)
+    }
+
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as VecInner>::VEC_NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <T::Inner as VecInner>::VEC_CHARACTER_ONLY;
@@ -475,6 +498,11 @@ impl<T: TryFromSexpElement + TryFromSexp> TryFromSexp for Option<T>
 where
     T::Inner: OptionInner,
 {
+    #[inline]
+    fn __mx_call_witness(scope: &()) -> impl Sized {
+        <T::Inner as OptionInner>::option_call_witness(scope)
+    }
+
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = <T::Inner as OptionInner>::OPTION_NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <T::Inner as OptionInner>::OPTION_CHARACTER_ONLY;
@@ -511,6 +539,11 @@ impl<T: TryFromSexpElement> TryFromSexp for Vec<Option<T>>
 where
     T::Inner: VecOptionInner,
 {
+    #[inline]
+    fn __mx_call_witness(scope: &()) -> impl Sized {
+        <T::Inner as VecOptionInner>::vec_option_call_witness(scope)
+    }
+
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> =
         <T::Inner as VecOptionInner>::VEC_OPTION_NATIVE_BORROW;

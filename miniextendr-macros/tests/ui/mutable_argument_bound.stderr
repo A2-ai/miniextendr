@@ -10,9 +10,14 @@ error[E0716]: temporary value dropped while borrowed
 5 | pub fn bounded<'a: 'static>(_values: &'a mut [i32]) {}
   |                -- lifetime `'a` defined here
   |
-note: requirement that the value outlives `'a` introduced here
+note: requirements that the value outlives `'a` introduced here
  --> tests/ui/mutable_argument_bound.rs:5:20
   |
 5 | pub fn bounded<'a: 'static>(_values: &'a mut [i32]) {}
   |                    ^^^^^^^
+  |
+ ::: $WORKSPACE/miniextendr-api/src/from_r/references.rs
+  |
+  | impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+  |                ^^^^^^^^^^^^^^^^^^^^^^^
   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -44,10 +44,10 @@ pub fn custom_container(x: Vec<&User>, y: &mut [i32]) -> i32 { i32::try_from(x.l
 pub fn coerce_only(#[miniextendr(coerce)] x: u16, y: &mut [i32]) -> i32 { let _ = x; i32::try_from(y.len()).unwrap() }
 
 #[derive(TryFromSexp)]
-struct Borrowed(&'static mut i32);
+struct Borrowed<'a>(&'a mut i32);
 #[miniextendr]
-pub fn newtype_borrow(x: Box<[Option<Borrowed>]>, y: &i32) -> i32 { i32::try_from(x.len()).unwrap() + *y }
+pub fn newtype_borrow(x: Box<[Option<Borrowed<'_>>]>, y: &i32) -> i32 { i32::try_from(x.len()).unwrap() + *y }
 // The element blankets forward the inner container's borrow metadata.
-const _: () = assert!(<Box<[Option<Borrowed>]> as TryFromSexp>::NATIVE_BORROW.is_some());
-const _: () = assert!(<Option<Borrowed> as TryFromSexp>::NATIVE_BORROW.is_some());
+const _: () = assert!(<Box<[Option<Borrowed<'_>>]> as TryFromSexp>::NATIVE_BORROW.is_some());
+const _: () = assert!(<Option<Borrowed<'_>> as TryFromSexp>::NATIVE_BORROW.is_some());
 fn main() {}

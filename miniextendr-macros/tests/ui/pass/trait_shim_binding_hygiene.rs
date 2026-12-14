@@ -53,16 +53,16 @@ impl InspectWith<i32> for GenericCounter {
 use miniextendr_api::either_impl::Either;
 
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct Slot(pub &'static mut i32);
+pub struct Slot<'a>(pub &'a mut i32);
 
-impl miniextendr_api::IntoR for Slot {
+impl miniextendr_api::IntoR for Slot<'_> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<miniextendr_api::SEXP, Self::Error> {
         Ok(miniextendr_api::IntoR::into_sexp(*self.0))
     }
 }
 
-fn pick(a: Either<i32, Slot>) -> i32 {
+fn pick(a: Either<i32, Slot<'_>>) -> i32 {
     match a {
         Either::Left(n) => n,
         Either::Right(slot) => *slot.0,
@@ -71,14 +71,14 @@ fn pick(a: Either<i32, Slot>) -> i32 {
 
 #[miniextendr]
 pub trait Pick {
-    fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot>,
+    fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
         __miniextendr_select: i32) -> i32;
 }
 
 #[miniextendr(env)]
 impl Pick for Counter {
-    fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot>,
+    fn pick(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
         __miniextendr_select: i32) -> i32 {
         pick(a) + __mx_prepared_1 + __miniextendr_native_borrows
@@ -88,14 +88,14 @@ impl Pick for Counter {
 
 #[miniextendr]
 pub trait PickWith<T> {
-    fn pick_with(&self, __mx_prepared_1: T, a: Either<i32, Slot>,
+    fn pick_with(&self, __mx_prepared_1: T, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: T, __miniextendr_native_args: T,
         __miniextendr_select: T) -> i32;
 }
 
 #[miniextendr(env)]
 impl PickWith<i32> for GenericCounter {
-    fn pick_with(&self, __mx_prepared_1: i32, a: Either<i32, Slot>,
+    fn pick_with(&self, __mx_prepared_1: i32, a: Either<i32, Slot<'_>>,
         __miniextendr_native_borrows: i32, __miniextendr_native_args: i32,
         __miniextendr_select: i32) -> i32 {
         pick(a) + __mx_prepared_1 + __miniextendr_native_borrows

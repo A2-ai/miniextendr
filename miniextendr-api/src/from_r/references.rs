@@ -44,21 +44,104 @@ impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Result<T, ()
 impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Vec<T> {}
 impl<'call, T: BorrowedArgument<'call>> BorrowedArgument<'call> for Box<[T]> {}
 
-/// Select by the converted type, after Rust has resolved any aliases.
-/// A reference container takes the by-value impl and must fit the call
-/// lifetime. Other conversions use the autoref fallback. Neither path
-/// traverses the value or converts it again.
-pub trait BindCall<'call, T>: Sized {
-    #[inline]
-    fn __mx_bind_call(self, _scope: &'call (), value: T) -> T {
-        value
+/// A reference must live no longer than the generated call. The witness
+/// records just the lifetimes: it contains no value, pointer or GC root.
+///
+/// Rust propagates auto traits through opaque return types, including
+/// nested tuples of them. Use a safe, explicitly conditional auto trait
+/// on this zero-sized witness to carry each lifetime inequality back to
+/// the concrete wrapper. No bound is placed on the converted value itself
+/// (even an owned Rc<Cell<_>> is fine). A normal trait bound on the return
+/// type would have to hold for every possible call, before the wrapper
+/// supplied its scope, or require exposing a new associated type on every
+/// user conversion. The marker opts out of the automatic implementation.
+pub(super) struct CallBorrow<'call, 'value> {
+    _scope: core::marker::PhantomData<&'call ()>,
+    _value: core::marker::PhantomData<&'value mut ()>,
+}
+
+impl<'call: 'value, 'value> core::panic::UnwindSafe for CallBorrow<'call, 'value> {}
+
+pub(super) fn borrow_in_call<'call, 'value, T: BorrowedArgument<'value>>(
+    _: &'call (),
+) -> CallBorrow<'call, 'value> {
+    CallBorrow {
+        _scope: core::marker::PhantomData,
+        _value: core::marker::PhantomData,
     }
+}
+
+/// Keep each raw reference leaf's lifetime in composite conversions.
+macro_rules! call_borrow {
+    () => {
+        #[inline]
+        fn __mx_call_witness(scope: &()) -> impl Sized {
+            $crate::from_r::references::borrow_in_call::<Self>(scope)
+        }
+    };
+}
+
+pub(super) use call_borrow;
+
+/// A raw string converter cannot retain a transient ALTSTRING element.
+/// Explicit string inputs use TryFromRoot and never take this path.
+pub(super) struct UnrootedString(core::marker::PhantomData<&'static mut ()>);
+
+pub(super) const UNROOTED_STRING: UnrootedString = UnrootedString(core::marker::PhantomData);
+
+#[diagnostic::on_unimplemented(
+    message = "the conversion contains a borrow with no call-scoped root",
+    note = "use String or Cow<'_, str> in mixed containers, or use an explicit `&str` or TryFromRoot to retain an ALTREP string"
+)]
+pub trait CallWitness {}
+
+#[diagnostic::do_not_recommend]
+impl<T: core::panic::UnwindSafe> CallWitness for T {}
+
+/// Check the witness at the concrete call site, where aliases are resolved.
+#[inline]
+pub fn require_call_witness<T>((value, _): (T, impl CallWitness)) -> T {
+    value
+}
+
+/// Bind direct references (including custom converters) by their type.
+/// For a composite input, each conversion contributes its own lifetime
+/// witness. Return the value *with* its witness: only borrowing the value
+/// for the check would permit a temporary reborrow, leaving the original
+/// free to escape. Neither path traverses the value or converts it again.
+pub trait BindCall<'call, T>: Sized {
+    fn __mx_bind_call(self, scope: &'call (), value: T) -> (T, impl Sized);
 }
 
 use crate::trait_abi::signature::Argument;
 
-impl<'call, T: BorrowedArgument<'call>> BindCall<'call, T> for Argument<T> {}
-impl<'call, T> BindCall<'call, T> for &Argument<T> {}
+impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+    /// Direct borrows take precedence over a converter's default proof.
+    #[expect(
+        clippy::unused_self,
+        reason = "method resolution selects this receiver before the composite fallback"
+    )]
+    #[inline]
+    pub fn __mx_bind_call(self, _: &'call (), value: T) -> (T, ()) {
+        (value, ())
+    }
+}
+
+impl<'call, T: TryFromSexp> BindCall<'call, T> for Argument<T> {
+    #[inline]
+    fn __mx_bind_call(self, scope: &'call (), value: T) -> (T, impl Sized) {
+        (value, T::__mx_call_witness(scope))
+    }
+}
+
+// Missing TryFromSexp: the conversion already fails. Avoid a second
+// diagnostic about a binding helper the author did not write.
+impl<'call, T> BindCall<'call, T> for &Argument<T> {
+    #[inline]
+    fn __mx_bind_call(self, _: &'call (), value: T) -> (T, impl Sized) {
+        (value, ())
+    }
+}
 
 /// An unborrowed native buffer. No Rust reference exists during list preflight.
 #[derive(Clone, Copy)]
@@ -161,6 +244,7 @@ fn optional_native_scalar<T: RNativeType, R: TryFromSexp<Error = SexpError>>(
 macro_rules! impl_ref_conversions_for {
     ($t:ty) => {
         impl<'a> TryFromSexp for &'a $t {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 Some(NativeBorrow::scalar(<$t as RNativeType>::SEXP_TYPE, false));
 
@@ -204,6 +288,7 @@ macro_rules! impl_ref_conversions_for {
         /// rejects overlapping native mutable/shared borrows before conversion.
         /// Direct conversion callers must enforce this borrowing contract themselves.
         impl<'a> TryFromSexp for &'a mut $t {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 Some(NativeBorrow::scalar(<$t as RNativeType>::SEXP_TYPE, true));
 
@@ -229,6 +314,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Option<&'a $t> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> = <&'a $t as TryFromSexp>::NATIVE_BORROW;
 
             type Error = SexpError;
@@ -257,6 +343,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Option<&'a mut $t> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> = <&'a mut $t as TryFromSexp>::NATIVE_BORROW;
 
             type Error = SexpError;
@@ -287,6 +374,7 @@ macro_rules! impl_ref_conversions_for {
         // Option<&[T]> and Option<&mut [T]> impls removed - now use blanket impls
 
         impl<'a> TryFromSexp for Vec<&'a $t> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a $t as TryFromSexp>::NATIVE_BORROW);
 
@@ -298,6 +386,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a $t>> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a $t> as TryFromSexp>::NATIVE_BORROW);
 
@@ -316,6 +405,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a mut $t> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut $t as TryFromSexp>::NATIVE_BORROW);
 
@@ -330,6 +420,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut $t>> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut $t> as TryFromSexp>::NATIVE_BORROW);
 
@@ -343,6 +434,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a [$t]> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a [$t] as TryFromSexp>::NATIVE_BORROW);
 
@@ -356,6 +448,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a [$t]>> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a [$t]> as TryFromSexp>::NATIVE_BORROW);
 
@@ -375,6 +468,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<&'a mut [$t]> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<&'a mut [$t] as TryFromSexp>::NATIVE_BORROW);
 
@@ -389,6 +483,7 @@ macro_rules! impl_ref_conversions_for {
         }
 
         impl<'a> TryFromSexp for Vec<Option<&'a mut [$t]>> {
+            call_borrow!();
             const NATIVE_BORROW: Option<NativeBorrow> =
                 NativeBorrow::in_list(<Option<&'a mut [$t]> as TryFromSexp>::NATIVE_BORROW);
 

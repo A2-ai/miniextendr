@@ -261,6 +261,10 @@ pub fn derive_try_from_sexp(input: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #from_where {
             type Error = #error;
+            #[inline]
+            fn __mx_call_witness(scope: &()) -> impl ::core::marker::Sized {
+                <#inner as ::miniextendr_api::TryFromSexp>::__mx_call_witness(scope)
+            }
             const NATIVE_BORROW: ::core::option::Option<::miniextendr_api::from_r::NativeBorrow> =
                 <#inner as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW;
             const CHARACTER_ONLY: bool = <#inner as ::miniextendr_api::TryFromSexp>::CHARACTER_ONLY;

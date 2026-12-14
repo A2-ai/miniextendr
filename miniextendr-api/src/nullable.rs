@@ -92,6 +92,7 @@ impl<T> TryFromSexp for Nullable<T>
 where
     Option<T>: TryFromSexp,
 {
+    crate::from_r::forward_call_witness!(Option<T>);
     const NATIVE_BORROW: Option<NativeBorrow> = <Option<T> as TryFromSexp>::NATIVE_BORROW;
     const CHARACTER_ONLY: bool = <Option<T> as TryFromSexp>::CHARACTER_ONLY;
     #[doc(hidden)]

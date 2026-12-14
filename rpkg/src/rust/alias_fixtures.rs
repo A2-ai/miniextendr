@@ -202,7 +202,7 @@ type NestedScalarBorrow<'a> = Option<Vec<Vec<&'a mut i32>>>;
 
 /// Native scalar wrapped by a forwarding conversion.
 #[derive(miniextendr_api::TryFromSexp)]
-pub struct AliasBorrowedScalar(&'static mut i32);
+pub struct AliasBorrowedScalar<'a>(&'a mut i32);
 
 /// Exercise native borrow metadata through scalar shared conversions.
 /// @param a First scalar, vector, or list.
@@ -280,7 +280,7 @@ pub fn alias_nested_scalars(a: NestedScalarBorrow<'_>, b: &i32) -> i32 {
 /// @param b Second scalar, vector, or list.
 #[miniextendr]
 #[allow(clippy::boxed_local)] // Exercise the actual boxed conversion.
-pub fn alias_newtype_scalars(a: Box<[Option<AliasBorrowedScalar>]>, b: &i32) -> i32 {
+pub fn alias_newtype_scalars(a: Box<[Option<AliasBorrowedScalar<'_>>]>, b: &i32) -> i32 {
     for a in a.into_vec().into_iter().flatten() {
         *a.0 = *b;
     }

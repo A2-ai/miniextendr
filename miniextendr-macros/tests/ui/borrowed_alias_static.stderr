@@ -8,6 +8,11 @@ error[E0716]: temporary value dropped while borrowed
   | creates a temporary value which is freed while still in use
   | argument requires that borrow lasts for `'static`
   |
+note: requirement that the value outlives `'static` introduced here
+ --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
+  |
+  | impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+  |                ^^^^^^^^^^^^^^^^^^^^^^^
   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
@@ -20,6 +25,11 @@ error[E0716]: temporary value dropped while borrowed
    | creates a temporary value which is freed while still in use
    | argument requires that borrow lasts for `'static`
    |
+note: requirement that the value outlives `'static` introduced here
+  --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
+   |
+   | impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
@@ -32,6 +42,11 @@ error[E0716]: temporary value dropped while borrowed
    | creates a temporary value which is freed while still in use
    | argument requires that borrow lasts for `'static`
    |
+note: requirement that the value outlives `'static` introduced here
+  --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
+   |
+   | impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0716]: temporary value dropped while borrowed
@@ -44,4 +59,9 @@ error[E0716]: temporary value dropped while borrowed
    | creates a temporary value which is freed while still in use
    | argument requires that borrow lasts for `'static`
    |
+note: requirement that the value outlives `'static` introduced here
+  --> $WORKSPACE/miniextendr-api/src/from_r/references.rs
+   |
+   | impl<'call, T: BorrowedArgument<'call> + TryFromSexp> Argument<T> {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

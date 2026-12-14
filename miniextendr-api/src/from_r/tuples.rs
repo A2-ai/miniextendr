@@ -47,6 +47,7 @@ macro_rules! impl_tuple_vec_try_from_sexp {
         where
             $($T::Error: Into<SexpError>,)+
         {
+            crate::from_r::forward_call_witness!($row);
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 crate::from_r::NativeBorrow::in_list(<$row>::NATIVE_BORROW);
@@ -71,6 +72,7 @@ macro_rules! impl_tuple_try_from_sexp {
         where
             $(<$T as TryFromSexp>::Error: Into<SexpError>,)+
         {
+            crate::from_r::forward_call_witness!($($T),+);
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 crate::from_r::NativeBorrow::tuple(&[$($T::NATIVE_BORROW,)+]);
@@ -129,6 +131,7 @@ macro_rules! impl_tuple_try_from_sexp {
         where
             $($T::Error: Into<SexpError>,)+
         {
+            crate::from_r::forward_call_witness!(($($T,)+));
             type Error = SexpError;
             const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
                 <($($T,)+)>::NATIVE_BORROW;

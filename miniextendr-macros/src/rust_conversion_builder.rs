@@ -968,6 +968,13 @@ impl RustConversionBuilder {
                         span,
                     );
                     let mut stmts = either_arm_guards(&param_name, ty);
+                    if crate::type_inspect::choice_layers(ty)
+                        .either_right
+                        .is_some()
+                    {
+                        let scope = choice_scope();
+                        stmts.push(quote! { let #scope = (); });
+                    }
                     stmts.push(stmt);
                     return stmts;
                 }
@@ -1058,10 +1065,17 @@ impl RustConversionBuilder {
                 let stmt = match coercion_mapping {
                     Some(mapping) => {
                         let try_expr = match mapping.coerced_type() {
-                            // `Missing<T>` included: its own impl reads the sentinel.
-                            None => quote_spanned! {span=>
-                                ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
-                            },
+                            // Numeric coercion uses the regular converter, including
+                            // for Missing<T>. A numeric name may resolve to an alias.
+                            None => {
+                                let read = quote_spanned! {span=>
+                                    ::miniextendr_api::TryFromSexp::try_from_sexp(#sexp_ident)
+                                };
+                                return vec![
+                                    Self::conversion_stmt(read, &ctx, ident, ty, span),
+                                    bind_call(ident),
+                                ];
+                            }
                             Some(coerced) => {
                                 let read = quote_spanned! {span=>
                                     <#coerced as ::miniextendr_api::from_r::TryFromSexpCoerced>::try_from_sexp_coerced
@@ -1333,14 +1347,28 @@ pub(crate) fn bind_call(ident: &syn::Ident) -> TokenStream {
         crate::naming::unraw(ident),
         span = proc_macro2::Span::mixed_site()
     );
+    let expr = bind_call_expr(ident, &scope);
     quote! {
         let #scope = ();
-        let #ident = {
-            use ::miniextendr_api::from_r::__MxBindCall as _;
+        let #ident = #expr;
+    }
+}
+
+/// Bind a value and check its conversion proof together, so no unconstrained
+/// copy of the value reaches the user function.
+fn bind_call_expr(ident: &syn::Ident, scope: &syn::Ident) -> TokenStream {
+    quote! {{
+        #[allow(unused_imports)]
+        use ::miniextendr_api::from_r::__MxBindCall as _;
+        ::miniextendr_api::from_r::__mx_require_call(
             ::miniextendr_api::trait_abi::signature::Argument::of(&#ident)
                 .__mx_bind_call(&#scope, #ident)
-        };
-    }
+        )
+    }}
+}
+
+fn choice_scope() -> syn::Ident {
+    quote::format_ident!("__mx_choice_scope", span = proc_macro2::Span::mixed_site())
 }
 
 /// [`try_from_sexp`] of an argument whose alias check may have prepared it
@@ -1644,8 +1672,16 @@ impl LayeredValue {
                         .wrap_ok(quote! { ::miniextendr_api::match_arg_null_or(#sexp, #inner) }),
                     ChoiceLayer::Either(right) => {
                         let right = crate::type_inspect::erase_lifetimes(right);
+                        // Only the right arm uses TryFromSexp. The chosen
+                        // left side may not even implement that trait.
+                        let value = quote::format_ident!(
+                            "__mx_right",
+                            span = proc_macro2::Span::mixed_site()
+                        );
+                        let bind = bind_call_expr(&value, &choice_scope());
                         quote! {
                             ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
+                                .map(|either| either.map_right(|#value| #bind))
                         }
                     }
                 }

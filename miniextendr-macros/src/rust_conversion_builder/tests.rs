@@ -391,9 +391,11 @@ fn test_coercion() {
     if let syn::FnArg::Typed(pat_type) = param {
         let sexp_ident = syn::Ident::new("arg_0", proc_macro2::Span::call_site());
         let stmts = builder.build_conversion(&pat_type, &sexp_ident);
-        assert_eq!(stmts.len(), 1);
+        assert_eq!(stmts.len(), 2);
         assert!(stmts[0].to_string().contains("TryFromSexp"));
         assert!(stmts[0].to_string().contains("u16"));
+        // Rust resolves the type after the macro chooses the numeric arm.
+        assert!(stmts[1].to_string().contains("__mx_require_call"));
     }
 }
 
@@ -624,8 +626,17 @@ fn test_layered_choice_decoders() {
             ),
         ),
     ];
+    // Check decoder composition independently of the borrow binder. The
+    // right arm alone uses TryFromSexp, even under several outer layers.
+    let right = quote::format_ident!("__mx_right");
+    let bind = bind_call_expr(&right, &choice_scope());
+    let bound = quote::quote!(.map(|either| either.map_right(|#right| #bind)))
+        .to_string()
+        .replace(' ', "");
     for (ty, leaf, want) in cases {
-        assert_eq!(decoder(ty, leaf), want, "decoder for `{ty}`");
+        let actual = decoder(ty, leaf);
+        assert_eq!(actual.contains(&bound), ty.contains("Either<"), "{ty}");
+        assert_eq!(actual.replace(&bound, ""), want, "decoder for `{ty}`");
     }
 }
 
@@ -877,14 +888,16 @@ fn test_either_choice_guards_precede_the_conversion() {
         .iter()
         .map(|t| t.to_string())
         .collect();
-    assert_eq!(stmts.len(), 3, "{stmts:?}");
+    assert_eq!(stmts.len(), 4, "{stmts:?}");
     assert!(stmts[0].contains("EitherArmProbe :: < f64 >"), "{stmts:?}");
     assert!(
         stmts[1].contains("EitherArmProbe :: < DataFrame >"),
         "{stmts:?}"
     );
-    assert!(stmts[2].starts_with("let route"), "{stmts:?}");
-    assert!(stmts[2].contains("match_arg_either_or"), "{stmts:?}");
+    assert!(stmts[2].starts_with("let __mx_choice_scope"), "{stmts:?}");
+    assert!(stmts[3].starts_with("let route"), "{stmts:?}");
+    assert!(stmts[3].contains("match_arg_either_or"), "{stmts:?}");
+    assert!(stmts[3].contains("__mx_require_call"), "{stmts:?}");
 }
 
 #[test]
@@ -1106,7 +1119,13 @@ fn no_na_checks_the_coerced_argument_before_conversion() {
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(stmts.len(), 2, "{ty}: {stmts:?}");
+        if ty == "Option<u16>" {
+            // The numeric converter uses TryFromSexp, even with no_na.
+            assert_eq!(stmts.len(), 3, "{ty}: {stmts:?}");
+            assert!(stmts[2].contains("__mx_require_call"));
+        } else {
+            assert_eq!(stmts.len(), 2, "{ty}: {stmts:?}");
+        }
         assert!(stmts[0].contains(ANY_NA), "{ty}: {}", stmts[0]);
         assert!(
             stmts[0].contains("arg_check_condition_value"),
