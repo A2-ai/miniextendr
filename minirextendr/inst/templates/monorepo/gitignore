@@ -27,7 +27,11 @@
 {{rpkg_name}}/autom4te.cache/
 
 # IDE
+# Share only settings.json in the workspace root.
 .vscode/
+!/.vscode/
+.vscode/*
+!.vscode/settings.json
 .idea/
 
 # OS

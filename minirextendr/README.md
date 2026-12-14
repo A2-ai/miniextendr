@@ -41,6 +41,11 @@ library(minirextendr)
 create_miniextendr_monorepo("path/to/project")
 ```
 
+To see generated R wrappers and check both Rust projects in VS Code or
+Positron, run `use_vscode("path/to/project")` from R. It merges settings into
+`.vscode/settings.json`. For a nested R package, pass its relative path with
+`rpkg_subdir = "r/bindings"`.
+
 Or add miniextendr scaffolding to an existing package/project:
 
 ```r

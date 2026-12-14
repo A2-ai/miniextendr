@@ -103,7 +103,9 @@
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
   },
+  "explorer.excludeGitIgnore": false,
   "files.exclude": {
+    "**/*-wrappers.R": false,
     "**/target": true,
     "**/rust-target": true,
     "**/ra-target": true,
@@ -114,6 +116,7 @@
   },
   "search.useIgnoreFiles": false,
   "search.exclude": {
+    "**/*-wrappers.R": false,
     "**/target": true,
     "**/rust-target": true,
     "**/ra-target": true,
