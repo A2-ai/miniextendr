@@ -1055,11 +1055,42 @@ stopifnot(reading_snapshot(handle)$value == 22,
           reading_snapshot(restored)$value == 21.5)
 ```
 
-### The irreducible per-type cost
+### Generating the same conversions for several types
 
-You still write one `#[miniextendr]` free function per exported conversion —
-`extern "C"` exports can't be generic, so each must name the concrete satellite
-type. That function *is* the entire glue: name the type, call `vec_to_dataframe`
-/ `AsSerialize` / `from_r`. (A `TryFrom<&[T]> for BuiltDataFrame` sugar would let you
-write `rows.try_into()` inside the body, but you'd still need the named export,
-so it saves nothing for this pattern.)
+Each R entry point needs a concrete signature and a name. The package-local
+`miniextendr_serde_bridge!` in [satellite_bridge.rs](../rpkg/src/rust/satellite_bridge.rs)
+generates three `#[miniextendr]` functions per invocation. Use it as a
+template in your package when several types share this pattern.
+
+```rust
+miniextendr_serde_bridge! {
+    satellite::Reading => {
+        rows: satellite::sample_readings,
+        df: satellite_readings_df,
+        list: satellite_readings_list,
+        from_r: satellite_echo_reading,
+    }
+}
+```
+
+`rows` names a function returning `Vec<satellite::Reading>`. The `df`
+and `list` functions each call it once to produce a data frame or a list
+of rows. `from_r` takes one R list, deserializes it with `from_r` and
+returns the row through `AsSerialize`. A decoding error is returned as
+`Err(String)`, just as in the hand-written example above. Add a `///`
+comment before each conversion for its R help page. The second invocation
+uses `satellite::Station` with `list(noexport)` and `from_r(noexport)` to
+keep those two functions internal.
+
+The frame conversion returns a rooted `BuiltDataFrame`. The `DataFrame`
+type is a borrowed view. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
+we tested `rows.try_into()` with the satellite readings. A pair of
+`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `BuiltDataFrame`
+compiled in the API crate with `T: Serialize`. In the package crate both
+hit Rust’s orphan rule (E0117). A blanket `TryFrom<T>` in the API crate
+conflicted with the standard library’s conversion from `Into` (E0119).
+
+The helper uses `vec_to_dataframe(&rows)` directly. This accepts a slice,
+and `SerdeRows(rows).into_dataframe()` already accepts an owned vector
+with `IntoDataFrame` in scope. Adding `TryFrom` would leave the same
+three named functions to generate.

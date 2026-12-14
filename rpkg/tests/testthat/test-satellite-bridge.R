@@ -32,6 +32,22 @@ test_that("row lists round-trip present and absent notes through the bridge", {
   expect_identical(satellite_echo_reading(missing_note), rows[[2L]])
 })
 
+test_that("the station bridge preserves nested lists and both integer widths", {
+  rows <- list(
+    list(id = 1L, site = list(lat = 51.5, lon = -0.12), readings_taken = 8000000000),
+    list(id = 2L, site = list(lat = 40.7, lon = -74), readings_taken = 12L)
+  )
+  expect_identical(satellite_stations_list(), rows)
+  for (row in rows) expect_identical(satellite_echo_station(row), row)
+})
+
+test_that("bridge deserialization failures keep the Result error and missing field", {
+  e <- tryCatch(satellite_echo_reading(list(sensor = "temp", ok = TRUE)), error = identity)
+  expect_identical(class(e)[1:2], c("miniextendr_error", "rust_error"))
+  expect_identical(e$kind, "result_err")
+  expect_match(conditionMessage(e), "missing field `value`", fixed = TRUE)
+})
+
 test_that("each event variant has a data frame of its own", {
   events <- satellite_events_split()
   expect_setequal(names(events), c("Started", "Measured", "Failed"))
