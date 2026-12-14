@@ -18,6 +18,14 @@ where
 {
 }
 
+/// Check both split receivers without allocating an R frame in this executable.
+fn borrowed_split<T>()
+where
+    for<'r> &'r [T]: IntoDataFrameSplit,
+    for<'r> &'r Vec<T>: IntoDataFrameSplit,
+{
+}
+
 #[derive(Clone, DataFrameRow)]
 struct Inner {
     q: i32,
@@ -228,7 +236,7 @@ fn main() {
     borrowed::<Unit>();
     borrowed::<TagOnly>();
     borrowed::<Event<'static>>();
-    let _ = [Mixed::Text { x: String::new() }].as_slice().into_dataframe_split();
+    borrowed_split::<Mixed>();
     borrowed::<Mixed>();
     borrowed::<Untagged>();
 }
