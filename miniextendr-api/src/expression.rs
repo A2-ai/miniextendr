@@ -268,7 +268,7 @@ impl REnv {
     /// The value, **unprotected**. A plain binding, or a forced promise,
     /// keeps it reachable while the name stays bound to it. An active
     /// binding's value is new and held by nothing. Protect the value
-    /// ([`OwnedProtect`], [`Preserved`](crate::Preserved)) before the next
+    /// ([`OwnedProtect`], [`Preserved`]) before the next
     /// allocation unless the binding is known to be a plain value, and before
     /// anything that may rebind the name: R code you evaluate, or
     /// [`define`](Self::define).
