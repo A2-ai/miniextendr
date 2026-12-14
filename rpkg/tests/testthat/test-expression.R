@@ -1,5 +1,13 @@
 # Expression subsystem fixtures (RCall, REnv, r_eval_str)
 
+test_that("r! reuses Rust bindings and constructs R's complex NA", {
+  result <- gc_stress_r_macro_interp()
+  expect_identical(result, list("rust", "rust!", NA_complex_))
+  expect_true(is.na(result[[3L]]))
+  expect_false(is.nan(result[[3L]]))
+  expect_false(identical(result[[3L]], complex(real = NaN, imaginary = NaN)))
+})
+
 test_that("expr_eval_str evaluates R source and returns the last value", {
   expect_identical(expr_eval_str("1 + 1"), 2)
   expect_identical(expr_eval_str("'a'"), "a")

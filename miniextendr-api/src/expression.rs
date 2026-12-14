@@ -1194,6 +1194,19 @@ pub unsafe fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REva
 
 // region: r_eval_str (runtime string parse + eval)
 
+/// Convert a Rust binding for [`r!`](crate::r), reporting conversion failures
+/// like [`RCall::eval_as`] reports a result it cannot read.
+///
+/// # Safety
+///
+/// R's main thread. The caller must root the returned SEXP before allocating.
+#[doc(hidden)]
+pub unsafe fn __mx_interpolate(value: impl IntoR) -> Result<SEXP, REvalError> {
+    value.try_into_sexp().map_err(|error| unsafe {
+        REvalError::simple_error(&crate::condition::RConditionData::message(&error))
+    })
+}
+
 /// Parse a string of R source and evaluate it in `env`.
 ///
 /// This is the runtime workhorse behind the [`r_str!`](crate::r_str) and

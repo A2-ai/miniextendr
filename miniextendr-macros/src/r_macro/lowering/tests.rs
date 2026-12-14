@@ -9,7 +9,7 @@ fn is_lowerable(s: &str) -> bool {
     classify_call(&parse(s)).is_some()
 }
 
-// --- Positive cases: all should be lowerable ---
+// region: Positive cases
 
 #[test]
 fn simple_call_no_args() {
@@ -53,6 +53,8 @@ fn simple_call_na_forms() {
     assert!(is_lowerable("identity(NA_integer_)"));
     assert!(is_lowerable("identity(NA_real_)"));
     assert!(is_lowerable("identity(NA_character_)"));
+    let call = classify_call(&parse("identity(NA_complex_)")).unwrap();
+    assert!(matches!(call.args[0].value, LowerAtom::NaComplex));
 }
 
 #[test]
@@ -103,7 +105,17 @@ fn bare_na_is_logical_na() {
     assert!(matches!(call.args[0].value, LowerAtom::Na));
 }
 
-// --- Negative cases: all should fall back ---
+#[test]
+fn interpolated_values_lower_in_call_arguments() {
+    assert!(is_lowerable("base::sum(#x, nchar(# text), value = #x)"));
+    let call = classify_call(&parse("f(x, #x)")).unwrap();
+    assert!(matches!(call.args[0].value, LowerAtom::Symbol(_)));
+    assert!(matches!(call.args[1].value, LowerAtom::Interpolated(_)));
+}
+
+// endregion
+
+// region: Negative cases
 
 #[test]
 fn arithmetic_not_lowerable() {
@@ -138,9 +150,9 @@ fn bare_symbol_not_lowerable() {
 }
 
 #[test]
-fn na_complex_arg_not_lowerable() {
-    // NA_complex_ has no constructor → not lowerable.
-    assert!(!is_lowerable("identity(NA_complex_)"));
+fn interpolated_expression_falls_back() {
+    assert!(!is_lowerable("f(#x + 1L)"));
+    assert!(!is_lowerable("#x[1]"));
 }
 
 #[test]
@@ -163,3 +175,5 @@ fn spaced_colons_not_namespaced() {
     // namespaced call; fallback lets the string path reject it.
     assert!(!is_lowerable("pkg : : fn(1L)"));
 }
+
+// endregion

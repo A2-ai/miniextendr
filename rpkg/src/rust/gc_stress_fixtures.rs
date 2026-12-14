@@ -5051,6 +5051,22 @@ pub fn gc_stress_r_macro_lowering() {
     assert_eq!(seqed.xlength(), 3, "seq(1,6,by=2) should have length 3");
 }
 
+/// Reuse each Rust string across allocations and nested calls on both
+/// evaluation paths. Fresh environment expressions must also stay rooted.
+#[miniextendr(noexport)]
+pub fn gc_stress_r_macro_interp() -> Result<SEXP, miniextendr_api::REvalError> {
+    use miniextendr_api::r;
+
+    let text = String::from("rust");
+    let suffix = String::from("!");
+    let n = r!(env: r!(new.env())?; nchar(#text) + nchar(#suffix) + nchar(#text))?;
+    assert_eq!(n.as_integer(), Some(9));
+
+    let text = String::from("rust");
+    let suffix = String::from("!");
+    r!(env: r!(new.env())?; list(#text, paste0(#text, #suffix), NA_complex_))
+}
+
 // endregion
 
 // region: ProtectScope FFI wrapper alloc helpers (#509/#510)

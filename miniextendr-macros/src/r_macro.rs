@@ -3,11 +3,11 @@
 //! Parses the optional `env: <expr> ;` head, validates the R token tail with
 //! the conservative grammar checker in [`grammar`], then either:
 //!
-//! 1. **Lowers** the tail to `RCall`-based `Rf_lang*` construction when the
+//! 1. **Lowers** the tail to an `RCall` pairlist when the
 //!    tail is a single call of the lowerable subset (see [`lowering`]), or
 //! 2. **Falls back** to the `r_eval_str` string path for everything else.
 //!
-//! The fallback path produces code byte-identical to the old `macro_rules! r`
+//! Without interpolation, the fallback matches the original `macro_rules! r`
 //! expansion — `::core::stringify!` rather than `TokenStream::to_string()` so
 //! spacing normalisation is identical.
 //!
@@ -32,6 +32,7 @@
 //! ```
 
 pub(crate) mod grammar;
+mod interpolation;
 pub(crate) mod lowering;
 
 use proc_macro2::TokenStream;
@@ -65,8 +66,11 @@ fn expand_inner(input: TokenStream) -> Result<TokenStream, Error> {
         None => quote! { ::miniextendr_api::sys::R_GlobalEnv },
     };
 
-    // Attempt to lower the tail to an RCall-based expansion.
-    // Falls back to the stringify + r_eval_str path when not applicable.
+    // Both evaluation paths share interpolation's conversion and rooting.
+    if let Some(expanded) = interpolation::expand(&tail_tokens, &env_ts)? {
+        return Ok(expanded);
+    }
+
     let expanded = if let Some(lowered) = lowering::try_lower(&tail_tokens, &env_ts) {
         lowered
     } else {

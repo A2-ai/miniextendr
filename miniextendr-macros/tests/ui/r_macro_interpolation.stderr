@@ -1,0 +1,29 @@
+error: expected a Rust identifier after `#`
+ --> tests/ui/r_macro_interpolation.rs:6:18
+  |
+6 |     let _ = r!(f(#));
+  |                  ^
+
+error: expected a Rust identifier after `#`
+ --> tests/ui/r_macro_interpolation.rs:7:23
+  |
+7 |     let _ = r!(1L + f(#1));
+  |                       ^
+
+error: expected a Rust identifier after `#`
+ --> tests/ui/r_macro_interpolation.rs:8:18
+  |
+8 |     let _ = r!(x[#("expr")]);
+  |                  ^
+
+error: expected a Rust identifier after `#`
+ --> tests/ui/r_macro_interpolation.rs:9:16
+  |
+9 |     let _ = r!(# "value");
+  |                ^
+
+error: `#ident` is only supported in value position
+  --> tests/ui/r_macro_interpolation.rs:10:16
+   |
+10 |     let _ = r!(#f(1L));
+   |                ^
