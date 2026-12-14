@@ -55,6 +55,55 @@ test_that("strict returns and vector failures keep the existing diagnostics", {
   expect_error(policy_batch(1e10 + 1:12), "strict conversion failed for Vec<i64>.*and 2 more")
 })
 
+test_that("strict element markers and direct TryFrom agree on values and missingness", {
+  for (input in list(integer(), 1:3, c(-2, 0, 3))) {
+    expect_identical(policy_elements(input), policy_batch(input))
+    expect_identical(policy_direct_elements(input), policy_batch(input))
+  }
+  for (input in list(c(0L, NA_integer_), c(NA_real_, 4))) {
+    expect_identical(policy_optional_elements(input), policy_optional_vec(input))
+    expect_identical(policy_direct_optional(input), policy_optional_vec(input))
+  }
+  expect_identical(policy_direct_scalar(-2), -2L)
+  expect_identical(policy_direct_optional_scalar(NULL), NA_integer_)
+  expect_identical(policy_direct_optional_scalar(NA_real_), NA_integer_)
+  expect_error(policy_direct_scalar(NA_integer_), class = "rust_error")
+  expect_error(policy_direct_optional_scalar(TRUE), class = "rust_error")
+  expect_error(policy_direct_scalar(-2147483648), "outside R integer range")
+  expect_error(policy_elements(TRUE), class = "rust_error")
+  expect_error(policy_direct_elements(TRUE), class = "rust_error")
+  expect_error(policy_direct_elements(factor("a")), "factor")
+})
+
+test_that("checked elements report all positions and the R argument name", {
+  bad <- c(1.5, NA_real_, 4, 1e30)
+  probe <- PolicyProbe$new()
+  err <- tryCatch(probe$checked_elements(bad), error = identity)
+  expect_s3_class(err, "rust_error")
+  expect_identical(err$kind, "conversion")
+  expect_identical(err$param, "wide.values")
+  expect_identical(err$rust_type, "Vec<i64>")
+  reason <- "precision loss .*1.*NA is not allowed .*2.*value out of range .*4"
+  expect_match(conditionMessage(err), reason)
+  expect_error(policy_elements(bad), reason)
+  expect_error(policy_direct_elements(bad), reason)
+  for (read in list(policy_optional_elements, policy_direct_optional)) {
+    expect_error(read(c(-1, NA_real_, 2.5)), "value out of range .*1.*precision loss .*3")
+  }
+  expect_error(policy_elements(rep(1.5, 12)), "and 2 more")
+  expect_error(policy_direct_elements(rep(1.5, 12)), "and 2 more")
+})
+
+test_that("checked element returns batch range and NA-sentinel collisions", {
+  bad <- c(-2147483648, 3e9)
+  reason <- "-2147483648 is outside.*element 1.*3000000000 is outside.*element 2"
+  expect_error(policy_elements(bad), reason)
+  expect_error(policy_batch(bad), reason)
+  expect_error(policy_direct_elements(bad), reason)
+  expect_error(policy_optional_elements(rep(3e9, 12)), "strict conversion failed.*and 2 more")
+  expect_error(policy_direct_optional(rep(3e9, 12)), "and 2 more")
+})
+
 test_that("method policies apply by Rust name, including renamed trait parameters", {
   probe <- PolicyProbe$new()
   expect_identical(probe$add(2, 3), 5L)

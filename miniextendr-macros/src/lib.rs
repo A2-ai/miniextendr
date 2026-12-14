@@ -1995,9 +1995,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         // Conversion overrides arrive by Rust name. The R guards use formals.
         let precondition_opts = r_preconditions::PreconditionOptions {
             coerce_all,
-            coerce_params: conversion_policies
+            conversions: conversion_policies
                 .iter()
-                .map(|(name, policy)| (formals.of(name), policy.coerce(coerce_all)))
+                .map(|(name, policy)| (formals.of(name), *policy))
                 .collect(),
             explicit: parsed.explicit_checks(),
             unchecked,

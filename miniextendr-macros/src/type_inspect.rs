@@ -594,6 +594,8 @@ pub(crate) enum ParamMarker {
     Strict {
         present: bool,
     },
+    /// An element marker in `Vec<Strict<T>>`.
+    StrictElements,
     Lax {
         present: bool,
     },
@@ -630,7 +632,7 @@ impl ParamMarker {
             Self::Checked => "Checked",
             Self::Unchecked => "Unchecked",
             Self::NonNa => "NonNa",
-            Self::Strict { .. } => "Strict",
+            Self::Strict { .. } | Self::StrictElements => "Strict",
             Self::Lax { .. } => "Lax",
         }
     }
@@ -640,7 +642,9 @@ impl ParamMarker {
         match self {
             Self::Checked | Self::Unchecked => ParamMarkerFamily::Preconditions,
             Self::NonNa => ParamMarkerFamily::NoNa,
-            Self::Strict { .. } | Self::Lax { .. } => ParamMarkerFamily::Conversion,
+            Self::Strict { .. } | Self::StrictElements | Self::Lax { .. } => {
+                ParamMarkerFamily::Conversion
+            }
         }
     }
 
@@ -652,6 +656,9 @@ impl ParamMarker {
             Self::Checked => quote::quote!(::miniextendr_api::Checked::__mx_from_inner(#value)),
             Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::__mx_from_inner(#value)),
             Self::Strict { present: false } => quote::quote!(::miniextendr_api::Strict(#value)),
+            Self::StrictElements => {
+                quote::quote!(::miniextendr_api::Strict::__mx_wrap_elements(#value))
+            }
             Self::Lax { present: false } => quote::quote!(::miniextendr_api::Lax(#value)),
             Self::Strict { present: true } => {
                 quote::quote!(::miniextendr_api::Missing::map(#value, ::miniextendr_api::Strict))
@@ -675,7 +682,7 @@ impl ParamMarker {
         match self {
             Self::Checked => Some(true),
             Self::Unchecked => Some(false),
-            Self::NonNa | Self::Strict { .. } | Self::Lax { .. } => None,
+            Self::NonNa | Self::Strict { .. } | Self::StrictElements | Self::Lax { .. } => None,
         }
     }
 
@@ -687,7 +694,7 @@ impl ParamMarker {
             Self::Checked => format!("preconditions({param})"),
             Self::Unchecked => format!("no_preconditions({param})"),
             Self::NonNa => format!("no_na({param})"),
-            Self::Strict { .. } => format!("strict({param})"),
+            Self::Strict { .. } | Self::StrictElements => format!("strict({param})"),
             Self::Lax { .. } => format!("coerce({param})"),
         }
     }
@@ -715,6 +722,17 @@ fn outer_param_marker(ty: &syn::Type) -> Option<(ParamMarker, &syn::Type)> {
         return None;
     }
     Some((marker, inner))
+}
+
+/// Replace the single inner type of a recognized `Missing` or `Vec`.
+pub(crate) fn replace_inner(ty: &syn::Type, value: &syn::Type) -> syn::Type {
+    let mut peeled = ty.clone();
+    if let syn::Type::Path(path) = &mut peeled
+        && let Some(last) = path.path.segments.last_mut()
+    {
+        last.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<#value>));
+    }
+    peeled
 }
 
 /// Peel the parameter markers off a parameter type, outermost first: returns
@@ -789,12 +807,19 @@ pub(crate) fn peel_param_markers(
             ParamMarker::Strict { .. } => ParamMarker::Strict { present: true },
             _ => ParamMarker::Lax { present: true },
         });
-        let mut peeled = inner.clone();
-        if let syn::Type::Path(path) = &mut peeled
-            && let Some(last) = path.path.segments.last_mut()
-        {
-            last.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<#value>));
+        return Ok((
+            markers,
+            std::borrow::Cow::Owned(replace_inner(inner, value)),
+        ));
+    }
+    if let Some(peeled) = crate::conversion_policy::strict_elements(inner)? {
+        if marker_in_family(&markers, ParamMarkerFamily::Conversion).is_some() {
+            return Err(syn::Error::new_spanned(
+                ty,
+                "choose one conversion marker on the vector or on its elements",
+            ));
         }
+        markers.push(ParamMarker::StrictElements);
         return Ok((markers, std::borrow::Cow::Owned(peeled)));
     }
     if let Some(nested) = nested_param_marker(inner) {

@@ -341,10 +341,10 @@ pub(crate) fn build_method_precondition_checks(
     let formals = crate::r_wrapper_builder::Formals::from_param_attrs(per_param);
     let opts = crate::r_preconditions::PreconditionOptions {
         coerce_all,
-        coerce_params: per_param
+        conversions: per_param
             .iter()
             .filter(|(_, attrs)| attrs.conversion.is_set())
-            .map(|(name, attrs)| (formals.of(name), attrs.conversion.coerce(coerce_all)))
+            .map(|(name, attrs)| (formals.of(name), attrs.conversion))
             .collect(),
         explicit: crate::miniextendr_fn::explicit_checks_by_r_name(per_param),
         unchecked: crate::r_preconditions::unchecked_params(

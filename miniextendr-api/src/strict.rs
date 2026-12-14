@@ -33,7 +33,7 @@
 use crate::coerce::TryCoerce;
 use crate::from_r::{BatchedErrors, SexpError, TryFromSexp};
 use crate::into_r::IntoR;
-use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, SEXP, SEXPTYPE, SexpExt, Strict};
 
 /// Fold a batched strict-vec [`BatchedErrors`] into the single panic every
 /// `checked_vec_*_into_sexp` raises for the return value of Rust type
@@ -128,6 +128,17 @@ fn checked_elems_into_sexp<T: StrictRInt>(
     container: &str,
     elems: impl ExactSizeIterator<Item = Option<T>>,
 ) -> SEXP {
+    match try_checked_elems_into_sexp(elems) {
+        Ok(sexp) => sexp,
+        Err(errors) => panic_strict_vec_batched(container, errors),
+    }
+}
+
+/// Shared by the generated strict return and direct fallible conversions.
+/// Allocate in R only once every element has passed the range check.
+fn try_checked_elems_into_sexp<T: StrictRInt>(
+    elems: impl ExactSizeIterator<Item = Option<T>>,
+) -> Result<SEXP, BatchedErrors> {
     let mut coerced: Vec<Option<i32>> = Vec::with_capacity(elems.len());
     let mut errors = BatchedErrors::default();
     for (i, elem) in elems.enumerate() {
@@ -137,10 +148,11 @@ fn checked_elems_into_sexp<T: StrictRInt>(
             None => coerced.push(None),
         }
     }
-    if !errors.is_empty() {
-        panic_strict_vec_batched(container, errors);
+    if errors.is_empty() {
+        Ok(coerced.into_sexp())
+    } else {
+        Err(errors)
     }
-    coerced.into_sexp()
 }
 
 /// Strict conversion shared by borrowed slices, boxed slices and arrays.
@@ -616,6 +628,97 @@ where
     }
 }
 
+// endregion
+
+// region: Direct checked conversion of marked values
+
+// These standard conversions are explicit. Using TryFromSexp / IntoR would
+// also enable the wrapper's ordinary fallback when a type alias hides the
+// marker and would bypass validation of conflicting parameter policies.
+macro_rules! strict_value {
+    ($base:ty, $value:ty, |$input:ident| $read:expr, $read_vec:ident, $optional:path) => {
+        impl Strict<$value> {
+            /// Read the whole vector before wrapping its elements. Like the
+            /// scalar reader, refuse factor codes, and convert to the final
+            /// width in one pass so even on 32-bit every failure is batched.
+            #[doc(hidden)]
+            pub fn __mx_read_elements(sexp: SEXP) -> Result<Vec<$value>, SexpError> {
+                if sexp.type_of() == SEXPTYPE::INTSXP {
+                    crate::from_r::native_slice_type::<i32>(sexp)?;
+                }
+                $read_vec::<$base>(sexp)
+            }
+        }
+
+        impl TryFrom<SEXP> for Strict<$value> {
+            type Error = SexpError;
+
+            fn try_from($input: SEXP) -> Result<Self, Self::Error> {
+                $read.map(Strict)
+            }
+        }
+
+        impl TryFrom<SEXP> for Vec<Strict<$value>> {
+            type Error = SexpError;
+
+            fn try_from(sexp: SEXP) -> Result<Self, Self::Error> {
+                Strict::<$value>::__mx_read_elements(sexp).map(Strict::__mx_wrap_elements)
+            }
+        }
+
+        impl TryFrom<Strict<$value>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(value: Strict<$value>) -> Result<Self, Self::Error> {
+                let value = $optional(value.into_inner());
+                let checked = value
+                    .map(|v| {
+                        v.to_r_int()
+                            .ok_or_else(|| SexpError::InvalidValue(v.range_reason()))
+                    })
+                    .transpose()?;
+                Ok(checked.into_sexp())
+            }
+        }
+
+        impl TryFrom<Vec<Strict<$value>>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(values: Vec<Strict<$value>>) -> Result<Self, Self::Error> {
+                try_checked_elems_into_sexp::<$base>(
+                    values.into_iter().map(|v| $optional(v.into_inner())),
+                )
+                .map_err(BatchedErrors::into_element_error)
+            }
+        }
+    };
+}
+
+macro_rules! strict_values {
+    ($t:ty, $read:ident) => {
+        strict_value!(
+            $t,
+            $t,
+            |sexp| $read(sexp),
+            checked_vec_try_from_sexp_numeric,
+            Some
+        );
+        strict_value!(
+            $t,
+            Option<$t>,
+            |sexp| __mx_strict_option(sexp, $read),
+            checked_vec_option_try_from_sexp_numeric,
+            std::convert::identity
+        );
+    };
+}
+
+strict_values!(i64, checked_try_from_sexp_i64);
+strict_values!(u64, checked_try_from_sexp_u64);
+strict_values!(isize, checked_try_from_sexp_isize);
+strict_values!(usize, checked_try_from_sexp_usize);
+
+// endregion
+
 #[cfg(test)]
 mod tests;
-// endregion

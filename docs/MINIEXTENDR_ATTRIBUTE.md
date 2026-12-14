@@ -763,6 +763,29 @@ To handle omission, write `Missing<Strict<i64>>` or `Missing<Lax<i32>>`.
 The conversion runs only for a supplied value. Other markers can make
 independent choices, for example `Checked<Strict<i64>>`.
 
+To keep each number marked in Rust, use `Vec<Strict<i64>>` or
+`Vec<Strict<Option<i64>>>` on an input or a return. Put the optional value
+inside `Strict`. The same spelling works for `u64`, `isize` and `usize`.
+Both return R integer vectors. Only the optional form accepts missing
+elements and writes them as `NA_integer_`. The return check and overflow
+message are the same as for `Strict<Vec<i64>>` and `Strict<Vec<Option<i64>>>`.
+Spell the marker in the generated signature so the macro can check it
+against parameter attributes. A type alias would hide that choice.
+
+For marked elements the R wrapper checks integer or double storage and
+lets Rust collect all failing positions. This way a fractional value,
+an out-of-range value and a disallowed `NA` can appear in the same error.
+An outer marker's R guards can reject fractional or negative inputs
+before the Rust conversion. An element marker also refuses integer factor
+codes in Rust even when R preconditions are disabled.
+
+In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
+and `SEXP::try_from(values)?` to write on R's main thread. Both return
+`SexpError` on failure. The message lists the first ten one-based positions
+and counts further failures. A generated argument error also includes the
+parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
+and `Strict<Option<T>>` for individual values.
+
 **Parameter grammar (#1338).** A boolean per-parameter conversion policy is
 spelled as a bare identifier on a standalone function parameter
 (`#[miniextendr(strict)] x: i64`) and as a `key(param1, param2, ...)` list

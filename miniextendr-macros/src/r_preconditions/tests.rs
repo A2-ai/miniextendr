@@ -318,10 +318,10 @@ fn coerced_bool_checks_accept_logical_and_integer() {
 #[test]
 fn build_checks_coerced_param_preserves_whole_number_check() {
     let sig: syn::Signature = syn::parse_str("fn f(x: Vec<u16>)").unwrap();
-    let mut coerce_params = HashMap::new();
-    coerce_params.insert("x".to_string(), true);
+    let policy = crate::conversion_policy::Conversion::from_path(&syn::parse_quote!(coerce))
+        .expect("coerce policy");
     let opts = PreconditionOptions {
-        coerce_params,
+        conversions: [("x".to_string(), policy)].into_iter().collect(),
         ..Default::default()
     };
     let output = build_precondition_checks(&sig.inputs, &HashSet::new(), &opts);
@@ -2091,8 +2091,11 @@ fn nullable_reads_as_option() {
         let sig: syn::Signature = syn::parse_str(&format!("fn f(x: {ty})")).unwrap();
         let opts = PreconditionOptions {
             explicit: [("x".to_string(), checks)].into_iter().collect(),
-            coerce_params: if coerced {
-                [("x".to_string(), true)].into_iter().collect()
+            conversions: if coerced {
+                let policy =
+                    crate::conversion_policy::Conversion::from_path(&syn::parse_quote!(coerce))
+                        .expect("coerce policy");
+                [("x".to_string(), policy)].into_iter().collect()
             } else {
                 HashMap::new()
             },

@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn direct_marker_shapes_are_fallible_in_both_directions() {
+    fn both<T: TryFrom<SEXP, Error = SexpError>>()
+    where
+        SEXP: TryFrom<T, Error = SexpError>,
+    {
+    }
+
+    macro_rules! shapes {
+        ($t:ty) => {
+            both::<Strict<$t>>();
+            both::<Strict<Option<$t>>>();
+            both::<Vec<Strict<$t>>>();
+            both::<Vec<Strict<Option<$t>>>>();
+        };
+    }
+    shapes!(i64);
+    shapes!(u64);
+    shapes!(isize);
+    shapes!(usize);
+}
+
+#[test]
+fn direct_marker_errors_are_values_before_any_r_allocation() {
+    let sentinel = i64::from(i32::MIN);
+    assert!(matches!(
+        SEXP::try_from(Strict(sentinel)),
+        Err(SexpError::InvalidValue(_))
+    ));
+    let error = SEXP::try_from(vec![
+        Strict(Some(sentinel)),
+        Strict(None),
+        Strict(Some(sentinel)),
+    ])
+    .expect_err("the NA sentinel is not a present integer");
+    assert!(error.to_string().contains("(elements 1, 3)"));
+}
+
+#[test]
 fn i64_in_range_has_an_r_integer() {
     for value in [0, 42, -1, i64::from(i32::MAX)] {
         assert_eq!(value.to_r_int(), i32::try_from(value).ok());
