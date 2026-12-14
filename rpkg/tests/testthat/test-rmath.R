@@ -1,5 +1,4 @@
-# Tests for the Rmath.h declarations in miniextendr_api::sys (Rf_dnorm4,
-# Rf_pnorm5, Rf_qnorm5, Rf_qchisq), called through .Call fixtures.
+# Tests for the scalar miniextendr_api::rmath calls through .Call fixtures.
 #
 # stats:: calls the same libR routines, so finite and infinite results must be
 # identical. For NA/NaN inputs only the class is compared: stats:: normalises
@@ -125,4 +124,13 @@ test_that("extreme tails stay finite on the log scale", {
   q <- rmath_qnorm(-1e5, 0, 1, TRUE, TRUE)
   expect_true(is.finite(q) && q < -400)
   expect_equal(rmath_qnorm(lp, 0, 1, TRUE, TRUE), -40, tolerance = 1e-12)
+})
+
+test_that("a domain error under warn = 2 keeps every result in place", {
+  old <- options(warn = 2L)
+  on.exit(options(old), add = TRUE)
+  expect_identical(
+    rmath_qnorm(c(-1, 0.5, 2, 0, NA_real_), 0, 1, TRUE, FALSE),
+    c(NaN, 0, NaN, -Inf, NA_real_)
+  )
 })

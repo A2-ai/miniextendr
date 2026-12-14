@@ -1,4 +1,4 @@
-//! Fixtures for the `Rmath.h` declarations in `miniextendr_api::sys`.
+//! Fixtures for the safe `miniextendr_api::rmath` wrappers.
 //!
 //! Each export maps one scalar routine over a numeric vector through
 //! `.Call`, so the package build links the libR symbols (`Rf_dnorm4`,
@@ -6,9 +6,7 @@
 //! would, and the testthat suite can compare them with `stats::`.
 //! Arguments go to R unchanged: no `1 - p`, no exponentiating log values.
 
-use miniextendr_api::miniextendr;
-use miniextendr_api::sys::{Rf_dnorm4, Rf_pnorm5, Rf_qchisq, Rf_qnorm5};
-use std::os::raw::c_int;
+use miniextendr_api::{miniextendr, rmath};
 
 /// Normal density through `Rf_dnorm4` (the C routine behind `stats::dnorm`).
 /// @param x Numeric vector of quantiles.
@@ -17,9 +15,8 @@ use std::os::raw::c_int;
 /// @param give_log Logical scalar: return the log density.
 #[miniextendr]
 pub fn rmath_dnorm(x: Vec<f64>, mean: f64, sd: f64, give_log: bool) -> Vec<f64> {
-    let give_log = c_int::from(give_log);
     x.into_iter()
-        .map(|x| unsafe { Rf_dnorm4(x, mean, sd, give_log) })
+        .map(|x| rmath::dnorm(x, mean, sd, give_log))
         .collect()
 }
 
@@ -31,9 +28,8 @@ pub fn rmath_dnorm(x: Vec<f64>, mean: f64, sd: f64, give_log: bool) -> Vec<f64> 
 /// @param log_p Logical scalar: probabilities are on the log scale.
 #[miniextendr]
 pub fn rmath_pnorm(q: Vec<f64>, mean: f64, sd: f64, lower_tail: bool, log_p: bool) -> Vec<f64> {
-    let (lower_tail, log_p) = (c_int::from(lower_tail), c_int::from(log_p));
     q.into_iter()
-        .map(|q| unsafe { Rf_pnorm5(q, mean, sd, lower_tail, log_p) })
+        .map(|q| rmath::pnorm(q, mean, sd, lower_tail, log_p))
         .collect()
 }
 
@@ -45,9 +41,8 @@ pub fn rmath_pnorm(q: Vec<f64>, mean: f64, sd: f64, lower_tail: bool, log_p: boo
 /// @param log_p Logical scalar: probabilities are on the log scale.
 #[miniextendr]
 pub fn rmath_qnorm(p: Vec<f64>, mean: f64, sd: f64, lower_tail: bool, log_p: bool) -> Vec<f64> {
-    let (lower_tail, log_p) = (c_int::from(lower_tail), c_int::from(log_p));
     p.into_iter()
-        .map(|p| unsafe { Rf_qnorm5(p, mean, sd, lower_tail, log_p) })
+        .map(|p| rmath::qnorm(p, mean, sd, lower_tail, log_p))
         .collect()
 }
 
@@ -59,8 +54,7 @@ pub fn rmath_qnorm(p: Vec<f64>, mean: f64, sd: f64, lower_tail: bool, log_p: boo
 /// @param log_p Logical scalar: probabilities are on the log scale.
 #[miniextendr]
 pub fn rmath_qchisq(p: Vec<f64>, df: f64, lower_tail: bool, log_p: bool) -> Vec<f64> {
-    let (lower_tail, log_p) = (c_int::from(lower_tail), c_int::from(log_p));
     p.into_iter()
-        .map(|p| unsafe { Rf_qchisq(p, df, lower_tail, log_p) })
+        .map(|p| rmath::qchisq(p, df, lower_tail, log_p))
         .collect()
 }

@@ -693,6 +693,8 @@ pub mod error_value;
 pub mod error;
 pub use error::r_warning;
 
+pub mod rmath;
+
 // RNG (random number generation) utilities
 pub mod rng;
 pub use rng::{RngGuard, with_rng};

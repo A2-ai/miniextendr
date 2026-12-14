@@ -1,13 +1,13 @@
-//! Integration tests for the `Rmath.h` declarations in `miniextendr_api::sys`
+//! Safe `miniextendr_api::rmath` calls and their raw `sys` declarations
 //! (`Rf_dnorm4`, `Rf_pnorm5`, `Rf_qnorm5`, `Rf_qchisq`).
 //!
 //! Each routine is compared with R's own `stats::` function on the same
 //! doubles. The inputs are built in R and read back, so both sides see
 //! identical bits (no decimal round trip through the parser). `stats::`
 //! calls the same libR symbol, so finite and infinite results must match
-//! exactly. For NA / NaN inputs only the class is compared: `stats::`
-//! normalises the result to `NA_real_` or `R_NaN`, while the C routine
-//! returns whatever NaN the IEEE arithmetic propagates.
+//! exactly. Compare the safe and raw calls bit for bit even for NA / NaN,
+//! since the wrapper must preserve the payload from the C routine. Compare
+//! only missingness against `stats::`, which normalises NA and NaN.
 //!
 //! The independent checks (`pnorm(0) = 1/2`, reflection through the
 //! upper-tail flag, the df = 2 chi-squared upper quantile on the log scale,
@@ -16,9 +16,20 @@
 mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
-use miniextendr_api::r_str;
 use miniextendr_api::sys::{Rf_dnorm4, Rf_pnorm5, Rf_qchisq, Rf_qnorm5};
+use miniextendr_api::{r_str, rmath};
 use std::os::raw::c_int;
+
+#[test]
+fn rmath_refuses_other_threads() {
+    r_test_utils::with_r_thread(|| {
+        let panic = std::thread::spawn(|| rmath::pnorm(0.0, 0.0, 1.0, true, false))
+            .join()
+            .expect_err("Rmath must only run on R's main thread");
+        let text = miniextendr_api::unwind_protect::panic_payload_to_string(&*panic);
+        assert!(text.contains("R's main thread"), "{text}");
+    });
+}
 
 #[test]
 fn rmath_suite() {
@@ -98,13 +109,14 @@ fn assert_close(what: &str, got: f64, want: f64, rel: f64) {
 }
 
 /// Distribution parameters `(mean, sd)` the comparisons run over: standard,
-/// shifted and scaled, narrow, degenerate (`sd = 0`) and infinitely wide.
+/// shifted and scaled, narrow, degenerate (`sd = 0`), infinitely wide and invalid.
 const NORMAL_PARAMS: &[(f64, f64)] = &[
     (0.0, 1.0),
     (1.5, 2.5),
     (-3.0, 0.25),
     (1.0, 0.0),
     (0.0, f64::INFINITY),
+    (0.0, -1.0),
 ];
 
 /// Store the input vectors in R's global environment.
@@ -148,7 +160,9 @@ fn dnorm_matches_r() {
             let want = r_reals(&format!("suppressWarnings({call})"));
             let na = r_flags(&format!("is.na(suppressWarnings({call}))"));
             for (i, &x) in xs.iter().enumerate() {
-                let got = unsafe { Rf_dnorm4(x, mu, sigma, give_log) };
+                let raw = unsafe { Rf_dnorm4(x, mu, sigma, give_log) };
+                let got = rmath::dnorm(x, mu, sigma, give_log != 0);
+                assert_eq!(got.to_bits(), raw.to_bits(), "{call} at index {i}");
                 assert_same(&call, x, got, want[i], na[i]);
             }
         }
@@ -170,7 +184,9 @@ fn pnorm_matches_r() {
                 let want = r_reals(&format!("suppressWarnings({call})"));
                 let na = r_flags(&format!("is.na(suppressWarnings({call}))"));
                 for (i, &x) in xs.iter().enumerate() {
-                    let got = unsafe { Rf_pnorm5(x, mu, sigma, lower_tail, log_p) };
+                    let raw = unsafe { Rf_pnorm5(x, mu, sigma, lower_tail, log_p) };
+                    let got = rmath::pnorm(x, mu, sigma, lower_tail != 0, log_p != 0);
+                    assert_eq!(got.to_bits(), raw.to_bits(), "{call} at index {i}");
                     assert_same(&call, x, got, want[i], na[i]);
                 }
             }
@@ -194,7 +210,9 @@ fn qnorm_matches_r() {
                 let want = r_reals(&format!("suppressWarnings({call})"));
                 let na = r_flags(&format!("is.na(suppressWarnings({call}))"));
                 for (i, &p) in ps.iter().enumerate() {
-                    let got = unsafe { Rf_qnorm5(p, mu, sigma, lower_tail, log_p) };
+                    let raw = unsafe { Rf_qnorm5(p, mu, sigma, lower_tail, log_p) };
+                    let got = rmath::qnorm(p, mu, sigma, lower_tail != 0, log_p != 0);
+                    assert_eq!(got.to_bits(), raw.to_bits(), "{call} at index {i}");
                     assert_same(&call, p, got, want[i], na[i]);
                 }
             }
@@ -203,8 +221,8 @@ fn qnorm_matches_r() {
 }
 
 fn qchisq_matches_r() {
-    // df = 0 puts all mass at 0; the others span heavy-tailed to near-normal.
-    for df in [0.0, 0.5, 1.0, 2.0, 7.5, 100.0] {
+    // Include a negative df, all mass at zero, and heavy-tailed to near-normal.
+    for df in [-1.0, 0.0, 0.5, 1.0, 2.0, 7.5, 100.0] {
         for lower_tail in [1, 0] {
             for log_p in [0, 1] {
                 let input = if log_p != 0 { ".mx_lp" } else { ".mx_p" };
@@ -218,7 +236,9 @@ fn qchisq_matches_r() {
                 let want = r_reals(&format!("suppressWarnings({call})"));
                 let na = r_flags(&format!("is.na(suppressWarnings({call}))"));
                 for (i, &p) in ps.iter().enumerate() {
-                    let got = unsafe { Rf_qchisq(p, df, lower_tail, log_p) };
+                    let raw = unsafe { Rf_qchisq(p, df, lower_tail, log_p) };
+                    let got = rmath::qchisq(p, df, lower_tail != 0, log_p != 0);
+                    assert_eq!(got.to_bits(), raw.to_bits(), "{call} at index {i}");
                     assert_same(&call, p, got, want[i], na[i]);
                 }
             }
@@ -291,18 +311,16 @@ fn endpoint_probabilities() {
 // region: identities independent of R's results
 
 fn pnorm_at_zero_is_half() {
-    unsafe {
-        assert_eq!(Rf_pnorm5(0.0, 0.0, 1.0, 1, 0), 0.5);
-        assert_eq!(Rf_pnorm5(0.0, 0.0, 1.0, 0, 0), 0.5);
-        // Same point after shifting and scaling.
-        assert_eq!(Rf_pnorm5(1.5, 1.5, 2.5, 1, 0), 0.5);
-        assert_close(
-            "log pnorm(0)",
-            Rf_pnorm5(0.0, 0.0, 1.0, 1, 1),
-            0.5f64.ln(),
-            4.0 * f64::EPSILON,
-        );
-    }
+    assert_eq!(rmath::pnorm(0.0, 0.0, 1.0, true, false), 0.5);
+    assert_eq!(rmath::pnorm(0.0, 0.0, 1.0, false, false), 0.5);
+    // Same point after shifting and scaling.
+    assert_eq!(rmath::pnorm(1.5, 1.5, 2.5, true, false), 0.5);
+    assert_close(
+        "log pnorm(0)",
+        rmath::pnorm(0.0, 0.0, 1.0, true, true),
+        0.5f64.ln(),
+        4.0 * f64::EPSILON,
+    );
 }
 
 /// `pnorm(-x) = 1 - pnorm(x)`, expressed through the upper-tail flag (never
@@ -312,9 +330,9 @@ fn pnorm_reflection_via_upper_tail() {
         0.0, 0.1, 0.5, 0.67, 0.7, 1.0, 2.5, 5.0, 10.0, 20.0, 37.0, 38.5, 40.0,
     ];
     for x in xs {
-        for log_p in [0, 1] {
-            let lower = unsafe { Rf_pnorm5(-x, 0.0, 1.0, 1, log_p) };
-            let upper = unsafe { Rf_pnorm5(x, 0.0, 1.0, 0, log_p) };
+        for log_p in [false, true] {
+            let lower = rmath::pnorm(-x, 0.0, 1.0, true, log_p);
+            let upper = rmath::pnorm(x, 0.0, 1.0, false, log_p);
             assert_eq!(lower, upper, "reflection at x = {x}, log_p = {log_p}");
         }
     }
@@ -324,7 +342,7 @@ fn pnorm_reflection_via_upper_tail() {
 /// quantile of the log probability `lp` is `-2 * lp`.
 fn qchisq_df2_upper_log_quantile() {
     for lp in [-1e-8, -0.01, -0.5, -1.0, -5.0, -50.0, -700.0, -1e4] {
-        let q = unsafe { Rf_qchisq(lp, 2.0, 0, 1) };
+        let q = rmath::qchisq(lp, 2.0, false, true);
         assert_close(&format!("qchisq({lp}, 2) upper/log"), q, -2.0 * lp, 1e-14);
     }
 }
@@ -333,16 +351,16 @@ fn qchisq_df2_upper_log_quantile() {
 /// scale, on the accurate side of each tail.
 fn qnorm_inverts_pnorm_in_the_tails() {
     for x in [-38.0, -20.0, -5.0, -0.5, 0.0] {
-        let lp = unsafe { Rf_pnorm5(x, 0.0, 1.0, 1, 1) };
-        let back = unsafe { Rf_qnorm5(lp, 0.0, 1.0, 1, 1) };
+        let lp = rmath::pnorm(x, 0.0, 1.0, true, true);
+        let back = rmath::qnorm(lp, 0.0, 1.0, true, true);
         assert!(
             (back - x).abs() <= 1e-12 * x.abs().max(1.0),
             "{x} -> {back}"
         );
     }
     for x in [0.5, 5.0, 20.0, 38.0] {
-        let lp = unsafe { Rf_pnorm5(x, 0.0, 1.0, 0, 1) };
-        let back = unsafe { Rf_qnorm5(lp, 0.0, 1.0, 0, 1) };
+        let lp = rmath::pnorm(x, 0.0, 1.0, false, true);
+        let back = rmath::qnorm(lp, 0.0, 1.0, false, true);
         assert!(
             (back - x).abs() <= 1e-12 * x.abs().max(1.0),
             "{x} -> {back}"

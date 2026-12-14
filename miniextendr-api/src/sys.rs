@@ -1730,11 +1730,13 @@ unsafe extern "C-unwind" {
     /// `stats::dnorm` gives comes from R's vectorised wrapper. nmath reports
     /// other problems (precision loss, non-convergence) through R's
     /// `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps. Call this where such a longjmp is caught: a
-    /// `#[miniextendr]` function body, or
-    /// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect).
-    /// `#[r_ffi_checked]` gives the main-thread check only, not an
-    /// unwind guard.
+    /// error, which longjmps.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread with an unwind guard between this call
+    /// and any Rust frame with values to drop. [`crate::rmath::dnorm`]
+    /// checks the thread and supplies the guard.
     pub fn Rf_dnorm4(x: f64, mu: f64, sigma: f64, give_log: ::std::os::raw::c_int) -> f64;
 
     /// Normal distribution function:
@@ -1750,11 +1752,13 @@ unsafe extern "C-unwind" {
     /// An invalid `sigma` (negative) returns `NaN` without a warning (nmath
     /// does not report domain errors). nmath reports other problems through
     /// R's `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps. Call this where such a longjmp is caught: a
-    /// `#[miniextendr]` function body, or
-    /// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect).
-    /// `#[r_ffi_checked]` gives the main-thread check only, not an
-    /// unwind guard.
+    /// error, which longjmps.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread with an unwind guard between this call
+    /// and any Rust frame with values to drop. [`crate::rmath::pnorm`]
+    /// checks the thread and supplies the guard.
     pub fn Rf_pnorm5(
         x: f64,
         mu: f64,
@@ -1775,14 +1779,16 @@ unsafe extern "C-unwind" {
     /// # R conditions
     ///
     /// A `p` outside `[0, 1]` (outside `[-Inf, 0]` on the log scale) or a
-    /// negative `sigma` returns `NaN` without a warning (nmath does not
-    /// report domain errors). nmath reports other problems through R's
+    /// negative `sigma` at an interior probability returns `NaN` without a
+    /// warning. nmath reports other problems through R's
     /// `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps. Call this where such a longjmp is caught: a
-    /// `#[miniextendr]` function body, or
-    /// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect).
-    /// `#[r_ffi_checked]` gives the main-thread check only, not an
-    /// unwind guard.
+    /// error, which longjmps.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread with an unwind guard between this call
+    /// and any Rust frame with values to drop. [`crate::rmath::qnorm`]
+    /// checks the thread and supplies the guard.
     pub fn Rf_qnorm5(
         p: f64,
         mu: f64,
@@ -1801,16 +1807,18 @@ unsafe extern "C-unwind" {
     ///
     /// # R conditions
     ///
-    /// A `p` outside the probability range or a negative `df` returns `NaN`
-    /// without a warning (nmath does not report domain errors). The gamma
+    /// A `p` outside the probability range or negative `df` at an interior
+    /// probability returns `NaN` without a warning. The gamma
     /// quantile iterates, and nmath reports non-convergence or precision
     /// loss in it (and in the gamma distribution function it calls) through
     /// R's `warning()`; under `options(warn = 2)` that warning becomes an R
-    /// error, which longjmps. Call this where such a longjmp is caught: a
-    /// `#[miniextendr]` function body, or
-    /// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect).
-    /// `#[r_ffi_checked]` gives the main-thread check only, not an
-    /// unwind guard.
+    /// error, which longjmps.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread with an unwind guard between this call
+    /// and any Rust frame with values to drop. [`crate::rmath::qchisq`]
+    /// checks the thread and supplies the guard.
     pub fn Rf_qchisq(
         p: f64,
         df: f64,
