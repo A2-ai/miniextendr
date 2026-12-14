@@ -31,16 +31,35 @@ pub(crate) fn unraw(ident: &syn::Ident) -> syn::Ident {
     ident.unraw()
 }
 
-/// A *name* (a column / list-element name, from a user field or a `rename`)
-/// as a Rust identifier for a generated struct field or binding. Keywords come
-/// back raw so `type` emits `r#type` instead of an unparsable token stream.
-pub(crate) fn name_ident(name: &str) -> syn::Ident {
-    // syn accepts `gen` as a plain identifier, but generated tokens use Rust 2024.
+// syn accepts `gen` as a plain identifier, but generated tokens use Rust 2024.
+fn parse_ident(name: &str) -> syn::Result<syn::Ident> {
     if name == "gen" {
-        return syn::Ident::new_raw(name, proc_macro2::Span::call_site());
+        return Ok(syn::Ident::new_raw(name, proc_macro2::Span::call_site()));
     }
-    syn::parse_str::<syn::Ident>(name)
-        .unwrap_or_else(|_| syn::Ident::new_raw(name, proc_macro2::Span::call_site()))
+    syn::parse_str(name)
+}
+
+/// A user-supplied label only becomes a Rust field if it round-trips exactly.
+/// Never let the Rust lexer trim spaces, interpret comments or strip a
+/// literal `r#` from an R column label.
+pub(crate) fn try_name_ident(name: &str) -> Option<syn::Ident> {
+    if name.is_empty()
+        || name
+            .bytes()
+            .any(|b| b.is_ascii() && !b.is_ascii_alphanumeric() && b != b'_')
+    {
+        return None;
+    }
+    let ident = parse_ident(name)
+        .or_else(|_| syn::parse_str(&format!("r#{name}")))
+        .ok()?;
+    (ident_name(&ident) == name).then_some(ident)
+}
+
+/// Recreate an identifier from a Rust name, escaping keywords. For arbitrary
+/// R labels use `try_name_ident` instead.
+pub(crate) fn name_ident(name: &str) -> syn::Ident {
+    parse_ident(name).unwrap_or_else(|_| syn::Ident::new_raw(name, proc_macro2::Span::call_site()))
 }
 // endregion
 
