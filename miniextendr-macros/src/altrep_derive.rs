@@ -294,7 +294,7 @@ struct AltrepAttrs {
     /// When set, `elt()` returns `self.{field}` for every index.
     elt_field: Option<Selector>,
     /// Field for delegated element access, set via `#[altrep(elt_delegate = "field")]`.
-    /// When set, `elt()` calls `self.{field}.elt(i)`, delegating to the inner type's
+    /// When set, `elt()` delegates to the inner type's
     /// `AltIntegerData`/`AltRealData`/etc. implementation. Useful for wrapper types
     /// around `StreamingIntData`, `StreamingRealData`, etc.
     elt_delegate: Option<Selector>,
@@ -780,7 +780,7 @@ fn check_data(
 /// * `data_trait_path` -- The fully qualified path to the data trait
 ///   (e.g., `::miniextendr_api::altrep_data::AltIntegerData`).
 /// * `gen_elt_impl` -- A closure that receives the optional `elt_field` and
-///   `elt_delegate` and returns a token stream for the `fn elt(...)` method
+///   delegated call and returns a token stream for the `fn elt(...)` method
 ///   of the length-field path. If `elt_field` is `Some`, the closure
 ///   typically returns `self.{field}`; if `None`, it returns a
 ///   family-appropriate default (`NA_INTEGER`, `f64::NAN`, `0u8`,
@@ -794,7 +794,7 @@ fn check_data(
 fn derive_altrep_generic(
     mut input: syn::DeriveInput,
     data_trait_path: TokenStream,
-    gen_elt_impl: impl FnOnce(Option<&syn::Member>, Option<&syn::Member>) -> TokenStream,
+    gen_elt_impl: impl FnOnce(Option<&syn::Member>, Option<TokenStream>) -> TokenStream,
     family: &AltrepFamilyConfig,
 ) -> syn::Result<TokenStream> {
     let attrs = AltrepAttrs::parse(&input)?;
@@ -841,10 +841,11 @@ fn derive_altrep_generic(
     } else {
         let len_field = attrs.get_len_field(&input)?;
         let altrep_len_impl = generate_altrep_len(name, generics, &len_field);
-        let elt_impl = gen_elt_impl(
-            attrs.elt_field.as_ref().map(|s| &s.member),
-            attrs.elt_delegate.as_ref().map(|s| &s.member),
-        );
+        let delegate = attrs.elt_delegate.as_ref().map(|s| {
+            let field = &s.member;
+            quote! { #data_trait_path::elt(&self.#field, i) }
+        });
+        let elt_impl = gen_elt_impl(attrs.elt_field.as_ref().map(|s| &s.member), delegate);
         quote! {
             #altrep_len_impl
             impl #impl_generics #data_trait_path for #name #ty_generics #where_clause {
@@ -884,8 +885,8 @@ pub fn derive_altrep_integer(input: syn::DeriveInput) -> syn::Result<TokenStream
         input,
         quote! { ::miniextendr_api::altrep_data::AltIntegerData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> i32 { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> i32 { #call } }
             } else if let Some(f) = elt_field {
                 quote! { fn elt(&self, _i: usize) -> i32 { self.#f } }
             } else {
@@ -920,8 +921,8 @@ pub fn derive_altrep_real(input: syn::DeriveInput) -> syn::Result<TokenStream> {
         input,
         quote! { ::miniextendr_api::altrep_data::AltRealData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> f64 { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> f64 { #call } }
             } else if let Some(f) = elt_field {
                 quote! { fn elt(&self, _i: usize) -> f64 { self.#f } }
             } else {
@@ -956,8 +957,8 @@ pub fn derive_altrep_logical(input: syn::DeriveInput) -> syn::Result<TokenStream
         input,
         quote! { ::miniextendr_api::altrep_data::AltLogicalData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> ::miniextendr_api::altrep_data::Logical { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> ::miniextendr_api::altrep_data::Logical { #call } }
             } else if let Some(f) = elt_field {
                 quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::altrep_data::Logical { ::core::convert::Into::into(self.#f) } }
             } else {
@@ -992,8 +993,8 @@ pub fn derive_altrep_raw(input: syn::DeriveInput) -> syn::Result<TokenStream> {
         input,
         quote! { ::miniextendr_api::altrep_data::AltRawData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> u8 { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> u8 { #call } }
             } else if let Some(f) = elt_field {
                 quote! { fn elt(&self, _i: usize) -> u8 { self.#f } }
             } else {
@@ -1018,7 +1019,7 @@ pub fn derive_altrep_raw(input: syn::DeriveInput) -> syn::Result<TokenStream> {
 ///
 /// On the slice path, element `i` is `AsRef::<str>::as_ref` of element `i`
 /// of the field. On the length-field path, `elt()` returns
-/// `Some(self.{elt_field}.as_ref())` as `Option<&str>` if
+/// `Some(AsRef::<str>::as_ref(&self.{elt_field}))` as `Option<&str>` if
 /// `#[altrep(elt = "...")]` is specified, or `None` (R's `NA_character_`) by default.
 ///
 /// String ALTREP supports `#[altrep(dataptr)]` for materialized `STRSXP` dataptr
@@ -1030,10 +1031,10 @@ pub fn derive_altrep_string(input: syn::DeriveInput) -> syn::Result<TokenStream>
         input,
         quote! { ::miniextendr_api::altrep_data::AltStringData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> ::core::option::Option<&str> { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> ::core::option::Option<&str> { #call } }
             } else if let Some(f) = elt_field {
-                quote! { fn elt(&self, _i: usize) -> ::core::option::Option<&str> { ::core::option::Option::Some(self.#f.as_ref()) } }
+                quote! { fn elt(&self, _i: usize) -> ::core::option::Option<&str> { ::core::option::Option::Some(::core::convert::AsRef::<str>::as_ref(&self.#f)) } }
             } else {
                 quote! { fn elt(&self, _i: usize) -> ::core::option::Option<&str> { ::core::option::Option::None } }
             }
@@ -1068,8 +1069,8 @@ pub fn derive_altrep_complex(input: syn::DeriveInput) -> syn::Result<TokenStream
         input,
         quote! { ::miniextendr_api::altrep_data::AltComplexData },
         |elt_field, elt_delegate| {
-            if let Some(d) = elt_delegate {
-                quote! { fn elt(&self, i: usize) -> ::miniextendr_api::Rcomplex { self.#d.elt(i) } }
+            if let Some(call) = elt_delegate {
+                quote! { fn elt(&self, i: usize) -> ::miniextendr_api::Rcomplex { #call } }
             } else if let Some(f) = elt_field {
                 quote! { fn elt(&self, _i: usize) -> ::miniextendr_api::Rcomplex { self.#f } }
             } else {

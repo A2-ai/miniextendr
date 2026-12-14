@@ -2957,7 +2957,7 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 ///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`); only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
-/// - `#[altrep(elt_delegate = "data")]` reads element `i` by calling `self.data.elt(i)`.
+/// - `#[altrep(elt_delegate = "data")]` reads element `i` with `AltIntegerData::elt(&self.data, i)`.
 /// - `#[altrep(manual)]` - Write `AltrepLen` and `AltIntegerData` yourself
 /// - `#[altrep(dataptr)]` - Enable direct data-pointer access
 /// - `#[altrep(serialize)]` - Enable ALTREP serialization support (not on generic structs, #2364)

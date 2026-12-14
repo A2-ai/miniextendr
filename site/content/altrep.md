@@ -69,7 +69,7 @@ Field-based derive attributes (non-manual path only):
 
 - `len = "field"` -- derive length from a struct field
 - `elt = "field"` -- all positions return the same field value (constant vector)
-- `elt_delegate = "field"` -- delegate `elt(i)` to an inner type's implementation
+- `elt_delegate = "field"` -- call the field's matching `Alt*Data::elt` implementation, such as `AltIntegerData::elt`
 
 Common attributes for both paths:
 

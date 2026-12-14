@@ -191,7 +191,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
             let n = idents.len();
             let construction = quote! {
                 let mut __builder = ::miniextendr_api::NamedListBuilder::with_capacity(#n);
-                #( __builder.push(#names, #idents); )*
+                #( ::miniextendr_api::NamedListBuilder::push(&mut __builder, #names, #idents); )*
                 __builder
             };
             (pat, construction)
@@ -218,7 +218,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
             let n = value_idents.len();
             let construction = quote! {
                 let mut __builder = ::miniextendr_api::NamedListBuilder::with_capacity(#n);
-                #( __builder.push("", #value_idents); )*
+                #( ::miniextendr_api::NamedListBuilder::push(&mut __builder, "", #value_idents); )*
                 __builder
             };
             (pat, construction)

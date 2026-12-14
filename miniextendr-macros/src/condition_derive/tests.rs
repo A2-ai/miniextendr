@@ -606,7 +606,7 @@ fn skip_none_leaves_a_none_entry_out() {
     );
     // The plain field is pushed whatever its value.
     assert!(
-        code.contains(r#"__data . push ((:: std :: string :: String :: from ("verb")"#),
+        code.contains(r#":: std :: vec :: Vec :: push (& mut __data , (:: std :: string :: String :: from ("verb")"#),
         "{code}"
     );
 }

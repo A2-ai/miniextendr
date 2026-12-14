@@ -4,8 +4,23 @@
 trait DownstreamMethods {
     fn clone(&self) {}
     fn len(&self) {}
-    fn push(&mut self, _: ()) {}
+    // A shared receiver can win even over Vec's inherent mutable method.
+    fn push(&self, _: ()) {}
     fn to_string(&self) {}
+    fn as_ref(&self) {}
+    fn as_ptr(&self) {}
+    fn elt(&self, _: usize) {}
+    fn is_data_frame(&self) {}
+    fn type_of(&self) {}
+    fn join(&self, _: &str) {}
+    fn unzip(self) where Self: Sized {}
+    fn iter(&self) {}
+    fn iter_mut(&self) {}
+    fn starts_with(&self, _: &str) {}
+    fn field(&self, _: &str, _: &dyn ::core::fmt::Debug) {}
+    fn finish(&self) {}
+    fn take_for_consuming(&self) {}
+    fn restore_after_consuming(&self) {}
     fn into(self) where Self: Sized {}
     fn into_iter(self) where Self: Sized {}
     fn collect(self) where Self: Sized {}
