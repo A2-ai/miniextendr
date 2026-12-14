@@ -64,6 +64,42 @@ fn local_task_drop_defers_preserved_release() {
     });
 }
 
+#[cfg(feature = "connections")]
+#[test]
+fn local_task_drop_closes_owned_connections_back_in_r() {
+    use crate::SexpExt;
+    use crate::connection::RNullConnection;
+    use crate::expression::r_eval_str_global;
+    use crate::txt_progress_bar::RTxtProgressBar;
+
+    with_r_thread(|| unsafe {
+        let count = || {
+            r_eval_str_global("nrow(showConnections(all = TRUE))")
+                .unwrap()
+                .as_integer()
+                .unwrap()
+        };
+        let before = count();
+        block_on(async {
+            let con = RNullConnection::new();
+            let pb = RTxtProgressBar::builder(0.0, 1.0).file(con.sexp()).build();
+            let local = tokio::task::LocalSet::new();
+            local
+                .run_until(local.spawn_local(async move {
+                    drop(pb);
+                    drop(con);
+                }))
+                .await
+                .unwrap();
+        });
+        assert_eq!(count(), before + 1);
+        crate::unwind_protect::run_r_unwind_protect(|| ()).unwrap();
+        assert_eq!(count(), before);
+        crate::unwind_protect::run_r_unwind_protect(|| ()).unwrap();
+        assert_eq!(count(), before);
+    });
+}
+
 #[test]
 fn rejects_nested_entry_and_recovers() {
     with_r_thread(|| {

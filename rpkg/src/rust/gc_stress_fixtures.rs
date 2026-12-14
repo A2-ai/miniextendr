@@ -7017,3 +7017,28 @@ pub fn gc_stress_batched_condition_call() {
         );
     }
 }
+
+// region: progress bar connection roots (#2049)
+
+/// Return a live bar to R and borrow it again across allocations.
+#[cfg(feature = "connections")]
+#[miniextendr(noexport)]
+pub fn gc_stress_progress_roots() -> Result<(), String> {
+    use miniextendr_api::connection::RNullConnection;
+    use miniextendr_api::expression::RCall;
+    use miniextendr_api::txt_progress_bar::RTxtProgressBar;
+    use miniextendr_api::{Preserved, TryFromSexp};
+
+    let con = RNullConnection::new();
+    let bar = RTxtProgressBar::builder(0.0, 1.0).file(con.sexp()).build();
+    let returned = Preserved::new(bar);
+    let borrowed = RTxtProgressBar::try_from_sexp(returned.as_sexp()).map_err(|e| e.to_string())?;
+    borrowed.set(1.0)?;
+    borrowed.close()?;
+    // The returned bar belongs to R. Close it before its output connection.
+    unsafe { RCall::new("close").arg(returned.as_sexp()).eval_base() }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+// endregion

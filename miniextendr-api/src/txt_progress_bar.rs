@@ -26,11 +26,8 @@
 //! // pb drops here; auto-close fires.
 //! ```
 
-use std::marker::PhantomData;
-
 use crate::gc_protect::OwnedProtect;
-use crate::sys::{R_PreserveObject, R_ReleaseObject};
-use crate::{SEXP, SexpExt};
+use crate::{Preserved, SEXP, SexpExt};
 
 // region: RTxtProgressBar struct
 
@@ -51,24 +48,16 @@ use crate::{SEXP, SexpExt};
 /// single-threaded and the underlying SEXP must only be touched from the R
 /// main thread.
 pub struct RTxtProgressBar {
-    /// The protected SEXP for the `txtProgressBar` object.
-    ///
-    /// Stored on the precious list so R's GC cannot collect it while Rust
-    /// holds the struct.
-    sexp: SEXP,
-    /// Whether the bar is still open. Guards `Drop` against double-close.
-    open: bool,
+    /// Taken only when closing or returning the bar to R.
+    root: Option<Preserved>,
     /// Whether this handle built the bar and so closes it. `false` for a bar
     /// borrowed from R.
     owned: bool,
-    /// Makes `RTxtProgressBar` `!Send + !Sync` without a runtime cost.
-    _not_send: PhantomData<*const ()>,
 }
 
 impl std::fmt::Debug for RTxtProgressBar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RTxtProgressBar")
-            .field("open", &self.open)
             .field("owned", &self.owned)
             .finish_non_exhaustive()
     }
@@ -93,28 +82,20 @@ impl RTxtProgressBar {
     /// The underlying R progress-bar SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.sexp
+        self.root.as_ref().expect("live progress bar").as_sexp()
     }
 
-    /// Borrow a bar the R caller owns, from a SEXP that has **already been
-    /// added to R's precious list**.
-    ///
-    /// Used by `TryFromSexp for RTxtProgressBar`, which calls
-    /// `R_PreserveObject` before handing the SEXP to this constructor.
-    /// The handle never closes the bar: `Drop` only calls `R_ReleaseObject`,
-    /// exactly once.
-    ///
-    /// # Safety
-    ///
-    /// - `sexp` must be a list with R class `"txtProgressBar"`.
-    /// - Caller must have called `R_PreserveObject(sexp)` before this call.
-    pub(crate) unsafe fn from_preserved_sexp(sexp: SEXP) -> Self {
-        RTxtProgressBar {
-            sexp,
-            open: true,
+    /// Borrow the caller's validated progress bar.
+    pub(crate) fn borrow(root: Preserved) -> Self {
+        Self {
+            root: Some(root),
             owned: false,
-            _not_send: PhantomData,
         }
+    }
+
+    /// Hand the bar back to R without closing it.
+    pub(crate) fn into_root(mut self) -> Preserved {
+        self.root.take().expect("live progress bar")
     }
 
     /// Set the progress bar to `value`.
@@ -123,14 +104,11 @@ impl RTxtProgressBar {
     ///
     /// # Errors
     ///
-    /// Returns `Err(String)` if the bar is closed, or R's error message if the
-    /// R call fails ([`RCall::eval`](crate::expression::RCall::eval) catches
+    /// Returns R's error message if the R call fails
+    /// ([`RCall::eval`](crate::expression::RCall::eval) catches
     /// it without printing it).
     pub fn set(&self, value: f64) -> Result<(), String> {
-        if !self.open {
-            return Err("RTxtProgressBar is closed".to_string());
-        }
-        unsafe { set_txt_progress_bar_inner(self.sexp, value) }
+        unsafe { set_txt_progress_bar_inner(self.sexp(), value) }
     }
 
     /// Get the current progress bar value.
@@ -139,13 +117,9 @@ impl RTxtProgressBar {
     ///
     /// # Errors
     ///
-    /// Returns `Err(String)` if the bar is closed, or R's error message if the
-    /// R call fails.
+    /// Returns R's error message if the R call fails.
     pub fn get(&self) -> Result<f64, String> {
-        if !self.open {
-            return Err("RTxtProgressBar is closed".to_string());
-        }
-        unsafe { get_txt_progress_bar_inner(self.sexp) }
+        unsafe { get_txt_progress_bar_inner(self.sexp()) }
     }
 
     /// Explicitly close the progress bar and disarm the `Drop` guard.
@@ -163,38 +137,22 @@ impl RTxtProgressBar {
     /// Returns `Err(String)` if the R close call fails. The precious-list
     /// release still happens regardless.
     pub fn close(mut self) -> Result<(), String> {
-        self.open = false;
-        let result = if self.owned {
-            unsafe { close_txt_progress_bar_inner(self.sexp) }
+        if self.owned {
+            let root = self.root.take().expect("live progress bar");
+            unsafe { close_txt_progress_bar_inner(root.as_sexp()) }
         } else {
             Ok(())
-        };
-        // Release from precious list; transfer ownership back to R's GC.
-        unsafe { R_ReleaseObject(self.sexp) };
-        std::mem::forget(self); // Skip `Drop` — already cleaned up.
-        result
+        }
     }
 }
 
 impl Drop for RTxtProgressBar {
     fn drop(&mut self) {
-        if self.open {
-            self.open = false;
-            let sexp = self.sexp;
-            let owned = self.owned;
-            // Use drop_catching_panic so a panic inside the R call aborts
-            // rather than unwinding through the destructor (UB).
-            crate::externalptr::drop_catching_panic(|| {
-                unsafe {
-                    // Call pb$kill() — the R-internal blank-and-close path — on
-                    // a bar this handle built only; a borrowed bar belongs to
-                    // the R caller. Errors are silently swallowed; we cannot
-                    // propagate from Drop.
-                    if owned {
-                        kill_txt_progress_bar_inner(sexp);
-                    }
-                    R_ReleaseObject(sexp);
-                }
+        if self.owned
+            && let Some(root) = self.root.take()
+        {
+            crate::connection::close_on_drop(root, |root| unsafe {
+                kill_txt_progress_bar_inner(root.as_sexp());
             });
         }
     }
@@ -214,7 +172,7 @@ pub struct RTxtProgressBarBuilder {
     char: String,
     width: Option<u32>,
     style: u8,
-    file: Option<SEXP>,
+    file: Option<Preserved>,
 }
 
 impl RTxtProgressBarBuilder {
@@ -291,11 +249,11 @@ impl RTxtProgressBarBuilder {
 
     /// Route the progress bar output to a specific R connection.
     ///
-    /// Accepts any R connection SEXP — e.g., `RStderr.into_sexp()` or
-    /// `RNullConnection::new().sexp()`. When omitted the `file` argument is
-    /// not passed to `txtProgressBar()`, so R defaults to its stdout.
+    /// The builder keeps the connection rooted until R takes it. If Rust
+    /// owns the connection, keep its owner alive until the bar closes.
+    /// Without a file, R uses its standard output.
     pub fn file(mut self, file: impl Into<SEXP>) -> Self {
-        self.file = Some(file.into());
+        self.file = Some(Preserved::new(file.into()));
         self
     }
 
@@ -346,22 +304,17 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
             .named_arg("width", width_val.get())
             .named_arg("style", style_val.get());
 
-        if let Some(file_sexp) = opts.file {
-            call = call.named_arg("file", file_sexp);
+        if let Some(file) = &opts.file {
+            call = call.named_arg("file", file.as_sexp());
         }
 
         let sexp = call
             .eval(utils_ns.as_sexp())
             .expect("utils::txtProgressBar(...) failed");
 
-        // Pin on the precious list — GC cannot collect while Rust holds it.
-        R_PreserveObject(sexp);
-
         RTxtProgressBar {
-            sexp,
-            open: true,
+            root: Some(Preserved::new(sexp)),
             owned: true,
-            _not_send: PhantomData,
         }
     }
 }
@@ -487,7 +440,7 @@ unsafe fn kill_txt_progress_bar_inner(sexp: SEXP) {
 pub fn with_progress<F: FnOnce(&RTxtProgressBar)>(min: f64, max: f64, f: F) {
     let pb = RTxtProgressBar::builder(min, max).style(3).build();
     f(&pb);
-    // pb drops here → Drop calls kill() + R_ReleaseObject.
+    // Drop calls kill() while the bar is rooted.
     // Panic inside f will also unwind through Drop (same guarantee).
 }
 
