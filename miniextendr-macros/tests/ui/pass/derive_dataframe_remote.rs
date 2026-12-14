@@ -43,7 +43,9 @@ pub fn write(rows: Vec<Message>) {
     let _ = MessageDef::from_remote(rows);
 }
 
-fn main() {
+// trybuild runs main without an R session. Exercise the types here and
+// leave R calls to the embedded tests in dataframe_remote.rs.
+pub fn write_examples() {
     let source = String::from("a");
     let rows = vec![source.as_str().."b"];
     let _ = RangeDef::from_remote_ref(&rows);
@@ -52,3 +54,5 @@ fn main() {
     let _ = Wrapped::from_remote(vec![std::num::Wrapping(2)]);
     let _ = Choice::from_remote_ref(&[Either::Left(3), Either::Right(source)]);
 }
+
+fn main() {}
