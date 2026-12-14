@@ -125,8 +125,8 @@ pub trait MatchArg: Sized + Copy + 'static {
     /// How `Vec<Self>` converts to R, through the
     /// [`IntoRVecElement`](crate::newtype::IntoRVecElement) bridge below:
     /// a character vector of the choices ([`match_arg_vec_into_sexp`]).
-    /// `#[derive(RFactor)]` overrides it with a factor of the type's levels,
-    /// so `Vec<Self>` converts like `Self` (#2365).
+    /// `#[derive(RFactor)]` and `#[rfactor_conversions]` override it with a
+    /// factor of the type's levels, so `Vec<Self>` converts like `Self`.
     #[doc(hidden)]
     fn __mx_vec_into_sexp(values: Vec<Self>) -> SEXP {
         match_arg_vec_into_sexp(values)
@@ -1190,8 +1190,8 @@ fn match_string<T: MatchArg>(input: &str, aliases: &[MatchArgAlias]) -> Result<T
 ///
 /// The default of the hidden `MatchArg::__mx_vec_into_sexp`, which the
 /// [`MatchArg`]→[`IntoRVecElement`](crate::newtype::IntoRVecElement) bridge
-/// below calls for `IntoR for Vec<MyEnum>`. An `RFactor` enum overrides it
-/// with a factor.
+/// below calls for `IntoR for Vec<MyEnum>`. `#[derive(RFactor)]` and
+/// [`#[rfactor_conversions]`](crate::rfactor_conversions) override it with a factor.
 pub fn match_arg_vec_into_sexp<T: MatchArg>(values: Vec<T>) -> SEXP {
     match_arg_elements_into_sexp(values.into_iter())
 }
@@ -1223,7 +1223,7 @@ pub fn match_arg_elements_into_sexp<T: MatchArg>(values: impl ExactSizeIterator<
 /// Bridge: every [`MatchArg`] type is an [`IntoRVecElement`](crate::newtype::IntoRVecElement),
 /// so `Vec<MyEnum>` converts through the type's hidden `__mx_vec_into_sexp`:
 /// an R character vector (STRSXP, [`match_arg_vec_into_sexp`]) for a
-/// `match.arg` enum, a factor for a `#[derive(RFactor)]` enum (#2365).
+/// `match.arg` enum, a factor with `#[derive(RFactor)]` or `#[rfactor_conversions]`.
 ///
 /// `IntoR for Vec<T>` has a single blanket slot (see [`crate::newtype`]). Routing
 /// `MatchArg` through `IntoRVecElement` lets `#[derive(IntoR)]` newtypes share

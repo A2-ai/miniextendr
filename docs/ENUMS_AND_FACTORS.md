@@ -151,11 +151,70 @@ An argument has to be a factor with exactly the type's levels, in order, as for
 the scalar. A `Vec<T>`, `Box<[T]>` or `[T; N]` argument also refuses `NA`,
 naming every refused element in one error.
 
-`FactorVec<T>` and `FactorOptionVec<T>` convert the same way. They also accept
-a unit-only `#[derive(DataFrameRow)]` enum (a `UnitEnumFactor` without
-`RFactor`), and they make a hand-written `RFactor` impl a factor: the
-containers above need the derive, and a hand-written impl's `Vec<T>` returns
-its `MatchArg` choices as a character vector.
+`FactorVec<T>` and `FactorOptionVec<T>` can also return a factor for a
+unit-only `#[derive(DataFrameRow)]` enum or a hand-written `RFactor`.
+
+### Hand-written factors
+
+When a type already has hand-written `MatchArg` and `RFactor` implementations,
+put `#[rfactor_conversions]` on the `MatchArg` block to give the type and its
+containers the same factor conversions as `#[derive(RFactor)]`. The attribute
+goes there because `MatchArg` selects how a `Vec<T>` is returned.
+
+```rust
+use miniextendr_api::{MatchArg, RFactor, rfactor_conversions};
+
+#[derive(Copy, Clone)]
+struct Switch(bool);
+
+#[rfactor_conversions]
+impl MatchArg for Switch {
+    const CHOICES: &'static [&'static str] = &["on", "off"];
+
+    fn from_choice(choice: &str) -> Option<Self> {
+        match choice {
+            "on" => Some(Self(true)),
+            "off" => Some(Self(false)),
+            _ => None,
+        }
+    }
+
+    fn to_choice(self) -> &'static str {
+        Self::CHOICES[usize::from(!self.0)]
+    }
+}
+
+impl RFactor for Switch {
+    fn to_level_index(self) -> i32 {
+        if self.0 { 1 } else { 2 }
+    }
+
+    fn from_level_index(index: i32) -> Option<Self> {
+        match index {
+            1 => Some(Self(true)),
+            2 => Some(Self(false)),
+            _ => None,
+        }
+    }
+}
+```
+
+`Switch(false)` returns a length-one factor with code 2 and levels
+`c("on", "off")`. The level order comes from `CHOICES`. The scalar reader
+checks that order and rejects missing values. Use `Option<Switch>` to accept
+a missing value or `Vec<Option<Switch>>` for a vector that can contain `NA`.
+
+The attribute generates `IntoR`, `TryFromSexp`, the container element impls
+and the `MatchArg` vector writer. Remove any existing implementations of
+those conversions, including an override of `__mx_vec_into_sexp`, before
+opting in. Keep both `MatchArg` and `RFactor`. To keep custom scalar
+conversions, leave off the attribute. By default `Vec<Switch>` then returns
+character choices, and individual functions can still return `FactorVec`
+or `FactorOptionVec` for factors.
+
+Use separate wrapper types if you also need `RNativeType`. Its array
+implementation reads native R storage directly and conflicts with the
+factor implementation, which converts one-based level codes.
 
 ### Reading codes when the levels come from R
 

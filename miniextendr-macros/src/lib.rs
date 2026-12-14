@@ -3341,10 +3341,9 @@ pub fn derive_dataframe_row(input: proc_macro::TokenStream) -> proc_macro::Token
 
 /// Derive `RFactor`: enables conversion between Rust enums and R factors.
 ///
-/// The enum's containers convert the same way (#2365): `Vec<T>`, `Box<[T]>`
-/// and `Vec<Option<T>>` are factors of the type's levels (`NA` for `None`)
-/// both as arguments and as return values, and an `Option<T>` argument reads
-/// a length-one factor.
+/// `Vec<T>`, `Box<[T]>`, `[T; N]`, `Option<T>` and `Vec<Option<T>>` read and
+/// return factors with the enum's levels (`NA` for `None`). For hand-written
+/// `MatchArg` and `RFactor` implementations, use [`rfactor_conversions`].
 ///
 /// # Usage
 ///
@@ -3388,6 +3387,29 @@ pub fn derive_dataframe_row(input: proc_macro::TokenStream) -> proc_macro::Token
 pub fn derive_r_factor(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     factor_derive::derive_r_factor(input)
+        .unwrap_or_else(|e| e.into_compile_error())
+        .into()
+}
+
+/// Give a hand-written `MatchArg` and `RFactor` the scalar and container
+/// conversions of [`#[derive(RFactor)]`](derive@RFactor).
+///
+/// Put this attribute on `impl MatchArg for T`. Write the two `RFactor`
+/// methods separately. `CHOICES` supplies the levels in order, and
+/// `to_level_index` and `from_level_index` map the one-based factor codes.
+/// Without this attribute, `Vec<T>` uses the character choices by default.
+///
+/// This generates `IntoR`, `TryFromSexp` and their container element impls.
+/// Remove existing implementations of those conversions and any custom
+/// `__mx_vec_into_sexp` override first. Keep both trait implementations.
+#[proc_macro_attribute]
+pub fn rfactor_conversions(
+    attr: proc_macro::TokenStream,
+    item: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    syn::parse_macro_input!(attr as syn::parse::Nothing);
+    let item = syn::parse_macro_input!(item as syn::ItemImpl);
+    factor_derive::rfactor_conversions(item)
         .unwrap_or_else(|e| e.into_compile_error())
         .into()
 }

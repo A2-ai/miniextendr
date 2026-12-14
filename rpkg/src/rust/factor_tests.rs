@@ -276,3 +276,68 @@ pub fn factor_outcome_stages_round_trip(stages: Vec<OutcomeStage>) -> Vec<Outcom
     stages
 }
 // endregion
+
+// region: Hand-written factors (#2370)
+
+// Distinct instantiations must never share the scalar levels cache.
+#[derive(Copy, Clone)]
+pub struct Switch<const YES_NO: bool>(bool);
+
+#[miniextendr_api::rfactor_conversions]
+impl<const YES_NO: bool> MatchArg for Switch<YES_NO> {
+    const CHOICES: &'static [&'static str] = if YES_NO {
+        &["yes", "no"]
+    } else {
+        &["on", "off"]
+    };
+
+    fn from_choice(choice: &str) -> Option<Self> {
+        Self::CHOICES
+            .iter()
+            .position(|&s| s == choice)
+            .map(|i| Self(i == 0))
+    }
+
+    fn to_choice(self) -> &'static str {
+        Self::CHOICES[usize::from(!self.0)]
+    }
+}
+
+impl<const YES_NO: bool> RFactor for Switch<YES_NO> {
+    fn to_level_index(self) -> i32 {
+        if self.0 { 1 } else { 2 }
+    }
+
+    fn from_level_index(idx: i32) -> Option<Self> {
+        match idx {
+            1 => Some(Self(true)),
+            2 => Some(Self(false)),
+            _ => None,
+        }
+    }
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_manual_switch(value: Switch<false>) -> Switch<false> {
+    value
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_manual_yes_no(value: Switch<true>) -> Switch<true> {
+    value
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_manual_values(values: Vec<Switch<false>>) -> Vec<Switch<false>> {
+    values
+}
+
+/// @noRd
+#[miniextendr_api::miniextendr(noexport)]
+pub fn factor_manual_optional(values: Vec<Option<Switch<false>>>) -> Vec<Option<Switch<false>>> {
+    values
+}
+// endregion

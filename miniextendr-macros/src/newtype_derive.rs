@@ -362,16 +362,15 @@ pub fn derive_is_na(input: DeriveInput) -> syn::Result<TokenStream> {
 /// The array conversion has one native blanket and concrete impls for
 /// derived enums. Both enum kinds take character or factor inputs only.
 pub(crate) fn array_element_impl(
-    name: &syn::Ident,
-    impl_generics: &syn::ImplGenerics,
-    ty_generics: &syn::TypeGenerics,
-    where_clause: Option<&syn::WhereClause>,
+    target: &TokenStream,
+    generics: &syn::Generics,
     read: &TokenStream,
     write: &TokenStream,
 ) -> TokenStream {
+    let (impl_generics, _, where_clause) = generics.split_for_impl();
     quote! {
         #[automatically_derived]
-        impl #impl_generics ::miniextendr_api::newtype::ArrayElement for #name #ty_generics #where_clause {
+        impl #impl_generics ::miniextendr_api::newtype::ArrayElement for #target #where_clause {
             const CHARACTER_ONLY: bool = true;
 
             fn array_from_sexp<const __MX_LEN: usize>(sexp: ::miniextendr_api::SEXP)
@@ -391,16 +390,15 @@ pub(crate) fn array_element_impl(
 /// A forwarding newtype (including an RFactor enum) converts through its
 /// inner type. A plain MatchArg uses its canonical choice.
 pub(crate) fn option_element_impl(
-    name: &syn::Ident,
-    impl_generics: &syn::ImplGenerics,
-    ty_generics: &syn::TypeGenerics,
-    where_clause: Option<&syn::WhereClause>,
+    target: &TokenStream,
+    generics: &syn::Generics,
     inner: &TokenStream,
     convert: &TokenStream,
 ) -> TokenStream {
+    let (impl_generics, _, where_clause) = generics.split_for_impl();
     quote! {
         #[automatically_derived]
-        impl #impl_generics ::miniextendr_api::newtype::IntoROptionElement for #name #ty_generics #where_clause {
+        impl #impl_generics ::miniextendr_api::newtype::IntoROptionElement for #target #where_clause {
             type Repr = ::core::option::Option<#inner>;
 
             fn option_repr(value: ::core::option::Option<Self>) -> ::core::option::Option<#inner> {
@@ -420,10 +418,8 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
     let base_where = &input.generics.where_clause;
 
     let option_element = option_element_impl(
-        name,
-        &impl_generics,
-        &ty_generics,
-        base_where.as_ref(),
+        &quote!(#name #ty_generics),
+        &input.generics,
         &quote!(#inner),
         &quote!(::miniextendr_api::IntoRNewtype::into_inner),
     );
