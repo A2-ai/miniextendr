@@ -12,7 +12,7 @@
 //! | Rust | [`RValue`] |
 //! |---|---|
 //! | `bool` | `Logical([Some(b)])` |
-//! | `i8` / `i16` / `i32` / `u8` / `u16` | `Integer([Some(v)])` |
+//! | `i8` / `i16` / `i32` / `u8` / `u16` | `Integer([Some(v)])` except `i32::MIN`, which is `Double([-2147483648.0])` |
 //! | `i64` / `u32` / `u64` | `Integer` when the value fits `i32` and is not `NA_integer_`, else an exact `Double` or an overflow error |
 //! | `f32` / `f64` | `Double([v])` |
 //! | `char` / `str` / `String` | `Character([Some(s)])` |

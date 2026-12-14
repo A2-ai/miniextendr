@@ -20,6 +20,57 @@ use miniextendr_api::serde::{
 use serde::{Deserialize, Serialize};
 
 #[test]
+fn i32_min_widens_only_the_affected_column() {
+    use miniextendr_api::serde::iter_to_dataframe;
+    use miniextendr_api::{IsNA, SEXPTYPE};
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Row {
+        id: i32,
+        value: Option<i32>,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let rows = [
+            Row {
+                id: 1,
+                value: Some(5),
+            },
+            Row { id: 2, value: None },
+            Row {
+                id: 3,
+                value: Some(i32::MIN),
+            },
+            Row { id: 4, value: None },
+            Row {
+                id: 5,
+                value: Some(i32::MIN),
+            },
+        ];
+        for frame in [
+            vec_to_dataframe(&rows).unwrap(),
+            iter_to_dataframe(&rows, None).unwrap(),
+            #[cfg(feature = "rayon")]
+            miniextendr_api::serde::par_iter_to_dataframe(&rows, None).unwrap(),
+            #[cfg(feature = "rayon")]
+            miniextendr_api::serde::par_iter_to_dataframe_growing(&rows, None).unwrap(),
+        ] {
+            let sexp = frame.as_sexp();
+            assert_eq!(sexp.vector_elt(0).type_of(), SEXPTYPE::INTSXP);
+            let col = sexp.vector_elt(1);
+            assert_eq!(col.type_of(), SEXPTYPE::REALSXP);
+            assert_eq!(col.real_elt(0), 5.);
+            assert!(col.real_elt(1).is_na());
+            assert_eq!(col.real_elt(2), f64::from(i32::MIN));
+            assert!(col.real_elt(3).is_na());
+            assert_eq!(col.real_elt(4), f64::from(i32::MIN));
+            let round: Vec<Row> = dataframe_to_vec(sexp).unwrap();
+            assert_eq!(round, rows);
+        }
+    });
+}
+
+#[test]
 fn numeric_column_keys_are_rejected() {
     use std::collections::BTreeMap;
 

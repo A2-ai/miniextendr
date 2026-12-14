@@ -187,6 +187,8 @@ impl_logical_into_r!(bool, |v: bool| i32::from(v));
 impl_logical_into_r!(crate::Rboolean, |v: crate::Rboolean| v as i32);
 impl_logical_into_r!(crate::RLogical, crate::RLogical::to_i32);
 
+/// Only `None` is missing. The i64 path routes a present `i32::MIN` to an
+/// exact R double, while bare `i32` represents native R integer storage.
 impl IntoR for Option<i32> {
     type Error = std::convert::Infallible;
     #[inline]
@@ -200,14 +202,14 @@ impl IntoR for Option<i32> {
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
         match self {
-            Some(v) => v.into_sexp(),
+            Some(v) => i64::from(v).into_sexp(),
             None => crate::SEXP::scalar_integer(NA_INTEGER),
         }
     }
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
         match self {
-            Some(v) => unsafe { v.into_sexp_unchecked() },
+            Some(v) => unsafe { i64::from(v).into_sexp_unchecked() },
             None => unsafe { crate::SEXP::scalar_integer_unchecked(NA_INTEGER) },
         }
     }

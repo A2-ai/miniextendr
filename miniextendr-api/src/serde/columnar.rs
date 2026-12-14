@@ -91,7 +91,7 @@ macro_rules! reject_non_struct {
 /// | Rust Type | R Column Type |
 /// |-----------|---------------|
 /// | `bool` | `logical` |
-/// | `i8/i16/i32` | `integer` |
+/// | `i8/i16/i32` | `integer`, or `numeric` if any value is `i32::MIN` |
 /// | `i64/u64/f32/f64` | `numeric` |
 /// | `String/&str` | `character` |
 /// | `Option<T>` | Same type with NA for `None` |
@@ -824,7 +824,7 @@ impl ser::SerializeMap for ParColumnFiller<'_> {
 pub enum TypeSpec {
     /// R `logical` column (`bool`).
     Logical,
-    /// R `integer` column (`i8`/`i16`/`i32`).
+    /// R `integer` column (`i8`/`i16`/`i32`). A present `i32::MIN` widens it to `numeric`.
     Integer,
     /// R `numeric` column (`f32`/`f64`/`i64`/`u64`).
     Real,
@@ -1890,9 +1890,41 @@ impl ser::Serializer for &mut TypeProbe {
 
 // region: Column buffers
 
+/// Keep R's compact integer storage for ordinary columns. Only a present
+/// `i32::MIN` allocates extra storage, recording its row to distinguish it
+/// from the identical bits of a missing cell (#1419).
+#[derive(Debug, PartialEq)]
+struct IntegerColumn {
+    values: Vec<i32>,
+    minima: Vec<usize>,
+}
+
+impl IntegerColumn {
+    fn push(&mut self, value: Option<i32>) {
+        if value == Some(i32::MIN) {
+            self.minima.push(self.values.len());
+        }
+        self.values.push(value.unwrap_or(i32::MIN));
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.values.truncate(len);
+        self.minima
+            .truncate(self.minima.partition_point(|&row| row < len));
+    }
+
+    #[cfg(feature = "rayon")]
+    fn append(&mut self, other: Self) {
+        let start = self.values.len();
+        self.minima
+            .extend(other.minima.into_iter().map(|row| start + row));
+        self.values.extend(other.values);
+    }
+}
+
 enum ColumnBuffer {
     Logical(Vec<i32>),
-    Integer(Vec<i32>),
+    Integer(IntegerColumn),
     Real(Vec<f64>),
     Character(Vec<Option<String>>),
     Generic(Vec<Option<SEXP>>),
@@ -1902,7 +1934,10 @@ impl ColumnBuffer {
     fn new(col_type: ColumnType, capacity: usize) -> Self {
         match col_type {
             ColumnType::Logical => ColumnBuffer::Logical(Vec::with_capacity(capacity)),
-            ColumnType::Integer => ColumnBuffer::Integer(Vec::with_capacity(capacity)),
+            ColumnType::Integer => ColumnBuffer::Integer(IntegerColumn {
+                values: Vec::with_capacity(capacity),
+                minima: Vec::new(),
+            }),
             ColumnType::Real => ColumnBuffer::Real(Vec::with_capacity(capacity)),
             ColumnType::Character => ColumnBuffer::Character(Vec::with_capacity(capacity)),
             ColumnType::Generic => ColumnBuffer::Generic(Vec::with_capacity(capacity)),
@@ -1911,7 +1946,8 @@ impl ColumnBuffer {
 
     fn truncate(&mut self, len: usize) {
         match self {
-            Self::Logical(v) | Self::Integer(v) => v.truncate(len),
+            Self::Logical(v) => v.truncate(len),
+            Self::Integer(v) => v.truncate(len),
             Self::Real(v) => v.truncate(len),
             Self::Character(v) => v.truncate(len),
             Self::Generic(v) => v.truncate(len),
@@ -1921,7 +1957,7 @@ impl ColumnBuffer {
     fn push_na(&mut self) {
         match self {
             ColumnBuffer::Logical(v) => v.push(i32::MIN),
-            ColumnBuffer::Integer(v) => v.push(i32::MIN),
+            ColumnBuffer::Integer(v) => v.push(None),
             ColumnBuffer::Real(v) => v.push(NA_REAL),
             ColumnBuffer::Character(v) => v.push(None),
             ColumnBuffer::Generic(v) => v.push(None),
@@ -1948,9 +1984,8 @@ impl ColumnBuffer {
                 let mut probe = ValueExtractor::default();
                 value.serialize(&mut probe)?;
                 v.push(match probe.value {
-                    ExtractedValue::Int(i) => i,
-                    ExtractedValue::None => i32::MIN, // NA_INTEGER
-                    _ => i32::MIN,
+                    ExtractedValue::Int(i) => Some(i),
+                    _ => None,
                 });
             }
             ColumnBuffer::Real(v) => {
@@ -2027,8 +2062,8 @@ impl ColumnBuffer {
                 let mut probe = ValueExtractor::default();
                 value.serialize(&mut probe)?;
                 v.push(match probe.value {
-                    ExtractedValue::Int(i) => i,
-                    _ => i32::MIN, // NA_INTEGER
+                    ExtractedValue::Int(i) => Some(i),
+                    _ => None,
                 });
                 Ok(())
             }
@@ -2063,7 +2098,7 @@ impl ColumnBuffer {
     fn append(&mut self, other: ColumnBuffer) {
         match (self, other) {
             (ColumnBuffer::Logical(a), ColumnBuffer::Logical(mut b)) => a.append(&mut b),
-            (ColumnBuffer::Integer(a), ColumnBuffer::Integer(mut b)) => a.append(&mut b),
+            (ColumnBuffer::Integer(a), ColumnBuffer::Integer(b)) => a.append(b),
             (ColumnBuffer::Real(a), ColumnBuffer::Real(mut b)) => a.append(&mut b),
             (ColumnBuffer::Character(a), ColumnBuffer::Character(mut b)) => a.append(&mut b),
             (ColumnBuffer::Generic(a), ColumnBuffer::Generic(mut b)) => a.append(&mut b),
@@ -2542,10 +2577,21 @@ unsafe fn column_to_sexp(col: &ColumnBuffer, nrow: usize) -> SEXP {
                 }
                 sexp
             }
+            ColumnBuffer::Integer(v) if v.minima.is_empty() => {
+                crate::IntoR::into_sexp(v.values.as_slice())
+            }
             ColumnBuffer::Integer(v) => {
-                let (sexp, dst) = alloc_r_vector::<i32>(nrow);
-                for (slot, &value) in dst.iter_mut().zip(v) {
-                    slot.write(value);
+                let (sexp, dst) = alloc_r_vector::<f64>(nrow);
+                for (slot, &value) in dst.iter_mut().zip(&v.values) {
+                    slot.write(if value == i32::MIN {
+                        NA_REAL
+                    } else {
+                        f64::from(value)
+                    });
+                }
+                // Restore just the present minima, leaving missing cells as NA.
+                for &row in &v.minima {
+                    dst[row].write(f64::from(i32::MIN));
                 }
                 sexp
             }

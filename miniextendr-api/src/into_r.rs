@@ -30,6 +30,11 @@
 //! [`crate::coerce::Coerce`] / [`crate::coerce::TryCoerce`]. There is
 //! intentionally no `TryFromSexpStrict` trait.
 //!
+//! Bare `i32` scalars and buffers carry R's native integer storage, where
+//! `i32::MIN` is `NA_integer_`. For `Option<i32>` and `Vec<Option<i32>>`, only
+//! `None` is missing. A present `i32::MIN` widens the result to R doubles.
+//! An `f64` with R's NA payload still represents `NA_real_`, even in `Some`.
+//!
 //! # Thread Safety
 //!
 //! The trait provides two methods:
@@ -1625,17 +1630,39 @@ where
 
 // region: NA-aware vector conversions
 
-/// Macro for NA-aware `Vec<Option<T>> → R` vector conversions.
+/// Write optional doubles or widened integers directly into the R vector.
 ///
-/// Uses `alloc_r_vector` to get a mutable slice, then fills it.
+/// # Safety
+/// Must be called on R's main thread.
+unsafe fn optional_doubles_to_sexp_unchecked<T: Copy + Into<f64>>(
+    values: &[Option<T>],
+) -> crate::SEXP {
+    let (sexp, dst) = unsafe { alloc_r_vector_unchecked::<f64>(values.len()) };
+    for (slot, &value) in dst.iter_mut().zip(values) {
+        slot.write(value.map_or(NA_REAL, Into::into));
+    }
+    sexp
+}
+
+/// An explicit `Some(i32::MIN)` requires a double vector to distinguish it
+/// from `None`. Bare integer buffers keep R's native NA sentinel.
 ///
-/// Unlike the sibling `Vec<Option<T>>` macros (`impl_vec_option_smart_i64_into_r!`
-/// / `impl_vec_option_coerce_into_r!`, which route through `into_r_infallible!`
-/// and inherit the default-unchecked policy), this one is written out by hand
-/// because it carries a *real* `into_sexp_unchecked` path (`alloc_r_vector_unchecked`)
-/// that the others have no analogue for. The divergence is deliberate.
+/// # Safety
+/// Must be called on R's main thread.
+unsafe fn optional_i32s_to_sexp_unchecked(values: &[Option<i32>]) -> crate::SEXP {
+    if values.contains(&Some(NA_INTEGER)) {
+        return unsafe { optional_doubles_to_sexp_unchecked(values) };
+    }
+    let (sexp, dst) = unsafe { alloc_r_vector_unchecked::<i32>(values.len()) };
+    for (slot, &value) in dst.iter_mut().zip(values) {
+        slot.write(value.unwrap_or(NA_INTEGER));
+    }
+    sexp
+}
+
+/// Keep the unchecked allocation path for callers already on R's thread.
 macro_rules! impl_vec_option_into_r {
-    ($t:ty, $na_value:expr) => {
+    ($t:ty, $convert:ident) => {
         impl IntoR for Vec<Option<$t>> {
             type Error = std::convert::Infallible;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -1645,30 +1672,18 @@ macro_rules! impl_vec_option_into_r {
                 Ok(unsafe { self.into_sexp_unchecked() })
             }
             fn into_sexp(self) -> crate::SEXP {
-                unsafe {
-                    let (sexp, dst) = alloc_r_vector::<$t>(self.len());
-                    for (slot, val) in dst.iter_mut().zip(self.into_iter()) {
-                        slot.write(val.unwrap_or($na_value));
-                    }
-                    sexp
-                }
+                crate::with_r_thread(|| unsafe { $convert(&self) })
             }
 
             unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-                unsafe {
-                    let (sexp, dst) = alloc_r_vector_unchecked::<$t>(self.len());
-                    for (slot, val) in dst.iter_mut().zip(self.into_iter()) {
-                        slot.write(val.unwrap_or($na_value));
-                    }
-                    sexp
-                }
+                unsafe { $convert(&self) }
             }
         }
     };
 }
 
-impl_vec_option_into_r!(f64, NA_REAL); // NA_real_
-impl_vec_option_into_r!(i32, NA_INTEGER); // NA_integer_
+impl_vec_option_into_r!(f64, optional_doubles_to_sexp_unchecked);
+impl_vec_option_into_r!(i32, optional_i32s_to_sexp_unchecked);
 
 /// Macro for NA-aware `Vec<Option<T>> → R` smart vector conversion.
 /// Checks if all non-None values fit i32 → INTSXP, otherwise REALSXP.

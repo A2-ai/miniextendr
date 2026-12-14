@@ -18,11 +18,12 @@ use serde::ser::{self, Serialize};
 /// | Rust Type | R Type |
 /// |-----------|--------|
 /// | `bool` | `logical(1)` |
-/// | `i8/i16/i32` | `integer(1)` |
-/// | `i64/u64/f32/f64` | `numeric(1)` |
+/// | `i8/i16/i32`, `u8/u16` | `integer(1)` except `i32::MIN`, which is `numeric(1)` |
+/// | `u32/i64/u64` | `integer(1)` when in R's integer range, else an exact double or an error |
+/// | `f32/f64` | `numeric(1)` |
 /// | `String/&str` | `character(1)` |
-/// | `Option<T>::None` | NA of appropriate type |
-/// | `Vec<primitive>` | atomic vector |
+/// | `Option<T>::None` | `NULL` |
+/// | `Vec<primitive>` | atomic vector for a single R scalar type, otherwise a list |
 /// | `Vec<Vec<primitive>>` | list of vectors, including length-one vectors |
 /// | `Vec<struct>` | list of lists |
 /// | `HashMap<String, T>` | named list |
@@ -78,13 +79,12 @@ impl ser::Serializer for RSerializer<'_> {
     }
 
     fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
-        Ok(v.into_sexp())
+        // A serde integer is always present, including i32::MIN (#1419).
+        Ok(Some(v).into_sexp())
     }
 
     fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
-        if let Ok(integer) = i32::try_from(v)
-            && integer != i32::MIN
-        {
+        if let Ok(integer) = i32::try_from(v) {
             return self.serialize_i32(integer);
         }
         let double = v as f64;
