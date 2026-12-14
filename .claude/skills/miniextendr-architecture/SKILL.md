@@ -41,7 +41,7 @@ The repository root is a Cargo workspace. The primary crates are:
   actually live in `miniextendr-api/src/registry.rs`, called by the wrapper
   pass after the link.
 - `miniextendr-lint/` — build-time static analysis. Runs via `build.rs` during
-  `cargo check`. Enforces MXL-coded rules (MXL300, MXL301, MXL302, etc.).
+  `cargo check`. Enforces MXL-coded rules (MXL301, MXL302, etc.).
 - `miniextendr-bench/` — benchmarks (separate workspace member).
 - `miniextendr-cli/` — CLI helpers.
 - `cargo-revendor/` — standalone cargo subcommand, intentionally excluded from
@@ -336,6 +336,6 @@ framework crates.
 - `miniextendr-build` — configure.ac, Makevars.in, and the vendor pipeline in
   detail.
 - `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, and the
-  MXL300/MXL301 lint rules.
+  MXL301 lint rule.
 - `miniextendr-getting-started` — walkthrough for new users starting from an
   empty R package.

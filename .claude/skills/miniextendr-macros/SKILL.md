@@ -104,9 +104,10 @@ tagged-condition transport:
   with the layered class vector `c(user_class, "rust_error", "simpleError",
   "error", "condition")`.
 
-This is the *only* path for user functions. Direct `Rf_error` / `Rf_errorcall`
-is reserved for trait-ABI vtable shims (`miniextendr_trait.rs:808`) and ALTREP
-`RUnwind` guards (`ffi_guard.rs`). MXL300 enforces this.
+Trait-ABI shims also return a tagged condition. The runtime keeps
+`Rf_error` private. If package initialization panics before the normal
+guard can report it, the generated loader drops the payload before
+calling the fixed-message fallback in `miniextendr-api/src/init.rs`.
 
 Opt-out: `#[miniextendr(unwrap_in_r)]` passes `Result<T, E>` to R as a list with
 an error field rather than treating `Err` as a Rust-origin failure. This is
@@ -411,9 +412,9 @@ Cargo feature.
   changes: `TRYBUILD=overwrite cargo test -p miniextendr-macros`, then review the
   diff before committing.
 
-- **`with_r_unwind_protect` leaks ~8 bytes on R longjmp** (the
-  `RErrorMarker` + `Box` header). Regular panics do not leak. This is why MXL300
-  warns against direct `Rf_error` calls — see `miniextendr-api/CLAUDE.md`.
+- A raw R jump bypasses Rust destructors between the operation and
+  `with_r_unwind_protect`. Use a handler-preserving evaluator to keep the
+  caller's handlers and unwind Rust locals on exit.
 
 ## Related skills
 
@@ -421,7 +422,7 @@ Cargo feature.
   generation, and the distributed_slice registration system.
 - `miniextendr-class-systems` — R6/S3/S4/S7/Env/Vctrs codegen, method dispatch
   mechanics, constructor error-checking, and the six class generators.
-- `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL300/MXL301.
+- `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL301.
 - `miniextendr-externalptr` — `Box<Box<dyn Any>>` storage, pointer provenance,
   TypedExternal display tags.
 - `miniextendr-dots` — `Dots`, `typed_list!`, `name @ ...` syntax.

@@ -8,7 +8,7 @@ test_that("unsafe_C_r_error variants signal errors", {
 })
 
 test_that("joined workers return their checked R API errors to the caller", {
-  expect_error(miniextendr:::unsafe_C_r_error_in_thread(), "Rf_error called from non-main thread")
+  expect_error(miniextendr:::unsafe_C_r_error_in_thread(), "R's C API was called from a thread other than R's main thread")
   expect_error(miniextendr:::unsafe_C_r_print_in_thread(), "Rprintf called from non-main thread")
   expect_identical(add(20L, 22L), 42L)
 })

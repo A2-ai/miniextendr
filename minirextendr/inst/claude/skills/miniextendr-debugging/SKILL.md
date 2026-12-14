@@ -163,8 +163,6 @@ The framework lints your crate during `cargo build`. Each finding is a cargo
 `warning:` line naming the rule; the build still succeeds. The rules you will
 actually meet:
 
-- **MXL300** — direct `Rf_error`/`Rf_errorcall` call. Use `panic!()`; the
-  framework converts panics to R errors *and* runs Rust destructors first.
 - **MXL301** — `_unchecked` FFI call outside a known-safe context (ALTREP
   callback, `with_r_unwind_protect`, `with_r_thread`). Use the checked
   variant, or move the call into one of those contexts.

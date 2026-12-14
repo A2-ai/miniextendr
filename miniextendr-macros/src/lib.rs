@@ -2307,8 +2307,8 @@ fn return_handling_category_description(rh: &c_wrapper_builder::ReturnHandling) 
 /// Every non-variadic function calls its `*_unchecked` sibling inside
 /// `with_r_thread`, which panics off R's main thread before the call reaches
 /// R. This applies to value-returning functions (SEXP, i32, etc.),
-/// pointer-returning functions (`*const T`, `*mut T`), and never-returning
-/// ones (`Rf_error`).
+/// pointer-returning functions (`*const T`, `*mut T`), and functions that
+/// never return (`-> !`).
 ///
 /// # Initialization Requirement
 ///
@@ -4161,15 +4161,10 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
                 }),
             );
             if let ::core::result::Result::Err(payload) = __miniextendr_init_result {
-                // package_init normally raises through its R guard. This is
-                // the last-resort boundary for runtime/guard initialization:
-                // no Rust-owned message or payload may survive Rf_error.
+                // SAFETY: R's loader calls us on the main thread. The jump
+                // back to R must leave no panic payload to drop.
                 ::core::mem::drop(payload);
-                unsafe {
-                    ::miniextendr_api::sys::Rf_error_unchecked(
-                        c"miniextendr package initialization panicked before completing".as_ptr(),
-                    );
-                }
+                unsafe { ::miniextendr_api::init::raise_init_panic() }
             }
         }
 

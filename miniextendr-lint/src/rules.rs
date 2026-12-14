@@ -11,7 +11,6 @@ pub mod fn_visibility;
 pub mod no_constructor;
 pub mod r_reserved_params;
 pub mod raw_r_eval;
-pub mod rf_error;
 pub mod s4_method_prefix;
 pub mod stripped_prose_links;
 pub mod transient_sexp;
@@ -39,9 +38,6 @@ pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
 
     // Per-file: R reserved words as parameter names (MXL110)
     r_reserved_params::check(index, &mut diagnostics);
-
-    // Per-file: direct Rf_error/Rf_errorcall usage (MXL300)
-    rf_error::check(index, &mut diagnostics);
 
     // Per-file: sys::*_unchecked() usage (MXL301)
     ffi_unchecked::check(index, &mut diagnostics);

@@ -22,7 +22,7 @@ textbook.
 | **Numeric narrowing across types** | `TryCoerce<R>` (fallible) | `Coerce<R>` (infallible widening) | the source range exceeds the target type |
 | **Conversion impl style** | hand-rolled `TryFromSexp + IntoR` | `#[derive(RSerializeNative)]` (serde feature) | you need full control over the SEXP layout, zero-overhead, or your shape doesn't match serde's data model |
 | **FFI primitive** | checked (`Rf_foo`) | `Rf_foo_unchecked` | you're not provably inside an ALTREP callback, `with_r_unwind_protect`, or `with_r_thread` block. MXL301 enforces this. |
-| **Error emission** | `error!("msg", class = "my_class")` (typed condition) | `panic!(msg)` (becomes `rust_panic`) | R-side callers may want to `tryCatch` your specific error class. Never `Rf_error` directly — MXL300 forbids. |
+| **Error emission** | `error!(class = "my_class", "msg")` (typed condition) | `panic!("msg")` (becomes `rust_error`) | To let R callers handle a particular failure with `tryCatch`, give it a class. The runtime keeps raw R error bindings private. |
 | **Error propagation** | `Result<T, E: std::error::Error>` + `?` | embed-the-error-in-the-return-type | you want value-style propagation through Rust code; convert at the boundary via `RErrorAdapter` / `unwrap_in_r` opt-out |
 | **ALTREP path** | `#[altrep(manual)]` + handwritten `AltrepLen`/`Alt*Data` | `#[derive(AltrepInteger)]` field-based | the field-based derive can't express your storage (custom backing, computed-on-access, etc.) |
 | **ALTREP guard** | `r_unwind` (calls `with_r_unwind_protect`) | `rust_unwind` (default `catch_unwind`) | the ALTREP callback calls R API functions that may longjmp. Use `unsafe` only when callbacks are pure Rust and panic-free. |

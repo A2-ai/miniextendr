@@ -34,9 +34,9 @@
 //!   Best when the failure path is real-and-recoverable in Rust and the
 //!   error chain (`std::error::Error::source`) is worth preserving.
 //!
-//! `Rf_error` is *not* on this list. Direct `Rf_error` skips Rust
-//! destructors unconditionally and is forbidden by lint MXL300; see
-//! [`crate::error_value`] for the full reasoning.
+//! The runtime keeps `Rf_error` private because an R jump skips Rust
+//! destructors. See the discussion of tagged conditions in
+//! [`crate::error_value`].
 //!
 //! # Macro-vs-module name collision
 //!

@@ -56,22 +56,10 @@ written.
 
 | Code | Description | Fix |
 |------|-------------|-----|
-| **MXL300** | Direct `Rf_error`/`Rf_errorcall` call | Use `panic!()` or return `Err(...)` instead |
 | **MXL301** | `_unchecked` FFI call outside guard context | Use the checked wrapper, or ensure you're inside `with_r_unwind_protect` |
 | **MXL302** | `into_sexp()` inside a `vec!`/array literal (unprotected SEXPs across allocations) | Protect each element through a `ProtectScope`, or use the `IntoList` / `DataFrameRow` derives |
 | **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts at entry with `#[miniextendr(check_interrupt)]` or inside a loop with `miniextendr_api::check_user_interrupt()` |
 | **MXL306** | A raw SEXP is still needed after another R allocation | Protect it when you create it, or immediately insert it into a protected destination |
-
-#### MXL300: Direct Rf_error calls
-
-`Rf_error()` and `Rf_errorcall()` perform a C `longjmp` that skips Rust destructors. This leaks memory and can corrupt state. The lint detects these calls via text scanning.
-
-**Preferred alternatives:**
-
-- `panic!("message")`: caught by miniextendr's unwind protection, produces a structured R condition
-- `return Err(...)`: for `Result<T, E>` return types, produces a clean R error
-
-**When Rf_error is intentional** (e.g., inside `with_r_unwind_protect` closures or test fixtures), suppress with `// mxl::allow(MXL300)`. See [Inline Suppression](#inline-suppression) below.
 
 #### MXL301: Unchecked FFI calls
 
@@ -144,45 +132,25 @@ warning on that binding.
 
 ## Inline Suppression
 
-MXL300, MXL301, MXL302, MXL305 and MXL306 support inline suppression via `// mxl::allow(...)` comments. Place the comment in either location below.
-
-1. **On the same line** (trailing comment):
-
-```rust
-Rf_error(c"%s".as_ptr(), c"intentional".as_ptr()) // mxl::allow(MXL300)
-```
-
-2. **On the immediately preceding line** (standalone comment):
+MXL301, MXL302, MXL305 and MXL306 support `// mxl::allow(...)` comments.
+For example, in a callback that R invokes only on its main thread,
+a comment on the call line can document an intentional unchecked call.
 
 ```rust
-// mxl::allow(MXL300)
-Rf_error(c"%s".as_ptr(), c"intentional".as_ptr())
+unsafe { sys::Rf_ScalarInteger_unchecked(1) } // mxl::allow(MXL301)
 ```
 
-Multiple codes can be suppressed in one comment:
-
-```rust
-// mxl::allow(MXL300, MXL301)
-Rf_error_unchecked(c"test".as_ptr())
-```
-
-**Important:** The comment must be on the exact same line or the line directly above. A comment two lines above will not suppress the diagnostic.
-
-```rust
-// mxl::allow(MXL300)   <-- too far away (2 lines above)
-unsafe {
-    Rf_error(...)        <-- NOT suppressed
-}
-```
-
-Move the comment inside the block:
+A comment immediately above the call also works.
 
 ```rust
 unsafe {
-    // mxl::allow(MXL300)
-    Rf_error(...)        <-- suppressed
+    // mxl::allow(MXL301)
+    sys::Rf_ScalarInteger_unchecked(1)
 }
 ```
+
+A comment above the `unsafe {` line in the second example would be two
+lines away from the call, so the warning would still fire.
 
 ### Suppression syntax
 

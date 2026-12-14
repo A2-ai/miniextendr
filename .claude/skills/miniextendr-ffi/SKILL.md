@@ -1,6 +1,6 @@
 ---
 name: miniextendr-ffi
-description: "Use when the user asks about the FFI safety layer in miniextendr: #[r_ffi_checked] proc macro, checked vs _unchecked FFI variants, when _unchecked is safe, with_r_unwind_protect / with_r_unwind_protect_or_raise, GC protection (OwnedProtect, ProtectScope), the R longjmp leak in the tagged-condition path, MXL300 / MXL301 lint rules, the nonapi feature gate, or the continuation token."
+description: "Use when the user asks about the FFI safety layer in miniextendr: #[r_ffi_checked] proc macro, checked vs _unchecked FFI variants, when _unchecked is safe, with_r_unwind_protect / with_r_unwind_protect_or_raise, GC protection (OwnedProtect, ProtectScope), Rust cleanup on R exits, the MXL301 lint rule, the nonapi feature gate, or the continuation token."
 ---
 
 # miniextendr FFI Layer
@@ -12,10 +12,10 @@ The FFI layer is the boundary where Rust code calls into R's C API. R uses `long
 - "What does `#[r_ffi_checked]` do?"
 - "When can I use `Rf_allocVector_unchecked` instead of `Rf_allocVector`?"
 - "What is `with_r_unwind_protect` and when do I use it?"
-- "What is the ~8 byte leak on the R longjmp path?"
-- "What is the difference between `with_r_unwind_protect` (default) and `with_r_unwind_protect_or_raise` (legacy)?"
+- "Which Rust resources can a direct R jump skip?"
+- "When do I use `with_r_unwind_protect` or `with_r_unwind_protect_or_raise`?"
 - "What are `OwnedProtect` and `ProtectScope`?"
-- "Why does MXL300 flag my `Rf_error` call?"
+- "Why is `Rf_error` missing from the public API?"
 - "What is the `nonapi` feature?"
 
 ## Key concepts
@@ -51,17 +51,16 @@ Mechanics (`miniextendr-api/src/unwind_protect.rs`):
 1. Runs the closure inside a `catch_unwind` trampoline.
 2. If the closure panics, builds a tagged-condition SEXP via `make_rust_condition_value`; the R-side wrapper raises a structured `rust_*` condition.
 3. If R longjmps inside the closure, the cleanup handler fires and `R_ContinueUnwind` re-propagates the longjmp.
-4. Rust destructors run via `drop(data)` before all diverging paths.
+4. The boundary drops its own data. A direct R jump skips destructors in
+   intervening frames. Use `eval_with_handlers` or `call_unwinding` at
+   the operation that may raise.
 
-### `with_r_unwind_protect_or_raise` — legacy panics-as-R-error variant
+### `with_r_unwind_protect_or_raise`
 
-Kept for explicit framework callers (test fixtures, benchmarks, trait-ABI vtable shims) that need panics converted directly to an R error via `raise_rust_condition_via_stop` (Approach 3: build the tagged value, then `Rf_eval` the wrappers' `.miniextendr_raise_condition` on it, so the condition equals the wrapper's, `kind` included, #1768) — diverges via longjmp. **Not used by `#[miniextendr]` codegen.**
-
-### The ~8 byte longjmp-path leak
-
-`with_r_unwind_protect` leaks approximately 8 bytes (an `RErrorMarker` marker struct + a `Box` header) on the R longjmp path through `R_ContinueUnwind`. This is because `R_ContinueUnwind` longjmps and Rust cannot reclaim the box through normal drop. Regular Rust panics do not leak.
-
-This is a known, accepted trade-off. The MXL300 lint rule discourages calling `Rf_error`/`Rf_errorcall` directly (use `panic!()` instead) precisely to avoid bypassing the framework's PROTECT-discipline and introducing additional leak sites.
+When no R wrapper can receive a tagged value, the guard raises it with
+`raise_rust_condition_via_stop`. This evaluates the same helper that
+generated R wrappers use, preserving the condition's classes and data.
+Trait shims return a tagged value through `with_r_unwind_protect_shim`.
 
 ### Continuation token
 
@@ -139,9 +138,8 @@ Use `_unchecked` variants. The callback is guaranteed on the main thread by R's 
 ### I'm raising an R error — which mechanism?
 
 - Inside `#[miniextendr]` function (default path): `panic!("message")` — the framework converts via `with_r_unwind_protect` to a tagged SEXP → R wrapper raises `stop(structure(…))`. Gives full `rust_*` class layering.
-- Inside ALTREP callback: `panic!("message")` — `with_r_unwind_protect_sourced` intercepts (if guard is `r_unwind` or `rust_unwind`) and calls `raise_rust_condition_via_stop` (Approach 3). Same class layering, `kind` and fields.
-- Explicit condition: use `miniextendr_api::error!("message")` or `miniextendr_api::warning!(…)` — emits a `RCondition` payload recognised by the error transport.
-- Never call `Rf_error` / `Rf_errorcall` directly — MXL300 flags this. The framework's transport is safer (correct PROTECT discipline, class layering) and avoids the ~8 byte leak.
+- In an ALTREP callback with a panic guard, let the guard handle the panic. The `RUnwind` path raises a structured condition. The `CatchUnwind` guard uses an internal `Rf_error` for ordinary Rust panics.
+- Use `miniextendr_api::error!("message")` or `miniextendr_api::warning!(…)` to raise an explicit condition. The runtime keeps R's raw error binding private.
 
 ### I need to protect a SEXP across an R API call — which tool?
 
@@ -160,7 +158,7 @@ Use `_unchecked` variants. The callback is guaranteed on the main thread by R's 
 
 ## Common pitfalls
 
-- **Direct `Rf_error` call (MXL300)**: bypasses the tagged-SEXP transport, breaks `rust_*` class layering, and can introduce protect-discipline issues. Use `panic!()` inside `#[miniextendr]` fns; use `raise_rust_condition_via_stop` only from ALTREP callbacks (already done automatically by the guard mode machinery).
+- A direct `Rf_error` jumps past destructors and skips the framework’s condition classes. Inside a generated wrapper, return `Err(...)` or use `error!` or `panic!`.
 
 - **`_unchecked` outside safe context (MXL301)**: using `fn_unchecked` in a regular `#[miniextendr]` function body (not inside `with_r_thread` or an ALTREP callback) is flagged. The main-thread invariant is not statically established at that site.
 
@@ -168,7 +166,7 @@ Use `_unchecked` variants. The callback is guaranteed on the main thread by R's 
 
 - **Matching `Rf_protect` / `Rf_unprotect` counts**: R's protect stack is a raw count. Mismatching protect/unprotect counts corrupts the stack. Prefer RAII (`OwnedProtect`, `ProtectScope`) to manual counting.
 
-- **`catch_unwind` does not catch R longjmps**: wrapping in `catch_unwind` alone is insufficient if the closure calls R API. Use `with_r_unwind_protect` instead, which installs an `R_UnwindProtect` cleanup handler.
+- `catch_unwind` catches Rust panics. Use `eval_with_handlers` to preserve the caller's handlers and unwind Rust locals when R exits, or `RCall::eval` to receive an R error as a Rust result.
 
 - **`nonapi` feature gate**: some R internal functions (not in the stable public API) are declared with `^nonapi^` in `sys.rs`. Calling them requires `features = ["nonapi"]` in `Cargo.toml`. Without it, the checked wrapper bodies are absent (`cfg(not(feature = "nonapi"))`).
 
@@ -176,4 +174,4 @@ Use `_unchecked` variants. The callback is guaranteed on the main thread by R's 
 
 - `miniextendr-altrep` — guard modes that route through the same unwind-protect machinery.
 - `miniextendr-macros` — codegen for `#[miniextendr]` functions; how the generated R wrapper inspects the tagged-SEXP.
-- `miniextendr-lint` — MXL300 (direct Rf_error) and MXL301 (unchecked FFI outside safe context) rules.
+- `miniextendr-lint` — MXL301 checks unchecked FFI calls.

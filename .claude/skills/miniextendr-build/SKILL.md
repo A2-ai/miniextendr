@@ -391,7 +391,7 @@ Almost always one of:
   and the link-then-generate pipeline at a higher level.
 - `miniextendr-scaffolding` — minirextendr templates, doctor checks, and the
   `use_release_workflow()` helper for CI scaffolding.
-- `miniextendr-lint` — the MXL300 / MXL301 rules that `build.rs` enforces
+- `miniextendr-lint` — the MXL301 check for unchecked FFI calls
   during `cargo check`.
 - `miniextendr-getting-started` — end-user walkthrough of `bash ./configure &&
   R CMD INSTALL .`.

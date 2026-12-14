@@ -174,31 +174,26 @@ fn follows_mod_declarations() {
 }
 
 #[test]
-fn mxl300_rf_error_usage() {
+fn raw_error_binding_is_outside_the_framework() {
+    // A package can still declare the R symbol for a deliberate longjmp
+    // fixture (#1781). Neither the declaration nor the call needs an allow.
     let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
     fs::write(
-        src_dir.join("lib.rs"),
+        dir.path().join("lib.rs"),
         r#"
+        unsafe extern "C-unwind" {
+            fn Rf_error(fmt: *const std::ffi::c_char, ...) -> !;
+        }
         #[miniextendr]
-        pub fn bad_error() {
-            unsafe { Rf_error(c"oops".as_ptr()) };
+        pub fn trigger_error() {
+            unsafe { Rf_error(c"intentional".as_ptr()) };
         }
         "#,
     )
     .unwrap();
 
     let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL300"),
-        "expected MXL300 warning for direct Rf_error call, got: {:?}",
-        report.diagnostics
-    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
 
 #[test]

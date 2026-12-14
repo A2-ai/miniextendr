@@ -7,5 +7,5 @@
 drop_on_panic_with_move()
 }
 \description{
-Test that MsgOnDrop runs its destructor when an Rf_error (R longjmp) occurs.
+Trigger an R error that jumps past the local MsgOnDrop destructor.
 }
