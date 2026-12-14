@@ -81,6 +81,32 @@ pub fn create_large_par_events(n: i32) -> BuiltDataFrame {
     (&rows).into_dataframe_par().unwrap()
 }
 
+// The rows of `create_large_par_events`, moved into the owned sequential or
+// parallel fill.
+#[miniextendr(noexport)]
+pub fn create_large_owned_events(n: i32, parallel: bool) -> BuiltDataFrame {
+    let rows: Vec<ParEvent> = (0..n)
+        .map(|i| {
+            if i % 2 == 0 {
+                ParEvent::A {
+                    id: i,
+                    value: i as f64 * 0.5,
+                }
+            } else {
+                ParEvent::B {
+                    id: i,
+                    name: format!("evt_{i}"),
+                }
+            }
+        })
+        .collect();
+    if parallel {
+        rows.into_dataframe_par().unwrap()
+    } else {
+        rows.into_dataframe().unwrap()
+    }
+}
+
 // BorrowedObs has a skipped Rc and must fall back. BorrowedEvent shares
 // its rows and fills all aligned columns before flattening the children.
 #[miniextendr(noexport)]

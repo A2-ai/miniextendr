@@ -20,6 +20,20 @@ test_that("borrowed enum rows keep alternating character tags at 100,000 rows", 
   expect_equal(df$name[2], "evt_1")
 })
 
+test_that("owned enum rows keep alternating character tags at 100,000 rows", {
+  borrowed <- create_large_par_events(100000L)
+  for (parallel in c(FALSE, TRUE)) {
+    df <- miniextendr:::create_large_owned_events(100000L, parallel)
+    expect_equal(nrow(df), 100000L)
+    expect_identical(df$`_kind`, rep(c("A", "B"), 50000L))
+    expect_equal(df$value[1], 0)
+    expect_true(is.na(df$value[2]))
+    expect_true(is.na(df$name[1]))
+    expect_equal(df$name[2], "evt_1")
+    expect_identical(df, borrowed, info = paste("parallel:", parallel))
+  }
+})
+
 test_that("small borrowed frames and empty slices preserve their schema", {
   df <- create_large_par_points(100L)
   expect_equal(nrow(df), 100)
