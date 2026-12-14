@@ -736,9 +736,21 @@ let payload = RValue::List(vec![
 
 A tuple whose fields convert to `RValue` becomes an unnamed `RValue::List`,
 the same shape as the tuple's own `IntoR`: `RValue::from((1i32, "a"))` is
-`list(1L, "a")`.
+`list(1L, "a")`. To read an owned list, use `TryFrom` on a tuple of 1–12
+fields. Names are ignored. The length must match exactly. Every field,
+including a nested tuple, must implement `TryFrom<RValue, Error = SexpError>`.
+A single error reports the one-based positions of the failed fields and
+keeps their condition classes and data.
 
-It implements `TryFromSexp` and `IntoR`, preserves NA in its typed vector
+```rust
+use miniextendr_api::RValue;
+
+let value = RValue::from((1i32, "a"));
+let (count, label) = <(i32, String)>::try_from(value).unwrap();
+assert_eq!((count, label.as_str()), (1, "a"));
+```
+
+`RValue` implements `TryFromSexp` and `IntoR`, preserves NA in its typed vector
 variants, and is the representation used by structured condition `data =`
 payloads. It deliberately does not model closures, environments, language
 objects, S4 objects, external pointers, or ALTREP internals.

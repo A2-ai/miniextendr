@@ -11,6 +11,9 @@
 //! Tuples with 1–12 fields convert into unnamed [`RValue::List`] entries,
 //! recursively using each field's `Into<RValue>` implementation. This lets
 //! condition data carry a tuple without allocating in R or requiring `Debug`.
+//! The reverse conversion reads the list by position, ignoring names. Each
+//! field must implement `TryFrom<RValue, Error = SexpError>`. Invalid fields
+//! are reported together with one-based positions, as for `TryFromSexp`.
 //!
 //! The variants enumerate R's (finite, closed) data type system — vectors only,
 //! since R has no true scalars. NA is modelled with `Option` where R carries it
@@ -274,6 +277,39 @@ macro_rules! impl_tuple_rvalue {
         impl<$($T: Into<RValue>),+> From<($($T,)+)> for RValue {
             fn from(value: ($($T,)+)) -> Self {
                 Self::List(vec![$((None, value.$idx.into()),)+])
+            }
+        }
+
+        impl<$($T: TryFrom<RValue, Error = SexpError>),+> TryFrom<RValue> for ($($T,)+) {
+            type Error = SexpError;
+
+            fn try_from(value: RValue) -> Result<Self, Self::Error> {
+                let RValue::List(fields) = value else {
+                    return Err(wrong_type(SEXPTYPE::VECSXP, &value));
+                };
+                if fields.len() != $n {
+                    return Err(SexpError::Length(SexpLengthError {
+                        expected: $n,
+                        actual: fields.len(),
+                    }));
+                }
+
+                // Like TryFromSexp for tuples, read every field in order and
+                // preserve classed refusals. The length check covers each next().
+                let mut fields = fields.into_iter();
+                let mut errors = crate::from_r::ElementErrors::default();
+                let partial = ($(
+                    match $T::try_from(fields.next().unwrap().1) {
+                        Ok(field) => Some(field),
+                        Err(error) => {
+                            errors.push($idx, error);
+                            None
+                        }
+                    },
+                )+);
+                let partial = errors.into_result(partial, "element")?;
+                // No failure was recorded, so every field is present.
+                Ok(($(partial.$idx.unwrap(),)+))
             }
         }
     };
