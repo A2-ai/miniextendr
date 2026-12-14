@@ -934,21 +934,25 @@ impl TryCoerce<f64> for usize {
 
 use std::marker::PhantomData;
 
-/// Wrapper for values coerced from an R native type during conversion.
+/// Read a value through `R`'s [`TryFromSexp`](crate::TryFromSexp) implementation,
+/// then use [`TryCoerce`] to obtain the target `T`.
 ///
-/// This enables using non-native Rust types in collections read from R:
+/// Both parameters are explicit. For example, `Coerced<i32, bool>` reads
+/// a logical, while `Coerced<i32, f64>` reads a double. Choosing a default
+/// source for `i32` would silently select one input contract.
 ///
-/// ```ignore
-/// // Read a Vec of i64 from R integers (i32)
-/// let vec: Vec<Coerced<i64, i32>> = TryFromSexp::try_from_sexp(sexp)?;
+/// `Vec<Coerced<T, R>>` reads an atomic vector from the specified source
+/// (`i32`, `f64`, `u8`, `bool`, [`Rboolean`] or [`RLogical`](crate::RLogical))
+/// and reports all failing positions together.
 ///
-/// // Extract the values
-/// let i64_vec: Vec<i64> = vec.into_iter().map(Coerced::into_inner).collect();
 /// ```
+/// use miniextendr_api::prelude::*;
 ///
-/// The type parameters are:
-/// - `T`: The target Rust type you want
-/// - `R`: The R-native type to read and coerce from
+/// fn read(sexp: SEXP) -> Result<Vec<i64>, miniextendr_api::SexpError> {
+///     let values: Vec<Coerced<i64, i32>> = TryFromSexp::try_from_sexp(sexp)?;
+///     Ok(values.into_iter().map(Coerced::into_inner).collect())
+/// }
+/// ```
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Coerced<T, R> {
