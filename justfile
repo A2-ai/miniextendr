@@ -1143,23 +1143,15 @@ minirextendr-rcmdcheck:
     export MINIEXTENDR_LOCAL_PATH="$(pwd)"
     Rscript -e "rcmdcheck::rcmdcheck('minirextendr', args = c('--no-manual'), error_on = 'warning')"
 
-# Drives the gated testthat e2e tests in minirextendr/tests/testthat/test-templates.R
-# — including the #757/#775 standalone build → wrapper-gen → library() round-trip
-# — plus test-scaffold-smoke.R and test-monorepo-existing.R, by flipping the
-# MINIEXTENDR_RUN_E2E bypass so their skips do NOT skip_on_ci().
-# test-use-native.R exercises real C and C++ headers with bindgen and Countr.
-# MINIEXTENDR_LOCAL_PATH points the scaffolder at this checkout.
+# Test the CLI scaffold first, then the R scaffold and its installed exports
+# (#757, #775), vendoring, existing Rust projects and native headers.
+# MINIEXTENDR_RUN_E2E enables these tests on CI (#805). The standalone
+# vendoring test fetches miniextendr main over the network. The native
+# header tests need bindgen and Countr.
 #
-# Cold-compiles a Rust crate, runs autoconf, and (for the standalone test)
-# network-fetches + vendors miniextendr `main` via cargo-revendor — minutes per
-# run, network-dependent. NOT part of the per-PR suite; runs in the nightly /
-# label-gated CI job `r-roundtrip-e2e` (see .github/workflows/ci.yml). Requires
-# cargo, autoconf, R, and cargo-revendor on PATH; individual tests self-skip with
-# a clear reason if a tool is missing. See #775 / #805.
-#
-# Standalone round-trip regression (heavy; maintainer/nightly only)
+# The r-roundtrip-e2e job runs weekly, on dispatch or with the run-e2e label.
 [script("bash")]
-minirextendr-roundtrip:
+minirextendr-roundtrip: cli-scaffold-test
     export MINIEXTENDR_LOCAL_PATH="$(pwd)"
     export MINIEXTENDR_RUN_E2E=1
     Rscript scripts/r-test.R minirextendr 'templates|scaffold-smoke|monorepo-existing|use-native'
@@ -1753,6 +1745,12 @@ lock-shape-check:
 # Build the miniextendr CLI binary (with dev commands)
 cli-build *cargo_flags:
     cargo build -p miniextendr-cli --features dev {{cargo_flags}}
+
+# Exercise the compiled CLI's embedded templates in the weekly / run-e2e job (#1359).
+[doc("Create, build and load a package with the freshly built miniextendr CLI")]
+cli-scaffold-test: (cli-build "--locked" "--target-dir" "target")
+    MINIEXTENDR_CLI="{{justfile_directory()}}/target/debug/miniextendr{{ if os() == "windows" { ".exe" } else { "" } }}" \
+    MINIEXTENDR_RUN_E2E=1 just minirextendr-test '^cli-scaffold$'
 
 # Install the miniextendr CLI binary (with dev commands)
 cli-install *cargo_flags:
