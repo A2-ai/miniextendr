@@ -548,10 +548,9 @@ fn view_method_passes_missing_args_as_the_sentinel() {
 
 // region: TPIE `macro_rules!` contract
 
-/// The TPIE helper a trait emits takes the impl's `no_preconditions` as its
-/// last token and forwards it to the expansion input.
+/// The trait declaration forwards the implementing crate's method policies.
 #[test]
-fn tpie_macro_forwards_no_preconditions() {
+fn tpie_macro_forwards_method_policies() {
     let trait_item: ItemTrait = syn::parse_quote! {
         pub trait Scale {
             fn scaled(&self, k: f64) -> f64;
@@ -559,11 +558,11 @@ fn tpie_macro_forwards_no_preconditions() {
     };
     let out = generate_trait_abi(&trait_item).to_string();
     assert!(
-        out.contains("$ noexport : tt , $ no_preconditions : tt)"),
+        out.contains("$ noexport : tt , $ no_preconditions : tt , $ no_call : tt)"),
         "{out}"
     );
     assert!(
-        out.contains("no_preconditions = $ no_preconditions ;"),
+        out.contains("no_preconditions = $ no_preconditions ; no_call = $ no_call ;"),
         "{out}"
     );
 }

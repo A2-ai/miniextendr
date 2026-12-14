@@ -527,8 +527,8 @@ is the whole function's decision. `.call = FALSE` is the marker of a
 call-less condition that the transport already carries, so the Rust side
 needs nothing new.
 
-- It applies to standalone functions, S3 methods included. Class and trait
-  methods have no `call = ...` option (#1868).
+- It applies to free functions (including standalone S3 methods), individual
+  methods and whole inherent or trait impl blocks.
 - It has no marker: a `Call` / `CallerCall` parameter would have nothing to
   receive, so one next to `call = none` is a compile error, as are `call_arg`
   (`.call` names the call to report) and an `extern "C-unwind"` function
@@ -539,6 +539,51 @@ needs nothing new.
 
 Fixture pair: `no_call_verb` / `with_call_verb` and the `format` method of
 `mx_rec` in `rpkg/src/rust/s3_call_tests.rs`, verified by `test-s3-call.R`.
+
+### Omitting calls on class and trait methods
+
+Use `call = none` on an impl block for all its methods, including its
+constructor, static methods and inherited trait defaults. It also works
+on just one method. For example, these two blocks on the same type share
+a class but make separate choices about calls.
+
+```rust
+use miniextendr_api::{ExternalPtr, miniextendr};
+
+#[derive(ExternalPtr)]
+pub struct Score(i32);
+
+#[miniextendr]
+pub trait Limit {
+    fn limit(&self, n: i32) -> i32;
+}
+
+#[miniextendr(r6)]
+impl Score {
+    pub fn new(value: i32) -> Self { Self(value) }
+
+    #[miniextendr(call = none)]
+    pub fn check(&self) -> Result<(), String> {
+        if self.0 < 0 { Err("negative score".into()) } else { Ok(()) }
+    }
+}
+
+#[miniextendr(r6, call = none)]
+impl Limit for Score {
+    fn limit(&self, n: i32) -> i32 { self.0.min(n) }
+}
+```
+
+Here `Score$new("bad")` reports its call, while a negative score from
+`x$check()` and a bad argument to `Score$Limit$limit(x, n)` carry no call.
+An empty trait registration also accepts the block option. In an R6
+active binding the getter and setter each follow their own method.
+
+On impl methods the only accepted value is `none`. Leave `call` off both the
+block and method for ordinary dispatch attribution. To keep the call on
+one method, place the opt-out on the other methods individually or in a
+separate inherent impl block. The crate default applies to free functions
+only. A condition that supplies its own explicit call still uses it.
 
 ## Choosing the attribution: marker, attribute, crate default
 
@@ -597,8 +642,8 @@ functions only: an exported function's caller is arbitrary user code, so it
 keeps `wrapper`. `"wrapper"` and `"none"` apply to every standalone function.
 A per-item spelling beats the crate default; a `call = wrapper` on one entry
 point restores the wrapper's own call under a `"caller"` or `"none"` default.
-Class and trait methods are untouched by all three spellings (a marker on a
-method is a compile error) and always report their own call.
+Class and trait methods ignore the crate default. They can opt out with
+`call = none` on the impl or a method, and cannot take a marker.
 
 Two spellings on one function must agree. A `Call` parameter with
 `call = caller`, any marker with `call = none`, two markers, a `CallerCall`
@@ -613,12 +658,19 @@ and the crate default in `tests/cross-package/producer.pkg`
 
 ## Where this is emitted
 
-Every `.Call()` inside generated R wrappers puts the call slot first. Class and trait methods go through `DotCallBuilder` in `miniextendr-macros/src/r_wrapper_builder.rs`, which prepends `.call = sys.call()` (`.call = environment()` for an S3 class's methods, `with_call_attribution(CallAttribution::Generic)`; `.call = NULL` for the lambda frames below, `null_call_attribution()`). Standalone functions take the argument from `CallAttribution::dot_call_arg()` in the same file: `.call = sys.call()` for `wrapper`, `.call = .mx_call` for `caller`, `call_arg` and an S3 method with a `Call` parameter, `.call = environment()` for an S3 method (`for_s3_method`, resolved to the generic's call by `.miniextendr_frame_call()` when a condition is raised) and `.call = FALSE` for `none`. The C wrapper builder in `miniextendr-macros/src/c_wrapper_builder.rs` always declares `__miniextendr_call: SEXP` as the first parameter, so the convention is symmetric.
+Generated wrappers put the call slot first. Class and trait methods use
+`DotCallBuilder` in `miniextendr-macros/src/r_wrapper_builder.rs`. Its
+default is `.call = sys.call()`, with `environment()` for S3 dispatch
+and `NULL` in the lambda frames below. In all three cases `call = none`
+selects `.call = FALSE`. Standalone functions use the same
+`CallAttribution::dot_call_arg()` logic and can also pass `.mx_call` for
+`caller`, `call_arg` and an S3 method with a `Call` parameter.
+The C wrapper receives `__miniextendr_call: SEXP` as its first parameter.
 
 It applies uniformly to:
 
 - Standalone `#[miniextendr]` functions
-- All six class systems (R6, S3, S4, S7, Env, Vctrs) — constructors, instance methods, static methods, active bindings (the R6 finalizer and `deep_clone` pass `.call = NULL` instead, see below)
+- All six class systems (R6, S3, S4, S7, Env, Vctrs), including constructors, instance methods, static methods and active bindings
 - All trait implementations across all class systems
 - `match_arg` choices helper calls
 - Warnings and messages deferred from Rust, which carry the slot's call
@@ -631,7 +683,11 @@ It applies uniformly to:
 
 ## Where `.call = NULL` is used instead of `sys.call()`
 
-No attribute selects it. Five lambda dispatch sites cannot use `sys.call()` because the lambda is invoked by R6/S7 dispatch machinery, not by user code. `sys.call()` inside those lambdas would name the dispatch frame (e.g., `R6$finalize()`, `S7::prop_get()`), not the user's `obj$field` access. The generated `.Call()` instead passes `.call = NULL`. The raise helper's fallback, `if (isFALSE(.val$call)) NULL else if (is.null(.val$call)) .call_default else .val$call` with the wrapper's `sys.call()` as `.call_default` (`condition_check_lines`), then surfaces the nearest meaningful frame. (`FALSE` is the marker of a condition raised with `call = none`, which keeps no call at all; see [Conditions without a call](CONDITIONS.md#conditions-without-a-call).)
+Five lambda dispatch sites normally pass `.call = NULL`. A `sys.call()`
+inside one would name an internal R6 or S7 dispatch frame. Each of these
+lambdas also passes `NULL` as the raise helper's fallback. With
+`call = none`, it instead passes the explicit `FALSE` marker in the slot
+and keeps the `NULL` fallback.
 
 The five sites are:
 
@@ -641,7 +697,8 @@ The five sites are:
 4. **S7 property getter** — `getter = function(self) .Call(C_mypkg_Type__get_prop, .call = NULL, self@.ptr)`
 5. **S7 property setter** — `setter = function(self, value) { .Call(C_mypkg_Type__set_prop, .call = NULL, self@.ptr, value); self }`
 
-This is implemented via `DotCallBuilder::null_call_attribution()` in `miniextendr-macros/src/r_wrapper_builder.rs`. The C wrapper still receives `__miniextendr_call: SEXP` (it always does) and gets `R_NilValue`; `make_rust_condition_value` stores it, and the raise helper's `.call_default` fallback (the wrapper's `sys.call()`) recovers the user's frame.
+`DotCallBuilder::with_lambda_call_attribution` handles these slots in
+`miniextendr-macros/src/r_wrapper_builder.rs`.
 
 ## Reproducing the transcript
 

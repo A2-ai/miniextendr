@@ -1452,13 +1452,13 @@ The wrapper passes `.call = FALSE`, the marker above, into `.Call()`, so an
 arrive call-less through the transport that already exists, and it hands
 `NULL` to its own checks (type and length guards, `no_na`, `inherits`,
 `not_inherits`, `match_arg` / `choices`), which a failed Rust conversion
-shares. The option applies to standalone functions, S3 methods
-(`s3(generic = ..., class = ...)`) included; it has no marker type, so a
-`Call` / `CallerCall` parameter next to it is a compile error, as are
-`call_arg` and an `extern "C-unwind"` function. A crate default,
-`call_attribution = "none"` in `Cargo.toml`, applies it to every free
-function, and a per-item `call = wrapper` restores the call on one. Details:
-[CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md#no-call-at-all-none).
+shares. Use `call = none` on a free function, a class or trait method, or
+an entire impl block. It also suppresses the generic's call on S3 methods.
+Only free functions use the `call_attribution = "none"` crate default or
+accept `call = wrapper` to restore the call on one item. Combining
+`call = none` with a `Call` or `CallerCall` parameter, `call_arg` or an
+`extern "C-unwind"` function is a compile error. See
+[Call attribution](CALL_ATTRIBUTION.md#no-call-at-all-none).
 
 ## Conditions with a given call
 

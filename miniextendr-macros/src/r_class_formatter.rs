@@ -443,11 +443,9 @@ pub struct MethodContext<'a> {
     /// parameter's, above the crate default (see
     /// `build_method_precondition_checks`).
     pub impl_preconditions: Option<bool>,
-    /// The call the method's conditions report (`CallAttribution`): the
-    /// method's own `sys.call()` by default; an S3 method's generator sets
-    /// `CallAttribution::Generic`, the frame resolved to the generic's call
-    /// on a raise (#1851). It decides the `.call` of `instance_call`, the
-    /// call the R-side checks raise with and the raise fallback.
+    /// The call for the Rust slot, R guards and raise fallback. A method
+    /// reports its own call by default, the generic's call on S3 dispatch,
+    /// or no call under `call = none`.
     pub call_attribution: crate::r_wrapper_builder::CallAttribution,
 }
 
@@ -482,7 +480,7 @@ impl<'a> MethodContext<'a> {
             params,
             args,
             impl_preconditions: None,
-            call_attribution: crate::r_wrapper_builder::CallAttribution::Wrapper,
+            call_attribution: method.call_attribution(),
         }
     }
 
@@ -506,14 +504,24 @@ impl<'a> MethodContext<'a> {
         self
     }
 
-    /// Set the call the method's conditions report (see
-    /// [`MethodContext::call_attribution`]).
-    pub fn with_call_attribution(
-        mut self,
-        call_attribution: crate::r_wrapper_builder::CallAttribution,
-    ) -> Self {
-        self.call_attribution = call_attribution;
+    /// Report an S3 generic's call unless this method suppresses calls.
+    pub fn with_s3_dispatch(mut self) -> Self {
+        self.call_attribution = self.call_attribution.for_s3_method(false);
         self
+    }
+
+    /// Keep a method's return handling in sync with its call slot.
+    pub fn return_builder(&self, call: String) -> crate::MethodReturnBuilder {
+        crate::MethodReturnBuilder::new(call)
+            .with_raise_default(self.call_attribution.raise_default())
+    }
+
+    /// Constructors check for a transported condition before wrapping the value.
+    pub fn condition_check_lines(&self, indent: &str) -> Vec<String> {
+        crate::method_return_builder::condition_check_lines_with_default(
+            indent,
+            self.call_attribution.raise_default(),
+        )
     }
 
     /// Build the R-param-name → `@param` text map for this method's
@@ -553,11 +561,15 @@ impl<'a> MethodContext<'a> {
         )
     }
 
+    /// A regular method or S7 converter, before inserting its arguments.
+    pub fn dot_call_builder(&self) -> crate::r_wrapper_builder::DotCallBuilder {
+        crate::r_wrapper_builder::DotCallBuilder::new(&self.c_ident)
+            .with_call_attribution(self.call_attribution)
+    }
+
     /// Build the `.Call()` expression for a static/constructor call.
     pub fn static_call(&self) -> String {
-        crate::r_wrapper_builder::DotCallBuilder::new(&self.c_ident)
-            .with_args_str(&self.args)
-            .build()
+        self.dot_call_builder().with_args_str(&self.args).build()
     }
 
     /// Build the `.Call()` expression for an instance method with `self` as ptr.
@@ -565,20 +577,17 @@ impl<'a> MethodContext<'a> {
     /// The `self_expr` is typically "self", "private$.ptr", "x", "x@ptr", or "x@.ptr".
     /// The `.call` is the context's [`MethodContext::call_attribution`].
     pub fn instance_call(&self, self_expr: &str) -> String {
-        crate::r_wrapper_builder::DotCallBuilder::new(&self.c_ident)
-            .with_call_attribution(self.call_attribution)
+        self.dot_call_builder()
             .with_self(self_expr)
             .with_args_str(&self.args)
             .build()
     }
 
-    /// Like [`instance_call`](Self::instance_call) but passes `.call = NULL`.
-    ///
-    /// Use for lambda dispatch sites (S7 property getter/setter) where
-    /// `sys.call()` names the S7 dispatch frame, not the user's call.
-    pub fn instance_call_null_attr(&self, self_expr: &str) -> String {
+    /// S7 property lambdas normally pass `NULL` to avoid naming an
+    /// internal dispatch frame. An explicit `call = none` still wins.
+    pub fn instance_lambda_call(&self, self_expr: &str) -> String {
         crate::r_wrapper_builder::DotCallBuilder::new(&self.c_ident)
-            .null_call_attribution()
+            .with_lambda_call_attribution(self.call_attribution)
             .with_self(self_expr)
             .with_args_str(&self.args)
             .build()

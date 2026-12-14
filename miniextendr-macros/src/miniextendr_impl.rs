@@ -814,6 +814,8 @@ pub struct MethodAttrs {
     /// `preconditions(p)` / `no_preconditions(p)` land in
     /// [`Self::per_param`].
     pub preconditions: Option<bool>,
+    /// Omit the call for this method, by its own or its impl's `call = none`.
+    pub no_call: bool,
     /// Enable RNG state management (GetRNGstate/PutRNGstate)
     pub rng: bool,
     /// `typed_list!(...)` spec from `#[miniextendr(dots = typed_list!(...))]` on
@@ -1087,6 +1089,8 @@ pub struct ImplAttrs {
     /// (`crate::r_preconditions::resolve_type_checks`).
     pub preconditions: Option<bool>,
     // endregion
+    /// `call = none` applies to the methods in this block only.
+    pub no_call: bool,
     /// Mark class as internal: adds `@keywords internal`, suppresses `@export`.
     pub internal: bool,
     /// Suppress `@export` without adding `@keywords internal`.
@@ -1106,7 +1110,7 @@ const CLASS_SETTING_TAGS: [&str; 2] = ["noRd", "keywords internal"];
 /// bare and the `key = value` forms.
 const IMPL_OPTIONS_HELP: &str = "env, env(...), r6, r6(...), s3, s3(...), s4, s4(...), s7, \
      s7(...), vctrs, vctrs(...) (class system), class = \"...\" (R class name), \
-     blanket, strict, no_strict, preconditions, no_preconditions, internal, noexport";
+     blanket, strict, no_strict, preconditions, no_preconditions, call = none, internal, noexport";
 
 impl syn::parse::Parse for ImplAttrs {
     /// Parses `#[miniextendr(...)]` impl-level options.
@@ -1135,13 +1139,14 @@ impl syn::parse::Parse for ImplAttrs {
         let mut fallback_names: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut strict: Option<bool> = None;
         let mut preconditions: Option<bool> = None;
+        let mut no_call = false;
         let mut internal = false;
         let mut noexport = false;
         let mut blanket = false;
 
         // Parse attributes. The first identifier can be either:
         // - A class system (env, r6, s3, s4, s7, vctrs)
-        // - A key in a key=value pair (class)
+        // - A key in a key=value pair (class, call)
         //
         // Valid formats:
         // - #[miniextendr]
@@ -1157,6 +1162,7 @@ impl syn::parse::Parse for ImplAttrs {
             if input.peek(syn::Token![=]) {
                 let _: syn::Token![=] = input.parse()?;
                 match ident_str.as_str() {
+                    "call" => crate::miniextendr_fn::parse_method_call(input, &mut no_call)?,
                     "class" => {
                         let value: syn::LitStr = input.parse()?;
                         let name = value.value();
@@ -1614,6 +1620,7 @@ impl syn::parse::Parse for ImplAttrs {
             strict: strict.unwrap_or(cfg!(feature = "strict-default")),
             method_coerce_default: cfg!(feature = "coerce-default"),
             preconditions,
+            no_call,
             internal,
             noexport,
             blanket,
@@ -1622,6 +1629,10 @@ impl syn::parse::Parse for ImplAttrs {
 }
 
 impl ParsedMethod {
+    pub fn call_attribution(&self) -> crate::r_wrapper_builder::CallAttribution {
+        crate::r_wrapper_builder::CallAttribution::for_method(self.method_attrs.no_call)
+    }
+
     /// Validate method attributes for the given class system.
     /// Returns an error if unsupported attributes are used.
     fn validate_method_attrs(
@@ -1886,11 +1897,7 @@ impl ParsedMethod {
                             crate::miniextendr_fn::validate_postfix(&val, &value)?;
                             method_attrs.postfix = Some(val);
                         } else if inner.path.is_ident("call") {
-                            return Err(inner.error(
-                                "`call = caller` is only supported on standalone `#[miniextendr]` \
-                                 functions (the internal-entry-point pattern); class methods keep \
-                                 their own call attribution",
-                            ));
+                            crate::miniextendr_fn::parse_method_call(inner.value()?, &mut method_attrs.no_call)?;
                         } else if inner.path.is_ident("r_entry") {
                             let _: syn::Token![=] = inner.input.parse()?;
                             let value: syn::LitStr = inner.input.parse()?;
@@ -2219,11 +2226,7 @@ impl ParsedMethod {
                     crate::miniextendr_fn::validate_postfix(&val, &value)?;
                     method_attrs.postfix = Some(val);
                 } else if meta.path.is_ident("call") {
-                    return Err(meta.error(
-                        "`call = caller` is only supported on standalone `#[miniextendr]` \
-                         functions (the internal-entry-point pattern); class methods keep \
-                         their own call attribution",
-                    ));
+                    crate::miniextendr_fn::parse_method_call(meta.value()?, &mut method_attrs.no_call)?;
                 } else if meta.path.is_ident("r_entry") {
                     let _: syn::Token![=] = meta.input.parse()?;
                     let value: syn::LitStr = meta.input.parse()?;
@@ -2297,7 +2300,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, preconditions, no_preconditions, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -3165,6 +3168,7 @@ impl ParsedImpl {
             if let syn::ImplItem::Fn(fn_item) = item {
                 let mut method =
                     ParsedMethod::from_impl_item(fn_item, class_page, attrs.method_coerce_default)?;
+                method.method_attrs.no_call |= attrs.no_call;
                 crate::s7_conversion::configure(
                     &mut method,
                     fn_item,
@@ -4627,7 +4631,8 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
         // Build the .Call() invocation
         let call = ctx.instance_call("x");
         let strategy = crate::ReturnStrategy::for_method(method);
-        let return_builder = crate::MethodReturnBuilder::new(call)
+        let return_builder = ctx
+            .return_builder(call)
             .with_strategy(strategy)
             .with_invisible(method.is_invisible())
             .with_class_name(class_name.clone())

@@ -628,8 +628,9 @@ the wrapper's caller, which is only meaningful for a package-internal entry
 point` (add `noexport` / `internal`, as for `call = caller`),
 `per-parameter options (...) do not apply to a Call parameter` (it is bound
 from the call slot, not from an R argument) and `Call / CallerCall parameters
-are supported on standalone #[miniextendr] functions only` (class and trait
-methods keep the wrapper's own call).
+are supported on standalone #[miniextendr] functions only`. A class or trait
+method can use `call = none` on itself or its impl to suppress the call.
+For normal dispatch attribution, omit `call` on both.
 
 ### "`Quoted` / `Quosure` must be the parameter's whole type, or the type argument of `Missing<..>`"
 

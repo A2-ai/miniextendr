@@ -140,9 +140,8 @@ pub(super) struct TraitMethodContext<'a> {
     /// the crate default and the feature folded in), below the method's own
     /// and each parameter's.
     pub(super) impl_preconditions: Option<bool>,
-    /// The call the method's conditions report, as on
-    /// `MethodContext::call_attribution`: the method's own `sys.call()` by
-    /// default, `CallAttribution::Generic` for the S3 generator (#1851).
+    /// As on inherent methods, `call = none` overrides normal attribution,
+    /// including S3 dispatch.
     pub(super) call_attribution: crate::r_wrapper_builder::CallAttribution,
 }
 
@@ -183,7 +182,7 @@ impl<'a> TraitMethodContext<'a> {
             params,
             args,
             impl_preconditions: None,
-            call_attribution: crate::r_wrapper_builder::CallAttribution::Wrapper,
+            call_attribution: crate::r_wrapper_builder::CallAttribution::for_method(method.no_call),
         }
     }
 
@@ -194,13 +193,9 @@ impl<'a> TraitMethodContext<'a> {
         self
     }
 
-    /// Set the call the method's conditions report; the twin of
-    /// `MethodContext::with_call_attribution`.
-    pub(super) fn with_call_attribution(
-        mut self,
-        call_attribution: crate::r_wrapper_builder::CallAttribution,
-    ) -> Self {
-        self.call_attribution = call_attribution;
+    /// Report the generic's call unless the method suppresses calls.
+    pub(super) fn with_s3_dispatch(mut self) -> Self {
+        self.call_attribution = self.call_attribution.for_s3_method(false);
         self
     }
 
@@ -290,6 +285,7 @@ impl<'a> TraitMethodContext<'a> {
     /// Build the `.Call()` expression for a static (non-receiver) trait method.
     pub(super) fn static_call(&self) -> String {
         crate::r_wrapper_builder::DotCallBuilder::new(&self.c_ident)
+            .with_call_attribution(self.call_attribution)
             .with_args_str(&self.args)
             .build()
     }
