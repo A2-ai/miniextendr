@@ -1201,6 +1201,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // `CallerCall` marker from the C wrapper's `__miniextendr_call` slot (the
     // R wrapper's `.call = ...` argument, so a `CallerCall` sees `.mx_call`),
     // the RNG guard from the `rng` wrapper.
+    let call_slot = crate::naming::call_slot_ident();
     let rust_inputs: Vec<proc_macro2::TokenStream> = all_inputs
         .iter()
         .filter_map(|arg| {
@@ -1213,10 +1214,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 }
                 return Some(match crate::type_inspect::call_marker(&pt.ty) {
                     Some(r_wrapper_builder::CallAttribution::Caller) => quote::quote! {
-                        ::miniextendr_api::CallerCall::__mx_from_sexp(__miniextendr_call)
+                        ::miniextendr_api::CallerCall::__mx_from_sexp(#call_slot)
                     },
                     Some(_) => quote::quote! {
-                        ::miniextendr_api::Call::__mx_from_sexp(__miniextendr_call)
+                        ::miniextendr_api::Call::__mx_from_sexp(#call_slot)
                     },
                     None => quote::quote! { #ident },
                 });
