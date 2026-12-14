@@ -15,6 +15,10 @@ fn the_class_name_leaves_out_the_version_and_the_module_path() {
         class_name_of("mypkg@1.2.0::mypkg::std::vec::Vec<other::Item>"),
         "miniextendr_saved:mypkg::Vec<other::Item>"
     );
+    assert_eq!(
+        class_name_of("mypkg@1.2.0::mypkg::m :: W<other :: Item>"),
+        class_name_of("mypkg@1.2.0::mypkg::W<other::Item>")
+    );
 }
 
 #[test]

@@ -340,8 +340,13 @@ fn saved_identity(id: &str) -> Option<(&str, &str, &str)> {
     };
     // Only strip the outer path. Generic arguments such as `Vec<m::Item>`
     // belong to the type name itself, including any path separators.
-    let outer = path.split(['<', '[', '(']).next().unwrap();
-    let name = outer.rfind("::").map_or(path, |at| &path[at + 2..]);
+    let outer = path
+        .split_once(['<', '[', '('])
+        .map_or(path, |(outer, _)| outer);
+    // impl_typed_external! preserves token spacing in IDs such as m :: W<T>.
+    let name = outer
+        .rfind("::")
+        .map_or(path, |at| path[at + 2..].trim_start());
     Some((crate_name, version, name))
 }
 

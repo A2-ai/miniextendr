@@ -233,7 +233,12 @@ impl<T: TypedExternal> AltVec for Carrier<T> {
 /// without a version is used whole.
 fn class_name_of(id: &str) -> String {
     match saved_identity(id) {
-        Some((crate_name, _, name)) => format!("miniextendr_saved:{crate_name}::{name}"),
+        Some((crate_name, _, name)) => {
+            // Normalize nested paths only in the carrier name. Keep the
+            // existing display and diagnostic IDs of impl_typed_external!.
+            let name = name.replace(" :: ", "::");
+            format!("miniextendr_saved:{crate_name}::{name}")
+        }
         None => format!("miniextendr_saved:{id}"),
     }
 }

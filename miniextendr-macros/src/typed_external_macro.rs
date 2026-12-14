@@ -86,7 +86,7 @@ pub(crate) fn snapshot_registration(ty: &syn::Type) -> TokenStream {
 /// instead, with its own name for this monomorphization.
 pub(crate) fn register_external_snapshot(ty: &syn::Type) -> TokenStream {
     let probe = snapshot_probe(quote::quote!(#ty));
-    let name = type_display(ty);
+    let name = crate::type_inspect::type_display(ty);
     registration(
         ty,
         quote::quote! {
@@ -101,16 +101,6 @@ pub(crate) fn register_external_snapshot(ty: &syn::Type) -> TokenStream {
     )
 }
 
-fn type_display(ty: &syn::Type) -> String {
-    quote::quote!(#ty)
-        .to_string()
-        .replace(" :: ", "::")
-        .replace(" < ", "<")
-        .replace(" > ", ">")
-        .replace("< ", "<")
-        .replace(" >", ">")
-}
-
 /// Implementation of `impl_typed_external!`.
 ///
 /// Accepts a concrete type path with generic arguments filled in
@@ -123,7 +113,14 @@ pub fn impl_typed_external(input: TokenStream) -> syn::Result<TokenStream> {
     // Parse the input as a Type (supports paths with generic args)
     let ty: syn::Type = syn::parse2(input)?;
 
-    let type_display = type_display(&ty);
+    // Keep the existing display and TYPE_ID_CSTR, including spacing around
+    // path separators. The carrier normalizes its own lookup name.
+    let type_display = quote::quote!(#ty)
+        .to_string()
+        .replace(" < ", "<")
+        .replace(" > ", ">")
+        .replace("< ", "<")
+        .replace(" >", ">");
     let snapshot = snapshot_method();
     let register = snapshot_registration(&ty);
 

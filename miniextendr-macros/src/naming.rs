@@ -353,29 +353,34 @@ pub(crate) fn altrep_reg_fn_ident(ident: &syn::Ident) -> syn::Ident {
 /// `__mx_snapshot_reg_<crate>_<Ident>_<hash>` — the registration fn of an
 /// `ExternalPtr` type's carrier class (#2186).
 ///
-/// Two types in distinct modules can share a name, and a macro can emit
-/// several monomorphizations at one span. Hash both the concrete type and
-/// its site, excluding the build directory (host and webR differ there).
+/// Hash the site, excluding the build directory (host and webR differ
+/// there). A macro can emit several monomorphizations at one span.
 pub(crate) fn snapshot_reg_fn_ident(ty: &syn::Type) -> syn::Ident {
     use syn::spanned::Spanned;
-    let prefix = crate_prefix();
     let span = ty.span();
     let file = span.file();
     let file = file.rsplit(['/', '\\']).next().unwrap_or(&file);
     let start = span.start();
-    let site = format!(
-        "{file}:{}:{}:{}",
-        start.line,
-        start.column,
-        quote::quote!(#ty)
-    );
+    snapshot_reg_fn_at(ty, file, start.line, start.column)
+}
+
+fn snapshot_reg_fn_at(ty: &syn::Type, file: &str, line: usize, column: usize) -> syn::Ident {
+    let prefix = crate_prefix();
+    let mut site = format!("{file}:{line}:{column}");
+    // Keep existing derive symbols in webR registries byte-for-byte.
+    // Qualified and generic types also need their full spelling.
+    if !matches!(ty, syn::Type::Path(path) if path.path.get_ident().is_some()) {
+        site.push(':');
+        site.push_str(&crate::type_inspect::type_display(ty));
+    }
     let hash = site.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     });
     let ident = match ty {
-        syn::Type::Path(path) => ident_name(&path.path.segments.last().unwrap().ident),
-        _ => "type".to_owned(),
-    };
+        syn::Type::Path(path) => path.path.segments.last().map(|seg| ident_name(&seg.ident)),
+        _ => None,
+    }
+    .unwrap_or_else(|| "type".to_owned());
     quote::format_ident!("__mx_snapshot_reg_{prefix}_{ident}_{hash:016x}")
 }
 
