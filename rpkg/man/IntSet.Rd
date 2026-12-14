@@ -43,5 +43,7 @@ Elements are cloned from the collection.
 
 \code{IntSet$RToVec$len()}: Get the number of elements in the collection.
 
+Raises an R error if the length exceeds \code{i64::MAX}.
+
 \code{IntSet$RToVec$is_empty()}: Check if the collection is empty.
 }

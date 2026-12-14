@@ -201,6 +201,23 @@ fn test_riterator_size_hint() {
 }
 
 #[test]
+fn iterator_count_reports_overflow_as_a_condition() {
+    assert_eq!(increment_count(i64::MAX - 1), i64::MAX);
+    let payload = std::panic::catch_unwind(|| increment_count(i64::MAX)).unwrap_err();
+    let error = payload.downcast::<crate::condition::RCondition>().unwrap();
+    assert_eq!(error.kind, crate::condition::ConditionKind::Error);
+    assert_eq!(error.message, "iterator count exceeds i64::MAX");
+}
+
+#[test]
+fn refcell_count_consumes_only_remaining_items() {
+    let it = std::cell::RefCell::new(0..4);
+    assert_eq!(it.next().0, Some(0));
+    assert_eq!(it.count(), 3);
+    assert_eq!(it.count(), 0);
+}
+
+#[test]
 fn test_riterator_count() {
     let it = TestIter::new(vec![1, 2, 3, 4, 5]);
     assert_eq!(it.count(), 5);
@@ -356,6 +373,20 @@ fn test_rtovec_vec() {
     assert_eq!(v.r_to_vec(), vec![1, 2, 3]);
     assert_eq!(v.r_len(), 3);
     assert!(!v.r_is_empty());
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn rtovec_distinguishes_the_largest_length_from_overflow() {
+    // Zero-sized elements let us check the boundary without a large allocation.
+    let max = usize::try_from(i64::MAX).unwrap();
+    let it = std::cell::RefCell::new(std::iter::repeat_n((), max + 1));
+    assert_eq!(it.size_hint(), (i64::MAX, None));
+    assert_eq!(vec![(); max].r_len(), i64::MAX);
+    let payload = std::panic::catch_unwind(|| vec![(); max + 1].r_len()).unwrap_err();
+    let error = payload.downcast::<crate::condition::RCondition>().unwrap();
+    assert_eq!(error.kind, crate::condition::ConditionKind::Error);
+    assert_eq!(error.message, "collection length exceeds i64::MAX");
 }
 
 #[test]
