@@ -18,6 +18,15 @@ use crate::sys::{
 #[allow(non_camel_case_types)]
 /// R's extended vector length type (`R_xlen_t`).
 pub type R_xlen_t = isize;
+
+// Rinternals.h defines R_XLEN_T_MAX as 2^52 with long-vector support
+// and INT_MAX on 32-bit R.
+pub(crate) const R_XLEN_T_MAX: u64 = if usize::BITS > 32 {
+    1 << 52
+} else {
+    i32::MAX as u64
+};
+
 /// R byte element type used by `RAWSXP`.
 pub type Rbyte = ::std::os::raw::c_uchar;
 

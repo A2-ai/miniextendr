@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use crate::sexp_types::R_XLEN_T_MAX;
 use crate::{IsNA, RLogical, Rcomplex, SEXP};
 
 use super::{
@@ -653,14 +654,6 @@ impl AltrepSerialize for Range<f64> {
 // endregion
 
 // region: Built-in implementations for Range types
-
-// Rinternals.h defines R_XLEN_T_MAX as 2^52 with long-vector support
-// and INT_MAX on 32-bit R. A lazy range can exceed it without allocating.
-const R_XLEN_T_MAX: u64 = if usize::BITS > 32 {
-    1 << 52
-} else {
-    i32::MAX as u64
-};
 
 impl AltrepLen for Range<i32> {
     fn altrep_len(&self) -> usize {

@@ -255,7 +255,27 @@ pub mod json_string;
 mod robject;
 pub mod rvalue_ser;
 mod ser;
+#[cfg(test)]
+mod tests;
 mod traits;
+
+/// A Serialize implementation can declare a length without allocating anything
+/// (for example a sequence of zero-sized values). Reject impossible R lengths
+/// and follow serde's cautious reservation of at most 1 MiB per buffer. The
+/// buffers grow normally as elements arrive.
+fn container_capacity<T>(len: usize) -> Result<usize, RSerdeError> {
+    if len as u64 > crate::sexp_types::R_XLEN_T_MAX {
+        return Err(RSerdeError::Overflow {
+            from: "container length",
+            to: "R_xlen_t",
+        });
+    }
+    Ok(len.min((1024 * 1024) / size_of::<T>().max(1)))
+}
+
+fn container_vec<T>(len: usize) -> Result<Vec<T>, RSerdeError> {
+    Ok(Vec::with_capacity(container_capacity::<T>(len)?))
+}
 
 /// A vector of length one and a scalar look identical once serialized.
 /// Record a nested vector on its immediate sequence while the serializer
