@@ -50,6 +50,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@nightly
 
+      # ci.yml's "Rustdoc (nightly, as the Pages build runs it)" runs this command
+      # and the rpkg one below on every pull request that touches Rust. Change
+      # the flags or the commands in both places.
       - name: Build rustdoc (workspace crates)
         env:
           RUSTFLAGS: --cfg=docsrs

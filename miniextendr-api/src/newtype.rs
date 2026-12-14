@@ -118,8 +118,8 @@
 //!   `MatchArg` would overlap the reference case, since a downstream crate
 //!   can implement either trait on `&LocalType` (#844, #2367).
 //!
-//! `Vec<Option<T>>` uses [`IntoROptionVecElement`](crate::newtype::IntoROptionVecElement)
-//! to forward newtypes and factors to their inner vector. A concrete impl from
+//! `Vec<Option<T>>` uses [`IntoROptionVecElement`] to forward newtypes and
+//! factors to their inner vector. A concrete impl from
 //! `#[derive(ExternalPtr)]` builds a list of pointers with `NULL` for missing
 //! elements (#1374).
 //!
