@@ -136,20 +136,22 @@ green `CI Success` therefore means only that nothing which ran failed:
   and run every path-filtered job.
 - **R versions.** R CMD check / Linux checks R 4.4 on every run, and the
   CRAN-like check covers the current release (it replaced a `release` leg that
-  ran the same check, #2343). Pushes, tags, the schedule and dispatched runs
-  add oldrel and devel. On a pull request, a label named after an R version
-  alias (`oldrel` or `oldrel/N`, `devel`, `next`) adds that leg, and `full-ci`
-  adds oldrel and devel. The devel and next legs may fail without failing the run.
-- **Label-gated jobs.** On a pull request, the three `MALLOC_CHECK_` rounds
-  in R tests / Linux need `heap-check`; other events run them. The GC-stress
-  shards run on matching R changes with the `gc-stress` label on a PR.
-  A dispatched release run exercises all six shards. See
-  [GCTORTURE_TESTING.md](GCTORTURE_TESTING.md#how-ci-runs-the-gctorture-tests-opt-in-per-pr).
+  ran the same check, #2343). Tags, the schedule and dispatched runs add
+  oldrel and devel. On a pull request, a label named after an R version
+  alias (`oldrel` or `oldrel/N`, `devel`, `next`) adds that leg. `full-ci` adds
+  only oldrel and devel. The devel and next legs may fail without failing the run.
+- **Heap and GC checks.** The three `MALLOC_CHECK_` rounds in R tests / Linux
+  run on `v*` tags, the weekly schedule, manual dispatch and pull requests
+  labeled `heap-check`. The six GC-stress shards run on `v*` tags, the weekly
+  schedule, manual dispatch and R changes on PRs labeled `gc-stress`.
+  Ordinary pushes to `main` skip both checks.
+  See [GCTORTURE_TESTING.md](GCTORTURE_TESTING.md#how-ci-runs-the-gctorture-tests-opt-in-per-pr).
   A job that runs and fails blocks `CI Success`.
 - **Cancellation.** A new push to a pull request cancels the superseded run. A
   run for a push to `main` is never cancelled once it starts, but while it
   runs only the newest waiting run is kept, so a burst of merges does not get
-  one run per commit.
+  one run per commit. Scheduled and manual runs each get their own
+  concurrency group so a push cannot displace a waiting release check.
 
 ### Check the Pages build before merging
 
@@ -170,7 +172,7 @@ dispatch. The `full-ci` label controls R versions and does not run Pages.
 | CRAN-like check (inside `CI Success`) | Blocking when R inputs change. It is also the current-release-R check. Like every R CMD check job except Windows, it fails on a NOTE as well as a WARNING. | Blocking for every `rpkg` release. It builds the vendored source tarball and checks the tarball with `--as-cran`. |
 | Docs Link Check (inside `CI Success`) | Blocking when docs inputs change. | Blocking when the release changes docs. `just site-check` runs it locally. |
 | Docs Examples Check (inside `CI Success`) | Blocking when docs/rustdoc inputs change. Compiles the marked examples in docs and end-user skills. | Blocking on the dispatched release run. |
-| webR (`webr.yml`, not in `CI Success`) | Triggers only on pull requests and pushes that touch its paths (framework crates, `rpkg`, `minirextendr`, the cross-package and webR test fixtures, the webR Dockerfiles, Cargo manifests). On a pull request, every job except `pin-lockstep` also needs the `webr` label; apply it when the PR touches wasm-specific code (see [WEBR.md](WEBR.md#ci)). A labeled run must pass. Pushes to `main` run it in full. | Blocking when the release changes webR-covered paths: dispatch it and require every job, including the tier-2 install and the tier-3 session. |
+| webR (`webr.yml`, not in `CI Success`) | On matching paths, PRs check the image pins and pushes to `main` also run both wasm32 checks. Apply `webr` when a PR touches wasm-specific code (see [WEBR.md](WEBR.md#ci)). A labeled run must pass. Weekly runs, `v*` tags and dispatch run every job. | Blocking when the release changes webR-covered paths: dispatch it and require every job, including the tier-2 install and the tier-3 session. |
 | macOS R CMD check, arm64 and x86_64 (`ci.yml`, not in `CI Success`) | Never runs on pull requests or pushes; schedule and dispatch only. | Blocking for every `rpkg` release: both rows of the dispatched release run. |
 | Feature runtime legs (`ci.yml`, not in `CI Success`) | Schedule and dispatch only. | Conditional: blocking when feature selection or code generation changed. They run in the dispatched release run. |
 | Feature combos (`ci.yml`, not in `CI Success`) | Schedule only; dispatch does not run it. | Conditional, on the same changes: run `just check-features` locally. |

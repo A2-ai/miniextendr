@@ -207,14 +207,23 @@ just devtools-test-stress gc-stress-fixtures  # FILTER is positional
 or use the per-function harness above for a faster loop.
 
 Only the sharded `r-stress-tests` job and the manual full sweep set
-`MINIEXTENDR_STRESS`. The shards run on matching R changes; scheduled and dispatched runs bypass that path filter. On a pull request it
-runs **only when the PR carries the `gc-stress` label** (the same opt-in shape as `heap-check`
-for the MALLOC_CHECK_ rounds). Label a PR that adds or changes a path holding
-SEXPs across allocations — `Vec<SEXP>`, sidecar fields, generic-list buffers,
-a new `gc_stress_*` fixture — and re-label after a force-push if the label was
-removed. An unlabeled PR skips the job, and a skipped job passes `ci-success`;
-a labeled PR whose shards fail blocks the merge. CI reads the current PR labels when a run starts, including when a PR is
-opened with an opt-in label. Changing an unrelated label lets the running checks finish.
+`MINIEXTENDR_STRESS`. All six shards run on the weekly schedule (Saturday
+at 06:00 UTC), `v*` release tags and manual dispatch. On a pull request,
+they require both an R input change and the **`gc-stress` label**.
+Ordinary pushes to `main` skip the shards.
+Label a PR that adds or changes a path holding SEXPs across allocations
+(`Vec<SEXP>`, sidecar fields, generic-list buffers, a new `gc_stress_*`
+fixture) and re-label after a force-push if the label was removed.
+CI reads the current labels at the start of each PR run. A skipped job
+passes `CI Success`. A failing shard fails that check. Changing an unrelated
+label lets running checks finish.
+
+Weekly runs, `v*` tags and manual dispatch also add the three
+`MALLOC_CHECK_` rounds, oldrel and devel R checks and, in the webR workflow,
+the wasm install and smoke tests (#2345). On PRs, request these separately
+with `heap-check`, `full-ci` (both extra R versions) and `webr`.
+Without the label, a GC regression can go undetected until the weekly run.
+
 Two env vars, both handled by
 `helper-gc-stress.R`, orchestrate the split:
 

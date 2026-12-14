@@ -8,9 +8,10 @@ compiled to WebAssembly via Emscripten.
 cargo-check), tier 2 (full `R CMD INSTALL` of `rpkg` inside the
 webR container, linked as an emcc side module), and tier 3 (a webR Node session
 that drives `library(miniextendr)` against the wasm install). All three run
-on every push to `main` and on `workflow_dispatch`; on a pull request they
-run **only when the PR carries the `webr` label** (apply it when the PR
-touches wasm-specific code, or when a reviewer asks). A local
+weekly, on `v*` tags and on `workflow_dispatch`. Pushes to `main` that touch
+webR paths run the pin check, tier 1 and the monorepo wasm32 check. On
+matching PRs, add `webr` to run all three tiers alongside the pin check.
+Apply the label for wasm-specific changes or when a reviewer asks. A local
 `just docker-webr-smoke` recipe drives the same path inside the pinned
 webR Docker image.
 
@@ -605,18 +606,20 @@ that into a clean refusal to load. Keep the host's S7 at 1.0.0 or later too.
 
 `.github/workflows/webr.yml` runs three tiers plus two scaffold legs (#1259
 standalone, #1271 monorepo) and a monorepo-template wasm check
-(`monorepo-wasm-check`, see below). Every job except the cheap
-`pin-lockstep` digest grep is gated on PRs behind the `webr` label
-(push-to-main and `workflow_dispatch` run them unconditionally). **Tier 1**
-is `cargo check --target wasm32-unknown-emscripten` for `miniextendr-api` plus
-the two cross-package stub crates (#493), on labeled PRs matching the paths filter
-(`miniextendr-api/**`, `miniextendr-macros/**`, `miniextendr-engine/**`,
+(`monorepo-wasm-check`, see below). The weekly schedule, `v*` tags and
+manual dispatch run all jobs. Matching pushes to `main` run `pin-lockstep`,
+tier 1 and `monorepo-wasm-check`. Matching PRs always run `pin-lockstep`
+and need the `webr` label for the rest. The path filter for branch pushes
+and PRs covers
+`miniextendr-api/**`, `miniextendr-macros/**`, `miniextendr-engine/**`,
 `miniextendr-lint/**`, `rpkg/**`, `minirextendr/**`, `tests/cross-package/**`,
 `tests/webr-node-smoke/**`, `tests/webr-smoke.sh`, `Cargo.{toml,lock}`,
-`Dockerfile.webr`, `Dockerfile.webr-arm64`, `.github/workflows/webr.yml`).
-It catches cfg-gating regressions and macro-emission bugs that fail to
-compile on wasm32; it does **not** catch link errors or runtime issues,
-which are tier 2/3 work.
+`Dockerfile.webr`, `Dockerfile.webr-arm64`, and `.github/workflows/webr.yml`.
+
+**Tier 1** runs `cargo check --target wasm32-unknown-emscripten` for
+`miniextendr-api` and the two cross-package stub crates (#493). It catches
+cfg-gating regressions and macro-emission bugs that fail to compile on
+wasm32. Tiers 2 and 3 catch link errors and runtime issues.
 
 Tier 1 needs no R on the runner: `link_to_r()` in `miniextendr-api/build.rs`
 (and its `miniextendr-engine` sibling) skips libR resolution when
@@ -689,13 +692,13 @@ by package name.
 
 The **monorepo template** tree (`minirextendr/inst/templates/monorepo/rpkg/`)
 carries its own copies of the same wasm branches and gets two-tier coverage
-(#1271). Per-PR, the cheap `monorepo-wasm-check` job scaffolds a fresh
+(#1271). On labeled PRs, the `monorepo-wasm-check` job scaffolds a fresh
 monorepo with `create_miniextendr_monorepo()`, runs one native
 `R CMD INSTALL` (to regenerate `wasm_registry.rs`, since the wasm build hard-fails
 on a missing/stub copy), then `cargo check --target wasm32-unknown-emscripten`
 on the scaffolded rpkg crate: no emcc link, no webR container, but it covers
-the template `build.rs`/cfg-gating drift class. On main-push and
-`workflow_dispatch`, the `webr-install` job additionally runs the full
+the template `build.rs`/cfg-gating drift class. On the weekly schedule,
+`v*` tags and manual dispatch, `webr-install` additionally runs the full
 **monorepo scaffold leg**: the same native → roxygenise → native → `CC=emcc`
 sequence installs the monorepo scaffold `mxmono` into the same `/tmp/wasm-lib`.
 Its stock `add()` and `hello()` extend the intentional #1273 collision to a
