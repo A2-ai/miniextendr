@@ -17,3 +17,11 @@ MxS7HandShape <- S7::new_class("MxS7HandShape",
 # A generic with a method on the parent, which the Rust subclass inherits.
 mx_hand_shape_kind <- S7::new_generic("mx_hand_shape_kind", "x")
 S7::method(mx_hand_shape_kind, MxS7HandShape) <- function(x) "hand-written shape"
+
+# A concrete parent with required constructor arguments and no .ptr formal.
+MxS7HandTag <- S7::new_class("MxS7HandTag",
+  properties = list(label = S7::class_character, source = S7::class_any),
+  constructor = function(label, source) {
+    S7::new_object(S7::S7_object(), label = label, source = source)
+  }
+)

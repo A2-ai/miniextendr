@@ -459,6 +459,27 @@ impl MxS7HandSquare {
 }
 // endregion
 
+// region: S7 parent with required arguments (#2387)
+
+#[derive(Clone, miniextendr_api::ExternalPtr)]
+pub struct MxS7Tagged;
+
+/// @noRd
+#[miniextendr(
+    s7(parent = "MxS7HandTag", parent_args = "label = 'child', source = .ptr"),
+    noexport
+)]
+impl MxS7Tagged {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn copy_tagged(&self) -> Self {
+        self.clone()
+    }
+}
+// endregion
+
 // region: Cross-type S7 property class resolution (#154)
 //
 // `S7PropInner` is a plain S7 class. `S7PropOuter` has a getter returning
