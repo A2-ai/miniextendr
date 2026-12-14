@@ -1,0 +1,27 @@
+{
+  "explorer.excludeGitIgnore": false,
+  "files.exclude": {
+    "**/*-wrappers.R": false
+  },
+  "search.exclude": {
+    "**/*-wrappers.R": false,
+    "**/target": true,
+    "**/rust-target": true,
+    "**/ra-target": true,
+    "**/ra_target": true,
+    "rv/library": true,
+    "dist": true
+  },
+  "search.useParentIgnoreFiles": false,
+  "search.useGlobalIgnoreFiles": false,
+  "search.useIgnoreFiles": false,
+  "rust-analyzer.check.allTargets": true,
+  "terminal.integrated.env.osx": {
+    "RV_LINK_MODE": "symlink",
+    "NOT_CRAN": "true"
+  },
+  "terminal.integrated.env.linux": {
+    "RV_LINK_MODE": "symlink",
+    "NOT_CRAN": "true"
+  }
+}
