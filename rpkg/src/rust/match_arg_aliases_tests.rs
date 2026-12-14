@@ -13,10 +13,22 @@ use miniextendr_api::{MatchArg, Missing, SEXP, miniextendr};
 #[derive(Copy, Clone, Debug, PartialEq, MatchArg)]
 #[match_arg(rename_all = "lower")]
 pub enum Shade {
+    /// Highlight a warning.
     Red,
+    /// Use a neutral shade
+    /// at 50% brightness.
     #[match_arg(alias = "grey")]
     Gray,
     Blue,
+}
+
+/// Check whether the palette includes the selected colour.
+#[miniextendr(internal)]
+pub fn match_arg_palette_contains(
+    #[miniextendr(match_arg, default = "\"gray\"")] color: Shade,
+    #[miniextendr(match_arg, several_ok)] colors: Vec<Shade>,
+) -> bool {
+    colors.contains(&color)
 }
 
 /// `color` matched by the generated wrapper.

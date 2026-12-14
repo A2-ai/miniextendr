@@ -255,6 +255,7 @@ fn derive_simple_factor(
 
     // Generate indices (1-based for R)
     let indices: Vec<i32> = (1..=variant_idents.len() as i32).collect();
+    let docs = crate::match_arg_derive::choice_docs(variants, &level_names);
     let level_name_strs: Vec<&str> = level_names.iter().map(|s| s.as_str()).collect();
     let vec_into_sexp = vec_into_sexp_override();
     let containers = container_impls(name, impl_generics, ty_generics, where_clause);
@@ -262,6 +263,7 @@ fn derive_simple_factor(
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::match_arg::MatchArg for #name #ty_generics #where_clause {
             const CHOICES: &'static [&'static str] = &[#(#level_name_strs),*];
+            #docs
 
             fn from_choice(choice: &str) -> ::core::option::Option<Self> {
                 match choice {

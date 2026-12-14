@@ -81,6 +81,12 @@ pub trait MatchArg: Sized + Copy + 'static {
     /// The first choice is the default when the R argument is `NULL`.
     const CHOICES: &'static [&'static str];
 
+    /// Descriptions for generated R parameter help, keyed by canonical
+    /// choice (after renaming). Leave out choices without a description.
+    /// `#[derive(MatchArg)]` takes these from the variants' leading prose.
+    /// A handwritten `@param` takes precedence over the generated list.
+    const CHOICE_DOCS: &'static [(&'static str, &'static str)] = &[];
+
     /// Other spellings of a choice: [`MatchArgAlias::new("grey",
     /// "gray")`](MatchArgAlias::new) lets a user write `"grey"` for the choice
     /// `"gray"` (#1843).

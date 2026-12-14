@@ -2141,10 +2141,41 @@ fn aliases_entry(
     MatchArgChoicesEntry {
         placeholder: ".__MX_MATCH_ARG_CHOICES_f_mode__",
         choices,
+        choice_docs: &[],
         preferred_default: "",
         aliases_placeholder: ".__MX_MATCH_ARG_ALIASES_f_mode__",
         aliases,
     }
+}
+
+#[test]
+fn choice_docs_follow_the_formal_and_preserve_undocumented_choices() {
+    let entry = MatchArgChoicesEntry {
+        preferred_default: r#"a\"b"#,
+        choice_docs: &[
+            ("before", "Line one.\nLine two."),
+            ("a\"b", "50% {off} @home"),
+        ],
+        ..aliases_entry(&["before", "a\"b", "after"], &[])
+    };
+    assert_eq!(
+        match_arg_param_doc(&entry, true, ", or NULL"),
+        r#"One or more of the following, or NULL. \itemize{\item \verb{"a\\"b"} 50\verb{\%} \{off\} @@home \item \verb{"before"} Line one. Line two. \item \verb{"after"}}"#,
+    );
+}
+
+#[test]
+fn choices_without_docs_keep_the_compact_sentence() {
+    let plain = aliases_entry(&["red", "gray"], &[]);
+    assert_eq!(
+        match_arg_param_doc(&plain, false, ""),
+        r#"One of "red", "gray"."#
+    );
+    let special = aliases_entry(&["a%", "{b}"], &[]);
+    assert_eq!(
+        match_arg_param_doc(&special, true, ""),
+        r#"One or more of \verb{"a\%", "\{b\}"}."#,
+    );
 }
 
 /// A type without aliases gets the check it had before aliases existed;

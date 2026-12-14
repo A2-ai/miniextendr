@@ -1047,21 +1047,53 @@ constructor regardless of return type.
 
 ### Auto-Injected `@param` Docs
 
-When you leave a `match_arg` parameter undocumented, miniextendr fills in
-the roxygen `@param` line at write time using the enum's `CHOICES`; a
-`choices(...)` parameter gets the same line from its literal list:
+An undocumented `match_arg` parameter gets a choice list from the enum's
+`CHOICES` when miniextendr writes the wrappers. With no variant comments
+it gets the same short sentence as a `choices(...)` parameter.
 
 ```r
 #' @param mode One of "Fast", "Safe", "Debug".
 ```
 
-The line also names the other accepted values and what omitting the argument
-means (see the sections above). This runs for standalone functions and for
-impl-block and trait methods across every class system, with one exception:
-R6 trait methods. They live in `Type$Trait$method`, not among the R6
-generator's public methods, so roxygen2 has no method section to list their
-arguments in; a plain `@param` there lands in a top-level `\arguments` of the
-class page, detached from any usage. Env classes have no usage section for
+Add `///` comments to the variants to explain each choice in the generated
+help. For example, the following enum produces a bulleted list.
+
+```rust
+#[derive(MatchArg)]
+#[match_arg(rename_all = "lower")]
+enum Mode {
+    /// Skip optional checks.
+    Fast,
+    /// Check every input.
+    Safe,
+    Debug,
+}
+```
+
+- `"fast"` Skip optional checks.
+- `"safe"` Check every input.
+- `"debug"`
+
+Every choice appears, including those without comments. The list uses the
+same names and order as the R formal, so a preferred default comes first
+and aliases stay out of the list. Only prose before the first roxygen tag
+is used. A hand-written `@param` replaces the entire generated list.
+
+Fieldless `RFactor` enums also supply their variant descriptions when used
+as `match_arg` parameters. A manual `MatchArg` implementation can set
+`CHOICE_DOCS` to a slice of `(choice, description)` pairs using names from
+`CHOICES`. The default is an empty slice.
+
+The generated help also explains other accepted values and what omitting
+the argument means (see the sections above). Standalone functions and
+inherent methods accept both `match_arg` and `choices(...)`. Trait methods
+accept only `choices(...)`, so their generated help uses the short sentence.
+R6 trait methods live in `Type$Trait$method`, outside the R6 generator's
+public methods. They get no generated parameter text because roxygen2
+would place it in a top-level `\arguments` section of the class page,
+detached from any usage.
+
+Env classes have no usage section for
 their methods, inherent or trait, and neither do the `Type$Trait$method`
 statics of S3 and vctrs classes or the `attr(Type, "Trait")$method` statics
 of S7 classes, so there the text goes into a
