@@ -1347,7 +1347,11 @@ pub(crate) fn bind_call(ident: &syn::Ident) -> TokenStream {
         crate::naming::unraw(ident),
         span = proc_macro2::Span::mixed_site()
     );
-    let expr = bind_call_expr(ident, &scope);
+    let expr = bind_call_expr(
+        ident,
+        &scope,
+        quote!(::miniextendr_api::trait_abi::signature::Argument),
+    );
     quote! {
         let #scope = ();
         let #ident = #expr;
@@ -1356,12 +1360,12 @@ pub(crate) fn bind_call(ident: &syn::Ident) -> TokenStream {
 
 /// Bind a value and check its conversion proof together, so no unconstrained
 /// copy of the value reaches the user function.
-fn bind_call_expr(ident: &syn::Ident, scope: &syn::Ident) -> TokenStream {
+fn bind_call_expr(ident: &syn::Ident, scope: &syn::Ident, argument: TokenStream) -> TokenStream {
     quote! {{
         #[allow(unused_imports)]
         use ::miniextendr_api::from_r::__MxBindCall as _;
         ::miniextendr_api::from_r::__mx_require_call(
-            ::miniextendr_api::trait_abi::signature::Argument::of(&#ident)
+            #argument::of(&#ident)
                 .__mx_bind_call(&#scope, #ident)
         )
     }}
@@ -1556,6 +1560,36 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
     )
 }
 
+/// Use precisely the same leaves for the assertions and the borrow binder.
+/// The whole nested `Either` reads only character input if both sides do,
+/// but the guard rejects even a single character-only leaf.
+fn either_arm_leaves(ty: &syn::Type) -> Vec<&syn::Type> {
+    fn leaves<'a>(ty: &'a syn::Type, out: &mut Vec<&'a syn::Type>) {
+        match crate::type_inspect::either_arms(ty) {
+            Some((left, right)) => {
+                leaves(left, out);
+                leaves(right, out);
+            }
+            None => out.push(ty),
+        }
+    }
+
+    let mut arms = Vec::new();
+    leaves(ty, &mut arms);
+    arms
+}
+
+fn choice_argument(right: &syn::Type) -> TokenStream {
+    let arms = either_arm_leaves(right);
+    quote! {
+        ::miniextendr_api::match_arg::ChoiceArgument::<{
+            #[allow(unused_imports)]
+            use ::miniextendr_api::match_arg::EitherArmProbeFallback as _;
+            #(::miniextendr_api::match_arg::EitherArmProbe::<#arms>::CHARACTER_ONLY)||*
+        }>
+    }
+}
+
 /// One compile-time assertion per leaf of the `R` arm of an `Either` choice
 /// parameter `param` of type `ty` (nested `Either`s on the `R` side peeled):
 /// compilation fails when the leaf's `TryFromSexp` is `CHARACTER_ONLY`, since
@@ -1567,23 +1601,12 @@ fn owned_string_storage(ty: &syn::Type, storage: &syn::Ident) -> Option<(syn::Ty
 /// `const _` assertion), spanned on the leaf: the assertion is evaluated by
 /// `cargo check` too, and the error points at the arm.
 fn either_arm_guards(param: &str, ty: &syn::Type) -> Vec<TokenStream> {
-    fn leaves<'a>(ty: &'a syn::Type, out: &mut Vec<&'a syn::Type>) {
-        match crate::type_inspect::either_arms(ty) {
-            Some((left, right)) => {
-                leaves(left, out);
-                leaves(right, out);
-            }
-            None => out.push(ty),
-        }
-    }
-
     let Some(right) = crate::type_inspect::choice_layers(ty).either_right else {
         return Vec::new();
     };
     let nested = crate::type_inspect::either_arms(right).is_some();
-    let mut arms = Vec::new();
-    leaves(right, &mut arms);
-    arms.into_iter()
+    either_arm_leaves(right)
+        .into_iter()
         .map(|leaf| {
             let shown = crate::type_inspect::type_display(leaf);
             let arm = if nested {
@@ -1678,7 +1701,7 @@ impl LayeredValue {
                             "__mx_right",
                             span = proc_macro2::Span::mixed_site()
                         );
-                        let bind = bind_call_expr(&value, &choice_scope());
+                        let bind = bind_call_expr(&value, &choice_scope(), choice_argument(&right));
                         quote! {
                             ::miniextendr_api::match_arg_either_or::<_, #right, _>(#sexp, #inner)
                                 .map(|either| either.map_right(|#value| #bind))

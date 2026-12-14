@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: `Either` choice parameter `route`: the other arm `Text` reads only character or factor input, and the choice check sends every character or factor argument to the choice arm, so at most NULL can reach `Text`. Give that arm a type that reads other input (a data frame, a number, a list); for a NULL alternative, declare the parameter as `Option<Either<..>>`.
+  --> tests/ui/match_arg_either_borrowed_right.rs:15:63
+   |
+15 | pub fn aliased(#[miniextendr(match_arg)] route: Either<Route, Text>) -> bool {
+   |                                                               ^^^^ evaluation of `C_$CRATE_aliased::{closure#0}::_` failed here
+
+error[E0080]: evaluation panicked: `Either` choice parameter `route`: the other arm's `&str` (in `Either<i32, &str>`) reads only character or factor input, and the choice check sends every character or factor argument to the choice arm, so at most NULL can reach `&str`. Give that arm a type that reads other input (a data frame, a number, a list); for a NULL alternative, declare the parameter as `Option<Either<..>>`.
+  --> tests/ui/match_arg_either_borrowed_right.rs:20:74
+   |
+20 | pub fn nested(#[miniextendr(match_arg)] route: Either<Route, Either<i32, &str>>) -> bool {
+   |                                                                          ^ evaluation of `C_$CRATE_nested::{closure#0}::_` failed here

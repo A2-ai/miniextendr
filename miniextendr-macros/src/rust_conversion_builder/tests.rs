@@ -629,14 +629,18 @@ fn test_layered_choice_decoders() {
     // Check decoder composition independently of the borrow binder. The
     // right arm alone uses TryFromSexp, even under several outer layers.
     let right = quote::format_ident!("__mx_right");
-    let bind = bind_call_expr(&right, &choice_scope());
-    let bound = quote::quote!(.map(|either| either.map_right(|#right| #bind)))
-        .to_string()
-        .replace(' ', "");
     for (ty, leaf, want) in cases {
-        let actual = decoder(ty, leaf);
-        assert_eq!(actual.contains(&bound), ty.contains("Either<"), "{ty}");
-        assert_eq!(actual.replace(&bound, ""), want, "decoder for `{ty}`");
+        let mut actual = decoder(ty, leaf);
+        let parsed = syn::parse_str(ty).unwrap();
+        if let Some(arm) = crate::type_inspect::choice_layers(&parsed).either_right {
+            let bind = bind_call_expr(&right, &choice_scope(), choice_argument(arm));
+            let bound = quote::quote!(.map(|either| either.map_right(|#right| #bind)))
+                .to_string()
+                .replace(' ', "");
+            assert!(actual.contains(&bound), "{ty}");
+            actual = actual.replace(&bound, "");
+        }
+        assert_eq!(actual, want, "decoder for `{ty}`");
     }
 }
 
@@ -898,6 +902,8 @@ fn test_either_choice_guards_precede_the_conversion() {
     assert!(stmts[3].starts_with("let route"), "{stmts:?}");
     assert!(stmts[3].contains("match_arg_either_or"), "{stmts:?}");
     assert!(stmts[3].contains("__mx_require_call"), "{stmts:?}");
+    assert!(stmts[3].contains("ChoiceArgument"), "{stmts:?}");
+    assert_eq!(stmts[3].matches("CHARACTER_ONLY").count(), 2, "{stmts:?}");
 }
 
 #[test]
