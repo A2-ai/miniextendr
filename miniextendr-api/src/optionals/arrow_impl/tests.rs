@@ -3,6 +3,34 @@ use super::*;
 /// `NA_real_ * 1` as R computes it: the NaN is quieted, the low word stays 1954.
 const COMPUTED_NA: f64 = f64::from_bits(0x7FF8_0000_0000_07A2);
 
+#[cfg(not(miri))]
+#[test]
+fn record_batch_checks_row_names_even_without_columns() {
+    use arrow_array::RecordBatchOptions;
+
+    let batch = |rows| {
+        let options = RecordBatchOptions::new().with_row_count(Some(rows));
+        RecordBatch::try_new_with_options(std::sync::Arc::new(Schema::empty()), vec![], &options)
+            .unwrap()
+    };
+
+    let max = i32::MAX as usize;
+    let err = batch(max + 1).try_into_sexp().unwrap_err();
+    assert_eq!(err.message_str(), "data frame nrow exceeds i32::MAX");
+
+    crate::tests::with_r_thread(move || {
+        for n in [0, 3, max] {
+            let frame = crate::Preserved::new(batch(n).try_into_sexp().unwrap());
+            assert_eq!(
+                crate::dataframe::DataFrame::try_from_sexp(*frame)
+                    .unwrap()
+                    .nrow(),
+                n
+            );
+        }
+    });
+}
+
 #[test]
 fn f64_null_buffer_follows_r_is_na() {
     let nulls = build_null_buffer(&[1.0, COMPUTED_NA, f64::NAN, NA_REAL])

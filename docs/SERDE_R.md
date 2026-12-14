@@ -579,6 +579,11 @@ are recursively flattened into prefixed columns (`point_x`, `point_y`);
 `#[serde(flatten)]` fields appear without a prefix; `#[serde(skip_serializing_if)]`
 fills NA. `Option<Struct>` fills NA across all sub-columns when `None`.
 
+Compact R row names allow at most `i32::MAX` rows per frame. An oversized
+frame returns `RSerdeError::Overflow`. A streaming builder checks the limit
+in `push`, so a rejected row leaves the previously accepted rows intact.
+For per-variant output the limit applies to each partition separately.
+
 The columns are the union of every row's fields, at every depth. A field that
 only some rows carry gets a column that is NA on the other rows, whether the
 first row omits it or a nested struct's field is missing from the first row

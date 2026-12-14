@@ -1501,15 +1501,14 @@ fn arrow_array_to_sexp(array: &ArrayRef) -> SEXP {
 }
 
 impl IntoR for RecordBatch {
-    type Error = std::convert::Infallible;
+    type Error = crate::condition::RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
+        // A zero-column batch can carry any usize row count. Validate compact
+        // row.names before allocating the frame or converting any columns.
+        let nrow = i32::try_from(self.num_rows())
+            .map_err(|_| Self::Error::new("data frame nrow exceeds i32::MAX"))?;
         let ncol = self.num_columns();
-        let nrow = self.num_rows();
         let schema = self.schema();
 
         unsafe {
@@ -1539,10 +1538,10 @@ impl IntoR for RecordBatch {
             let (rownames, rn) = crate::into_r::alloc_r_vector::<i32>(2);
             scope.protect_raw(rownames);
             rn[0].write(NA_INTEGER);
-            rn[1].write(-i32::try_from(nrow).expect("data frame nrow exceeds i32::MAX"));
+            rn[1].write(-nrow);
             list.set_row_names(rownames);
 
-            list
+            Ok(list)
         }
     }
 }
