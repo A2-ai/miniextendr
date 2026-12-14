@@ -9,7 +9,7 @@
 \alias{OmitPickS7_omit_grade}
 \alias{s7_trait_OmitGrade_omit_grades}
 \alias{OmitPickS7_omit_grades}
-\alias{attr(OmitPickS7, "GradeDefaults")$default_grade}
+\alias{OmitPickS7_GradeDefaults_default_grade}
 \title{OmitPickS7 S7 Class}
 \usage{
 OmitPickS7(.ptr = NULL)
@@ -25,6 +25,8 @@ OmitPickS7_omit_pick_s7(
 OmitPickS7_omit_grade(.mx_self, grade = c("low", "mid", "high"), ...)
 
 OmitPickS7_omit_grades(.mx_self, grades = c("low", "mid", "high"), ...)
+
+OmitPickS7_GradeDefaults_default_grade(grade = c("low", "mid", "high"))
 }
 \arguments{
 \item{.ptr}{Internal pointer (used by static methods, not for direct use).}
@@ -68,10 +70,4 @@ Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
 per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
-
-\code{attr(OmitPickS7, "GradeDefaults")$default_grade()}: Pick the default grade, or none.
-
-\describe{
-\item{\code{grade}}{One of "low", "mid", "high", or NULL; omitting the argument or passing the whole list means no choice.}
-}
 }

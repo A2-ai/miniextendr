@@ -31,7 +31,8 @@ test_that("all class systems keep their members on the impl topic", {
     "topic_probe_value.TopicS3", "TopicS3$TopicProbe$topic_probe_origin",
     "s4_trait_TopicProbe_topic_probe_value", "s4_trait_TopicProbe_topic_probe_value,TopicS4-method",
     "s7_trait_TopicProbe_topic_probe_value", "TopicS7_topic_probe_value",
-    'attr(TopicS7, "TopicProbe")$topic_probe_origin',
+    "TopicS7_TopicProbe_topic_probe_origin",
+    "TopicS7_TopicStatic_topic_probe_origin", "TopicS7_TopicStatic_CODE",
     "TopicVctrs$TopicStatic$topic_probe_origin", "TopicVctrs$TopicStatic$CODE"
   )
   for (alias in expected) expect_true(alias %in% aliases, info = alias)
@@ -69,6 +70,9 @@ test_that("topic inheritance preserves callable constructors and secondary membe
   expect_identical(topic_override(TopicS3$new(4L)), 4L)
   expect_identical(topic_probe_value(TopicS3$new(4L)), 4L)
   expect_identical(TopicS4_TopicProbe_topic_probe_origin(), 42L)
+  expect_identical(miniextendr::TopicS7_TopicProbe_topic_probe_origin(), 42L)
+  expect_identical(miniextendr::TopicS7_TopicStatic_topic_probe_origin(), 77L)
+  expect_identical(miniextendr::TopicS7_TopicStatic_CODE(), 7L)
   expect_identical(TopicVctrs$TopicStatic$topic_probe_origin(), 42L)
   for (origin in list(TopicENV$origin, TopicR6$origin, topics3_origin,
                      TopicS4_origin, TopicS7_origin, topicvctrs_origin)) {

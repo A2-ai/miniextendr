@@ -253,6 +253,28 @@ Rust code calls these directly via `extern "C"` linkage (no runtime dependency o
 
 This is why the ABI types in `abi.rs` are frozen and append-only.
 
+## Calling trait members on S7 classes
+
+For `#[miniextendr(s7)] impl Counter for Meter`, call a static method or
+associated constant directly by its class and trait name, just as on S4.
+
+```r
+initial <- Meter_Counter_default_initial()
+limit <- Meter_Counter_MAX_VALUE()
+meter <- Meter(initial)
+s7_trait_Counter_value(meter)
+```
+
+`Meter_Counter_MAX_VALUE()` takes no arguments. Its `.Call()` reads the
+constant when requested, after the package's native library has loaded.
+These functions use the class's R name and have ordinary help aliases and
+usage entries. They are exported by default. `internal` keeps them in the
+package namespace with internal help, and `noexport` suppresses both exports
+and help. No trait environment is attached to the class object.
+
+Instance methods still dispatch through S7 generics. The optional shortcut
+`Meter_value(meter)` bypasses subclass dispatch.
+
 ## Cross-Package Example
 
 This example shows how package B (consumer) can use trait-based objects from package A (producer).

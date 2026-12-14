@@ -324,10 +324,9 @@ test_that("env trait methods with omittable inline choices", {
 })
 
 test_that("static trait methods with an omittable choice on every class system", {
-  # S7 keeps the trait namespace in an attribute of the class object.
   statics <- list(
     OmitPickS3$GradeDefaults$default_grade,
-    attr(OmitPickS7, "GradeDefaults")$default_grade,
+    OmitPickS7_GradeDefaults_default_grade,
     OmitPickEnv$GradeDefaults$default_grade,
     OmitPickS4_GradeDefaults_default_grade
   )
@@ -382,9 +381,9 @@ test_that("method choice params get the choice text as their @param line", {
       fixed = TRUE
     )
   }
-  # Env trait methods and the S3 / S7 / env statics have no usage entry: their
+  # Env trait methods and the S3 / env statics have no usage entry: their
   # prose, the author's @param and the choice text go into a \describe list.
-  # The S4 static is a plain function: its choice text is its @param line.
+  # S4 and S7 statics use the choice text in their @param lines.
   grade_text <- "One of \"low\", \"mid\", \"high\", or NULL; omitting the argument or passing the whole list means no choice."
   env_page <- rd_text("OmitPickEnv")
   for (text in c(
@@ -396,9 +395,11 @@ test_that("method choice params get the choice text as their @param line", {
   )) {
     expect_match(env_page, text, fixed = TRUE)
   }
-  expect_match(rd_text("OmitPickS4"), paste0("\\item{grade}{", grade_text, "}"), fixed = TRUE)
-  for (topic in c("OmitPickS3", "OmitPickS7")) {
-    expect_match(rd_text(topic), "Pick the default grade, or none.", fixed = TRUE)
+  expect_match(rd_text("OmitPickS3"), "Pick the default grade, or none.", fixed = TRUE)
+  for (topic in c("OmitPickS4", "OmitPickS7")) {
+    page <- rd_text(topic)
+    expect_match(page, paste0("\\item{grade}{", grade_text, "}"), fixed = TRUE)
+    expect_match(page, paste0(topic, "_GradeDefaults_default_grade("), fixed = TRUE)
   }
 })
 

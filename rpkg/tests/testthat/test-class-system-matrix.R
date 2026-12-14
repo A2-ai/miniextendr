@@ -92,8 +92,8 @@ test_that("CounterTraitS7 works with S7 trait impl", {
   s7_trait_MatrixCounter_custom_add(counter, 5L)
   expect_equal(s7_trait_MatrixCounter_custom_get(counter), 15L)
 
-  # Static trait method (via attr)
-  expect_equal(attr(CounterTraitS7, "MatrixCounter")$default_value(), 4L)
+  # Static trait method
+  expect_equal(CounterTraitS7_MatrixCounter_default_value(), 4L)
 })
 
 # =============================================================================
@@ -139,6 +139,6 @@ test_that("static trait methods return different values per type", {
   expect_equal(CounterTraitEnv$MatrixCounter$default_value(), 1L)
   expect_equal(CounterTraitS3$MatrixCounter$default_value(), 2L)
   expect_equal(CounterTraitS4_MatrixCounter_default_value(), 3L)
-  expect_equal(attr(CounterTraitS7, "MatrixCounter")$default_value(), 4L)
+  expect_equal(CounterTraitS7_MatrixCounter_default_value(), 4L)
   expect_equal(CounterTraitR6$MatrixCounter$default_value(), 5L)
 })

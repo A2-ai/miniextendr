@@ -51,7 +51,9 @@
 \alias{s4_trait_TopicProbe_topic_probe_value,TopicS4-method}
 \alias{s7_trait_TopicProbe_topic_probe_value}
 \alias{TopicS7_topic_probe_value}
-\alias{attr(TopicS7, "TopicProbe")$topic_probe_origin}
+\alias{TopicS7_TopicProbe_topic_probe_origin}
+\alias{TopicS7_TopicStatic_topic_probe_origin}
+\alias{TopicS7_TopicStatic_CODE}
 \alias{TopicVctrs$TopicStatic$topic_probe_origin}
 \alias{TopicVctrs$TopicStatic$CODE}
 \title{Classes sharing an author-defined topic}
@@ -105,6 +107,12 @@ TopicVctrs
 \S4method{s4_trait_TopicProbe_topic_probe_value}{TopicS4}(x, ...)
 
 TopicS7_topic_probe_value(.mx_self, ...)
+
+TopicS7_TopicProbe_topic_probe_origin()
+
+TopicS7_TopicStatic_topic_probe_origin()
+
+TopicS7_TopicStatic_CODE()
 }
 \arguments{
 \item{x, .mx_self, self}{An object, documented by the topic.}

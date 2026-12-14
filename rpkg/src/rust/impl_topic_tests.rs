@@ -266,6 +266,16 @@ pub trait TopicStatic {
     fn topic_probe_origin() -> i32;
 }
 
+// A second trait can expose the same static method on the same S7 class.
+#[miniextendr(s7)]
+impl TopicStatic for TopicS7 {
+    const CODE: i32 = 7;
+
+    fn topic_probe_origin() -> i32 {
+        77
+    }
+}
+
 #[miniextendr(vctrs)]
 impl TopicStatic for TopicVctrs {
     const CODE: i32 = 7;
