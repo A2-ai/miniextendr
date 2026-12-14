@@ -14,4 +14,13 @@ impl Currency {
     }
 }
 
+struct PointerCurrency;
+
+#[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "$"))]
+impl PointerCurrency {
+    pub fn new() -> ExternalPtr<Self> {
+        unimplemented!()
+    }
+}
+
 fn main() {}

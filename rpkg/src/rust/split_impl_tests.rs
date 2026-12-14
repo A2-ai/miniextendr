@@ -6,7 +6,8 @@
 //! none, so its second gives the class its title; `SplitS3`'s first block
 //! titles the class itself. The second block's `from_half` returns `Self` and
 //! would be the constructor of a block on its own: with the first block's
-//! `new`, it is a static method.
+//! `new`, it is a static method. For the five pointer-backed classes with
+//! a `from_half` factory, `new` builds the pointer itself (#1849).
 
 use miniextendr_api::{ExternalPtr, IntoR, SEXP, miniextendr};
 
@@ -22,8 +23,8 @@ pub struct SplitEnv {
 impl SplitEnv {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    pub fn new(value: i32) -> Self {
-        Self { value }
+    pub fn new(value: i32) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self { value })
     }
 
     /// The current value.
@@ -74,8 +75,8 @@ pub struct SplitR6 {
 #[miniextendr(r6)]
 impl SplitR6 {
     /// Create an object holding `value`.
-    pub fn new(value: i32) -> Self {
-        Self { value }
+    pub fn new(value: i32) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self { value })
     }
 
     /// The current value.
@@ -182,8 +183,8 @@ pub struct SplitS3 {
 impl SplitS3 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    pub fn new(value: i32) -> Self {
-        Self { value }
+    pub fn new(value: i32) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self { value })
     }
 
     /// The current value.
@@ -227,8 +228,8 @@ pub struct SplitS4 {
 impl SplitS4 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    pub fn new(value: i32) -> Self {
-        Self { value }
+    pub fn new(value: i32) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self { value })
     }
 
     /// The current value.
@@ -286,8 +287,8 @@ pub struct SplitS7 {
 impl SplitS7 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    pub fn new(value: i32) -> Self {
-        Self { value }
+    pub fn new(value: i32) -> ExternalPtr<Self> {
+        ExternalPtr::new(Self { value })
     }
 
     /// The current value.

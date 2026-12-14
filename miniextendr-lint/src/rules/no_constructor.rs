@@ -2,9 +2,9 @@
 //!
 //! A type's objects come from its constructor, from the functions that
 //! return one, or from pointers the crate builds itself. The constructor is
-//! the method marked `#[miniextendr(<system>(constructor))]`, else the
-//! receiver-less method returning bare `Self` the macro infers, in any of the
-//! type's inherent `#[miniextendr]` impl blocks. A factory is any
+//! the method marked `#[miniextendr(<system>(constructor))]`, else a receiver-less
+//! `new` returning `Self` or `ExternalPtr<Self>`, else the one receiver-less
+//! method returning bare `Self` across the type's inherent impl blocks. A factory is any
 //! `#[miniextendr]` fn or method returning `T`, `Self` or `ExternalPtr<T>`,
 //! bare or inside `Result` / `Option` (`returned_types` in the index). A
 //! hand-built pointer is an `ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`,
