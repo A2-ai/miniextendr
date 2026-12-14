@@ -28,6 +28,12 @@
 //! decoding failure is refused there as a restored pointer is, with the
 //! decoding error as `e$parent` ([`super::refuse_restored`]).
 //!
+//! A trait-ABI owner uses the same carrier and exact encoding (#2242).
+//! The producer borrows its erased RefCell when saving. On reload it
+//! supplies an attachment callback to the consumer, which can then request
+//! the producer's current allocation and vtable through `mx_get`. The two
+//! packages exchange only the R owner across that boundary.
+//!
 //! The type opts in by being serde: `#[derive(ExternalPtr)]` emits a probe
 //! ([`SnapshotProbe`]) that resolves to the serde arm ([`SnapshotSerde`])
 //! when the type implements both traits and to the fallback
@@ -45,15 +51,17 @@ use super::{
     classify_null_address, release_any, saved_identity, sidecar, split_type_id, type_id_str,
     type_id_symbol,
 };
+use crate::abi::ErasedObject;
 use crate::altrep::{ClassCell, RBase};
 use crate::altrep_traits::{AltVec, Altrep};
 use crate::condition::{ConditionCall, ConditionKind, ConditionParent, RCondition};
 use crate::gc_protect::ProtectScope;
 use crate::sys::altrep::R_altrep_class_t;
 use crate::sys::{
-    R_ExternalPtrAddr, R_ExternalPtrProtected, R_MakeExternalPtr, R_RegisterCFinalizerEx,
-    R_SetExternalPtrAddr, R_SetExternalPtrProtected, R_altrep_data1, R_altrep_data2,
-    R_set_altrep_data1, R_set_altrep_data2, Rf_allocVector,
+    R_ExternalPtrAddr, R_ExternalPtrAddrFn, R_ExternalPtrProtected, R_ExternalPtrTag,
+    R_MakeExternalPtr, R_MakeExternalPtrFn, R_RegisterCFinalizerEx, R_SetExternalPtrAddr,
+    R_SetExternalPtrProtected, R_altrep_data1, R_altrep_data2, R_set_altrep_data1,
+    R_set_altrep_data2, Rf_allocVector, Rf_install,
 };
 use crate::{R_xlen_t, Rboolean, SEXP, SEXPTYPE, SexpExt};
 
@@ -163,7 +171,7 @@ impl<T> SnapshotNone for &SnapshotProbe<T> {
 
 /// Whether `T`'s protection list ends in a carrier slot.
 #[inline]
-pub(super) fn has_carrier_slot<T: TypedExternal>() -> bool {
+pub(crate) fn has_carrier_slot<T: TypedExternal>() -> bool {
     T::__mx_snapshot().is_some()
 }
 
@@ -348,7 +356,9 @@ type Decoded<T> = RefCell<Option<Result<T, ConditionParent>>>;
 ///
 /// On R's main thread with a valid `holder`.
 unsafe fn decoded<'a, T: TypedExternal>(holder: SEXP) -> Option<&'a Decoded<T>> {
-    if holder.type_of() != SEXPTYPE::EXTPTRSXP {
+    // A live owner has a symbol tag. In particular a trait-ABI address
+    // must never be treated as an Any allocation.
+    if holder.type_of() != SEXPTYPE::EXTPTRSXP || !unsafe { R_ExternalPtrTag(holder) }.is_nil() {
         return None;
     }
     let any_raw = unsafe { R_ExternalPtrAddr(holder) }.cast::<Box<dyn Any>>();
@@ -374,6 +384,17 @@ unsafe fn serialized_state<T: TypedExternal>(x: SEXP) -> SEXP {
     };
     if data1.type_of() != SEXPTYPE::EXTPTRSXP {
         return SEXP::null();
+    }
+    if unsafe { R_ExternalPtrTag(data1) == crate::mx_abi::get_tag() } {
+        let ptr = unsafe { R_ExternalPtrAddr(data1) };
+        if ptr.is_null() {
+            return SEXP::null();
+        }
+        // SAFETY: only the producer's init_carrier::<T> and install::<T>
+        // set this carrier's data1 to its erased owner. The carrier keeps
+        // that owner live across encoding, including nested R allocations.
+        let value = unsafe { ErasedObject::<T>::snapshot_value(ptr.cast()) };
+        return (snapshot.encode)(&value).unwrap_or(SEXP::null());
     }
     // SAFETY: on R's main thread with an EXTPTRSXP; the handle is borrowed,
     // the carrier's owner roots the pointer.
@@ -410,7 +431,25 @@ unsafe fn unserialize<T: TypedExternal>(state: SEXP) -> SEXP {
     unsafe { R_RegisterCFinalizerEx(holder, Some(release_any), Rboolean::TRUE) };
     let any_raw = Box::into_raw(allocation);
     unsafe { R_SetExternalPtrAddr(holder, any_raw.cast()) };
-    unsafe { class.new_altrep(holder, state) }
+    let carrier = unsafe { class.new_altrep(holder, state) };
+    unsafe { scope.protect(carrier) };
+    // Install a fresh producer callback, never a saved address. The consumer
+    // can find it through the carrier without knowing T or linking serde.
+    let restore: Restore = attach_erased::<T>;
+    // SAFETY: R stores function pointers as DL_FUNC. restore_erased reverses
+    // this cast only for our versioned interface bound to this carrier.
+    let callback = unsafe {
+        R_MakeExternalPtrFn(
+            Some(std::mem::transmute::<
+                Restore,
+                unsafe extern "C-unwind" fn() -> *mut std::ffi::c_void,
+            >(restore)),
+            Rf_install(RESTORE_TAG.as_ptr()),
+            carrier,
+        )
+    };
+    unsafe { R_SetExternalPtrProtected(holder, callback) };
+    carrier
 }
 
 /// Catch R errors outside the decoder's unwind boundary so its Rust values
@@ -536,6 +575,116 @@ pub(crate) unsafe fn attach<T: TypedExternal>(sexp: SEXP) -> Attach {
     let Some((carrier, decoded)) = (unsafe { saved_carrier::<T>(sexp) }) else {
         return Attach::NoCarrier;
     };
+    unsafe { attach_value::<T>(sexp, carrier, decoded, Storage::Plain) }
+}
+
+#[derive(Clone, Copy)]
+enum Storage {
+    Plain,
+    Erased,
+}
+
+// This interface crosses DLL boundaries. It carries only the R owner.
+// The decoded Rust value, its vtable and its destructor stay in the producer.
+type Restore = unsafe extern "C-unwind" fn(SEXP);
+const RESTORE_TAG: &std::ffi::CStr = c"miniextendr::restore_erased/v1";
+
+/// Ask the producer to attach its saved value on the first trait lookup.
+/// No callback is present for old saves, non-serde types or a cleared owner.
+///
+/// # Safety
+/// On R's main thread. `owner` is an EXTPTRSXP with the trait-ABI tag
+/// and a null address. Its protection list and the holder must be local
+/// storage, never an ALTREP list that can run code on element access.
+#[cold]
+pub(crate) unsafe fn restore_erased(owner: SEXP) {
+    let scope = unsafe { ProtectScope::new() };
+    unsafe { scope.protect(owner) };
+    let prot = unsafe { R_ExternalPtrProtected(owner) };
+    if prot.type_of() != SEXPTYPE::VECSXP || prot.is_altrep() || prot.xlength() <= PROT_VEC_LEN {
+        return;
+    }
+    let carrier = prot.vector_elt(prot.xlength() - 1);
+    if carrier.type_of() != SEXPTYPE::RAWSXP || !carrier.is_altrep() {
+        return;
+    }
+    let holder = unsafe { R_altrep_data1(carrier) };
+    if holder.type_of() != SEXPTYPE::EXTPTRSXP || !unsafe { R_ExternalPtrTag(holder) }.is_nil() {
+        return;
+    }
+    let callback = unsafe { R_ExternalPtrProtected(holder) };
+    if callback.type_of() != SEXPTYPE::EXTPTRSXP
+        || unsafe { R_ExternalPtrProtected(callback) } != carrier
+        || unsafe { R_ExternalPtrTag(callback) != Rf_install(RESTORE_TAG.as_ptr()) }
+    {
+        return;
+    }
+    if let Some(func) = unsafe { R_ExternalPtrAddrFn(callback) } {
+        // SAFETY: reverse the producer's DL_FUNC cast above. The callback
+        // tag identifies this exact signature and its prot links back to
+        // the live carrier built by Unserialize in this session.
+        let restore = unsafe {
+            std::mem::transmute::<unsafe extern "C-unwind" fn() -> *mut std::ffi::c_void, Restore>(
+                func,
+            )
+        };
+        // A producer can resume an R exit. Let the consumer's Rust frames
+        // unwind just as they do across a trait method call (#1507).
+        unsafe {
+            crate::trait_abi::call_shim(|| {
+                restore(owner);
+                SEXP::nil()
+            });
+        }
+    }
+}
+
+/// # Safety
+/// Called only by restore_erased on a rooted, addressless trait owner
+/// with its ordinary protection list and this producer's callback.
+unsafe extern "C-unwind" fn attach_erased<T: TypedExternal>(owner: SEXP) {
+    crate::unwind_protect::with_r_unwind_protect_or_raise(
+        || unsafe { install_erased::<T>(owner) },
+        None,
+    );
+}
+
+// SAFETY: the owner meets attach_erased's requirements. Run within the
+// producer's own R unwind boundary before calling user sidecar hooks.
+unsafe fn install_erased<T: TypedExternal>(owner: SEXP) {
+    let Some((_, class)) = carrier_class::<T>() else {
+        return;
+    };
+    let prot = unsafe { R_ExternalPtrProtected(owner) };
+    let id = prot.vector_elt(PROT_TYPE_ID_INDEX);
+    if id.type_of() != SEXPTYPE::SYMSXP
+        || !matches!(
+            super::classify_saved_type::<T>(id),
+            NullAddress::Restored | NullAddress::OtherVersion { .. }
+        )
+    {
+        return;
+    }
+    let carrier = prot.vector_elt(prot.xlength() - 1);
+    if !unsafe { class.inherits(carrier) } {
+        return;
+    }
+    if let Some(decoded) = unsafe { decoded::<T>(R_altrep_data1(carrier)) } {
+        // A missing value or decode error leaves the address null. mx_get
+        // and mx_query retain their existing refusal contract.
+        unsafe { attach_value::<T>(owner, carrier, decoded, Storage::Erased) };
+    }
+}
+
+/// # Safety
+/// The typed carrier belongs to this rooted, addressless owner. The caller
+/// checked its tag for the requested storage layout before entering.
+unsafe fn attach_value<T: TypedExternal>(
+    sexp: SEXP,
+    carrier: SEXP,
+    decoded: &Decoded<T>,
+    storage: Storage,
+) -> Attach {
     let value = {
         let mut slot = decoded.borrow_mut();
         match slot.take() {
@@ -547,7 +696,7 @@ pub(crate) unsafe fn attach<T: TypedExternal>(sexp: SEXP) -> Attach {
             None => return Attach::NoCarrier,
         }
     };
-    unsafe { install::<T>(sexp, carrier, value) };
+    unsafe { install::<T>(sexp, carrier, value, storage) };
     Attach::Attached
 }
 
@@ -558,7 +707,7 @@ pub(crate) unsafe fn attach<T: TypedExternal>(sexp: SEXP) -> Attach {
 /// # Safety
 ///
 /// As [`attach`]; `carrier` is the last element of `sexp`'s saved list.
-unsafe fn install<T: TypedExternal>(sexp: SEXP, carrier: SEXP, value: T) {
+unsafe fn install<T: TypedExternal>(sexp: SEXP, carrier: SEXP, value: T, storage: Storage) {
     let saved = unsafe { R_ExternalPtrProtected(sexp) };
     let scope = unsafe { ProtectScope::new() };
     // Detached from `sexp` below, the saved list stays rooted by the scope
@@ -584,6 +733,22 @@ unsafe fn install<T: TypedExternal>(sexp: SEXP, carrier: SEXP, value: T) {
     prot.set_vector_elt(prot.xlength() - 1, carrier);
     unsafe { R_set_altrep_data1(carrier, sexp) };
     unsafe { R_set_altrep_data2(carrier, SEXP::nil()) };
+
+    if let Storage::Erased = storage {
+        // SAFETY: this is the same header, RefCell layout and producer
+        // query function the derive uses in __mx_wrap_T. Register first
+        // so an R allocation failure cannot strand an erased allocation.
+        unsafe {
+            R_RegisterCFinalizerEx(
+                sexp,
+                Some(crate::mx_abi::mx_externalptr_finalizer),
+                Rboolean::TRUE,
+            );
+            let ptr = ErasedObject::into_raw(value, &ErasedObject::<T>::__MX_BASE);
+            R_SetExternalPtrAddr(sexp, ptr.cast());
+        }
+        return;
+    }
 
     // Own the allocation until the finalizer that frees it is registered.
     let allocation = Box::new(ExternalPtr::<T>::erase(value));

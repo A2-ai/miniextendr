@@ -427,7 +427,8 @@ impl Resettable for SimpleCounter {
 
 // region: StatefulCounter: tracks history and implements both Counter and Resettable
 
-#[derive(ExternalPtr)]
+#[derive(ExternalPtr, miniextendr_api::serde::Serialize, miniextendr_api::serde::Deserialize)]
+#[serde(crate = "miniextendr_api::serde_crate")]
 pub struct StatefulCounter {
     value: i32,
     history: Vec<i32>,
@@ -591,8 +592,10 @@ pub fn counter_get_value(counter_sexp: SEXP) -> i32 {
 
 /// Labels kept in a sidecar. The shared `Tagged` trait reads and writes them
 /// through its owner receivers.
-#[derive(ExternalPtr)]
+#[derive(ExternalPtr, miniextendr_api::serde::Serialize, miniextendr_api::serde::Deserialize)]
+#[serde(crate = "miniextendr_api::serde_crate")]
 pub struct LabelledValue {
+    #[serde(skip)]
     #[r_data]
     tags: miniextendr_api::externalptr::Sidecar<Vec<String>>,
 }

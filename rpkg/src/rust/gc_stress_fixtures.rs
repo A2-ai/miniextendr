@@ -6773,6 +6773,25 @@ pub fn gc_stress_saved_value() {
         assert_eq!(SavedR6::tags(&again), vec![format!("tag{n}"); 4]);
     }
 
+    // The consumer gets a live trait owner only after a successful decode.
+    // Repeated access must reuse that allocation, or repeat the refusal.
+    for n in [2, -1] {
+        // SAFETY: each owner stays rooted while mx_get can allocate.
+        unsafe {
+            let ptr = OwnedProtect::new(crate::saved_value_tests::erased_positive(n));
+            let back = reload_value(ptr.get());
+            let back = reload_value(back.get());
+            let first = miniextendr_api::trait_abi::ccall::mx_get(back.get());
+            assert_eq!(first.is_null(), n < 0);
+            assert_eq!(miniextendr_api::trait_abi::ccall::mx_get(back.get()), first);
+            let again = reload_value(back.get());
+            assert_eq!(
+                miniextendr_api::trait_abi::ccall::mx_get(again.get()).is_null(),
+                n < 0
+            );
+        }
+    }
+
     let refused = reload_value(ExternalPtr::new(SavedPositive::new(-1)).as_sexp());
     churn_pending_shapes();
     let refusal =

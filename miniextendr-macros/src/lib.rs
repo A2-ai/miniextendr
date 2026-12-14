@@ -4084,8 +4084,10 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
     let fn_name = syn::Ident::new(&format!("R_init_{}", pkg_name), pkg_name.span());
     let unload_name = syn::Ident::new(&format!("R_unload_{}", pkg_name), pkg_name.span());
 
-    // Build a byte string literal with NUL terminator for the package name.
-    let mut name_bytes = pkg_name.to_string().into_bytes();
+    // The scaffold maps R package dots to underscores in crate and loader
+    // symbols. Register the R spelling so readRDS can load the package by
+    // name before looking up its ALTREP classes (#2242).
+    let mut name_bytes = pkg_name.to_string().replace('_', ".").into_bytes();
     name_bytes.push(0);
     let byte_lit = syn::LitByteStr::new(&name_bytes, pkg_name.span());
 

@@ -39,17 +39,19 @@ pub(crate) unsafe fn get_tag() -> SEXP {
 ///
 /// Called when an external pointer wrapping `mx_erased` is collected.
 /// Invokes the object's drop function to clean up the Rust allocation.
-unsafe extern "C-unwind" fn mx_externalptr_finalizer(ptr: SEXP) {
+pub(crate) unsafe extern "C-unwind" fn mx_externalptr_finalizer(ptr: SEXP) {
     unsafe {
         debug_assert_eq!(ptr.type_of(), crate::SEXPTYPE::EXTPTRSXP,);
         let erased = R_ExternalPtrAddr(ptr) as *mut mx_erased;
         if !erased.is_null() {
+            // Like release_any, detach before user Drop can re-enter R
+            // and save or query the owner during destruction.
+            R_ClearExternalPtr(ptr);
             let base = (*erased).base;
             if !base.is_null() {
                 ((*base).drop)(erased);
             }
         }
-        R_ClearExternalPtr(ptr);
     }
 }
 
@@ -84,11 +86,16 @@ pub unsafe extern "C-unwind" fn mx_wrap(ptr: *mut mx_erased) -> SEXP {
 /// Returns null if the SEXP is not an external pointer or doesn't carry
 /// the miniextendr tag.
 ///
+/// A first lookup after `readRDS()` can allocate while the producer
+/// restores the value. A failed decode leaves the address null.
+///
 /// Registered as `"mx_get"` via `R_RegisterCCallable`.
 ///
 /// # Safety
 ///
-/// `sexp` must be a valid SEXP. Must be called on R's main thread.
+/// `sexp` must stay rooted while using the result. Run on R's main
+/// thread where R errors can propagate. Rust callers holding resources
+/// across the call need a miniextendr unwind boundary.
 #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn mx_get(sexp: SEXP) -> *mut mx_erased {
     unsafe {
@@ -98,7 +105,13 @@ pub unsafe extern "C-unwind" fn mx_get(sexp: SEXP) -> *mut mx_erased {
         if R_ExternalPtrTag(sexp) != get_tag() {
             return std::ptr::null_mut();
         }
-        R_ExternalPtrAddr(sexp) as *mut mx_erased
+        let ptr = R_ExternalPtrAddr(sexp);
+        if ptr.is_null() {
+            // Only the producer knows the concrete type and its trait registry.
+            crate::externalptr::restore_erased(sexp);
+            return R_ExternalPtrAddr(sexp).cast();
+        }
+        ptr.cast()
     }
 }
 
@@ -107,11 +120,15 @@ pub unsafe extern "C-unwind" fn mx_get(sexp: SEXP) -> *mut mx_erased {
 /// Returns the vtable pointer, or null if the type does not implement
 /// the requested trait.
 ///
+/// The first lookup can allocate while [`mx_get`] restores a saved object.
+///
 /// Registered as `"mx_query"` via `R_RegisterCCallable`.
 ///
 /// # Safety
 ///
-/// `sexp` must be a valid SEXP. Must be called on R's main thread.
+/// `sexp` must stay rooted while using the result. Run on R's main
+/// thread where R errors can propagate. Rust callers holding resources
+/// across the call need a miniextendr unwind boundary.
 #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub unsafe extern "C-unwind" fn mx_query(sexp: SEXP, tag: mx_tag) -> *const std::ffi::c_void {
     unsafe {

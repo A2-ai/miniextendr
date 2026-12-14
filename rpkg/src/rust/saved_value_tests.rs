@@ -289,6 +289,15 @@ impl SavedPositive {
     }
 }
 
+/// The same positive-value decoder behind the cross-package trait ABI.
+pub(crate) fn erased_positive(n: i32) -> SEXP {
+    // SAFETY: the matching derive produced this fresh allocation. The GC
+    // fixture runs on R's main thread and roots the result immediately.
+    unsafe {
+        miniextendr_api::trait_abi::ccall::mx_wrap(__mx_wrap_SavedPositive(SavedPositive::new(n)))
+    }
+}
+
 /// A record whose save leaves out an empty `note` and a zero `weight`, as a
 /// version without those fields would have saved it. `note` decodes with a
 /// default when the save lacks it; `weight` has none, so such a save can't

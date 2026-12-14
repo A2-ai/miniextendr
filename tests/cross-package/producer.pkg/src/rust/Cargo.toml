@@ -39,7 +39,7 @@ connections = ["miniextendr-api/connections"]
 vctrs = ["miniextendr-api/vctrs"]
 
 [dependencies]
-miniextendr-api = { path = "../../../../../miniextendr-api" }
+miniextendr-api = { path = "../../../../../miniextendr-api", features = ["serde"] }
 shared-traits = { path = "../../../shared-traits" }
 
 [build-dependencies]
