@@ -70,7 +70,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 
 use crate::sys::{R_CONNECTIONS_VERSION, Rconnection};
-use crate::{Rboolean, SEXP};
+use crate::{Preserved, Rboolean, SEXP};
 
 /// The expected R connections API version this module is compatible with.
 ///
@@ -1615,13 +1615,18 @@ impl std::io::Write for RStderr {
 ///     // `con` is borrowed from the R caller: it stays open after this returns
 /// }
 /// ```
+///
+/// The handle closes an owned connection through R when dropped. Keep it
+/// on the calling thread, even when it borrows a connection.
+///
+/// ```compile_fail,E0277
+/// use miniextendr_api::connection::RNullConnection;
+/// fn require_send<T: Send>() {}
+/// require_send::<RNullConnection>();
+/// ```
 pub struct RNullConnection {
-    /// The R connection object: `file(nullfile(), open = "w")` for an owned
-    /// handle, the caller's connection for a borrowed one.
-    ///
-    /// Stored on the precious list so R's GC cannot collect it while Rust
-    /// holds the struct. `Drop` (or `IntoR`) releases it exactly once.
-    sexp: SEXP,
+    /// Taken only when closing on drop or returning the connection to R.
+    root: Option<Preserved>,
     /// Whether this handle may still write (i.e., `close()` hasn't been
     /// called yet). Guards the `Drop` impl against double-close.
     open: bool,
@@ -1655,7 +1660,6 @@ impl RNullConnection {
         unsafe {
             use crate::expression::RCall;
             use crate::gc_protect::OwnedProtect;
-            use crate::sys::R_PreserveObject;
 
             // nullfile() — returns the platform null device path. Protect it
             // while we build the file() call that references it as an arg.
@@ -1672,11 +1676,8 @@ impl RNullConnection {
                 .eval_base()
                 .unwrap_or_else(|_| panic!("file(nullfile(), open=\"w\") failed"));
 
-            // Pin on the precious list so GC cannot collect it while we hold it.
-            R_PreserveObject(sexp);
-
             RNullConnection {
-                sexp,
+                root: Some(Preserved::new(sexp)),
                 open: true,
                 owned: true,
             }
@@ -1686,27 +1687,21 @@ impl RNullConnection {
     /// The underlying R connection SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.sexp
+        self.root.as_ref().expect("live connection").as_sexp()
     }
 
-    /// Borrow a connection the R caller owns, from a SEXP that has
-    /// **already been added to R's precious list**.
-    ///
-    /// Used by `TryFromSexp for RNullConnection` which calls
-    /// `R_PreserveObject` before handing the SEXP to this constructor.
-    /// The handle never closes the R connection: `Drop` only calls
-    /// `R_ReleaseObject`, exactly once.
-    ///
-    /// # Safety
-    ///
-    /// - `sexp` must be a valid, open R connection SEXP.
-    /// - Caller must have called `R_PreserveObject(sexp)` before this call.
-    pub(crate) unsafe fn from_preserved_sexp(sexp: SEXP) -> Self {
-        RNullConnection {
-            sexp,
+    /// Borrow the caller's validated, writable connection.
+    pub(crate) fn borrow(root: Preserved) -> Self {
+        Self {
+            root: Some(root),
             open: true,
             owned: false,
         }
+    }
+
+    /// Hand the connection back to R without closing it.
+    pub(crate) fn into_root(mut self) -> Preserved {
+        self.root.take().expect("live connection")
     }
 
     /// Stop writing through this handle.
@@ -1723,7 +1718,7 @@ impl RNullConnection {
         if self.open {
             self.open = false;
             if self.owned {
-                unsafe { close_r_connection(self.sexp) };
+                unsafe { close_r_connection(self.sexp()) };
             }
         }
     }
@@ -1755,7 +1750,7 @@ impl std::io::Write for RNullConnection {
         }
         // A borrowed connection's write can fail: return R's error rather
         // than jump over the caller's frames.
-        unsafe { access::write_caught(self.sexp, buf) }
+        unsafe { access::write_caught(self.sexp(), buf) }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -1765,17 +1760,37 @@ impl std::io::Write for RNullConnection {
 
 impl Drop for RNullConnection {
     fn drop(&mut self) {
-        // Close only a connection this handle opened and hasn't closed yet; a
-        // borrowed one belongs to the R caller. Release the pin either way.
-        let close = self.open && self.owned;
-        self.open = false;
-        let sexp = self.sexp;
-        crate::externalptr::drop_catching_panic(|| unsafe {
-            if close {
-                close_r_connection(sexp);
-            }
-            crate::sys::R_ReleaseObject(sexp);
-        });
+        if self.open
+            && self.owned
+            && let Some(root) = self.root.take()
+        {
+            close_on_drop(root, |root| unsafe { close_r_connection(root.as_sexp()) });
+        }
+    }
+}
+
+// A !Send handle can still drop in a local Tokio task. Keep the root with
+// its close operation until the next R call. Only this thread can own it.
+type PendingClose = (Preserved, fn(&Preserved));
+
+thread_local! {
+    static PENDING_CLOSES: std::cell::RefCell<Vec<PendingClose>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+pub(crate) fn close_on_drop(root: Preserved, close: fn(&Preserved)) {
+    if crate::is_r_main_thread() {
+        crate::externalptr::drop_catching_panic(|| close(&root));
+    } else {
+        PENDING_CLOSES.with_borrow_mut(|pending| pending.push((root, close)));
+    }
+}
+
+pub(crate) fn close_pending() {
+    // Closing can re-enter Rust. Detach the batch before calling R.
+    for (root, close) in PENDING_CLOSES.take() {
+        crate::externalptr::drop_catching_panic(|| close(&root));
     }
 }
 

@@ -2406,12 +2406,7 @@ mod connections_into_r {
         }
 
         fn into_sexp(self) -> SEXP {
-            let sexp = self.sexp();
-            // Transfer ownership to R: release from precious list (R's connection
-            // table keeps the connection alive), then forget self to skip Drop.
-            unsafe { crate::sys::R_ReleaseObject(sexp) };
-            std::mem::forget(self);
-            sexp
+            self.into_root().into_sexp()
         }
     }
 }
@@ -2428,8 +2423,7 @@ mod txt_progress_bar_into_r {
 
     /// Transfer ownership of the `RTxtProgressBar` back to R.
     ///
-    /// Releases the SEXP from the precious list and forgets `self` (so `Drop`
-    /// is a no-op). R's environment keeps the bar alive after this call.
+    /// Release the root without closing the bar.
     impl IntoR for RTxtProgressBar {
         type Error = std::convert::Infallible;
 
@@ -2438,11 +2432,7 @@ mod txt_progress_bar_into_r {
         }
 
         fn into_sexp(self) -> SEXP {
-            let sexp = self.sexp();
-            // Release from precious list; R manages lifetime from here on.
-            unsafe { crate::sys::R_ReleaseObject(sexp) };
-            std::mem::forget(self); // Disarm Drop guard — no double-release.
-            sexp
+            self.into_root().into_sexp()
         }
     }
 }

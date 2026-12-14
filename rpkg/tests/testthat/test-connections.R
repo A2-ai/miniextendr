@@ -497,6 +497,19 @@ test_that("gc_stress_txt_progress_bar does not segfault", {
   expect_no_error(miniextendr:::gc_stress_txt_progress_bar())
 })
 
+test_that("a returned progress bar stays live and its output connection closes", {
+  before <- showConnections(all = TRUE)
+  expect_no_error(miniextendr:::gc_stress_progress_roots())
+  expect_identical(showConnections(all = TRUE), before)
+})
+
+test_that("progress handles stay rooted across allocations", {
+  skip_gc_stress_if_disabled()
+  before <- showConnections(all = TRUE)
+  with_gc_torture(miniextendr:::gc_stress_progress_roots())
+  expect_identical(showConnections(all = TRUE), before)
+})
+
 test_that("a txtProgressBar passed in as RTxtProgressBar stays open after the call (#1917)", {
   buf <- character(0)
   tc <- textConnection("buf", "w", local = TRUE)

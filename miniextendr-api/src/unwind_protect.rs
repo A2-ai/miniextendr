@@ -802,6 +802,10 @@ where
         }
     }
 
+    // Closing can allocate, unlike releasing a root. Only do this at
+    // call entry, never in the middle of evaluating a raw R operation.
+    #[cfg(feature = "connections")]
+    crate::connection::close_pending();
     let deferred_mark = crate::deferred_condition::mark();
     let boundary = Boundary::enter();
     unsafe {

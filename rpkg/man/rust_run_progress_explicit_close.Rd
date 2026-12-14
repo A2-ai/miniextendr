@@ -15,6 +15,6 @@ Logical \code{TRUE} if explicit close succeeded without error.
 \description{
 Exercise the explicit \code{close()} path — Drop is a no-op after this.
 
-Returns \code{TRUE} if \code{close()} succeeded. After \code{close()} consumes \code{self},
-the \code{Drop} impl is skipped via \code{mem::forget}, so no double-close occurs.
+Returns \code{TRUE} if \code{close()} succeeded. Closing consumes the handle so
+dropping it cannot close the bar a second time.
 }
