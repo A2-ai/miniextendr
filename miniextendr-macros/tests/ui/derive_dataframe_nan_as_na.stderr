@@ -1,0 +1,17 @@
+error: `nan_as_na` requires an `f64`, `Option<f64>` or expanded `f64` column
+ --> tests/ui/derive_dataframe_nan_as_na.rs:8:12
+  |
+8 |     value: i32,
+  |            ^^^
+
+error: `nan_as_na` requires an `f64`, `Option<f64>` or expanded `f64` column
+  --> tests/ui/derive_dataframe_nan_as_na.rs:14:13
+   |
+14 |     values: Vec<f64>,
+   |             ^^^^^^^^
+
+error: `nan_as_na` cannot be used on a skipped field
+  --> tests/ui/derive_dataframe_nan_as_na.rs:19:39
+   |
+19 |     Row(#[dataframe(skip, nan_as_na)] f64),
+   |                                       ^^^

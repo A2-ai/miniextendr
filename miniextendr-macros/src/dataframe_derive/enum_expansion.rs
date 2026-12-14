@@ -82,6 +82,7 @@ pub(super) fn derive_enum_dataframe(
         ));
     }
 
+    let mut nan_columns = super::NanColumns::new(attrs);
     let mut variant_infos: Vec<VariantInfo> = Vec::new();
 
     for variant in &data.variants {
@@ -96,7 +97,8 @@ pub(super) fn derive_enum_dataframe(
                         skipped.push(rust_name);
                         continue;
                     }
-                    let col_name_str = fa.rename.unwrap_or_else(|| ident_name(&rust_name));
+                    let col_name_str = fa.rename.clone().unwrap_or_else(|| ident_name(&rust_name));
+                    nan_columns.register(f, &fa, &col_name_str)?;
                     let binding = format_ident!("__v_{}", crate::naming::unraw(&rust_name));
 
                     if fa.as_list {
@@ -350,7 +352,8 @@ pub(super) fn derive_enum_dataframe(
                     if fa.skip {
                         continue;
                     }
-                    let col_name_str = fa.rename.unwrap_or_else(|| ident_name(&rust_name));
+                    let col_name_str = fa.rename.clone().unwrap_or_else(|| ident_name(&rust_name));
+                    nan_columns.register(f, &fa, &col_name_str)?;
                     let binding = format_ident!("__v_{}", crate::naming::unraw(&rust_name));
 
                     // Tuple enum fields: same expansion logic
@@ -861,6 +864,7 @@ pub(super) fn derive_enum_dataframe(
             .map(|c| {
                 let column = col(&c.col_name);
                 let name_str = ident_name(&c.col_name);
+                let column = nan_columns.column(&name_str, &c.ty, true, column);
                 quote! { (#name_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column))) }
             })
             .collect();
@@ -912,6 +916,7 @@ pub(super) fn derive_enum_dataframe(
                 .map(|c| {
                     let column = col(&c.col_name);
                     let name_str = ident_name(&c.col_name);
+                    let column = nan_columns.column(&name_str, &c.ty, true, column);
                     quote! {
                         __df_pairs.push((
                             ::std::string::String::from(#name_str),
@@ -970,6 +975,7 @@ pub(super) fn derive_enum_dataframe(
                     let column = col(&ac.df_field);
                     let base_name_str = &ac.base_name;
                     let elem_ty = &ac.elem_ty;
+                    let cell = nan_columns.column(base_name_str, elem_ty, true, quote!{ __col });
                     let elems_iter = owned_elems_iter(
                         &quote! { __row_vec },
                         field_is_borrowed_ref(&ac.container_ty) || (borrowed_rows && !ac.string_coerced),
@@ -998,7 +1004,7 @@ pub(super) fn derive_enum_dataframe(
                             for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
                                 __df_pairs.push((
                                     ::std::format!("{}_{}", #base_name_str, __i + 1),
-                                    __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__col)),
+                                    __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
                                 ));
                             }
                         }
@@ -2056,6 +2062,7 @@ pub(super) fn derive_enum_dataframe(
     // region: Generate the split representation (hidden to_dataframe_split + DataFrameRowSplit)
     let split_method = generate_split_method(
         row_name,
+        &nan_columns,
         &variant_infos,
         &impl_generics,
         &ty_generics,
@@ -2479,6 +2486,7 @@ fn raw_variant_column_error(ty: &syn::Type, padded: bool) -> Option<syn::Error> 
 /// from other variants).
 fn generate_split_method(
     row_name: &syn::Ident,
+    nan_columns: &super::NanColumns,
     variant_infos: &[VariantInfo],
     impl_generics: &syn::ImplGenerics<'_>,
     ty_generics: &syn::TypeGenerics<'_>,
@@ -2791,6 +2799,7 @@ fn generate_split_method(
                                 let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
                                 let col_str = ident_name(&data.col_name);
                                 let ty = &data.ty;
+                                let buf = nan_columns.column(&col_str, ty, false, quote!{ #buf });
                                 if data.needs_into_list {
                                     // Each cell's list goes straight into the rooted column.
                                     let into_list_column = list_column_fn(ty, false);
@@ -2824,6 +2833,7 @@ fn generate_split_method(
                                         "__s_{}_{}_{}", snake, data.base_name, i
                                     );
                                     let col_str = format!("{}_{}", data.base_name, i);
+                                    let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
                                     quote! {
                                         #pairs_var.push((
                                             ::std::string::String::from(#col_str),
@@ -2838,6 +2848,7 @@ fn generate_split_method(
                                         "__s_{}_{}_{}", snake, data.base_name, i
                                     );
                                     let col_str = format!("{}_{}", data.base_name, i);
+                                    let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
                                     quote! {
                                         #pairs_var.push((
                                             ::std::string::String::from(#col_str),
@@ -2850,6 +2861,7 @@ fn generate_split_method(
                                 let buf = format_ident!("__s_{}_{}", snake, data.base_name);
                                 let base_str = &data.base_name;
                                 let elem_ty = &data.elem_ty;
+                                let cell = nan_columns.column(base_str, elem_ty, true, quote!{ __acol });
                                 let elems_iter =
                                     owned_elems_iter(&quote! { __row_vec }, data.borrowed, elem_ty);
                                 vec![quote! {
@@ -2867,7 +2879,7 @@ fn generate_split_method(
                                         for (__ai, __acol) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__auto_cols)) {
                                             #pairs_var.push((
                                                 ::std::format!("{}_{}", #base_str, __ai + 1),
-                                                __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(__acol)),
+                                                __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
                                             ));
                                         }
                                     }
@@ -2988,6 +3000,7 @@ fn generate_split_method(
                                 let buf = format_ident!("__s_{}_{}", snake, crate::naming::unraw(&data.col_name));
                                 let col_str = ident_name(&data.col_name);
                                 let ty = &data.ty;
+                                let buf = nan_columns.column(&col_str, ty, false, quote!{ #buf });
                                 if data.needs_into_list {
                                     // Convert Vec<T> → list-column at split time; each cell's
                                     // list goes straight into the rooted column.
@@ -3012,6 +3025,7 @@ fn generate_split_method(
                                     let buf =
                                         format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
                                     let col_str = format!("{}_{}", data.base_name, i);
+                                    let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
                                     quote! {
                                         (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)))
                                     }
@@ -3022,6 +3036,7 @@ fn generate_split_method(
                                     let buf =
                                         format_ident!("__s_{}_{}_{}", snake, data.base_name, i);
                                     let col_str = format!("{}_{}", data.base_name, i);
+                                    let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
                                     quote! {
                                         (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)))
                                     }
