@@ -24,8 +24,8 @@ pub use named_builder::{BuiltList, NamedListBuilder, StaticStrings};
 
 use crate::SEXPTYPE::{NILSXP, STRSXP, VECSXP};
 use crate::from_r::{
-    ElementCheck, SexpError, SexpLengthError, SexpTypeError, TryFromSexp, map_vecsxp_batched,
-    no_element_check, try_charsxp_to_str,
+    ElementCheck, ElementErrors, SexpError, SexpLengthError, SexpTypeError, TryFromSexp,
+    map_vecsxp_batched, no_element_check, try_charsxp_to_str,
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -33,6 +33,14 @@ use crate::sys::{self};
 use crate::{SEXP, SexpExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
+
+/// List constructors with no Result raise the same length error that
+/// fallible collection conversions return. Even a Vec of zero-sized values
+/// can declare a length beyond R's vector limit.
+fn list_length(len: usize) -> isize {
+    crate::into_r_error::r_length(len)
+        .unwrap_or_else(|error| crate::RCondition::from_data(&error).raise())
+}
 
 /// A view of an R list (`VECSXP`). Copying it does not keep the list alive.
 /// Keep its root alive across R allocations, or finish a [`ListAccumulator`]
@@ -382,18 +390,14 @@ impl List {
     pub fn set_class_str(self, classes: &[&str]) -> Self {
         use crate::SEXPTYPE::STRSXP;
 
-        let n: isize = classes
-            .len()
-            .try_into()
-            .expect("classes length exceeds isize::MAX");
+        let n = list_length(classes.len());
         unsafe {
             // Protect self across the class-vector allocation; otherwise the
             // parent list can be freed during `Rf_allocVector` while it sits
             // unrooted in our Rust handle (UAF under gctorture).
             let _self_guard = OwnedProtect::new(self.0);
             let class_vec = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, class) in classes.iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, class) in (0..n).zip(classes) {
                 class_vec.get().set_string_elt(idx, SEXP::charsxp(class));
             }
             self.0.set_class(class_vec.get());
@@ -426,16 +430,12 @@ impl List {
     pub fn set_names_str(self, names: &[&str]) -> Self {
         use crate::SEXPTYPE::STRSXP;
 
-        let n: isize = names
-            .len()
-            .try_into()
-            .expect("names length exceeds isize::MAX");
+        let n = list_length(names.len());
         unsafe {
             // Protect self across the names-vector allocation; see set_class_str.
             let _self_guard = OwnedProtect::new(self.0);
             let names_vec = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, name) in names.iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, name) in (0..n).zip(names) {
                 names_vec.get().set_string_elt(idx, SEXP::charsxp(name));
             }
             self.0.set_names(names_vec.get());
@@ -495,16 +495,12 @@ impl List {
     pub fn set_row_names_str(self, row_names: &[&str]) -> Self {
         use crate::SEXPTYPE::STRSXP;
 
-        let n: isize = row_names
-            .len()
-            .try_into()
-            .expect("row_names length exceeds isize::MAX");
+        let n = list_length(row_names.len());
         unsafe {
             // Protect self across the row.names allocation; see set_class_str.
             let _self_guard = OwnedProtect::new(self.0);
             let names_vec = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, name) in row_names.iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, name) in (0..n).zip(row_names) {
                 names_vec.get().set_string_elt(idx, SEXP::charsxp(name));
             }
             self.0.set_row_names(names_vec.get());
@@ -866,14 +862,10 @@ impl<T: IntoR> IntoList for Vec<T> {
         // element and write straight into the parent. Pre-collecting elements
         // into `Vec<SEXP>` would leave them unrooted across allocations — same
         // UAF shape as the columnar `Generic` buffer (PR #424 / issue #307).
-        let n: isize = self
-            .len()
-            .try_into()
-            .expect("list length exceeds isize::MAX");
+        let n = list_length(self.len());
         unsafe {
             let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-            for (i, val) in self.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, val) in (0..n).zip(self) {
                 list.get().set_vector_elt(idx, val.into_sexp());
             }
             List(list.get())
@@ -888,22 +880,7 @@ where
     type Error = SexpError;
 
     fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        let expected: usize = list
-            .len()
-            .try_into()
-            .expect("list length must be non-negative");
-        let mut out = Vec::with_capacity(expected);
-        for i in 0..expected {
-            let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-            let sexp = list.get(idx).ok_or_else(|| {
-                SexpError::from(SexpLengthError {
-                    expected,
-                    actual: i,
-                })
-            })?;
-            out.push(TryFromSexp::try_from_sexp(sexp)?);
-        }
-        Ok(out)
+        map_vecsxp_batched(list.as_sexp(), T::try_from_sexp)
     }
 }
 
@@ -920,15 +897,11 @@ where
         // Allocate + protect the list and names first, then store each value
         // as it converts: no value sits unrooted across an allocation, and the
         // stack holds two entries whatever the length.
-        let n: isize = self
-            .len()
-            .try_into()
-            .expect("map length exceeds isize::MAX");
+        let n = list_length(self.len());
         unsafe {
             let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
             let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, (name, val)) in self.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, (name, val)) in (0..n).zip(self) {
                 list.get().set_vector_elt(idx, val.into_sexp());
                 names
                     .get()
@@ -962,6 +935,7 @@ where
         let names_sexp = list.names();
         let mut map = HashMap::with_capacity(n);
 
+        let mut errors = ElementErrors::default();
         for (i, idx) in indices.enumerate() {
             let sexp = list.get(idx).ok_or_else(|| {
                 SexpError::from(SexpLengthError {
@@ -969,7 +943,13 @@ where
                     actual: i,
                 })
             })?;
-            let value: V = TryFromSexp::try_from_sexp(sexp)?;
+            let value = match V::try_from_sexp(sexp) {
+                Ok(value) => value,
+                Err(error) => {
+                    errors.push(i, error);
+                    continue;
+                }
+            };
 
             let key = if let Some(names) = names_sexp {
                 text_name(names.string_elt(idx)).map_or_else(|| format!("{i}"), str::to_string)
@@ -989,7 +969,7 @@ where
                 }
             }
         }
-        Ok(map)
+        errors.into_result(map, "element")
     }
 }
 // endregion
@@ -1005,15 +985,11 @@ where
         // Allocate + protect the list and names first, then store each value
         // as it converts: no value sits unrooted across an allocation, and the
         // stack holds two entries whatever the length.
-        let n: isize = self
-            .len()
-            .try_into()
-            .expect("map length exceeds isize::MAX");
+        let n = list_length(self.len());
         unsafe {
             let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
             let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, (name, val)) in self.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, (name, val)) in (0..n).zip(self) {
                 list.get().set_vector_elt(idx, val.into_sexp());
                 names
                     .get()
@@ -1047,6 +1023,7 @@ where
         let names_sexp = list.names();
         let mut map = BTreeMap::new();
 
+        let mut errors = ElementErrors::default();
         for (i, idx) in indices.enumerate() {
             let sexp = list.get(idx).ok_or_else(|| {
                 SexpError::from(SexpLengthError {
@@ -1054,7 +1031,13 @@ where
                     actual: i,
                 })
             })?;
-            let value: V = TryFromSexp::try_from_sexp(sexp)?;
+            let value = match V::try_from_sexp(sexp) {
+                Ok(value) => value,
+                Err(error) => {
+                    errors.push(i, error);
+                    continue;
+                }
+            };
 
             let key = if let Some(names) = names_sexp {
                 text_name(names.string_elt(idx)).map_or_else(|| format!("{i}"), str::to_string)
@@ -1074,7 +1057,7 @@ where
                 }
             }
         }
-        Ok(map)
+        errors.into_result(map, "element")
     }
 }
 // endregion
@@ -1231,16 +1214,12 @@ impl List {
     /// let _ = List::from_raw_values(Vec::new());
     /// ```
     pub unsafe fn from_raw_values(values: Vec<SEXP>) -> Self {
-        let n: isize = values
-            .len()
-            .try_into()
-            .expect("values length exceeds isize::MAX");
+        let n = list_length(values.len());
         unsafe {
             // Protect list during construction. SET_VECTOR_ELT doesn't allocate,
             // but we protect defensively in case this code is modified later.
             let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-            for (i, val) in values.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, val) in (0..n).zip(values) {
                 list.get().set_vector_elt(idx, val);
             }
             List(list.get())
@@ -1283,7 +1262,7 @@ impl List {
                 let (v, dst) = alloc_r_vector::<i32>(n);
                 let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
-                    slot.write(*elem.as_slice::<i32>().first().expect("scalar has length 1"));
+                    slot.write(<i32 as crate::RNativeType>::elt(elem, 0));
                 }
                 root.get()
             },
@@ -1291,7 +1270,7 @@ impl List {
                 let (v, dst) = alloc_r_vector::<f64>(n);
                 let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
-                    slot.write(*elem.as_slice::<f64>().first().expect("scalar has length 1"));
+                    slot.write(<f64 as crate::RNativeType>::elt(elem, 0));
                 }
                 root.get()
             },
@@ -1299,21 +1278,15 @@ impl List {
                 let (v, dst) = alloc_r_vector::<crate::RLogical>(n);
                 let root = OwnedProtect::new(v);
                 for (slot, &elem) in dst.iter_mut().zip(elements.iter()) {
-                    slot.write(
-                        *elem
-                            .as_slice::<crate::RLogical>()
-                            .first()
-                            .expect("scalar has length 1"),
-                    );
+                    slot.write(<crate::RLogical as crate::RNativeType>::elt(elem, 0));
                 }
                 root.get()
             },
             // STRSXP elements are CHARSXPs — must use SET_STRING_ELT (no slice access).
             SEXPTYPE::STRSXP => unsafe {
-                let len = isize::try_from(n).expect("length exceeds isize::MAX");
+                let len = list_length(n);
                 let v = OwnedProtect::new(sys::Rf_allocVector(SEXPTYPE::STRSXP, len));
-                for (i, &elem) in elements.iter().enumerate() {
-                    let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+                for (idx, &elem) in (0..len).zip(elements) {
                     v.get().set_string_elt(idx, elem.string_elt(0));
                 }
                 v.get()
@@ -1336,17 +1309,13 @@ impl List {
     where
         N: AsRef<str>,
     {
-        let n: isize = pairs
-            .len()
-            .try_into()
-            .expect("pairs length exceeds isize::MAX");
+        let n = list_length(pairs.len());
         unsafe {
             // CRITICAL: Both list and names must be protected because
             // Rf_mkCharLenCE can allocate and trigger GC in the loop below.
             let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
             let names = OwnedProtect::new(sys::Rf_allocVector(STRSXP, n));
-            for (i, (name, val)) in pairs.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (idx, (name, val)) in (0..n).zip(pairs) {
                 list.get().set_vector_elt(idx, val);
 
                 let s = name.as_ref();
@@ -1447,14 +1416,10 @@ impl IntoR for Option<ListMut> {
 /// fields.
 #[doc(hidden)]
 pub fn into_list_column<T: IntoList>(values: Vec<T>) -> SEXP {
-    let n: isize = values
-        .len()
-        .try_into()
-        .expect("list-column length exceeds isize::MAX");
+    let n = list_length(values.len());
     unsafe {
         let out = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-        for (i, value) in values.into_iter().enumerate() {
-            let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+        for (idx, value) in (0..n).zip(values) {
             // No allocation between building the list and storing it.
             out.get().set_vector_elt(idx, value.into_list().0);
         }
@@ -1465,16 +1430,12 @@ pub fn into_list_column<T: IntoList>(values: Vec<T>) -> SEXP {
 /// [`into_list_column`] for optional cells: `None` becomes `NULL`.
 #[doc(hidden)]
 pub fn into_option_list_column<T: IntoList>(values: Vec<Option<T>>) -> SEXP {
-    let n: isize = values
-        .len()
-        .try_into()
-        .expect("list-column length exceeds isize::MAX");
+    let n = list_length(values.len());
     unsafe {
         // VECSXP slots start as R_NilValue, so `None` cells need no write.
         let out = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-        for (i, value) in values.into_iter().enumerate() {
+        for (idx, value) in (0..n).zip(values) {
             if let Some(value) = value {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
                 out.get().set_vector_elt(idx, value.into_list().0);
             }
         }

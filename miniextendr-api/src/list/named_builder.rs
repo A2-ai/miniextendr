@@ -38,7 +38,7 @@ impl NamedListBuilder {
 
     /// Reserve space for `n` entries on R's main thread.
     pub fn with_capacity(n: usize) -> Self {
-        let capacity = isize::try_from(n).expect("list capacity exceeds isize::MAX");
+        let capacity = super::list_length(n);
         Self {
             // SAFETY: constructor runs on R main thread; the list is rooted
             // before anything else allocates.
@@ -59,7 +59,7 @@ impl NamedListBuilder {
     /// before the allocation. The builder then keeps it alive independently
     /// of the caller's roots.
     pub fn push_sexp(&mut self, name: impl Into<String>, sexp: SEXP) {
-        let index = isize::try_from(self.len()).expect("list length exceeds isize::MAX");
+        let index = super::list_length(self.len());
         if index == self.values.xlength() {
             // Growth allocates before the value can enter the container.
             // This temporary precious-list root uses no protect-stack slot.
@@ -124,7 +124,7 @@ impl NamedListBuilder {
         // SAFETY: self keeps the list rooted throughout validation and all
         // attribute allocations, until BuiltDataFrame has its own root.
         let list = unsafe { super::List::from_raw(*self.values) };
-        let named = super::NamedList::new(list).expect("builder always sets names");
+        let named = super::NamedList::new(list).ok_or(DataFrameError::NoNames)?;
         let nrow = crate::dataframe::validate_equal_lengths(&named)?;
         let nrow = i32::try_from(nrow)
             .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
@@ -144,8 +144,7 @@ impl NamedListBuilder {
     /// Reallocate, keeping both containers rooted until copying is complete.
     fn resize(&mut self, capacity: usize) {
         let mut replacement = Self::with_capacity(capacity);
-        for i in 0..self.len() {
-            let i = isize::try_from(i).expect("list index exceeds isize::MAX");
+        for i in 0..super::list_length(self.len()) {
             replacement
                 .values
                 .set_vector_elt(i, self.values.vector_elt(i));

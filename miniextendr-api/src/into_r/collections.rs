@@ -84,8 +84,7 @@ unsafe fn map_to_named_list<V: IntoR>(
     iter: impl ExactSizeIterator<Item = (String, V)>,
     convert: impl Fn(V) -> Result<crate::SEXP, V::Error>,
 ) -> Result<crate::SEXP, IntoRError> {
-    let len = iter.len();
-    let n = crate::R_xlen_t::try_from(len).map_err(|_| IntoRError::LengthOverflow { len })?;
+    let n = crate::into_r_error::r_length(iter.len())?;
     unsafe {
         let scope = crate::ProtectScope::new();
         let list = scope.protect_raw(crate::sys::Rf_allocVector_unchecked(
@@ -97,15 +96,13 @@ unsafe fn map_to_named_list<V: IntoR>(
             n,
         ));
         let mut errors = ElementFailures::default();
-        for (i, (key, value)) in iter.enumerate() {
+        for (i, (idx, (key, value))) in (0..n).zip(iter).enumerate() {
             if i32::try_from(key.len()).is_err() {
                 errors.push(i, &IntoRError::StringTooLong { len: key.len() });
                 continue;
             }
             match convert(value) {
                 Ok(child) => {
-                    let idx = crate::R_xlen_t::try_from(i)
-                        .expect("index is within the checked map length");
                     list.set_vector_elt_unchecked(idx, child);
                     names.set_string_elt_unchecked(idx, str_to_charsxp_unchecked(&key));
                 }

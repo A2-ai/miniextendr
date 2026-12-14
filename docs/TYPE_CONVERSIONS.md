@@ -1088,6 +1088,14 @@ and rooted as the list is built, and a `SEXP` built earlier is unrooted
 until then. For values of several types, or a list built up across other
 allocations, use `NamedListBuilder`.
 
+List constructors check the requested length against R's vector limit before
+allocating. A direct constructor raises an R error for an impossible length.
+A fallible map conversion returns `IntoRError::LengthOverflow`.
+
+When reading a list into a vector, `HashMap` or `BTreeMap`, `TryFromList`
+reports failed element conversions together, using one-based R positions.
+The rules for duplicate map keys still apply.
+
 ---
 
 ## Mutable Input
