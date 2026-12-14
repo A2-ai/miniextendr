@@ -29,7 +29,7 @@ written.
 | Code | Description | Fix |
 |------|-------------|-----|
 | **MXL110** | Parameter name is an R reserved word | Rename the parameter — generated R wrapper would fail to parse |
-| **MXL120** | vctrs constructor returns `Self` / a named type, or the vctrs impl has an instance-method receiver | Return the plain vector payload; turn instance methods into static methods that take the vector data as a parameter |
+| **MXL120** | vctrs constructor returns `Self`, the named type or an `ExternalPtr`, or the vctrs impl has an instance-method receiver | Return the plain vector payload; turn instance methods into static methods that take the vector data as a parameter |
 
 ### Warnings (P0: high impact)
 
@@ -385,8 +385,8 @@ writes its result back into the same R object, `-> Result<Self, E>` /
 ### "`MyType` has several methods that could be its constructor, and none is declared"
 
 Without a declared constructor (`#[miniextendr(<system>(constructor))]`, or a
-receiver-less `new` returning `Self`), a type's one receiver-less method
-returning `Self` is its constructor
+receiver-less `new` returning `Self` or `ExternalPtr<Self>`), a type's one
+receiver-less method returning bare `Self` is its constructor
 ([Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)). With several,
 which one is meant is a guess, so the impl is refused: E0277 at compile time
 when they are in one impl block, pointing at each candidate, and an install

@@ -83,7 +83,8 @@
 //! | (none) | `None` | Static method or constructor |
 //!
 //! Special methods:
-//! - **Constructor**: Returns `Self` with no receiver, marked with `#[miniextendr(constructor)]` or named `new`
+//! - **Constructor**: Marked, named `new` returning `Self` or `ExternalPtr<Self>`, or inferred
+//!   from the type's one receiver-less method returning `Self` (see [`ParsedImpl::constructor`]).
 //! - **Finalizer**: R6 only, marked with `#[miniextendr(r6(finalize))]` (never inferred from the receiver)
 //! - **Private**: R6 only, marked with `#[miniextendr(r6(private))]`
 //!
@@ -2680,11 +2681,20 @@ impl ParsedMethod {
         !matches!(self.vis, syn::Visibility::Public(_))
     }
 
-    /// Returns true if this is likely a constructor.
-    /// Inferred from: no env + named "new" + returns Self.
-    pub fn is_constructor(&self) -> bool {
-        self.method_attrs.constructor
-            || (self.env == ReceiverKind::None && self.ident == "new" && self.returns_self())
+    /// A constructor by marker or name. Only the name check peels a pointer:
+    /// the C wrapper uses [`Self::returns_self`] to decide whether it still
+    /// needs to build one. A vctrs constructor returns its vector payload.
+    fn is_constructor(&self, system: ClassSystem) -> bool {
+        if self.method_attrs.constructor {
+            return true;
+        }
+        if self.env != ReceiverKind::None || self.ident != "new" {
+            return false;
+        }
+        system == ClassSystem::Vctrs
+            || matches!(&self.sig.output, syn::ReturnType::Type(_, ty)
+                if matches!(crate::type_inspect::peel_external_ptr(ty),
+                    syn::Type::Path(p) if p.path.is_ident("Self")))
     }
 
     /// Returns true if this method is the R6 finalizer.
@@ -3144,7 +3154,7 @@ impl ParsedImpl {
             }
         }
 
-        // MXL120: For vctrs impls, reject constructors that return Self or the named type,
+        // MXL120: For vctrs impls, reject constructors that return a pointer,
         // and reject all instance-method receivers (&self, &mut self, self, self: ExternalPtr<Self>).
         //
         // The generated R wrapper passes the constructor result to vctrs::new_vctr() (or
@@ -3162,21 +3172,20 @@ impl ParsedImpl {
         if attrs.class_system == ClassSystem::Vctrs {
             for method in &methods {
                 // Check 1: constructor return type
-                let is_ctor = (method.method_attrs.constructor
-                    || (method.env == ReceiverKind::None && method.ident == "new"))
+                let is_ctor = method.is_constructor(attrs.class_system)
                     && method.env != ReceiverKind::Ref
                     && method.env != ReceiverKind::RefMut;
                 if is_ctor && vctrs_ctor_returns_self_or_type(&method.sig.output, &type_ident) {
                     return Err(syn::Error::new_spanned(
                         &method.sig.output,
                         format!(
-                            "[MXL120] vctrs constructor `{}` must not return `Self` or `{}`.\n\
+                            "[MXL120] vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
                              \n\
                              The generated R wrapper passes the constructor result to \
                              `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a \
-                             plain vector payload — not an ExternalPtr (`EXTPTRSXP`).\n\
+                             plain vector payload. An `ExternalPtr` is an `EXTPTRSXP`.\n\
                              \n\
-                             Fix: return the vector payload directly instead of `Self`.\n\
+                             Fix: return the vector payload directly.\n\
                              For example, return `Vec<f64>` (for vctr), a `std::collections::HashMap` \
                              / named-list struct (for rcrd), or a `Vec<Vec<T>>` (for list_of).",
                             method.ident, type_ident
@@ -3513,20 +3522,14 @@ impl ParsedImpl {
     /// The constructor the block declares: the method marked
     /// `#[miniextendr(<system>(constructor))]` (at most one,
     /// [`check_constructor_markers`](Self::check_constructor_markers)), else
-    /// a receiver-less `new` returning `Self`. For vctrs, `new` may return
-    /// anything: the canonical vctrs constructor returns the vector payload
-    /// (e.g. `Vec<f64>`), which `vctrs::new_vctr()` then wraps; returning
-    /// `Self` would produce an `ExternalPtr` that `new_vctr` can't accept as
-    /// `.data`.
+    /// a receiver-less `new` returning `Self` or `ExternalPtr<Self>`. A vctrs
+    /// `new` returns the vector payload (e.g. `Vec<f64>`) for `vctrs::new_vctr()`.
     pub fn declared_constructor(&self) -> Option<&ParsedMethod> {
         self.included_methods()
             .find(|m| m.method_attrs.constructor)
             .or_else(|| {
-                self.included_methods().find(|m| {
-                    m.env == ReceiverKind::None
-                        && m.ident == "new"
-                        && (self.class_system == ClassSystem::Vctrs || m.returns_self())
-                })
+                self.included_methods()
+                    .find(|m| m.is_constructor(self.class_system))
             })
     }
 
@@ -3625,7 +3628,7 @@ impl ParsedImpl {
         self.methods.iter().filter(|m| {
             m.should_include()
                 && m.env.is_instance()
-                && !m.is_constructor()
+                && !m.is_constructor(self.class_system)
                 && !m.is_finalizer()
                 && !m.method_attrs.r6.deep_clone
                 && !m.is_private()
@@ -3638,7 +3641,7 @@ impl ParsedImpl {
         self.methods.iter().filter(|m| {
             m.should_include()
                 && m.env.is_instance()
-                && !m.is_constructor()
+                && !m.is_constructor(self.class_system)
                 && !m.is_finalizer()
                 && !m.method_attrs.r6.deep_clone
                 && m.is_private()
@@ -3652,7 +3655,7 @@ impl ParsedImpl {
         self.methods.iter().filter(|m| {
             m.should_include()
                 && m.env.is_instance()
-                && !m.is_constructor()
+                && !m.is_constructor(self.class_system)
                 && !m.is_finalizer()
                 && m.is_active()
                 && !m.method_attrs.r6.setter // Exclude setters
@@ -3683,7 +3686,10 @@ impl ParsedImpl {
     /// Get instance methods (have env) - includes both public and private.
     pub fn instance_methods(&self) -> impl Iterator<Item = &ParsedMethod> {
         self.methods.iter().filter(|m| {
-            m.should_include() && m.env.is_instance() && !m.is_constructor() && !m.is_finalizer()
+            m.should_include()
+                && m.env.is_instance()
+                && !m.is_constructor(self.class_system)
+                && !m.is_finalizer()
         })
     }
 
@@ -4166,8 +4172,8 @@ fn find_param_type<'a>(
     None
 }
 
-/// Returns true if a vctrs constructor's return type is `Self`, `&Self`, `&mut Self`,
-/// the named impl type, `Box<Self>`, `Result<Self, _>`, or `Result<NamedType, _>`.
+/// Whether the vctrs constructor returns `Self`, the named type or an
+/// `ExternalPtr`, including through a reference, `Box`, `Result` or `Option`.
 ///
 /// These are all invalid for a vctrs constructor because the generated R wrapper
 /// passes the return value to `vctrs::new_vctr()` / `new_rcrd()` / `new_list_of()`,
@@ -4179,8 +4185,7 @@ fn vctrs_ctor_returns_self_or_type(output: &syn::ReturnType, type_ident: &syn::I
     ty_is_self_or_named(ty.as_ref(), type_ident)
 }
 
-/// Recursively checks whether `ty` is `Self`, `&Self`, `&mut Self`, `Box<Self>`,
-/// the named type, or `Result<(Self | NamedType), _>`.
+/// Follow only wrappers that forward a single success value to R.
 fn ty_is_self_or_named(ty: &syn::Type, type_ident: &syn::Ident) -> bool {
     match ty {
         syn::Type::Path(p) => {
@@ -4188,19 +4193,10 @@ fn ty_is_self_or_named(ty: &syn::Type, type_ident: &syn::Ident) -> bool {
                 Some(s) => s,
                 None => return false,
             };
-            // Plain `Self` or `TypeName`
-            if last.ident == "Self" || last.ident == *type_ident {
+            if last.ident == "Self" || last.ident == *type_ident || last.ident == "ExternalPtr" {
                 return true;
             }
-            // `Result<Self, _>` or `Result<TypeName, _>`
-            if last.ident == "Result"
-                && let syn::PathArguments::AngleBracketed(ref args) = last.arguments
-                && let Some(syn::GenericArgument::Type(first_ty)) = args.args.first()
-            {
-                return ty_is_self_or_named(first_ty, type_ident);
-            }
-            // `Box<Self>` or `Box<TypeName>`
-            if last.ident == "Box"
+            if (last.ident == "Result" || last.ident == "Option" || last.ident == "Box")
                 && let syn::PathArguments::AngleBracketed(ref args) = last.arguments
                 && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
             {

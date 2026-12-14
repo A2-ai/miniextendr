@@ -556,7 +556,7 @@ pub struct ClassBlockEntry {
     pub settings: &'static str,
     /// The Rust name of the block's class constructor, `""` when it has
     /// none: the method marked `#[miniextendr(<system>(constructor))]`, else a
-    /// receiver-less `new` returning `Self`, else
+    /// receiver-less `new` returning `Self` or `ExternalPtr<Self>`, else
     /// ([`constructor_inferred`](Self::constructor_inferred)) the block's one
     /// [candidate](Self::constructor_candidates).
     pub constructor: &'static str,
@@ -638,9 +638,9 @@ pub struct TraitImplEntry {
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
 /// declares its class constructor (`#[miniextendr(<system>(constructor))]`,
-/// or a receiver-less `new` returning `Self`). `Block` is a type private to that
-/// impl block, so two such blocks don't conflict here; the wrapper writer
-/// refuses them (`merge_class_blocks`).
+/// or a receiver-less `new` returning `Self` or `ExternalPtr<Self>`). The type
+/// `Block` is private to that impl block, so two such blocks don't conflict
+/// here. The wrapper writer refuses them (`merge_class_blocks`).
 ///
 /// An impl block with several methods that could be the constructor and
 /// none declared requires it: the type then compiles only when another of
@@ -1906,7 +1906,7 @@ fn class_doc_conflicts(definer: &ClassBlockEntry, blocks: &[&ClassBlockEntry]) -
 ///
 /// - A block that declares the constructor
 ///   (`#[miniextendr(<system>(constructor))]`, or a receiver-less `new`
-///   returning `Self`) has it. A block that would
+///   returning `Self` or `ExternalPtr<Self>`) has it. A block that would
 ///   infer one takes its [`demoted`](ClassBlockEntry::demoted) rendering,
 ///   where that method is a static method. Two declaring blocks are refused
 ///   with the other two-definer cases ([`merge_class_blocks`]).

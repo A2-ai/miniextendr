@@ -109,12 +109,13 @@ or method formals before adding a second layer of defaults in R.
 |---|---|
 | `&self` | instance method (read-only) |
 | `&mut self` | instance method (mutating; a `()` return hands back the object, visibly) |
-| no receiver, returns `Self` | constructor (`new`) or static factory |
+| no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
 The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
-with the class system), else `new`, else the type's one no-receiver method
-returning `Self` whatever its name; the others are static factories. Several
+with the class system), else a receiver-less `new` returning `Self` or
+`ExternalPtr<Self>`, else the type's one receiver-less method returning bare
+`Self` whatever its name. The others are static factories. Several
 such methods and no `new` or marker is an error: mark one. A constructor not
 named `new` keeps its own name as a static method too (`Type$from_value()`
 next to `Type$new()`). A type with no such method (its factories return
@@ -176,8 +177,8 @@ otherwise.
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.
 - **vctrs**: constructor wraps `vctrs::new_vctr()` / `new_rcrd()` /
-  `new_list_of()`. Constructors must return `SEXP` (not `Self`) and the impl
-  block cannot have instance-method receivers — the build errors otherwise.
+  `new_list_of()`. Constructors must return the vector payload (such as
+  `Vec<f64>`). The impl block supports only static methods.
 
 ## Traits callable from R
 

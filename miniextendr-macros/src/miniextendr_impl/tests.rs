@@ -7291,7 +7291,7 @@ fn consuming_self_receivers_parse_as_instance_methods() {
             !m.is_finalizer(),
             "{name}: finalizer is never inferred from the receiver"
         );
-        assert!(!m.is_constructor(), "{name}");
+        assert!(!m.is_constructor(parsed.class_system), "{name}");
     }
     assert!(parsed.finalizer().is_none());
     let names: Vec<_> = parsed
@@ -10751,6 +10751,58 @@ fn constructor_new_only() {
     assert!(parsed.inferred_constructor().is_none());
     assert_eq!(parsed.constructor_candidates().count(), 0);
     assert_eq!(parsed.class_definitions(), ["a constructor"]);
+}
+
+#[test]
+fn constructor_new_can_build_its_own_pointer() {
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::S7,
+    ] {
+        let parsed = parse_impl(
+            system,
+            syn::parse_quote! {
+                impl Counter {
+                    pub fn new() -> miniextendr_api::ExternalPtr<Self> { unimplemented!() }
+                    pub fn from_value(value: i32) -> Self { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(
+            constructor_name(&parsed).as_deref(),
+            Some("new"),
+            "{system:?}"
+        );
+        assert_eq!(static_names(&parsed), ["from_value"], "{system:?}");
+        assert!(!parsed.declared_constructor().unwrap().returns_self());
+        assert!(!c_wrapper_tokens(&parsed, "new").contains("ExternalPtr :: new"));
+        assert!(c_wrapper_tokens(&parsed, "from_value").contains("ExternalPtr :: new"));
+    }
+}
+
+#[test]
+fn only_new_returning_a_direct_handle_to_self_declares_a_constructor() {
+    let outputs: [syn::Type; 3] = [
+        syn::parse_quote!(ExternalPtr<Other>),
+        syn::parse_quote!(Option<ExternalPtr<Self>>),
+        syn::parse_quote!(Result<ExternalPtr<Self>, Error>),
+    ];
+    for output in outputs {
+        let parsed = parse_impl(
+            ClassSystem::S3,
+            syn::parse_quote! {
+                impl Counter {
+                    pub fn new() -> #output { unimplemented!() }
+                    pub fn make() -> ExternalPtr<Self> { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(constructor_name(&parsed), None);
+        assert_eq!(static_names(&parsed), ["new", "make"]);
+    }
 }
 
 #[test]

@@ -1,10 +1,10 @@
-//! MXL120: vctrs constructor returns `Self` / named type, or impl has an instance-method receiver.
+//! MXL120: vctrs constructor returns a pointer, or impl has an instance-method receiver.
 //!
 //! A `#[miniextendr(vctrs(...))]` impl has two hard invariants:
 //!
 //! 1. **Constructor return type** — the constructor (`fn new` or a method tagged
-//!    `#[miniextendr(constructor)]`) must NOT return `Self`, `&Self`, `&mut Self`,
-//!    `Box<Self>`, the named impl type, `Result<Self, _>`, or `Result<NamedType, _>`.
+//!    `#[miniextendr(constructor)]`) cannot return `Self`, the named impl type or
+//!    an `ExternalPtr`, including through a reference, `Box`, `Result` or `Option`.
 //!    The generated R wrapper passes the return value to `vctrs::new_vctr()` /
 //!    `new_rcrd()` / `new_list_of()`, which require a plain vector payload, not an
 //!    `ExternalPtr` (`EXTPTRSXP`).
@@ -59,13 +59,13 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
                             path,
                             entry.line,
                             format!(
-                                "[MXL120] vctrs constructor `{}` must not return `Self` or `{}`.\n\
+                                "[MXL120] vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
                                  \n\
                                  The generated R wrapper passes the constructor result to \
                                  `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a \
-                                 plain vector payload — not an ExternalPtr (`EXTPTRSXP`).\n\
+                                 plain vector payload. An `ExternalPtr` is an `EXTPTRSXP`.\n\
                                  \n\
-                                 Fix: return the vector payload directly instead of `Self`.\n\
+                                 Fix: return the vector payload directly.\n\
                                  For example, return `Vec<f64>` (for vctr), a \
                                  `std::collections::HashMap` / named-list struct (for rcrd), or a \
                                  `Vec<Vec<T>>` (for list_of).",
@@ -121,8 +121,8 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
 // of the macros crate at the type level.  When the macro changes the predicate,
 // update both.
 
-/// Returns true if `return_type_str` represents `Self`, `&Self`, `&mut Self`,
-/// `Box<Self>`, the named type, `Result<Self, _>`, or `Result<NamedType, _>`.
+/// Whether the vctrs constructor returns `Self`, the named type or an
+/// `ExternalPtr`, including through a reference, `Box`, `Result` or `Option`.
 ///
 /// `return_type_str` is the stringified token form produced by
 /// `quote::ToTokens::to_token_stream()` on a `syn::ReturnType::Type`.
@@ -140,27 +140,17 @@ fn return_type_is_self_or_named(return_type_str: &str, type_name: &str) -> bool 
     ty_is_self_or_named(&ty, type_name)
 }
 
-/// Recursively checks whether `ty` is `Self`, `&Self`, `&mut Self`, `Box<Self>`,
-/// the named type, or `Result<(Self | NamedType), _>`.
+/// Follow only wrappers that forward a single success value to R.
 fn ty_is_self_or_named(ty: &syn::Type, type_name: &str) -> bool {
     match ty {
         syn::Type::Path(p) => {
             let Some(last) = p.path.segments.last() else {
                 return false;
             };
-            // Plain `Self` or `TypeName`
-            if last.ident == "Self" || last.ident == type_name {
+            if last.ident == "Self" || last.ident == type_name || last.ident == "ExternalPtr" {
                 return true;
             }
-            // `Result<Self, _>` or `Result<TypeName, _>`
-            if last.ident == "Result"
-                && let syn::PathArguments::AngleBracketed(ref args) = last.arguments
-                && let Some(syn::GenericArgument::Type(first_ty)) = args.args.first()
-            {
-                return ty_is_self_or_named(first_ty, type_name);
-            }
-            // `Box<Self>` or `Box<TypeName>`
-            if last.ident == "Box"
+            if (last.ident == "Result" || last.ident == "Option" || last.ident == "Box")
                 && let syn::PathArguments::AngleBracketed(ref args) = last.arguments
                 && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
             {
