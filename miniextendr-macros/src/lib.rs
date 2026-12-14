@@ -2079,7 +2079,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         // attributed to the wrapper's own call, or under `call = caller` to
         // `.mx_call` (#1548).
         precondition_output
-            .guards(call_attribution.r_check_call())
+            .guards_with_options(call_attribution.r_check_call(), &parsed.choice_options())
             .join("\n  ")
     };
 

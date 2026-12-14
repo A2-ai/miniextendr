@@ -857,7 +857,7 @@ fn optional_scalars_pass_a_plain_na() {
             };
             assert_eq!(optional.skip, expected_skip, "{ty}");
             assert_eq!(optional.condition, plain.condition, "{ty}");
-            let guard = optional.to_guard(None);
+            let guard = optional.to_guard(None, false);
             assert!(
                 guard.starts_with(&format!(
                     "if (!isTRUE({} || {}",

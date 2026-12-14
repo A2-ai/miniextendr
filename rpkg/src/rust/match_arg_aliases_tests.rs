@@ -238,7 +238,7 @@ impl AliasPalette {
     }
 
     /// Replace the colour and return it.
-    #[miniextendr(match_arg(color))]
+    #[miniextendr(match_arg(color), option(color = "miniextendr.test.paint"))]
     pub fn paint(&mut self, color: Shade) -> String {
         self.color = color;
         format!("{:?}", self.color)

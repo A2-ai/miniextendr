@@ -340,6 +340,55 @@ error the check raises, word for word: `'mode' should be one of "Fast",
 "Safe", "Debug"`, `'mode' must be of length 1`, `'mode' must be NULL or a
 character vector` (#1767). Only `e$rust_type` tells the two apart.
 
+### Choice from an R option
+
+Use `option = "pkg.mode"` alongside `match_arg` or `choices(...)` to let an
+R option supply an omitted or `NULL` argument. The option belongs to just
+that parameter. This example uses the `Mode` enum above with `Safe` as the
+default when the option is unset.
+
+```rust
+#[miniextendr]
+pub fn select_mode(
+    #[miniextendr(match_arg, option = "pkg.mode", default = "\"Safe\"")] mode: Mode,
+) -> Mode {
+    mode
+}
+```
+
+```r
+local({
+  old <- options(pkg.mode = "De")
+  on.exit(options(old))
+  select_mode()       # "Debug"
+  select_mode(NULL)   # "Debug"
+  select_mode("F")    # "Fast"
+  options(pkg.mode = NULL)
+  select_mode()       # "Safe"
+})
+```
+
+The R formal stays `mode = c("Safe", "Fast", "Debug")`. Any explicit
+non-`NULL` input, including that whole vector, bypasses the option. With
+no option set, the ordinary rules for `NULL` and omission apply, including
+`Option`, `Missing` and `no_default`. An option that selects the only
+choice of a `Missing<T>` parameter supplies a present value.
+
+The option must supply a choice, or choices with `several_ok`. The wrapper
+reads it once before checking the value. Factor labels, aliases, prefixes
+and explicit class and NA checks work as for a direct choice. For an
+`Either<T, R>` parameter, pass a value for the other arm explicitly.
+
+If `pkg.mode` is set to `"bad"`, the choice error reads
+`` `options(pkg.mode)` should be one of "Safe", "Fast", "Debug" ``.
+The condition keeps the same classes, call and `param = "mode"` as a
+direct argument error. A custom check message still wins. The generated
+help names `getOption("pkg.mode")` unless you supply your own `@param`.
+
+On a method use `#[miniextendr(match_arg(mode), option(mode = "pkg.mode"))]`
+or combine `option(mode = "pkg.mode")` with `choices(mode = "a, b")`.
+The latter also works on trait implementations.
+
 ### Matching a Raw Argument in the Body
 
 Some arguments are only a choice on some paths: an argument the body hands on
