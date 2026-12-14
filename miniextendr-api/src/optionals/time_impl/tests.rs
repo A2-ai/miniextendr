@@ -105,6 +105,15 @@ fn rdatetimeformat_date() {
 }
 
 #[test]
+fn rdatetimeformat_version_one_escape() {
+    let date = time::macros::date!(2024 - 06 - 20);
+    let fmt = "[[[year]-[month]-[day]]";
+    let text = RDateTimeFormat::format(&date, fmt).unwrap();
+    assert_eq!(text, "[2024-06-20]");
+    assert_eq!(<Date as RDateTimeFormat>::parse(&text, fmt).unwrap(), date);
+}
+
+#[test]
 fn rdatetimeformat_errors() {
     // Invalid format string
     let result = <OffsetDateTime as RDateTimeFormat>::format(&UNIX_EPOCH, "[invalid]");
