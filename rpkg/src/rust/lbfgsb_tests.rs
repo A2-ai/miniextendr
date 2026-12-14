@@ -287,6 +287,7 @@ pub fn lbfgsb_callback_exit(
         |_| {
             // SAFETY: expr is a .Call argument. This stack-only callback
             // owns nothing across the R exit and the adapter guards the call.
+            // mxl::allow(MXL305): fixture for a raw R exit inside the native callback.
             unsafe { miniextendr_api::sys::Rf_eval(expr, miniextendr_api::sys::R_BaseEnv) };
             0.0
         },
