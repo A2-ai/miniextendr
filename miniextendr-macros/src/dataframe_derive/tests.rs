@@ -6,6 +6,35 @@ fn expand(input: DeriveInput) -> String {
 }
 
 #[test]
+fn known_column_names_have_one_table_even_among_dynamic_columns() {
+    let fixed = expand(syn::parse_quote! {
+        #[dataframe(tag = "kind")]
+        enum Event {
+            Start { id: i32, #[dataframe(as_factor)] direction: Direction },
+            Stop,
+        }
+    });
+    let expanded = expand(syn::parse_quote! {
+        struct Row {
+            id: i32,
+            #[dataframe(expand)]
+            values: Vec<f64>,
+            label: String,
+        }
+    });
+    for code in [&fixed, &expanded] {
+        assert!(code.contains("set_data_frame_class"));
+        assert!(!code.contains("from_raw_pairs"));
+        assert!(!code.contains("set_class_str"));
+    }
+    assert!(fixed.contains(r#"StaticStrings :: new (& ["kind" , "id" , "direction"])"#));
+    assert!(!fixed.contains("ListAccumulator"));
+    assert!(expanded.contains(r#"StaticStrings :: new (& ["id" , "label"])"#));
+    assert!(expanded.contains("push_static"));
+    assert!(expanded.contains("push_named"));
+}
+
+#[test]
 fn struct_as_factor_is_one_readable_column() {
     let input: DeriveInput = syn::parse_quote! {
         struct Row {

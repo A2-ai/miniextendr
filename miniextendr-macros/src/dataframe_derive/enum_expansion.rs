@@ -13,10 +13,11 @@ use crate::naming::ident_name;
 use super::{
     ColumnKind, ColumnNames, ColumnRegistry, DataFrameAttrs, EnumAutoExpandVecData,
     EnumExpandedFixedData, EnumExpandedVecData, EnumMapFieldData, EnumResolvedField,
-    EnumSingleFieldData, EnumStructFieldData, FieldTypeKind, ResolvedColumn, VariantInfo,
-    VariantShape, borrowed_string_column, classify_field_type, column_local, column_str,
-    companion_debug_clone, companion_lifetime_marker, conditional_where, datetime_column_ty,
-    datetime_feature_assertions, expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems,
+    EnumSingleFieldData, EnumStructFieldData, FieldTypeKind, FrameColumn, ResolvedColumn,
+    VariantInfo, VariantShape, assemble_frame, borrowed_string_column, classify_field_type,
+    column_local, column_sexp, column_str, companion_debug_clone, companion_lifetime_marker,
+    conditional_where, datetime_column_ty, datetime_feature_assertions, expand_sequence,
+    expand_struct, expanded_elem_idents, field_is_borrowed_ref, fixed_array_elems,
     from_rows_par_override, is_bare_reader_scalar_ty, is_raw_scalar_ty, is_reader_scalar_ty,
     list_column_fn, option_payload, owned_elems_iter, parallel_columns_impl, parse_field_attrs,
     raw_na_column_error, same_column_type, width_elems,
@@ -695,7 +696,6 @@ pub(super) fn derive_enum_dataframe(
             column.container_ty = syn::parse_quote!(::std::vec::Vec<::std::string::String>);
         }
     }
-    let has_enum_auto_expand = !auto_expand_cols.is_empty();
     // endregion
 
     // region: Collect struct fields (for bespoke into_data_frame flatten)
@@ -730,7 +730,6 @@ pub(super) fn derive_enum_dataframe(
             }
         }
     }
-    let has_struct_cols = !struct_cols.is_empty();
     // endregion
 
     // region: Collect as_list struct fields (Single fields that need per-element into_list())
@@ -738,9 +737,6 @@ pub(super) fn derive_enum_dataframe(
     // These are Single fields with `needs_into_list = true`: struct-typed fields that carry
     // `#[dataframe(as_list)]`. The companion struct stores `Vec<Option<T>>` (raw Rust struct),
     // but `into_data_frame` must convert each element via `.into_list()` before building the SEXP.
-    // We collect them so we can:
-    //   a) Force the dynamic `into_data_frame` path (they need per-element conversion, not IntoR).
-    //   b) Emit the per-element conversion in the dynamic path.
     let mut as_list_struct_col_names: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     for vi in &variant_infos {
@@ -752,7 +748,6 @@ pub(super) fn derive_enum_dataframe(
             }
         }
     }
-    let has_as_list_struct_cols = !as_list_struct_col_names.is_empty();
 
     // Collect factor column names (Single fields with `is_factor = true`).
     // These are emitted via `FactorOptionVec<T>` wrapping in `into_data_frame`.
@@ -766,7 +761,6 @@ pub(super) fn derive_enum_dataframe(
             }
         }
     }
-    let has_factor_cols = !factor_col_names.is_empty();
     // endregion
 
     // region: Generate companion struct
@@ -868,29 +862,6 @@ pub(super) fn derive_enum_dataframe(
                             length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
-        let tag_col = col(&format_ident!("_tag"));
-
-        // Each pair protects its SEXP via `__scope.protect_raw` so previously-built
-        // column SEXPs survive subsequent column allocations. Pre-fix the raw
-        // `vec![(name, into_sexp(...)), ...]` left every SEXP unrooted across the
-        // next column's allocations — UAF under gctorture
-        // (reviews/2026-05-07-gctorture-audit.md).
-        let tag_pair = if let Some(ref tag_name) = attrs.tag {
-            quote! { (#tag_name, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col))), }
-        } else {
-            TokenStream::new()
-        };
-
-        let col_pairs: Vec<TokenStream> = columns
-            .iter()
-            .map(|c| {
-                let column = col(names.ident(&c.col_name));
-                let name_str = &c.col_name;
-                let column = nan_columns.column(name_str, &c.ty, true, column);
-                quote! { (#name_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column))) }
-            })
-            .collect();
-
         // Length checks for all columns
         let length_checks: Vec<TokenStream> = columns
             .iter()
@@ -910,185 +881,92 @@ pub(super) fn derive_enum_dataframe(
             })
             .collect();
 
-        if has_enum_auto_expand || has_struct_cols || has_as_list_struct_cols || has_factor_cols {
-            // Dynamic pair building for auto-expand, struct fields, as_list struct fields,
-            // and/or as_factor fields.
-            let tag_push_pair = if let Some(ref tag_name) = attrs.tag {
-                quote! {
-                    ::std::vec::Vec::push(&mut __df_pairs, (
-                        ::std::string::String::from(#tag_name),
-                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#tag_col)),
-                    ));
-                }
-            } else {
-                TokenStream::new()
-            };
-
-            // Static columns — skip struct-col placeholders (handled in flatten block below),
-            // as-list struct fields (handled in the per-element conversion block below),
-            // and factor columns (handled in the FactorOptionVec wrapping block below).
-            let static_pair_pushes: Vec<TokenStream> = columns
-                .iter()
-                .filter(|c| {
-                    let name_str = &c.col_name;
-                    !struct_col_names.contains(name_str)
-                        && !as_list_struct_col_names.contains(name_str)
-                        && !factor_col_names.contains(name_str)
-                })
-                .map(|c| {
-                    let column = col(names.ident(&c.col_name));
-                    let name_str = &c.col_name;
-                    let column = nan_columns.column(name_str, &c.ty, true, column);
-                    quote! {
-                        ::std::vec::Vec::push(&mut __df_pairs, (
-                            ::std::string::String::from(#name_str),
-                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
-                        ));
-                    }
-                })
-                .collect();
-
-            // as_list struct fields: convert each element via into_list() at conversion time
-            // (not during row accumulation), producing a VECSXP list-column with NULL for absent rows.
-            // `into_option_list_column` stores each list in the rooted column as it is built,
-            // so earlier cells are never unrooted while later ones allocate (#1748).
-            let as_list_struct_pushes: Vec<TokenStream> = columns
-                .iter()
-                .filter(|c| as_list_struct_col_names.contains(&c.col_name))
-                .map(|c| {
-                    let column = col(names.ident(&c.col_name));
-                    let name_str = &c.col_name;
-                    let into_option_list_column = list_column_fn(&c.ty, true);
-                    quote! {
-                        ::std::vec::Vec::push(&mut __df_pairs, (
-                            ::std::string::String::from(#name_str),
-                            __scope.protect_raw(#into_option_list_column(#column)),
-                        ));
-                    }
-                })
-                .collect();
-
-            // as_factor columns: wrap Vec<Option<T>> in FactorOptionVec<T> before calling into_sexp.
-            // Uses the UnitEnumFactor blanket impl: impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T>.
-            let factor_pair_pushes: Vec<TokenStream> = columns
-                .iter()
-                .filter(|c| factor_col_names.contains(&c.col_name))
-                .map(|c| {
-                    let column = col(names.ident(&c.col_name));
-                    let name_str = &c.col_name;
-                    let ty = &c.ty;
-                    let converted = quote_spanned! {ty.span()=>
+        // Preserve the established aligned order, including factor columns
+        // before expansions and per-element list columns after them.
+        let mut output = Vec::new();
+        if let Some(name) = &attrs.tag {
+            let tag = col(&format_ident!("_tag"));
+            output.push(FrameColumn::Fixed(
+                name.clone(),
+                quote! { ::miniextendr_api::IntoR::into_sexp(#tag) },
+            ));
+        }
+        let mut factors = Vec::new();
+        let mut lists = Vec::new();
+        for c in &columns {
+            let name = c.col_name.clone();
+            let column = col(names.ident(&c.col_name));
+            let ty = &c.ty;
+            if as_list_struct_col_names.contains(&name) {
+                let into_list = list_column_fn(ty, true);
+                lists.push(FrameColumn::Fixed(name, quote! { #into_list(#column) }));
+            } else if factor_col_names.contains(&name) {
+                factors.push(FrameColumn::Fixed(
+                    name,
+                    quote_spanned! {ty.span()=>
                         ::miniextendr_api::IntoR::into_sexp(
                             ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(#column)
                         )
-                    };
-                    quote! {
-                        ::std::vec::Vec::push(&mut __df_pairs, (
-                            ::std::string::String::from(#name_str),
-                            __scope.protect_raw(#converted),
+                    },
+                ));
+            } else if !struct_col_names.contains(&name) {
+                let column = nan_columns.column(&name, ty, true, column);
+                output.push(FrameColumn::Fixed(
+                    name,
+                    quote! { ::miniextendr_api::IntoR::into_sexp(#column) },
+                ));
+            }
+        }
+        output.extend(factors);
+        for ac in &auto_expand_cols {
+            let column = col(names.ident(&ac.base_name));
+            let base_name_str = &ac.base_name;
+            let elem_ty = &ac.elem_ty;
+            let cell = nan_columns.column(base_name_str, elem_ty, true, quote! { __col });
+            let elems_iter = owned_elems_iter(
+                &quote! { __row_vec },
+                field_is_borrowed_ref(&ac.container_ty) || (borrowed_rows && !ac.string_coerced),
+                elem_ty,
+            );
+            output.push(FrameColumn::Expand(quote! {{
+                let __auto = #column;
+                let __mx_widths = ::core::iter::Iterator::filter_map(<[_]>::iter(&__auto), |v| {
+                    v.as_ref().map(|v| <[_]>::len(v))
+                });
+                let __max = ::core::iter::Iterator::max(__mx_widths).unwrap_or(0);
+                let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__max, |_| ::std::vec::Vec::with_capacity(_n_rows)));
+                for __opt_vec in __auto {
+                    let mut __elems = ::core::option::Option::map(
+                        __opt_vec,
+                        |__row_vec| #elems_iter,
+                    );
+                    for __col in &mut __cols {
+                        ::std::vec::Vec::push(__col, ::core::option::Option::and_then(
+                            ::core::option::Option::as_mut(&mut __elems),
+                            ::core::iter::Iterator::next,
                         ));
                     }
-                })
-                .collect();
-
-            let auto_expand_pair_pushes: Vec<TokenStream> = auto_expand_cols
-                .iter()
-                .map(|ac| {
-                    let column = col(names.ident(&ac.base_name));
-                    let base_name_str = &ac.base_name;
-                    let elem_ty = &ac.elem_ty;
-                    let cell = nan_columns.column(base_name_str, elem_ty, true, quote!{ __col });
-                    let elems_iter = owned_elems_iter(
-                        &quote! { __row_vec },
-                        field_is_borrowed_ref(&ac.container_ty) || (borrowed_rows && !ac.string_coerced),
-                        elem_ty,
+                }
+                for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
+                    ::miniextendr_api::ListAccumulator::push_named(
+                        &mut __mx_columns, &::std::format!("{}_{}", #base_name_str, __i + 1), #cell,
                     );
-                    quote! {
-                        {
-                            let __auto = #column;
-                            let __mx_widths = ::core::iter::Iterator::filter_map(<[_]>::iter(&__auto), |v| {
-                                v.as_ref().map(|v| <[_]>::len(v))
-                            });
-                            let __max = ::core::iter::Iterator::max(__mx_widths).unwrap_or(0);
-                            let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__max, |_| ::std::vec::Vec::with_capacity(_n_rows)));
-                            for __opt_vec in __auto {
-                                let mut __elems = ::core::option::Option::map(
-                                    __opt_vec,
-                                    |__row_vec| #elems_iter,
-                                );
-                                for __col in &mut __cols {
-                                    ::std::vec::Vec::push(__col, ::core::option::Option::and_then(
-                                        ::core::option::Option::as_mut(&mut __elems),
-                                        ::core::iter::Iterator::next,
-                                    ));
-                                }
-                            }
-                            for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
-                                ::std::vec::Vec::push(&mut __df_pairs, (
-                                    ::std::format!("{}_{}", #base_name_str, __i + 1),
-                                    __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
-                                ));
-                            }
-                        }
-                    }
-                })
-                .collect();
-
-            // Struct field flatten blocks: for each Vec<Option<Inner>> column, collect present
-            // rows into a dense Vec<Inner>, track presence indices, call Inner::to_dataframe,
-            // extract named columns via into_named_columns(), scatter them to full row count
-            // with None-fill, and push with prefixed names.
-            let struct_flatten_pushes: Vec<TokenStream> = struct_cols
-                .iter()
-                .map(|sc| {
-                    let column = col(names.ident(&sc.base_name));
-                    let name = super::nested_column_name(&sc.base_name, sc.bare);
-                    super::optional_row_columns(column, name, &sc.inner_ty)
-                })
-                .collect();
-
-            quote! {
-                let _n_rows = #length_ref;
-                #(#length_checks)*
-                // SAFETY: the column list is only assembled on the R main thread.
-                // ProtectScope keeps each column SEXP rooted across the
-                // next column's allocations; from_raw_pairs writes them
-                // into the parent VECSXP before we drop the scope.
-                unsafe {
-                    let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                    let mut __df_pairs: ::std::vec::Vec<(
-                        ::std::string::String,
-                        ::miniextendr_api::SEXP,
-                    )> = ::std::vec::Vec::new();
-                    #tag_push_pair
-                    #(#static_pair_pushes)*
-                    #(#factor_pair_pushes)*
-                    #(#auto_expand_pair_pushes)*
-                    #(#struct_flatten_pushes)*
-                    #(#as_list_struct_pushes)*
-                    ::miniextendr_api::list::List::from_raw_pairs(__df_pairs)
-                        .set_class_str(&["data.frame"])
-                        .set_row_names_int(_n_rows)
                 }
-            }
-        } else {
-            quote! {
-                let _n_rows = #length_ref;
-                #(#length_checks)*
-                // SAFETY: see the auto-expand branch.
-                unsafe {
-                    let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                    // Explicit type annotation so the vec![] case (unit-only enum
-                    // with no columns and no tag) doesn't hit E0282 inference failure.
-                    let __pairs: ::std::vec::Vec<(&str, ::miniextendr_api::SEXP)> = ::std::vec![
-                        #tag_pair
-                        #(#col_pairs),*
-                    ];
-                    ::miniextendr_api::list::List::from_raw_pairs(__pairs)
-                    .set_class_str(&["data.frame"])
-                    .set_row_names_int(_n_rows)
-                }
-            }
+            }}));
+        }
+
+        for sc in &struct_cols {
+            let column = col(names.ident(&sc.base_name));
+            // `flatten` keeps the inner names (#2766).
+            let name = super::nested_column_name(&sc.base_name, sc.bare);
+            output.push(super::optional_row_columns(column, name, &sc.inner_ty));
+        }
+        output.extend(lists);
+        let frame = assemble_frame(output, quote! { _n_rows });
+        quote! {
+            let _n_rows = #length_ref;
+            #(#length_checks)*
+            #frame
         }
     };
 
@@ -2588,15 +2466,6 @@ fn split_body(
         let df_var = format_ident!("__{}_df", variant);
         df_var_names.push(df_var.clone());
 
-        // Determine if any field is AutoExpandVec or Struct (both require the dynamic pairs path
-        // because column names are only known at runtime).
-        let has_auto = vi.fields.iter().any(|f| {
-            matches!(
-                f,
-                EnumResolvedField::AutoExpandVec(_) | EnumResolvedField::Struct(_)
-            )
-        });
-
         match vi.shape {
             // region: Unit variant
             VariantShape::Unit => {
@@ -2611,11 +2480,8 @@ fn split_body(
                     }
                 });
 
-                df_constructions.push(quote! {
-                    let #df_var = ::miniextendr_api::list::List::from_raw_pairs_empty()
-                    .set_class_str(&["data.frame"])
-                    .set_row_names_int(#count_var);
-                });
+                let frame = assemble_frame(Vec::new(), quote! { #count_var });
+                df_constructions.push(quote! { let #df_var = #frame; });
             }
             // endregion
 
@@ -2790,9 +2656,9 @@ fn split_body(
                 };
                 match_arms.push(arm);
 
-                // Construct the data.frame for this variant
-                // Every buffer has one entry per row. Use the same first
-                // buffer for both the static and the dynamic assembly paths.
+                // Every buffer has one entry per row of this partition. Read
+                // the first one's length before moving any buffer into the
+                // column list.
                 let len_expr = match vi.fields.first() {
                     Some(field) => {
                         let first = match field {
@@ -2807,265 +2673,94 @@ fn split_body(
                     }
                     None => quote! { 0usize },
                 };
-                if has_auto {
-                    // Dynamic path: build Vec<(String, SEXP)>
-                    let pairs_var = format_ident!("__pairs_{}", variant);
-                    let n_var = format_ident!("__n_{}", variant);
-
-                    // Static pair pushes — wrap each `into_sexp()` in
-                    // `__scope.protect_raw` to keep prior column SEXPs rooted
-                    // across subsequent allocations
-                    // (reviews/2026-05-07-gctorture-audit.md).
-                    let static_pushes: Vec<TokenStream> = vi
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(pos, erf)| match erf {
-                            EnumResolvedField::Single(data) => {
-                                let buf = format_ident!("__s_{}_{}", variant, pos);
-                                let col_str = &data.col_name;
-                                let ty = &data.ty;
-                                let buf = nan_columns.column(col_str, ty, false, quote!{ #buf });
-                                if data.needs_into_list {
-                                    // Each cell's list goes straight into the rooted column.
-                                    let into_list_column = list_column_fn(ty, false);
-                                    vec![quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#col_str),
-                                            __scope.protect_raw(#into_list_column(#buf)),
-                                        ));
-                                    }]
-                                } else if data.is_factor {
-                                    vec![quote_spanned! {ty.span()=>
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#col_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
-                                                ::miniextendr_api::factor::FactorVec::<#ty>::from(#buf)
-                                            )),
-                                        ));
-                                    }]
-                                } else {
-                                    vec![quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#col_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
-                                        ));
-                                    }]
-                                }
+                let n_var = format_ident!("__n_{}", variant);
+                let mut output = Vec::new();
+                for (pos, field) in vi.fields.iter().enumerate() {
+                    // `value` reads `buf`, after the NaN pass where one applies (#2766).
+                    let mut fixed = |name: String, value: TokenStream| {
+                        output.push(FrameColumn::Fixed(
+                            name,
+                            quote! { ::miniextendr_api::IntoR::into_sexp(#value) },
+                        ));
+                    };
+                    match field {
+                        EnumResolvedField::Single(data) => {
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
+                            let value = column_sexp(
+                                &nan_columns.column(
+                                    &data.col_name,
+                                    &data.ty,
+                                    false,
+                                    quote! { #buf },
+                                ),
+                                &data.ty,
+                                data.needs_into_list,
+                                data.is_factor,
+                            );
+                            output.push(FrameColumn::Fixed(data.col_name.clone(), value));
+                        }
+                        EnumResolvedField::ExpandedFixed(data) => {
+                            for i in 1..=data.len {
+                                let name = format!("{}_{}", data.base_name, i);
+                                let buf = format_ident!("__s_{}_{}_{}", variant, pos, i);
+                                let value = nan_columns.column(
+                                    &name,
+                                    &data.elem_ty,
+                                    false,
+                                    quote! { #buf },
+                                );
+                                fixed(name, value);
                             }
-                            EnumResolvedField::ExpandedFixed(data) => (1..=data.len)
-                                .map(|i| {
-                                    let buf = format_ident!(
-                                        "__s_{}_{}_{}", variant, pos, i
-                                    );
-                                    let col_str = format!("{}_{}", data.base_name, i);
-                                    let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
-                                    quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#col_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
-                                        ));
-                                    }
-                                })
-                                .collect(),
-                            EnumResolvedField::ExpandedVec(data) => (1..=data.width)
-                                .map(|i| {
-                                    let buf = format_ident!(
-                                        "__s_{}_{}_{}", variant, pos, i
-                                    );
-                                    let col_str = format!("{}_{}", data.base_name, i);
-                                    let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
-                                    quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#col_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)),
-                                        ));
-                                    }
-                                })
-                                .collect(),
-                            EnumResolvedField::AutoExpandVec(data) => {
-                                let buf = format_ident!("__s_{}_{}", variant, pos);
-                                let base_str = &data.base_name;
-                                let elem_ty = &data.elem_ty;
-                                let cell = nan_columns.column(base_str, elem_ty, true, quote!{ __acol });
-                                let elems_iter =
-                                    owned_elems_iter(&quote! { __row_vec }, borrowed || data.borrowed, elem_ty);
-                                vec![quote! {
-                                    {
-                                        let __auto = #buf;
-                                        let __mx_widths = ::core::iter::Iterator::map(<[_]>::iter(&__auto), |v| <[_]>::len(v));
-                                        let __max = ::core::iter::Iterator::max(__mx_widths).unwrap_or(0);
-                                        let mut __auto_cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__max, |_| ::std::vec::Vec::with_capacity(#n_var)));
-                                        for __row_vec in __auto {
-                                            let mut __elems = #elems_iter;
-                                            for __acol in &mut __auto_cols {
-                                                ::std::vec::Vec::push(__acol, ::core::iter::Iterator::next(&mut __elems));
-                                            }
-                                        }
-                                        for (__ai, __acol) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__auto_cols)) {
-                                            ::std::vec::Vec::push(&mut #pairs_var, (
-                                                ::std::format!("{}_{}", #base_str, __ai + 1),
-                                                __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
-                                            ));
-                                        }
-                                    }
-                                }]
+                        }
+                        EnumResolvedField::ExpandedVec(data) => {
+                            for i in 1..=data.width {
+                                let name = format!("{}_{}", data.base_name, i);
+                                let buf = format_ident!("__s_{}_{}_{}", variant, pos, i);
+                                let value =
+                                    nan_columns.column(&name, &data.elem_ty, true, quote! { #buf });
+                                fixed(name, value);
                             }
-                            EnumResolvedField::Map(data) => {
-                                let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", variant, pos);
-                                let vals_buf =
-                                    format_ident!("__s_{}_{}_values", variant, pos);
-                                let keys_str = format!("{}_keys", data.base_name);
-                                let vals_str = format!("{}_values", data.base_name);
-                                vec![
-                                    quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#keys_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#keys_buf)),
-                                        ));
-                                    },
-                                    quote! {
-                                        ::std::vec::Vec::push(&mut #pairs_var, (
-                                            ::std::string::String::from(#vals_str),
-                                            __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#vals_buf)),
-                                        ));
-                                    },
-                                ]
+                        }
+                        EnumResolvedField::Map(data) => {
+                            for suffix in ["keys", "values"] {
+                                let buf = format_ident!("__s_{}_{}_{}", variant, pos, suffix);
+                                fixed(format!("{}_{}", data.base_name, suffix), quote! { #buf });
                             }
-                            // Struct field: call Inner::to_dataframe(buf), extract columns,
-                            // push with prefixed names. In the split path, all rows belong to
-                            // this variant so no scatter is needed.
-                            EnumResolvedField::Struct(data) => {
-                                let buf = format_ident!("__s_{}_{}", variant, pos);
-                                let name = super::nested_column_name(&data.base_name, data.bare);
-                                let inner_ty = &data.inner_ty;
-                                vec![quote! {
-                                    {
-                                        let __inner_df = <#inner_ty>::to_dataframe(#buf);
-                                        // The inner column list is rooted in __scope, which keeps
-                                        // its columns alive until this partition owns them.
-                                        let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
-                                            __inner_df,
-                                            &__scope,
-                                        );
-                                        for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                                            let __prefixed = #name;
-                                            ::std::vec::Vec::push(&mut #pairs_var, (__prefixed, __inner_col_sexp));
-                                        }
-                                    }
-                                }]
-                            }
-                        })
-                        .collect();
-
-                    df_constructions.push(quote! {
-                        let #n_var = #len_expr;
-                        // SAFETY: split-method runs on the R main thread. The scope
-                        // roots this partition's columns until `from_raw_pairs` owns
-                        // them; the multi-variant body roots the finished partition.
-                        let #df_var = unsafe {
-                            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                            let mut #pairs_var: ::std::vec::Vec<(::std::string::String, ::miniextendr_api::SEXP)> = ::std::vec::Vec::new();
-                            #(#static_pushes)*
-                            ::miniextendr_api::list::List::from_raw_pairs(#pairs_var)
-                                .set_class_str(&["data.frame"])
-                                .set_row_names_int(#n_var)
-                        };
-                    });
-                } else {
-                    // Static path: vec![...] of (&str, SEXP) pairs
-                    let n_var = format_ident!("__n_{}", variant);
-
-                    // Collect pairs — each `into_sexp()` is rooted via
-                    // `__scope.protect_raw` so prior columns survive the
-                    // next column's allocation
-                    // (reviews/2026-05-07-gctorture-audit.md).
-                    let pairs: Vec<TokenStream> = vi
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(pos, erf)| match erf {
-                            EnumResolvedField::Single(data) => {
-                                let buf = format_ident!("__s_{}_{}", variant, pos);
-                                let col_str = &data.col_name;
-                                let ty = &data.ty;
-                                let buf = nan_columns.column(col_str, ty, false, quote!{ #buf });
-                                if data.needs_into_list {
-                                    // Convert Vec<T> → list-column at split time; each cell's
-                                    // list goes straight into the rooted column.
-                                    let into_list_column = list_column_fn(ty, false);
-                                    vec![quote! {
-                                        (#col_str, __scope.protect_raw(#into_list_column(#buf)))
-                                    }]
-                                } else if data.is_factor {
-                                    vec![quote_spanned! {ty.span()=>
-                                        (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(
-                                            ::miniextendr_api::factor::FactorVec::<#ty>::from(#buf)
-                                        )))
-                                    }]
-                                } else {
-                                    vec![quote! {
-                                        (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)))
-                                    }]
-                                }
-                            }
-                            EnumResolvedField::ExpandedFixed(data) => (1..=data.len)
-                                .map(|i| {
-                                    let buf =
-                                        format_ident!("__s_{}_{}_{}", variant, pos, i);
-                                    let col_str = format!("{}_{}", data.base_name, i);
-                                    let buf = nan_columns.column(&col_str, &data.elem_ty, false, quote!{ #buf });
-                                    quote! {
-                                        (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)))
-                                    }
-                                })
-                                .collect(),
-                            EnumResolvedField::ExpandedVec(data) => (1..=data.width)
-                                .map(|i| {
-                                    let buf =
-                                        format_ident!("__s_{}_{}_{}", variant, pos, i);
-                                    let col_str = format!("{}_{}", data.base_name, i);
-                                    let buf = nan_columns.column(&col_str, &data.elem_ty, true, quote!{ #buf });
-                                    quote! {
-                                        (#col_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#buf)))
-                                    }
-                                })
-                                .collect(),
-                            // AutoExpandVec and Struct both trigger has_auto = true.
-                            EnumResolvedField::AutoExpandVec(_) | EnumResolvedField::Struct(_) => unreachable!(),
-                            EnumResolvedField::Map(data) => {
-                                let keys_buf =
-                                    format_ident!("__s_{}_{}_keys", variant, pos);
-                                let vals_buf =
-                                    format_ident!("__s_{}_{}_values", variant, pos);
-                                let keys_str = format!("{}_keys", data.base_name);
-                                let vals_str = format!("{}_values", data.base_name);
-                                vec![
-                                    quote! {
-                                        (#keys_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#keys_buf)))
-                                    },
-                                    quote! {
-                                        (#vals_str, __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#vals_buf)))
-                                    },
-                                ]
-                            }
-                        })
-                        .collect();
-
-                    df_constructions.push(quote! {
-                        let #n_var = #len_expr;
-                        // SAFETY: see has_auto branch.
-                        let #df_var = unsafe {
-                            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                            ::miniextendr_api::list::List::from_raw_pairs(::std::vec![
-                                #(#pairs),*
-                            ])
-                            .set_class_str(&["data.frame"])
-                            .set_row_names_int(#n_var)
-                        };
-                    });
+                        }
+                        EnumResolvedField::AutoExpandVec(data) => {
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
+                            output.push(expand_sequence(
+                                quote! { #buf },
+                                &data.base_name,
+                                &data.elem_ty,
+                                // Borrowed rows clone each element out (#2753).
+                                borrowed || data.borrowed,
+                                quote! { #n_var },
+                                nan_columns.column(
+                                    &data.base_name,
+                                    &data.elem_ty,
+                                    true,
+                                    quote! { __col },
+                                ),
+                            ));
+                        }
+                        // Split only sees this variant's rows, so every row has
+                        // the field and no scatter is needed.
+                        EnumResolvedField::Struct(data) => {
+                            let buf = format_ident!("__s_{}_{}", variant, pos);
+                            output.push(expand_struct(
+                                quote! { #buf },
+                                super::nested_column_name(&data.base_name, data.bare),
+                                &data.inner_ty,
+                            ));
+                        }
+                    }
                 }
+                let frame = assemble_frame(output, quote! { #n_var });
+                df_constructions.push(quote! {
+                    let #n_var = #len_expr;
+                    let #df_var = #frame;
+                });
             } // endregion
         }
     }
@@ -3075,8 +2770,7 @@ fn split_body(
     // before the result owns it (#1748). The handles also keep the partitions
     // rooted after `to_dataframe_split` returns, so the caller may hold the
     // result across allocations before converting it (#1750). Nothing allocates
-    // between a partition's construction (its own `ProtectScope` has closed)
-    // and `adopt_sexp`'s `R_PreserveObject`.
+    // between a partition's construction and `adopt_sexp`'s `R_PreserveObject`.
     let rooted_constructions: Vec<TokenStream> = df_constructions
         .iter()
         .zip(df_var_names.iter())

@@ -579,9 +579,8 @@ pub fn gc_stress_dataframe_optional_rows() {
 ///
 /// Synthesizes realistic `HashMapEvent` and `BTreeMapEvent` rows and drives both
 /// `to_dataframe` (align) and `into_dataframe_split` (per-variant partition) paths.
-/// Verifies that the `ProtectScope::protect_raw` calls in the generated map-column
-/// code keep each inner `Vec<K>` / `Vec<V>` SEXP live across the subsequent
-/// `into_sexp()` call for the parallel column.
+/// The generated list must keep each keys column rooted while the
+/// corresponding values column is converted.
 #[miniextendr(noexport)]
 pub fn gc_stress_dataframe_map() {
     // HashMap align path — multiple variants, multiple rows, includes empty map.
@@ -1978,6 +1977,41 @@ pub fn gc_stress_toml_array() {
         TomlValue::Boolean(true),
     ]);
     let _ = bool_arr.into_sexp();
+}
+
+/// Exercise both generated frame layouts and their first name lookups.
+#[miniextendr(noexport)]
+pub fn gc_stress_static_dataframe() -> SEXP {
+    use miniextendr_api::IntoDataFrame;
+
+    #[derive(miniextendr_api::DataFrameRow)]
+    struct Sample {
+        id: i32,
+        label: String,
+    }
+
+    #[derive(miniextendr_api::DataFrameRow)]
+    struct Expanded {
+        id: i32,
+        #[dataframe(expand)]
+        values: Vec<i32>,
+        weight: f64,
+    }
+
+    let fixed = vec![Sample {
+        id: 7,
+        label: "kept".into(),
+    }]
+    .into_dataframe()
+    .unwrap();
+    let expanded = vec![Expanded {
+        id: 8,
+        values: vec![11, 13, 17],
+        weight: 0.5,
+    }]
+    .into_dataframe()
+    .unwrap();
+    miniextendr_api::list!(fixed = fixed, expanded = expanded).as_sexp()
 }
 
 /// Keep fresh inputs and both levels of list metadata alive on first use.

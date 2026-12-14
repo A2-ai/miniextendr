@@ -422,23 +422,23 @@ fn optional_row_columns(
     column: TokenStream,
     name: TokenStream,
     inner_ty: &syn::Type,
-) -> TokenStream {
-    quote! {
-        {
-            // Separate the Some/None rows — collect present rows densely
-            // (no Clone needed: we consume the Vec<Option<Inner>>).
-            let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
-            let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
-            for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
-                if let ::core::option::Option::Some(__inner) = __opt {
-                    ::std::vec::Vec::push(&mut __present_idx, __row_i);
-                    ::std::vec::Vec::push(&mut __inner_rows, __inner);
-                }
+) -> FrameColumn {
+    FrameColumn::Expand(quote! {{
+        // Separate the Some/None rows — collect present rows densely
+        // (no Clone needed: we consume the Vec<Option<Inner>>).
+        let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
+        let mut __inner_rows: ::std::vec::Vec<#inner_ty> = ::std::vec::Vec::new();
+        for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
+            if let ::core::option::Option::Some(__inner) = __opt {
+                ::std::vec::Vec::push(&mut __present_idx, __row_i);
+                ::std::vec::Vec::push(&mut __inner_rows, __inner);
             }
-            // Call Inner::to_dataframe and extract named column SEXPs.
-            let __inner_df = <#inner_ty>::to_dataframe(__inner_rows);
-            // into_named_columns roots the inner column list in __scope, so
-            // every source column outlives the scatter allocations below.
+        }
+        let __inner_df = <#inner_ty>::to_dataframe(__inner_rows);
+        // SAFETY: R's main thread. The innermost scope roots the source
+        // columns throughout scatter and accumulator growth.
+        unsafe {
+            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
             let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
                 __inner_df,
                 &__scope,
@@ -446,19 +446,15 @@ fn optional_row_columns(
             // Scatter each column back to full _n_rows with NA/NULL-fill,
             // preserving the source column's SEXPTYPE and attributes (a factor
             // stays a factor).
-            for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                let __prefixed = #name;
-                let __scattered = __scope.protect_raw(
-                    ::miniextendr_api::convert::scatter_column(
-                        __inner_col_sexp,
-                        &__present_idx,
-                        _n_rows,
-                    ),
+            for (__inner_col_name, __sexp) in __inner_cols {
+                ::miniextendr_api::ListAccumulator::push_named(
+                    &mut __mx_columns,
+                    &#name,
+                    ::miniextendr_api::convert::scatter_column(__sexp, &__present_idx, _n_rows),
                 );
-                ::std::vec::Vec::push(&mut __df_pairs, (__prefixed, __scattered));
             }
         }
-    }
+    }})
 }
 
 /// Only a prefixed sub-frame needs a name edit before the inner reader runs.
@@ -1977,7 +1973,113 @@ pub(super) fn expanded_elem_idents(key: &str, n: usize) -> Vec<syn::Ident> {
 }
 // endregion
 
-// region: Struct path (existing logic, extracted)
+// region: Generated column lists
+
+/// A literal label and its value, or a block emitting a runtime number
+/// of columns into __mx_columns. Expansion order is R column order.
+enum FrameColumn {
+    Fixed(String, TokenStream),
+    Expand(TokenStream),
+}
+
+/// A fixed schema uses the same direct fill as list!. When only part of
+/// the schema is fixed, index its name table independently of the output
+/// positions. Even a very wide expansion needs just one rooted accumulator.
+fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
+    let dynamic = columns.iter().any(|c| matches!(c, FrameColumn::Expand(_)));
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for column in columns {
+        match column {
+            FrameColumn::Fixed(name, value) => {
+                let index = names.len();
+                names.push(name);
+                values.push(if dynamic {
+                    quote! {
+                        ::miniextendr_api::ListAccumulator::push_static(
+                            &mut __mx_columns, &__MX_NAMES, #index, #value,
+                        );
+                    }
+                } else {
+                    value
+                });
+            }
+            FrameColumn::Expand(block) => values.push(block),
+        }
+    }
+    let list = if dynamic {
+        let capacity = names.len();
+        let template = (!names.is_empty()).then(|| {
+            quote! {
+                static __MX_NAMES: ::miniextendr_api::list::StaticStrings =
+                    ::miniextendr_api::list::StaticStrings::new(&[#(#names),*]);
+            }
+        });
+        quote! {{
+            #template
+            let mut __mx_columns = ::miniextendr_api::ListAccumulator::named(#capacity);
+            #(#values)*
+            *__mx_columns.into_list()
+        }}
+    } else {
+        crate::list_macro::fixed_list(TokenStream::new(), &values, Some(&names), None)
+    };
+    quote! { #list.set_data_frame_class().set_row_names_int(#rows) }
+}
+
+/// Struct rows and split partitions both expand dense sequences, padding
+/// short rows with missing values. `cell` is each padded column's value,
+/// written in terms of `__col`.
+fn expand_sequence(
+    column: TokenStream,
+    prefix: &str,
+    elem_ty: &syn::Type,
+    borrowed: bool,
+    rows: TokenStream,
+    cell: TokenStream,
+) -> FrameColumn {
+    let elems_iter = owned_elems_iter(&quote! { __row_vec }, borrowed, elem_ty);
+    FrameColumn::Expand(quote! {{
+        let __auto = #column;
+        let __mx_widths = ::core::iter::Iterator::map(<[_]>::iter(&__auto), |v| <[_]>::len(v));
+        let __max = ::core::iter::Iterator::max(__mx_widths).unwrap_or(0);
+        let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> =
+            ::core::iter::Iterator::collect(::core::iter::Iterator::map(
+                0..__max, |_| ::std::vec::Vec::with_capacity(#rows)
+            ));
+        for __row_vec in __auto {
+            let mut __elems = #elems_iter;
+            for __col in &mut __cols {
+                ::std::vec::Vec::push(__col, ::core::iter::Iterator::next(&mut __elems));
+            }
+        }
+        for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
+            ::miniextendr_api::ListAccumulator::push_named(
+                &mut __mx_columns, &::std::format!("{}_{}", #prefix, __i + 1), #cell,
+            );
+        }
+    }})
+}
+
+/// Flatten a dense inner frame. Only the inner list needs a temporary
+/// root while its columns are copied to the parent.
+fn expand_struct(column: TokenStream, name: TokenStream, ty: &syn::Type) -> FrameColumn {
+    FrameColumn::Expand(quote! {{
+        let __inner_df = <#ty>::to_dataframe(#column);
+        // SAFETY: R's main thread. The innermost scope roots the inner
+        // frame until the parent owns every column.
+        unsafe {
+            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
+            let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
+                __inner_df,
+                &__scope,
+            );
+            for (__inner_col_name, __sexp) in __inner_cols {
+                ::miniextendr_api::ListAccumulator::push_named(&mut __mx_columns, &#name, __sexp);
+            }
+        }
+    }})
+}
 
 /// Convert a column (`access`: the companion's field, or the borrowed fill's
 /// local) without adding R objects to the companion: `as_list` uses the rooted
@@ -2013,6 +2115,10 @@ fn column_sexp(
         }
     }
 }
+
+// endregion
+
+// region: Struct path
 
 /// The local a fill (the owned `From<Vec<Row>>`, or the borrowed
 /// `DataFrameRowBorrow`) keeps column `name` in. Prefixed, so no column can
@@ -2162,8 +2268,11 @@ fn derive_struct_dataframe(
     }
 
     let mut flat_cols: Vec<FlatCol> = Vec::new();
+    // Some fields produce several flat columns, others have runtime width.
+    let mut flat_ranges = Vec::new();
 
     for rf in &resolved {
+        let start = flat_cols.len();
         match rf {
             ResolvedField::Single(data) => {
                 flat_cols.push(FlatCol {
@@ -2222,6 +2331,7 @@ fn derive_struct_dataframe(
                 });
             }
         }
+        flat_ranges.push(start..flat_cols.len());
     }
     // endregion
 
@@ -2245,7 +2355,6 @@ fn derive_struct_dataframe(
             }
         })
         .collect();
-    let has_auto_expand = !auto_expand_cols.is_empty();
     // endregion
 
     // region: Collect struct (DataFrameRow-flattened) fields (#485)
@@ -2380,42 +2489,6 @@ fn derive_struct_dataframe(
                             length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
-        // The struct name is constant. Generate the column from the same
-        // row count for owned, parallel and borrowed rows.
-        let tag_col = quote! {
-            ::miniextendr_api::dataframe::repeated_tag(#row_name_str, _n_rows)
-        };
-
-        // Each pair protects its SEXP via `__scope.protect_raw` so previously-built
-        // column SEXPs survive subsequent column allocations. Pre-fix the raw
-        // `vec![(name, into_sexp(...)), ...]` left every SEXP unrooted across the
-        // next column's allocations — UAF under gctorture
-        // (reviews/2026-05-07-gctorture-audit.md).
-        let tag_pair = if let Some(ref tag_name) = attrs.tag {
-            quote! { (#tag_name, __scope.protect_raw(#tag_col)), }
-        } else {
-            TokenStream::new()
-        };
-
-        let df_pairs: Vec<TokenStream> = flat_cols
-            .iter()
-            .map(|fc| {
-                let name_str = &fc.col_name_str;
-                let column = column_sexp(
-                    &nan_columns.column(
-                        name_str,
-                        &fc.vec_elem_ty,
-                        false,
-                        col(names.ident(&fc.col_name_str)),
-                    ),
-                    &fc.vec_elem_ty,
-                    fc.needs_into_list,
-                    fc.is_factor,
-                );
-                quote! { (#name_str, __scope.protect_raw(#column)) }
-            })
-            .collect();
-
         let mut length_checks: Vec<TokenStream> = flat_cols
             .iter()
             .map(|fc| {
@@ -2448,184 +2521,55 @@ fn derive_struct_dataframe(
             });
         }
 
-        if has_auto_expand || has_struct {
-            // Dynamic pair building: iterate resolved fields in order,
-            // emitting static pairs for flat columns and runtime-expanded
-            // pairs for auto-expand fields.
-            let tag_push_pair = if let Some(ref tag_name) = attrs.tag {
-                quote! {
-                    ::std::vec::Vec::push(&mut __df_pairs, (::std::string::String::from(#tag_name), __scope.protect_raw(#tag_col)));
+        let mut output = Vec::new();
+        if let Some(name) = &attrs.tag {
+            // The struct name is constant. Generate the column from the same
+            // row count for owned, parallel and borrowed rows.
+            output.push(FrameColumn::Fixed(
+                name.clone(),
+                quote! { ::miniextendr_api::dataframe::repeated_tag(#row_name_str, _n_rows) },
+            ));
+        }
+        let fixed = |fc: &FlatCol| {
+            let value = column_sexp(
+                &nan_columns.column(
+                    &fc.col_name_str,
+                    &fc.vec_elem_ty,
+                    false,
+                    col(names.ident(&fc.col_name_str)),
+                ),
+                &fc.vec_elem_ty,
+                fc.needs_into_list,
+                fc.is_factor,
+            );
+            FrameColumn::Fixed(fc.col_name_str.clone(), value)
+        };
+        for (field, range) in resolved.iter().zip(&flat_ranges) {
+            match field {
+                ResolvedField::AutoExpandVec(data) => output.push(expand_sequence(
+                    col(names.ident(&data.col_name_str)),
+                    &data.col_name_str,
+                    &data.elem_ty,
+                    data.borrowed || borrowed_rows,
+                    quote! { _n_rows },
+                    nan_columns.column(&data.col_name_str, &data.elem_ty, true, quote! { __col }),
+                )),
+                ResolvedField::Struct(data) => {
+                    let column = col(names.ident(&data.col_name_str));
+                    let name = nested_column_name(&data.col_name_str, data.bare);
+                    output.push(match option_payload(&data.inner_ty) {
+                        Some(inner_ty) => optional_row_columns(column, name, inner_ty),
+                        None => expand_struct(column, name, &data.inner_ty),
+                    });
                 }
-            } else {
-                TokenStream::new()
-            };
-
-            let pair_pushes: Vec<TokenStream> = resolved
-                .iter()
-                .map(|rf| match rf {
-                    ResolvedField::Single(data) => {
-                        let col_name_str = &data.col_name_str;
-                        let column = column_sexp(
-                            &nan_columns.column(col_name_str, &data.ty, false, col(names.ident(&data.col_name_str))),
-                            &data.ty,
-                            data.needs_into_list,
-                            data.is_factor,
-                        );
-                        quote! {
-                            ::std::vec::Vec::push(&mut __df_pairs, (
-                                ::std::string::String::from(#col_name_str),
-                                __scope.protect_raw(#column),
-                            ));
-                        }
-                    }
-                    ResolvedField::ExpandedFixed(data) => {
-                        let pushes: Vec<TokenStream> = (1..=data.len)
-                            .map(|i| {
-                                let name = format!("{}_{}", data.base_name, i);
-                                let column = col(names.ident(&name));
-                                let column = nan_columns.column(&name, &data.elem_ty, false, column);
-                                quote! {
-                                    ::std::vec::Vec::push(&mut __df_pairs, (
-                                        ::std::string::String::from(#name),
-                                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
-                                    ));
-                                }
-                            })
-                            .collect();
-                        quote! { #(#pushes)* }
-                    }
-                    ResolvedField::ExpandedVec(data) => {
-                        let pushes: Vec<TokenStream> = (1..=data.width)
-                            .map(|i| {
-                                let name = format!("{}_{}", data.base_name, i);
-                                let column = col(names.ident(&name));
-                                let column = nan_columns.column(&name, &data.elem_ty, true, column);
-                                quote! {
-                                    ::std::vec::Vec::push(&mut __df_pairs, (
-                                        ::std::string::String::from(#name),
-                                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#column)),
-                                    ));
-                                }
-                            })
-                            .collect();
-                        quote! { #(#pushes)* }
-                    }
-                    ResolvedField::AutoExpandVec(data) => {
-                        let column = col(names.ident(&data.col_name_str));
-                        let col_name_str = &data.col_name_str;
-                        let elem_ty = &data.elem_ty;
-                        let cell = nan_columns.column(col_name_str, elem_ty, true, quote!{ __col });
-                        let elems_iter = owned_elems_iter(
-                            &quote! { __row_vec },
-                            data.borrowed || borrowed_rows,
-                            elem_ty,
-                        );
-                        quote! {
-                            {
-                                let __auto = #column;
-                                let __mx_widths = ::core::iter::Iterator::map(<[_]>::iter(&__auto), |v| <[_]>::len(v));
-                                let __max = ::core::iter::Iterator::max(__mx_widths).unwrap_or(0);
-                                let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__max, |_| ::std::vec::Vec::with_capacity(_n_rows)));
-                                for __row_vec in __auto {
-                                    let mut __elems = #elems_iter;
-                                    for __col in &mut __cols {
-                                        ::std::vec::Vec::push(__col, ::core::iter::Iterator::next(&mut __elems));
-                                    }
-                                }
-                                for (__i, __col) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(__cols)) {
-                                    ::std::vec::Vec::push(&mut __df_pairs, (
-                                        ::std::format!("{}_{}", #col_name_str, __i + 1),
-                                        __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#cell)),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    ResolvedField::Struct(data) => {
-                        // Issue #485: convert `Vec<Inner>` via Inner::to_dataframe,
-                        // extract its named columns, and push under `<base>_` prefix.
-                        let column = col(names.ident(&data.col_name_str));
-                        let name = nested_column_name(&data.col_name_str, data.bare);
-                        if let Some(inner_ty) = option_payload(&data.inner_ty) {
-                            return optional_row_columns(column, name, inner_ty);
-                        }
-                        let inner_ty = &data.inner_ty;
-                        quote! {
-                            {
-                                let __inner_df = <#inner_ty>::to_dataframe(#column);
-                                // The inner column list is rooted in __scope, which keeps its
-                                // columns alive across the later columns' allocations.
-                                let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
-                                    __inner_df,
-                                    &__scope,
-                                );
-                                for (__inner_col_name, __inner_col_sexp) in __inner_cols {
-                                    ::std::vec::Vec::push(&mut __df_pairs, (
-                                        #name,
-                                        __inner_col_sexp,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    // Map (#919): push two list-columns `<base>_keys` / `<base>_values`.
-                    ResolvedField::Map(data) => {
-                        let keys_name = format!("{}_keys", data.base_name);
-                        let vals_name = format!("{}_values", data.base_name);
-                        let keys_col = col(names.ident(&keys_name));
-                        let vals_col = col(names.ident(&vals_name));
-                        quote! {
-                            ::std::vec::Vec::push(&mut __df_pairs, (
-                                ::std::string::String::from(#keys_name),
-                                __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#keys_col)),
-                            ));
-                            ::std::vec::Vec::push(&mut __df_pairs, (
-                                ::std::string::String::from(#vals_name),
-                                __scope.protect_raw(::miniextendr_api::IntoR::into_sexp(#vals_col)),
-                            ));
-                        }
-                    }
-                })
-                .collect();
-
-            quote! {
-                let _n_rows = #length_ref;
-                #(#length_checks)*
-                // SAFETY: the column list is only assembled on the R main thread.
-                // ProtectScope keeps each column SEXP rooted across the
-                // next column's allocations; from_raw_pairs writes them
-                // into the parent VECSXP before we drop the scope.
-                unsafe {
-                    let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                    let mut __df_pairs: ::std::vec::Vec<(
-                        ::std::string::String,
-                        ::miniextendr_api::SEXP,
-                    )> = ::std::vec::Vec::new();
-                    #tag_push_pair
-                    #(#pair_pushes)*
-                    ::miniextendr_api::list::List::from_raw_pairs(__df_pairs)
-                        .set_class_str(&["data.frame"])
-                        .set_row_names_int(_n_rows)
-                }
+                _ => output.extend(flat_cols[range.clone()].iter().map(fixed)),
             }
-        } else {
-            quote! {
-                let _n_rows = #length_ref;
-                #(#length_checks)*
-                // SAFETY: see the auto-expand branch.
-                unsafe {
-                    let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                    // Annotated, so a row with no columns and no tag (a unit
-                    // struct) doesn't hit E0282 on the empty `vec![]`.
-                    let __pairs: ::std::vec::Vec<(&str, ::miniextendr_api::SEXP)> = ::std::vec![
-                        #tag_pair
-                        #(#df_pairs),*
-                    ];
-                    ::miniextendr_api::list::List::from_raw_pairs(__pairs)
-                    .set_class_str(&["data.frame"])
-                    .set_row_names_int(_n_rows)
-                }
-            }
+        }
+        let frame = assemble_frame(output, quote! { _n_rows });
+        quote! {
+            let _n_rows = #length_ref;
+            #(#length_checks)*
+            #frame
         }
     };
 
