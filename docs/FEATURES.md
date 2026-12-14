@@ -135,7 +135,7 @@ symbols may change between R versions and will cause `R CMD check` warnings.
 - `DATAPTR` -- mutable data pointer (prefer `DATAPTR_RO` when possible)
 - `ATTRIB`, `SET_ATTRIB` -- the raw attribute pairlist (prefer
   `SexpExt::has_attributes()`, `get_attr()` / `set_attr()` and
-  `is_identical()`; lint MXL304 flags direct use)
+  `is_identical()`)
 - `OBJECT`, `SET_OBJECT`, `LEVELS`, `SETLEVELS` -- SEXP header bits (prefer
   `SexpExt::is_object()`)
 

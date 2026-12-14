@@ -59,7 +59,6 @@ written.
 | **MXL300** | Direct `Rf_error`/`Rf_errorcall` call | Use `panic!()` or return `Err(...)` instead |
 | **MXL301** | `_unchecked` FFI call outside guard context | Use the checked wrapper, or ensure you're inside `with_r_unwind_protect` |
 | **MXL302** | `into_sexp()` inside a `vec!`/array literal (unprotected SEXPs across allocations) | Protect each element through a `ProtectScope`, or use the `IntoList` / `DataFrameRow` derives |
-| **MXL304** | Call to, or declaration of, R's non-API `ATTRIB` / `SET_ATTRIB` | `SexpExt::has_attributes()`, `is_identical()`, `get_attr()` / `set_attr()`, or `DUPLICATE_ATTRIB` |
 | **MXL305** | `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a `#[miniextendr]` fn or method body: an R error or interrupt there jumps over the body's Rust frames and leaves the receiver borrowed | Evaluate through `RCall::eval` / `eval_with_handlers` / `try_eval_with_handlers` (or `Quoted::eval`); check interrupts at entry with `#[miniextendr(check_interrupt)]` or inside a loop with `miniextendr_api::check_user_interrupt()` |
 | **MXL306** | A raw SEXP is still needed after another R allocation | Protect it when you create it, or immediately insert it into a protected destination |
 
@@ -145,7 +144,7 @@ warning on that binding.
 
 ## Inline Suppression
 
-MXL300, MXL301, MXL302, MXL304, MXL305 and MXL306 support inline suppression via `// mxl::allow(...)` comments. Place the comment in either location below.
+MXL300, MXL301, MXL302, MXL305 and MXL306 support inline suppression via `// mxl::allow(...)` comments. Place the comment in either location below.
 
 1. **On the same line** (trailing comment):
 

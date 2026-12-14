@@ -45,8 +45,6 @@ pub enum LintCode {
     MXL301,
     /// `into_sexp()` call inside a `vec!`/array literal — unprotected SEXP across allocations (UAF).
     MXL302,
-    /// Call to, or declaration of, R's non-API `ATTRIB` / `SET_ATTRIB`.
-    MXL304,
     /// `Rf_eval` / `R_forceAndCall` / `Rf_applyClosure` / `R_CheckUserInterrupt` in a
     /// `#[miniextendr]` body: an R error or interrupt there longjmps over the body's Rust frames.
     MXL305,
@@ -87,7 +85,6 @@ impl LintCode {
             | Self::MXL300
             | Self::MXL301
             | Self::MXL302
-            | Self::MXL304
             | Self::MXL305
             | Self::MXL306 => Severity::Warning,
         }

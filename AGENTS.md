@@ -293,7 +293,11 @@ Modify in order:
 
 ## miniextendr-lint
 
-Build-time static analysis (runs via `build.rs` during `cargo build`/`check`). Disable with `MINIEXTENDR_LINT=0`.
+The package's `build.rs` calls `miniextendr_lint::build_script()` during
+`cargo build` and `cargo check`. `MINIEXTENDR_LINT=0` disables the lint
+checks. Keep the call even then, because it forwards R-version cfgs
+from `miniextendr-api` to the package. See `miniextendr-lint/CLAUDE.md`
+for the rule catalogue.
 
 - **MXL106**: non-`pub` function with a hand-written `/// @export` (the tag still exports it) → make it `pub` or drop the tag
 - **MXL110**: parameter name is an R reserved word → codegen will break
