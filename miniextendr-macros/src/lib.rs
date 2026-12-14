@@ -4039,7 +4039,8 @@ pub fn __mx_trait_impl_expand(input: proc_macro::TokenStream) -> proc_macro::Tok
 /// of a generic type.
 ///
 /// Since `#[derive(ExternalPtr)]` rejects generic types, use this macro to generate
-/// the necessary impls for a specific type instantiation.
+/// the necessary impls for a specific type instantiation. With the API's
+/// `serde` feature a serializable instantiation gets its own snapshot class.
 ///
 /// # Example
 ///
@@ -4055,6 +4056,27 @@ pub fn impl_typed_external(input: proc_macro::TokenStream) -> proc_macro::TokenS
         Ok(tokens) => tokens.into(),
         Err(err) => err.into_compile_error().into(),
     }
+}
+
+/// Register one concrete `TypedExternal` type for saving and restoring from R.
+///
+/// Use this for a hand-written or standard-library impl. The derive and
+/// `impl_typed_external!` already register their types. The package registers
+/// the class at load time if miniextendr-api's `serde` feature is enabled
+/// and the type implements `Serialize + DeserializeOwned`. Otherwise the
+/// pointer keeps its usual refusal on reload.
+///
+/// The spelling of the type, including its type arguments, names its saves.
+/// A stable local type alias can keep that name across import changes.
+///
+/// ```ignore
+/// miniextendr_api::register_external_snapshot!(String);
+/// miniextendr_api::register_external_snapshot!(Vec<f64>);
+/// ```
+#[proc_macro]
+pub fn register_external_snapshot(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let ty = syn::parse_macro_input!(input as syn::Type);
+    typed_external_macro::register_external_snapshot(&ty).into()
 }
 
 /// Generate the `R_init_*` entry point for a miniextendr R package.

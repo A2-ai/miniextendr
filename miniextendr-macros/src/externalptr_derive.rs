@@ -2471,24 +2471,7 @@ fn generate_typed_external(
                 ::core::option::Option::Some(#message);
         }
     });
-    // A type that is `Serialize + DeserializeOwned` comes back after
-    // `readRDS()` (#2186). The probe resolves here, in the type's own impl,
-    // where the type is concrete (the derive takes no generic struct): to the
-    // serde arm when both traits hold (with miniextendr-api's `serde`
-    // feature), else to the fallback. A hand-written `TypedExternal` impl
-    // keeps the trait's default (`None`).
-    let snapshot = snapshot.then(|| {
-        quote::quote! {
-            #[inline]
-            fn __mx_snapshot() -> ::core::option::Option<::miniextendr_api::externalptr::Snapshot<Self>> {
-                static CLASS: ::miniextendr_api::externalptr::SnapshotClass =
-                    ::miniextendr_api::externalptr::SnapshotClass::new();
-                #[allow(unused_imports)]
-                use ::miniextendr_api::externalptr::{SnapshotNone as _, SnapshotSerde as _};
-                (&::miniextendr_api::externalptr::SnapshotProbe::<Self>::new(&CLASS)).__mx_snapshot()
-            }
-        }
-    });
+    let snapshot = snapshot.then(crate::typed_external_macro::snapshot_method);
     let sidecars: Vec<_> = sidecar_slots(info).collect();
     // A save names its slots by the fields' R names (#2215), so renaming a
     // Rust field keeps every earlier save readable.
@@ -2734,7 +2717,9 @@ pub fn derive_external_ptr(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let typed_external =
         generate_typed_external(&input, &sidecar_info, &restored, &field_error, None, true);
-    let snapshot_registration = generate_snapshot_registration(&input);
+    let ident = &input.ident;
+    let snapshot_registration =
+        crate::typed_external_macro::snapshot_registration(&syn::parse_quote!(#ident));
     let sidecar_rust_accessors = generate_sidecar_rust_accessors(&input, &sidecar_info);
     let (into_external_ptr, into_r_vec_element) = if !no_into_r {
         (
@@ -2760,33 +2745,6 @@ pub fn derive_external_ptr(input: DeriveInput) -> syn::Result<TokenStream> {
         #sidecar_accessors
         #erased_wrapper
     })
-}
-
-/// Generate the `R_init` registration of the type's carrier class (#2186): a
-/// `#[no_mangle]` function and its `MX_ALTREP_REGISTRATIONS` entry, which
-/// the wasm registry lists by symbol. The derive can't tell whether the type
-/// is serde, so every type gets one; it registers the class only when the
-/// type's snapshot probe found serde.
-fn generate_snapshot_registration(input: &DeriveInput) -> TokenStream {
-    let ident = &input.ident;
-    let reg_fn_name = crate::naming::snapshot_reg_fn_ident(ident);
-    let entry_ident =
-        quote::format_ident!("__MX_SNAPSHOT_REG_ENTRY_{}", crate::naming::unraw(ident));
-    quote::quote! {
-        #[unsafe(no_mangle)]
-        #[allow(non_snake_case)]
-        extern "C-unwind" fn #reg_fn_name() {
-            ::miniextendr_api::externalptr::__mx_register_snapshot::<#ident>();
-        }
-
-        #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALTREP_REGISTRATIONS), linkme(crate = ::miniextendr_api::linkme))]
-        #[allow(non_upper_case_globals)]
-        static #entry_ident: ::miniextendr_api::registry::AltrepRegistration =
-            ::miniextendr_api::registry::AltrepRegistration {
-                register: #reg_fn_name,
-                symbol: ::core::stringify!(#reg_fn_name),
-            };
-    }
 }
 
 /// Generate the type-erased wrapper infrastructure for trait ABI dispatch.

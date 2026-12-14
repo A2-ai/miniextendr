@@ -6817,6 +6817,26 @@ fn reload_value(x: SEXP) -> OwnedProtect {
     }
 }
 
+/// Registered snapshot from a blanket impl (#2243). Save it again before
+/// the first access, then save an attached and mutated value.
+#[cfg(feature = "serde")]
+#[miniextendr(noexport)]
+pub fn gc_stress_registered_snapshot() {
+    use miniextendr_api::TryFromSexp;
+    use miniextendr_api::externalptr::ExternalPtr;
+
+    let ptr = crate::registered_snapshot_tests::registered_floats();
+    let back = reload_value(ptr.as_sexp());
+    drop(ptr);
+    let back = reload_value(back.get());
+    let attached = ExternalPtr::<Vec<f64>>::try_from_sexp(back.get()).expect("attached");
+    assert_eq!(*attached.borrow(), [2.5, 3.5]);
+    attached.borrow_mut().push(4.5);
+    let again = reload_value(back.get());
+    let again = ExternalPtr::<Vec<f64>>::try_from_sexp(again.get()).expect("saved again");
+    assert_eq!(*again.borrow(), [2.5, 3.5, 4.5]);
+}
+
 /// Saves `SavedR6` values with a sidecar value and reads them back: the
 /// carrier encodes the value during `serialize()`, decodes it into a holder
 /// during `unserialize()` (with the skipped `Sidecar`'s pending default),

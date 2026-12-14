@@ -30,6 +30,87 @@
 
 use proc_macro2::TokenStream;
 
+/// The probe must run where the type is concrete. A probe in the blanket
+/// `TypedExternal` impl for e.g. `Vec<T>` would always choose the fallback.
+fn snapshot_probe(ty: TokenStream) -> TokenStream {
+    quote::quote! {{
+        static CLASS: ::miniextendr_api::externalptr::SnapshotClass =
+            ::miniextendr_api::externalptr::SnapshotClass::new();
+        #[allow(unused_imports)]
+        use ::miniextendr_api::externalptr::{SnapshotNone as _, SnapshotSerde as _};
+        (&::miniextendr_api::externalptr::SnapshotProbe::<#ty>::new(&CLASS)).__mx_snapshot()
+    }}
+}
+
+/// Shared by the derive and `impl_typed_external!`.
+pub(crate) fn snapshot_method() -> TokenStream {
+    let probe = snapshot_probe(quote::quote!(Self));
+    quote::quote! {
+        #[inline]
+        fn __mx_snapshot() -> ::core::option::Option<::miniextendr_api::externalptr::Snapshot<Self>> #probe
+    }
+}
+
+/// The host registry records a C symbol for webR. Scope the linkme static
+/// to the invocation so multiple instantiations can share the Rust module.
+fn registration(ty: &syn::Type, body: TokenStream) -> TokenStream {
+    let register = crate::naming::snapshot_reg_fn_ident(ty);
+    quote::quote! {
+        const _: () = {
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            extern "C-unwind" fn #register() {
+                #body
+            }
+
+            #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALTREP_REGISTRATIONS), linkme(crate = ::miniextendr_api::linkme))]
+            static REGISTRATION: ::miniextendr_api::registry::AltrepRegistration =
+                ::miniextendr_api::registry::AltrepRegistration {
+                    register: #register,
+                    symbol: ::core::stringify!(#register),
+                };
+        };
+    }
+}
+
+pub(crate) fn snapshot_registration(ty: &syn::Type) -> TokenStream {
+    registration(
+        ty,
+        quote::quote! {
+            ::miniextendr_api::externalptr::__mx_register_snapshot::<#ty>();
+        },
+    )
+}
+
+/// An existing impl supplies no concrete probe. Resolve it in the package
+/// instead, with its own name for this monomorphization.
+pub(crate) fn register_external_snapshot(ty: &syn::Type) -> TokenStream {
+    let probe = snapshot_probe(quote::quote!(#ty));
+    let name = type_display(ty);
+    registration(
+        ty,
+        quote::quote! {
+            ::miniextendr_api::externalptr::__mx_register_external_snapshot::<#ty>(
+                #probe,
+                ::core::concat!(
+                    ::core::env!("CARGO_PKG_NAME"), "@", ::core::env!("CARGO_PKG_VERSION"),
+                    "::", ::core::module_path!(), "::", #name
+                ),
+            );
+        },
+    )
+}
+
+fn type_display(ty: &syn::Type) -> String {
+    quote::quote!(#ty)
+        .to_string()
+        .replace(" :: ", "::")
+        .replace(" < ", "<")
+        .replace(" > ", ">")
+        .replace("< ", "<")
+        .replace(" >", ">")
+}
+
 /// Implementation of `impl_typed_external!`.
 ///
 /// Accepts a concrete type path with generic arguments filled in
@@ -42,15 +123,9 @@ pub fn impl_typed_external(input: TokenStream) -> syn::Result<TokenStream> {
     // Parse the input as a Type (supports paths with generic args)
     let ty: syn::Type = syn::parse2(input)?;
 
-    // Extract a display name for the type. We use the token representation
-    // which naturally includes angle brackets and generic args.
-    let type_display = quote::quote!(#ty).to_string();
-    // Clean up spacing: `MyWrapper < i32 >` → `MyWrapper<i32>`
-    let type_display = type_display
-        .replace(" < ", "<")
-        .replace(" > ", ">")
-        .replace("< ", "<")
-        .replace(" >", ">");
+    let type_display = type_display(&ty);
+    let snapshot = snapshot_method();
+    let register = snapshot_registration(&ty);
 
     let name_lit = syn::LitStr::new(&type_display, proc_macro2::Span::call_site());
     let name_cstr_bytes = format!("{}\0", type_display);
@@ -66,8 +141,13 @@ pub fn impl_typed_external(input: TokenStream) -> syn::Result<TokenStream> {
                     ::core::env!("CARGO_PKG_NAME"), "@", ::core::env!("CARGO_PKG_VERSION"),
                     "::", ::core::module_path!(), "::", #name_lit, "\0"
                 ).as_bytes();
+            #snapshot
         }
 
+        #register
         impl ::miniextendr_api::externalptr::IntoExternalPtr for #ty {}
     })
 }
+
+#[cfg(test)]
+mod tests;

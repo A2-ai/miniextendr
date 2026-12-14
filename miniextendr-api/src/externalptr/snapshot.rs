@@ -34,15 +34,15 @@
 //! the producer's current allocation and vtable through `mx_get`. The two
 //! packages exchange only the R owner across that boundary.
 //!
-//! The type opts in by being serde: `#[derive(ExternalPtr)]` emits a probe
-//! ([`SnapshotProbe`]) that resolves to the serde arm ([`SnapshotSerde`])
-//! when the type implements both traits and to the fallback
-//! ([`SnapshotNone`]) otherwise, which keeps the restored refusal. A type
-//! with a hand-written `TypedExternal` impl (the standard library types', or
-//! `impl_typed_external!`'s) has no probe and keeps the refusal (#2243).
+//! The derive and `impl_typed_external!` probe for both serde traits in the
+//! type's own impl. A hand-written or standard-library impl can instead use
+//! [`crate::register_external_snapshot!`] to probe a concrete type at
+//! `R_init` (#2243). In either case [`SnapshotNone`] keeps the restored
+//! refusal for a type without both traits.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
@@ -71,8 +71,8 @@ pub const DECODE_ERROR_CLASS: &str = "miniextendr_decode_error";
 
 // region: The probe
 
-/// The carrier class of one type, registered at `R_init`. The derive emits
-/// one per type, in its `TypedExternal::__mx_snapshot`.
+/// The carrier class of one type, registered at `R_init`. Each probe
+/// has its own cell.
 #[doc(hidden)]
 pub struct SnapshotClass(ClassCell);
 
@@ -238,45 +238,62 @@ fn class_name_of(id: &str) -> String {
     }
 }
 
+struct Claim {
+    name: String,
+    id: &'static str,
+    rust_type: TypeId,
+}
+
 thread_local! {
-    /// The carrier class names registered so far, each with the ID of the
-    /// type that registered it. Only `R_init`, on R's main thread, claims.
-    static CLAIMED: RefCell<Vec<(String, &'static str)>> = const { RefCell::new(Vec::new()) };
+    /// Only `R_init`, on R's main thread, claims a class name.
+    static CLAIMED: RefCell<Vec<Claim>> = const { RefCell::new(Vec::new()) };
+
+    /// A concrete probe cannot live in a blanket impl like `Vec<T>`. Keep
+    /// its result in this DLL, keyed by Rust type, never by the display tag
+    /// (which all `Vec<T>` share). Derived types skip this table entirely.
+    static EXPLICIT: RefCell<HashMap<TypeId, Box<dyn Any>>> = RefCell::new(HashMap::new());
+}
+
+pub(super) fn registered<T: TypedExternal>() -> Option<Snapshot<T>> {
+    EXPLICIT.with_borrow(|entries| {
+        entries
+            .get(&TypeId::of::<T>())?
+            .downcast_ref::<Snapshot<T>>()
+            .copied()
+    })
 }
 
 /// Claims the carrier class `name` for the type with ID `id`. Two serde
 /// types of one crate with the same name would share the class, and each
 /// would read the other's saves, so the second one is an error naming both
 /// types' paths. Claiming a name again for the same type is a no-op.
-fn claim(
-    claimed: &mut Vec<(String, &'static str)>,
-    name: &str,
-    id: &'static str,
-) -> Result<(), String> {
-    match claimed
-        .iter()
-        .find(|(claimed_name, _)| claimed_name == name)
-    {
-        Some(&(_, other)) if other != id => {
+fn claim<T: 'static>(claimed: &mut Vec<Claim>, name: &str, id: &'static str) -> Result<(), String> {
+    let rust_type = TypeId::of::<T>();
+    match claimed.iter().find(|entry| entry.name == name) {
+        Some(other) if other.id != id || other.rust_type != rust_type => {
             let path = |id| split_type_id(id).2;
             Err(format!(
                 "miniextendr: the serde `ExternalPtr` types `{}` and `{}` have the same name in \
                  one crate. A saved object is found by its crate and type name, so each would \
                  read the other's saves; rename one",
-                path(other),
+                path(other.id),
                 path(id),
             ))
         }
         Some(_) => Ok(()),
         None => {
-            claimed.push((name.to_owned(), id));
+            claimed.push(Claim {
+                name: name.to_owned(),
+                id,
+                rust_type,
+            });
             Ok(())
         }
     }
 }
 
 /// Registers `T`'s carrier class when `T` is serde, once. The registration
-/// function `#[derive(ExternalPtr)]` emits for the type calls it from
+/// functions that the derive and `impl_typed_external!` emit call it from
 /// `R_init` (through `MX_ALTREP_REGISTRATIONS`).
 ///
 /// # Panics
@@ -289,10 +306,43 @@ pub fn register<T: TypedExternal>() {
     let Some(snapshot) = T::__mx_snapshot() else {
         return;
     };
-    let id = type_id_str::<T>();
+    register_as(snapshot, type_id_str::<T>());
+}
+
+/// Registers a hand-written or standard-library type for this package at
+/// `R_init`. The package names the carrier, even for an impl from another
+/// crate or a generic impl with a shared `TYPE_ID_CSTR`.
+///
+/// # Panics
+///
+/// A type needs exactly one carrier class, and each name one type. R
+/// reports conflicting registrations as a package load error.
+#[doc(hidden)]
+pub fn register_explicit<T: TypedExternal>(snapshot: Option<Snapshot<T>>, id: &'static str) {
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    assert!(
+        !super::is_type_erased::<T>(),
+        "miniextendr: ExternalPtr<()> is a type-erased handle"
+    );
+    if let Some(existing) = T::__mx_snapshot() {
+        assert!(
+            std::ptr::eq(existing.class, snapshot.class),
+            "miniextendr: `{id}` already has a snapshot class. Register a concrete type once. \
+             #[derive(ExternalPtr)] and impl_typed_external! already do so"
+        );
+    }
+    register_as(snapshot, id);
+    EXPLICIT.with_borrow_mut(|entries| {
+        entries.insert(TypeId::of::<T>(), Box::new(snapshot));
+    });
+}
+
+fn register_as<T: TypedExternal>(snapshot: Snapshot<T>, id: &'static str) {
     let name = class_name_of(id);
     // Release the borrow before raising.
-    let claimed = CLAIMED.with_borrow_mut(|claimed| claim(claimed, &name, id));
+    let claimed = CLAIMED.with_borrow_mut(|claimed| claim::<T>(claimed, &name, id));
     if let Err(message) = claimed {
         panic!("{message}");
     }
