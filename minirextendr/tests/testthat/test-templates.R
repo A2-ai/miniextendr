@@ -138,7 +138,7 @@ local({
     expect_true(grepl('version = "0\\.1\\.0"', cargo_text))
   })
 
-  test_that("the monorepo core inherits its Rust floor and publication policy", {
+  test_that("the monorepo core inherits its Rust floor, license and publication policy", {
     skip_if_not(nzchar(Sys.which("cargo")), "Rust toolchain not available")
     skip_if_not_installed("jsonlite")
     tmp <- get_fixture()
@@ -148,6 +148,7 @@ local({
     desc <- read.dcf(file.path(tmp, "testpkg", "DESCRIPTION"))
 
     expect_identical(core$rust_version, minirextendr:::MX_RUST_FLOOR)
+    expect_identical(core$license, "MIT")
     expect_true(sprintf('rust-version = "%s"', core$rust_version) %in% manifest)
     expect_true("publish = false" %in% manifest)
     expect_false('panic = "abort"' %in% manifest)
