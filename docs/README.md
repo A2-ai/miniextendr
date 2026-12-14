@@ -76,8 +76,8 @@ framework.
   rules
 - **[Call Attribution](CALL_ATTRIBUTION.md)** -- How Rust-origin errors preserve
   the R call
-- **[Moving argument checks into Rust](ARGUMENT_CHECKS.md)** -- Proposed
-  wrapper behavior and regression cases for #1661
+- **[Which argument checks can move to Rust?](ARGUMENT_CHECKS.md)** -- Proposed
+  optimizations that preserve evaluation order and R dispatch (#1661)
 - **[Track Caller](TRACK_CALLER.md)** -- Panic source locations and generated
   wrapper behavior
 - **[Re-exports](S3_METHODS.md#re-exporting-the-generic)** -- `reexport!(pkg::name, ...)`

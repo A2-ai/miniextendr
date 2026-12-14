@@ -1,34 +1,120 @@
-# Moving argument checks into Rust
+# Which argument checks can move to Rust?
 
-Design for review, [#1661](https://github.com/A2-ai/miniextendr/issues/1661).
-This covers removing generated type and length checks and the switches that
-control them. The [current options](FEATURE_DEFAULTS.md#no-preconditions-default)
-still work. Removing the whole-number scan is an independent change. Moving
-explicit checks needs further work, described below.
+[Issue #1661](https://github.com/A2-ai/miniextendr/issues/1661) aims to
+avoid checking the same input twice. A generated R check also determines
+when an argument is evaluated and which class methods run. Preserve both
+behaviors. The optimizations below are proposals. The
+[current controls](FEATURE_DEFAULTS.md#no-preconditions-default) still apply.
 
-## What changes for a caller
+## What callers can rely on
 
-For an ordinary `x: i32`, generate the same R as today's `no_preconditions`.
-The argument is converted once, inside the existing protected C wrapper.
+**An earlier failed check stops the wrapper.** In
+`pcb_two("wrong", stop("later"))` the wrapper must report
+`'a' must be integer` without forcing `b`. The same type test in Rust
+would run too late. R evaluates the arguments to `.Call`
+before entering the native wrapper. The wrapper for the
+[paired fixture](../rpkg/src/rust/precondition_bench_fixtures.rs) needs
+this order.
 
 ```r
-pcb_i32 <- function(x) {
-  .val <- .Call(C_miniextendr_pcb_i32, .call = sys.call(), x)
+pcb_two <- function(a, b) {
+  if (!is.integer(a)) .miniextendr_arg_error("a", "must be integer")
+  if (!isTRUE(length(a) == 1L)) .miniextendr_arg_error("a", "must have length 1")
+  if (!is.double(b)) .miniextendr_arg_error("b", "must be double")
+  if (!isTRUE(length(b) == 1L)) .miniextendr_arg_error("b", "must have length 1")
+  .val <- .Call(C_miniextendr_pcb_two, .call = sys.call(), a, b)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 ```
 
+Preserve the order of the checks a wrapper actually has. The explicit
+`no_preconditions` opt-out already allows `stop("later")` to run. A failure
+that only native conversion can detect still occurs after argument
+evaluation. Moving that conversion ahead of other R checks would also
+change which error wins.
+
+**Objects keep R's rules.** A `length` method can report 2 or `NA` for
+one integer. Both must fail the length check above. If it reports 1 for
+two integers, Rust must still reject the physical length. A date such as
+`as.Date("2024-01-01")` stores a whole double but fails `is.numeric`.
+It must still fail a coercing integer guard. Keep dispatch wherever the
+existing predicate uses it, including in the whole-number test.
+Base storage predicates such as `is.integer` already return one nonmissing
+logical. Keep `isTRUE` around checks that can return `NA`.
+
 Keep [normal, strict and coercing conversion](CONVERSION_MATRIX.md)
 independent of this change. A double still fails a bare `i32`. Coercion can
 accept a whole double for an owned integer. A borrowed integer slice still
-needs integer storage. Reject factors as integers on every path. Preserve
-the distinction between an omitted argument, `NULL`, a plain `NA`, a
-typed missing value and `NaN`. In particular, `Option<T>` on a scalar and
-`Vec<Option<T>>` have different missing-value rules.
+needs integer storage. Reject factors as integers. Preserve the distinction
+between omission, `NULL`, plain `NA`, typed missing values and `NaN`.
 
-For an ordinary conversion error, pin these messages in the R tests.
-These are the existing conversion results measured with
-[the paired fixtures](../rpkg/src/rust/precondition_bench_fixtures.rs).
+## Two independent proposals
+
+[PR #2818](https://github.com/A2-ai/miniextendr/pull/2818) targets one
+expensive scan. Consider a standalone function with a generated native
+wrapper and one signed integer `Vec` whose conversion accepts whole
+doubles, such as a coerced `Vec<i32>`. Exclude methods, explicit checks,
+`convert`, `check_interrupt`, R hooks, dots policies and RNG setup. No
+other user expression may run between the scan and conversion. This
+predicate lets Rust check unclassed doubles during conversion.
+
+```r
+wide_guard <- function(x) {
+  isTRUE(is.integer(x) || is.logical(x) || is.raw(x) ||
+    (is.numeric(x) && (!is.object(x) || all(is.na(x) | x == trunc(x)))))
+}
+
+stopifnot(
+  wide_guard(c(1, 2.5)),
+  !wide_guard(as.Date("2024-01-01")),
+  !wide_guard(structure(c(1, 2.5), class = "mx_number"))
+)
+```
+
+A plain double vector reaches Rust without allocating R's `trunc` and
+logical vectors. Rust checks every value while converting. In the example,
+`wide_guard(c(1, 2.5))` passes, then the conversion rejects element 2. A
+classed numeric vector keeps the calls to `is.numeric`, `is.na`,
+`trunc`, comparison and logical operators (`Ops`), and `all` where they
+apply. Preserve the original short circuits for integer, logical and raw
+values. Never strip a class to qualify for the shorter path.
+
+Keep the existing guards for scalars, borrowed slices, unsigned vectors
+and multi-argument functions. A scalar has a length check and an unsigned
+vector has a sign check. Moving a fractional-value error past either
+could change the winning error. A `Vec<i32>` without coercion still
+requires integer storage.
+
+[PR #2823](https://github.com/A2-ai/miniextendr/pull/2823) groups
+repeated tests within one formal. A supplied double for
+`param_no_na_number_opt` needs one `is.null` test instead of three. A
+`NULL` input skips all the checks for that formal. On `NA`, `no_na` must
+still win before a plain missing value can bypass an optional scalar
+type check.
+
+Only share a plain-`NA` test when evaluation is equivalent. For a classed
+logical supplied to `Option<bool>`, `length` and `is.na` can dispatch each
+time. If `is.na` returns `FALSE` and `length` returns 1, 1, then 2, the
+current guards reject the length. Reusing the first result would accept
+it. Keep those dispatched tests in order even when sharing `is.null`.
+
+For `H` class hints, test the required class once on success
+instead of `H + 1` times. Only on failure try the hints in declaration
+order. A value carrying both a required and a hinted class passes.
+
+## Which errors to pin
+
+A failed R guard keeps its message and leaves `e$rust_type` unset.
+For example, `param_model_custom(structure(42, class = "mx_model"))`
+passes the class check but fails the list check with the author's
+message. A future change must preserve that message without masking
+a parsing or validation failure. A `Missing<NamedList>` has no implicit
+list guard to supply it.
+
+The following messages come from the Rust conversions in the paired
+fixtures. Pin these when conversion is responsible for a refusal.
+They also show why dropping a guard changes diagnostics even when
+both paths reject the same value.
 
 | Type and input | Condition message | `e$rust_type` |
 |---|---|---|
@@ -40,31 +126,37 @@ These are the existing conversion results measured with
 | Coerced `Vec<i32>`, `c(1.5, 2.5, 3)` | `'x' must be integer or whole-number numeric: precision loss (elements 1, 2)` | `Vec<i32>` |
 
 Preserve `class(e)`, `e$kind == "conversion"`, `e$param` (the R formal),
-the authored call and any package `conversion_error_class`. The conversion
-adds `e$rust_type`. Keep validation errors' own fields and classes, including
-per-element errors and one-based indices. Report all failed elements in one
-condition. Let the unsigned conversion report negative and out-of-range
-values together so that a separate sign scan cannot hide other failures.
+the authored call and any package `conversion_error_class`. Preserve
+validation errors' own fields and classes. Keep all failed elements in
+one conversion condition, with one-based positions and `e$index` when
+provided. A wrapper that moves the whole-number scan must test the new
+conversion message and indices explicitly.
 
-## Where the checks run
+## Wrapper order and seed timing
 
-Have the free function emitter in `miniextendr-macros/src/lib.rs` and the
-method emitters in `r_class_formatter.rs` request only explicit checks.
-Keep the type knowledge in `r_preconditions.rs` used for
-`conversion_expectation`, `strict_conversion_expectation` and the wording
-of `no_na`. The Rust error path uses it even with R checks disabled today.
-Remove the code that renders implicit checks once its remaining users below
-are accounted for. The conversion and alias checks in `CWrapperBuilder`
-and `RustConversionBuilder` keep their order. The borrow preflight must never
-create a second borrow, materialize an ALTREP twice or run a user conversion
-twice.
+In `miniextendr-macros/src/lib.rs` and `r_class_formatter.rs` keep call
+attribution, entry hooks, exit handlers and lifecycle checks in place.
+Run the dots policy before the generated argument checks. In
+`r_preconditions.rs` walk the checked formals in order. Within each one,
+run its applicable `no_na` check, `inherits`, `not_inherits`, then the
+type and length checks. Preserve the subsequent choice matching and
+`r_post_checks`. The latter can rely on the preceding guards. Leave
+`Quoted`, `Quosure` and lazy dots unevaluated.
 
-The R wrapper still establishes attribution, entry and exit hooks and
-lifecycle checks. Refuse unused dots before inspecting arguments. Keep
-explicit `no_na`, positive and negative class checks, choices and
-`r_post_checks` in their current order. Leave `Quoted`, `Quosure` and
-lazy dots unevaluated. Keep the existing condition handling after `.Call`,
-including deferred conditions, result wrapping and visibility.
+Keep [seed setup](../rpkg/tests/testthat/test-rng-seed.R) after the R
+checks. For `simulate(seed_fit, nsim = -1, seed = 42)` a missing
+`.Random.seed` must stay absent. `RngSeedContract::prelude` can create
+it before `.Call`, and the native RNG guard loads state before conversion.
+Keep `set.seed` responsible for validating the seed. Test existing and
+absent state, seeded restoration on success, error and panic, and the
+draws consumed when `seed = NULL`.
+
+Keep conversion and alias checks in `CWrapperBuilder` and
+`RustConversionBuilder` in their current order. Avoid a second borrow,
+a second ALTREP materialization or a second call to a user conversion.
+Do not call back into R while holding new mutable argument borrows.
+Preserve deferred conditions, result wrapping and visibility after
+`.Call`.
 
 | Wrapper | What stays around the native call |
 |---|---|
@@ -82,71 +174,58 @@ A manually registered `extern "C-unwind"` function and a sidecar accessor
 have different signatures. A direct native conversion failure returns a
 `rust_condition_value`. Its R wrapper raises the condition.
 
-## Decisions needed before changing the default
+## How to extend the design
 
-- **Evaluation order.** In `pcb_two("wrong", stop("later"))`, today's first
-  guard rejects `a`. Without it, `.Call` forces the later expression before
-  Rust can inspect `a`. Adopt the existing `no_preconditions` order for
-  ordinary formals and document this change. Retain the short circuit of
-  explicit guards and dots checks. Pin both cases in tests. Code injected by
-  `r_post_checks` will run after the remaining R checks and before conversion,
-  so it cannot assume a validated storage type.
-- **R methods.** A one-element integer with a `length` method returning 2
-  fails the R guard and passes the Rust conversion. An integer with two
-  elements and a method returning 1 still fails in Rust. A `Date` fails
-  `is.numeric` but its whole double representation passes the coercing
-  integer converter. Use physical storage and length for bare native types.
-  Decide whether accepting such classed doubles in the coercing path is
-  intended before removing its predicate. If the R contract is required,
-  preserve dispatch for objects only. Never weaken the storage check. Use
-  `not_inherits` when the package specifically disallows a class.
-- **Authored messages.** `param_model_custom(structure(42, class = "mx_model"))`
-  currently gets the author's message because the class passes and the list
-  guard fails. Native conversion alone says `'model' must be a list: got numeric`.
-  Preserve the message for a type or length error where that guard applied.
-  Carry the literal on the error path and distinguish the typed refusal
-  before rendering it. Do not mask an inner validation, parsing or batched
-  error. A `Missing<NamedList>` never had the implicit list check. Its
-  conversion keeps its own message.
-- **RNG state.** [The seed contract](../rpkg/tests/testthat/test-rng-seed.R)
-  requires `simulate(seed_fit, nsim = -1, seed = 42)` to leave an absent
-  `.Random.seed` absent. `RngSeedContract::prelude` can create it before
-  `.Call`, and the native RNG guard surrounds conversion. Keep the checks
-  needed before seed setup on these wrappers until setup can be delayed
-  safely. A solution must preserve `set.seed` validation, cleanup on R errors,
-  panics and returned errors, and draws made by the body. Test with and
-  without an existing seed. Do not call back into R while holding new mutable
-  argument borrows.
+1. Inventory the guards emitted by `build_precondition_checks` for each
+   wrapper above. For each candidate, identify what can run between that
+   guard and conversion. Retain the guard if a later promise, another
+   refusal, a callback or RNG setup can intervene. Decide eligibility
+   at wrapper generation time, where the full signature and hooks are
+   available. Restrict any shortcut at run time to inputs for which R
+   dispatch is preserved.
+2. Compare the candidate and the current wrapper on the same fixtures.
+   For a single plain scalar without hooks, time the storage and length
+   checks separately. Include the cost of the object test. Keep the original
+   R checks for objects and any authored messages. If a candidate cannot
+   preserve the first failing check with one `.Call`, keep the ordered R
+   checks. Any earlier native check needs its own evaluation-order tests
+   and timing, including the cost of crossing the boundary again.
+3. Revisit the controls only when each supported spelling has a migration
+   that accounts for what it changes. Keep `preconditions` and
+   `no_preconditions` (including method lists and impl defaults),
+   `Checked<T>`, `Unchecked<T>`, the package metadata key and
+   `no-preconditions-default` meanwhile. They still select observably
+   different behavior. Preserve `conversion_expectation`,
+   `strict_conversion_expectation` and the `no_na` wording even on paths
+   without a type guard.
 
-## Removing the controls
+If the controls can be retired, replace each marker in the examples with
+its inner type and remove the matching dereferences or `into_inner()` calls.
+The change must also cover marker peeling, reconstruction, parsing,
+exports, feature forwarding and CI. Update `rpkg`, the cross-package
+producer's metadata and `producer_ratio`, the feature detection source in
+`minirextendr/R/feature-detect-configure.R` and its generated copies. Update
+the macro reference, feature defaults, conversion matrix, call attribution,
+diagnostics and examples together. Keep strictness, coercion and `NonNa`
+independent.
 
-Remove the `preconditions` and `no_preconditions` attributes, including
-parameter, method-list and impl forms, the `[package.metadata.miniextendr]`
-`preconditions` key, `no-preconditions-default` and `Checked<T>` /
-`Unchecked<T>`. Delete their parsing, precedence, marker peeling,
-reconstruction, exports, feature forwarding and feature-only CI leg.
-Leave strictness, coercion, `NonNa` and call attribution independent.
-Packages replace a marker with its inner type and remove corresponding
-dereferences or `into_inner()` calls. Delete the old options without adding
-a replacement switch.
+## Costs and regression checks
 
-Update `rpkg`, the cross-package producer's metadata and `producer_ratio`,
-the feature detection source in `minirextendr/R/feature-detect-configure.R`
-and its generated copies. Update the macro reference, feature defaults,
-conversion matrix, call attribution, diagnostics and examples in the same
-change. Retain the [historical benchmark](../miniextendr-bench/BENCH_RESULTS_2026-09-29-preconditions.md).
-Measure old and new builds in separate R sessions once the paired controls
-are removed.
-
-## Evidence and regression checks
+The [historical benchmark](../miniextendr-bench/BENCH_RESULTS_2026-09-29-preconditions.md)
+on `1b2b4a1e` measured a coerced `Vec<i32>` of ten million whole doubles
+at 52.1 ms with guards and 11.0 ms under `no_preconditions`. R allocated
+190.7 MB versus 0 B. Both paths still allocate the Rust vector. The
+proposed wrapper still runs the storage and object tests. Measure its
+cost separately on plain, classed and fresh ALTREP inputs.
 
 For a quick comparison, 20,000 calls per expression with `bench::mark`
 (`filter_gc = FALSE`) gave median times of 1.68 µs for `pcb_i32(2L)` and
 1.23 µs for `pcb_i32_u(2L)`. The corresponding `pcb_two(2L, 3)` and
 `pcb_two_u(2L, 3)` times were 2.21 µs and 1.39 µs. Each reported 0 B of R
-allocation. Use the paired times as a local comparison only.
+allocation. These pairs compare enabled and disabled guards. The second
+pair changes forcing order, which rules out using that shortcut.
 
-The [106-case comparison](../rpkg/dev/bench-preconditions/errors.R) on the
+A [106-case comparison](../rpkg/dev/bench-preconditions/errors.R) on the
 fixtures from `63edcc19a` with the grouped optional and class guards used
 a private native library with `either` enabled. Both paths refused 83 cases.
 All 83 agreed on class, call after unifying function names, parameter and kind.
@@ -156,9 +235,8 @@ and literal choices). The fifth compares an omitted choice to a formal
 without a default. These pairs do not establish equivalence for class methods
 or expressions with side effects.
 
-Before changing behavior, keep the present fixtures long enough to compare
-the two builds. Then replace switch-only cases with assertions on the
-generated code and the caller-visible result.
+Compare builds in separate R sessions with the same feature flags. Keep the
+paired fixtures. Record both generated code and the caller-visible result.
 
 - Check `test-argument-errors.R`, `test-argument-message.R`, the class matrix,
   `test-call-attribution.R` and the producer's `test-conversion-error-class.R`.
@@ -167,8 +245,12 @@ generated code and the caller-visible result.
   formal, an omitted argument and a direct native call.
 - Exercise scalar, vector, borrowed, optional, strict and coercing inputs.
   Include factors, raw values, ALTREP, mixed invalid elements, zero length,
-  typed NA, plain NA and NaN. Retain the expression-order and dispatched
-  length cases in `test-precondition-markers.R` when replacing the markers.
+  typed NA, plain NA and NaN. Extend the `stop("forced tol")` case in
+  `test-precondition-markers.R` with a side effect and a failing default.
+  Assert that each stays unforced on an earlier refusal. Exercise a
+  dispatched `length` that returns 1, 2 or `NA`, `Date`, and a custom
+  numeric class that records calls to `is.numeric`, `is.na`, `trunc` and
+  `Ops`. Check the first error, call, method order and side effects.
 - Run the macro units, UI diagnostics and snapshot checks. Regenerate
   wrappers and documentation with `just build-rpkg`. Run `just devtools-test`,
   `just cross-install`, `just cross-document` and `just cross-test`. Verify
