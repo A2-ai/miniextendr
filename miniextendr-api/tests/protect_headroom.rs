@@ -282,6 +282,72 @@ fn list_from_pairs() {
 }
 
 #[test]
+fn generated_list_inserts_each_child_directly() {
+    use miniextendr_api::BuiltList;
+    use miniextendr_api::list::StaticStrings;
+
+    static NAMES: StaticStrings = StaticStrings::new(&["value"; N]);
+    with_r(|| {
+        let values = ints();
+        under_headroom(|| {
+            let builder = BuiltList::generated(N, Some(values[0].into_sexp()));
+            for (i, value) in values.into_iter().enumerate().skip(1) {
+                builder
+                    .as_sexp()
+                    .set_vector_elt(isize::try_from(i).unwrap(), value.into_sexp());
+            }
+            let list = builder.finish_generated(Some(&NAMES), None);
+            assert_eq!(list.len(), isize::try_from(N).unwrap());
+            assert_eq!(list.as_sexp().get_names().len(), N);
+            assert_eq!(
+                list.get_index::<i32>(list.len() - 1),
+                Some(i32::try_from(N - 1).unwrap())
+            );
+        });
+    });
+}
+
+#[test]
+fn list_entries_can_extend_an_outer_scope_in_order() {
+    with_r(|| {
+        under_headroom(|| {
+            let outer = unsafe { miniextendr_api::ProtectScope::new() };
+            let depth = protect_stack_depth();
+            let __mx_builder = 41;
+            let mut visits = Vec::new();
+            let kept;
+            let first = vec![3, 5].into_sexp();
+            let list = miniextendr_api::list!(
+                first = {
+                    visits.push(1);
+                    first
+                },
+                {
+                    assert_eq!(protect_stack_depth(), depth);
+                    visits.push(2);
+                    kept = unsafe { outer.scalar_integer(__mx_builder) };
+                    7
+                },
+                third = {
+                    visits.push(3);
+                    __mx_builder + 1
+                },
+            );
+            let held = Preserved::new(list);
+            assert_eq!(visits, [1, 2, 3]);
+            assert_eq!(protect_stack_depth(), depth + 1);
+            unsafe { sys::R_gc() };
+            assert_eq!(kept.get().as_integer(), Some(41));
+            assert_eq!(
+                Vec::<i32>::try_from_sexp(held.vector_elt(0)).unwrap(),
+                [3, 5]
+            );
+            assert_eq!(held.vector_elt(2).as_integer(), Some(42));
+        });
+    });
+}
+
+#[test]
 fn list_from_raw_values_and_pairs() {
     with_r(|| {
         // The inputs are the elements of a list rooted outside the harness.

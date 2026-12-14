@@ -639,6 +639,14 @@ made needs no root per cell at all:
 let list = List::from_values(rows.iter().map(row_value));
 ```
 
+`list!` and `#[derive(IntoList)]` build a fixed-size list in a preserved
+`BuiltList`. This lets an entry expression add protections to an outer scope
+without disturbing the stack. The first input is temporarily protected while
+the list allocates. Each later value goes straight into the parent. The
+returned `List` is an unrooted view, so pass it straight to R or root it
+before allocating again. Keep any existing R values used by later entries
+rooted throughout the call.
+
 The framework's own builders keep the stack bounded whatever the length.
 `List::from_pairs` / `from_values` and `IntoList` for `Vec`, sets and maps
 store each value in the list as it is made; `DataFrame::builder()` stores each

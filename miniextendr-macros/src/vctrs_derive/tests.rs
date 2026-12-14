@@ -78,6 +78,8 @@ fn test_record_vctr_with_data() {
     assert!(code.contains("IntoVctrs"));
     // Record uses new_rcrd
     assert!(code.contains("new_rcrd"));
+    assert!(code.contains("StaticStrings"));
+    assert!(!code.contains("from_raw_pairs"));
     // Field names should be included
     assert!(code.contains("\"n\""));
     assert!(code.contains("\"d\""));
@@ -549,6 +551,8 @@ fn test_extends_emits_additional_classes_impl() {
 
     // additional_classes() override is generated and lists the parent.
     assert!(code.contains("additional_classes"));
+    assert!(code.contains("CLASS_NAME , \"percent\""));
+    assert!(!code.contains("Iterator :: collect"));
     assert!(code.contains("\"percent\""));
 }
 

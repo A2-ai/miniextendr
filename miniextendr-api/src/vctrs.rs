@@ -151,21 +151,18 @@ fn is_vector_type(sexptype: SEXPTYPE) -> bool {
     )
 }
 
-/// Build a class vector (STRSXP) from a slice of class names.
+/// Write user classes and the constructor's suffix into one R vector.
 ///
 /// # Safety
 ///
 /// Must be called from R's main thread.
-unsafe fn build_class_vector(classes: &[&str]) -> OwnedProtect {
-    let n = classes.len() as R_xlen_t;
+unsafe fn build_class_vector(classes: &[&str], suffix: &[&str]) -> OwnedProtect {
+    let n =
+        R_xlen_t::try_from(classes.len() + suffix.len()).expect("class length exceeds isize::MAX");
     let class_sexp = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, n)) };
-
-    for (i, class_name) in classes.iter().enumerate() {
-        class_sexp
-            .get()
-            .set_string_elt(i as R_xlen_t, SEXP::charsxp(class_name));
+    for (i, name) in (0..n).zip(classes.iter().chain(suffix)) {
+        class_sexp.get().set_string_elt(i, SEXP::charsxp(name));
     }
-
     class_sexp
 }
 
@@ -301,22 +298,13 @@ pub fn new_vctr(
         None => is_list, // Default: true for lists, false otherwise
     };
 
-    // Build class vector
-    let base_type_name = if inherit {
-        Some(get_typeof_name(data))
-    } else {
-        None
+    let class_sexp = unsafe {
+        if inherit {
+            build_class_vector(class, &["vctrs_vctr", get_typeof_name(data)])
+        } else {
+            build_class_vector(class, &["vctrs_vctr"])
+        }
     };
-
-    // Count total class elements: user classes + "vctrs_vctr" + optional base type
-    let mut class_parts: Vec<&str> = class.to_vec();
-    class_parts.push("vctrs_vctr");
-    if let Some(base_name) = base_type_name {
-        class_parts.push(base_name);
-    }
-
-    // Build and set class
-    let class_sexp = unsafe { build_class_vector(&class_parts) };
     data.set_class(class_sexp.get());
 
     // Repair NA names if present.
@@ -433,12 +421,7 @@ pub fn new_rcrd(
         }
     }
 
-    // Build class vector: c(user_class..., "vctrs_rcrd", "vctrs_vctr")
-    let mut class_parts: Vec<&str> = class.to_vec();
-    class_parts.push("vctrs_rcrd");
-    class_parts.push("vctrs_vctr");
-
-    let class_sexp = unsafe { build_class_vector(&class_parts) };
+    let class_sexp = unsafe { build_class_vector(class, &["vctrs_rcrd", "vctrs_vctr"]) };
     let data = fields.as_sexp();
     data.set_class(class_sexp.get());
 
@@ -516,13 +499,7 @@ pub fn new_list_of(
         return Err(VctrsBuildError::InvalidSize { size: s });
     }
 
-    // Build class vector: c(user_class..., "vctrs_list_of", "vctrs_vctr", "list")
-    let mut class_parts: Vec<&str> = class.to_vec();
-    class_parts.push("vctrs_list_of");
-    class_parts.push("vctrs_vctr");
-    class_parts.push("list");
-
-    let class_sexp = unsafe { build_class_vector(&class_parts) };
+    let class_sexp = unsafe { build_class_vector(class, &["vctrs_list_of", "vctrs_vctr", "list"]) };
     let data = x.as_sexp();
     data.set_class(class_sexp.get());
 

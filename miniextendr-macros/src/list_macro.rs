@@ -107,74 +107,77 @@ impl Parse for ListEntry {
     }
 }
 
-/// Expands a parsed `list!` invocation into a `List` constructor token stream.
-///
-/// For fully unnamed lists, generates `List::from_raw_values(...)`.
-/// For named or mixed lists, generates `List::from_raw_pairs(...)` where
-/// unnamed entries receive empty-string names.
-///
-/// Each entry value is converted via `IntoR::into_sexp()`.
+/// Emit one fixed-size fill for list!, IntoList and record fields. The
+/// first child is rooted before allocating the parent. Every later child
+/// goes directly into it, with no intermediate vector of pairs or roots.
+pub(crate) fn fixed_list(
+    setup: TokenStream,
+    values: &[TokenStream],
+    names: Option<&[String]>,
+    classes: Option<&[LitStr]>,
+) -> TokenStream {
+    fn attribute<T: quote::ToTokens>(strings: Option<&[T]>) -> TokenStream {
+        match strings {
+            None => quote! { ::core::option::Option::None },
+            Some(strings) => quote! {{
+                static TEMPLATE: ::miniextendr_api::list::StaticStrings =
+                    ::miniextendr_api::list::StaticStrings::new(&[#(#strings),*]);
+                ::core::option::Option::Some(&TEMPLATE)
+            }},
+        }
+    }
+    let names = attribute(names);
+    let classes = attribute(classes);
+    let builder = Ident::new("__mx_builder", proc_macro2::Span::mixed_site());
+    let len = values.len();
+    let first = match values.first() {
+        Some(value) => quote! {
+            ::core::option::Option::Some(::miniextendr_api::IntoR::into_sexp(#value))
+        },
+        None => quote! { ::core::option::Option::None },
+    };
+    let rest = values.iter().enumerate().skip(1).map(|(index, value)| {
+        let index = proc_macro2::Literal::usize_unsuffixed(index);
+        quote! {
+            ::miniextendr_api::SexpExt::set_vector_elt(
+                &::miniextendr_api::List::as_sexp(*#builder), #index, ::miniextendr_api::IntoR::into_sexp(#value),
+            );
+        }
+    });
+    quote! {{
+        {
+            #setup
+            let #builder = ::miniextendr_api::BuiltList::generated(#len, #first);
+            #(#rest)*
+            #builder
+        }.finish_generated(#names, #classes)
+    }}
+}
+
+/// Expand a list expression. Preserve explicit empty names and duplicates.
+/// Only a completely unnamed list omits the names attribute.
 pub fn expand_list(input: ListInput) -> TokenStream {
-    if input.entries.is_empty() {
-        // Empty list
-        return quote! {
-            // SAFETY: the empty list has no inputs to root.
-            unsafe { ::miniextendr_api::list::List::from_raw_values(::std::vec![]) }
-        };
-    }
-
-    // Check if all entries are unnamed
-    let all_unnamed = input.entries.iter().all(|e| e.name.is_none());
-
-    // Each entry's `into_sexp()` is wrapped in `__scope.protect_raw(...)` so
-    // earlier entries stay rooted across later allocations. Without this, the
-    // raw `vec![into_sexp(a), into_sexp(b), ...]` form leaves every prior SEXP
-    // unrooted across the next allocation — UAF under gctorture
-    // (reviews/2026-05-07-gctorture-audit.md).
-    if all_unnamed {
-        // Use from_raw_values for unnamed lists
-        let values: Vec<TokenStream> = input
+    let names = input.entries.iter().any(|e| e.name.is_some()).then(|| {
+        input
             .entries
-            .into_iter()
-            .map(|entry| {
-                let value = entry.value;
-                quote! {
-                    __scope.protect_raw(::miniextendr_api::into_r::IntoR::into_sexp(#value))
-                }
+            .iter()
+            .map(|e| {
+                e.name
+                    .as_ref()
+                    .map(ListName::to_string_value)
+                    .unwrap_or_default()
             })
-            .collect();
-
-        quote! {
-            // SAFETY: list! is invoked from `#[miniextendr]` wrappers, which
-            // run on the R main thread. The scope unprotects on drop after
-            // the parent list has rooted its children via the write barrier.
-            unsafe {
-                let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                ::miniextendr_api::list::List::from_raw_values(::std::vec![#(#values),*])
-            }
-        }
-    } else {
-        // Use from_raw_pairs for named (or mixed) lists
-        let pairs: Vec<TokenStream> = input
-            .entries
-            .into_iter()
-            .map(|entry| {
-                let name = entry.name.map(|n| n.to_string_value()).unwrap_or_default(); // Empty string for unnamed
-                let value = entry.value;
-                quote! {
-                    (#name, __scope.protect_raw(::miniextendr_api::into_r::IntoR::into_sexp(#value)))
-                }
-            })
-            .collect();
-
-        quote! {
-            // SAFETY: see above.
-            unsafe {
-                let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-                ::miniextendr_api::list::List::from_raw_pairs(::std::vec![#(#pairs),*])
-            }
-        }
-    }
+            .collect::<Vec<_>>()
+    });
+    let values: Vec<_> = input
+        .entries
+        .into_iter()
+        .map(|entry| {
+            let value = entry.value;
+            quote! { #value }
+        })
+        .collect();
+    fixed_list(TokenStream::new(), &values, names.as_deref(), None)
 }
 
 #[cfg(test)]
