@@ -50,6 +50,8 @@ In R, this becomes \code{list(lower, upper)} where upper is NA if unknown.
 
 \code{IntVecIter$RIterator$count()}: Consume the iterator and count remaining elements.
 
+Raises an R error if the count exceeds \code{i64::MAX}.
+
 \strong{Warning:} This exhausts the iterator.
 
 \code{IntVecIter$RIterator$collect_n()}: Collect up to \code{n} elements into a vector.
