@@ -31,8 +31,8 @@ macro_rules! __impl_inferbase {
                 class_name: *const ::core::ffi::c_char,
                 pkg_name: *const ::core::ffi::c_char,
             ) -> $crate::sys::altrep::R_altrep_class_t {
-                // Use stored DllInfo from package_init. R needs this to find
-                // the ALTREP class during cross-session deserialization (readRDS).
+                // R needs the current DllInfo to reset this class's methods
+                // during DLL removal, even when the OS keeps the image mapped.
                 let dll = $crate::altrep_dll_info();
                 let cls = unsafe { $make_fn(class_name, pkg_name, dll) };
                 let name = unsafe { ::core::ffi::CStr::from_ptr(class_name) };

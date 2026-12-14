@@ -132,16 +132,18 @@ pub extern "C-unwind" fn miniextendr_runtime_init() {
     crate::unwind_protect::open_release_channel();
 }
 
-/// Drain pending roots and uninstall this runtime's panic hook.
+/// Drain pending roots, forget unloaded ALTREP classes and remove the panic hook.
 ///
-/// R calls the generated `R_unload_<pkg>` during DLL removal, while its code
-/// is still mapped. Idempotent.
+/// Called by the generated `R_unload_<pkg>` if R resolves it during removal.
+/// Package initialization also resets the classes independently. Idempotent.
 #[doc(hidden)]
 #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_runtime_shutdown() {
     #[cfg(feature = "connections")]
     crate::connection::close_pending();
     crate::unwind_protect::release_pending_roots();
+    crate::altrep::clear_class_caches();
+    crate::set_altrep_dll_info(std::ptr::null_mut());
     crate::backtrace::miniextendr_panic_hook_uninstall();
 }
 

@@ -17,6 +17,32 @@ skip_on_os("windows")
 # `run_isolated()` (run an expression in a fresh subprocess with miniextendr
 # loaded) lives in helper-subprocess.R, shared with test-rayon.R.
 
+test_that("a DLL reload installs methods for new ALTREP objects", {
+  # Initialize and unload only the DLL. No external pointers or background
+  # work may span dyn.unload(). The loader may keep the Rust image mapped,
+  # but R always resets that DLL's ALTREP method tables.
+  result <- callr::r(function() {
+    so <- system.file("libs", .Platform$r_arch,
+                      paste0("miniextendr", .Platform$dynlib.ext),
+                      package = "miniextendr", mustWork = TRUE)
+    dyn.load(so)
+    dyn.unload(so)
+    stopifnot(!"miniextendr" %in% names(getLoadedDLLs()))
+    library(miniextendr)
+    derived <- make_doubling_altrep(5L)
+    builtin <- iter_int_range(1L, 4L)
+    saved <- unserialize(serialize(builtin, NULL))
+    stopifnot(miniextendr:::unsafe_C_altrep_sexp_is_altrep(saved))
+    if ("SavedR6" %in% getNamespaceExports("miniextendr")) {
+      # The serde save carrier has its own ALTREP class.
+      counter <- unserialize(serialize(SavedR6$new(9L), NULL))
+      stopifnot(identical(counter$value(), 9L))
+    }
+    c(length(derived), derived[3L], length(builtin), saved[2L])
+  }, timeout = 30, error = "error")
+  expect_identical(result, c(5L, 4L, 3L, 2L))
+})
+
 test_that("a subprocess catches both worker errors and keeps running", {
   result <- run_isolated({
     first <- tryCatch(miniextendr:::unsafe_C_r_error_in_thread(), error = conditionMessage)

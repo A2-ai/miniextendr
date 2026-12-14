@@ -39,14 +39,13 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
-use std::sync::OnceLock;
 
 use super::{
     ExternalPtr, NullAddress, PROT_TYPE_ID_INDEX, PROT_USER_INDEX, PROT_VEC_LEN, TypedExternal,
     classify_null_address, release_any, saved_identity, sidecar, split_type_id, type_id_str,
     type_id_symbol,
 };
-use crate::altrep::RBase;
+use crate::altrep::{ClassCell, RBase};
 use crate::altrep_traits::{AltVec, Altrep};
 use crate::condition::{ConditionCall, ConditionKind, ConditionParent, RCondition};
 use crate::gc_protect::ProtectScope;
@@ -67,13 +66,13 @@ pub const DECODE_ERROR_CLASS: &str = "miniextendr_decode_error";
 /// The carrier class of one type, registered at `R_init`. The derive emits
 /// one per type, in its `TypedExternal::__mx_snapshot`.
 #[doc(hidden)]
-pub struct SnapshotClass(OnceLock<R_altrep_class_t>);
+pub struct SnapshotClass(ClassCell);
 
 impl SnapshotClass {
     /// A class not registered yet.
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
-        Self(OnceLock::new())
+        Self(ClassCell::new())
     }
 }
 
@@ -312,7 +311,7 @@ pub fn register<T: TypedExternal>() {
 /// registered (it is not while the wrappers are generated).
 fn carrier_class<T: TypedExternal>() -> Option<(Snapshot<T>, R_altrep_class_t)> {
     let snapshot = T::__mx_snapshot()?;
-    let class = *snapshot.class.0.get()?;
+    let class = snapshot.class.0.get()?;
     Some((snapshot, class))
 }
 

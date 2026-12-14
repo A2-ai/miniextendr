@@ -139,9 +139,9 @@ pub(crate) fn generate_direct_altrep_registration(
         }
     } else {
         quote! {
-            use ::std::sync::OnceLock;
-            static CLASS: OnceLock<::miniextendr_api::sys::altrep::R_altrep_class_t> = OnceLock::new();
-            *CLASS.get_or_init(move || {
+            static CLASS: ::miniextendr_api::altrep::ClassCell =
+                ::miniextendr_api::altrep::ClassCell::new();
+            CLASS.get_or_init(move || {
                 let cls = unsafe {
                     <#ident as ::miniextendr_api::altrep_data::InferBase>::make_class(
                         <#ident as ::miniextendr_api::altrep::AltrepClass>::CLASS_NAME.as_ptr(),

@@ -89,7 +89,12 @@ pub unsafe fn package_init(dll: *mut DllInfo, pkg_name: &CStr) {
                 #[cfg(feature = "log")]
                 crate::optionals::log_impl::install_r_logger();
 
-                // 3. Set ALTREP package name and DllInfo
+                // 3. R can reuse a resident image after resetting its ALTREP
+                // methods. R_callDLLUnload looks up the hook via R_dlsym,
+                // which can skip it when dynamic lookup is disabled below.
+                // Start fresh at R_init even if shutdown did not run. Comparing
+                // DllInfo addresses would miss reuse of a freed address.
+                crate::altrep::clear_class_caches();
                 crate::miniextendr_set_altrep_pkg_name(pkg_name.as_ptr());
                 crate::set_altrep_dll_info(dll);
 

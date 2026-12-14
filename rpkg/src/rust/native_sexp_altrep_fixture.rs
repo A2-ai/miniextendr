@@ -30,15 +30,13 @@
 //! 1. `AltrepExtract` — scoped marker (custom impl, no ExternalPtr)
 //! 2. `Altrep` + `AltVec` + `AltInteger` — low-level method tables (manual)
 //! 3. `InferBase` — maps the type to `INTSXP` + installs method tables
-//! 4. `RegisterAltrep` — class registration via `OnceLock`
+//! 4. `RegisterAltrep` — class registration via `ClassCell`
 //! 5. `IntoR` — constructs the ALTREP SEXP with a plain INTSXP in `data1`
 //!
 //! The approach avoids `ExternalPtr` entirely: `data1` IS the integer data.
 //! This is the `compact_intseq`-style native-SEXP pattern.
 
-use std::sync::OnceLock;
-
-use miniextendr_api::altrep::RegisterAltrep;
+use miniextendr_api::altrep::{ClassCell, RegisterAltrep};
 use miniextendr_api::altrep_data::{AltIntegerData, AltrepDataptr, AltrepExtract, AltrepLen};
 use miniextendr_api::into_r::IntoR;
 use miniextendr_api::sys::{DATAPTR_RO, Rf_allocVector};
@@ -170,12 +168,12 @@ impl AltInteger for NativeSexpIntAltrep {
 
 // endregion
 
-// region: RegisterAltrep — class registration via OnceLock
+// region: RegisterAltrep — class registration via ClassCell
 
 impl RegisterAltrep for NativeSexpIntAltrep {
     fn get_or_init_class() -> miniextendr_api::sys::altrep::R_altrep_class_t {
-        static CLASS: OnceLock<miniextendr_api::sys::altrep::R_altrep_class_t> = OnceLock::new();
-        *CLASS.get_or_init(|| {
+        static CLASS: ClassCell = ClassCell::new();
+        CLASS.get_or_init(|| {
             const CLASS_NAME: &[u8] = b"NativeSexpIntAltrep\0";
             let cls = unsafe {
                 <NativeSexpIntAltrep as miniextendr_api::altrep_data::InferBase>::make_class(

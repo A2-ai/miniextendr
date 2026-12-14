@@ -552,7 +552,7 @@ test_that("f64 ALTREP with NAs: cross-session readRDS (with package)", {
   expect_equal(loaded[5], 50.0)
 })
 
-test_that("f64 ALTREP with NAs: cross-session readRDS (without package)", {
+test_that("f64 ALTREP with NAs: cross-session readRDS without library()", {
   skip_on_os("windows")
   v <- c(1.0, NA, 3.0)
   altrep <- arrow_na_f64_altrep(v)
@@ -822,7 +822,7 @@ test_that("string ALTREP with NAs: cross-session readRDS (with package)", {
   expect_true(is.na(loaded[4]))
 })
 
-test_that("string ALTREP with NAs: cross-session readRDS (without package)", {
+test_that("string ALTREP with NAs: cross-session readRDS without library()", {
   skip_on_os("windows")
   v <- c("a", NA, "b")
   altrep <- arrow_na_string_altrep(v)
