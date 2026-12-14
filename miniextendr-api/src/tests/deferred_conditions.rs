@@ -237,3 +237,33 @@ fn a_full_channel_drops_the_newest_and_says_how_many() {
         "6 deferred conditions from other threads dropped due to queue overflow"
     );
 }
+
+#[test]
+fn only_an_unsuppressed_owner_takes_worker_notifications() {
+    use crate::deferred_condition::{Suppress, discard};
+
+    on_main_with_empty_queue(|| {
+        for message in ["first", "second"] {
+            defer_warning!("outer");
+            let inner = mark();
+            {
+                let _guard = Suppress::new();
+                std::thread::spawn(move || {
+                    defer_warning!("{message}");
+                    assert!(take_pending(0).is_empty());
+                })
+                .join()
+                .unwrap();
+                discard(inner);
+                assert!(take_pending(inner).is_empty());
+            }
+            let pending = take_pending(inner);
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].message, message);
+            let outer = take_pending(0);
+            assert_eq!(outer.len(), 1);
+            assert_eq!(outer[0].message, "outer");
+            assert!(take_pending(0).is_empty());
+        }
+    });
+}

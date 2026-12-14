@@ -21,8 +21,11 @@
 //! Threads the package spawns stay pure Rust: compute there, then hand the
 //! results to R on the main thread (see `rayon_bridge` for the pattern).
 //!
+use std::cell::OnceCell;
 use std::sync::OnceLock;
-use std::thread::ThreadId;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::thread::{LocalKey, ThreadId};
 
 // region: R's main thread
 
@@ -116,6 +119,43 @@ where
 /// ```
 pub fn join_result<T>(result: std::thread::Result<T>) -> Result<T, String> {
     result.map_err(|payload| crate::unwind_protect::panic_payload_to_string(&*payload).into_owned())
+}
+
+/// Skip polling a worker channel on every guarded callback (one per byte
+/// in a connection's `fgetc`). Only the channel's owner may clear the flag.
+pub(crate) struct WorkerNotification(AtomicBool);
+
+impl WorkerNotification {
+    pub(crate) const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    /// Publish after the send or its overflow handling. A read-modify-write
+    /// keeps concurrent senders in one release sequence, so acquiring the
+    /// last notification also covers the earlier senders.
+    pub(crate) fn notify(&self) {
+        self.0.swap(true, Ordering::Release);
+    }
+
+    /// Clear before draining so a racing sender always leaves another
+    /// notification, even if this drain already took its entry. Drain at
+    /// least one full channel capacity (or until empty) and any overflow.
+    pub(crate) fn drain<T>(
+        &self,
+        receiver: &'static LocalKey<OnceCell<Receiver<T>>>,
+        drain: impl FnOnce(&Receiver<T>),
+    ) {
+        if !self.0.load(Ordering::Relaxed) {
+            return;
+        }
+        receiver.with(|cell| {
+            if let Some(rx) = cell.get()
+                && self.0.swap(false, Ordering::Acquire)
+            {
+                drain(rx);
+            }
+        });
+    }
 }
 
 /// Initialize the miniextendr runtime: record the calling thread as R's main
