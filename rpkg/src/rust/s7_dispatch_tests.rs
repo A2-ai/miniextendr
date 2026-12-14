@@ -3,8 +3,9 @@
 //! `s7(dispatch = "x, other")` builds a two-argument S7 generic: the first
 //! dispatch argument names the receiver, the others are the method's leading
 //! parameters, and the method is registered for `list(Class, S7::class_any)`.
-//! An instance method on an `Ops` operator (`+`, `==`, ...) dispatches on
-//! `(e1, e2)` the same way, with its single parameter as the right operand.
+//! A binary operator method dispatches on `(e1, e2)` with its single
+//! parameter as the right operand. Unary signs use `S7::class_missing`
+//! for `e2`. The `!` generic dispatches on `e1` alone.
 //! Tests live in `tests/testthat/test-s7-dispatch.R`.
 
 use miniextendr_api::miniextendr;
@@ -72,7 +73,7 @@ pub struct MxS7Money {
     amount: f64,
 }
 
-/// S7 money class with `+`, `*`, `==` and `<` methods.
+/// S7 money class with arithmetic, comparison and logical operators.
 #[miniextendr(s7)]
 impl MxS7Money {
     /// Create an amount.
@@ -97,6 +98,36 @@ impl MxS7Money {
         Self {
             amount: self.amount + e2.amount,
         }
+    }
+
+    /// The original amount, as `+a`.
+    #[miniextendr(r_name = "+")]
+    pub fn positive(&self) -> Self {
+        Self {
+            amount: self.amount,
+        }
+    }
+
+    /// The negated amount, as `-a`.
+    #[miniextendr(r_name = "-")]
+    pub fn negate(&self) -> Self {
+        Self {
+            amount: -self.amount,
+        }
+    }
+
+    /// The difference of two amounts, as `a - b`.
+    #[miniextendr(r_name = "-")]
+    pub fn subtract(&self, e2: &MxS7Money) -> Self {
+        Self {
+            amount: self.amount - e2.amount,
+        }
+    }
+
+    /// Whether the amount is zero, as `!a`.
+    #[miniextendr(r_name = "!")]
+    pub fn is_zero(&self) -> bool {
+        self.amount == 0.0
     }
 
     /// The amount scaled by a number, as `a * k`.
