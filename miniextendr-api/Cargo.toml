@@ -16,6 +16,9 @@ links = "miniextendr_api"
 
 [features]
 default = ["doc-lint"]
+## Recognize the package's R floor during minirextendr::cargo_check(r_floor = TRUE).
+## This feature alone leaves the build R's cfgs unchanged.
+check-r-floor = []
 ## Enable non-API R functions. These may break with R updates and cause
 ## `R CMD check` warnings. See docs/NONAPI.md for details.
 nonapi = []

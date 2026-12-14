@@ -18,7 +18,7 @@ fn main() -> Result<(), String> {
     // feature-gated link failures.
     let r_home = link_to_r()?;
 
-    emit_r_version_cfgs(r_home.as_deref());
+    emit_r_version_cfgs(r_home.as_deref())?;
 
     // Cargo resolves this feature on the dependency even when the R package
     // has no forwarding feature. Its build script checks the two together.
@@ -79,14 +79,15 @@ const R_VERSION_CFGS: &[(u32, u32)] = &[(4, 5), (4, 6)];
 ///
 /// Without a readable header (a wasm32 target, which resolves no R here, or
 /// CI's lint job, whose `R_HOME` is an empty directory) every cfg is set:
-/// those builds compile against the newest API.
+/// those builds compile against the newest API. A package's explicit floor
+/// check limits both this crate and its dependents to the requested API.
 ///
 /// The cfgs set and every known one also go to the build scripts of the
 /// crates that depend on this one (`links` metadata, read as
 /// `DEP_MINIEXTENDR_API_R_VERSION_CFGS` / `_KNOWN`), where
 /// `miniextendr_lint::build_script()` sets the same cfgs: a package's
 /// `#[cfg(r_4_6)]` then agrees with this crate's.
-fn emit_r_version_cfgs(r_home: Option<&str>) {
+fn emit_r_version_cfgs(r_home: Option<&str>) -> Result<(), String> {
     let known: Vec<String> = R_VERSION_CFGS
         .iter()
         .map(|(major, minor)| format!("r_{major}_{minor}"))
@@ -98,7 +99,7 @@ fn emit_r_version_cfgs(r_home: Option<&str>) {
     if let Some(header) = &header {
         println!("cargo::rerun-if-changed={}", header.display());
     }
-    let version = header
+    let mut version = header
         .and_then(|h| std::fs::read_to_string(h).ok())
         .and_then(|text| {
             let define = |name: &str| {
@@ -114,6 +115,28 @@ fn emit_r_version_cfgs(r_home: Option<&str>) {
             let minor: u32 = define("R_MINOR")?.split('.').next()?.parse().ok()?;
             Some((major, minor))
         });
+
+    // cargo_check(r_floor = TRUE) requests both the feature and the version.
+    // The feature makes Cargo reject an older dependency that would ignore
+    // the variable. Enabling the feature alone must preserve native paths.
+    if cfg!(feature = "check-r-floor") {
+        println!("cargo::rerun-if-env-changed=MINIEXTENDR_CHECK_R_FLOOR");
+        if let Some(value) = env::var_os("MINIEXTENDR_CHECK_R_FLOOR") {
+            let floor = value
+                .to_str()
+                .and_then(|v| v.split_once('.'))
+                .and_then(|(major, minor)| major.parse().ok().zip(minor.parse().ok()))
+                .ok_or("MINIEXTENDR_CHECK_R_FLOOR must be an R major.minor version")?;
+            if let Some((major, minor)) = version.filter(|v| *v < floor) {
+                return Err(format!(
+                    "R {major}.{minor} is older than the package's R floor {}.{}",
+                    floor.0, floor.1
+                ));
+            }
+            version = Some(floor);
+        }
+    }
+
     let set: Vec<&str> = R_VERSION_CFGS
         .iter()
         .zip(&known)
@@ -125,6 +148,7 @@ fn emit_r_version_cfgs(r_home: Option<&str>) {
     }
     println!("cargo::metadata=r_version_cfgs={}", set.join(","));
     println!("cargo::metadata=r_version_cfgs_known={}", known.join(","));
+    Ok(())
 }
 
 /// Resolve `R_HOME` and link libR; returns `R_HOME`, or `None` on a wasm32
