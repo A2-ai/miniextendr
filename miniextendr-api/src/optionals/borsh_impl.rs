@@ -16,10 +16,13 @@
 //!
 //! | Function | Input | Output |
 //! |----------|-------|--------|
-//! | `borsh_to_raw` | `&T` | R raw vector (SEXP) |
+//! | `borsh_to_raw` | `&T` | `Result<SEXP, RError>` (R raw vector) |
 //! | `borsh_from_raw` | R raw vector (SEXP) | `Result<T, SexpError>` |
 
+use std::io;
+
 use crate::SEXP;
+use crate::condition::RError;
 use crate::from_r::{SexpError, TryFromSexp};
 use crate::into_r::IntoR;
 
@@ -30,6 +33,16 @@ use crate::into_r::IntoR;
 /// Converts between R raw vectors (RAWSXP) and borsh binary format.
 /// Use `Borsh(value)` to wrap a value for conversion.
 pub struct Borsh<T>(pub T);
+
+/// Encode an owned or borrowed value as Borsh bytes. The serializer rejects
+/// NaNs, including R's `NA_real_`, even inside a collection.
+impl<T: borsh::BorshSerialize> TryFrom<Borsh<T>> for Vec<u8> {
+    type Error = io::Error;
+
+    fn try_from(value: Borsh<T>) -> Result<Self, Self::Error> {
+        borsh::to_vec(&value.0)
+    }
+}
 // endregion
 
 // region: IntoR: Borsh<T> -> RAWSXP
@@ -37,15 +50,15 @@ pub struct Borsh<T>(pub T);
 /// Serialize to an R raw vector (RAWSXP). A rejected value, such as a NaN,
 /// returns the serializer's error through the fallible conversion.
 impl<T: borsh::BorshSerialize> IntoR for Borsh<T> {
-    type Error = crate::condition::RError;
+    type Error = RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let bytes = borsh::to_vec(&self.0)?;
+        let bytes = Vec::<u8>::try_from(self)?;
         Ok(bytes.into_sexp())
     }
 
     unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        let bytes = borsh::to_vec(&self.0)?;
+        let bytes = Vec::<u8>::try_from(self)?;
         Ok(unsafe { bytes.into_sexp_unchecked() })
     }
 }
@@ -81,18 +94,19 @@ impl<T: borsh::BorshDeserialize> TryFromSexp for Borsh<T> {
 /// This trait has a blanket implementation for all types that implement
 /// both `BorshSerialize` and `BorshDeserialize`.
 pub trait RBorshOps: borsh::BorshSerialize + borsh::BorshDeserialize + Sized {
-    /// Serialize to raw bytes.
-    fn borsh_serialize(&self) -> Vec<u8>;
+    /// Serialize to raw bytes, returning the original Borsh error on failure.
+    fn borsh_serialize(&self) -> io::Result<Vec<u8>>;
     /// Deserialize from raw bytes.
     fn borsh_deserialize(bytes: &[u8]) -> Result<Self, String>;
-    /// Size of serialized form in bytes.
-    fn borsh_size(&self) -> usize;
+    /// Count serialized bytes without allocating a byte vector. This runs
+    /// the serializer and propagates the same errors as `borsh_serialize`.
+    fn borsh_size(&self) -> io::Result<usize>;
 }
 
 impl<T: borsh::BorshSerialize + borsh::BorshDeserialize> RBorshOps for T {
     #[inline]
-    fn borsh_serialize(&self) -> Vec<u8> {
-        borsh::to_vec(self).expect("borsh serialization failed")
+    fn borsh_serialize(&self) -> io::Result<Vec<u8>> {
+        Borsh(self).try_into()
     }
 
     #[inline]
@@ -101,29 +115,25 @@ impl<T: borsh::BorshSerialize + borsh::BorshDeserialize> RBorshOps for T {
     }
 
     #[inline]
-    fn borsh_size(&self) -> usize {
-        borsh::to_vec(self)
-            .expect("borsh serialization failed")
-            .len()
+    fn borsh_size(&self) -> io::Result<usize> {
+        borsh::object_length(self)
     }
 }
 // endregion
 
 // region: Standalone helper functions
 
-/// Serialize a borsh value to R raw vector.
+/// Serialize a Borsh value to an R raw vector, reporting the same errors as
+/// [`Borsh`]'s [`IntoR::try_into_sexp`].
 #[inline]
-pub fn borsh_to_raw<T: borsh::BorshSerialize>(value: &T) -> SEXP {
-    let bytes = borsh::to_vec(value).expect("borsh serialization failed");
-    bytes.into_sexp()
+pub fn borsh_to_raw<T: borsh::BorshSerialize>(value: &T) -> Result<SEXP, RError> {
+    Borsh(value).try_into_sexp()
 }
 
 /// Deserialize from R raw vector.
 #[inline]
 pub fn borsh_from_raw<T: borsh::BorshDeserialize>(sexp: SEXP) -> Result<T, SexpError> {
-    let bytes: Vec<u8> = TryFromSexp::try_from_sexp(sexp)?;
-    borsh::from_slice(&bytes)
-        .map_err(|e| SexpError::InvalidValue(format!("borsh deserialization failed: {e}")))
+    Borsh::try_from_sexp(sexp).map(|Borsh(value)| value)
 }
 // endregion
 

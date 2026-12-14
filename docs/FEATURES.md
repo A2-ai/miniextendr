@@ -999,6 +999,13 @@ for converting between Borsh-serialized binary data and R raw vectors.
 |-----------|--------|-------|
 | `Borsh<T>` | `raw` | Binary serialization via borsh derive |
 
+Borsh rejects NaNs, including R's `NA_real_`, even inside a vector.
+Use `borsh_to_raw(&value)?` or `Borsh(value).try_into_sexp()?` to propagate
+the serializer's message to R. For Rust bytes, `Vec::<u8>::try_from(Borsh(value))`
+and `RBorshOps::borsh_serialize` return `std::io::Result<Vec<u8>>`.
+`RBorshOps::borsh_size` runs the serializer without storing its output and
+returns `std::io::Result<usize>`.
+
 ---
 
 ## Bit Manipulation Features

@@ -1558,6 +1558,17 @@ test_that("borsh_roundtrip_doubles handles empty vector", {
   expect_equal(result, numeric(0))
 })
 
+test_that("Borsh rejects NaN and missing doubles as serialization errors", {
+  skip_if_missing_feature("borsh")
+  for (x in list(NaN, NA_real_)) {
+    err <- tryCatch(borsh_roundtrip_doubles(c(1.5, x)), error = identity)
+    expect_s3_class(err, "rust_error")
+    expect_identical(err$kind, "result_err")
+    expect_match(conditionMessage(err), "NaN")
+  }
+  expect_identical(borsh_roundtrip_doubles(c(-Inf, Inf)), c(-Inf, Inf))
+})
+
 test_that("borsh_roundtrip_string preserves string", {
   skip_if_missing_feature("borsh")
   expect_equal(borsh_roundtrip_string("hello borsh"), "hello borsh")
