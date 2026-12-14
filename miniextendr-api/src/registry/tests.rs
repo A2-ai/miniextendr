@@ -3364,6 +3364,7 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
     trait_name: "Probe",
     class_system: "s3",
     binds_namespace: true,
+    r6_generator_binding: false,
     default_topic: "Widget",
     wrapper: &RWrapperEntry {
         priority: RWrapperPriority::TraitImpl,
@@ -3372,6 +3373,39 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
         content: "",
     },
 };
+
+#[test]
+fn trait_namespace_leaves_r6_instance_members_alone() {
+    let mut block = widget_block(10, "", "");
+    block.class_system = "r6";
+    block.member_names = &["the R6 member `Probe`"];
+    let entry = TraitImplEntry {
+        class_system: "r6",
+        ..WIDGET_NAMESPACE
+    };
+    assert!(merge_class_blocks(&[block], &[entry]).is_ok());
+}
+
+#[test]
+fn trait_namespace_checks_only_bindings_on_the_same_class() {
+    let mut block = widget_block(10, "", "");
+    block.member_names = &["`Widget$Probe`"];
+    let impls = [
+        TraitImplEntry {
+            binds_namespace: false,
+            ..WIDGET_NAMESPACE
+        },
+        TraitImplEntry {
+            type_path: other_widget_path,
+            ..WIDGET_NAMESPACE
+        },
+        TraitImplEntry {
+            trait_name: "Other",
+            ..WIDGET_NAMESPACE
+        },
+    ];
+    assert!(merge_class_blocks(&[block], &impls).is_ok());
+}
 
 #[test]
 fn trait_system_uses_the_concrete_type_and_accepts_s3() {
