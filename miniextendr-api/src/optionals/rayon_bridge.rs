@@ -1293,6 +1293,17 @@ impl<T> ColumnWriter<T> {
         }
     }
 
+    /// Reserve one destination so the borrowed row fill can use the same
+    /// `push` statements as the sequential fill.
+    ///
+    /// # Safety
+    /// The caller must meet [`Self::write`]'s requirements for the slot's
+    /// entire lifetime, including exclusive access to this index.
+    #[inline]
+    pub unsafe fn slot(&self, index: usize) -> ColumnSlot<'_, T> {
+        ColumnSlot(self, index)
+    }
+
     /// Replace the value at index, dropping the one there. Each index must be
     /// written by exactly one thread.
     ///
@@ -1308,6 +1319,18 @@ impl<T> ColumnWriter<T> {
         unsafe {
             *self.ptr.add(index) = value;
         }
+    }
+}
+
+/// The unique destination for one cell of a borrowed row.
+#[doc(hidden)]
+pub struct ColumnSlot<'a, T>(&'a ColumnWriter<T>, usize);
+
+impl<T> ColumnSlot<'_, T> {
+    #[inline]
+    pub fn push(self, value: T) {
+        // SAFETY: slot() reserved this index. Consuming self prevents reuse.
+        unsafe { self.0.write(self.1, value) }
     }
 }
 

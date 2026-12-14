@@ -1,6 +1,6 @@
 skip_if_missing_feature("rayon")
 
-test_that("parallel struct fill (above threshold)", {
+test_that("borrowed struct rows preserve order in the parallel fill", {
   df <- create_large_par_points(5000L)
   expect_s3_class(df, "data.frame")
   expect_equal(nrow(df), 5000)
@@ -10,7 +10,7 @@ test_that("parallel struct fill (above threshold)", {
   expect_equal(df$label[5000], "pt_4999")
 })
 
-test_that("alternating enum tags stay character at 100,000 rows", {
+test_that("borrowed enum rows keep alternating character tags at 100,000 rows", {
   df <- create_large_par_events(100000L)
   expect_equal(nrow(df), 100000L)
   expect_identical(df$`_kind`, rep(c("A", "B"), 50000L))
@@ -20,10 +20,25 @@ test_that("alternating enum tags stay character at 100,000 rows", {
   expect_equal(df$name[2], "evt_1")
 })
 
-test_that("sequential fallback (below threshold)", {
+test_that("small borrowed frames and empty slices preserve their schema", {
   df <- create_large_par_points(100L)
   expect_equal(nrow(df), 100)
   expect_equal(df$x, as.numeric(0:99))
+  expect_identical(create_large_par_points(0L), df[0, ])
+})
+
+test_that("parallel and fallback borrowed rows agree with the sequential fill", {
+  for (case in c("full", "na", "empty")) {
+    store <- BorrowedRowsStore$new(case)
+    expect_identical(miniextendr:::df_borrowed_par(case, FALSE), store$obs_vec())
+    expect_identical(miniextendr:::df_borrowed_par(case, TRUE), store$events_slice())
+  }
+})
+
+test_that("parallel borrowed columns survive GC during assembly", {
+  skip_gc_stress_if_disabled()
+  df <- with_gc_torture(miniextendr:::df_borrowed_par("full", TRUE))
+  expect_identical(df, df_borrowed_events_owned("full"))
 })
 
 test_that("parallel from-R reader agrees with sequential and round-trips", {

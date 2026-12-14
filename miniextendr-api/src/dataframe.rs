@@ -57,6 +57,9 @@ pub use borrowed::{DataFrameRowBorrow, DataFrameRowSplitBorrow};
 pub fn repeated_tag(tag: &'static str, len: usize) -> SEXP {
     crate::into_r::str_iter_to_strsxp(std::iter::repeat_n(tag, len))
 }
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub use borrowed::{BorrowedRowsProbe, BorrowedRowsSequential, ParallelBorrowedRows};
 
 // region: Error type
 
@@ -1465,9 +1468,9 @@ impl std::fmt::Debug for BuiltDataFrame {
 /// `feature = "rayon"`) produces the **same** [`BuiltDataFrame`] as
 /// [`into_dataframe`](IntoDataFrame::into_dataframe). It defaults to the sequential path, so
 /// every implementor gets a correct `_par` for free; `#[derive(DataFrameRow)]` row types
-/// override it with a genuinely parallel column fill (the #777 flattened `(column,row-range)`
-/// work-list). The verb is stable across feature sets — dropping `_par` degrades cleanly to
-/// the sequential call.
+/// override it for owned and borrowed rows. Workers receive each owned row
+/// by value or share each borrowed row by reference. Column assembly and
+/// R allocation stay on R's main thread.
 pub trait IntoDataFrame: Sized {
     /// Convert this value into an owned, GC-rooted [`BuiltDataFrame`].
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError>;
