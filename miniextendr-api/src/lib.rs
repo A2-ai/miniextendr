@@ -708,6 +708,8 @@ pub mod rmath;
 pub mod rng;
 pub use rng::{RngGuard, with_rng};
 
+pub mod optim;
+
 // Re-export from_r
 pub use from_r::{
     SexpClassError, SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromRoot,

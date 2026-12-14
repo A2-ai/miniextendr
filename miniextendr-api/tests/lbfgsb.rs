@@ -103,6 +103,8 @@ unsafe extern "C-unwind" fn quadratic_gr(n: c_int, par: *mut f64, gr: *mut f64, 
     let state = unsafe { &mut *ex.cast::<Quadratic>() };
     let n = usize::try_from(n).expect("lbfgsb passes n >= 0");
     let par = unsafe { std::slice::from_raw_parts(par, n) };
+    // R's gradient storage is uninitialised on the first request.
+    unsafe { gr.write_bytes(0, n) };
     let gr = unsafe { std::slice::from_raw_parts_mut(gr, n) };
     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| state.gradient(par, gr))) {
         gr.fill(0.0);
