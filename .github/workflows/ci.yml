@@ -320,6 +320,7 @@ jobs:
               - 'scripts/with-rpkg-lock.sh'
               - 'scripts/with-rpkg-release.sh'
               - 'tests/lock-preservation.sh'
+              - 'tests/standalone-rpkg.sh'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'
               - 'miniextendr-engine/**'
@@ -546,6 +547,9 @@ jobs:
 
       - name: Recipes keep the starting Cargo.lock
         run: just test-lock-preservation
+
+      - name: Standalone rpkg pins the release revision
+        run: just test-standalone-rpkg
 
       - name: webR smoke Rosetta rerun helper
         run: just test-webr-smoke-retry
