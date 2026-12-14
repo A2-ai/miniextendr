@@ -514,6 +514,7 @@ fn test_layered_choice_decoders() {
     let api = "::miniextendr_api::";
     // The list does not enter the decoder (the R prelude matched it).
     let literal = ChoiceLeaf::Literal {
+        aliases: Vec::new(),
         choices: vec!["low".into()],
         several: false,
     };
@@ -718,6 +719,7 @@ fn test_literal_expectation_arm_has_no_whole_message_probe() {
 #[test]
 fn test_either_choice_err_arm_names_the_whole_parameter() {
     let literal = |several| ChoiceLeaf::Literal {
+        aliases: Vec::new(),
         choices: vec!["low".into(), "mid".into()],
         several,
     };

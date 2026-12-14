@@ -1479,6 +1479,8 @@ pub enum ChoiceLeaf {
         /// The choice list, which the argument error of an `Either<.., R>`
         /// parameter names.
         choices: Vec<String>,
+        /// The spellings to list after the choices on a conversion error.
+        aliases: Vec<crate::choice_aliases::Alias>,
         /// `several_ok`: one or more of the choices.
         several: bool,
     },
@@ -1907,8 +1909,8 @@ impl ArgContext {
     /// frame` (`one or more of` for `several_ok`, `, a data frame, or NULL`
     /// under `Option`). The choices are `MatchArg::CHOICES` for a `match_arg`
     /// type, followed by its listed `MatchArg::ALIASES` (`(or "po" for
-    /// "oral")`, #2148), and the literal list for `choices(...)`, which has
-    /// no aliases. The `R` arm can declare its expectation when the macro
+    /// "oral")`, #2148), or the literal choices and their listed aliases.
+    /// The `R` arm can declare its expectation when the macro
     /// doesn't recognize its type. Otherwise use its `@param` noun.
     fn either_choice(r_name: &str, ty: &syn::Type, leaf: &ChoiceLeaf) -> Option<Self> {
         let layers = crate::type_inspect::choice_layers(ty);
@@ -1935,9 +1937,15 @@ impl ArgContext {
             }
         };
         let (choices, aliases, several) = match leaf {
-            ChoiceLeaf::Literal { choices, several } => {
-                (quote! { &[#(#choices),*] }, quote! { &[] }, *several)
-            }
+            ChoiceLeaf::Literal {
+                choices,
+                aliases,
+                several,
+            } => (
+                quote! { &[#(#choices),*] },
+                quote! { &[#(#aliases),*] },
+                *several,
+            ),
             ChoiceLeaf::MatchArg | ChoiceLeaf::MatchArgSeveral => {
                 let choice_ty = LayeredValue::new(layers.value, leaf.clone()).choice_ty;
                 (

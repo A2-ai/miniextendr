@@ -53,6 +53,11 @@ test_that("the formal and the usage list the choices only", {
     tools::Rd_db("miniextendr")
   }
   rd_text <- function(page) paste(capture.output(print(db[[page]])), collapse = "\n")
+  literal <- rd_text("choices_alias_color.Rd")
+  expect_match(literal, 'choices_alias_color(color = c("red", "gray", "blue"))', fixed = TRUE)
+  expect_match(literal, '\\item{color}{One of "red", "gray", "blue".}', fixed = TRUE)
+  expect_false(grepl("grey|gris", literal))
+
   shade <- rd_text("match_arg_alias_shade.Rd")
   expect_match(shade, "match_arg_alias_shade(color = c(\"red\", \"gray\", \"blue\"))", fixed = TRUE)
   expect_false(grepl("grey", shade, fixed = TRUE))
@@ -203,4 +208,57 @@ test_that("a type whose aliases are all unlisted words its errors as without ali
   quiet <- "'color' should be one of \"red\", \"gray\", \"blue\""
   expect_choices_error(match_arg_alias_quiet_shade("gre"), "color", quiet)
   expect_choices_error(match_arg_alias_quiet_shade_converted("gre"), "color", quiet)
+})
+
+test_that("literal aliases map exact spellings without changing defaults or prefixes", {
+  expect_identical(eval(formals(choices_alias_color)$color), shades)
+  expect_identical(choices_alias_color(), "red")
+  expect_identical(choices_alias_color(NULL), "red")
+  expect_identical(choices_alias_color("grey"), "gray")
+  expect_identical(choices_alias_color(factor("gris")), "gray")
+  expect_identical(choices_alias_color('light "grey"'), "gray")
+  expect_identical(choices_alias_color("gr"), "gray")
+  expect_choices_error(choices_alias_color("gre"), "color", one_of)
+  expect_choices_error(choices_alias_color("GREY"), "color", one_of)
+})
+
+test_that("literal several_ok matches aliases element by element", {
+  expect_identical(choices_alias_colors(), shades)
+  expect_identical(choices_alias_colors(c("gr", "grey", "b")), c("gray", "gray", "blue"))
+  expect_choices_error(
+    choices_alias_colors(c("grey", "gre")),
+    "colors",
+    "'colors' element 2 (\"gre\") should be one of \"red\", \"gray\", \"blue\" (or \"grey\" for \"gray\")"
+  )
+})
+
+test_that("named aliases apply to inherent and trait methods, including option values", {
+  expect_identical(R6MatchArgCounter$describe_level("middle"), "level=medium")
+  expect_choices_error(
+    R6MatchArgCounter$describe_level("midd"),
+    "level",
+    "'level' should be one of \"low\", \"medium\", \"high\" (or \"middle\" for \"medium\")"
+  )
+  withr::local_options(miniextendr.test.grades = c("middle", "hi"))
+  x <- OmitPickEnv$new()
+  expect_identical(x$omit_grades(), "mid,high")
+  expect_identical(x$omit_grades(c("lo", "middle")), "low,mid")
+  expect_choices_error(
+    x$omit_grades("midd"),
+    "grades",
+    "'grades' element 1 (\"midd\") should be one of \"low\", \"mid\", \"high\""
+  )
+})
+
+test_that("Either lists the same literal aliases in R and Rust errors", {
+  skip_if_not(exists("choices_alias_color_or_number"), "either feature not compiled in")
+  expect_identical(choices_alias_color_or_number("grey"), "gray")
+  expect_identical(choices_alias_color_or_number("gris"), "gray")
+  expect_identical(choices_alias_color_or_number(2), "number:2")
+  expect_choices_error(choices_alias_color_or_number("gre"), "color", one_of)
+  expect_choices_error(
+    choices_alias_color_or_number(TRUE),
+    "color",
+    "'color' must be one of \"red\", \"gray\", \"blue\" (or \"grey\" for \"gray\"), or a number: got logical"
+  )
 })

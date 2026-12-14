@@ -77,7 +77,10 @@ impl R6MatchArgCounter {
 
     /// Static method with a choices() param — validates the `choices(...)` path
     /// independently of the derived-enum path used by match_arg.
-    #[miniextendr(choices(level = "low, medium, high"))]
+    #[miniextendr(
+        choices(level = "low, medium, high"),
+        aliases(level(middle = "medium"))
+    )]
     pub fn describe_level(level: String) -> String {
         format!("level={level}")
     }
@@ -530,6 +533,7 @@ impl OmitGrade for OmitPickEnv {
     /// @param grades The grades to pick; all of them for NULL.
     #[miniextendr(
         choices_several_ok(grades = "low, mid, high"),
+        aliases(grades(middle = "mid", listed = false)),
         option(grades = "miniextendr.test.grades")
     )]
     fn omit_grades(&self, grades: Missing<Vec<String>>) -> String {

@@ -762,7 +762,8 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `convert` | On a `&T` / `&mut T` (or an `Option` of either): convert through the reference's own `TryFromSexp` instead of borrowing an external value. For a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type; not with `coerce`, `match_arg` or `choices` (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)) |
 | `default = "..."` | R formal default (an R expression). On a `Missing<T>` parameter it only writes the formal (#2161): an omitted argument is still `Absent` and the default is never evaluated, while a supplied value is `Present`, even one `identical()` to the default, as R's `missing()` says. The generated `@param` line reads "Omitting the argument means the function's own handling." Not on a `Missing<..>` `match_arg` / `choices` parameter (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)) |
 | `match_arg` | Validate against the parameter type's `MatchArg` choices (`Option<T>`: `NULL` is no choice; `Missing<..>`: the formal keeps the choices (none under `no_default`) and an omitted argument is `Absent`, as is the formal's own vector passed whole unless `several_ok`; `Either<T, R>` / `Either<Vec<T>, R>` (`several_ok`): non-character input goes to `R`, so `R` must read more than character or factor input; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)). The type's aliases (`#[match_arg(alias = "grey")]` on a variant) are accepted when typed in full, and the errors name them after the choices unless `listed = false` ([ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#aliases)) |
-| `choices("a", "b")` | Validate a string against a literal choice list (the formal is `c("a", "b")`; the same type layers and `no_default` as `match_arg`, no aliases) |
+| `choices("a", "b")` | Validate a string against a literal choice list (the formal is `c("a", "b")`; the same type layers and `no_default` as `match_arg`) |
+| `aliases(grey = "gray")` | Accept an exact alternative spelling for a literal choice. Quote spellings such as `"light grey"`. Add `listed = false` inside a group to keep its aliases out of errors. The formal and help list the choices only ([Aliases](ENUMS_AND_FACTORS.md#aliases)). |
 | `several_ok` | With `match_arg` / `choices`: accept several values (`Either<Vec<T>, R>`: several values or a value of another kind; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#several-choices-or-another-value)) |
 | `option = "pkg.mode"` | For `match_arg` or `choices`, read `getOption("pkg.mode")` for an omitted or `NULL` argument. An unset option keeps the usual default. Choice errors name the option and keep the original parameter and call ([Choice from an R option](ENUMS_AND_FACTORS.md#choice-from-an-r-option)). |
 | `no_default` | With `match_arg` / `choices`: the R formal has no default (the bare name instead of the choice vector or `NULL`), and the generated `@param` line drops its omission note. An omitted `Missing<..>` argument is still `Absent`; any other type gets R's missing-argument error. Not with `default` (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#without-a-default-no-default)) |
@@ -966,7 +967,7 @@ ASCII).
 Impl and trait methods cannot carry parameter attributes, so the same options
 are method-level and name the parameter: `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
-`option(p = "pkg.mode")`, `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
+`aliases(p(grey = "gray"))`, `option(p = "pkg.mode")`, `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
 `no_na(p, q)`, `convert(p, q)`. A message goes in parentheses after the parameter:
 `inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `not_inherits(p(class = "cls_a, cls_b", message = "..."))`,
@@ -1526,6 +1527,7 @@ impl Person {
 | `r_on_exit = "..."` | Register `on.exit()` cleanup |
 | `match_arg(p)` / `choices(p = "a, b")` | Validate `p` with `match.arg()` (see [Parameter Attributes](#parameter-attributes)) |
 | `match_arg_several_ok(p)` / `choices_several_ok(p = "a, b")` | Accept multiple choices for the named parameter. On a standalone function, put `several_ok` alongside `match_arg` or `choices(...)` on the parameter. |
+| `aliases(p(grey = "gray"))` | Accept an exact alias for a choice of `p` declared by `choices` or `choices_several_ok`. The same spelling works on a trait impl method. |
 | `option(p = "pkg.mode")` | Use the R option for an omitted or `NULL` choice parameter `p` ([Parameter Attributes](#parameter-attributes)) |
 | `no_default(p, q)` | The R formals of the choice parameters `p` and `q` have no default ([Parameter Attributes](#parameter-attributes)) |
 | `inherits(p = "cls_a, cls_b")` | R check `inherits(p, c(...))` |

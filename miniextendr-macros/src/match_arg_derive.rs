@@ -48,6 +48,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields};
 
+use crate::choice_aliases::{Alias, check_aliases};
 use crate::naming::apply_rename_all;
 
 /// Parsed `#[match_arg(...)]` attributes from an enum or variant.
@@ -277,9 +278,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let mut choice_names = Vec::new();
     let mut variant_idents = Vec::new();
-    // (alias literal, index of its variant's choice in `choice_names`,
-    // whether the errors list it)
-    let mut variant_aliases: Vec<(syn::LitStr, usize, bool)> = Vec::new();
+    let mut variant_aliases = Vec::new();
 
     for variant in variants {
         // Only allow unit variants (fieldless)
@@ -303,12 +302,15 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             )
         };
 
-        let at = choice_names.len();
         variant_aliases.extend(
             var_attrs
                 .aliases
                 .into_iter()
-                .map(|(alias, listed)| (alias, at, listed)),
+                .map(|(spelling, listed)| Alias {
+                    target: syn::LitStr::new(&choice_name, spelling.span()),
+                    spelling,
+                    listed,
+                }),
         );
         choice_names.push(choice_name);
         variant_idents.push(&variant.ident);
@@ -327,21 +329,10 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
         }
     }
 
-    check_aliases(&choice_names, &variant_aliases)?;
+    check_aliases(&choice_names, &mut variant_aliases)?;
 
     let docs = choice_docs(variants, &choice_names);
     let choice_strs: Vec<&str> = choice_names.iter().map(|s| s.as_str()).collect();
-    // In the order of the variants, then as written: the order the errors
-    // list them in.
-    let alias_entries = variant_aliases.iter().map(|(alias, at, listed)| {
-        let alias = alias.value();
-        let target = choice_names[*at].as_str();
-        if *listed {
-            quote! { ::miniextendr_api::match_arg::MatchArgAlias::new(#alias, #target) }
-        } else {
-            quote! { ::miniextendr_api::match_arg::MatchArgAlias::unlisted(#alias, #target) }
-        }
-    });
 
     let into_r = derive_match_arg_into_r(&input);
     Ok(quote! {
@@ -349,7 +340,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             const CHOICES: &'static [&'static str] = &[#(#choice_strs),*];
             #docs
             const ALIASES: &'static [::miniextendr_api::match_arg::MatchArgAlias] =
-                &[#(#alias_entries),*];
+                &[#(#variant_aliases),*];
 
             fn from_choice(choice: &str) -> ::core::option::Option<Self> {
                 match choice {
@@ -393,54 +384,6 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
     })
-}
-
-/// Refuse the aliases `#[match_arg(alias = "...")]` can't have, all at once
-/// (one error per bad alias, spanned on its literal): an alias that is empty
-/// (`pmatch()` matches `""` to nothing, while the R check's `match()` would
-/// map it), `"NA"` (it would read as a missing value), a choice, given twice
-/// (on any variant), or a prefix of another variant's choice, since the alias
-/// would change what typing it selects. A prefix of its own choice only is
-/// harmless. The wrappers writer applies the same
-/// rules to a hand-written `MatchArg::ALIASES`
-/// (`miniextendr_api::registry::match_arg_aliases_arg`).
-fn check_aliases(choices: &[String], aliases: &[(syn::LitStr, usize, bool)]) -> syn::Result<()> {
-    let mut errors: Option<syn::Error> = None;
-    let mut seen = std::collections::HashSet::new();
-    for (lit, at, _) in aliases {
-        let alias = lit.value();
-        let target = &choices[*at];
-        let problem = if alias.is_empty() {
-            Some("an alias can't be empty: the empty string matches no choice".to_string())
-        } else if alias == "NA" {
-            Some("alias \"NA\" would read as a missing value".to_string())
-        } else if choices.contains(&alias) {
-            Some(format!("alias {alias:?} is already a choice"))
-        } else if !seen.insert(alias.clone()) {
-            Some(format!("alias {alias:?} is given more than once"))
-        } else {
-            choices
-                .iter()
-                .find(|choice| *choice != target && choice.starts_with(alias.as_str()))
-                .map(|other| {
-                    format!(
-                        "alias {alias:?} for {target:?} is a prefix of the choice {other:?}, \
-                         so it would change what typing {alias:?} selects"
-                    )
-                })
-        };
-        if let Some(problem) = problem {
-            let error = syn::Error::new_spanned(lit, problem);
-            match errors.as_mut() {
-                Some(errors) => errors.combine(error),
-                None => errors = Some(error),
-            }
-        }
-    }
-    match errors {
-        Some(errors) => Err(errors),
-        None => Ok(()),
-    }
 }
 
 #[cfg(test)]
