@@ -3,8 +3,8 @@
 //! AsInteger / AsIntegerVec markers.
 
 use miniextendr_api::convert::{
-    AsDisplay, AsDisplayVec, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsNumeric,
-    AsNumericVec,
+    AsDenseNumericVec, AsDisplay, AsDisplayVec, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec,
+    AsNumeric, AsNumericVec,
 };
 use miniextendr_api::miniextendr;
 use std::net::IpAddr;
@@ -81,6 +81,26 @@ pub fn test_fromstr_vec_ints(nums: AsFromStrVec<i32>) -> Vec<i32> {
 // endregion
 
 // region: AsNumeric / AsNumericVec — numbers, text, or factor labels → f64 (NA → None)
+
+// Dense input does its own missingness check even with no type guards.
+#[miniextendr(noexport)]
+pub fn test_as_dense_numeric_vec(x: AsDenseNumericVec) -> Vec<f64> {
+    x.0
+}
+
+#[miniextendr(noexport, no_preconditions)]
+pub fn test_as_dense_numeric_unchecked(x: AsDenseNumericVec) -> AsDenseNumericVec {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn test_as_dense_numeric_opt(
+    #[miniextendr(default = "NULL", formal = "dose", no_na(message = "missing dose"))] x: Option<
+        AsDenseNumericVec,
+    >,
+) -> Option<AsDenseNumericVec> {
+    x
+}
 
 #[miniextendr(noexport)]
 pub fn test_as_numeric_vec(x: AsNumericVec) -> Vec<Option<f64>> {

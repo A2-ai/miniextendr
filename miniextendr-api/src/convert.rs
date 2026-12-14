@@ -120,7 +120,7 @@ mod as_numeric;
 pub(crate) use as_character::read_character;
 pub use as_character::{AsCharacter, AsCharacterVec};
 pub use as_integer::{AsInteger, AsIntegerVec};
-pub use as_numeric::{AsNumeric, AsNumericVec};
+pub use as_numeric::{AsDenseNumericVec, AsNumeric, AsNumericVec};
 
 use crate::RNativeType;
 use crate::externalptr::{ExternalPtr, TypedExternal};

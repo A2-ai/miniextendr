@@ -98,6 +98,7 @@ pub(crate) const BASE_CALLEES: &[&str] = &[
     "is.na",
     "is.null",
     "is.numeric",
+    "is.object",
     "is.primitive",
     "is.raw",
     "isTRUE",
