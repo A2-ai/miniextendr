@@ -186,7 +186,7 @@ pub fn generate_s4_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         lines.push(String::new());
     }
 
-    // `$` / `$<-` field methods and `.DollarNames` of `s4(r_data_accessors)`
+    // Field methods and `.DollarNames` of `s4(r_data_accessors)`
     // (#1848, #1885), documented on the class page wherever the class has one
     // (R CMD check wants an `\alias{$,Class-method}`).
     if parsed_impl.r_data_accessors.enabled() {

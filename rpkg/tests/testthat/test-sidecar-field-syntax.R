@@ -709,6 +709,54 @@ test_that("S4: `$` and `$<-` reach the fields", {
   expect_identical(o$history, c(1, 2, 3, 4))
 })
 
+test_that("S4 brackets take an exact, computed field name and share the pointer", {
+  x <- SidecarS4(1L, 2.5, "s")
+  y <- x
+  field <- "history"
+  x[[field]] <- c(1, 2)
+  x[[field]][3] <- 3
+  expect_s4_class(x, "SidecarS4")
+  expect_identical(y$history, c(1, 2, 3))
+  expect_identical(x[[field]], SidecarS4_get_history(x@ptr))
+  x[["slot_int"]] <- 5L
+  expect_identical(y[["slot_int", exact = FALSE]], 5L)
+  expect_s3_class(caught(x[["hist", exact = FALSE]]), "miniextendr_no_field")
+  e <- caught(x[["nope"]])
+  expect_identical(conditionMessage(e), conditionMessage(caught(x$nope)))
+  expect_equal(conditionCall(e), quote(x[["nope"]]))
+  expect_s3_class(caught(x[["nope"]] <- 1), "miniextendr_no_field")
+  e <- caught(x[["slot_int"]] <- "a")
+  expect_s3_class(e, "rust_error")
+  expect_equal(conditionCall(e), quote(x[["slot_int"]] <- value))
+  expect_identical(x$slot_int, 5L)
+})
+
+test_that("S4 brackets refuse malformed names and extra indices before a write", {
+  x <- SidecarS4(1L, 2.5, "s")
+  for (i in list(1L, NA_character_, character(), c("slot_int", "history"), NULL)) {
+    expect_s3_class(caught(x[[i]]), "miniextendr_no_field")
+    expect_s3_class(caught(x[[i]] <- 9L), "miniextendr_no_field")
+  }
+  expect_s3_class(caught(x[[]]), "miniextendr_no_field")
+  # The primitive matches a second index to j, ahead of the dots.
+  e <- caught(x[["slot_int", 2, exatc = stop("forced")]])
+  expect_s3_class(e, "miniextendr_error_unused_argument")
+  expect_identical(e$argument, c("..1", "exatc"))
+  expect_identical(e$suggestion, c(NA_character_, "exact"))
+  expect_equal(conditionCall(e), quote(x[["slot_int", 2, exatc = stop("forced")]]))
+  expect_identical(caught(x[["slot_int", j = 2]])$argument, "j")
+  e <- caught(x[["slot_int", exact = TRUE, exact = FALSE]])
+  expect_identical(e$argument, "exact")
+  expect_identical(e$suggestion, NA_character_)
+  e <- caught(x[["slot_int", 2]] <- 9L)
+  expect_s3_class(e, "miniextendr_error_unused_argument")
+  expect_equal(conditionCall(e), quote(x[["slot_int", 2]] <- value))
+  expect_identical(caught(x[["slot_int", j = 2]] <- 9L)$argument, "j")
+  expect_s3_class(caught(x[["slot_int", ]] <- 9L), "miniextendr_error_unused_argument")
+  expect_s3_class(caught(x[["slot_int", exact = TRUE]] <- 9L), "miniextendr_error_unused_argument")
+  expect_identical(x$slot_int, 1L)
+})
+
 test_that("S4: .DollarNames() completes the fields through the S3 method utils dispatches", {
   o <- SidecarS4(1L, 2.5, "s")
   expect_identical(utils::.DollarNames(o, "^slot"), c("slot_int", "slot_real", "slot_str"))
@@ -1065,6 +1113,8 @@ test_that("restored: the S4 and env field methods refuse too", {
   expect_identical(SidecarS4_get_history(back@ptr), c(1, 2))
   expect_s3_class(caught(back$history), "miniextendr_restored_no_value")
   expect_s3_class(caught(back$history <- 3), "miniextendr_restored_no_value")
+  expect_s3_class(caught(back[["history"]]), "miniextendr_restored_no_value")
+  expect_s3_class(caught(back[["history"]] <- 3), "miniextendr_restored_no_value")
   expect_identical(SidecarS4_get_history(back@ptr), c(1, 2))
 
   obj <- SidecarEnv$new(3L, 1.5, TRUE, "n")

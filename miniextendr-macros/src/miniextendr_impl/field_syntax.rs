@@ -36,9 +36,10 @@
 //! by name on an environment, whose class attribute would send
 //! `NextMethod()` to the default method, which can't coerce one). The writes
 //! raise `miniextendr_no_field`, naming the R class and its fields, on a bare
-//! pointer (an S3 or env object), as `$` does on an S4 object, which have
-//! nothing to fall through to. A `[[<-` index that is not a name falls
-//! through. Under `restored(refuse = "every_read")` every S3 reader first
+//! pointer (an S3 or env object) or on an S4 object. Neither has a default
+//! writer. A `[[<-` index that is not a name falls
+//! through on S3 and env. S4 takes one exact name only (#1887). Under
+//! `restored(refuse = "every_read")` every S3 reader first
 //! checks a pointer, list or environment receiver (#1901, #1919): a restored
 //! pointer and a list or environment without one are refused before the
 //! index is looked at. Every replacement method puts `value` last and
@@ -59,9 +60,9 @@
 //! A field fallback (`fallback = "Self::f"`, #2150; see
 //! `miniextendr_impl::FieldFallback`) answers the names no field has
 //! on the bare pointer, through a `.Call` entry the impl block emits
-//! (`fallback_c_entries`): `$` and `[[` by name on an S3 object, `$` on an
-//! S4 object, and `$` / `[[` on an env object after its methods. The
-//! fallback's `None` reads what an unknown name reads without it. Fields win,
+//! (`fallback_c_entries`): `$` and `[[` by name on S3 and S4 objects, and
+//! on an env object after its methods. The fallback's `None` reads what an
+//! unknown name reads without it. Fields win,
 //! a position counts the fields only, `names()`, `as.list()` and the writes
 //! don't see it, and a list or environment receiver keeps its own elements
 //! for those names. With `fallback_names = "Self::g"`, `.DollarNames()`
@@ -776,8 +777,49 @@ pub(super) fn s3_field_methods(
     lines
 }
 
-/// `setMethod("$")`, `.DollarNames.Class`, and with writers
-/// `setMethod("$<-")` (refusing every field under `r_data_accessors =
+/// Check an S4 `[[` / `[[<-` index (#1887). Match the primitive's formals:
+/// omitting `j` silently drops a second index, and adding `exact` introduces
+/// a `.local` frame which would hide the user's call. Count an explicit
+/// empty `j` too (`x[[i, ]]`). Only the reader accepts a named `exact`.
+/// Neither method evaluates the extra arguments.
+fn s4_subset_guards(h: &Helpers, class_lit: &str, write: bool) -> Vec<String> {
+    let (arity, candidates) = if write {
+        (3, r#"c("x", "i", "value")"#)
+    } else {
+        // A second `exact` is an error. Don't suggest its own name.
+        (2, r#"base::setdiff(c("x", "i", "exact"), .extra)"#)
+    };
+    let mut lines = vec![
+        format!("  if (...length() || !missing(j) || nargs() > {arity}L) {{"),
+        "    .extra <- ...names()".to_string(),
+        "    if (is.null(.extra)) .extra <- character(...length())".to_string(),
+        format!(
+            "    if (!missing(j) || nargs() > {arity}L + ...length()) \
+             .extra <- c(if (\"j\" %in% names(sys.call())) \"j\" else \"\", .extra)"
+        ),
+    ];
+    if !write {
+        lines.push(
+            "    if (\"exact\" %in% .extra) .extra <- .extra[-match(\"exact\", .extra)]"
+                .to_string(),
+        );
+    }
+    lines.push(format!(
+        "    .miniextendr_check_dots(.extra, length(.extra), {candidates}, class = {}, call = environment())",
+        h.error_class
+    ));
+    lines.push("  }".to_string());
+    lines.push(format!(
+        "  if (missing(i) || !is.character(i) || length(i) != 1L || is.na(i)) \
+         stop(base::errorCondition(sprintf(\"Expected one field name for `%s`\", {class_lit}), \
+         class = c({}, \"miniextendr_no_field\"), call = .miniextendr_frame_call(environment())))",
+        h.error_class
+    ));
+    lines
+}
+
+/// `$`, `[[`, `.DollarNames.Class`, and with writers
+/// `$<-` and `[[<-` (refusing every field under `r_data_accessors =
 /// "read_only"`, #2268), for an S4 class with `s4(r_data_accessors)`. An S4
 /// object of the class is no list (its only slot is `ptr`), so a name that
 /// is not a field raises `miniextendr_no_field`. The methods pass `x@ptr` to
@@ -821,25 +863,44 @@ pub(super) fn s4_field_methods(
     );
     let value = ("value", value_param(parsed_impl));
 
-    doc(&mut lines, "$", &[x, name]);
-    lines.push(format!(
-        "methods::setMethod(\"$\", \"{class_name}\", function(x, name) {{"
-    ));
-    lines.push(format!("  if (is.na(match(name, {}))) {{", h.fields));
-    lines.extend(h.live_check("x@ptr", "    "));
-    lines.extend(h.fallback_read("x@ptr", "name", "    "));
-    lines.push(format!(
-        "    {}(name, environment(), {class_lit})",
-        h.no_field
-    ));
-    lines.push("  }".to_string());
-    lines.push(format!("  .val <- {}(x@ptr, name)", h.get));
-    lines.push(crate::method_return_builder::plain_return(
-        "  ",
-        "environment()",
-    ));
-    lines.push("})".to_string());
-    lines.push(String::new());
+    let i = ("i", name.1);
+    let j = ("j", "Unused. Supply exactly one field name.");
+    let dots = (
+        "...",
+        "Only `exact` is accepted on reads. Names always match exactly.",
+    );
+
+    for (generic, index, formals, params) in [
+        ("$", "name", "x, name", &[x, name][..]),
+        ("[[", "i", "x, i, j, ...", &[x, i, j, dots][..]),
+    ] {
+        doc(&mut lines, generic, params);
+        lines.push(format!(
+            "methods::setMethod(\"{generic}\", {class_lit}, function({formals}) {{"
+        ));
+        if generic == "[[" {
+            // Refuse a restored pointer before checking even an invalid index.
+            lines.extend(h.live_check("x@ptr", "  "));
+            lines.extend(s4_subset_guards(&h, &class_lit, false));
+        }
+        lines.push(format!("  if (is.na(match({index}, {}))) {{", h.fields));
+        if generic == "$" {
+            lines.extend(h.live_check("x@ptr", "    "));
+        }
+        lines.extend(h.fallback_read("x@ptr", index, "    "));
+        lines.push(format!(
+            "    {}({index}, environment(), {class_lit})",
+            h.no_field
+        ));
+        lines.push("  }".to_string());
+        lines.push(format!("  .val <- {}(x@ptr, {index})", h.get));
+        lines.push(crate::method_return_builder::plain_return(
+            "  ",
+            "environment()",
+        ));
+        lines.push("})".to_string());
+        lines.push(String::new());
+    }
 
     dollar_names_doc(&mut lines, parsed_impl, on_page, !parsed_impl.noexport);
     lines.push(format!(
@@ -854,17 +915,30 @@ pub(super) fn s4_field_methods(
     lines.push(String::new());
 
     if parsed_impl.r_data_accessors.writers() {
-        doc(&mut lines, "$<-", &[x, name, value]);
-        lines.push(format!(
-            "methods::setMethod(\"$<-\", \"{class_name}\", function(x, name, value) {{"
-        ));
-        lines.push(format!(
-            "  if (is.na(match(name, {}))) {}(name, environment(), {class_lit})",
-            h.fields, h.no_field
-        ));
-        lines.extend(h.field_write(parsed_impl, "x@ptr", "name"));
-        lines.push("})".to_string());
-        lines.push(String::new());
+        for (generic, index, formals, params) in [
+            ("$<-", "name", "x, name, value", &[x, name, value][..]),
+            (
+                "[[<-",
+                "i",
+                "x, i, j, ..., value",
+                &[x, i, j, dots, value][..],
+            ),
+        ] {
+            doc(&mut lines, generic, params);
+            lines.push(format!(
+                "methods::setMethod(\"{generic}\", {class_lit}, function({formals}) {{"
+            ));
+            if generic == "[[<-" {
+                lines.extend(s4_subset_guards(&h, &class_lit, true));
+            }
+            lines.push(format!(
+                "  if (is.na(match({index}, {}))) {}({index}, environment(), {class_lit})",
+                h.fields, h.no_field
+            ));
+            lines.extend(h.field_write(parsed_impl, "x@ptr", index));
+            lines.push("})".to_string());
+            lines.push(String::new());
+        }
     }
     lines
 }
@@ -983,7 +1057,7 @@ pub(super) fn env_replacement_methods(parsed_impl: &ParsedImpl, on_page: bool) -
 /// the later one would win. The getters-only form generates no `$<-` /
 /// `[[<-`, so a hand-written one is the point of it; the read-only form
 /// generates refusing ones (#2268); the readers (`$`, `[[`, `names`,
-/// `as.list` and `.DollarNames` on S3, `$` and `.DollarNames` on S4) are
+/// `as.list` and `.DollarNames` on S3, `$`, `[[` and `.DollarNames` on S4) are
 /// generated in every form. Env classes have no check: their methods are not
 /// S3 methods.
 pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
@@ -992,8 +1066,8 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
         _ if !parsed_impl.r_data_accessors.enabled() => return Ok(()),
         (ClassSystem::S3, true) => &["$", "[[", "names", "as.list", ".DollarNames", "$<-", "[[<-"],
         (ClassSystem::S3, false) => &["$", "[[", "names", "as.list", ".DollarNames"],
-        (ClassSystem::S4, true) => &["$", ".DollarNames", "$<-"],
-        (ClassSystem::S4, false) => &["$", ".DollarNames"],
+        (ClassSystem::S4, true) => &["$", "[[", ".DollarNames", "$<-", "[[<-"],
+        (ClassSystem::S4, false) => &["$", "[[", ".DollarNames"],
         _ => return Ok(()),
     };
     let class_name = parsed_impl.class_name();
@@ -1018,6 +1092,18 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
             .class
             .as_deref()
             .is_some_and(|class| class != class_name)
+        {
+            continue;
+        }
+        // A signature on another S4 argument, e.g. c(i = "Index"), does
+        // not replace the field method on x.
+        if parsed_impl.class_system == ClassSystem::S4
+            && matches!(generic.as_str(), "[[" | "[[<-")
+            && method
+                .method_attrs
+                .receiver
+                .as_deref()
+                .is_some_and(|receiver| receiver != "x")
         {
             continue;
         }

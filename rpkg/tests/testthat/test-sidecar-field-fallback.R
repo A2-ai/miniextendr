@@ -200,6 +200,8 @@ test_that("S4: `$` reads the fallback's value; its `None` raises, a scalar is ne
   o <- FallbackS4(3L)
   expect_identical(o$depth, 3L)
   expect_identical(o$twice, 6L)
+  expect_identical(o[["twice"]], 6L)
+  expect_s3_class(caught(o[["twic"]]), "miniextendr_no_field")
   e <- caught(o$nope)
   expect_s3_class(e, "miniextendr_no_field")
   expect_identical(
@@ -215,6 +217,7 @@ test_that("S4: an assignment to a fallback name is refused; completion adds the 
   e <- caught(o$twice <- 1L)
   expect_s3_class(e, "miniextendr_no_field")
   expect_equal(conditionCall(e), quote(x$twice <- value))
+  expect_s3_class(caught(o[["twice"]] <- 1L), "miniextendr_no_field")
   o$depth <- 5L
   expect_identical(o$twice, 10L)
   expect_identical(utils::.DollarNames(o), c("depth", "twice"))
@@ -223,6 +226,7 @@ test_that("S4: an assignment to a fallback name is refused; completion adds the 
 
 test_that("S4: a restored object is refused before the fallback", {
   back <- reload(FallbackS4(3L))
+  expect_s3_class(caught(back[["twice"]]), "miniextendr_restored_no_value")
   e <- caught(back$twice)
   expect_s3_class(e, "miniextendr_restored_no_value")
   expect_equal(conditionCall(e), quote(back$twice))

@@ -71,7 +71,7 @@
 //! | Environment | `#[externalptr(env)]` (default) + `#[miniextendr(env(r_data_accessors))]` | `obj$field` / `obj[["field"]]` next to the methods, `obj$field <- value` |
 //! | R6 | `#[externalptr(r6)]` + `#[miniextendr(r6(r_data_accessors))]` | Active bindings, `obj$field` / `obj$field <- value` |
 //! | S3 | `#[externalptr(s3)]` + `#[miniextendr(s3(r_data_accessors))]` | `$` / `[[` / `$<-` / `[[<-` methods |
-//! | S4 | `#[externalptr(s4)]` + `#[miniextendr(s4(r_data_accessors))]` | `$` / `$<-` methods |
+//! | S4 | `#[externalptr(s4)]` + `#[miniextendr(s4(r_data_accessors))]` | `$` / `[[` methods and their replacements |
 //! | S7 | `#[externalptr(s7)]` + `#[miniextendr(s7(r_data_accessors))]` | Properties, `obj@field` / `obj@field <- value` |
 //!
 //! For S3, S4 and env, `r_data_accessors = "get"` generates the getters only,

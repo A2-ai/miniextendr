@@ -4,17 +4,23 @@
 \name{FrozenS4}
 \alias{FrozenS4}
 \alias{$,FrozenS4-method}
+\alias{[[,FrozenS4-method}
 \alias{.DollarNames.FrozenS4}
 \alias{$<-,FrozenS4-method}
+\alias{[[<-,FrozenS4-method}
 \title{FrozenS4 S4 Class}
 \usage{
 FrozenS4(depth, label)
 
 \S4method{$}{FrozenS4}(x, name)
 
+\S4method{[[}{FrozenS4}(x, i, j, ...)
+
 \method{.DollarNames}{FrozenS4}(x, pattern = "")
 
 \S4method{$}{FrozenS4}(x, name) <- value
+
+\S4method{[[}{FrozenS4}(x, i, j, ...) <- value
 }
 \arguments{
 \item{depth}{The depth.}
@@ -25,13 +31,19 @@ FrozenS4(depth, label)
 
 \item{name}{A field name.}
 
+\item{i}{A field name.}
+
+\item{j}{Unused. Supply exactly one field name.}
+
+\item{...}{Only \code{exact} is accepted on reads. Names always match exactly.}
+
 \item{pattern}{A regular expression; the names matching it are the completions.}
 
 \item{value}{A value for a field; the fields are read-only, so the assignment is refused.}
 }
 \description{
-S4 class registration for FrozenS4: \code{$} reads the fields and \verb{$<-}
-refuses them.
+S4 class registration for FrozenS4: \code{$} and \code{[[} read the fields.
+Both replacement methods refuse writes.
 
 Create a FrozenS4.
 }

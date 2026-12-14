@@ -152,8 +152,8 @@ pub struct FrozenS4 {
     pub label: String,
 }
 
-/// S4 class registration for FrozenS4: `$` reads the fields and `$<-`
-/// refuses them.
+/// S4 class registration for FrozenS4: `$` and `[[` read the fields.
+/// Both replacement methods refuse writes.
 #[miniextendr(s4(r_data_accessors = "read_only"))]
 impl FrozenS4 {
     /// Create a FrozenS4.
