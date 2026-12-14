@@ -39,3 +39,89 @@ test_that("each event variant has a data frame of its own", {
   expect_identical(events$Measured, data.frame(sensor = "temp", value = 21.5))
   expect_identical(events$Failed, data.frame(code = 7L))
 })
+
+test_that("a frame deserializes into readings in the supplied order", {
+  df <- satellite_readings_df()
+  rows <- satellite_readings_list()
+  expect_identical(satellite_reading_rows(df[3:1, ]), rev(rows))
+  df$value <- NULL
+  expect_error(satellite_reading_rows(df), class = "miniextendr_serde_error")
+})
+
+test_that("result shapes keep failed readings available for inspection", {
+  df <- satellite_readings_df()
+  good <- df[1:2, ]
+  bad <- df[3L, ]
+  rownames(bad) <- NULL
+  mixed <- rbind(good[1L, ], bad, good[2L, ])
+  rownames(mixed) <- NULL
+
+  expect_identical(satellite_reading_results(good, "auto"), good)
+  expect_identical(satellite_reading_results(mixed, "auto"), list(results = good, error = bad))
+  split <- satellite_reading_results(good, "split")
+  expect_identical(split$results, good)
+  expect_s3_class(split$error, "data.frame")
+  expect_identical(nrow(split$error), 0L)
+  expect_identical(satellite_reading_results(bad, "split"), list(results = NULL, error = bad))
+  expect_identical(
+    satellite_reading_results(mixed, "collated"),
+    data.frame(is_error = c(FALSE, TRUE, FALSE), mixed)
+  )
+})
+
+test_that("parallel serialization preserves order, column types and missing notes", {
+  skip_if_missing_feature("rayon")
+  expect_identical(satellite_readings_parallel(), satellite_readings_df())
+})
+
+test_that("ordered and hash maps produce the same station key column and site data", {
+  sites <- data.frame(id = 1:2, lat = c(51.5, 40.7), lon = c(-0.12, -74))
+  expect_identical(satellite_sites_btree(), sites)
+  expect_identical(satellite_sites_hashmap(), sites)
+})
+
+test_that("event tags survive both the partitioned and collated layouts", {
+  tagged <- satellite_events_tagged()
+  expect_setequal(names(tagged), c("Started", "Measured", "Failed"))
+  expect_identical(tagged$Started, data.frame(event = "Started", at = 1700000000))
+  expect_identical(tagged$Measured, data.frame(event = "Measured", sensor = "temp", value = 21.5))
+  expect_identical(tagged$Failed, data.frame(event = "Failed", code = 7L))
+  expect_identical(satellite_events_collated(), data.frame(
+    event = c("Started", "Measured", "Failed"),
+    at = c(1700000000, NA, NA),
+    sensor = c(NA, "temp", NA),
+    value = c(NA, 21.5, NA),
+    code = c(NA, NA, 7L)
+  ))
+})
+
+test_that("JSON readings round-trip as native rows and reject malformed input", {
+  skip_if_missing_feature("serde_json")
+  json <- satellite_readings_json()
+  expect_length(json, 1L)
+  expect_match(json, '"note":null', fixed = TRUE)
+  expect_identical(satellite_readings_from_json(json), satellite_readings_list())
+  expect_identical(
+    satellite_readings_from_json('[{"sensor":"new","value":2.5,"ok":false}]'),
+    list(list(sensor = "new", value = 2.5, ok = FALSE, note = NULL))
+  )
+  expect_error(satellite_readings_from_json("["), "JSON parse error")
+  expect_error(satellite_readings_from_json("[{}]"), "missing field")
+})
+
+test_that("aliases share updates while snapshots and restored readings are independent", {
+  row <- satellite_readings_list()[[2L]]
+  handle <- satellite_reading_new(row)
+  alias <- handle
+  before <- satellite_reading_snapshot(handle)
+  satellite_reading_set_value(alias, 52.5)
+  after <- satellite_reading_snapshot(handle)
+  expect_identical(before, row)
+  row$value <- 52.5
+  expect_identical(after, row)
+
+  restored <- satellite_reading_new(after)
+  satellite_reading_set_value(handle, 54)
+  expect_identical(satellite_reading_snapshot(restored), after)
+  expect_identical(satellite_reading_snapshot(alias)$value, 54)
+})

@@ -1,20 +1,17 @@
-//! Bridge layer: exposes the miniextendr-free [`satellite`] crate's serde types
-//! to R. This is the *only* place that knows about both worlds. `satellite`
-//! never mentions miniextendr; this module never adds conversion glue to
-//! `satellite` — it relies purely on the types' derived serde impls flowing
-//! through `miniextendr_api::serde`.
-//!
-//! Empirical question this answers: a third-party crate that derives serde, with
-//! a *separate* `serde = "1"` dependency, gets full R interop here with zero
-//! per-type code. Everything below is `satellite::T -> R` or `R -> satellite::T`
-//! routed through the serde bridge.
+//! R bridge for the plain Rust [`satellite`] crate. Its types derive Serde
+//! with the satellite's own dependency. The package supplies the R entry
+//! points and owns [`LiveReading`] when callers need shared, mutable state.
 
-use miniextendr_api::DataFrameShape;
-use miniextendr_api::SEXP;
-use miniextendr_api::dataframe::BuiltDataFrame;
-use miniextendr_api::miniextendr;
 use miniextendr_api::serde::{
-    AsSerialize, SplitShape, from_r, vec_to_dataframe, vec_to_dataframe_split,
+    AsDeserialize, AsSerialize, RSerdeError, ResultShape, SerdeRows, SplitShape, dataframe_to_vec,
+    from_r, hashmap_to_dataframe, map_to_dataframe, result_to_dataframe, vec_to_dataframe,
+    vec_to_dataframe_split,
+};
+#[cfg(feature = "serde_json")]
+use miniextendr_api::serde::{AsJson, FromJson};
+use miniextendr_api::{
+    BuiltDataFrame, DataFrame, DataFrameError, DataFrameShape, ExternalPtr, FromDataFrame,
+    MatchArg, SEXP, miniextendr,
 };
 
 /// Rust → R, columnar: `Vec<Reading>` becomes a native data.frame, one atomic
@@ -52,3 +49,133 @@ pub fn satellite_echo_reading(x: SEXP) -> Result<AsSerialize<satellite::Reading>
     let r: satellite::Reading = from_r(x).map_err(|e| e.to_string())?;
     Ok(AsSerialize(r))
 }
+
+// region: reading rows and partitions
+
+#[miniextendr(noexport)]
+pub fn satellite_reading_rows(
+    df: DataFrame,
+) -> Result<AsSerialize<Vec<satellite::Reading>>, RSerdeError> {
+    dataframe_to_vec(df.as_sexp()).map(AsSerialize)
+}
+
+#[derive(Copy, Clone, MatchArg)]
+#[match_arg(rename_all = "snake_case")]
+pub enum ReadingResultShape {
+    Auto,
+    Split,
+    Collated,
+}
+
+// Keep the original reading on either side, so failed measurements can be
+// inspected or retried. The partition policy belongs to the package.
+#[miniextendr(noexport)]
+pub fn satellite_reading_results(
+    df: DataFrame,
+    #[miniextendr(match_arg)] shape: ReadingResultShape,
+) -> Result<DataFrameShape, DataFrameError> {
+    let readings = SerdeRows::<satellite::Reading>::from_dataframe(df)?;
+    let results: Vec<_> = readings
+        .into_inner()
+        .into_iter()
+        .map(|r| if r.ok { Ok(r) } else { Err(r) })
+        .collect();
+    let shape = match shape {
+        ReadingResultShape::Auto => ResultShape::Auto {
+            empty_ok_sentinel: (),
+        },
+        ReadingResultShape::Split => ResultShape::Split {
+            empty_ok_sentinel: (),
+        },
+        ReadingResultShape::Collated => ResultShape::Collated,
+    };
+    result_to_dataframe(&results, shape).map_err(Into::into)
+}
+
+#[cfg(feature = "rayon")]
+#[miniextendr(noexport)]
+pub fn satellite_readings_parallel() -> Result<BuiltDataFrame, RSerdeError> {
+    miniextendr_api::serde::par_iter_to_dataframe(satellite::sample_readings(), None)
+}
+
+// endregion
+
+// region: keyed sites and tagged events
+
+fn station_sites() -> impl Iterator<Item = (i32, satellite::Site)> {
+    satellite::sample_stations()
+        .into_iter()
+        .map(|s| (s.id, s.site))
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_sites_btree() -> Result<BuiltDataFrame, RSerdeError> {
+    map_to_dataframe(&station_sites().collect(), "id")
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_sites_hashmap() -> Result<BuiltDataFrame, RSerdeError> {
+    hashmap_to_dataframe(&station_sites().collect(), "id")
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_events_tagged() -> Result<DataFrameShape, RSerdeError> {
+    vec_to_dataframe_split(
+        &satellite::sample_events(),
+        SplitShape::PerVariantListWithTag {
+            column: "event".into(),
+        },
+    )
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_events_collated() -> Result<DataFrameShape, RSerdeError> {
+    vec_to_dataframe_split(
+        &satellite::sample_events(),
+        SplitShape::Collated {
+            column: "event".into(),
+        },
+    )
+}
+
+// endregion
+
+// region: JSON interchange
+
+#[cfg(feature = "serde_json")]
+#[miniextendr(noexport)]
+pub fn satellite_readings_json() -> AsJson<Vec<satellite::Reading>> {
+    AsJson(satellite::sample_readings())
+}
+
+#[cfg(feature = "serde_json")]
+#[miniextendr(noexport)]
+pub fn satellite_readings_from_json(
+    json: FromJson<Vec<satellite::Reading>>,
+) -> AsSerialize<Vec<satellite::Reading>> {
+    AsSerialize(json.0)
+}
+
+// endregion
+
+// region: a live handle and its independent data snapshots
+
+#[derive(ExternalPtr)]
+pub struct LiveReading(satellite::Reading);
+
+#[miniextendr(noexport)]
+pub fn satellite_reading_new(row: AsDeserialize<satellite::Reading>) -> ExternalPtr<LiveReading> {
+    ExternalPtr::new(LiveReading(row.0))
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_reading_set_value(handle: &mut LiveReading, value: f64) {
+    handle.0.value = value;
+}
+
+#[miniextendr(noexport)]
+pub fn satellite_reading_snapshot(handle: &LiveReading) -> AsSerialize<satellite::Reading> {
+    AsSerialize(handle.0.clone())
+}
+
+// endregion
