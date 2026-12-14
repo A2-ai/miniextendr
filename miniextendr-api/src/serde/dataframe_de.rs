@@ -62,7 +62,7 @@
 //! [issue #688]: https://github.com/A2-ai/miniextendr/issues/688
 //! [issue #689]: https://github.com/A2-ai/miniextendr/issues/689
 
-use super::de::integer_from_real;
+use super::de::{i32_from_real, integer_from_real};
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
 use crate::from_r::{charsxp_to_cow_lossy, try_charsxp_to_str};
@@ -1182,8 +1182,10 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     }
 
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let v = deserialize_integer_cell(&self)?;
-        visitor.visit_i32(v)
+        if self.sexp_type() == SEXPTYPE::REALSXP {
+            return visitor.visit_i32(i32_from_real(self.col.real_elt(self.row_isize()))?);
+        }
+        visitor.visit_i32(deserialize_integer_cell(&self)?)
     }
 
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {

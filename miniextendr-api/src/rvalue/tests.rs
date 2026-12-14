@@ -111,6 +111,22 @@ fn from_vec_option() {
 }
 
 #[test]
+fn native_i32_sentinels_and_explicit_values_have_distinct_storage() {
+    assert_eq!(RValue::from(i32::MIN).as_i32(), None);
+    let native = RValue::from(vec![i32::MIN, 1]);
+    assert_eq!(native.sexptype(), SEXPTYPE::INTSXP);
+    assert!(matches!(native, RValue::Integer(v) if v == [None, Some(1)]));
+
+    let present = RValue::from(Some(i32::MIN));
+    assert_eq!(present.as_i32(), Some(i32::MIN));
+    assert_eq!(present.sexptype(), SEXPTYPE::REALSXP);
+    assert_eq!(
+        RValue::from(vec![None, Some(i32::MIN)]).sexptype(),
+        SEXPTYPE::REALSXP
+    );
+}
+
+#[test]
 fn from_wide_integer_ladder() {
     // Fits in i32 (and not i32::MIN) → Integer.
     assert!(matches!(RValue::from(42_i64), RValue::Integer(v) if v == vec![Some(42)]));

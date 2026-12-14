@@ -35,7 +35,7 @@ The option can apply to a function, one parameter, or every function through `co
 
 ### Strict Mode (`#[miniextendr(strict)]`)
 
-Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected. Additionally, output values that don't fit in R's integer range (`i32`) cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
+Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
 
 ---
 
@@ -283,7 +283,8 @@ each field name once, from the first refusal that has it.
 
 | Rust Type | R Output Type | Notes |
 |-----------|--------------|-------|
-| `i32` | INTSXP | Direct via `Rf_ScalarInteger` |
+| `i32` | INTSXP | Native integer storage, including `i32::MIN` as `NA_integer_` |
+| `Option<i32>` | INTSXP or REALSXP | `None` gives `NA_integer_`. `Some(i32::MIN)` gives the exact double `-2147483648` |
 | `f64` | REALSXP | Direct via `Rf_ScalarReal` |
 | `u8` | RAWSXP | Direct via `Rf_ScalarRaw` |
 | `bool` | LGLSXP | `true`->1, `false`->0 |
@@ -392,7 +393,7 @@ vector rather than a `list(NULL, NULL, ...)`.
 | `Vec<u8>` / `&[u8]` | RAWSXP | Bulk memcpy |
 | `Vec<bool>` / `&[bool]` | LGLSXP | Element-wise `bool as i32` |
 | `Vec<String>` | STRSXP | Element-wise CHARSXP creation |
-| `Vec<Option<i32>>` | INTSXP | None -> NA_integer_ |
+| `Vec<Option<i32>>` | INTSXP or REALSXP | Any `Some(i32::MIN)` widens the whole vector. `None` gives the NA of the resulting type |
 | `Vec<Option<f64>>` | REALSXP | None -> NA_real_ |
 | `Vec<Option<bool>>` | LGLSXP | None -> NA_logical |
 | `Vec<Option<String>>` | STRSXP | None -> NA_character_ |
@@ -624,6 +625,18 @@ views (`ArrayView*`) convert Rust-to-R only (numeric element types).
 ---
 
 ## Special Values Quick Reference
+
+Bare `i32` scalars, slices and vectors preserve R's native integer storage.
+For example, returning a `Vec<i32>` read from `c(1L, NA_integer_)` preserves
+the missing entry. With `Option<i32>`, only `None` is missing. Returning
+`vec![Some(1), None, Some(i32::MIN)]` gives `c(1, NA_real_, -2147483648)`
+in both default and strict mode. Native `i32` inputs still expect integer
+storage. To read the full range back from either storage type, use
+`Option<i64>` or `Vec<Option<i64>>`.
+
+An `f64` carries R's NA bit pattern directly, even inside `Some`.
+`Some(f64::from_bits(0x7ff0_0000_0000_07a2))` therefore reads back as
+`None`. An ordinary `Some(f64::NAN)` reads back as `Some(NaN)` (#1419).
 
 | R Value | Rust Representation | Notes |
 |---------|-------------------|-------|

@@ -75,6 +75,19 @@ test_that("serde_r rejects NA_integer_ into a non-Option field with a clear erro
   expect_error(serde_r_deserialize_wrong_type(NA_integer_), "NA")
 })
 
+test_that("serde_r preserves the minimum i32 separately from NA", {
+  minimum <- -(2^31)
+  # The first fixture reads with serde, then returns Option<i32> via IntoR.
+  expect_identical(serde_r_deserialize_option_i32(minimum), minimum)
+  expect_identical(serde_r_deserialize_option_i32(NA_real_), NA_integer_)
+  expect_identical(serde_r_deserialize_option_i32(1L), 1L)
+
+  # The vector fixture uses serde in both directions. Mixed scalar types
+  # retain their individual storage in a list.
+  expect_identical(serde_r_serialize_vec_i32(c(1, minimum)), list(1L, minimum))
+  expect_identical(serde_r_serialize_vec_i32(rep(minimum, 2)), rep(minimum, 2))
+})
+
 test_that("serde_r accepts NA-or-NULL as None for Option<T> fields (audit A5)", {
   # `Option<T>` deserialization (the serde_r *input* side) accepts *both* NA
   # and NULL as None, matching the macro `TryFromSexp` convention (see

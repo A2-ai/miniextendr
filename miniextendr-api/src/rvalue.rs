@@ -36,7 +36,8 @@ pub enum RValue {
     Null,
     /// Logical vector (`LGLSXP`). `None` is `NA`.
     Logical(Vec<Option<bool>>),
-    /// Integer vector (`INTSXP`). `None` is `NA`.
+    /// Integer vector. `None` is `NA`. A present `i32::MIN` widens the
+    /// entire vector to `REALSXP` when materialised in R.
     Integer(Vec<Option<i32>>),
     /// Double vector (`REALSXP`). NA is carried in the `NA_REAL` bit pattern.
     Double(Vec<f64>),
@@ -215,7 +216,7 @@ impl RValue {
 
 impl From<i32> for RValue {
     fn from(v: i32) -> Self {
-        RValue::Integer(vec![Some(v)])
+        RValue::Integer(vec![(!v.is_na()).then_some(v)])
     }
 }
 impl From<f64> for RValue {
@@ -240,7 +241,7 @@ impl From<&str> for RValue {
 }
 impl From<Vec<i32>> for RValue {
     fn from(v: Vec<i32>) -> Self {
-        RValue::Integer(v.into_iter().map(Some).collect())
+        RValue::Integer(v.into_iter().map(|x| (!x.is_na()).then_some(x)).collect())
     }
 }
 impl From<Vec<f64>> for RValue {
@@ -374,6 +375,7 @@ impl RValue {
         match self {
             RValue::Null => SEXPTYPE::NILSXP,
             RValue::Logical(_) => SEXPTYPE::LGLSXP,
+            RValue::Integer(v) if v.contains(&Some(i32::MIN)) => SEXPTYPE::REALSXP,
             RValue::Integer(_) => SEXPTYPE::INTSXP,
             RValue::Double(_) => SEXPTYPE::REALSXP,
             RValue::Complex(_) => SEXPTYPE::CPLXSXP,

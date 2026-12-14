@@ -139,6 +139,10 @@ fn wide_integers_follow_the_i64_policy() {
     );
     // NA_integer_ must not be produced from a real value.
     assert!(matches!(
+        to_rvalue(&i32::MIN).unwrap(),
+        RValue::Double(v) if v == [f64::from(i32::MIN)]
+    ));
+    assert!(matches!(
         to_rvalue(&i64::from(i32::MIN)).unwrap(),
         RValue::Double(_)
     ));

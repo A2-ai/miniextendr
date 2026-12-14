@@ -84,7 +84,7 @@ fn with_schema_optional_first_none_keeps_declared_type() {
     assert_eq!(b.nrow, 1);
     // Column "a" is integer with value 1.
     match &b.columns[0] {
-        ColumnBuffer::Integer(v) => assert_eq!(v, &vec![1]),
+        ColumnBuffer::Integer(v) => assert_eq!(v.values, [1]),
         _ => panic!("expected Integer buffer"),
     }
     // Column "b" is character with NA (None) — *not* a logical column.
@@ -118,7 +118,7 @@ fn default_mode_rejects_new_field_on_later_push() {
     let mut b = SerdeRowBuilder::<Either>::new(None);
     b.push(Either::One(R1 { a: 1 })).expect("first push");
     let err = b
-        .push(Either::Two(R2 { a: 2, b: 99 }))
+        .push(Either::Two(R2 { a: i32::MIN, b: 99 }))
         .expect_err("strict mode should reject field 'b' not in schema");
     match err {
         RSerdeError::Message(m) => {
@@ -126,6 +126,13 @@ fn default_mode_rejects_new_field_on_later_push() {
         }
         other => panic!("expected Message variant, got {other:?}"),
     }
+    // Rolling back a rejected row must undo both its value and its width.
+    b.push(Either::One(R1 { a: 3 })).expect("retry");
+    let ColumnBuffer::Integer(column) = &b.columns[0] else {
+        panic!("expected integer column");
+    };
+    assert_eq!(column.values, [1, 3]);
+    assert!(column.minima.is_empty());
 }
 
 /// `with_schema` mode: an unknown field on push is rejected.
@@ -168,12 +175,12 @@ fn grow_schema_back_fills_na_on_new_field() {
     assert_eq!(b.nrow, 2);
     assert_eq!(b.columns.len(), 2, "'b' added");
     match &b.columns[0] {
-        ColumnBuffer::Integer(v) => assert_eq!(v, &vec![1, 2]),
+        ColumnBuffer::Integer(v) => assert_eq!(v.values, [1, 2]),
         _ => panic!("expected Integer for 'a'"),
     }
     // Column 'b' was allocated on row 1; row 0 back-filled to NA_INTEGER.
     match &b.columns[1] {
-        ColumnBuffer::Integer(v) => assert_eq!(v, &vec![i32::MIN, 3]),
+        ColumnBuffer::Integer(v) => assert_eq!(v.values, [i32::MIN, 3]),
         _ => panic!("expected Integer for 'b'"),
     }
 }
@@ -202,7 +209,7 @@ fn grow_schema_combined_with_with_schema() {
     assert_eq!(schema.fields[1].name, "c");
     assert_eq!(schema.fields[1].col_type, ColumnType::Integer);
     match &b.columns[1] {
-        ColumnBuffer::Integer(v) => assert_eq!(v, &vec![i32::MIN, 99]),
+        ColumnBuffer::Integer(v) => assert_eq!(v.values, [i32::MIN, 99]),
         _ => panic!("expected Integer for 'c'"),
     }
 }
@@ -327,8 +334,10 @@ fn grow_schema_absorbs_nested_fields_like_union() {
     assert_eq!(b.columns.len(), union_cols.len());
     for (i, (grown, union)) in b.columns.iter().zip(&union_cols).enumerate() {
         match (grown, union) {
-            (ColumnBuffer::Integer(x), ColumnBuffer::Integer(y))
-            | (ColumnBuffer::Logical(x), ColumnBuffer::Logical(y)) => {
+            (ColumnBuffer::Integer(x), ColumnBuffer::Integer(y)) => {
+                assert_eq!(x, y, "column {i}")
+            }
+            (ColumnBuffer::Logical(x), ColumnBuffer::Logical(y)) => {
                 assert_eq!(x, y, "column {i}")
             }
             (ColumnBuffer::Real(x), ColumnBuffer::Real(y)) => assert!(
@@ -458,9 +467,13 @@ fn par_build_equivalent_to_sequential() {
     // in order.
     match &par_cols[0] {
         ColumnBuffer::Integer(v) => {
-            assert_eq!(v.len(), 5_000);
+            assert_eq!(v.values.len(), 5_000);
+            assert_eq!(v.minima.capacity(), 0);
             assert!(
-                v.iter().enumerate().all(|(i, &x)| x == i as i32),
+                v.values
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &x)| Ok(x) == i32::try_from(i)),
                 "id column not in row order after merge"
             );
         }
@@ -737,10 +750,10 @@ fn par_growing_resolves_none_window_against_late_typed_probe() {
     match &cols[1] {
         ColumnBuffer::Integer(v) => {
             assert!(
-                v[..3_999].iter().all(|&x| x == i32::MIN),
+                v.values[..3_999].iter().all(|&x| x == i32::MIN),
                 "expected NA prefix"
             );
-            assert_eq!(v[3_999], 7);
+            assert_eq!(v.values[3_999], 7);
         }
         _ => panic!("expected integer `maybe` column"),
     }
@@ -801,8 +814,8 @@ fn par_growing_type_clash_first_seen_wins() {
     columns_eq(&par_cols, &seq_cols);
     match &par_cols[0] {
         ColumnBuffer::Integer(v) => {
-            assert_eq!(v[0], 0);
-            assert_eq!(v[3_999], i32::MIN, "string cell must coerce to NA");
+            assert_eq!(v.values[0], 0);
+            assert_eq!(v.values[3_999], i32::MIN, "string cell must coerce to NA");
         }
         _ => panic!("expected integer column"),
     }
