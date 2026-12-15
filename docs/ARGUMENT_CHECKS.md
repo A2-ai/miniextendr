@@ -98,6 +98,11 @@ time. If `is.na` returns `FALSE` and `length` returns 1, 1, then 2, the
 current guards reject the length. Reusing the first result would accept
 it. Keep those dispatched tests in order even when sharing `is.null`.
 
+An optional `AsNumeric` or `AsInteger` without additional checks accepts
+a logical scalar by construction. For an unclassed input the storage
+and length tests therefore cover plain `NA` too. Classed inputs retain
+both missing-value tests and all method calls in their original order.
+
 For `H` class hints, test the required class once on success
 instead of `H + 1` times. Only on failure try the hints in declaration
 order. A value carrying both a required and a hinted class passes.
