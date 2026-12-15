@@ -407,9 +407,12 @@ impl List {
 
     /// Set class = `"data.frame"` using a cached class STRSXP.
     ///
-    /// Equivalent to `set_class_str(&["data.frame"])` but avoids allocation.
+    /// Reuses the same class vector after the first call.
     #[inline]
     pub fn set_data_frame_class(self) -> Self {
+        // SAFETY: R's main thread. The first call initializes the cache
+        // before set_class takes its own temporary roots.
+        let _self_guard = unsafe { OwnedProtect::new(self.0) };
         self.0
             .set_class(crate::cached_class::data_frame_class_sexp());
         self
@@ -1332,11 +1335,6 @@ impl List {
     /// Equivalent to [`Self::from_raw_pairs`]`(vec![])`, but avoids the
     /// `Vec<(&str, SEXP)>` type annotation that Rust requires at empty-vector
     /// callsites where type inference cannot resolve the element type.
-    ///
-    /// Codegen paths that emit an empty `from_raw_pairs` call (e.g. unit-variant
-    /// partitions in `#[derive(DataFrameRow)]`) use this helper so that a future
-    /// signature change to `from_raw_pairs` only needs to be updated in one
-    /// place.
     #[must_use]
     pub fn from_raw_pairs_empty() -> Self {
         // SAFETY: there are no input values to root.

@@ -90,7 +90,7 @@ impl ListAccumulator {
     /// A [`SEXP`] converts to itself: a fresh, unrooted value can be pushed,
     /// since the accumulator roots it before anything allocates.
     pub fn push(&mut self, value: impl IntoR) {
-        self.insert(value.into_sexp(), None);
+        self.insert(value.into_sexp(), SEXP::blank_string);
     }
 
     /// Convert `value` and append it under `name`.
@@ -101,12 +101,22 @@ impl ListAccumulator {
             self.names.is_some(),
             "`push_named` on a ListAccumulator without names: make it with `named`"
         );
-        self.insert(value.into_sexp(), Some(name));
+        self.insert(value.into_sexp(), || SEXP::charsxp(name));
+    }
+
+    /// Append a generated column under a literal name, even when other
+    /// columns' names and positions depend on the input rows.
+    #[doc(hidden)]
+    #[inline]
+    pub fn push_static(&mut self, names: &'static super::StaticStrings, index: usize, value: SEXP) {
+        assert!(self.names.is_some());
+        // The first lookup can allocate. Do it only after storing the column.
+        self.insert(value, || names.element(index));
     }
 
     /// Store `sexp` as the next value, growing the list first when it is full.
     #[inline]
-    fn insert(&mut self, sexp: SEXP, name: Option<&str>) {
+    fn insert(&mut self, sexp: SEXP, name: impl FnOnce() -> SEXP) {
         if self.len == self.capacity {
             self.grow(sexp);
         }
@@ -116,8 +126,7 @@ impl ListAccumulator {
         if let Some(names) = &self.names {
             // Every slot is set: growth fills the new ones with `NA`. Making
             // the CHARSXP allocates, with the value already in the list.
-            let name = name.map_or_else(SEXP::blank_string, SEXP::charsxp);
-            names.set_string_elt(index, name);
+            names.set_string_elt(index, name());
         }
         self.len += 1;
     }

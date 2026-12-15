@@ -648,12 +648,15 @@ before allocating again. Keep any existing R values used by later entries
 rooted throughout the call.
 
 The framework's own builders keep the stack bounded whatever the length.
-`List::from_pairs` / `from_values` and `IntoList` for `Vec`, sets and maps
-store each value in the list as it is made; `DataFrame::builder()` stores each
-column in the frame's list as it is allocated; serde data-frame list columns root
-their cells in a `ProtectPool`; `AsNamedList`, `RValue::List`, the serde
-serializers and `#[derive(DataFrameRow)]` protect through a scope, which holds
-at most 64 entries.
+`List::from_pairs`, `List::from_values` and `IntoList` for vectors, sets and
+maps store each value in the list as it is made. `DataFrame::builder()`
+stores each column in the frame's list as it is allocated.
+`#[derive(DataFrameRow)]` fills a fixed-size list for known columns and
+uses a named `ListAccumulator` for runtime widths. While flattening a nested
+frame, one scope roots the source until the parent owns its columns.
+Serde data-frame list columns root their cells in a `ProtectPool`.
+`AsNamedList`, `RValue::List` and the serde serializers protect through
+a scope, which holds at most 64 stack entries.
 
 ## Refcount Arenas
 
