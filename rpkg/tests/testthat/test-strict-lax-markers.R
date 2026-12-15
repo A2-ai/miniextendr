@@ -241,6 +241,21 @@ test_that("strict readers read a classed whole-number double like a plain one", 
   expect_match(conditionMessage(err), "precision loss (elements 1, 3)", fixed = TRUE)
 })
 
+test_that("strict vector readers refuse factor codes without the R guards", {
+  readers <- list(
+    C_miniextendr_policy_batch,
+    C_miniextendr_policy_optional_vec,
+    C_miniextendr_policy_elements,
+    C_miniextendr_policy_optional_elements
+  )
+  for (reader in readers) {
+    value <- .Call(reader, quote(f()), factor(c("a", "b")))
+    expect_s3_class(value, "rust_condition_value")
+    expect_identical(value$kind, "conversion")
+    expect_match(value$error, "got a factor", fixed = TRUE)
+  }
+})
+
 test_that("method policies apply by Rust name, including renamed trait parameters", {
   probe <- PolicyProbe$new()
   expect_identical(probe$add(2, 3), 5L)

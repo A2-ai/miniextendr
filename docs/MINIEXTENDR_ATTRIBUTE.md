@@ -788,8 +788,8 @@ before Rust runs, so these failures are reported after later arguments are
 evaluated: `f(c(1, 2.5), stop("later"))` reports `later`. An outer
 marker's R guards can reject non-numeric objects, fractional and negative
 inputs before later arguments are evaluated, but report one rule at a
-time. An element marker also refuses integer factor codes in Rust even
-when R preconditions are disabled. See
+time. Both markers also refuse factor codes in Rust, even when R
+preconditions are disabled. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
 In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
