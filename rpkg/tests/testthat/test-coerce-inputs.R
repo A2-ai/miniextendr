@@ -38,10 +38,9 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(int_scalar(x), 3L, info = typeof(x))
   expect_identical(int_scalar(TRUE), 1L)
   expect_identical(int_scalar(-2), -2L)
-  # The R wrapper checks storage and length. Rust rejects precision loss.
+  # The R gate names the widened domain and rejects what Rust would reject.
   err <- expect_error(int_scalar(3.5))
-  expect_identical(conditionMessage(err), "'x' must be a single whole number: precision loss")
-  expect_identical(err$rust_type, "i32")
+  expect_match(conditionMessage(err), "must be integer or whole-number numeric", fixed = TRUE)
   # A scalar i32 cannot carry NA, so every NA stays an error, as without coerce.
   for (x in list(NA_integer_, NA_real_, NA, 2^31, Inf, "3", c(1, 2))) expect_error(int_scalar(x))
 
@@ -128,11 +127,11 @@ test_that("coerced Option<i32> widens and reads NULL and every NA as None", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(fun(x), 3L, info = typeof(x))
   expect_identical(fun(TRUE), 1L)
   for (x in list(NULL, NA_integer_, NA_real_, NA)) expect_identical(fun(x), NA_integer_)
-  # NULL and NA keep their optional treatment. A fractional value reaches Rust.
+  # The R gate is the scalar's widened check behind is.null().
   err <- expect_error(fun(3.5))
   expect_identical(
     conditionMessage(err),
-    "'x' must be NULL or a single whole number: precision loss"
+    "'x' must be NULL or integer or whole-number numeric"
   )
   for (x in list("3", c(1L, 2L), integer(), 2^31, Inf, NaN)) expect_error(fun(x))
   # Without the gate, the Rust conversion refuses the same values.
@@ -358,4 +357,37 @@ test_that("strict retains precedence over coerce", {
     expect_error(fun(TRUE))
     expect_error(fun(as.raw(1)))
   }
+})
+
+test_that("a fractional first argument refuses before forcing another expression", {
+  f <- miniextendr:::test_per_arg_coerce_vec
+  ran <- FALSE
+  err <- tryCatch(f(c(1, 2.5), {
+    ran <- TRUE
+    stop("later")
+  }), error = identity)
+  expect_false(ran)
+  expect_identical(err$param, "x")
+  expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
+  # Integrality still precedes the unsigned sign check and the scalar length check.
+  expect_identical(conditionMessage(expect_error(f(c(2.5, -1), 1L))), conditionMessage(err))
+  scalar <- coerce_input_fixture("scalar", "i32")
+  expect_identical(conditionMessage(expect_error(scalar(c(1.5, 2)))), conditionMessage(err))
+})
+
+test_that("wide integer vectors keep R methods for classed input", {
+  f <- coerce_input_fixture("vector", "i32")
+  expect_error(f(as.Date("1970-01-02")), "whole-number numeric", fixed = TRUE)
+  expect_identical(f(structure(1L, class = "Date")), 1L)
+  methods <- new.env(parent = environment(f))
+  methods$trunc.mx_fraction <- function(x, ...) stop("class trunc")
+  methods$Ops.mx_unequal <- function(e1, e2) FALSE
+  environment(f) <- methods
+  expect_error(f(structure(1, class = "mx_fraction")), "class trunc", fixed = TRUE)
+  expect_error(f(structure(1, class = "mx_unequal")), "whole-number numeric", fixed = TRUE)
+  # Plain inputs skip the allocating R scan. Rust reports both bad positions.
+  methods$trunc <- function(x) stop("unexpected scan")
+  expect_identical(f(c(1, 2)), 1:2)
+  err <- expect_error(f(c(1.5, 2, 3.5)))
+  expect_identical(err$index, c(1L, 3L))
 })

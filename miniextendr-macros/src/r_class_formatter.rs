@@ -341,6 +341,7 @@ pub(crate) fn build_method_precondition_checks(
     let formals = crate::r_wrapper_builder::Formals::from_param_attrs(per_param);
     let opts = crate::r_preconditions::PreconditionOptions {
         coerce_all,
+        defer_integer_scan: false,
         conversions: per_param
             .iter()
             .filter(|(_, attrs)| attrs.conversion.is_set())

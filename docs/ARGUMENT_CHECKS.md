@@ -3,7 +3,7 @@
 [Issue #1661](https://github.com/A2-ai/miniextendr/issues/1661) aims to
 avoid checking the same input twice. A generated R check also determines
 when an argument is evaluated and which class methods run. Preserve both
-behaviors. The optimizations below are proposals. The
+behaviors. The two optimizations below are implemented. The
 [current controls](FEATURE_DEFAULTS.md#no-preconditions-default) still apply.
 
 ## What callers can rely on
@@ -48,7 +48,7 @@ accept a whole double for an owned integer. A borrowed integer slice still
 needs integer storage. Reject factors as integers. Preserve the distinction
 between omission, `NULL`, plain `NA`, typed missing values and `NaN`.
 
-## Two independent proposals
+## Two independent optimizations
 
 [PR #2818](https://github.com/A2-ai/miniextendr/pull/2818) targets one
 expensive scan. Consider a standalone function with a generated native
@@ -215,7 +215,7 @@ The [historical benchmark](../miniextendr-bench/BENCH_RESULTS_2026-09-29-precond
 on `1b2b4a1e` measured a coerced `Vec<i32>` of ten million whole doubles
 at 52.1 ms with guards and 11.0 ms under `no_preconditions`. R allocated
 190.7 MB versus 0 B. Both paths still allocate the Rust vector. The
-proposed wrapper still runs the storage and object tests. Measure its
+wrapper that defers the scan still runs the storage and object tests. Measure its
 cost separately on plain, classed and fresh ALTREP inputs.
 
 For a quick comparison, 20,000 calls per expression with `bench::mark`
