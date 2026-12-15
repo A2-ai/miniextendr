@@ -33,6 +33,24 @@ that only native conversion can detect still occurs after argument
 evaluation. Moving that conversion ahead of other R checks would also
 change which error wins.
 
+**The `Strict` element marker reports bad elements after evaluation.**
+`Vec<Strict<i64>>` and `Vec<Strict<Option<i64>>>` (also `u64`, `isize` and
+`usize`) exist to report every failing element in one error
+([#2830](https://github.com/A2-ai/miniextendr/issues/2830)). For a plain
+integer or double vector the wrapper checks only the storage. Rust then
+reports fractional, negative, out-of-range and disallowed `NA` elements
+together, with their positions. By then R has evaluated every argument:
+`f(c(1, 2.5), stop("later"))` reports `later`, and a failed check on a
+later argument also comes first. Everything else stops the wrapper before
+later arguments are evaluated: character, logical or raw storage, a factor
+(`is.integer` is `FALSE` for one), and an object that fails R's rules. A
+double object must pass `is.numeric`, so a `Date`, `POSIXct` or `difftime`
+is refused, and its whole-number test dispatches the class's `is.na`,
+`trunc` and comparison methods. When the first refusal must stop the
+wrapper, use the outer marker `Strict<Vec<i64>>`. In a function with more
+than one argument its R guard refuses a fractional element, and a
+negative one for an unsigned type, before later arguments are evaluated.
+
 **Objects keep R's rules.** A `length` method can report 2 or `NA` for
 one integer. Both must fail the length check above. If it reports 1 for
 two integers, Rust must still reject the physical length. A date such as

@@ -1542,12 +1542,19 @@ pub fn build_precondition_checks(
             if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
                 let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
                 let mut type_assertions = if conversion.strict_elements {
-                    // The marker's reader reports fractional, negative, NA
-                    // and out-of-range values together. Only check storage here.
+                    // The marker's reader reports a plain vector's fractional,
+                    // negative, NA and out-of-range values together, after
+                    // every argument is evaluated, so check only its storage.
+                    // A double object keeps R's rules: `is.numeric` and the
+                    // whole-number test with the class's methods (#2830).
                     vec![RAssertion::new(
                         &r_name,
                         "must be integer or whole-number numeric",
-                        format!("is.integer({r_name}) || is.double({r_name})"),
+                        format!(
+                            "is.integer({r_name}) || (is.double({r_name}) && \
+                             is.numeric({r_name}) && (!is.object({r_name}) || \
+                             all(is.na({r_name}) | {r_name} == trunc({r_name}))))"
+                        ),
                     )]
                 } else {
                     if conversion.coerce(opts.coerce_all) {

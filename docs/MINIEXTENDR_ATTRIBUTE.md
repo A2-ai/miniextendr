@@ -777,12 +777,21 @@ message are the same as for `Strict<Vec<i64>>` and `Strict<Vec<Option<i64>>>`.
 Spell the marker in the generated signature so the macro can check it
 against parameter attributes. A type alias would hide that choice.
 
-For marked elements the R wrapper checks integer or double storage and
-lets Rust collect all failing positions. This way a fractional value,
-an out-of-range value and a disallowed `NA` can appear in the same error.
-An outer marker's R guards can reject fractional or negative inputs
-before the Rust conversion. An element marker also refuses integer factor
-codes in Rust even when R preconditions are disabled.
+For marked elements of a plain integer or double vector the R wrapper
+checks only the storage and lets Rust collect all failing positions. This
+way a fractional value, a negative or out-of-range value and a disallowed
+`NA` appear in the same error. R evaluates every argument before Rust
+runs, so these failures are reported after later arguments are evaluated:
+`f(c(1, 2.5), stop("later"))` reports `later`. The wrapper still stops
+before later arguments for character, logical or raw storage, for a factor
+and for an object that fails R's rules. A double object must pass
+`is.numeric()`, so a `Date`, `POSIXct` or `difftime` is refused, and whole
+numbers are tested with the class's own `is.na`, `trunc` and comparison
+methods. An outer marker's R guards can reject fractional or negative
+inputs before later arguments are evaluated, but report one rule at a
+time. An element marker also refuses integer factor codes in Rust even
+when R preconditions are disabled. See
+[what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
 In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
 and `SEXP::try_from(values)?` to write on R's main thread. Both return

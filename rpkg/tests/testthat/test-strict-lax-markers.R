@@ -104,6 +104,89 @@ test_that("checked element returns batch range and NA-sentinel collisions", {
   expect_error(policy_direct_optional(rep(3e9, 12)), "and 2 more")
 })
 
+test_that("strict elements refuse storage before later arguments are evaluated", {
+  for (x in list(c("1", "2"), TRUE, as.raw(1))) {
+    ran <- FALSE
+    err <- tryCatch(policy_elements_then(x, {
+      ran <- TRUE
+      1L
+    }), error = identity)
+    expect_false(ran)
+    expect_identical(err$param, "x")
+    expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
+  }
+})
+
+test_that("strict elements of a plain vector are reported after later arguments", {
+  ran <- FALSE
+  err <- tryCatch(policy_elements_then(c(1, 2.5, NA, 1e30), {
+    ran <- TRUE
+    1L
+  }), error = identity)
+  expect_true(ran)
+  expect_identical(err$param, "x")
+  expect_identical(err$kind, "conversion")
+  expect_identical(err$rust_type, "Vec<i64>")
+  expect_match(
+    conditionMessage(err),
+    "precision loss .*2.*NA is not allowed .*3.*value out of range .*4"
+  )
+  # A refusal of a later argument comes first.
+  expect_identical(conditionMessage(expect_error(policy_elements_then(c(1, 2.5), stop("later")))), "later")
+  expect_error(policy_elements_then(c(1, 2.5), 1), "'y' must be integer", fixed = TRUE)
+  expect_identical(policy_elements_then(c(1, 2), 3L), 6L)
+})
+
+test_that("strict elements keep R's rules for objects", {
+  times <- list(
+    as.Date("2024-01-01"),
+    as.POSIXct("2024-01-01", tz = "UTC"),
+    as.difftime(3, units = "secs")
+  )
+  for (x in times) {
+    for (f in list(policy_elements, policy_optional_elements, policy_batch)) {
+      expect_error(f(x), "'x' must be integer or whole-number numeric", fixed = TRUE)
+    }
+  }
+  probe <- PolicyProbe$new()
+  expect_error(
+    probe$checked_elements(as.Date("2024-01-01")),
+    "'wide.values' must be integer or whole-number numeric",
+    fixed = TRUE
+  )
+  # `is.integer()` is FALSE for a factor.
+  expect_error(policy_elements(factor("a")), "'x' must be integer or whole-number numeric", fixed = TRUE)
+
+  f <- policy_elements
+  g <- policy_elements_then
+  methods <- new.env(parent = environment(f))
+  methods$is.numeric.mx_not_number <- function(x) FALSE
+  methods$trunc.mx_fraction <- function(x, ...) stop("class trunc")
+  environment(f) <- methods
+  environment(g) <- methods
+  expect_error(f(structure(c(1, 2), class = "mx_not_number")), "whole-number numeric", fixed = TRUE)
+  expect_error(f(structure(1, class = "mx_fraction")), "class trunc", fixed = TRUE)
+  # Integer storage passes before any method runs.
+  expect_identical(f(structure(1:2, class = "mx_not_number")), 1:2)
+  expect_identical(f(structure(c(1, 2), class = "mx_number")), 1:2)
+  expect_identical(
+    policy_optional_elements(structure(c(1, NA), class = "mx_number")),
+    c(1L, NA_integer_)
+  )
+  # A fractional object is refused in R, before later arguments.
+  ran <- FALSE
+  err <- tryCatch(g(structure(c(1, 2.5), class = "mx_number"), {
+    ran <- TRUE
+    1L
+  }), error = identity)
+  expect_false(ran)
+  expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
+  # A plain vector skips the allocating R scan.
+  methods$trunc <- function(x) stop("unexpected scan")
+  expect_identical(f(c(1, 2)), 1:2)
+  expect_error(f(c(1.5, 2, 3.5)), "precision loss .*1.*3")
+})
+
 test_that("method policies apply by Rust name, including renamed trait parameters", {
   probe <- PolicyProbe$new()
   expect_identical(probe$add(2, 3), 5L)
