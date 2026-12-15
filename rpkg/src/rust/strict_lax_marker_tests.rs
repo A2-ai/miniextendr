@@ -51,6 +51,13 @@ pub fn policy_elements(x: Vec<Strict<i64>>) -> Vec<Strict<i64>> {
     x
 }
 
+// A later argument shows which element failures stop the wrapper before it
+// is evaluated (#2830).
+#[miniextendr(noexport)]
+pub fn policy_elements_then(x: Vec<Strict<i64>>, y: i32) -> i64 {
+    x.iter().map(|v| **v).sum::<i64>() + i64::from(y)
+}
+
 #[miniextendr(noexport, no_strict, coerce)]
 pub fn policy_optional_elements(x: Vec<Strict<Option<u64>>>) -> Vec<Strict<Option<u64>>> {
     x

@@ -322,6 +322,41 @@ fn build_checks_coerced_param_preserves_whole_number_check() {
     assert!(joined.contains("trunc(x)"));
 }
 
+/// The `Strict` element marker's guard is the storage test alone, without
+/// `isTRUE()`: neither predicate dispatches. The batched Rust reader checks
+/// the elements and R's `is.numeric()` for a double object, so the guard
+/// has no class test and no scan, with one argument or several, signed or
+/// unsigned, optional or not, under `coerce` too (#2830, #2834).
+#[test]
+fn strict_elements_check_storage_only() {
+    let expected = "if (!(is.integer(x) || is.double(x))) \
+                    .miniextendr_arg_error(\"x\", \"must be integer or whole-number numeric\")";
+    for (sig, defer, coerce_all) in [
+        ("fn f(x: Vec<i64>)", true, false),
+        ("fn f(x: Vec<i64>, y: i32)", false, false),
+        ("fn f(x: Vec<Option<u64>>)", true, true),
+        ("fn f(x: Vec<usize>, y: i32)", false, false),
+    ] {
+        let sig: syn::Signature = syn::parse_str(sig).unwrap();
+        let syn::FnArg::Typed(x) = &sig.inputs[0] else {
+            unreachable!()
+        };
+        let mut conversion = crate::conversion_policy::Conversion::default();
+        conversion
+            .merge_markers(&[crate::type_inspect::ParamMarker::StrictElements], &x.ty)
+            .unwrap();
+        let opts = PreconditionOptions {
+            coerce_all,
+            defer_integer_scan: defer,
+            conversions: [("x".to_string(), conversion)].into_iter().collect(),
+            ..Default::default()
+        };
+        let guards = build_precondition_checks(&sig.inputs, &HashSet::new(), &opts).guards(None);
+        let on_x: Vec<_> = guards.iter().filter(|g| g.contains("(\"x\"")).collect();
+        assert_eq!(on_x, [expected], "{}", quote::quote!(#sig));
+    }
+}
+
 /// Every check is one guard raising the shared argument error (#1591):
 /// the wrapper's own call by default, the captured `.mx_call` under
 /// `call = caller` (#1548). The requirement leaves out the parameter name,

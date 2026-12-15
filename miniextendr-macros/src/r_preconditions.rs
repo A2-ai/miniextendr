@@ -54,8 +54,9 @@ struct RAssertion {
     requirement: String,
     /// R expression that must evaluate to `TRUE` for the check to pass.
     condition: String,
-    /// A single base type predicate (`is.integer`, `is.list`, etc.) already
-    /// returns exactly one nonmissing logical. All other checks use `isTRUE`.
+    /// Base type predicates (`is.integer`, `is.list`, etc.), alone or joined
+    /// by `||`, already return exactly one nonmissing logical. All other
+    /// checks use `isTRUE`.
     type_predicate: bool,
     /// The author's own condition message (`message = "..."` on `inherits` /
     /// `not_inherits` / `no_na`; an `inherits` message also on the
@@ -85,11 +86,22 @@ impl RAssertion {
         }
     }
 
-    /// A built-in storage test, shared by scalar and vector arguments.
-    fn type_predicate(param: &str, requirement: impl Into<String>, r_type: &str) -> Self {
+    /// A built-in storage test, shared by scalar and vector arguments:
+    /// `is.integer(x)`, or for several types their disjunction in
+    /// parentheses, so the guard's `!` negates all of it:
+    /// `(is.integer(x) || is.double(x))`.
+    fn type_predicate(param: &str, requirement: impl Into<String>, r_types: &[&str]) -> Self {
+        let tests: Vec<String> = r_types
+            .iter()
+            .map(|r_type| format!("is.{r_type}({param})"))
+            .collect();
+        let condition = match tests.as_slice() {
+            [test] => test.clone(),
+            _ => format!("({})", tests.join(" || ")),
+        };
         Self {
             type_predicate: true,
-            ..Self::new(param, requirement, format!("is.{r_type}({param})"))
+            ..Self::new(param, requirement, condition)
         }
     }
 
@@ -110,7 +122,7 @@ impl RAssertion {
     }
 
     /// Format as a guard that raises an argument error on failure:
-    /// Test a base type predicate directly. Other conditions use `isTRUE`
+    /// Test base type predicates directly. Other conditions use `isTRUE`
     /// so `NA` and nonscalar results still raise the argument error.
     ///
     /// `call` is the call the error is attributed to. `None` leaves the
@@ -909,7 +921,7 @@ impl RTypeCheck {
                 ),
             ],
             RTypeCheck::Scalar(r_type) => vec![
-                RAssertion::type_predicate(param, format!("must be {r_type}"), r_type),
+                RAssertion::type_predicate(param, format!("must be {r_type}"), &[*r_type]),
                 length_one(),
             ],
             RTypeCheck::VectorNumeric => vec![RAssertion::new(
@@ -920,7 +932,7 @@ impl RTypeCheck {
             RTypeCheck::VectorIntegerStrict => vec![RAssertion::type_predicate(
                 param,
                 "must be an integer vector",
-                "integer",
+                &["integer"],
             )],
             RTypeCheck::VectorIntegerWide => vec![wide_integer_assertion(param, false)],
             RTypeCheck::VectorNonNegIntegerWide => vec![
@@ -937,7 +949,7 @@ impl RTypeCheck {
             RTypeCheck::Vector(r_type) => vec![RAssertion::type_predicate(
                 param,
                 format!("must be {r_type}"),
-                r_type,
+                &[*r_type],
             )],
             RTypeCheck::ScalarNumericOrText | RTypeCheck::ScalarIntegerOrText => vec![
                 RAssertion::new(
@@ -968,11 +980,15 @@ impl RTypeCheck {
                     .map(|a| a.nullable(skip))
                     .collect()
             }
-            RTypeCheck::List => vec![RAssertion::type_predicate(param, "must be a list", "list")],
+            RTypeCheck::List => vec![RAssertion::type_predicate(
+                param,
+                "must be a list",
+                &["list"],
+            )],
             RTypeCheck::Function => vec![RAssertion::type_predicate(
                 param,
                 "must be a function",
-                "function",
+                &["function"],
             )],
         }
     }
@@ -1561,12 +1577,15 @@ pub fn build_precondition_checks(
             if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
                 let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
                 let mut type_assertions = if conversion.strict_elements {
-                    // The marker's reader reports fractional, negative, NA
-                    // and out-of-range values together. Only check storage here.
-                    vec![RAssertion::new(
+                    // Only the storage, and without `isTRUE()`: neither
+                    // predicate dispatches. The marker's reader checks the
+                    // rest after every argument is evaluated: each element,
+                    // reported together with its position, and R's
+                    // `is.numeric()` for a double object (#2830, #2834).
+                    vec![RAssertion::type_predicate(
                         &r_name,
                         "must be integer or whole-number numeric",
-                        format!("is.integer({r_name}) || is.double({r_name})"),
+                        &["integer", "double"],
                     )]
                 } else {
                     if conversion.coerce(opts.coerce_all) {

@@ -62,7 +62,14 @@ my_func(as.raw(1))  # OK → 1i64
 ```
 
 **Strict mode:** Only accepts INTSXP and REALSXP. Rejects RAWSXP and LGLSXP.
-REALSXP values must be whole numbers in range.
+REALSXP values must be whole numbers in range. A double that is an R object
+is read only when R's own `is.numeric()` returns `TRUE`, so a `Date`,
+`POSIXct` or `difftime` is refused; the reader asks R only for an object.
+For the element marker `Vec<Strict<T>>` the R wrapper checks only the
+storage, `is.integer(x) || is.double(x)`, before later arguments are
+evaluated. The element values and this class rule are checked by the
+reader, after every argument is evaluated. The other strict parameters'
+R guards test `is.numeric()` too, so they refuse such an object first.
 
 ```r
 # Strict: only numeric types accepted
@@ -132,6 +139,7 @@ reports every failing element at once, with R's 1-based positions:
 ```text
 'count' must be a single whole number: got logical
 'ids' must be integer or whole-number numeric: precision loss (elements 2, 4); NA is not allowed (element 3)
+'ids' must be integer or whole-number numeric: got an object of class "Date"
 ```
 
 A **return value** that does not fit an R integer is a panic (`kind =

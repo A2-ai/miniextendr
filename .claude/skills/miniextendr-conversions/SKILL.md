@@ -75,7 +75,8 @@ Large integer types (`i64`, `u64`, `isize`, `usize`) are restricted to
 `INTSXP` and `REALSXP` only; `RAWSXP` and `LGLSXP` are rejected. On output,
 values that do not fit in i32 cause a panic (which becomes an R error via the
 framework's error transport) instead of silently widening to `REALSXP`. Strict
-mode is implemented in `miniextendr-api/src/strict.rs`.
+mode is implemented in `miniextendr-api/src/strict.rs`. Its readers read a
+double object (a `Date`, say) only when R's `is.numeric()` returns `TRUE`.
 
 ### NA handling
 
