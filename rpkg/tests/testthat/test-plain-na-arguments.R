@@ -59,7 +59,10 @@ test_that("each optional scalar check dispatches length and is.na on a classed l
     .env = globalenv()
   )
   x <- structure(TRUE, class = "mx_guard_flag")
-  for (name in c("plain_na_bool", "plain_na_bool_nullable")) {
+  for (name in c(
+    "plain_na_bool", "plain_na_bool_nullable",
+    "test_as_numeric_opt", "test_as_integer_opt"
+  )) {
     events <- character()
     f <- fixture(name)
     e <- caught(f(x))
@@ -70,6 +73,20 @@ test_that("each optional scalar check dispatches length and is.na on a classed l
     expect_identical(conditionMessage(e), "'x' must be NULL or have length 1")
     expect_identical(conditionCall(e), quote(f(x)))
     expect_null(e$rust_type)
+  }
+})
+
+test_that("optional numeric markers accept plain NA and check logical length", {
+  for (name in c("test_as_numeric_opt", "test_as_integer_opt")) {
+    f <- fixture(name)
+    expect_identical(f(NA), f(NULL))
+    expect_identical(f(TRUE), f(1))
+    for (x in list(logical(0), c(NA, NA))) {
+      e <- caught(f(x))
+      expect_identical(conditionMessage(e), "'x' must be NULL or have length 1")
+      expect_identical(conditionCall(e), quote(f(x)))
+      expect_null(e$rust_type)
+    }
   }
 })
 
