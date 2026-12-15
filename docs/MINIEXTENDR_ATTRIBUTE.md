@@ -653,7 +653,7 @@ as the most specific spelling says (#1566):
 | Rank | Keeps | Drops | Where |
 |------|-------|-------|-------|
 | 1 | `n: Checked<T>` | `n: Unchecked<T>` | a parameter of a function or inherent-impl method |
-| 1 | `#[miniextendr(preconditions)] n: T` | `#[miniextendr(no_preconditions)] n: T` | a function parameter |
+| 1 | `#[miniextendr(preconditions)] n: T` | `#[miniextendr(no_preconditions)] n: T` | a function or impl method parameter |
 | 1 | `preconditions(n, m)` | `no_preconditions(n)` | a method attribute (inherent and trait impls) |
 | 2 | `preconditions` (or `= true`) | `no_preconditions` (or `= true`) | the function attribute; bare on a method |
 | 3 | `preconditions` | `no_preconditions` | the impl-block attribute (trait impls too) |
@@ -791,13 +791,13 @@ and counts further failures. A generated argument error also includes the
 parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
 and `Strict<Option<T>>` for individual values.
 
-**Parameter grammar (#1338).** A boolean per-parameter conversion policy is
-spelled as a bare identifier on a standalone function parameter
-(`#[miniextendr(strict)] x: i64`) and as a `key(param1, param2, ...)` list
-on a method (`#[miniextendr(strict(x, y), coerce(z))]`). Valued policies
-use `key = "..."` and `key(param = "...")` respectively. Use the Rust
-parameter names, even with `formal`. On a trait, put these options on the
-impl method. The trait's View passes R values to the implementation.
+**Parameter grammar (#1338).** A parameter of a function or impl method takes bare conversion flags,
+for example `#[miniextendr(strict)] x: i64`. A method can also name
+parameters in a list, for example `#[miniextendr(strict(x), coerce(y))]`.
+For values, use `key = "..."` on the parameter or `key(param = "...")`
+on the method. Use the Rust parameter names, even with `formal`. On a trait, put
+conversion policies on the impl method. The trait's View passes R values
+to the implementation.
 
 The marker and the parameter attribute have equal priority and must agree.
 Both override function or method flags. A method can override its impl's
@@ -814,7 +814,7 @@ so a hidden marker fails to compile.
 
 #### Parameter Attributes
 
-On a standalone function, put the options on the parameter. For example,
+Put the options on a function or impl method parameter. For example,
 the Rust function below exports `choose_mode(mode)` in R. The caller must
 supply `mode`, and R validates it against the two choices before calling Rust.
 
@@ -1038,8 +1038,32 @@ it for the R string literal: quotes, backslashes, newlines and other control
 characters, and non-ASCII text as `\u{..}` (R code in a package must be
 ASCII).
 
-On inherent and trait impls, put these options on the method and name
-the parameter. The spellings include `strict(p)`, `no_strict(p)`,
+You can also configure a parameter by name on an inherent or trait impl
+method. Use one location per parameter. Different parameters on the same
+method can use different locations. For example, these methods generate
+the same argument checks and defaults.
+
+```rust
+#[miniextendr(env)]
+impl Fit {
+    pub fn choose(&self, #[miniextendr(choices("fast", "safe"))] mode: String) -> String {
+        mode
+    }
+
+    #[miniextendr(choices(mode = "fast, safe"))]
+    pub fn choose_by_name(&self, mode: String) -> String {
+        mode
+    }
+}
+```
+
+On a trait declaration only `convert` applies to a parameter. Each impl
+inherits that conversion. Put R checks, defaults and other wrapper options
+on the impl. The R argument name still comes from the declaration.
+Trait impls accept literal `choices`. Use `match_arg` and `formal` on
+functions or inherent methods.
+
+The method-level spellings include `strict(p)`, `no_strict(p)`,
 `coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
 `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
@@ -1169,7 +1193,7 @@ matched, so `NULL` gets your message instead of becoming the first choice; see
 A parameter's R formal is its Rust name without leading underscores, so it
 can't be an R name with a `.` (`row.names`, `na.rm`, `conf.level`, `.data`).
 `formal = "..."` gives the parameter that name. It combines with the other
-parameter attributes, and an impl method spells it `formal(p = "...")`:
+parameter attributes. An inherent method also accepts `formal(p = "...")`.
 
 ```rust
 /// @param x A `fit`.
@@ -1603,7 +1627,7 @@ impl Person {
 | `r_post_checks = "..."` | Inject R code after checks |
 | `r_on_exit = "..."` | Register `on.exit()` cleanup |
 | `match_arg(p)` / `choices(p = "a, b")` | Validate `p` with `match.arg()` (see [Parameter Attributes](#parameter-attributes)) |
-| `match_arg_several_ok(p)` / `choices_several_ok(p = "a, b")` | Accept multiple choices for the named parameter. On a standalone function, put `several_ok` alongside `match_arg` or `choices(...)` on the parameter. |
+| `match_arg_several_ok(p)` / `choices_several_ok(p = "a, b")` | Accept multiple choices for the named parameter. For the inline spelling, put `several_ok` alongside `match_arg` or `choices(...)` on the parameter. |
 | `no_default(p, q)` | The R formals of the choice parameters `p` and `q` have no default ([Parameter Attributes](#parameter-attributes)) |
 | `inherits(p = "cls_a, cls_b")` | R check `inherits(p, c(...))` |
 | `inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |
@@ -1745,7 +1769,7 @@ three options describe the interface inherited by its implementations:
 |---|---|
 | `#[miniextendr(skip)]` | Leave this Rust method out of the vtable and R wrappers. |
 | `#[miniextendr(r_name = "size")]` | Name the method in R. An explicit `r_name` on an impl method overrides the inherited name. |
-| `#[miniextendr(convert(values))]` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
+| `#[miniextendr(convert(values))]` or `#[miniextendr(convert)] values: &Values` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
 
 **Constraints:**
 - Methods must take `&self` or `&mut self` (not `self` by value)

@@ -422,6 +422,10 @@ fn declaration_convert_is_checked_and_tagged() {
         #[miniextendr(convert(values))]
         fn total(&self, values: &Values) -> i32;
     });
+    let inline = tag(quote::quote! {
+        fn total(&self, #[miniextendr(convert)] values: &Values) -> i32;
+    });
+    assert_eq!(converted, inline);
     let borrowed = tag(quote::quote! {
         fn total(&self, values: &Values) -> i32;
     });

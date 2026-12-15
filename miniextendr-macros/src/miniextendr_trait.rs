@@ -381,6 +381,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
             method
                 .attrs
                 .retain(|attr| !attr.path().is_ident("miniextendr"));
+            crate::miniextendr_fn::strip_parameter_options(&mut method.sig);
             crate::trait_receiver::rewrite(&mut method.sig, method.default.as_mut());
         }
     }
@@ -530,6 +531,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
             // metadata does (`arg<i>` for a pattern), since the generated
             // wrappers pass each argument by name.
             let mut sig = method.sig.clone();
+            crate::miniextendr_fn::strip_parameter_options(&mut sig);
             for (arg, name) in sig
                 .inputs
                 .iter_mut()
@@ -1571,10 +1573,16 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             Ok(())
         })?;
     }
+    crate::miniextendr_fn::method_parameter_options(
+        &method.sig,
+        crate::miniextendr_fn::MethodKind::TraitDeclaration,
+        &mut per_param,
+        &mut std::collections::HashMap::new(),
+    )?;
     // `convert(p)` (#2110) names references the shims, the View and every
     // impl's wrapper convert through their own `TryFromSexp`, not borrow as
     // external values (#2134).
-    if !skip || convert_span.is_some() {
+    if !skip || !per_param.is_empty() || convert_span.is_some() {
         crate::miniextendr_fn::finalize_method_param_attrs(
             &mut per_param,
             &method.sig.inputs,
