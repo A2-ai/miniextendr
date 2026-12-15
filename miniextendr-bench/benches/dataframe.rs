@@ -245,3 +245,78 @@ mod row_construction {
     }
 }
 // endregion
+
+// region: Borrowed rows
+
+// Reuse the same input so string creation and allocating the source Vec
+// are outside the timed interval. Both conversions include R assembly.
+#[cfg(feature = "rayon")]
+mod borrowed {
+    use super::*;
+    use miniextendr_api::IntoDataFrame;
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn mixed(bencher: divan::Bencher, n: usize) {
+        let rows = make_mixed(n);
+        bencher.bench_local(|| rows.as_slice().into_dataframe().unwrap());
+    }
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn mixed_par(bencher: divan::Bencher, n: usize) {
+        let rows = make_mixed(n);
+        bencher.bench_local(|| rows.as_slice().into_dataframe_par().unwrap());
+    }
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn events(bencher: divan::Bencher, n: usize) {
+        let rows = make_events(n);
+        bencher.bench_local(|| (&rows).into_dataframe().unwrap());
+    }
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn events_par(bencher: divan::Bencher, n: usize) {
+        let rows = make_events(n);
+        bencher.bench_local(|| (&rows).into_dataframe_par().unwrap());
+    }
+
+    // Formatting conflicting columns does more Rust work per row than
+    // copying a reference. Repeat values to limit R string interning.
+    #[derive(DataFrameRow)]
+    #[dataframe(align, conflicts = "string", tag = "kind")]
+    enum Reading {
+        Numeric { value: f64, other: f64 },
+        Text { value: String, other: String },
+    }
+
+    fn readings(n: usize) -> Vec<Reading> {
+        (0..n)
+            .map(|i| {
+                if i % 5 == 0 {
+                    Reading::Text {
+                        value: "not measured".into(),
+                        other: "none".into(),
+                    }
+                } else {
+                    let v = (i % 257) as f64;
+                    Reading::Numeric {
+                        value: v.sqrt(),
+                        other: v.sin(),
+                    }
+                }
+            })
+            .collect()
+    }
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn formatted(bencher: divan::Bencher, n: usize) {
+        let rows = readings(n);
+        bencher.bench_local(|| rows.as_slice().into_dataframe().unwrap());
+    }
+
+    #[divan::bench(args = ROW_COUNTS)]
+    fn formatted_par(bencher: divan::Bencher, n: usize) {
+        let rows = readings(n);
+        bencher.bench_local(|| rows.as_slice().into_dataframe_par().unwrap());
+    }
+}
+// endregion

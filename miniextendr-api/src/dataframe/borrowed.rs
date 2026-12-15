@@ -2,14 +2,13 @@
 //!
 //! `#[derive(DataFrameRow)]` implements [`DataFrameRowBorrow`] on the row type
 //! next to [`DataFrameRowConvert`](super::DataFrameRowConvert). The generated
-//! fill walks the borrowed rows once into locals that have the companion's own
-//! column types, then runs the same column assembly code as the owned
-//! conversion, so both produce the same frame. `String` and `Option<String>`
-//! columns are written from `&str` (no `String` is cloned); every other value
-//! is cloned once into its column.
+//! fill walks the rows once and uses the owned conversion's column assembly.
+//! String payloads borrow the row's bytes, including expanded elements and
+//! map entries. Flattened rows run their own borrowed fill recursively.
 
 use super::{
-    BuiltDataFrame, DataFrame, DataFrameError, DataFrameShape, IntoDataFrame, IntoDataFrameSplit,
+    BuiltDataFrame, ColumnSource, DataFrame, DataFrameError, DataFrameShape, IntoDataFrame,
+    IntoDataFrameSplit,
 };
 use crate::SexpExt as _;
 use crate::list::List;
@@ -25,13 +24,13 @@ use crate::list::List;
 /// `&Vec<T>` below. Users call `rows.as_slice().into_dataframe()?` or
 /// `(&rows).into_dataframe()?`.
 ///
-/// The derive implements it only where the fill can run: every value the fill
-/// clones has a `Clone` type, each bound behind a higher-ranked binder so the
-/// impl simply does not apply when one fails. A row with a non-`Clone` field
-/// therefore still derives, and converts as an owned `Vec<Row>`; asking for
-/// its borrowed conversion names the field type that is not `Clone`. The
-/// message below is for a row type that does not derive `DataFrameRow`. It is
-/// not implemented by hand.
+/// The derive puts each bound behind a higher-ranked binder so the impl
+/// applies only where the borrowed fill can run. Flattened children use
+/// their own borrowed fill. A cloned cell lacking `Clone` still allows
+/// conversion from an owned `Vec<Row>`. Only the borrowed conversion
+/// reports that missing bound. The message below is for a row type that
+/// does not derive `DataFrameRow`. Use the derive to supply this trait
+/// and keep both fills in sync.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a `#[derive(DataFrameRow)]` row, so borrowed rows of it \
                have no data.frame conversion",
@@ -40,12 +39,63 @@ use crate::list::List;
 )]
 pub trait DataFrameRowBorrow: Sized {
     /// Build the `data.frame`-shaped column list of `rows` without consuming them.
-    fn rows_ref_into_column_list(rows: &[Self]) -> List;
+    ///
+    /// The top-level slice holds rows. Flattened columns hold references to
+    /// the original child rows, which need not be contiguous or `Clone`.
+    fn rows_ref_into_column_list(rows: &[impl std::borrow::Borrow<Self>]) -> List;
+
+    /// Fill the top-level columns in parallel when the row type permits it.
+    #[cfg(feature = "rayon")]
+    fn rows_ref_into_column_list_par(rows: &[Self]) -> List {
+        Self::rows_ref_into_column_list(rows)
+    }
+}
+
+// As in FromRowsParProbe, the derive selects this at the concrete row type.
+// A generic blanket impl of IntoDataFrame would always pick the fallback.
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub trait ParallelBorrowedRows: DataFrameRowBorrow {
+    fn fill_borrowed_parallel(rows: &[Self]) -> List;
+}
+
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub struct BorrowedRowsProbe<'a, T>(pub &'a [T]);
+
+#[cfg(feature = "rayon")]
+impl<T: ParallelBorrowedRows> BorrowedRowsProbe<'_, T> {
+    pub fn fill(self) -> List {
+        T::fill_borrowed_parallel(self.0)
+    }
+}
+
+/// Autoref fallback for rows that cannot share their inputs or send their
+/// column values between threads, or lack a placeholder for a required cell.
+#[cfg(feature = "rayon")]
+#[doc(hidden)]
+pub trait BorrowedRowsSequential {
+    fn fill(&self) -> List;
+}
+
+#[cfg(feature = "rayon")]
+impl<T: DataFrameRowBorrow> BorrowedRowsSequential for BorrowedRowsProbe<'_, T> {
+    fn fill(&self) -> List {
+        T::rows_ref_into_column_list(self.0)
+    }
+}
+
+// Let flattened borrowed rows use ColumnSource::into_named_columns. It
+// protects the inner list before reading names or scattering optional rows.
+impl<T: DataFrameRowBorrow> ColumnSource for Vec<&T> {
+    fn into_column_list(self) -> List {
+        T::rows_ref_into_column_list(&self)
+    }
 }
 
 /// Root a freshly assembled column list as a [`BuiltDataFrame`], refusing the
 /// unclassed list the column engine returns for unnamed columns.
-fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
+pub fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
     let sexp = list.as_sexp();
     if !sexp.is_data_frame() {
         return Err(DataFrameError::UnnamedColumns);
@@ -58,20 +108,28 @@ fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
 /// Borrowed rows → R `data.frame`, for a `#[derive(DataFrameRow)]` row type.
 ///
 /// Builds the same frame as the owned `rows.to_vec().into_dataframe()` without
-/// the intermediate `Vec<Row>`: `String` and `Option<String>` columns are
-/// written straight from `&str`, and every other value is cloned once into its
-/// column (so those field types need `Clone`; the row type does not).
+/// an intermediate `Vec<Row>`. Expanded strings and map entries use the
+/// same `&str` writers as plain strings. Flattened rows use their own borrowed
+/// fill. Only values the fill clones need `Clone`, including factors and
+/// structs stored as list cells.
 ///
 /// From a `&self` method, borrow the rows explicitly:
 /// `self.rows.as_slice().into_dataframe()` or `(&self.rows).into_dataframe()`.
 /// A bare `self.rows.into_dataframe()` resolves to the owned `Vec<Row>` impl
 /// and cannot move out of `&self`.
 ///
-/// `into_dataframe_par` (`feature = "rayon"`) on borrowed rows is the same
-/// sequential fill.
+/// With `rayon`, `into_dataframe_par` shares `Sync` rows between workers
+/// when the column cells can be sent and initialized. The fallback is this
+/// sequential fill. R allocation and nested frame assembly run on the caller's
+/// R thread after the workers finish.
 impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
         adopt_column_list(T::rows_ref_into_column_list(self))
+    }
+
+    #[cfg(feature = "rayon")]
+    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+        adopt_column_list(T::rows_ref_into_column_list_par(self))
     }
 }
 
@@ -79,13 +137,18 @@ impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
 ///
 /// This impl is what makes `(&self.rows).into_dataframe()` work: without it,
 /// method lookup would dereference to the owned `Vec<Row>` impl. Where this
-/// impl does not apply (a field type that is not `Clone`), lookup still falls
+/// impl does not apply (a missing bound on a cell), lookup still falls
 /// through to that owned impl, so the error is "cannot move out of a shared
 /// reference" (E0507). `self.rows.as_slice().into_dataframe()` or
 /// `IntoDataFrame::into_dataframe(&self.rows)` names the field type instead.
 impl<T: DataFrameRowBorrow> IntoDataFrame for &Vec<T> {
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
         self.as_slice().into_dataframe()
+    }
+
+    #[cfg(feature = "rayon")]
+    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+        self.as_slice().into_dataframe_par()
     }
 }
 // endregion

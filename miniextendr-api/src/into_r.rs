@@ -737,6 +737,8 @@ impl_vec_smart_i64_into_r!(u32, |x: u32| x <= i32::MAX as u32);
 
 mod altrep;
 mod collections;
+#[doc(hidden)]
+pub use collections::BorrowedMap;
 mod owned_str;
 mod result;
 
@@ -2373,6 +2375,7 @@ into_r_infallible!(Vec<std::collections::BTreeSet<String>>, |this| {
     vec_of_into_r_to_list(converted)
 });
 
+impl_batched_rows_into_r!((V), BorrowedMap<'_, V>);
 impl_batched_rows_into_r!((V), HashMap<String, V>);
 impl_batched_rows_into_r!((V), BTreeMap<String, V>);
 impl_batched_rows_into_r!((V), Option<HashMap<String, V>>);

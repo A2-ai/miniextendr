@@ -147,21 +147,22 @@ names and order, column types, factor levels, the tag column, typed all-`NA`
 columns and the 0-row frame of an empty slice. The derive runs one pass over
 the rows into column vectors, then the same column assembly as the owned path.
 
-What it costs:
+The borrowed fill copies each string's bytes directly into R. It borrows
+`&str` for `String` and `Option<String>` cells, including array elements,
+`width` and `expand` columns, and the string keys and values of standard
+maps. A plain enum field can share a column with an expanded element from
+another variant. Columns that need `conflicts = "string"` formatting still
+build the formatted strings.
 
-- `String` and `Option<String>` columns are written from `&str`: no `String`
-  is cloned; each `CHARSXP` is made from the row's bytes, as the owned path
-  makes it from the moved `String`.
-- Every other value is cloned once into its column: scalars, the elements of
-  `[T; N]` / `width` / `expand` fields, flattened struct and nested enum
-  values, `as_factor` and `as_list` values, map keys and values. That is what
-  `rows.to_vec().into_dataframe()` costs, without the intermediate `Vec<Row>`.
-  Writing those values by reference too is #2327.
+Flattened structs and nested enums run their own borrowed fill, including
+children of an `Option<Inner>` field. Neither the parent nor the child has
+to implement `Clone`. The resulting frame owns its R columns and remains
+valid after you drop the source rows.
 
-So each type a borrowed row clones must be `Clone`; the row type itself need
-not be. A row with a field type that is not `Clone` still derives and converts
-as an owned `Vec<Row>`; only its borrowed conversion is missing, and asking for
-it names the field type:
+Other cells, such as numbers, factors and structs written with `as_list`,
+are cloned into their columns. If `Inner` is one of those list cells and
+lacks `Clone`, the owned conversion still works. Asking for the borrowed
+conversion reports the missing bound on `Inner`.
 
 ```text
 error[E0277]: the trait bound `Inner: Clone` is not satisfied
@@ -173,10 +174,65 @@ error[E0277]: the trait bound `Inner: Clone` is not satisfied
 `Vec<Row>` impl instead, so the error there is the move out of a shared
 reference (E0507).
 
-On borrowed rows `into_dataframe_par` uses the sequential fill (#2325).
+With `rayon`, `rows.as_slice().into_dataframe_par()` and
+`(&rows).into_dataframe_par()` can share the input between workers. See
+[Parallel fast paths](#parallel-fast-paths-feature-rayon) for the bounds.
 An enum also supports `rows.as_slice().into_dataframe_split()` and
 `(&rows).into_dataframe_split()`. The partitions own their contents.
 You can keep using the rows or drop them before returning the frames to R.
+
+## Rows from another crate
+
+Put `#[dataframe(remote = "path::Type")]` on a local definition that
+describes the public fields of a dependency's row type. Call the two
+conversion methods on that definition. Rust's orphan rule prevents a
+downstream crate from implementing the framework's traits directly on a
+dependency's type.
+
+For example, the `num-complex` crate's `Complex<f64>` exposes `re` and
+`im`. To return them as separate numeric columns, use this definition
+in a package that depends on `num-complex`.
+
+```rust
+use miniextendr_api::{BuiltDataFrame, DataFrameRow, miniextendr};
+use num_complex::Complex;
+
+#[derive(DataFrameRow)]
+#[dataframe(remote = "num_complex::Complex<f64>")]
+struct Coefficient {
+    #[dataframe(rename = "real.part")]
+    re: f64,
+    im: f64,
+}
+
+#[miniextendr]
+pub fn coefficients() -> BuiltDataFrame {
+    let rows = vec![Complex::new(1.0, -2.0), Complex::new(3.0, 4.0)];
+    Coefficient::from_remote(rows).unwrap()
+}
+```
+
+Use `Coefficient::from_remote_ref(&rows)?` to keep the input.
+Both methods return `Result<BuiltDataFrame, DataFrameError>` and fill
+the columns directly, without allocating a vector of local rows. The
+borrowed method requires the same field bounds as the borrowed
+row conversions above. The resulting frame owns its R columns. A struct
+tag uses the local definition's name. Enum tags use variant names.
+
+The local definition can be a named or tuple struct or an enum. Include
+every field and variant, even a field marked `skip`. Named fields match
+by Rust name, tuple fields by position. The local definition chooses
+column order and R labels. Rust checks the complete shape and field
+types when compiling the derive. Supply concrete type arguments in
+the path. For borrowed fields, declare the matching lifetimes on the
+definition, for example `#[dataframe(remote = "std::ops::Range<&'a str>")]`
+on a `struct Labels<'a>` with `start: &'a str` and `end: &'a str`.
+
+The remote type must allow exhaustive matching and moving its fields.
+For private fields, a non-exhaustive type or a type whose destructor
+prevents those moves, use the dependency's getters to construct ordinary
+local rows. The regular local row conversions remain available. A
+reader, where supported, reads the local definition.
 
 ## The `DataFrame` view and `BuiltDataFrame` handle
 
@@ -846,7 +902,7 @@ enum Observation {
 
 ### Enum split mode (`into_dataframe_split`)
 
-Alongside the aligned form (`into_dataframe()`, which produces a single data frame with `NA`/`NULL` fill for variants that don't carry a field), enums also get `rows.into_dataframe_split()` — the `IntoDataFrameSplit` trait, re-exported from `miniextendr_api::prelude` next to `IntoDataFrame`/`FromDataFrame` — which partitions the rows by variant. Each partition is a data frame with **only that variant's own columns** — no `NA`-filled columns from sibling variants. The trait applies to an enum's `Vec<Row>`, `&[Row]` and `&Vec<Row>`. Borrowed splits read plain strings through `&str` and clone other cells, including map keys and values. The enum itself needs no `Clone` implementation. It returns a `DataFrameShape` (the same type the serde `vec_to_dataframe_split` returns), so a `#[miniextendr]` function returns `DataFrameShape`:
+Alongside the aligned form (`into_dataframe()`, which produces a single data frame with `NA`/`NULL` fill for variants that don't carry a field), enums also get `rows.into_dataframe_split()` — the `IntoDataFrameSplit` trait, re-exported from `miniextendr_api::prelude` next to `IntoDataFrame`/`FromDataFrame` — which partitions the rows by variant. Each partition is a data frame with **only that variant's own columns** — no `NA`-filled columns from sibling variants. The trait applies to an enum's `Vec<Row>`, `&[Row]` and `&Vec<Row>`. Borrowed splits read plain strings through `&str`, run a nested row's own borrowed fill, and clone other cells, including map keys and values. The enum itself needs no `Clone` implementation. It returns a `DataFrameShape` (the same type the serde `vec_to_dataframe_split` returns), so a `#[miniextendr]` function returns `DataFrameShape`:
 
 | Variants × rows in input | `DataFrameShape` variant | R return |
 |--------------------------|--------------------------|----------|
@@ -926,16 +982,17 @@ it, so it never adds a requirement:
 - A named-field struct companion without expansion iterates its rows
   (`IntoIterator`, `ColumnarFrame::into_rows`) when every `skip` field's type
   is `Default`: the skipped fields are rebuilt with `Default::default()`.
-- With `rayon`, `from_rows_par` / `into_dataframe_par` fill the columns in
+- For owned rows with `rayon`, `from_rows_par` / `into_dataframe_par` fill the columns in
   parallel when the row type is `Send` and so are the column values, a struct's
   placeholder-filled columns (scalar and `[T; N]` columns) are `Default`, and
   flattened struct and `as_list` values are `Clone` (they are copied out before
   the rows move to other threads). Otherwise the same call fills the columns
   sequentially.
 - Borrowed rows (`&[Row]` / `&Vec<Row>`, see "Borrowed rows" above) convert
-  when every value the borrowed fill clones is `Clone`: every field
-  type but `String` / `Option<String>` columns, `skip` fields and the row type
-  itself.
+  when each flattened child supports borrowed conversion and every cloned
+  cell implements `Clone`. A skipped field can still prevent sharing the
+  whole row across threads. In that case the parallel call falls back to
+  the sequential fill.
 
 Derive or write `IntoList` for the row only if you also return one row to R as
 a list, and then any impl works, derived or hand-written.
@@ -1186,14 +1243,25 @@ exact groups, regroup in R and read them with `group_by_metadata`.
 Explicit `_par` variants produce the **same** `BuiltDataFrame` / `Vec<Row>` as the sequential verbs — parallelism is an opt-in method, not a hidden threshold:
 
 ```rust
-let df   = rows.into_dataframe_par()?;             // parallel (column, row-range) fill
+let df   = rows.into_dataframe_par()?;             // parallel fill by row
 let rows = Vec::<Measurement>::from_dataframe_par(df)?; // off-main-thread row assembly
 ```
 
-Dropping `_par` (building without the `rayon` feature) degrades cleanly to the sequential call — the verb name is stable across feature sets.
+Without the `rayon` feature, call `into_dataframe()` and `from_dataframe()`.
 
-Borrowed rows (`rows.as_slice().into_dataframe_par()`) fill sequentially: the
-call is the same as `into_dataframe()` there (#2325).
+For borrowed rows the workers share a slice and write disjoint row indices
+into preallocated columns. This requires `Row: Sync` and `Send` column cells.
+A required struct cell filled by cloning also needs a `Default` placeholder.
+Missing enum cells use `None`. Flattened children are shared by reference.
+A row type missing a parallel bound still supports the same call through
+the sequential borrowed fill. For example, an `Rc` in a skipped field makes
+the row ineligible for sharing.
+
+Workers can run Rust code such as a cell's `Clone` or `Display`, so keep
+R calls out of those implementations. Only after the workers join does
+the calling R thread flatten children, allocate R vectors and assemble
+the frame. For small inputs or cheap cells the sequential path can be
+faster. Measure both with representative rows.
 
 ```rust
 #[miniextendr]
@@ -1205,7 +1273,10 @@ fn big_points() -> BuiltDataFrame {
 }
 ```
 
-Parallel fill is most beneficial for large row counts (10k+), wide data frames (many fields), or expensive per-field conversions. For small data frames, prefer the sequential `into_dataframe()` to avoid rayon overhead.
+The `dataframe` benchmark's `borrowed` group compares both calls on the
+same rows. The `formatted` case converts conflicting enum fields to text
+on workers. In `mixed` and `events` the workers mostly copy numbers and
+borrow strings, so even many rows can be cheaper to fill sequentially.
 
 ## Heterogeneous columns without a row type
 

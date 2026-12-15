@@ -613,6 +613,76 @@ fn dataframe_row_derive() {
 }
 
 #[test]
+fn remote_rows_use_constant_headroom() {
+    #[derive(DataFrameRow)]
+    #[dataframe(remote = "std::ops::Range<String>")]
+    struct Labels {
+        start: String,
+        end: String,
+    }
+
+    with_r(|| {
+        let rows: Vec<_> = ints()
+            .into_iter()
+            .map(|id| id.to_string()..(id + 1).to_string())
+            .collect();
+        let borrowed = under_headroom(|| Labels::from_remote_ref(&rows).unwrap());
+        let owned = under_headroom(|| Labels::from_remote(rows).unwrap());
+        for frame in [borrowed, owned] {
+            assert_eq!(frame.nrow(), N);
+            assert_eq!(
+                frame.column::<Vec<String>>("end").unwrap()[N - 1],
+                N.to_string()
+            );
+        }
+    });
+}
+
+#[derive(DataFrameRow)]
+struct BorrowedMaps {
+    event: Option<Event>,
+    named: HashMap<String, String>,
+    numbers: BTreeMap<i32, String>,
+}
+
+#[test]
+fn borrowed_maps_and_nested_rows_use_constant_headroom() {
+    with_r(|| {
+        let frame = {
+            let rows: Vec<_> = ints()
+                .into_iter()
+                .map(|id| BorrowedMaps {
+                    event: (id % 2 == 0).then(|| Event::Stop {
+                        id,
+                        reason: id.to_string(),
+                    }),
+                    named: HashMap::from([("name".to_owned(), id.to_string())]),
+                    numbers: BTreeMap::from([(id, id.to_string())]),
+                })
+                .collect();
+            #[cfg(feature = "rayon")]
+            {
+                let parallel = under_headroom(|| rows.as_slice().into_dataframe_par().unwrap());
+                assert_eq!(parallel.nrow(), N);
+                assert_eq!(
+                    parallel
+                        .column::<Vec<Option<String>>>("event_reason")
+                        .unwrap()
+                        .iter()
+                        .flatten()
+                        .count(),
+                    N / 2
+                );
+            }
+            under_headroom(|| rows.as_slice().into_dataframe().unwrap())
+        };
+        assert_eq!(frame.nrow(), N);
+        let reason = frame.column::<Vec<Option<String>>>("event_reason").unwrap();
+        assert_eq!(reason.iter().flatten().count(), N / 2);
+    });
+}
+
+#[test]
 fn dataframe_row_derive_auto_expand() {
     with_r(|| {
         // One row whose vector expands into N columns.

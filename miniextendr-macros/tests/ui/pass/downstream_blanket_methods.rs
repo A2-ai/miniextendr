@@ -8,6 +8,8 @@ trait DownstreamMethods {
     fn push(&self, _: ()) {}
     fn push_named(&self) {}
     fn push_static(&self) {}
+    fn resize_with(&self, _: usize, _: ()) {}
+    fn slot(self, _: usize) where Self: Sized {}
     fn to_string(&self) {}
     fn as_ref(&self) {}
     fn as_ptr(&self) {}
