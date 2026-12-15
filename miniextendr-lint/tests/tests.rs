@@ -1,4 +1,7 @@
-use miniextendr_lint::{build_directives, lint_enabled, r_version_cfg_directives, run};
+use miniextendr_lint::{
+    WASM_REGISTRY_GENERATOR_VERSION, build_directives, lint_enabled, r_version_cfg_directives, run,
+    wasm_registry_directives,
+};
 use std::fs;
 use std::sync::Mutex;
 
@@ -3217,6 +3220,110 @@ fn r_version_cfgs_without_the_metadata_print_nothing() {
     // A crate that doesn't depend on miniextendr-api directly gets no
     // `DEP_MINIEXTENDR_API_*` variables.
     assert!(r_version_cfg_directives(None, None).is_empty());
+}
+
+// endregion
+
+// region: wasm_registry.rs on a wasm32 target
+
+#[test]
+fn wasm_registry_is_not_read_off_wasm32() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("wasm_registry.rs");
+    // The file is absent: a native build neither needs nor watches it.
+    for target_arch in ["aarch64", "x86_64", ""] {
+        assert_eq!(
+            wasm_registry_directives(&registry, target_arch),
+            Ok(Vec::new())
+        );
+    }
+}
+
+#[test]
+fn wasm_registry_with_the_current_generator_version_is_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("wasm_registry.rs");
+    fs::write(
+        &registry,
+        format!(
+            "// AUTO-GENERATED - DO NOT EDIT.\n//\n\
+             // generator-version: {WASM_REGISTRY_GENERATOR_VERSION}\n\
+             // content-hash:      0000000000000000\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        wasm_registry_directives(&registry, "wasm32"),
+        Ok(vec![rerun(&registry)])
+    );
+}
+
+#[test]
+fn wasm_registry_with_another_generator_version_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("wasm_registry.rs");
+    for found in [
+        WASM_REGISTRY_GENERATOR_VERSION - 1,
+        WASM_REGISTRY_GENERATOR_VERSION + 1,
+    ] {
+        fs::write(&registry, format!("// generator-version: {found}\n")).unwrap();
+        let message = wasm_registry_directives(&registry, "wasm32").unwrap_err();
+        assert!(
+            message.contains(&format!("generator-version {found};")),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("expects {WASM_REGISTRY_GENERATOR_VERSION}.")),
+            "{message}"
+        );
+        assert!(message.contains("R CMD INSTALL <pkg>"), "{message}");
+        assert!(
+            message.contains("miniextendr-api and miniextendr-lint"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn wasm_registry_without_a_generator_version_header_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("wasm_registry.rs");
+    for content in [
+        "pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[];\n",
+        "// generator-version: seven\n",
+    ] {
+        fs::write(&registry, content).unwrap();
+        let message = wasm_registry_directives(&registry, "wasm32").unwrap_err();
+        assert!(
+            message.contains("has no `// generator-version: N` header"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn cross_package_stub_registries_pass_the_wasm32_check() {
+    // The cross-package crates commit stub snapshots; the webR workflow's
+    // wasm32 `cargo check` of those crates runs this check on them.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/cross-package");
+    for pkg in ["producer.pkg", "consumer.pkg"] {
+        let registry = root.join(pkg).join("src/rust/wasm_registry.rs");
+        let checked = wasm_registry_directives(&registry, "wasm32");
+        assert!(checked.is_ok(), "{checked:?}");
+    }
+}
+
+#[test]
+fn missing_wasm_registry_explains_the_two_step_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("wasm_registry.rs");
+    let message = wasm_registry_directives(&registry, "wasm32").unwrap_err();
+    assert!(
+        message.contains(&format!("requires {}", registry.display())),
+        "{message}"
+    );
+    assert!(message.contains("two steps"), "{message}");
+    assert!(message.contains("R CMD INSTALL <pkg>"), "{message}");
 }
 
 // endregion

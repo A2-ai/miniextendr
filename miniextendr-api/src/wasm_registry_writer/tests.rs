@@ -62,6 +62,27 @@ fn header_carries_generator_version_and_content_hash() {
     );
 }
 
+/// A package's build script reads the header through miniextendr-lint, which
+/// keeps its own copy of the version: both must change together.
+#[test]
+fn lint_build_check_accepts_the_generated_header() {
+    assert_eq!(
+        GENERATOR_VERSION,
+        miniextendr_lint::WASM_REGISTRY_GENERATOR_VERSION,
+        "bump miniextendr_lint::WASM_REGISTRY_GENERATOR_VERSION with GENERATOR_VERSION"
+    );
+    let (a, b, c) = sample_inputs();
+    let out = format_wasm_registry(&a, &b, &c, CLASSES, &[]);
+    let path = std::env::temp_dir().join(format!(
+        "miniextendr-wasm-registry-{}.rs",
+        std::process::id()
+    ));
+    std::fs::write(&path, out).unwrap();
+    let checked = miniextendr_lint::wasm_registry_directives(&path, "wasm32");
+    std::fs::remove_file(&path).unwrap();
+    assert!(checked.is_ok(), "{checked:?}");
+}
+
 #[test]
 fn content_hash_is_deterministic() {
     let (a, b, c) = sample_inputs();

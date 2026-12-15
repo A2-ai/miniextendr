@@ -28,11 +28,13 @@ use std::ffi::CStr;
 use std::fmt::Write as _;
 
 // Bumped whenever the generated-file shape changes in a way the receiving
-// `build.rs` version check must reject (e.g. registry struct fields renamed
-// so an old file no longer compiles). Cosmetic changes — import lines,
-// qualified paths, formatting — are NOT part of the checked contract and
-// don't warrant a bump (#1307). The receiving `build.rs` (step 5) refuses
-// to compile a `wasm_registry.rs` whose header doesn't match.
+// build must reject (e.g. registry struct fields renamed so an old file no
+// longer compiles). Cosmetic changes — import lines, qualified paths,
+// formatting — are NOT part of the checked contract and don't warrant a bump
+// (#1307). A package's `build.rs` calls `miniextendr_lint::build_script()`,
+// which refuses a wasm32 build whose `wasm_registry.rs` header differs from
+// `miniextendr_lint::WASM_REGISTRY_GENERATOR_VERSION`. Bump that constant
+// with this one; a test in `tests.rs` fails while they differ.
 //
 // 2: `MX_CONVERSION_ERROR_CLASS_WASM`, which `miniextendr_init!` passes to
 //    `install_wasm_runtime_slices` (#1768).
