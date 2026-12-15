@@ -170,8 +170,8 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<Option<f64>>` | REALSXP only | NA_real_ -> None |
 | `Vec<Option<bool>>` | LGLSXP only | NA_logical -> None |
 | `Vec<Option<String>>` | STRSXP only | NA_character_ -> None |
-| `Vec<i64>` (strict) | INTSXP or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
-| `Vec<u64>` (strict) | INTSXP or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
+| `Vec<i64>` (strict) | INTSXP (not a factor) or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
+| `Vec<u64>` (strict) | INTSXP (not a factor) or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
 | `Vec<Option<i64>>` (strict) | INTSXP or REALSXP | Same input-type gate as `Vec<i64>` (strict); NA -> None |
 | `Vec<Option<u64>>` (strict) | INTSXP or REALSXP | Same input-type gate as `Vec<u64>` (strict); NA -> None |
 | `(A, B, ...)` (arity 1–12) | VECSXP only | Positional (names ignored); exact length required; all failing elements reported in one batched error. Borrowed fields (`&mut i32`, `&[f64]`, ...) join the pre-conversion alias check, against each other and against other parameters; owned fields don't |

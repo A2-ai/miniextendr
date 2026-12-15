@@ -581,7 +581,8 @@ where
 }
 
 /// Generic strict vector conversion: only INTSXP and REALSXP allowed; an `NA`
-/// element is an error, like any other element that does not convert.
+/// element is an error, like any other element that does not convert. Like
+/// the scalar reader, refuse factor codes.
 fn checked_vec_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<T>, SexpError>
 where
     i32: TryCoerce<T>,
@@ -592,6 +593,7 @@ where
     let required = |v: Option<T>| v.ok_or_else(|| NA_NOT_ALLOWED.to_string());
     match sexp.type_of() {
         SEXPTYPE::INTSXP => {
+            crate::from_r::native_slice_type::<i32>(sexp)?;
             let slice: &[i32] = unsafe { sexp.as_slice() };
             batch_elements(slice, |v| strict_int_elt::<T>(v).and_then(required))
         }
@@ -617,6 +619,7 @@ where
 {
     match sexp.type_of() {
         SEXPTYPE::INTSXP => {
+            crate::from_r::native_slice_type::<i32>(sexp)?;
             let slice: &[i32] = unsafe { sexp.as_slice() };
             batch_elements(slice, strict_int_elt::<T>)
         }
@@ -638,14 +641,11 @@ where
 macro_rules! strict_value {
     ($base:ty, $value:ty, |$input:ident| $read:expr, $read_vec:ident, $optional:path) => {
         impl Strict<$value> {
-            /// Read the whole vector before wrapping its elements. Like the
-            /// scalar reader, refuse factor codes, and convert to the final
-            /// width in one pass so even on 32-bit every failure is batched.
+            /// Read the whole vector before wrapping its elements. Convert to
+            /// the final width in one pass so even on 32-bit every failure
+            /// is batched.
             #[doc(hidden)]
             pub fn __mx_read_elements(sexp: SEXP) -> Result<Vec<$value>, SexpError> {
-                if sexp.type_of() == SEXPTYPE::INTSXP {
-                    crate::from_r::native_slice_type::<i32>(sexp)?;
-                }
                 $read_vec::<$base>(sexp)
             }
         }

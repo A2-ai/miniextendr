@@ -789,8 +789,8 @@ and for an object that fails R's rules. A double object must pass
 numbers are tested with the class's own `is.na`, `trunc` and comparison
 methods. An outer marker's R guards can reject fractional or negative
 inputs before later arguments are evaluated, but report one rule at a
-time. An element marker also refuses integer factor codes in Rust even
-when R preconditions are disabled. See
+time. Both markers also refuse factor codes in Rust, even when R
+preconditions are disabled. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
 In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
