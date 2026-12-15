@@ -47,9 +47,12 @@ mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
 mod borrowed;
+#[cfg(feature = "rayon")]
 #[doc(hidden)]
-pub use borrowed::StringColumn;
+pub use borrowed::{BorrowedRowsProbe, BorrowedRowsSequential, ParallelBorrowedRows};
 pub use borrowed::{DataFrameRowBorrow, DataFrameRowSplitBorrow};
+#[doc(hidden)]
+pub use borrowed::{StringColumn, adopt_column_list};
 
 /// The generated struct tag is constant. The string writer interns it on
 /// the first row and reuses the character in the protected output vector.
@@ -1465,8 +1468,9 @@ impl std::fmt::Debug for BuiltDataFrame {
 /// Borrowed rows convert too: `rows.as_slice().into_dataframe()?` or
 /// `(&rows).into_dataframe()?` (`&[Row]` / `&Vec<Row>`) build the same frame without
 /// consuming the rows, which is what a `&self` method holding a `Vec<Row>` needs.
-/// `String` and `Option<String>` columns are then written from `&str`, and every other
-/// field value is cloned once into its column, so those field types need `Clone`.
+/// Plain strings, expanded strings and string map entries are written from
+/// `&str`. Flattened children use their own borrowed conversion, so only
+/// the values the fill clones need `Clone`, including factors and list cells.
 ///
 /// # Parallel fast path
 ///
@@ -1474,9 +1478,9 @@ impl std::fmt::Debug for BuiltDataFrame {
 /// `feature = "rayon"`) produces the **same** [`BuiltDataFrame`] as
 /// [`into_dataframe`](IntoDataFrame::into_dataframe). It defaults to the sequential path, so
 /// every implementor gets a correct `_par` for free; `#[derive(DataFrameRow)]` row types
-/// override it with a genuinely parallel column fill (the #777 flattened `(column,row-range)`
-/// work-list). The verb is stable across feature sets — dropping `_par` degrades cleanly to
-/// the sequential call.
+/// override it for owned and borrowed rows. Workers receive each owned row
+/// by value or share each borrowed row by reference. Column assembly and
+/// R allocation stay on R's main thread.
 pub trait IntoDataFrame: Sized {
     /// Convert this value into an owned, GC-rooted [`BuiltDataFrame`].
     fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError>;

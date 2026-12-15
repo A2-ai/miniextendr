@@ -3,6 +3,34 @@
 
 use miniextendr_api::{ColumnarFrame, DataFrameRow};
 
+// Equal column types can borrow from unrelated inputs. Conditional
+// bounds must not tie one source lifetime to the other.
+type Text<'a> = &'a str;
+
+#[derive(DataFrameRow)]
+pub struct Pair<'a, 'b> {
+    pub left: &'a str,
+    pub right: Text<'b>,
+    pub first: Vec<&'a str>,
+    pub second: Vec<&'b str>,
+}
+
+// The generated binders must leave user lifetime names alone too.
+#[derive(DataFrameRow)]
+#[dataframe(tag = "kind")]
+pub enum PairEvent<'__mx_cond, '__mx_cond_1> {
+    Left { left: &'__mx_cond str },
+    Right { right: &'__mx_cond_1 str },
+}
+
+fn independent<'a, 'b>(left: &'a str, right: &'b str) -> &'a str {
+    let rows = vec![Pair { left, right, first: vec![left], second: vec![right] }];
+    let columns = PairDataFrame::from_rows(rows);
+    let cloned = columns.clone();
+    let _ = format!("{cloned:?}");
+    cloned.left[0]
+}
+
 #[derive(DataFrameRow)]
 pub struct Array<'a> {
     pub id: i32,
