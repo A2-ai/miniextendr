@@ -1511,12 +1511,14 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     for (param, message) in no_na_params_list {
         c_wrapper_builder = c_wrapper_builder.no_na(param, message);
     }
+    let mut has_convert = false;
     for input in inputs.iter() {
         if let syn::FnArg::Typed(pt) = input
             && let syn::Pat::Ident(p) = pt.pat.as_ref()
         {
             let name = crate::naming::ident_name(&p.ident);
             if parsed.param_attrs(&name).is_some_and(|a| a.convert) {
+                has_convert = true;
                 c_wrapper_builder = c_wrapper_builder.with_convert_param(name);
             }
         }
@@ -1949,6 +1951,18 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         // Conversion overrides arrive by Rust name. The R guards use formals.
         let precondition_opts = r_preconditions::PreconditionOptions {
             coerce_all,
+            // .Call forces all arguments before Rust converts any of them.
+            // Keep the first refusal ahead of later promises, hooks and RNG setup.
+            defer_integer_scan: uses_internal_c_wrapper
+                && all_inputs.len() == 1
+                && !is_s3_method
+                && !has_convert
+                && !check_interrupt
+                && !rng
+                && r_entry.is_none()
+                && r_post_checks.is_none()
+                && r_on_exit.is_none()
+                && dots_policy.is_none(),
             conversions: conversion_policies
                 .iter()
                 .map(|(name, policy)| (formals.of(name), *policy))

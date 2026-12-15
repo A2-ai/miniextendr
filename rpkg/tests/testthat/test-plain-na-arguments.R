@@ -43,6 +43,36 @@ test_that("a plain NA reads as None, as NULL does", {
   }
 })
 
+test_that("each optional scalar check dispatches length and is.na on a classed logical", {
+  # The two plain-NA tests see a scalar. The subsequent length check does
+  # not. Reusing the first NA test's answer would accept this input.
+  events <- character()
+  rlang::local_bindings(
+    length.mx_guard_flag = function(x) {
+      events <<- c(events, "length")
+      if (sum(events == "length") <= 2L) 1L else 2L
+    },
+    is.na.mx_guard_flag = function(x) {
+      events <<- c(events, "is.na")
+      FALSE
+    },
+    .env = globalenv()
+  )
+  x <- structure(TRUE, class = "mx_guard_flag")
+  for (name in c("plain_na_bool", "plain_na_bool_nullable")) {
+    events <- character()
+    f <- fixture(name)
+    e <- caught(f(x))
+    expect_identical(events, c("length", "is.na", "length", "is.na", "length"))
+    expect_s3_class(e, "rust_error")
+    expect_identical(e$kind, "conversion")
+    expect_identical(e$param, "x")
+    expect_identical(conditionMessage(e), "'x' must be NULL or have length 1")
+    expect_identical(conditionCall(e), quote(f(x)))
+    expect_null(e$rust_type)
+  }
+})
+
 test_that("a value still reads as Some", {
   expect_identical(fixture("plain_na_i32")(3L), "3")
   expect_identical(fixture("plain_na_f64")(1.5), "1.5")

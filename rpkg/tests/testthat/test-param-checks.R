@@ -673,7 +673,7 @@ test_that("optional checks skip NULL once and check missingness before type", {
   probe <- function() trace_argument_checks(miniextendr:::param_no_na_number_opt)
   traced <- probe()
   expect_identical(traced$run(1), "1")
-  expect_identical(traced$events(), c("is.null", "anyNA", "is.logical", "length"))
+  expect_identical(traced$events(), c("is.null", "anyNA", "is.logical", "is.logical", "length"))
   traced <- probe()
   expect_identical(traced$run(NULL), "NULL")
   expect_identical(traced$events(), "is.null")
@@ -686,6 +686,39 @@ test_that("optional checks skip NULL once and check missingness before type", {
   expect_identical(native$error, conditionMessage(e))
   expect_identical(native$kind, e$kind)
   expect_identical(native$data$param, e$param)
+})
+
+test_that("optional numeric checks honor R methods and stop at the first refusal", {
+  rlang::local_bindings(
+    anyNA.mx_guard_missing = function(x, recursive = FALSE) TRUE,
+    is.numeric.mx_guard_missing = function(x) stop("forced a later type check"),
+    is.numeric.mx_guard_label = function(x) FALSE,
+    length.mx_guard_label = function(x) stop("forced a later length check"),
+    anyNA.mx_guard_label = function(x, recursive = FALSE) FALSE,
+    .env = globalenv()
+  )
+  f <- miniextendr:::param_no_na_number_opt
+  expect_identical(caught_msg(f(structure(2, class = "mx_guard_missing"))), "'x' must not be NA")
+  for (x in list(as.Date("1970-01-03"), structure(2, class = "mx_guard_label"))) {
+    e <- tryCatch(f(x), error = identity)
+    expect_s3_class(e, "rust_error")
+    expect_identical(conditionMessage(e), "'x' must be NULL or numeric, logical, character, or factor")
+    expect_null(e$rust_type)
+    expect_identical(conditionCall(e), quote(f(x)))
+    # Bypassing the R checks reads the number stored in the object.
+    expect_identical(.Call(miniextendr:::C_miniextendr_param_no_na_number_opt, NULL, x), "2")
+  }
+})
+
+test_that("a failed nullable check leaves the next argument unforced", {
+  rlang::local_bindings(length.mx_guard_unknown = function(x) NA_integer_, .env = globalenv())
+  x <- structure(1L, class = "mx_guard_unknown")
+  e <- tryCatch(constant_logical(x, stop("forced n")), error = identity)
+  expect_s3_class(e, "rust_error")
+  expect_identical(e$param, "value")
+  expect_identical(conditionMessage(e), "'value' must be NULL or have length 1")
+  expect_identical(conditionCall(e), quote(constant_logical(x, stop("forced n"))))
+  expect_error(constant_logical(NULL, stop("forced n")), "forced n")
 })
 
 test_that("guards force each checked formal in order and stop at a refusal", {
