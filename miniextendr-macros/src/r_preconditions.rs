@@ -37,6 +37,8 @@ enum Skip {
     Never,
     Null,
     NullOrPlainNa,
+    /// For numeric markers, an unclassed NA already passes every condition.
+    NullOrClassedNa,
 }
 
 /// A single R-side check on one parameter: a requirement and the R condition
@@ -116,7 +118,7 @@ impl RAssertion {
     /// a `call = caller` wrapper passes `.mx_call` (#1548). Next to a named
     /// `message` the call is named too: positionally it would bind to `what`.
     fn to_guard(&self, call: Option<&str>) -> String {
-        let condition = if self.skip == Skip::NullOrPlainNa {
+        let condition = if matches!(self.skip, Skip::NullOrPlainNa | Skip::NullOrClassedNa) {
             // A classed logical can dispatch length() and is.na(). Repeat
             // those calls in their original order for every scalar check.
             format!(
@@ -129,6 +131,10 @@ impl RAssertion {
         } else {
             format!("isTRUE({})", self.condition)
         };
+        self.guard_for(&condition, call)
+    }
+
+    fn guard_for(&self, condition: &str, call: Option<&str>) -> String {
         let message = |text: &str| {
             let call_arg = call.map(|c| format!(", call = {c}")).unwrap_or_default();
             format!(
@@ -164,7 +170,7 @@ impl RAssertion {
     }
 
     /// Share the NULL test and keep the requirement's nullable wording.
-    fn nullable(self, plain_na: bool) -> Self {
+    fn nullable(self, skip: Skip) -> Self {
         let requirement = if let Some(rest) = self.requirement.strip_prefix("must be ") {
             // "must be character" → "must be NULL or character"
             format!("must be NULL or {rest}")
@@ -176,11 +182,7 @@ impl RAssertion {
         };
         Self {
             requirement,
-            skip: if plain_na {
-                Skip::NullOrPlainNa
-            } else {
-                Skip::Null
-            },
+            skip,
             ..self
         }
     }
@@ -954,11 +956,16 @@ impl RTypeCheck {
             }
             RTypeCheck::Nullable(inner) => {
                 // An optional scalar reads a plain `NA` as `None` (#2305).
-                let plain_na = inner.is_scalar();
+                let skip = match inner.as_ref() {
+                    // Both checks already accept a length-one logical, including NA.
+                    Self::ScalarNumericOrText | Self::ScalarIntegerOrText => Skip::NullOrClassedNa,
+                    scalar if scalar.is_scalar() => Skip::NullOrPlainNa,
+                    _ => Skip::Null,
+                };
                 inner
                     .assertions(param)
                     .into_iter()
-                    .map(|a| a.nullable(plain_na))
+                    .map(|a| a.nullable(skip))
                     .collect()
             }
             RTypeCheck::List => vec![RAssertion::type_predicate(param, "must be a list", "list")],
@@ -1427,8 +1434,20 @@ impl PreconditionOutput {
             }
 
             lines.push(format!("if (!is.null({})) {{", first.param));
-            for check in group {
-                lines.push(format!("  {}", check.to_guard(call)));
+            // Only specialize a complete pair of marker checks. Keep explicit
+            // checks and dispatch on classed inputs in their original order.
+            if group.iter().all(|a| a.skip == Skip::NullOrClassedNa) {
+                lines.push(format!("  if (is.object({})) {{", first.param));
+                lines.extend(group.iter().map(|a| format!("    {}", a.to_guard(call))));
+                lines.push("  } else {".to_owned());
+                for a in group {
+                    // Storage and length are scalar, nonmissing predicates here.
+                    let guard = a.guard_for(&format!("({})", a.condition), call);
+                    lines.push(format!("    {guard}"));
+                }
+                lines.push("  }".to_owned());
+            } else {
+                lines.extend(group.iter().map(|a| format!("  {}", a.to_guard(call))));
             }
             lines.push("}".to_owned());
         }

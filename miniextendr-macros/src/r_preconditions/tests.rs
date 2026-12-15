@@ -587,6 +587,35 @@ fn nullable_wraps_inner_assertions() {
     assert!(asserts.iter().all(|a| a.skip == Skip::NullOrPlainNa));
 }
 
+#[test]
+fn optional_numeric_markers_keep_dispatch_and_skip_redundant_plain_na_checks() {
+    for ty in [
+        "Option<AsNumeric>",
+        "Option<AsInteger>",
+        "Nullable<AsNumeric>",
+        "Nullable<AsInteger>",
+    ] {
+        let output = PreconditionOutput {
+            assertions: assertions_for(ty, "x"),
+            fallback_params: Vec::new(),
+        };
+        let guards = output.guards(Some(".mx_call")).join("\n");
+        let (classed, plain) = guards.split_once("} else {").unwrap();
+        assert!(classed.starts_with("if (!is.null(x)) {\n  if (is.object(x)) {"));
+        assert_eq!(classed.matches(&plain_na_check("x")).count(), 2);
+        assert_eq!(plain.matches("length(x)").count(), 1);
+        assert!(!plain.contains("is.na("));
+        assert!(plain.contains(&format!("if (!({}))", numeric_or_text_check("x"))));
+        for branch in [classed, plain] {
+            assert_eq!(branch.matches(".mx_call").count(), 2);
+            assert!(
+                branch.find("must be NULL or numeric").unwrap()
+                    < branch.find("must be NULL or have length 1").unwrap()
+            );
+        }
+    }
+}
+
 /// Every optional scalar passes a plain `NA`, R's untyped missing value, as
 /// it passes `NULL` (#2305): the Rust conversion reads either as `None`.
 /// Every other value keeps its check, and the messages keep naming the type.
@@ -617,7 +646,11 @@ fn optional_scalars_pass_a_plain_na() {
         let optional = assertions_for(ty, "x");
         assert_eq!(optional.len(), plain.len(), "{ty}");
         for (optional, plain) in optional.iter().zip(&plain) {
-            assert_eq!(optional.skip, Skip::NullOrPlainNa, "{ty}");
+            let expected_skip = match ty {
+                "Option<AsNumeric>" | "Option<AsInteger>" => Skip::NullOrClassedNa,
+                _ => Skip::NullOrPlainNa,
+            };
+            assert_eq!(optional.skip, expected_skip, "{ty}");
             assert_eq!(optional.condition, plain.condition, "{ty}");
             let guard = optional.to_guard(None);
             assert!(
@@ -730,7 +763,7 @@ fn optional_as_numeric_is_nullable() {
     );
     let inner = "is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)";
     assert_eq!(asserts[0].condition, inner);
-    assert_eq!(asserts[0].skip, Skip::NullOrPlainNa);
+    assert!(asserts.iter().all(|a| a.skip == Skip::NullOrClassedNa));
     assert_eq!(asserts[1].message(), "'x' must be NULL or have length 1");
     let asserts = assertions_for("Option<AsNumericVec>", "x");
     assert_eq!(asserts.len(), 1);
