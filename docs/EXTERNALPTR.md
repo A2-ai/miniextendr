@@ -419,8 +419,8 @@ impl MyType {
 }
 ```
 
-The method-level `convert(text, other)` form also works on trait methods: a
-trait declaration names it once, and every impl takes it from there
+Both `#[miniextendr(convert)]` on a parameter and `convert(text, other)`
+on a method work on trait declarations. Every impl inherits that choice
 (`TRAIT_ABI.md`, "Argument types").
 The option accepts `&T`, `&mut T`, and `Option` of either. Shared references
 use `TryFromRoot`, whose blanket implementation delegates to

@@ -207,6 +207,7 @@ pub(super) fn generate_vtable_static(
                 method
                     .attrs
                     .retain(|attr| !attr.path().is_ident("miniextendr"));
+                crate::miniextendr_fn::strip_parameter_options(&mut method.sig);
                 crate::trait_receiver::rewrite(&mut method.sig, Some(&mut method.block));
             }
         }
@@ -888,19 +889,12 @@ pub(super) fn extract_methods(
             let declared = declaration
                 .iter()
                 .find(|declared| declared.sig.ident == method.sig.ident);
-            if let Some(declared) = declared {
-                let inherited = parse_trait_method_attrs(&declared.attrs)?;
-                attrs.r_name = attrs.r_name.or(inherited.r_name);
+            let inherited = declared
+                .map(|declared| parse_trait_method_attrs(&declared.attrs))
+                .transpose()?;
+            if let Some(inherited) = &inherited {
+                attrs.r_name = attrs.r_name.or_else(|| inherited.r_name.clone());
                 attrs.skip |= inherited.skip;
-                // The declaration's shims and View convert these parameters
-                // (#2134). Apply the names *after* rekeying the impl's options:
-                // the impl may use a declared name for another parameter and
-                // write `_` for the one that must convert.
-                for (name, param) in inherited.per_param {
-                    if param.convert {
-                        attrs.per_param.entry(name).or_default().convert = true;
-                    }
-                }
             }
             if !attrs.skip {
                 // A wrapper cannot pass unforced dots or an RNG guard through the ABI.
@@ -913,6 +907,26 @@ pub(super) fn extract_methods(
                 "defaults(...)",
                 attrs.defaults_span.unwrap_or(span),
             )?;
+            crate::miniextendr_fn::method_parameter_options(
+                &sig,
+                crate::miniextendr_fn::MethodKind::TraitImpl,
+                &mut attrs.per_param,
+                &mut attrs.defaults,
+            )?;
+            crate::miniextendr_fn::strip_parameter_options(&mut sig);
+            // The declaration's shims and View convert these parameters
+            // (#2134). Apply the names *after* rekeying the impl's options:
+            // the impl may use a declared name for another parameter and
+            // write `_` for the one that must convert. Apply them after the
+            // impl's inline options too, so `convert` can coexist with either
+            // spelling on the impl.
+            if let Some(inherited) = inherited {
+                for (name, param) in inherited.per_param {
+                    if param.convert {
+                        attrs.per_param.entry(name).or_default().convert = true;
+                    }
+                }
+            }
             check_r_code_uses_declared_names(&attrs, &renamed, span)?;
             // Every parameter `choices(...)` / `inherits(...)` /
             // `not_inherits(...)` / `no_na(...)` name must exist, as on

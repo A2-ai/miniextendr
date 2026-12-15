@@ -1074,24 +1074,22 @@ The Rust side (`match_arg_vec_from_sexp`) still checks every element against
 
 ### On Impl-Block Methods
 
-Rust rejects attribute macros on function parameters inside impl items, so
-`match_arg` / `choices` / `several_ok` on impl methods use **method-level**
-attributes that name the parameter. This works for all class systems
-(`r6`, `env`, `s3`, `s4`, `s7`, `vctrs`) on both constructors and instance
-methods:
+An inherent method accepts `match_arg`, `choices` and `several_ok` on the
+parameter itself. You can also name the parameter on the method. Keep
+each parameter's options in one location. Both forms work for all class
+systems (`r6`, `env`, `s3`, `s4`, `s7`, `vctrs`) on constructors and instance
+methods. Trait impls support literal `choices` with either spelling.
 
 ```rust
 #[miniextendr(r6)]
 impl Counter {
-    // Constructor: first choice becomes the R default.
-    #[miniextendr(match_arg(mode))]
-    pub fn new(mode: Mode) -> Self { ... }
+    // The first choice becomes the constructor's R default.
+    pub fn new(#[miniextendr(match_arg)] mode: Mode) -> Self { ... }
 
-    // several_ok variant - note the distinct attribute name.
-    #[miniextendr(match_arg_several_ok(modes))]
-    pub fn reset(&mut self, modes: Vec<Mode>) -> i32 { ... }
+    // Equivalent to `#[miniextendr(match_arg_several_ok(modes))]` on reset.
+    pub fn reset(&mut self, #[miniextendr(match_arg, several_ok)] modes: Vec<Mode>) -> i32 { ... }
 
-    // Inline string choices - pass the list as a comma-separated string.
+    // Method-level choices use a comma-separated string.
     #[miniextendr(choices(level = "low, medium, high"))]
     pub fn describe(level: String) -> String { ... }
 }

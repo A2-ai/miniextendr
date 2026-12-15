@@ -797,45 +797,155 @@ impl PerParamMiniextendrAttr {
         }
         self.checks.merge(other.checks)
     }
-}
 
-/// Parse all per-parameter options from a `#[miniextendr(...)]` attribute.
-///
-/// Handles mixed content like `#[miniextendr(match_arg, default = "\"Safe\"")]`
-/// and `#[miniextendr(choices("a", "b", "c"))]`.
-///
-/// Returns `Ok(None)` if `attr` is not a `#[miniextendr(...)]` attribute, if its
-/// content is not a list of options, or if it contains only function-level
-/// options (like `serialize`) with no per-parameter options. A malformed
-/// `inherits(...)` / `not_inherits(...)` / `no_na(...)` is an error, as is
-/// `preconditions = bool` / `no_preconditions = bool`, a function-level form
-/// the parameter spells bare, and a `formal` that is not a string or is given
-/// twice.
-///
-/// # Arguments
-///
-/// * `attr` - A `syn::Attribute` to inspect. Only attributes with path `miniextendr`
-///   are considered.
-pub(crate) fn parse_per_param_attr(
-    attr: &syn::Attribute,
-) -> syn::Result<Option<PerParamMiniextendrAttr>> {
-    use syn::spanned::Spanned;
-    if !attr.path().is_ident("miniextendr") {
-        return Ok(None);
+    /// The declaration's ABI only carries `convert`. All other options
+    /// control the generated R wrapper of an implementation.
+    fn has_wrapper_options(&self) -> bool {
+        self.conversion.is_set()
+            || self.has_match_arg
+            || self.has_several_ok
+            || self.has_no_default
+            || self.choices.is_some()
+            || self.default_value.is_some()
+            || !self.checks.is_empty()
+            || self.preconditions.is_some()
+            || self.formal.is_some()
     }
 
-    let syn::Meta::List(meta_list) = &attr.meta else {
-        return Ok(None);
-    };
+    fn into_param_attrs(self) -> ParamAttrs {
+        ParamAttrs {
+            conversion: self.conversion,
+            convert: self.has_convert,
+            match_arg: self.has_match_arg,
+            several_ok: self.has_several_ok,
+            no_default: self.has_no_default,
+            choices: self.choices,
+            default: self.default_value.map(|(value, _)| value),
+            checks: self.checks,
+            preconditions: self.preconditions,
+            formal: self.formal,
+            ..Default::default()
+        }
+    }
+}
 
+/// Read all attributes on one function or method parameter. Keep attributes
+/// belonging to Rust or another macro on the emitted signature.
+fn parameter_options(attrs: &[syn::Attribute]) -> syn::Result<PerParamMiniextendrAttr> {
+    let mut options = PerParamMiniextendrAttr::default();
+    for attr in attrs.iter().filter(|a| a.path().is_ident("miniextendr")) {
+        options
+            .merge(parse_per_param_attr(attr)?)
+            .map_err(|msg| syn::Error::new_spanned(attr, msg))?;
+    }
+    Ok(options)
+}
+
+pub(crate) fn strip_parameter_options(sig: &mut syn::Signature) {
+    for input in &mut sig.inputs {
+        if let syn::FnArg::Typed(pt) = input {
+            pt.attrs.retain(|a| !a.path().is_ident("miniextendr"));
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MethodKind {
+    Inherent,
+    TraitImpl,
+    TraitDeclaration,
+}
+
+/// Add options written directly on parameters to the existing method maps.
+/// On a trait impl this runs after renaming: both spellings of a parameter
+/// in a method list must collide with an inline attribute at that position.
+pub(crate) fn method_parameter_options(
+    sig: &syn::Signature,
+    kind: MethodKind,
+    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
+    defaults: &mut std::collections::HashMap<String, String>,
+) -> syn::Result<()> {
+    for arg in &sig.inputs {
+        let pt = match arg {
+            syn::FnArg::Typed(pt) => pt,
+            syn::FnArg::Receiver(receiver) => {
+                if let Some(attr) = receiver
+                    .attrs
+                    .iter()
+                    .find(|a| a.path().is_ident("miniextendr"))
+                {
+                    return Err(syn::Error::new_spanned(
+                        attr,
+                        "parameter options cannot apply to the method receiver",
+                    ));
+                }
+                continue;
+            }
+        };
+        let Some(attr) = pt.attrs.iter().find(|a| a.path().is_ident("miniextendr")) else {
+            continue;
+        };
+        let syn::Pat::Ident(ident) = pt.pat.as_ref() else {
+            return Err(syn::Error::new_spanned(
+                &pt.pat,
+                "name the method parameter to give it options",
+            ));
+        };
+        let name = crate::naming::ident_name(&ident.ident);
+        if per_param.contains_key(&name) || defaults.contains_key(&name) {
+            return Err(syn::Error::new_spanned(
+                attr,
+                format!(
+                    "parameter `{name}` is configured both here and on the method. Put its options in one place"
+                ),
+            ));
+        }
+        let options = parameter_options(&pt.attrs)?;
+        if kind != MethodKind::Inherent
+            && let Some(formal) = &options.formal
+        {
+            return Err(syn::Error::new_spanned(formal, TRAIT_FORMAL_UNSUPPORTED));
+        }
+        if kind == MethodKind::TraitDeclaration && options.has_wrapper_options() {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "only `convert` applies to a trait declaration parameter. Put R wrapper options on the impl method",
+            ));
+        }
+        if kind == MethodKind::TraitImpl && options.has_match_arg {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "trait impl methods support literal `choices(\"a\", \"b\")`. Enum `match_arg` requires a function or inherent method",
+            ));
+        }
+        let (_, ty) = crate::type_inspect::peel_param_markers(&pt.ty)?;
+        validate_per_param_attr_conflicts(
+            &options,
+            &name,
+            is_dots_type(&ty),
+            &ty,
+            ident.ident.span(),
+        )?;
+        let mut entry = options.into_param_attrs();
+        if let Some(default) = entry.default.take() {
+            defaults.insert(name.clone(), default);
+        }
+        per_param.insert(name, entry);
+    }
+    Ok(())
+}
+
+/// Parse one `#[miniextendr(...)]` attribute on a parameter. Reject unknown
+/// options even alongside a recognized one, since we remove the attribute.
+fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextendrAttr> {
+    use syn::spanned::Spanned;
     let mut result = PerParamMiniextendrAttr::default();
-    let mut is_per_param = false;
-
-    let Ok(metas) = meta_list.parse_args_with(
+    let metas = attr.parse_args_with(
         syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-    ) else {
-        return Ok(None);
-    };
+    )?;
+    if metas.is_empty() {
+        return Err(syn::Error::new_spanned(attr, "expected a parameter option"));
+    }
 
     for meta in &metas {
         if !matches!(meta, syn::Meta::Path(_)) && Conversion::from_path(meta.path()).is_some() {
@@ -844,6 +954,7 @@ pub(crate) fn parse_per_param_attr(
                 "on a parameter write a bare conversion key: `strict`, `no_strict`, `coerce` or `no_coerce`",
             ));
         }
+        let unknown = || syn::Error::new_spanned(meta, "unknown or malformed parameter option");
         match meta {
             syn::Meta::Path(path) => {
                 if let Some(policy) = Conversion::from_path(path) {
@@ -851,28 +962,22 @@ pub(crate) fn parse_per_param_attr(
                         .conversion
                         .merge(policy)
                         .map_err(|msg| syn::Error::new_spanned(path, msg))?;
-                    is_per_param = true;
                 } else if path.is_ident("convert") {
                     result.has_convert = true;
-                    is_per_param = true;
                 } else if path.is_ident("match_arg") {
                     result.has_match_arg = true;
-                    is_per_param = true;
                 } else if path.is_ident("several_ok") {
                     result.has_several_ok = true;
-                    is_per_param = true;
                 } else if path.is_ident("no_default") {
                     result.has_no_default = true;
-                    is_per_param = true;
                 } else if path.is_ident("no_na") {
                     result.checks.no_na = true;
-                    is_per_param = true;
                 } else if path.is_ident("preconditions") {
                     result.preconditions = Some(true);
-                    is_per_param = true;
                 } else if path.is_ident("no_preconditions") {
                     result.preconditions = Some(false);
-                    is_per_param = true;
+                } else {
+                    return Err(unknown());
                 }
             }
             syn::Meta::NameValue(nv) => {
@@ -883,7 +988,6 @@ pub(crate) fn parse_per_param_attr(
                     }) = &nv.value
                 {
                     result.default_value = Some((lit_str.value(), attr.span()));
-                    is_per_param = true;
                 } else if nv.path.is_ident("formal") {
                     // formal = "conf.int" (#1842): the parameter's R formal.
                     let syn::Expr::Lit(syn::ExprLit {
@@ -896,7 +1000,6 @@ pub(crate) fn parse_per_param_attr(
                     if result.formal.replace(lit_str.clone()).is_some() {
                         return Err(syn::Error::new_spanned(nv, FORMAL_TWICE));
                     }
-                    is_per_param = true;
                 } else if let Some(check) = ClassCheck::of(&nv.path)
                     && let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
@@ -907,7 +1010,6 @@ pub(crate) fn parse_per_param_attr(
                         .classes_mut(&mut result.checks)
                         .get_or_insert_with(Vec::new)
                         .push(lit_str.value());
-                    is_per_param = true;
                 } else if let Some(key) = ["preconditions", "no_preconditions"]
                     .into_iter()
                     .find(|key| nv.path.is_ident(key))
@@ -920,21 +1022,18 @@ pub(crate) fn parse_per_param_attr(
                              the `= true | false` form is the function attribute's"
                         ),
                     ));
+                } else {
+                    return Err(unknown());
                 }
-                // Other name-value pairs are function-level, ignore here
             }
             syn::Meta::List(list) => {
                 if list.path.is_ident("choices") {
                     // Parse choices("a", "b", "c") — a comma-separated list of string literals
-                    let choice_lits = match list.parse_args_with(
+                    let choice_lits = list.parse_args_with(
                         syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated,
-                    ) {
-                        Ok(lits) => lits,
-                        Err(_) => continue,
-                    };
+                    )?;
                     let choices: Vec<String> = choice_lits.iter().map(|l| l.value()).collect();
                     result.choices = Some(choices);
-                    is_per_param = true;
                 } else if let Some(check) = ClassCheck::of(&list.path) {
                     // inherits("a", "b"[, message = "..."]) / inherits(class = "a", ...),
                     // and the same for not_inherits.
@@ -943,7 +1042,6 @@ pub(crate) fn parse_per_param_attr(
                         .checks
                         .merge(checks)
                         .map_err(|msg| syn::Error::new_spanned(list, msg))?;
-                    is_per_param = true;
                 } else if list.path.is_ident("no_na") {
                     // no_na(message = "...")
                     let checks = parse_no_na_list(list)?;
@@ -951,17 +1049,14 @@ pub(crate) fn parse_per_param_attr(
                         .checks
                         .merge(checks)
                         .map_err(|msg| syn::Error::new_spanned(list, msg))?;
-                    is_per_param = true;
+                } else {
+                    return Err(unknown());
                 }
-                // Other list forms are function-level, ignore here
             }
         }
     }
 
-    if !is_per_param {
-        return Ok(None);
-    }
-    Ok(Some(result))
+    Ok(result)
 }
 
 /// The two class checks a parameter can name: `inherits` (the argument must
@@ -1307,8 +1402,7 @@ pub(crate) fn method_check_param(entry: &syn::meta::ParseNestedMeta) -> syn::Res
     ))
 }
 
-/// Method-level `no_na(p, q(message = "..."))` on an impl or trait method,
-/// whose parameters cannot carry attributes: each entry names a parameter,
+/// Method-level `no_na(p, q(message = "..."))` names each parameter,
 /// optionally with the condition message of its NA check. Shared by the
 /// inherent-impl and trait-impl method parsers.
 pub(crate) fn parse_method_no_na(
@@ -1430,8 +1524,7 @@ fn parse_method_when(
     inherits_hint(classes, message).map_err(|msg| opt.error(msg))
 }
 
-/// Method-level `no_default(p, q)` on an impl or trait method, whose
-/// parameters cannot carry attributes: each entry names a `match_arg` /
+/// Method-level `no_default(p, q)` names a `match_arg` /
 /// `choices` parameter whose R formal has no default (#1828). Shared by the
 /// inherent-impl and trait-impl method parsers; [`finalize_method_param_attrs`]
 /// refuses a name that is no parameter, no choice or has a default.
@@ -1530,8 +1623,7 @@ pub(crate) fn parse_method_call(
 
 // region: per-parameter preconditions (#1566 §2)
 
-/// Method-level `preconditions(p, q)` / `no_preconditions(p)` on an impl or
-/// trait method, whose parameters cannot carry attributes: each entry names a
+/// Each entry in method-level `preconditions(p, q)` / `no_preconditions(p)` names a
 /// parameter that keeps (`keep`) or drops its type-derived R-side checks.
 /// Naming one parameter twice follows the pair rule: the last one written
 /// wins. Shared by the inherent-impl and trait-impl method parsers; the bare
@@ -2537,35 +2629,10 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 continue;
             };
 
-            // Consume the per-parameter miniextendr attributes (coerce,
-            // match_arg, choices, several_ok, default, inherits, not_inherits,
-            // no_na), merging
-            // them when a parameter carries several; keep every other attribute.
-            let mut param_attr = PerParamMiniextendrAttr::default();
-            let mut kept_attrs = Vec::with_capacity(pat_type.attrs.len());
-            for attr in std::mem::take(&mut pat_type.attrs) {
-                match parse_per_param_attr(&attr)? {
-                    Some(parsed) => param_attr
-                        .merge(parsed)
-                        .map_err(|msg| syn::Error::new_spanned(&attr, msg))?,
-                    None => kept_attrs.push(attr),
-                }
-            }
-            pat_type.attrs = kept_attrs;
-            let PerParamMiniextendrAttr {
-                mut conversion,
-                has_convert: had_convert,
-                has_match_arg: had_match_arg_attr,
-                default_value: default_with_span,
-                choices: had_choices,
-                has_several_ok: had_several_ok,
-                has_no_default: had_no_default,
-                checks: had_checks,
-                preconditions: had_preconditions,
-                formal: had_formal,
-            } = param_attr;
+            let mut options = parameter_options(&pat_type.attrs)?;
+            pat_type.attrs.retain(|a| !a.path().is_ident("miniextendr"));
 
-            if is_extern && had_convert {
+            if is_extern && options.has_convert {
                 return Err(syn::Error::new_spanned(
                     &pat_type.ty,
                     "`convert` requires a generated wrapper; remove `extern \"C-unwind\"`",
@@ -2647,70 +2714,34 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             // `NonNa<T>` is `no_na` written in the type: the R guard and the
             // post-conversion check follow from the flag, as for the keyword
             // (and its `message`), and the C wrapper adds its own check.
-            let mut had_checks = had_checks;
             if markers.contains(&crate::type_inspect::ParamMarker::NonNa) {
-                had_checks.no_na = true;
+                options.checks.no_na = true;
             }
-            // The marker and the per-parameter keyword are one decision.
-            let preconditions = merge_param_policy(
+            options.preconditions = merge_param_policy(
                 &markers,
-                had_preconditions,
+                options.preconditions,
                 &param_name,
                 false,
                 &pat_type.ty,
             )?;
-
-            conversion.merge_markers(&markers, &pat_type.ty)?;
-            // Validate per-parameter attribute conflicts (coerce+match_arg, coerce+choices, etc.)
-            let per_param_combined = PerParamMiniextendrAttr {
-                conversion,
-                has_convert: had_convert,
-                has_match_arg: had_match_arg_attr,
-                default_value: default_with_span.clone(),
-                choices: had_choices.clone(),
-                has_several_ok: had_several_ok,
-                has_no_default: had_no_default,
-                checks: had_checks.clone(),
-                preconditions,
-                formal: had_formal.clone(),
-            };
+            options.conversion.merge_markers(&markers, &pat_type.ty)?;
             validate_per_param_attr_conflicts(
-                &per_param_combined,
+                &options,
                 &param_name,
                 is_dots_type(&inner_ty),
                 &inner_ty,
                 pat_type.ty.span(),
             )?;
 
-            // Record per-parameter attrs in one entry instead of five side-tables.
-            if conversion.is_set()
-                || had_convert
-                || had_match_arg_attr
-                || had_several_ok
-                || had_choices.is_some()
-                || default_with_span.is_some()
-                || !had_checks.is_empty()
-                || preconditions.is_some()
-                || had_formal.is_some()
-            {
-                let entry = per_param.entry(param_name.clone()).or_default();
-                entry.formal = had_formal;
-                entry.checks = had_checks;
-                entry.conversion = conversion;
-                entry.convert = had_convert;
-                entry.match_arg = had_match_arg_attr;
-                entry.several_ok = had_several_ok;
-                entry.no_default = had_no_default;
-                entry.choices = had_choices;
-                entry.preconditions = preconditions;
-                if let Some((default, span)) = default_with_span {
-                    entry.default = Some(default);
-                    per_param_default_spans.insert(param_name.clone(), span);
+            if options.has_convert || options.has_wrapper_options() {
+                if let Some((_, span)) = &options.default_value {
+                    per_param_default_spans.insert(param_name.clone(), *span);
                 }
-                // The `Option` / `Missing` layers of a choice parameter (#1473, #1551).
+                let mut entry = options.into_param_attrs();
                 let has_default = entry.default.is_some();
-                classify_choice_param(entry, &param_name, &inner_ty, has_default)?;
-                check_param_preconditions(entry, &markers, &param_name, &inner_ty, false)?;
+                classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
+                check_param_preconditions(&entry, &markers, &param_name, &inner_ty, false)?;
+                per_param.insert(param_name.clone(), entry);
             }
             if !markers.is_empty() {
                 param_markers.push((param_name, markers));

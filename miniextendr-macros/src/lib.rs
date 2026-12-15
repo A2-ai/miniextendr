@@ -503,9 +503,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`, each also
 ///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
 ///   error
-/// - `#[miniextendr(convert)]` on a reference parameter — use its own conversion rather than
-///   an ExternalPtr borrow. On an inherent method or a method in a trait declaration, write
-///   `#[miniextendr(convert(param))]`. Trait implementations inherit the declaration's choice.
+/// - `#[miniextendr(convert)]` on a reference parameter — use its own conversion.
+///   Methods also accept `#[miniextendr(convert(param))]`. Trait implementations
+///   inherit the declaration's choice.
 /// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
 ///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
@@ -569,12 +569,13 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// ## Parameter attributes
 ///
-/// Annotate a free-function parameter directly. For example,
+/// Annotate a function or impl method parameter directly. For example,
 /// `#[miniextendr(default = "FALSE")] na_rm: bool` gives R the formal
-/// `na_rm = FALSE`. An inherent method takes `#[miniextendr(defaults(na_rm = "FALSE"))]`
-/// on the method itself. Other common parameter options are:
+/// `na_rm = FALSE`. A method also accepts `#[miniextendr(defaults(na_rm = "FALSE"))]`.
+/// Keep each parameter's options together in one place. Trait declarations
+/// accept `convert`. On a trait impl use literal `choices` for choice arguments.
 ///
-/// | On the free-function parameter | On the inherent method | Effect |
+/// | On the parameter | On the inherent method | Effect |
 /// |---|---|---|
 /// | `match_arg` | `match_arg(mode)` | Use the parameter type's choice names. |
 /// | `choices("fast", "safe")` | `choices(mode = "fast, safe")` | Declare literal choices. |
@@ -588,8 +589,8 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// A parameter's R formal is its name without leading underscores. For an R
 /// name that is no Rust identifier (`row.names`, `na.rm`, `.data`), declare it
-/// with `formal`, on the parameter of a function or with `formal(p = "..")` on
-/// an impl method. It combines with the other per-parameter options:
+/// with `formal` on a function or inherent method parameter. You can also use
+/// `formal(p = "..")` on the inherent method. It combines with other options.
 ///
 /// ```ignore
 /// #[miniextendr(s3(generic = "as.data.frame", class = "fit"))]
