@@ -1952,6 +1952,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         // Conversion overrides arrive by Rust name. The R guards use formals.
         let precondition_opts = r_preconditions::PreconditionOptions {
             coerce_all,
+            strict_all: strict,
             // .Call forces all arguments before Rust converts any of them.
             // Keep the first refusal ahead of later promises, hooks and RNG setup.
             defer_integer_scan: uses_internal_c_wrapper

@@ -696,12 +696,17 @@ test_that("an Either arm keeps the adapter's expectation for every kind of failu
 })
 
 test_that("strict input rejections are argument errors, batched over a vector", {
+  # The strict reader refuses every logical, so the R guard does.
   e <- caught(miniextendr:::arg_error_strict_inputs(TRUE, 1L))
   expect_identical(class(e), layers)
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "n")
+  expect_null(e$rust_type)
+  expect_identical(conditionMessage(e), "'n' must be numeric")
+
+  e <- caught(miniextendr:::arg_error_strict_inputs(2.5, 1L))
   expect_identical(e$rust_type, "i64")
-  expect_identical(conditionMessage(e), "'n' must be a single whole number: got logical")
+  expect_identical(conditionMessage(e), "'n' must be a single whole number: precision loss")
 
   e <- caught(miniextendr:::arg_error_strict_inputs(1L, c(1, NA, 1e300)))
   expect_identical(e$param, "ids")

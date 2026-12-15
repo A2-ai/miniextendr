@@ -1483,7 +1483,7 @@ fn method_and_param_no_preconditions_drop_the_checks() {
 fn method_preconditions_pair_is_last_wins() {
     let method_attrs = |attrs: proc_macro2::TokenStream| {
         let attr: syn::Attribute = syn::parse_quote!(#[miniextendr(#attrs)]);
-        ParsedMethod::parse_method_attrs(&[attr], false).expect("parses")
+        ParsedMethod::parse_method_attrs(&[attr], false, false).expect("parses")
     };
     assert_eq!(
         method_attrs(quote::quote!(no_preconditions)).preconditions,

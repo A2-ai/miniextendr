@@ -223,12 +223,19 @@ pub(crate) fn plain_na_check(param: &str) -> String {
 /// `i32` / `Vec<i32>` gates to whole-number doubles and the native `f64` /
 /// `Vec<f64>` gates to every numeric source, in the `Option<T>` and
 /// `Vec<Option<T>>` forms too (see `coerce_widened`). Other types keep their checks.
-/// Strict input conversion remains enforced in Rust, where range and precision
-/// failures can carry contextual diagnostics.
+/// A parameter read by a strict reader gets numeric checks without the
+/// logical and raw alternatives (see [`RTypeCheck::assertions`]); its range
+/// and precision failures stay in Rust, where they carry contextual
+/// diagnostics.
 #[derive(Clone, Default)]
 pub struct PreconditionOptions {
     /// `coerce` knob is active for all parameters (`coerce_all`).
     pub coerce_all: bool,
+    /// The function's or method's `strict` setting: its own `strict` /
+    /// `no_strict`, else the impl block's, else the `strict-default`
+    /// feature. A parameter's own policy in
+    /// [`conversions`](Self::conversions) overrides it, as in the C wrapper.
+    pub strict_all: bool,
     /// The wrapper can defer the whole-number scan of a plain signed vector
     /// until conversion without changing argument or hook order (#1661).
     pub defer_integer_scan: bool,
@@ -740,8 +747,9 @@ fn merge_message(
 /// Each variant maps to a specific set of R-side checks. Numeric checks
 /// use a broad predicate (`is.numeric || is.logical || is.raw`) because R coerces
 /// logical to numeric freely and raw to integer is valid for byte-sized types.
-/// Borderline cases (e.g., raw to i64 in strict mode) pass the precondition and
-/// reach Rust's strict checker, which produces better contextual error messages.
+/// A strict reader refuses logical and raw input whatever its value, so for
+/// its parameter the checks leave those alternatives out
+/// ([`RTypeCheck::assertions`]).
 enum RTypeCheck {
     /// Numeric scalar: type check + length-1 check (2 assertions).
     /// Used for the multi-source scalars `f32`, `i8`, `i16`, `i64`, `isize`, and
@@ -822,15 +830,20 @@ enum RTypeCheck {
     Function,
 }
 
-/// Build the R expression for the numeric type predicate.
-///
-/// Returns `"is.numeric(p) || is.logical(p) || is.raw(p)"` for a given parameter `p`.
-/// This broad predicate matches R's coercion rules: logical coerces to numeric freely,
-/// and raw is accepted because it represents byte-level data.
-fn numeric_type_check(param: &str) -> String {
-    format!(
-        "is.numeric({p}) || is.logical({p}) || is.raw({p})",
-        p = param
+/// The numeric type check on parameter `p`:
+/// `is.numeric(p) || is.logical(p) || is.raw(p)`. This broad predicate
+/// matches R's coercion rules: logical coerces to numeric freely, and raw is
+/// accepted because it represents byte-level data. A strict reader takes
+/// integer and double storage only, so under `strict` the check is
+/// `is.numeric(p)` alone.
+fn numeric_assertion(param: &str, strict: bool) -> RAssertion {
+    if strict {
+        return RAssertion::new(param, "must be numeric", format!("is.numeric({param})"));
+    }
+    RAssertion::new(
+        param,
+        "must be numeric, logical, or raw",
+        format!("is.numeric({param}) || is.logical({param}) || is.raw({param})"),
     )
 }
 
@@ -838,20 +851,24 @@ fn numeric_type_check(param: &str) -> String {
 /// can have integer storage. For objects preserve dispatch of `is.na`, `==`
 /// and `trunc`. For plain doubles Rust already checks every element, so skip
 /// the allocating scan when nothing else can run before conversion (#1661).
-fn wide_integer_assertion(param: &str, defer_scan: bool) -> RAssertion {
+/// A strict reader refuses logical and raw storage, so under `strict` the
+/// check leaves them out.
+fn wide_integer_assertion(param: &str, defer_scan: bool, strict: bool) -> RAssertion {
     let whole = format!("all(is.na({param}) | {param} == trunc({param}))");
     let check = if defer_scan {
         format!("(!is.object({param}) || {whole})")
     } else {
         whole
     };
+    let other_storage = if strict {
+        String::new()
+    } else {
+        format!("is.logical({param}) || is.raw({param}) || ")
+    };
     RAssertion::new(
         param,
         "must be integer or whole-number numeric",
-        format!(
-            "is.integer({param}) || is.logical({param}) || is.raw({param}) || \
-             (is.numeric({param}) && {check})"
-        ),
+        format!("is.integer({param}) || {other_storage}(is.numeric({param}) && {check})"),
     )
 }
 
@@ -872,7 +889,17 @@ impl RTypeCheck {
     ///
     /// Returns one or more `RAssertion` values, each one requirement on
     /// `param` (the R parameter name used in the conditions and messages).
-    fn assertions(&self, param: &str) -> Vec<RAssertion> {
+    ///
+    /// `strict` says the parameter is read by a strict reader
+    /// (`miniextendr_api::strict`, picked by
+    /// `Conversion::strict_input`), which refuses logical and raw input
+    /// whatever its value. The numeric checks of the lossy integers
+    /// ([`RTypeCheck::ScalarNumeric`], [`RTypeCheck::ScalarNonNeg`],
+    /// [`RTypeCheck::VectorIntegerWide`],
+    /// [`RTypeCheck::VectorNonNegIntegerWide`]) then leave those
+    /// alternatives out, so such a value is refused before later arguments
+    /// are evaluated, and the sign checks need no raw case.
+    fn assertions(&self, param: &str, strict: bool) -> Vec<RAssertion> {
         let length_one = || {
             RAssertion::new(
                 param,
@@ -880,15 +907,14 @@ impl RTypeCheck {
                 format!("length({param}) == 1L"),
             )
         };
+        // Raw is never negative and has no `>=`; strict refuses it earlier.
+        let raw_or = if strict {
+            String::new()
+        } else {
+            format!("is.raw({param}) || ")
+        };
         match self {
-            RTypeCheck::ScalarNumeric => vec![
-                RAssertion::new(
-                    param,
-                    "must be numeric, logical, or raw",
-                    numeric_type_check(param),
-                ),
-                length_one(),
-            ],
+            RTypeCheck::ScalarNumeric => vec![numeric_assertion(param, strict), length_one()],
             RTypeCheck::ScalarLogicalOrInteger => vec![
                 RAssertion::new(
                     param,
@@ -903,47 +929,36 @@ impl RTypeCheck {
                 format!("is.logical({p}) || is.integer({p})", p = param),
             )],
             RTypeCheck::ScalarIntegerWide => {
-                vec![wide_integer_assertion(param, false), length_one()]
+                vec![wide_integer_assertion(param, false, false), length_one()]
             }
             RTypeCheck::ScalarNonNeg => vec![
-                RAssertion::new(
-                    param,
-                    "must be numeric, logical, or raw",
-                    numeric_type_check(param),
-                ),
+                numeric_assertion(param, strict),
                 length_one(),
                 RAssertion::new(
                     param,
                     "must be non-negative",
-                    // raw is always non-negative; guard with is.raw() to avoid
-                    // "comparison not implemented" error for raw values
-                    format!("is.raw({p}) || {p} >= 0", p = param),
+                    format!("{raw_or}{param} >= 0"),
                 ),
             ],
             RTypeCheck::Scalar(r_type) => vec![
                 RAssertion::type_predicate(param, format!("must be {r_type}"), &[*r_type]),
                 length_one(),
             ],
-            RTypeCheck::VectorNumeric => vec![RAssertion::new(
-                param,
-                "must be numeric, logical, or raw",
-                numeric_type_check(param),
-            )],
+            RTypeCheck::VectorNumeric => vec![numeric_assertion(param, false)],
             RTypeCheck::VectorIntegerStrict => vec![RAssertion::type_predicate(
                 param,
                 "must be an integer vector",
                 &["integer"],
             )],
-            RTypeCheck::VectorIntegerWide => vec![wide_integer_assertion(param, false)],
+            RTypeCheck::VectorIntegerWide => vec![wide_integer_assertion(param, false, strict)],
             RTypeCheck::VectorNonNegIntegerWide => vec![
-                wide_integer_assertion(param, false),
+                wide_integer_assertion(param, false, strict),
                 RAssertion::new(
                     param,
                     "must be non-negative",
-                    // Raw is never negative and has no `>=`; an `NA` element is
-                    // left to the conversion, which reads it as `None` or
-                    // refuses it.
-                    format!("is.raw({p}) || all({p} >= 0, na.rm = TRUE)", p = param),
+                    // An `NA` element is left to the conversion, which reads
+                    // it as `None` or refuses it.
+                    format!("{raw_or}all({param} >= 0, na.rm = TRUE)"),
                 ),
             ],
             RTypeCheck::Vector(r_type) => vec![RAssertion::type_predicate(
@@ -975,7 +990,7 @@ impl RTypeCheck {
                     _ => Skip::Null,
                 };
                 inner
-                    .assertions(param)
+                    .assertions(param, strict)
                     .into_iter()
                     .map(|a| a.nullable(skip))
                     .collect()
@@ -1576,6 +1591,12 @@ pub fn build_precondition_checks(
             // Preserve the ordinary input domain and include any coercion extensions.
             if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
                 let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
+                // The reader the C wrapper picks for the parameter decides:
+                // a strict one refuses logical and raw storage, so the guard
+                // does too, before later arguments are evaluated.
+                let strict = conversion
+                    .strict_input(opts.strict_all, pt.ty.as_ref(), &pat_ident.ident)
+                    .is_some();
                 let mut type_assertions = if conversion.strict_elements {
                     // Only the storage, and without `isTRUE()`: neither
                     // predicate dispatches. The marker's reader checks the
@@ -1600,9 +1621,9 @@ pub fn build_precondition_checks(
                         && let syn::Type::Path(path) = pt.ty.as_ref()
                         && path.path.segments.last().is_some_and(|s| s.ident == "Vec")
                     {
-                        vec![wide_integer_assertion(&r_name, true)]
+                        vec![wide_integer_assertion(&r_name, true, strict)]
                     } else {
-                        check.assertions(&r_name)
+                        check.assertions(&r_name, strict)
                     }
                 };
                 // An `inherits` message covers the type checks too.

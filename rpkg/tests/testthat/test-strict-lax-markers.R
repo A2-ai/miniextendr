@@ -8,10 +8,10 @@ test_that("markers select one input and retain conversion errors", {
   expect_identical(err$rust_type, "i64")
   expect_match(conditionMessage(err), "'b' must be a single whole number: value out of range")
 
-  # The Lax inputs override strict and no_coerce. Checked still runs its
-  # precondition, then Strict requires integer or double storage.
+  # The Lax inputs override strict and no_coerce. Checked keeps its
+  # precondition, which for Strict requires integer or double storage.
   expect_identical(policy_markers(2, TRUE, 4), 7L)
-  expect_error(policy_markers(2, TRUE, TRUE), "got logical")
+  expect_error(policy_markers(2, TRUE, TRUE), "'c' must be numeric", fixed = TRUE)
 })
 
 test_that("per-parameter opt-outs reach the R guards and Rust readers", {
@@ -40,11 +40,15 @@ test_that("strict optional integers preserve the Option contract", {
     expect_identical(policy_optional(x), NA_integer_)
   }
   expect_identical(policy_optional(4), 4L)
-  expect_error(policy_optional(TRUE), "got logical")
+  expect_error(policy_optional(TRUE), "'x' must be NULL or numeric", fixed = TRUE)
   expect_error(policy_optional(2.5), "precision loss")
   expect_error(policy_optional(NaN), "NaN cannot be converted")
   expect_identical(policy_optional_vec(c(NA_real_, 4)), c(NA_integer_, 4L))
-  expect_error(policy_optional_vec(c(TRUE, NA)), "got logical")
+  expect_error(
+    policy_optional_vec(c(TRUE, NA)),
+    "'x' must be integer or whole-number numeric",
+    fixed = TRUE
+  )
 })
 
 test_that("strict returns and vector failures keep the existing diagnostics", {
@@ -259,10 +263,66 @@ test_that("strict vector readers refuse factor codes without the R guards", {
 test_that("method policies apply by Rust name, including renamed trait parameters", {
   probe <- PolicyProbe$new()
   expect_identical(probe$add(2, 3), 5L)
-  expect_error(probe$add(TRUE, 3), "got logical")
+  expect_error(probe$add(TRUE, 3), "'x' must be numeric", fixed = TRUE)
   expect_error(probe$add(3e9, 3), "strict conversion failed")
   expect_identical(probe$markers(TRUE, 2L), 3L)
   expect_error(probe$markers(TRUE, 2), "must be integer")
   expect_equal(PolicyProbe$PolicyOperation$total(probe, 2, 3), 5)
-  expect_error(PolicyProbe$PolicyOperation$total(probe, TRUE, 3), "'x'.*got logical")
+  expect_error(PolicyProbe$PolicyOperation$total(probe, TRUE, 3), "'x' must be numeric", fixed = TRUE)
+})
+
+test_that("strict readers' guards refuse logical and raw storage before later arguments", {
+  probe <- PolicyProbe$new()
+  pair <- PolicyProbe$PolicyOperation$total
+  numeric <- "must be numeric"
+  whole <- "must be integer or whole-number numeric"
+  cases <- list(
+    # The markers.
+    list("x", numeric, function(v, y) policy_storage_marker(v, 1, 2, y)),
+    list("ids", whole, function(v, y) policy_storage_marker(1, v, 2, y)),
+    list("maybe", "must be NULL or numeric", function(v, y) policy_storage_marker(1, 1, v, y)),
+    # The parameter attribute.
+    list("x", numeric, function(v, y) policy_storage_attr(v, 1, y)),
+    list("ids", whole, function(v, y) policy_storage_attr(1, v, y)),
+    # The function's and the impl's `strict`.
+    list("x", numeric, function(v, y) policy_storage_fn(v, 1, y)),
+    list("ids", whole, function(v, y) policy_storage_fn(1, v, y)),
+    list("x", numeric, function(v, y) probe$storage(v, 1, y)),
+    list("ids", whole, function(v, y) probe$storage(1, v, y)),
+    # A method's and a trait method's `strict(x)`.
+    list("x", numeric, function(v, y) probe$add(v, y)),
+    list("x", numeric, function(v, y) pair(probe, v, y))
+  )
+  for (case in cases) {
+    inputs <- list(TRUE, c(TRUE, FALSE), as.raw(1), as.raw(c(1, 2)), logical())
+    # A plain NA is an optional scalar's None.
+    if (case[[1]] != "maybe") inputs <- c(inputs, NA)
+    for (v in inputs) {
+      ran <- FALSE
+      err <- tryCatch(case[[3]](v, {
+        ran <- TRUE
+        1L
+      }), error = identity)
+      expect_false(ran)
+      expect_identical(err$param, case[[1]])
+      expect_identical(err$kind, "conversion")
+      expect_null(err$rust_type)
+      expect_identical(conditionMessage(err), sprintf("'%s' %s", case[[1]], case[[2]]))
+    }
+  }
+  expect_identical(policy_storage_marker(1L, c(1, 2), NA, 3L), "1:2:None:3")
+  expect_identical(policy_storage_marker(1, integer(), 4, 3L), "1:0:Some(4):3")
+  expect_identical(policy_storage_attr(2, c(NA, 1L), 3L), "2:2:3")
+  expect_identical(policy_storage_fn(2L, c(-1, 1), 3L), "2:2:3")
+  expect_identical(probe$storage(-2, c(1, 2), 3L), "-2:2:3")
+  # A value of integer or double storage is still read in Rust, after the
+  # later arguments.
+  ran <- FALSE
+  err <- tryCatch(policy_storage_marker(1.5, 1, 2, {
+    ran <- TRUE
+    1L
+  }), error = identity)
+  expect_true(ran)
+  expect_identical(err$rust_type, "i64")
+  expect_match(conditionMessage(err), "precision loss", fixed = TRUE)
 })

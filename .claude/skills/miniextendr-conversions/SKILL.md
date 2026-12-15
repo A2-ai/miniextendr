@@ -72,7 +72,9 @@ default for these types — no attribute is needed.
 
 **Strict mode** — activated via `#[miniextendr(strict)]` on the function.
 Large integer types (`i64`, `u64`, `isize`, `usize`) are restricted to
-`INTSXP` and `REALSXP` only; `RAWSXP` and `LGLSXP` are rejected. On output,
+`INTSXP` and `REALSXP` only; `RAWSXP` and `LGLSXP` are rejected, by the R
+guard before later arguments are evaluated (`'x' must be numeric`) and by the
+reader for a `.Call()` that skips the guard. On output,
 values that do not fit in i32 cause a panic (which becomes an R error via the
 framework's error transport) instead of silently widening to `REALSXP`. Strict
 mode is implemented in `miniextendr-api/src/strict.rs`. Its readers read a

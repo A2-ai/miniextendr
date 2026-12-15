@@ -65,19 +65,23 @@ my_func(as.raw(1))  # OK → 1i64
 REALSXP values must be whole numbers in range. A double that is an R object
 is read only when R's own `is.numeric()` returns `TRUE`, so a `Date`,
 `POSIXct` or `difftime` is refused; the reader asks R only for an object.
-For the element marker `Vec<Strict<T>>` the R wrapper checks only the
-storage, `is.integer(x) || is.double(x)`, before later arguments are
-evaluated. The element values and this class rule are checked by the
-reader, after every argument is evaluated. The other strict parameters'
-R guards test `is.numeric()` too, so they refuse such an object first.
+The R wrapper refuses logical and raw input before it evaluates later
+arguments; Rust refuses a fractional, `NA` or out-of-range value after every
+argument is evaluated. For the element marker `Vec<Strict<T>>` the R wrapper
+checks only the storage, `is.integer(x) || is.double(x)`, before later
+arguments are evaluated. The element values and the class rule are checked
+by the reader, after every argument is evaluated. The other strict
+parameters' R guards test `is.numeric()` too, so they refuse such an object
+first.
 
 ```r
 # Strict: only numeric types accepted
 strict_func(1L)     # OK
 strict_func(1.0)    # OK (whole number)
-strict_func(1.5)    # PANIC: fractional value
-strict_func(TRUE)   # PANIC: expected integer or double, got LGLSXP
-strict_func(as.raw(1))  # PANIC: expected integer or double, got RAWSXP
+strict_func(1.5)    # Error: 'x' must be a single whole number: precision loss
+strict_func(TRUE)   # Error: 'x' must be numeric
+strict_func(as.raw(1))  # Error: 'x' must be numeric
+strict_func(Sys.Date())  # Error: 'x' must be numeric
 ```
 
 ## How to Enable
@@ -100,18 +104,15 @@ impl Calculator {
 
 ### Per-Function Override
 
-On a function, `no_strict` overrides the project-wide default (below). A method takes no
-`strict` / `no_strict` of its own; it follows its impl block. A type can have several impl
-blocks, and they may differ in `strict`, so the relaxed methods go in a second block:
+On a function, `no_strict` overrides the project-wide default (below). A method
+follows its impl block unless it has its own `strict` / `no_strict`:
 
 ```rust
 #[miniextendr(s3, strict)]
 impl Calculator {
     pub fn normal_method(&self, x: i64) -> i64 { x }     // strict
-}
 
-#[miniextendr(s3, no_strict)]
-impl Calculator {
+    #[miniextendr(no_strict)]
     pub fn relaxed_method(&self, x: i64) -> i64 { x }    // not strict
 }
 ```
@@ -130,14 +131,17 @@ Use `#[miniextendr(no_strict)]` to opt out.
 
 ## Error Messages
 
-A rejected **input** (a logical, raw, fractional, out-of-range or `NA` value
-for a lossy integer parameter) is an argument error, the same condition as
-any other failed conversion (`kind = "conversion"`, `e$param`, `e$rust_type`;
-see [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)). A vector
-reports every failing element at once, with R's 1-based positions:
+A rejected **input** (a logical, raw, fractional, out-of-range or `NA` value,
+or a double object R does not call numeric, for a lossy integer parameter) is an argument error, the same condition as
+any other failed conversion (`kind = "conversion"`, `e$param`; see
+[ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)). The R
+wrapper refuses logical and raw input itself, without `e$rust_type`. The
+conversion refuses the rest and sets `e$rust_type`; a vector reports every
+failing element at once, with R's 1-based positions:
 
 ```text
-'count' must be a single whole number: got logical
+'count' must be numeric
+'count' must be a single whole number: precision loss
 'ids' must be integer or whole-number numeric: precision loss (elements 2, 4); NA is not allowed (element 3)
 'ids' must be integer or whole-number numeric: got an object of class "Date"
 ```

@@ -58,6 +58,20 @@ refuses a fractional element, and a negative one for an unsigned type.
 [#2834](https://github.com/A2-ai/miniextendr/issues/2834) measured the
 alternatives.
 
+**A strict reader's storage is checked in R.** The strict readers refuse
+logical and raw input whatever its value. They read `Strict<T>`, a
+parameter's `strict`, and a function's, method's or impl's `strict` (or
+`strict-default`) on the shapes it covers. Their guards therefore leave
+out the logical and raw alternatives of the ordinary numeric checks:
+`is.numeric(x)` for a scalar, `is.integer(x) || (is.numeric(x) && ...)`
+for a vector, and the storage test above for the element marker.
+`f(TRUE, stop("later"))` reports `'x' must be numeric`
+without evaluating `stop("later")`. The checks get no longer, and an
+optional scalar's plain `NA` still reads as `None`. Rust still reports a
+fractional, `NA` or out-of-range scalar after every argument is evaluated.
+A function's or impl's `strict` leaves `Option<T>` on its ordinary reader,
+so that guard keeps logical and raw. `Missing<T>` has no type guard.
+
 **Objects keep R's rules.** A `length` method can report 2 or `NA` for
 one integer. Both must fail the length check above. If it reports 1 for
 two integers, Rust must still reject the physical length. A date such as
