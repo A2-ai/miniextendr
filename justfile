@@ -120,6 +120,86 @@ cargo-clean *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/producer.pkg/rust-target" cargo clean --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/rpkg/rust-target" cargo clean --manifest-path="$root/rpkg/src/rust/Cargo.toml" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
 
+# Read both locked graphs from a neutral directory, as above. The bridge's
+# generated [patch] entries replace its locked Git sources with local paths
+# and would require rewriting Cargo.lock. Never configure a build to use these.
+[doc("Copy locked workspace and rpkg crate sources to vendor-crates/ for browsing")]
+[script("bash")]
+context-crates:
+    set -euo pipefail
+    root="$PWD"
+    dest="$root/vendor-crates"
+    mkdir -p "$dest"
+    if [[ ! -e "$dest/.gitignore" ]]; then printf '%s\n' '*' > "$dest/.gitignore"; fi
+    tmp=$(mktemp -d)
+    cd "$tmp"
+    cargo vendor --quiet --locked --versioned-dirs --no-delete \
+        --manifest-path "$root/Cargo.toml" --sync "$root/rpkg/src/rust/Cargo.toml" "$dest" >/dev/null
+    echo "Wrote locked crate sources to $dest/"
+
+# List the dependency repositories without cloning them (requires jq)
+[script("bash")]
+context-repo-urls:
+    set -euo pipefail
+    command -v jq >/dev/null || { echo "Install jq to index dependency repositories." >&2; exit 1; }
+    root="$PWD"
+    dest="$root/vendor-repos"
+    mkdir -p "$dest"
+    if [[ ! -e "$dest/.gitignore" ]]; then printf '%s\n' '*' > "$dest/.gitignore"; fi
+    tmp=$(mktemp -d)
+    cd "$tmp"
+    for pair in workspace:Cargo.toml bridge:rpkg/src/rust/Cargo.toml; do
+        cargo metadata --format-version=1 --locked --all-features \
+            --manifest-path "$root/${pair#*:}" > "${pair%:*}.json"
+    done
+    # Manifest URLs are third-party input. Only use plain HTTPS paths as
+    # clone destinations. Exclude credentials, query strings and dot segments.
+    jq -s '
+        def repo:
+          (. // "") | sub("/+$"; "")
+          | if test("^https://github\\.com/"; "i") then ascii_downcase else . end
+          | sub("\\.git$"; "")
+          | if test("\\Ahttps://[a-zA-Z0-9][a-zA-Z0-9.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+\\z")
+            then . else null end;
+        [.[].packages[] | select(.source != null) | .clone_url = (.repository | repo)] | unique_by(.id)
+    ' workspace.json bridge.json > packages.json
+    jq -r '[.[].clone_url | select(. != null)] | unique[]' packages.json > repos.txt
+    jq '[.[] | select(.clone_url == null) | {name, version, source, manifest_path}]' \
+        packages.json > crates-without-repos.json
+    mv workspace.json bridge.json packages.json repos.txt crates-without-repos.json "$dest/"
+    echo "Wrote upstream URLs to $dest/repos.txt"
+
+# Fetch source context plus shallow upstream clones for browsing (large download)
+[script("bash")]
+context-repos: context-repo-urls context-crates
+    set -euo pipefail
+    clone_repo() {
+        local repo=$1 dir=vendor-repos part
+        local -a parts
+        IFS=/ read -ra parts <<< "${repo#https://}"
+        for part in "${parts[@]}"; do
+            # A second URL can be nested under an earlier clone. Never
+            # write into its checkout or traverse a symlink it supplied.
+            if [[ -e "$dir/.git" || -L "$dir/$part" ]]; then
+                echo "Refusing nested or linked destination for $repo" >&2
+                return 1
+            fi
+            dir="$dir/$part"
+        done
+        if [[ -e "$dir/.git" ]]; then return 0; fi
+        mkdir -p "${dir%/*}" || return 1
+        GIT_TERMINAL_PROMPT=0 git clone --depth=1 --single-branch -- "$repo" "$dir" </dev/null
+    }
+    status=0
+    while IFS= read -r repo; do
+        clone_repo "$repo" || status=1
+    done < vendor-repos/repos.txt
+    exit "$status"
+
+# Exercise the dependency context recipes using only local Git fixtures
+test-dependency-context:
+    bash tests/dependency-context.sh
+
 # Check feature combinations compile (F2: feature interaction testing)
 # Tests important feature combos that might interact but are only tested independently.
 [script("bash")]
