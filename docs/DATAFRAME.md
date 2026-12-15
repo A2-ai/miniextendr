@@ -104,6 +104,13 @@ the same words as a `DataFrame` parameter (`'df' must be NULL or a data frame:
 got numeric`). `Option<Either<L, DataFrame>>` (feature `either`) works the same
 way around an `Either`.
 
+Every generated frame has its own `names` vector. Renaming a column in
+place leaves earlier frames and later conversions unchanged. The derive
+caches the UTF-8 strings for literal labels, including tags, fixed-width
+fields and map keys and values. With `#[dataframe(expand)]` or nested
+frames it computes the remaining names from the current input. This also
+applies to the individual frames in a split enum result.
+
 ## Borrowed rows (`&[Row]`, `&Vec<Row>`)
 
 A type that keeps its rows converts them without giving them up: `&[Row]` and

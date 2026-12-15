@@ -254,23 +254,32 @@ impl StaticStrings {
         }
     }
 
-    fn copy(&'static self) -> SEXP {
-        let template = match self.template.get() {
-            Some(template) => template,
+    fn template(&'static self) -> SEXP {
+        match self.template.get() {
+            Some(template) => *template,
             None => {
                 // Allocation can run R finalizers, even one that calls this
                 // code again. Do it outside the lock. Only the winning vector
                 // stays preserved for the life of this static.
                 let root = Preserved::new(self.labels);
-                self.template.get_or_init(|| {
+                *self.template.get_or_init(|| {
                     let template = root.as_sexp();
                     std::mem::forget(root);
                     template
                 })
             }
-        };
+        }
+    }
+
+    pub(super) fn element(&'static self, index: usize) -> SEXP {
+        assert!(index < self.labels.len());
+        let index = isize::try_from(index).expect("names index exceeds isize::MAX");
+        self.template().string_elt(index)
+    }
+
+    fn copy(&'static self) -> SEXP {
         // Share CHARSXPs but never a writable names or class vector.
-        template.shallow_duplicate()
+        self.template().shallow_duplicate()
     }
 }
 
