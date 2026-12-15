@@ -148,6 +148,7 @@ pub struct AsDenseNumericVec(pub Vec<f64>);
 impl TryFromSexp for AsDenseNumericVec {
     type Error = SexpError;
 
+    crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
         let mut missing = false;
         // A bad number also leaves a missing slot. Finish collecting the
