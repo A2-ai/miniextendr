@@ -42,6 +42,38 @@ just clippy             # Lint
 just fmt                # Format
 ```
 
+### Browse dependency sources
+
+Run these optional maintainer recipes from the repository root. Start with
+the URL index if you want to estimate the number of repositories before
+cloning. The index and clone recipes require `jq`.
+
+```bash
+just context-repo-urls  # List upstream repositories without cloning them
+just context-crates     # Copy the locked crate sources into vendor-crates/
+just context-repos      # Do both, then shallow-clone the upstream repositories
+```
+
+Use `vendor-crates/<crate>-<version>/` to check version-specific behavior.
+Cargo reads the root workspace and the separate `rpkg/src/rust` bridge with
+`--locked` from a temporary directory. This uses the Git revisions pinned
+in the lockfiles, independent of the development overrides written by
+`just configure`. A stale lockfile fails the recipe. Cargo may download
+missing dependencies and keeps older crate versions on repeat runs.
+
+`vendor-repos/workspace.json` and `bridge.json` contain Cargo metadata.
+`packages.json` combines external packages by Cargo ID. `repos.txt` lists
+distinct HTTPS URLs with trailing slashes and `.git` removed. GitHub names
+are lowercased. `crates-without-repos.json` lists packages without a usable
+URL, including paths with credentials or traversal components.
+
+`just context-repos` can download hundreds of repositories. It clones each
+default branch at depth one into `vendor-repos/<host>/<path>/` for broader
+context. Existing checkouts are left alone. If a clone fails, the others
+still run and the recipe exits nonzero. Retry to pick up missing clones.
+Both directories are gitignored. The recipes leave build configuration and
+the CRAN release vendor tree unchanged.
+
 ### Using a standard-library API newer than the minimum Rust
 
 The workspace declares its minimum Rust in `[workspace.package] rust-version`.

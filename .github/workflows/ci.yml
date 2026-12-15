@@ -326,6 +326,7 @@ jobs:
               - 'scripts/test-lane.sh'
               - 'tests/test-lanes.sh'
               - 'tests/smoke/demanding-smoke.sh'
+              - 'tests/dependency-context.sh'
               - 'miniextendr-api/**'
               - 'miniextendr-macros/**'
               - 'miniextendr-engine/**'
@@ -549,6 +550,9 @@ jobs:
 
       - name: Regenerate wrappers before installing renamed exports
         run: just test-gen-wrappers
+
+      - name: Locked crate and upstream repository context (offline)
+        run: just test-dependency-context
 
       - name: Recipes keep the starting Cargo.lock
         run: just test-lock-preservation
