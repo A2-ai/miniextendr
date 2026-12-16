@@ -20,7 +20,7 @@ whatever the format's `deserialize_any` visits, small values included.
 For us: an `ExternalPtr` snapshot (#2256) reads every other value back
 exactly in those contexts, and an `i128` / `u128` only in a plain field, a
 sequence or a map. `integers_come_back_unchanged` in
-`miniextendr-api/tests/serde_exact.rs` pins the failure;
+`miniextendr-api/tests/codegen/serde_exact.rs` pins the failure;
 `miniextendr-api/src/serde/exact.rs` and `docs/EXTERNALPTR.md` document it.
 
 ## Workaround

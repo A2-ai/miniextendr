@@ -10,7 +10,7 @@
 //!
 //! These tests only verify that the macro *compiles*, not that R evaluates
 //! correctly (that requires a live R runtime and is covered in integration
-//! tests in miniextendr-api/tests/r_eval.rs).
+//! tests in miniextendr-api/tests/it/r_eval.rs).
 
 // Note: miniextendr_macros::r is a proc-macro that emits unsafe code
 // calling miniextendr_api::expression::r_eval_str. We can verify

@@ -1,6 +1,6 @@
 # Tests for iter_to_dataframe + DataFrameBuilder (#674).
 #
-# The Rust-side integration tests (miniextendr-api/tests/serde_streaming.rs)
+# The Rust-side integration tests (miniextendr-api/tests/codegen/serde_streaming.rs)
 # cover round-trip correctness, strict-schema rejection, NA-pad semantics,
 # and DataFrameBuilder surface. These R tests verify GC safety under
 # gctorture(TRUE) for the no-arg fixture.

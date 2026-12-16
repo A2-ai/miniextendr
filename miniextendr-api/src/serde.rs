@@ -314,7 +314,7 @@ pub use dataframe_de::{
 };
 pub use de::RDeserializer;
 pub use error::{RSerdeError, SERDE_ERROR_CLASS};
-// The snapshot encoding, for tests that need R (`tests/serde_exact.rs`).
+// The snapshot encoding, for tests that need R (`tests/codegen/serde_exact.rs`).
 #[doc(hidden)]
 pub use exact::{from_r_exact as __from_r_exact, to_r_exact as __to_r_exact};
 #[cfg(feature = "serde_json")]

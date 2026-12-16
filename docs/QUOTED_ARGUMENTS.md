@@ -440,7 +440,7 @@ the `quoted_try_*` fixtures of `try_eval_with_handlers`, `try_eval_in()` and
 `reraise()` (`quoted_try_subset()`), the role map
 `quosure_roles()`, `gc_stress_quoted()` and `gc_stress_quosure_args()`) and
 `rpkg/tests/testthat/test-quoted.R`; the rlang and tidyselect blocks skip when
-those packages are not installed. `miniextendr-api/tests/pairlist_quosure.rs`
+those packages are not installed. `miniextendr-api/tests/it/pairlist_quosure.rs`
 covers `PairListExt` and the `Quosure` constructors on embedded R.
 `gc_stress_try_eval_with_handlers()` is in `rpkg/src/rust/gc_stress_fixtures.rs`.
 

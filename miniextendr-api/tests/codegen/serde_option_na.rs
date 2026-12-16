@@ -14,7 +14,7 @@
 //! There's no live-R harness for `#[cfg(test)] mod tests` inside
 //! `miniextendr-api/src`, because a real SEXP requires an initialized R
 //! runtime (see the comment in `src/strict.rs`). These integration tests use
-//! the embedded-R harness in `tests/r_test_utils.rs` instead.
+//! the embedded-R harness in `tests/common/r_test_utils.rs` instead.
 //!
 //! Also covers #1166: an NA *element* of an atomic vector must behave like
 //! the scalar path — `Vec<T>` errors with `RSerdeError::UnexpectedNa` (not a
@@ -166,7 +166,7 @@ fn bare_scalar_na_still_errors() {
 
 /// Build `list(required = <required>, optional = <optional>)`, protecting
 /// each transient allocation across its `set_*` call (mirrors the pattern in
-/// `tests/dataframe_de.rs::make_factor_dataframe`).
+/// `tests/codegen/dataframe_de.rs::make_factor_dataframe`).
 unsafe fn make_with_optional_scalar_list(
     required: i32,
     optional: SEXP,

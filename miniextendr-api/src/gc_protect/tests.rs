@@ -120,7 +120,7 @@ fn scope_counter_starts_at_zero() {
 // - Nested scopes: verify drop order yields correct net unprotect
 // - Reprotect slot: verify set() many times keeps count at +1
 //
-// These should be tested in miniextendr-api/tests/gc_protect.rs with
+// These should be tested in miniextendr-api/tests/it/gc_protect.rs with
 // embedded R.
 // endregion
 
@@ -169,7 +169,7 @@ fn protected_from_trusted_does_not_hold_protect() {
     };
     // This test uses `from_trusted` to avoid touching the protect stack;
     // `Protected::new` would require an initialized R runtime (see
-    // `tests/gc_protect.rs` for that path). Verify the `_protect` field is
+    // `tests/it/gc_protect.rs` for that path). Verify the `_protect` field is
     // `None` indirectly via the `Debug` output.
     assert!(format!("{p:?}").contains("protected: false"));
 }

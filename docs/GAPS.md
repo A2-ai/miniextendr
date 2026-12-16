@@ -659,7 +659,7 @@ session. See [Thread safety](THREADS.md#main-thread-invariant) and [#1349](https
 ### ~~6.1 No Property-Based Testing~~ RESOLVED
 
 **Status:** Implemented
-**Location:** `miniextendr-api/tests/roundtrip_properties.rs`
+**Location:** `miniextendr-api/tests/it/roundtrip_properties.rs`
 
 Property-based roundtrip tests using `proptest` verify `val → SEXP → val` preservation for:
 - Scalar types: i32, f64, bool, String, u8

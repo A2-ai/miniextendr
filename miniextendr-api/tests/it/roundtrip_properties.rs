@@ -7,7 +7,7 @@
 //! All property tests run within a single `with_r_thread` call per test to avoid
 //! issues with proptest's forking and R's non-reentrant runtime.
 //!
-//! Run with: `cargo test -p miniextendr-api --test roundtrip_properties`
+//! Run with: `cargo test -p miniextendr-api --test it roundtrip_properties::`
 
 use crate::r_test_utils;
 

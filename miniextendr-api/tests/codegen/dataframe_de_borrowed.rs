@@ -1,6 +1,6 @@
 //! Integration tests for `dataframe_to_vec_borrowed` and `BorrowedRows<'a, T>` (#671b).
 //!
-//! Sister tests to `tests/dataframe_de.rs`; same per-row deserialisation but
+//! Sister tests to `tests/codegen/dataframe_de.rs`; same per-row deserialisation but
 //! the result is wrapped in `Protected<'a, Vec<T>>` (alias `BorrowedRows`).
 
 #![cfg(feature = "serde")]

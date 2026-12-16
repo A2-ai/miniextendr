@@ -1,5 +1,5 @@
 //! The hand-over bookkeeping, without R: the SEXPs here are never read. The
-//! round trips through R are in `tests/serde_exact.rs`.
+//! round trips through R are in `tests/codegen/serde_exact.rs`.
 
 use super::{buffer, buffered, reading, with_buffer, written};
 use crate::SEXP;
