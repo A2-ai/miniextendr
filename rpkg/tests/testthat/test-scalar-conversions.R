@@ -60,21 +60,22 @@ test_that("strict Vec<i64> conversion errors for out-of-range values", {
 
 # Strict input validation - rejects RAWSXP and LGLSXP
 test_that("strict input rejects logical for i64", {
-  # An input rejection is the argument error (#1594), not a panic.
+  # The strict reader refuses every logical, so the R guard does, with the
+  # same argument error (#1594) and no Rust type.
   e <- tryCatch(strict_echo_i64(TRUE), error = identity)
   expect_identical(class(e), c("rust_error", "simpleError", "error", "condition"))
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "x")
-  expect_identical(e$rust_type, "i64")
-  expect_identical(conditionMessage(e), "'x' must be a single whole number: got logical")
+  expect_null(e$rust_type)
+  expect_identical(conditionMessage(e), "'x' must be numeric")
+  # The reader refuses it without the guard.
+  value <- .Call(miniextendr:::C_miniextendr_strict_echo_i64, quote(f()), TRUE)
+  expect_identical(value$data$rust_type, "i64")
+  expect_identical(value$error, "'x' must be a single whole number: got logical")
 })
 
 test_that("strict input rejects raw for i64", {
-  expect_error(
-    strict_echo_i64(as.raw(1)),
-    "'x' must be a single whole number: got raw",
-    fixed = TRUE
-  )
+  expect_error(strict_echo_i64(as.raw(1)), "'x' must be numeric", fixed = TRUE)
 })
 
 test_that("strict input accepts integer for i64", {
@@ -94,11 +95,9 @@ test_that("strict input rejects fractional double for i64", {
 })
 
 test_that("strict input Vec rejects logical vector", {
-  expect_error(
-    strict_echo_vec_i64(c(TRUE, FALSE)),
-    "'x' must be integer or whole-number numeric: got logical",
-    fixed = TRUE
-  )
+  e <- tryCatch(strict_echo_vec_i64(c(TRUE, FALSE)), error = identity)
+  expect_null(e$rust_type)
+  expect_identical(conditionMessage(e), "'x' must be integer or whole-number numeric")
 })
 
 test_that("strict input Vec accepts integer vector", {
@@ -125,17 +124,12 @@ test_that("strict R6 constructor rejects logical for i64 param", {
   e <- tryCatch(StrictCounter$new(TRUE), error = identity)
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "value")
-  expect_identical(conditionMessage(e), "'value' must be a single whole number: got logical")
+  expect_identical(conditionMessage(e), "'value' must be numeric")
 })
 
 test_that("strict R6 method rejects logical for i64 param", {
   counter <- StrictCounter$new(0L)
-  expect_error(
-    counter$add(TRUE),
-    "'x' must be a single whole number: got logical",
-    fixed = TRUE,
-    class = "rust_error"
-  )
+  expect_error(counter$add(TRUE), "'x' must be numeric", fixed = TRUE, class = "rust_error")
 })
 
 # Strict mode on impl methods (R6)
@@ -169,21 +163,24 @@ test_that("strict Vec<Option<i64>> handles all-NA input", {
 })
 
 test_that("strict Vec<Option<i64>> rejects logical input (audit A6)", {
-  # Strict mode for Vec<Option<i64>> now applies the same input-SEXP-type gate
-  # as Vec<i64> (strict): only INTSXP/REALSXP are accepted, LGLSXP is rejected.
-  # Previously this silently coerced via the lax TryFromSexp path (audit
-  # finding #3 in audit/2026-07-03-api-sense-runtime-vctrs-misc.md).
+  # Strict mode for Vec<Option<i64>> applies the same input-SEXP-type gate
+  # as Vec<i64> (strict): only INTSXP/REALSXP are accepted, LGLSXP is
+  # rejected, by the R guard and by the reader.
   expect_error(
     strict_echo_vec_option_i64(c(TRUE, FALSE)),
-    "'x' must be integer or whole-number numeric: got logical",
+    "'x' must be integer or whole-number numeric",
     fixed = TRUE
   )
+  value <- .Call(miniextendr:::C_miniextendr_strict_echo_vec_option_i64, quote(f()), c(TRUE, FALSE))
+  expect_identical(value$error, "'x' must be integer or whole-number numeric: got logical")
 })
 
 test_that("strict Vec<Option<i64>> rejects raw input", {
   expect_error(
     strict_echo_vec_option_i64(as.raw(c(1, 2))),
-    "'x' must be integer or whole-number numeric: got raw",
+    "'x' must be integer or whole-number numeric",
     fixed = TRUE
   )
+  value <- .Call(miniextendr:::C_miniextendr_strict_echo_vec_option_i64, quote(f()), as.raw(c(1, 2)))
+  expect_identical(value$error, "'x' must be integer or whole-number numeric: got raw")
 })

@@ -757,7 +757,9 @@ pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
 
 `Strict` accepts `i64`, `u64`, `isize` and `usize`, including `Option<T>`,
 `Vec<T>` and `Vec<Option<T>>` of those integers. Values must come from R
-integer or whole-valued double inputs. For an optional scalar, `NULL` and
+integer or whole-valued double inputs. The R wrapper refuses logical and
+raw input before later arguments are evaluated (`'x' must be numeric`).
+For an optional scalar, `NULL` and
 `NA` both read as `None`, which returns as `NA_integer_`. A checked return
 must fit in an R integer and cannot collide with `NA_integer_`.
 `Lax` accepts the [coercible parameters](COERCE.md#the-coerce-attribute-recommended).
@@ -777,12 +779,20 @@ message are the same as for `Strict<Vec<i64>>` and `Strict<Vec<Option<i64>>>`.
 Spell the marker in the generated signature so the macro can check it
 against parameter attributes. A type alias would hide that choice.
 
-For marked elements the R wrapper checks integer or double storage and
-lets Rust collect all failing positions. This way a fractional value,
-an out-of-range value and a disallowed `NA` can appear in the same error.
-An outer marker's R guards can reject fractional or negative inputs
-before the Rust conversion. An element marker also refuses integer factor
-codes in Rust even when R preconditions are disabled.
+For marked elements the R wrapper checks only the storage,
+`is.integer(x) || is.double(x)`, and lets Rust collect all failing
+positions. This way a fractional value, a negative or out-of-range value
+and a disallowed `NA` appear in the same error. The wrapper stops before
+later arguments for character, logical or raw storage and for a factor.
+Rust also refuses a double object unless R's `is.numeric()` returns `TRUE`,
+so a `Date`, `POSIXct` or `difftime` is refused. R evaluates every argument
+before Rust runs, so these failures are reported after later arguments are
+evaluated: `f(c(1, 2.5), stop("later"))` reports `later`. An outer
+marker's R guards can reject non-numeric objects, fractional and negative
+inputs before later arguments are evaluated, but report one rule at a
+time. Both markers also refuse factor codes in Rust, even when R
+preconditions are disabled. See
+[what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
 In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
 and `SEXP::try_from(values)?` to write on R's main thread. Both return
@@ -806,6 +816,13 @@ the lowest priority defaults. Selecting `strict` for a parameter overrides
 inherited `coerce` and conversely. `no_strict` and `no_coerce` each switch
 off only the named setting. A `Strict<T>` return checks the return
 independently of all input settings. `Lax` is for inputs only.
+
+The R guard follows the reader the setting selects. Wherever a strict
+reader reads a lossy integer, the guard refuses logical and raw input:
+`is.numeric(x)` for a scalar, `is.integer(x) || (is.numeric(x) && ...)`
+for a vector. A function's or impl's `strict`, like `strict-default`,
+covers `T`, `Vec<T>` and `Vec<Option<T>>`. An `Option<T>` keeps the
+ordinary reader and guard there unless the parameter itself is strict.
 
 The macro looks at the final path segment of a marker type. Spell the name
 directly or qualify it. Type aliases and renamed imports hide the marker.

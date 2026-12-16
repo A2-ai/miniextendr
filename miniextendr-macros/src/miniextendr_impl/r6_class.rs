@@ -106,6 +106,7 @@ fn active_setter_precondition_checks(
         &inputs,
         &per_param,
         setter.method_attrs.coerce,
+        setter.method_attrs.strict,
         setter.method_attrs.preconditions,
         impl_preconditions,
         setter.call_attribution().r_check_call(),

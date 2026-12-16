@@ -8,7 +8,7 @@ fn parse_type(s: &str) -> syn::Type {
 /// Helper to get assertions for a type.
 fn assertions_for(ty_str: &str, param: &str) -> Vec<RAssertion> {
     let ty = parse_type(ty_str);
-    r_check_for_type(&ty).unwrap().assertions(param)
+    r_check_for_type(&ty).unwrap().assertions(param, false)
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn scalar_character() {
 #[test]
 fn ref_str() {
     let ty: syn::Type = syn::parse_str("& str").unwrap();
-    let asserts = r_check_for_type(&ty).unwrap().assertions("s");
+    let asserts = r_check_for_type(&ty).unwrap().assertions("s", false);
     assert_eq!(asserts.len(), 2);
     assert_eq!(asserts[0].condition, "is.character(s)");
 }
@@ -205,7 +205,7 @@ fn vector_unsigned_adds_non_negative() {
 #[test]
 fn slice_int_is_strict() {
     let ty: syn::Type = syn::parse_str("& [i32]").unwrap();
-    let asserts = r_check_for_type(&ty).unwrap().assertions("x");
+    let asserts = r_check_for_type(&ty).unwrap().assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert_eq!(asserts[0].condition, "is.integer(x)");
 }
@@ -213,7 +213,7 @@ fn slice_int_is_strict() {
 #[test]
 fn coerced_native_int_widens_to_whole_number_gate() {
     let ty = parse_type("i32");
-    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
     assert_eq!(asserts.len(), 2);
     assert_eq!(
         asserts[0].message(),
@@ -223,7 +223,7 @@ fn coerced_native_int_widens_to_whole_number_gate() {
     assert_eq!(asserts[1].condition, "length(x) == 1L");
 
     let ty = parse_type("Vec<i32>");
-    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert!(asserts[0].condition.contains("x == trunc(x)"));
 
@@ -231,14 +231,14 @@ fn coerced_native_int_widens_to_whole_number_gate() {
     // borrowed slices have no mapping and stay strict.
     for name in ["f64", "Vec<f64>"] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
         assert_eq!(
             actual[0].condition, "is.numeric(x) || is.logical(x) || is.raw(x)",
             "{name}"
         );
     }
     let ty = parse_type("&[i32]");
-    let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+    let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
     assert_eq!(actual[0].condition, "is.integer(x)");
 }
 
@@ -246,8 +246,8 @@ fn coerced_native_int_widens_to_whole_number_gate() {
 fn coerced_numeric_checks_are_preserved() {
     for name in ["Vec<u16>", "Vec<f32>", "Option<u16>", "Vec<Option<i64>>"] {
         let ty = parse_type(name);
-        let expected = r_check_for_type(&ty).unwrap().assertions("x");
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+        let expected = r_check_for_type(&ty).unwrap().assertions("x", false);
+        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
         assert_eq!(actual.len(), expected.len());
         for (actual, expected) in actual.iter().zip(&expected) {
             assert_eq!(actual.condition, expected.condition);
@@ -266,9 +266,10 @@ fn coerced_optional_checks_widen_with_their_element() {
         ("Option<bool>", "bool"),
     ] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
         let scalar = parse_type(scalar);
-        let expected = coerce_widened(r_check_for_type(&scalar).unwrap(), &scalar).assertions("x");
+        let expected =
+            coerce_widened(r_check_for_type(&scalar).unwrap(), &scalar).assertions("x", false);
         assert_eq!(actual.len(), expected.len(), "{name}");
         for (actual, expected) in actual.iter().zip(&expected) {
             assert_eq!(actual.skip, Skip::NullOrPlainNa);
@@ -281,9 +282,10 @@ fn coerced_optional_checks_widen_with_their_element() {
         ("Vec<Option<bool>>", "Vec<bool>"),
     ] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
         let vector = parse_type(vector);
-        let expected = coerce_widened(r_check_for_type(&vector).unwrap(), &vector).assertions("x");
+        let expected =
+            coerce_widened(r_check_for_type(&vector).unwrap(), &vector).assertions("x", false);
         assert_eq!(actual.len(), 1, "{name}");
         assert_eq!(actual[0].condition, expected[0].condition, "{name}");
         assert!(!actual[0].condition.contains("is.null"), "{name}");
@@ -292,7 +294,7 @@ fn coerced_optional_checks_widen_with_their_element() {
     let check = coerce_widened(r_check_for_type(&ty).unwrap(), &ty);
     assert_eq!(check.expectation(), "NULL or a single whole number");
     assert_eq!(
-        check.assertions("x")[0].message(),
+        check.assertions("x", false)[0].message(),
         "'x' must be NULL or integer or whole-number numeric"
     );
 }
@@ -301,7 +303,7 @@ fn coerced_optional_checks_widen_with_their_element() {
 fn coerced_bool_checks_accept_logical_and_integer() {
     for name in ["bool", "Vec<bool>"] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x");
+        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
         assert_eq!(actual[0].condition, "is.logical(x) || is.integer(x)");
         assert_eq!(actual.len(), if name == "bool" { 2 } else { 1 });
     }
@@ -321,6 +323,209 @@ fn build_checks_coerced_param_preserves_whole_number_check() {
     assert!(joined.contains("is.integer(x)"));
     assert!(joined.contains("trunc(x)"));
 }
+
+/// The `Strict` element marker's guard is the storage test alone, without
+/// `isTRUE()`: neither predicate dispatches. The batched Rust reader checks
+/// the elements and R's `is.numeric()` for a double object, so the guard
+/// has no class test and no scan, with one argument or several, signed or
+/// unsigned, optional or not, under `coerce` too (#2830, #2834).
+#[test]
+fn strict_elements_check_storage_only() {
+    let expected = "if (!(is.integer(x) || is.double(x))) \
+                    .miniextendr_arg_error(\"x\", \"must be integer or whole-number numeric\")";
+    for (sig, defer, coerce_all) in [
+        ("fn f(x: Vec<i64>)", true, false),
+        ("fn f(x: Vec<i64>, y: i32)", false, false),
+        ("fn f(x: Vec<Option<u64>>)", true, true),
+        ("fn f(x: Vec<usize>, y: i32)", false, false),
+    ] {
+        let sig: syn::Signature = syn::parse_str(sig).unwrap();
+        let syn::FnArg::Typed(x) = &sig.inputs[0] else {
+            unreachable!()
+        };
+        let mut conversion = crate::conversion_policy::Conversion::default();
+        conversion
+            .merge_markers(&[crate::type_inspect::ParamMarker::StrictElements], &x.ty)
+            .unwrap();
+        let opts = PreconditionOptions {
+            coerce_all,
+            defer_integer_scan: defer,
+            conversions: [("x".to_string(), conversion)].into_iter().collect(),
+            ..Default::default()
+        };
+        let guards = build_precondition_checks(&sig.inputs, &HashSet::new(), &opts).guards(None);
+        let on_x: Vec<_> = guards.iter().filter(|g| g.contains("(\"x\"")).collect();
+        assert_eq!(on_x, [expected], "{}", quote::quote!(#sig));
+    }
+}
+
+// region: strict readers refuse logical and raw storage in R
+
+/// The guard lines on `x` for signature `sig`, with `x`'s conversion policy
+/// (`marker`, `strict` or `no_strict` / `coerce` as an attribute) and the
+/// function's `strict` setting.
+fn strict_guards(sig: &str, policy: &str, strict_all: bool, defer: bool) -> Vec<String> {
+    let sig: syn::Signature = syn::parse_str(sig).unwrap();
+    let syn::FnArg::Typed(x) = &sig.inputs[0] else {
+        unreachable!()
+    };
+    let mut conversion = crate::conversion_policy::Conversion::default();
+    match policy {
+        "" => {}
+        "marker" => conversion
+            .merge_markers(
+                &[crate::type_inspect::ParamMarker::Strict { present: false }],
+                &x.ty,
+            )
+            .unwrap(),
+        attr => conversion
+            .merge(
+                crate::conversion_policy::Conversion::from_path(&syn::parse_str(attr).unwrap())
+                    .unwrap(),
+            )
+            .unwrap(),
+    }
+    let opts = PreconditionOptions {
+        strict_all,
+        defer_integer_scan: defer,
+        conversions: [("x".to_string(), conversion)].into_iter().collect(),
+        ..Default::default()
+    };
+    build_precondition_checks(&sig.inputs, &HashSet::new(), &opts)
+        .guards(None)
+        .into_iter()
+        .filter(|g| !g.contains("\"y\""))
+        .collect()
+}
+
+/// A strict reader (`miniextendr_api::strict`) refuses logical and raw
+/// input whatever the value, so the guard of its parameter refuses them
+/// too, before later arguments are evaluated. Each strict guard is the lax
+/// guard with the `is.logical` / `is.raw` alternatives taken out: the same
+/// lines, none longer. The outer marker and the parameter attribute give
+/// the same guard, and so does the function's `strict` (or
+/// `strict-default`) on the shapes its readers cover.
+#[test]
+fn strict_readers_refuse_logical_and_raw_in_r() {
+    let numeric = "if (!isTRUE(is.numeric(x))) .miniextendr_arg_error(\"x\", \"must be numeric\")";
+    let length =
+        "if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error(\"x\", \"must have length 1\")";
+    let sign = "if (!isTRUE(x >= 0)) .miniextendr_arg_error(\"x\", \"must be non-negative\")";
+    let whole = "if (!isTRUE(is.integer(x) || (is.numeric(x) && all(is.na(x) | x == trunc(x))))) \
+                 .miniextendr_arg_error(\"x\", \"must be integer or whole-number numeric\")";
+    let whole_deferred = "if (!isTRUE(is.integer(x) || (is.numeric(x) && (!is.object(x) || \
+                          all(is.na(x) | x == trunc(x)))))) \
+                          .miniextendr_arg_error(\"x\", \"must be integer or whole-number numeric\")";
+    let signs = "if (!isTRUE(all(x >= 0, na.rm = TRUE))) \
+                 .miniextendr_arg_error(\"x\", \"must be non-negative\")";
+    let plain_na = "(is.logical(x) && length(x) == 1L && is.na(x))";
+    let optional_numeric = format!(
+        "  if (!isTRUE({plain_na} || is.numeric(x))) \
+         .miniextendr_arg_error(\"x\", \"must be NULL or numeric\")"
+    );
+    let optional_length = format!(
+        "  if (!isTRUE({plain_na} || length(x) == 1L)) \
+         .miniextendr_arg_error(\"x\", \"must be NULL or have length 1\")"
+    );
+    let optional_sign = format!(
+        "  if (!isTRUE({plain_na} || x >= 0)) \
+         .miniextendr_arg_error(\"x\", \"must be NULL or non-negative\")"
+    );
+    let cases: &[(&str, bool, Vec<&str>)] = &[
+        ("fn f(x: i64, y: i32)", false, vec![numeric, length]),
+        ("fn f(x: isize, y: i32)", false, vec![numeric, length]),
+        ("fn f(x: u64, y: i32)", false, vec![numeric, length, sign]),
+        ("fn f(x: usize, y: i32)", false, vec![numeric, length, sign]),
+        ("fn f(x: Vec<i64>, y: i32)", false, vec![whole]),
+        ("fn f(x: Vec<Option<isize>>, y: i32)", false, vec![whole]),
+        ("fn f(x: Vec<u64>, y: i32)", false, vec![whole, signs]),
+        (
+            "fn f(x: Vec<Option<usize>>, y: i32)",
+            false,
+            vec![whole, signs],
+        ),
+        // One signed `Vec` and nothing else: a plain double's scan is
+        // deferred to the reader (#1661).
+        ("fn f(x: Vec<i64>)", true, vec![whole_deferred]),
+    ];
+    for (sig, defer, expected) in cases {
+        let lax = strict_guards(sig, "", false, *defer);
+        for (policy, strict_all) in [("marker", false), ("strict", false), ("", true)] {
+            let actual = strict_guards(sig, policy, strict_all, *defer);
+            assert_eq!(actual, *expected, "{sig} {policy} {strict_all}");
+            assert_eq!(actual.len(), lax.len(), "{sig}");
+            for (strict, lax) in actual.iter().zip(&lax) {
+                assert!(strict.len() <= lax.len(), "{sig}: {strict} / {lax}");
+                assert!(!strict.contains("is.logical(x) ||"), "{sig}");
+                assert!(!strict.contains("is.raw"), "{sig}");
+            }
+        }
+    }
+    // `Option<T>` has a strict reader only under its own policy; a plain
+    // `NA` still reads as `None`.
+    for (sig, lines) in [
+        (
+            "fn f(x: Option<i64>, y: i32)",
+            vec![
+                "if (!is.null(x)) {",
+                optional_numeric.as_str(),
+                optional_length.as_str(),
+                "}",
+            ],
+        ),
+        (
+            "fn f(x: Option<u64>, y: i32)",
+            vec![
+                "if (!is.null(x)) {",
+                optional_numeric.as_str(),
+                optional_length.as_str(),
+                optional_sign.as_str(),
+                "}",
+            ],
+        ),
+    ] {
+        for policy in ["marker", "strict"] {
+            assert_eq!(
+                strict_guards(sig, policy, false, false),
+                lines,
+                "{sig} {policy}"
+            );
+        }
+        let lax = strict_guards(sig, "", false, false);
+        assert_eq!(lax.len(), lines.len(), "{sig}");
+        for (strict, lax) in lines.iter().zip(&lax) {
+            assert!(strict.len() <= lax.len(), "{sig}: {strict} / {lax}");
+        }
+    }
+}
+
+/// The guard follows the reader the C wrapper picks
+/// (`Conversion::strict_input`): the function's `strict` leaves an
+/// `Option<T>` on its lax reader, a parameter's `no_strict` or `coerce`
+/// overrides it, and a type with no strict reader keeps its guard.
+#[test]
+fn guards_without_a_strict_reader_keep_logical_and_raw() {
+    for (sig, policy) in [
+        ("fn f(x: Option<i64>, y: i32)", ""),
+        ("fn f(x: i64, y: i32)", "no_strict"),
+        ("fn f(x: Vec<u64>, y: i32)", "coerce"),
+        ("fn f(x: f32, y: i32)", ""),
+        ("fn f(x: Vec<i16>, y: i32)", ""),
+    ] {
+        let lax = strict_guards(sig, "", false, false);
+        assert!(
+            lax.join("\n").contains("is.logical(x) || is.raw(x)"),
+            "{sig}"
+        );
+        assert_eq!(
+            strict_guards(sig, policy, true, false),
+            lax,
+            "{sig} {policy}"
+        );
+    }
+}
+
+// endregion
 
 /// Every check is one guard raising the shared argument error (#1591):
 /// the wrapper's own call by default, the captured `.mx_call` under
@@ -562,7 +767,7 @@ fn vector_optional_string() {
 #[test]
 fn slice_u8() {
     let ty: syn::Type = syn::parse_str("& [u8]").unwrap();
-    let asserts = r_check_for_type(&ty).unwrap().assertions("x");
+    let asserts = r_check_for_type(&ty).unwrap().assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert_eq!(asserts[0].condition, "is.raw(x)");
 }
@@ -642,7 +847,7 @@ fn optional_scalars_pass_a_plain_na() {
     ] {
         let scalar = parse_type(ty);
         let scalar = crate::type_inspect::optional_inner_type(&scalar).unwrap();
-        let plain = r_check_for_type(scalar).unwrap().assertions("x");
+        let plain = r_check_for_type(scalar).unwrap().assertions("x", false);
         let optional = assertions_for(ty, "x");
         assert_eq!(optional.len(), plain.len(), "{ty}");
         for (optional, plain) in optional.iter().zip(&plain) {
@@ -819,7 +1024,7 @@ fn coerce_keeps_the_as_numeric_gate() {
     // `AsNumeric` has no coercion mapping: `coerce` leaves its gate alone.
     let ty = parse_type("AsNumericVec");
     let check = coerce_widened(r_check_for_type(&ty).unwrap(), &ty);
-    let asserts = check.assertions("x");
+    let asserts = check.assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert!(asserts[0].condition.contains("is.factor(x)"));
 }
@@ -865,7 +1070,7 @@ fn optional_function_does_not_pass_a_plain_na() {
 fn map_types() {
     for ty_str in &["HashMap<String, i32>", "BTreeMap<String, f64>"] {
         let ty = parse_type(ty_str);
-        let asserts = r_check_for_type(&ty).unwrap().assertions("x");
+        let asserts = r_check_for_type(&ty).unwrap().assertions("x", false);
         assert_eq!(asserts.len(), 1);
         assert_eq!(asserts[0].condition, "is.list(x)");
     }

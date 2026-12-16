@@ -806,8 +806,10 @@ pub struct MethodAttrs {
     pub check_interrupt: bool,
     /// Enable coercion for this method's parameters
     pub coerce: bool,
-    /// A method override of the impl's strict conversion setting.
-    pub strict: Option<bool>,
+    /// Strict conversion for this method's parameters and return: its own
+    /// `strict` / `no_strict`, else the impl's setting. The C wrapper and the
+    /// R guards both read it.
+    pub strict: bool,
     /// The method's own `preconditions` / `no_preconditions` (bare; #1017,
     /// #1566): `Some(true)` keeps the type-derived R-side checks of the
     /// parameters that do not decide for themselves, `Some(false)` drops
@@ -985,8 +987,6 @@ pub struct ParsedImpl {
     /// class with `r_data_accessors`: what the readers call for a name no
     /// field has (see [`FieldFallback`], #2150).
     pub field_fallback: Option<FieldFallback>,
-    /// Strict conversion mode: methods returning lossy types use checked conversions.
-    pub strict: bool,
     /// The impl block's `preconditions` / `no_preconditions`, inherited by
     /// every method wrapper. See [`ImplAttrs::preconditions`].
     pub preconditions: Option<bool>,
@@ -1065,8 +1065,9 @@ pub struct ImplAttrs {
     pub field_fallback: Option<FieldFallback>,
     // endregion
     // region: Strict conversion mode
-    /// When true, methods returning lossy types (i64/u64/isize/usize + Vec variants)
-    /// use `strict::checked_*()` instead of `IntoR::into_sexp()`, panicking on overflow.
+    /// The `strict` of a method that spells neither `strict` nor `no_strict`
+    /// (`MethodAttrs::strict`): its lossy integer arguments use the strict
+    /// readers, and its lossy returns `strict::checked_*()`.
     pub strict: bool,
     // endregion
     // region: Argument coercion
@@ -1744,15 +1745,19 @@ impl ParsedMethod {
     /// - etc.
     ///
     /// `coerce_default` is the `coerce` of a method that spells neither
-    /// `coerce` nor `no_coerce` (`ImplAttrs::method_coerce_default`).
+    /// `coerce` nor `no_coerce` (`ImplAttrs::method_coerce_default`), and
+    /// `strict_default` its `strict` without `strict` / `no_strict`
+    /// (`ImplAttrs::strict`).
     fn parse_method_attrs(
         attrs: &[syn::Attribute],
         coerce_default: bool,
+        strict_default: bool,
     ) -> syn::Result<MethodAttrs> {
         use syn::spanned::Spanned;
         let mut method_attrs = MethodAttrs::default();
         // Use Option<bool> for fields that support feature defaults.
         let mut coerce: Option<bool> = None;
+        let mut strict: Option<bool> = None;
 
         for attr in attrs {
             // Parse new-style #[miniextendr(class_system(...))] attributes
@@ -2074,9 +2079,9 @@ impl ParsedMethod {
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     policy.parse_method(&meta, &mut method_attrs.per_param)?;
                 } else if meta.path.is_ident("strict") {
-                    method_attrs.strict = Some(true);
+                    strict = Some(true);
                 } else if meta.path.is_ident("no_strict") {
-                    method_attrs.strict = Some(false);
+                    strict = Some(false);
                 } else if meta.path.is_ident("coerce") {
                     coerce = Some(true);
                 } else if meta.path.is_ident("no_coerce") {
@@ -2320,6 +2325,7 @@ impl ParsedMethod {
 
         // Resolve feature defaults for fields not explicitly set
         method_attrs.coerce = coerce.unwrap_or(coerce_default);
+        method_attrs.strict = strict.unwrap_or(strict_default);
 
         // Method-level `internal` / `noexport` are currently only honoured by the R6
         // active-binding doc path (emits a class-level
@@ -2413,16 +2419,18 @@ impl ParsedMethod {
     /// Regular doc comments are auto-converted to `@description` for all class
     /// systems. `class_page` is whether the class block renders a help page:
     /// the method's docs go nowhere else when it does not. `coerce_default`
-    /// is the impl's `method_coerce_default`.
+    /// is the impl's `method_coerce_default`, `strict_default` its `strict`.
     pub fn from_impl_item(
         item: &mut syn::ImplItemFn,
         class_page: crate::roxygen::RdPage,
         coerce_default: bool,
+        strict_default: bool,
     ) -> syn::Result<Self> {
         use syn::spanned::Spanned;
         old_handle_receiver(&item.sig)?;
         let env = Self::detect_env(&item.sig);
-        let mut method_attrs = Self::parse_method_attrs(&item.attrs, coerce_default)?;
+        let mut method_attrs =
+            Self::parse_method_attrs(&item.attrs, coerce_default, strict_default)?;
         // An ignored method gets no wrapper, like a skipped trait method.
         if !method_attrs.ignore {
             crate::miniextendr_fn::check_async_export(&item.sig)?;
@@ -3186,8 +3194,12 @@ impl ParsedImpl {
         let mut methods = Vec::new();
         for item in &mut original_impl.items {
             if let syn::ImplItem::Fn(fn_item) = item {
-                let mut method =
-                    ParsedMethod::from_impl_item(fn_item, class_page, attrs.method_coerce_default)?;
+                let mut method = ParsedMethod::from_impl_item(
+                    fn_item,
+                    class_page,
+                    attrs.method_coerce_default,
+                    attrs.strict,
+                )?;
                 method.method_attrs.no_call |= attrs.no_call;
                 crate::s7_conversion::configure(
                     &mut method,
@@ -3343,7 +3355,6 @@ impl ParsedImpl {
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
             field_fallback: attrs.field_fallback,
-            strict: attrs.strict,
             preconditions: attrs.preconditions,
             internal: attrs.internal,
             noexport: attrs.noexport,
@@ -4089,7 +4100,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         builder = builder.rng();
     }
 
-    if method.method_attrs.strict.unwrap_or(parsed_impl.strict) {
+    if method.method_attrs.strict {
         builder = builder.strict();
     }
 

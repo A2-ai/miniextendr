@@ -33,6 +33,45 @@ that only native conversion can detect still occurs after argument
 evaluation. Moving that conversion ahead of other R checks would also
 change which error wins.
 
+**The `Strict` element marker checks only storage before evaluation.**
+`Vec<Strict<i64>>` and `Vec<Strict<Option<i64>>>` (also `u64`, `isize` and
+`usize`) exist to report every failing element in one error
+([#2830](https://github.com/A2-ai/miniextendr/issues/2830)). Their R guard
+is the storage test `is.integer(x) || is.double(x)`, without `isTRUE()`:
+neither predicate dispatches. Character, logical or raw storage and a
+factor (`is.integer` is `FALSE` for one) stop the wrapper before later
+arguments are evaluated. The Rust reader checks everything else, after R
+has evaluated every argument. It reports fractional, negative,
+out-of-range and disallowed `NA` elements together, with their positions.
+It also applies R's rule for a double object: the values are read only when
+R's own `is.numeric()` returns `TRUE`, so a `Date`, `POSIXct` or
+`difftime`, or a class whose `is.numeric` method says `FALSE`, is refused.
+The reader calls R only for an object, so a plain vector costs nothing in
+R. Both `f(c(1, 2.5), stop("later"))` and `f(Sys.Date(), stop("later"))`
+report `later`, and a failed check on a later argument also comes first. A
+classed double that R calls numeric is read like a plain one: the reader
+tests the stored values, not the class's `trunc` or comparison methods.
+When the first refusal must stop the wrapper, use the outer marker
+`Strict<Vec<i64>>`. Its R guard refuses a non-numeric object before later
+arguments are evaluated. In a function with more than one argument it also
+refuses a fractional element, and a negative one for an unsigned type.
+[#2834](https://github.com/A2-ai/miniextendr/issues/2834) measured the
+alternatives.
+
+**A strict reader's storage is checked in R.** The strict readers refuse
+logical and raw input whatever its value. They read `Strict<T>`, a
+parameter's `strict`, and a function's, method's or impl's `strict` (or
+`strict-default`) on the shapes it covers. Their guards therefore leave
+out the logical and raw alternatives of the ordinary numeric checks:
+`is.numeric(x)` for a scalar, `is.integer(x) || (is.numeric(x) && ...)`
+for a vector, and the storage test above for the element marker.
+`f(TRUE, stop("later"))` reports `'x' must be numeric`
+without evaluating `stop("later")`. The checks get no longer, and an
+optional scalar's plain `NA` still reads as `None`. Rust still reports a
+fractional, `NA` or out-of-range scalar after every argument is evaluated.
+A function's or impl's `strict` leaves `Option<T>` on its ordinary reader,
+so that guard keeps logical and raw. `Missing<T>` has no type guard.
+
 **Objects keep R's rules.** A `length` method can report 2 or `NA` for
 one integer. Both must fail the length check above. If it reports 1 for
 two integers, Rust must still reject the physical length. A date such as

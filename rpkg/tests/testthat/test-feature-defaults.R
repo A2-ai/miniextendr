@@ -12,8 +12,11 @@ test_that("strict-default rejects logical/raw inputs to i64 params", {
   expect_equal(as.numeric(fdefault_strict_i64(1L)), 1)
   expect_equal(as.numeric(fdefault_no_strict_i64(1L)), 1)
   if (strict_on) {
-    expect_error(fdefault_strict_i64(TRUE))
-    expect_error(fdefault_strict_i64(as.raw(1)))
+    # The strict reader refuses logical and raw input, and so does the R
+    # guard, unless the build drops the guards.
+    guarded <- !miniextendr_has_feature("no-preconditions-default")
+    expect_error(fdefault_strict_i64(TRUE), if (guarded) "'x' must be numeric" else "got logical")
+    expect_error(fdefault_strict_i64(as.raw(1)), if (guarded) "'x' must be numeric" else "got raw")
   }
   # no_strict restores multi-source conversion even with coerce-default enabled.
   expect_equal(as.numeric(fdefault_no_strict_i64(TRUE)), 1)
@@ -59,7 +62,8 @@ test_that("trait impl methods take coerce-default / strict-default, and the opt-
   # no_strict keeps multi-source conversion even under strict-default.
   expect_equal(as.numeric(methods$no_strict_i64(obj, TRUE)), 1)
   if (miniextendr_has_feature("strict-default")) {
-    expect_error(methods$strict_i64(obj, TRUE))
+    guarded <- !miniextendr_has_feature("no-preconditions-default")
+    expect_error(methods$strict_i64(obj, TRUE), if (guarded) "'n' must be numeric" else "got logical")
   } else {
     expect_equal(as.numeric(methods$strict_i64(obj, TRUE)), 1)
   }

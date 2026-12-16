@@ -7,7 +7,8 @@
 //!
 //! Both accept `T`, `Vec<T>`, `Option<T>` and `Vec<Option<T>>`. `Lax` also
 //! accepts `Nullable<T>`. A strict input accepts integers and whole-valued
-//! doubles. For an optional scalar, `NULL` and `NA` read as `None`. A strict
+//! doubles, a double object only when R's `is.numeric()` returns `TRUE`.
+//! For an optional scalar, `NULL` and `NA` read as `None`. A strict
 //! return must fit in an R integer without colliding with `NA_integer_`.
 //!
 //! `Lax<T>` accepts the additional R inputs of `#[miniextendr(coerce)]` on

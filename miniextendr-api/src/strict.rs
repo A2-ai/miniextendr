@@ -31,8 +31,11 @@
 //! third path with value-based runtime checks.
 
 use crate::coerce::TryCoerce;
+use crate::expression::{RCall, RSymbol};
 use crate::from_r::{BatchedErrors, SexpError, TryFromSexp};
+use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
+use crate::unwind_protect::Boundary;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt, Strict};
 
 /// Fold a batched strict-vec [`BatchedErrors`] into the single panic every
@@ -375,7 +378,8 @@ pub fn checked_vec_option_vec_usize_into_sexp(val: Vec<Option<Vec<usize>>>) -> S
 // into the same `kind = "conversion"` condition as any other conversion
 // failure (`'x' must be a single whole number: got logical`, `e$param`,
 // `e$rust_type`). The vector helpers walk the whole input and report every
-// failing element at once, with R's 1-based positions.
+// failing element at once, with R's 1-based positions. A double that is an R
+// object must also pass R's own `is.numeric()` (`refuse_non_numeric_object`).
 
 /// The element reason for an R `NA` in a strict input that cannot hold one.
 const NA_NOT_ALLOWED: &str = "NA is not allowed";
@@ -500,6 +504,65 @@ fn strict_type_error(actual: SEXPTYPE) -> SexpError {
     .into()
 }
 
+/// R's rule for a double object: read its numbers only when R's own
+/// `is.numeric(x)` is `TRUE`. A `Date`, `POSIXct` or `difftime`, or an object
+/// whose class's `is.numeric` method says `FALSE`, is refused, as the R guard
+/// of an ordinary integer parameter refuses it (#2830). The object bit is
+/// tested first, so a plain double never calls R.
+///
+/// The call is set up like `as.character()`'s dispatch in
+/// `convert/as_character.rs`: `is.numeric(x)` in a new environment whose
+/// parent is the global environment, holding `x` and the base function, so R
+/// finds the methods a top-level call would find and a global binding named
+/// `is.numeric` does not replace the function. Inside a miniextendr boundary
+/// (a wrapper's argument conversion) it keeps the caller's condition handlers
+/// ([`RCall::try_eval_with_handlers`]); elsewhere it is isolated from them
+/// ([`RCall::eval`]). Either way an error from a method comes back as a
+/// conversion error and never jumps over Rust frames.
+fn refuse_non_numeric_object(sexp: SEXP) -> Result<(), SexpError> {
+    if !sexp.is_object() {
+        return Ok(());
+    }
+    // SAFETY: argument conversion runs on R's main thread and the value is
+    // the caller's (a `.Call()` argument or rooted). `is.numeric` is always
+    // bound in the base environment, so `Rf_findFun` cannot fail. The result
+    // is read before anything else allocates.
+    let numeric = unsafe {
+        let name = RSymbol::from_cstr(c"is.numeric").as_sexp();
+        let x = RSymbol::from_cstr(c"x").as_sexp();
+        let env = OwnedProtect::new(crate::sys::R_NewEnv(
+            crate::sys::R_GlobalEnv,
+            crate::Rboolean::FALSE,
+            2,
+        ));
+        crate::sys::Rf_defineVar(
+            name,
+            crate::sys::Rf_findFun(name, crate::sys::R_BaseEnv),
+            env.get(),
+        );
+        crate::sys::Rf_defineVar(x, sexp, env.get());
+        let call = RCall::from_sexp(name).arg(x);
+        let result = if Boundary::active() {
+            call.try_eval_with_handlers(env.get())
+        } else {
+            call.eval(env.get())
+        }
+        .map_err(|e| SexpError::InvalidValue(format!("is.numeric() failed: {e}")))?;
+        result.type_of() == SEXPTYPE::LGLSXP && result.len() == 1 && result.logical_elt(0) == 1
+    };
+    if numeric {
+        return Ok(());
+    }
+    let class = <Vec<String>>::try_from_sexp(sexp.get_class())?
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(SexpError::InvalidValue(format!(
+        "got an object of class {class}"
+    )))
+}
+
 /// Convert every element of `slice`, batching every failure (its reason and
 /// 1-based position) into one [`SexpError::InvalidValue`] instead of stopping
 /// at the first.
@@ -551,8 +614,8 @@ where
         .map_err(|e| e.to_string())
 }
 
-/// Generic strict scalar conversion: only INTSXP and REALSXP allowed, of
-/// length 1 and not `NA`.
+/// Generic strict scalar conversion: only INTSXP and REALSXP allowed (a
+/// double object only when R calls it numeric), of length 1 and not `NA`.
 #[inline]
 fn checked_try_from_sexp_numeric_scalar<T>(sexp: SEXP) -> Result<T, SexpError>
 where
@@ -568,6 +631,7 @@ where
             strict_int_elt::<T>(value)
         }
         SEXPTYPE::REALSXP => {
+            refuse_non_numeric_object(sexp)?;
             let value: f64 = TryFromSexp::try_from_sexp(sexp)?;
             strict_real_elt::<T>(value)
         }
@@ -580,8 +644,10 @@ where
     }
 }
 
-/// Generic strict vector conversion: only INTSXP and REALSXP allowed; an `NA`
-/// element is an error, like any other element that does not convert.
+/// Generic strict vector conversion: only INTSXP (not a factor) and REALSXP
+/// allowed (a double object only when R calls it numeric), as in the scalar
+/// reader; an `NA` element is an error, like any other element that does not
+/// convert.
 fn checked_vec_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<T>, SexpError>
 where
     i32: TryCoerce<T>,
@@ -592,10 +658,12 @@ where
     let required = |v: Option<T>| v.ok_or_else(|| NA_NOT_ALLOWED.to_string());
     match sexp.type_of() {
         SEXPTYPE::INTSXP => {
+            crate::from_r::native_slice_type::<i32>(sexp)?;
             let slice: &[i32] = unsafe { sexp.as_slice() };
             batch_elements(slice, |v| strict_int_elt::<T>(v).and_then(required))
         }
         SEXPTYPE::REALSXP => {
+            refuse_non_numeric_object(sexp)?;
             let slice: &[f64] = unsafe { sexp.as_slice() };
             batch_elements(slice, |v| strict_real_elt::<T>(v).and_then(required))
         }
@@ -617,10 +685,12 @@ where
 {
     match sexp.type_of() {
         SEXPTYPE::INTSXP => {
+            crate::from_r::native_slice_type::<i32>(sexp)?;
             let slice: &[i32] = unsafe { sexp.as_slice() };
             batch_elements(slice, strict_int_elt::<T>)
         }
         SEXPTYPE::REALSXP => {
+            refuse_non_numeric_object(sexp)?;
             let slice: &[f64] = unsafe { sexp.as_slice() };
             batch_elements(slice, strict_real_elt::<T>)
         }
@@ -638,14 +708,11 @@ where
 macro_rules! strict_value {
     ($base:ty, $value:ty, |$input:ident| $read:expr, $read_vec:ident, $optional:path) => {
         impl Strict<$value> {
-            /// Read the whole vector before wrapping its elements. Like the
-            /// scalar reader, refuse factor codes, and convert to the final
-            /// width in one pass so even on 32-bit every failure is batched.
+            /// Read the whole vector before wrapping its elements. Convert to
+            /// the final width in one pass so even on 32-bit every failure
+            /// is batched.
             #[doc(hidden)]
             pub fn __mx_read_elements(sexp: SEXP) -> Result<Vec<$value>, SexpError> {
-                if sexp.type_of() == SEXPTYPE::INTSXP {
-                    crate::from_r::native_slice_type::<i32>(sexp)?;
-                }
                 $read_vec::<$base>(sexp)
             }
         }

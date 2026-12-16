@@ -51,6 +51,41 @@ pub fn policy_elements(x: Vec<Strict<i64>>) -> Vec<Strict<i64>> {
     x
 }
 
+// A later argument shows which element failures stop the wrapper before it
+// is evaluated (#2830).
+#[miniextendr(noexport)]
+pub fn policy_elements_then(x: Vec<Strict<i64>>, y: i32) -> i64 {
+    x.iter().map(|v| **v).sum::<i64>() + i64::from(y)
+}
+
+// A strict reader refuses logical and raw storage whatever the value, so
+// the R guard refuses it too, before the later argument `y` is evaluated.
+// One fixture per spelling: the markers, the parameter attribute and the
+// function's `strict` (PolicyProbe::storage has the impl's).
+#[miniextendr(noexport, no_strict)]
+pub fn policy_storage_marker(
+    x: Strict<i64>,
+    ids: Strict<Vec<u64>>,
+    maybe: Strict<Option<isize>>,
+    y: i32,
+) -> String {
+    format!("{}:{}:{:?}:{y}", *x, ids.len(), *maybe)
+}
+
+#[miniextendr(noexport, no_strict)]
+pub fn policy_storage_attr(
+    #[miniextendr(strict)] x: u64,
+    #[miniextendr(strict)] ids: Vec<Option<i64>>,
+    y: i32,
+) -> String {
+    format!("{x}:{}:{y}", ids.len())
+}
+
+#[miniextendr(noexport, strict)]
+pub fn policy_storage_fn(x: usize, ids: Vec<isize>, y: i32) -> String {
+    format!("{x}:{}:{y}", ids.len())
+}
+
 #[miniextendr(noexport, no_strict, coerce)]
 pub fn policy_optional_elements(x: Vec<Strict<Option<u64>>>) -> Vec<Strict<Option<u64>>> {
     x
@@ -99,6 +134,12 @@ impl PolicyProbe {
     #[miniextendr(coerce, no_strict, formal(x = "wide.values"))]
     pub fn checked_elements(&self, x: Checked<Vec<Strict<i64>>>) -> Vec<Strict<i64>> {
         x.into_inner()
+    }
+
+    /// The impl's `strict`: logical and raw storage stop the wrapper before
+    /// `y` is evaluated.
+    pub fn storage(&self, x: i64, ids: Vec<u64>, y: i32) -> String {
+        format!("{x}:{}:{y}", ids.len())
     }
 }
 

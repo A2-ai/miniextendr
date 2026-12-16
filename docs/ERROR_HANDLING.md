@@ -1090,9 +1090,10 @@ Rules:
   R6 active binding's or S7 property's condition call is the binding's own
   anonymous function, which does not name it.
 - **Strict mode** (`#[miniextendr(strict)]` on lossy integer types) rejects a
-  logical, raw, fractional, out-of-range or `NA` input with the same
-  condition (`'n' must be a single whole number: got logical`), every failing
-  element of a vector at once. A strict *return value* that does not fit an R
+  logical or raw input in the R wrapper (`'n' must be numeric`), and a
+  fractional, out-of-range or `NA` input in the conversion, with the same
+  condition (`'n' must be a single whole number: precision loss`), every
+  failing element of a vector at once. A strict *return value* that does not fit an R
   integer is still a panic (`kind = "panic"`): that is the function's fault,
   not the argument's.
 

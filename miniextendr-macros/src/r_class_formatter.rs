@@ -324,7 +324,9 @@ pub(crate) fn match_arg_skip_set(
 /// feature; the named checks stay either way.
 ///
 /// Conversion policies use the same Rust parameter names as the signature
-/// until the guards are keyed by formal. `call` is the call every failing
+/// until the guards are keyed by formal. `coerce_all` and `strict_all` are
+/// the method's resolved `coerce` and `strict` settings, which its C wrapper
+/// reads too. `call` is the call every failing
 /// guard is attributed to (`PreconditionOutput::guards`): `None` for the
 /// method's own frame, `environment()` for an S3 method (#1851). Shared by
 /// `MethodContext::precondition_checks`,
@@ -334,6 +336,7 @@ pub(crate) fn build_method_precondition_checks(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     per_param: &std::collections::HashMap<String, crate::miniextendr_fn::ParamAttrs>,
     coerce_all: bool,
+    strict_all: bool,
     method_level: Option<bool>,
     impl_level: Option<bool>,
     call: Option<&str>,
@@ -341,6 +344,7 @@ pub(crate) fn build_method_precondition_checks(
     let formals = crate::r_wrapper_builder::Formals::from_param_attrs(per_param);
     let opts = crate::r_preconditions::PreconditionOptions {
         coerce_all,
+        strict_all,
         defer_integer_scan: false,
         conversions: per_param
             .iter()
@@ -695,6 +699,7 @@ impl<'a> MethodContext<'a> {
             &self.method.sig.inputs,
             &self.method.method_attrs.per_param,
             self.method.method_attrs.coerce,
+            self.method.method_attrs.strict,
             self.method.method_attrs.preconditions,
             self.impl_preconditions,
             self.call_attribution.r_check_call(),

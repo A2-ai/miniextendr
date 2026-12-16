@@ -349,6 +349,7 @@ impl<'a> TraitMethodContext<'a> {
             &self.method.sig.inputs,
             &self.method.per_param,
             self.method.coerce,
+            self.method.strict,
             self.method.preconditions,
             self.impl_preconditions,
             self.call_attribution.r_check_call(),

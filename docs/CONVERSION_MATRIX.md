@@ -35,7 +35,7 @@ The option can apply to a function, one parameter, or every function through `co
 
 ### Strict Mode (`#[miniextendr(strict)]`)
 
-Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
+Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected, by the R wrapper's guard before later arguments are evaluated and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
 
 ---
 
@@ -146,14 +146,16 @@ These types accept `INTSXP`, `REALSXP`, `RAWSXP`, and `LGLSXP`:
 
 ### Strict Mode Scalar Types
 
-Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected:
+Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. The R guard refuses them (`'x' must be numeric`); a rejected value is an argument error (`kind = "conversion"`), not a panic:
 
 | Rust Type | INTSXP | REALSXP | RAWSXP | LGLSXP |
 |-----------|--------|---------|--------|--------|
-| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Panic** | **Panic** |
-| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Panic** | **Panic** |
-| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Panic** | **Panic** |
-| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Panic** | **Panic** |
+| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Rejected in R** | **Rejected in R** |
+| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Rejected in R** | **Rejected in R** |
+| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Rejected in R** | **Rejected in R** |
+| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Rejected in R** | **Rejected in R** |
+
+An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical in R too.
 
 ### Vector Types
 
@@ -170,8 +172,8 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<Option<f64>>` | REALSXP only | NA_real_ -> None |
 | `Vec<Option<bool>>` | LGLSXP only | NA_logical -> None |
 | `Vec<Option<String>>` | STRSXP only | NA_character_ -> None |
-| `Vec<i64>` (strict) | INTSXP or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
-| `Vec<u64>` (strict) | INTSXP or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected |
+| `Vec<i64>` (strict) | INTSXP (not a factor) or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected in R |
+| `Vec<u64>` (strict) | INTSXP (not a factor) or REALSXP | Per-element checked coercion; RAWSXP/LGLSXP rejected in R |
 | `Vec<Option<i64>>` (strict) | INTSXP or REALSXP | Same input-type gate as `Vec<i64>` (strict); NA -> None |
 | `Vec<Option<u64>>` (strict) | INTSXP or REALSXP | Same input-type gate as `Vec<u64>` (strict); NA -> None |
 | `(A, B, ...)` (arity 1–12) | VECSXP only | Positional (names ignored); exact length required; all failing elements reported in one batched error. Borrowed fields (`&mut i32`, `&[f64]`, ...) join the pre-conversion alias check, against each other and against other parameters; owned fields don't |
