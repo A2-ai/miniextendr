@@ -119,7 +119,7 @@ fn default_callbacks_dispatch_and_convert_concrete_arguments() {
         let scope = ProtectScope::new();
         let host = std::cell::RefCell::new(Ledger(9));
         let data = std::ptr::from_ref(&host).cast_mut().cast();
-        let table = &__VTABLE_trait_default_methods_Totals_FOR_Ledger;
+        let table = &__VTABLE_codegen_Totals_FOR_Ledger;
         let no_args = std::ptr::null();
         let total = scope.protect((table.total)(data, 0, no_args)).get();
         assert_eq!(i32::try_from_sexp(total).unwrap(), 9);
@@ -136,7 +136,7 @@ fn default_callbacks_dispatch_and_convert_concrete_arguments() {
         assert_eq!(i32::try_from_sexp(total).unwrap(), 5);
         let pointer = scope.protect(ExternalPtr::new(Ledger(9)).into_sexp()).get();
         let value = scope
-            .protect(C_trait_default_methods_Ledger__Totals__values(
+            .protect(C_codegen_Ledger__Totals__values(
                 miniextendr_api::SEXP::nil(),
                 pointer,
                 input,
@@ -145,7 +145,7 @@ fn default_callbacks_dispatch_and_convert_concrete_arguments() {
         assert_eq!(Vec::<i32>::try_from_sexp(value).unwrap(), [2, 3]);
         for (argument, expected) in [(input, vec![2, 3]), (miniextendr_api::SEXP::nil(), vec![])] {
             let value = scope
-                .protect(C_trait_default_methods_Ledger__Totals__maybe_values(
+                .protect(C_codegen_Ledger__Totals__maybe_values(
                     miniextendr_api::SEXP::nil(),
                     pointer,
                     argument,
@@ -154,7 +154,7 @@ fn default_callbacks_dispatch_and_convert_concrete_arguments() {
             assert_eq!(Vec::<i32>::try_from_sexp(value).unwrap(), expected);
         }
         let total = scope
-            .protect(C_trait_default_methods_Ledger__Totals__total_slice(
+            .protect(C_codegen_Ledger__Totals__total_slice(
                 miniextendr_api::SEXP::nil(),
                 pointer,
                 input,
@@ -176,7 +176,7 @@ fn default_callbacks_dispatch_and_convert_concrete_arguments() {
 
         let host = std::cell::RefCell::new(Override(10));
         let data = std::ptr::from_ref(&host).cast_mut().cast();
-        let table = &__VTABLE_trait_default_methods_Totals_FOR_Override;
+        let table = &__VTABLE_codegen_Totals_FOR_Override;
         let value = scope.protect((table.r_label)(data, 0, no_args)).get();
         assert_eq!(String::try_from_sexp(value).unwrap(), "overridden");
         let input = scope.protect(vec![2i32, 3, 4].into_sexp()).get();
@@ -211,7 +211,7 @@ fn defaults_can_name_the_implementations_associated_types() {
         let host = std::cell::RefCell::new(Ledger(9));
         let data = std::ptr::from_ref(&host).cast_mut().cast();
         let arg = scope.protect(42i32.into_sexp()).get();
-        let table = &__VTABLE_trait_default_methods_Associated_FOR_Ledger;
+        let table = &__VTABLE_codegen_Associated_FOR_Ledger;
         let value = scope.protect((table.echoed)(data, 1, [arg].as_ptr())).get();
         assert_eq!(i32::try_from_sexp(value).unwrap(), 42);
     });
@@ -294,7 +294,7 @@ fn non_generic_defaults_get_wrappers_too() {
             .protect(vec!["one".to_owned(), "two".to_owned()].into_sexp())
             .get();
         let value = scope
-            .protect(C_trait_default_methods_Reader__Plain__echo(
+            .protect(C_codegen_Reader__Plain__echo(
                 miniextendr_api::SEXP::nil(),
                 pointer,
                 input,
@@ -303,7 +303,7 @@ fn non_generic_defaults_get_wrappers_too() {
         assert_eq!(Vec::<String>::try_from_sexp(value).unwrap(), ["one", "two"]);
         for (argument, expected) in [(input, 2), (miniextendr_api::SEXP::nil(), 0)] {
             let value = scope
-                .protect(C_trait_default_methods_Reader__Plain__maybe(
+                .protect(C_codegen_Reader__Plain__maybe(
                     miniextendr_api::SEXP::nil(),
                     pointer,
                     argument,
@@ -313,7 +313,7 @@ fn non_generic_defaults_get_wrappers_too() {
         }
         let numbers = scope.protect(vec![2i32, 3].into_sexp()).get();
         let value = scope
-            .protect(C_trait_default_methods_Reader__Plain__total(
+            .protect(C_codegen_Reader__Plain__total(
                 miniextendr_api::SEXP::nil(),
                 pointer,
                 numbers,
@@ -321,9 +321,7 @@ fn non_generic_defaults_get_wrappers_too() {
             .get();
         assert_eq!(i32::try_from_sexp(value).unwrap(), 5);
         let value = scope
-            .protect(C_trait_default_methods_Reader__Plain__kind(
-                miniextendr_api::SEXP::nil(),
-            ))
+            .protect(C_codegen_Reader__Plain__kind(miniextendr_api::SEXP::nil()))
             .get();
         assert_eq!(String::try_from_sexp(value).unwrap(), "plain");
     });
@@ -362,7 +360,7 @@ fn every_class_system_wraps_inherited_defaults() {
             "read", "echo", "maybe", "total", "r_label", "ignored", "kind",
         ] {
             assert!(
-                content.contains(&format!("C_trait_default_methods_{ty}__Plain__{method},")),
+                content.contains(&format!("C_codegen_{ty}__Plain__{method},")),
                 "{ty}: {method}\n{content}"
             );
         }

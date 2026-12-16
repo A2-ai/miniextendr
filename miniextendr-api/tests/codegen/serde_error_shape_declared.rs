@@ -11,9 +11,6 @@ use miniextendr_api::condition::{
     serde_err_parts,
 };
 
-// Defines this crate's marker type, `__MiniextendrInitMarker`, at the root.
-miniextendr_api::miniextendr_init!(serde_error_shape_declared);
-
 /// The marker of another crate, which declares nothing.
 enum OtherCrate {}
 

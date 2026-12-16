@@ -4,6 +4,10 @@
 //! of one binary share one embedded R, as the functions of one R package do.
 //! A file that needs a process of its own stays directly in `tests/`.
 
+// Generated code names the crate's `__MiniextendrInitMarker` at the root, and
+// one binary takes one package init.
+miniextendr_api::miniextendr_init!();
+
 // Each module declares `mod r_test_utils;`. Declared through `#[path]`, a
 // module is read as a `mod.rs` file, so that declaration loads
 // `r_test_utils.rs` in this directory, which hands every module this
@@ -67,6 +71,8 @@ pub mod character_only;
 pub mod check_user_interrupt;
 #[path = "coerce.rs"]
 pub mod coerce;
+#[path = "computed_fields.rs"]
+pub mod computed_fields;
 #[path = "connection.rs"]
 pub mod connection;
 #[path = "conversion_coverage.rs"]
@@ -169,6 +175,8 @@ pub mod r_eval;
 pub mod raw_conversions;
 #[path = "rayon.rs"]
 pub mod rayon;
+#[path = "refcount_protect.rs"]
+pub mod refcount_protect;
 #[path = "regex.rs"]
 pub mod regex;
 #[path = "renv_bindings.rs"]
@@ -223,3 +231,5 @@ pub mod uuid;
 pub mod vctrs_attributes;
 #[path = "vecdeque.rs"]
 pub mod vecdeque;
+#[path = "wrapper_markers.rs"]
+pub mod wrapper_markers;

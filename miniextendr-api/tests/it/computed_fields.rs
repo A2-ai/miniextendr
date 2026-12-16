@@ -13,10 +13,6 @@ use miniextendr_api::externalptr::{Computed, RSidecar};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::{ExternalPtr, IntoR, SEXP, TryFromSexp};
 
-// Defines this crate's marker type, `__MiniextendrInitMarker`, which the
-// `Err` arm of a `Result` getter names under the `serde` feature.
-miniextendr_api::miniextendr_init!(computed_fields);
-
 /// The level above which [`Gauge::checked`] refuses.
 const LIMIT: i32 = 10;
 

@@ -5,6 +5,10 @@
 // `dataframe_column_spellings` spells `::alloc::...` paths.
 extern crate alloc;
 
+// Generated code names the crate's `__MiniextendrInitMarker` at the root, and
+// one binary takes one package init.
+miniextendr_api::miniextendr_init!();
+
 // Each module declares `mod r_test_utils;`. Declared through `#[path]`, a
 // module is read as a `mod.rs` file, so that declaration loads
 // `r_test_utils.rs` in this directory, which hands every module this
@@ -32,6 +36,8 @@ pub mod dataframe_static_names;
 pub mod serde_as_serialize;
 #[path = "serde_columnar.rs"]
 pub mod serde_columnar;
+#[path = "serde_error_shape_declared.rs"]
+pub mod serde_error_shape_declared;
 #[path = "serde_exact.rs"]
 pub mod serde_exact;
 #[path = "serde_nested_vec.rs"]
@@ -44,8 +50,12 @@ pub mod serde_option_na;
 pub mod serde_streaming;
 #[path = "serde_wide_integers.rs"]
 pub mod serde_wide_integers;
+#[path = "trait_default_methods.rs"]
+pub mod trait_default_methods;
 #[path = "trait_metadata.rs"]
 pub mod trait_metadata;
+#[path = "trait_reexports.rs"]
+pub mod trait_reexports;
 #[path = "trait_sidecar_roots.rs"]
 pub mod trait_sidecar_roots;
 #[path = "trait_signature_compatibility.rs"]

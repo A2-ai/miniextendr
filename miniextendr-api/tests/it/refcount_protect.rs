@@ -1,6 +1,6 @@
 //! Integration tests for RefCountedArena and ThreadLocalArena.
 
-#[path = "refcount/gc.rs"]
+#[path = "../refcount/gc.rs"]
 mod gc;
 mod r_test_utils;
 

@@ -72,7 +72,7 @@ mod facade {
 pub struct CounterHost(i32);
 
 #[miniextendr(env, noexport)]
-impl crate::RenamedCounter for CounterHost {
+impl crate::trait_reexports::RenamedCounter for CounterHost {
     fn read(&self) -> i32 {
         self.0
     }
@@ -115,7 +115,7 @@ pub struct CratePathGreeter;
 impl Greet for CratePathGreeter {}
 
 #[miniextendr(env, noexport)]
-impl crate::Greet for CratePathGreeter {}
+impl crate::trait_reexports::Greet for CratePathGreeter {}
 
 #[derive(ExternalPtr)]
 pub struct BareGreeter;
@@ -202,11 +202,11 @@ fn a_consumer_view_dispatches_default_methods_through_the_reexported_impl() {
         let table: defining::CounterVTable = defining::__Counter_build_vtable::<CounterHost>();
         assert_eq!(
             std::mem::size_of_val(&table),
-            std::mem::size_of_val(&__VTABLE_trait_reexports_Counter_FOR_CounterHost)
+            std::mem::size_of_val(&__VTABLE_codegen_Counter_FOR_CounterHost)
         );
         assert_eq!(
             std::mem::align_of_val(&table),
-            std::mem::align_of_val(&__VTABLE_trait_reexports_Counter_FOR_CounterHost)
+            std::mem::align_of_val(&__VTABLE_codegen_Counter_FOR_CounterHost)
         );
     });
 }
@@ -221,7 +221,7 @@ fn empty_impl_wrappers_keep_private_declaration_aliases() {
             .protect(vec!["one".to_owned(), "two".to_owned()].into_sexp())
             .get();
         let value = scope
-            .protect(C_trait_reexports_RootPath__PrivateEcho__echo(
+            .protect(C_codegen_RootPath__PrivateEcho__echo(
                 SEXP::nil(),
                 pointer,
                 input,

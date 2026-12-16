@@ -19,10 +19,6 @@ use miniextendr_api::{
     IntoR, LazyDots, NArgs, Preserved, SEXP, SEXPTYPE, SexpExt, WrapAsS3, miniextendr, sys,
 };
 
-// Defines this crate's marker type, `__MiniextendrInitMarker`, for the
-// generated `Err` arms.
-miniextendr_api::miniextendr_init!(wrapper_markers);
-
 // region: generated entry points
 
 /// The registered `.Call` entry whose name ends with `suffix`, with its arity
