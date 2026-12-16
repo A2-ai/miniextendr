@@ -25,7 +25,7 @@ Only `default` features are enabled automatically.
 | `toml` | TOML value conversions | toml |
 | **Matrix / Array** | | |
 | `ndarray` | N-dimensional array conversions (`Array1`..`Array6`, views) | ndarray |
-| `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra |
+| `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra 0.35 (Rust 1.89 or later) |
 | `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
@@ -329,7 +329,7 @@ N-dimensional array conversions between R vectors/matrices and the `ndarray` cra
 
 ### `nalgebra`
 
-Linear algebra type conversions between R vectors/matrices and `nalgebra`.
+The `nalgebra` feature converts R vectors and matrices to and from nalgebra 0.35 types. It requires Rust 1.89 or later.
 
 **Supported types:**
 - Dynamic: `DVector`, `DMatrix`
