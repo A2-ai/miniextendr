@@ -1056,7 +1056,11 @@ jobs:
         if: always()
         run: |
           df -h /
-          du -sh target target/debug/build target/debug/deps target/debug/incremental 2>/dev/null || true
+          # One du over the tree: GNU du counts a directory once, so naming
+          # `target` and directories inside it prints only `target`.
+          if [ -d target ]; then
+            du -h --max-depth=3 target | sort -h | tail -n 20
+          fi
           if [ -d target/debug ]; then
             find target/debug -regextype posix-extended -type f -perm -u+x \
               -regex '.*-[0-9a-f]{16}' ! -name 'build_script_build*' -printf '%s\n' |
