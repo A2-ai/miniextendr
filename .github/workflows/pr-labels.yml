@@ -1,0 +1,45 @@
+name: PR labels
+
+# The opt-in labels of ci.yml and webr.yml take effect here. Those workflows
+# read the PR's labels when a run starts and do not run on label events: a
+# run started by one would add check runs under their job names, and the
+# PR's check list keeps only the newest check run of each name, so a run
+# that skipped jobs would hide the real results. scripts/pr-label.sh re-runs
+# or cancels the run of the PR's head commit instead.
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions:
+  actions: write
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  apply:
+    # One check name per label and action: an entry for a label no workflow
+    # reads never replaces one for a label that matters.
+    name: ${{ github.event.action }} ${{ github.event.label.name }}
+    # `webr` (webr.yml) and the labels ci.yml reads in `changes` and its
+    # opt-in jobs.
+    if: >-
+      contains(fromJSON('["webr","run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) ||
+      startsWith(github.event.label.name, 'oldrel/')
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/pr-label.sh
+          sparse-checkout-cone-mode: false
+      # A pull request from a fork gets a read-only token here, so the
+      # re-run or cancel fails: re-run the PR's workflow from the Actions tab.
+      - name: Re-run or cancel the PR's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
+          ACTION: ${{ github.event.action }}
+        run: bash scripts/pr-label.sh "$PR" "$LABEL" "$ACTION"
