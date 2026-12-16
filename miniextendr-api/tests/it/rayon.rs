@@ -7,7 +7,7 @@
 
 #![cfg(feature = "rayon")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::prelude::{SEXP, SexpExt};
 use miniextendr_api::rayon_bridge::{

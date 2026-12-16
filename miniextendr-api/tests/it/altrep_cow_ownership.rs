@@ -1,5 +1,5 @@
 //! Deserialized ALTREP backing values must outlive R's temporary state.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::AltrepSerialize;
 use miniextendr_api::gc_protect::OwnedProtect;

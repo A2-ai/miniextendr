@@ -1,5 +1,5 @@
 //! Owned DST strings keep scalar text and NA semantics, including lazy vectors.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::{AltString, AltVec};

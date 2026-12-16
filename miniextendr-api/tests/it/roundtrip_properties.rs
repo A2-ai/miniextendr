@@ -9,7 +9,7 @@
 //!
 //! Run with: `cargo test -p miniextendr-api --test roundtrip_properties`
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::TryFromRoot;
 

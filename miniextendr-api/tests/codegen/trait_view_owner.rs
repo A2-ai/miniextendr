@@ -1,5 +1,5 @@
 //! An independently held trait view must keep its concrete receiver alive.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{ExternalPtr, miniextendr};

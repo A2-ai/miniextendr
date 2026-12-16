@@ -1,5 +1,5 @@
 //! Owned character-vector roots survive source scopes and arbitrary drop order.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::sys::{
     R_EmptyEnv, R_MakeWeakRef, R_PreserveObject, R_ReleaseObject, R_WeakRefKey, R_gc, Rf_install,

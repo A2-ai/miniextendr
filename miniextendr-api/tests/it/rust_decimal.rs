@@ -1,6 +1,6 @@
 #![cfg(feature = "rust_decimal")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::Decimal;
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};

@@ -1,6 +1,6 @@
 //! Environment receivers must work on the minimum supported R version.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::externalptr::resolve_receiver;

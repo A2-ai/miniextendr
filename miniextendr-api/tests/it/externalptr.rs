@@ -1,6 +1,6 @@
 //! Integration tests for ExternalPtr.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::externalptr::{ExternalPtr, ExternalSlice};
 use miniextendr_api::prelude::SEXP;

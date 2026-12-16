@@ -1,6 +1,6 @@
 #![cfg(feature = "ordered-float")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::OrderedFloat;
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};

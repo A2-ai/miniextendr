@@ -14,7 +14,7 @@
     feature = "num-bigint"
 ))]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::into_r::IntoR;

@@ -1,5 +1,5 @@
 //! Built-in ring-buffer ALTREP classes retain their owner and R value semantics.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::collections::VecDeque;
 

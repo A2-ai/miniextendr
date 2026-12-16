@@ -4,7 +4,7 @@
 //! and lists or other non-atomic input are refused. Also each marker's `IntoR`
 //! value read back by its `TryFromSexp`.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::OwnedProtect;

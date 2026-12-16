@@ -23,7 +23,7 @@
 
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::SEXPTYPE;
 use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};

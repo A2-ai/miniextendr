@@ -5,7 +5,7 @@
 //! whatever `T` is, and serializes and deserializes as `Option<T>` does, so
 //! a serde struct (an `#[r_data]` field of a saved type) holds one.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::gc_protect::OwnedProtect;

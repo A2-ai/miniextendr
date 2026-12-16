@@ -11,7 +11,7 @@
 //! are covered in rpkg testthat instead
 //! (`test-conditions-comprehensive.R`).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::externalptr::ExternalPtr;
 use miniextendr_api::from_r::TryFromSexp;

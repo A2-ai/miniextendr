@@ -1,7 +1,7 @@
 //! Pending sidecar values keep their R object alive from construction, and
 //! values extracted from a sidecar keep it through moves and clones, until a
 //! slot holds it (#1961, #2216).
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::externalptr::Sidecar;
 use miniextendr_api::{ExternalPtr, IntoR, SEXP};

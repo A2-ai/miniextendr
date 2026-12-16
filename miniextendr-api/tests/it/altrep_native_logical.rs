@@ -1,5 +1,5 @@
 //! Native logical containers share one buffer across R access paths.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::borrow::Cow;
 

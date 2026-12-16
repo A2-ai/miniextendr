@@ -1,6 +1,6 @@
 #![cfg(feature = "raw_conversions")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::raw_conversions::{RawSlice, RawSliceTagged, raw_slice_from_bytes};

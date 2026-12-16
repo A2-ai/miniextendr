@@ -1,7 +1,7 @@
 //! The ordinary R representations of 64-bit integers must preserve the value.
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::serde::{RSerdeError, from_r, to_r, vec_to_dataframe};
 use miniextendr_api::{RValue, SexpExt as _};

@@ -3,7 +3,7 @@
 //! by rpkg's testthat parity suite (`test-dataframe-groups.R`); this pins the
 //! typed-extraction path. Runs on the R thread via `r_test_utils::with_r_thread`.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::dataframe::IntoDataFrame;
 use miniextendr_api::{DataFrameRow, GroupKey, IntoList};

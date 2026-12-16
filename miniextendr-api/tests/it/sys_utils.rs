@@ -1,6 +1,6 @@
 //! Exercise the actual libR exports behind the short names in R_ext/Utils.h.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::{Rcomplex, sys};
 use std::ffi::c_void;

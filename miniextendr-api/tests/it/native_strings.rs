@@ -2,7 +2,7 @@
 //! session, translated from the session's encoding otherwise, with one
 //! warning per session at the first translation.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::{ConditionKind, RCondition};
 use miniextendr_api::deferred_condition::capture;

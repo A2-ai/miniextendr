@@ -4,7 +4,7 @@
 //! `AsFromStr` / `AsFromStrVec` NA and quoting behaviour, and each marker's
 //! `IntoR` value read back by its `TryFromSexp`.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::net::IpAddr;
 

@@ -1,5 +1,5 @@
 //! Fallible tuple output preserves errors through optional and row containers.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::cell::RefCell;
 use std::rc::Rc;

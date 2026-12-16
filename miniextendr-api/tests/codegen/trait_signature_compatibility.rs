@@ -1,5 +1,5 @@
 //! Independently declared interface versions must be rejected before dispatch.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{ExternalPtr, miniextendr};

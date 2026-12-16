@@ -1,7 +1,7 @@
 //! Root vctrs attributes at production, including across ProtectScope spills.
 #![cfg(feature = "vctrs")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::list::List;

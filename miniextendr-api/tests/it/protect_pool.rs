@@ -1,6 +1,6 @@
 //! Integration tests for ProtectPool against R's GC.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::prelude::{SEXP, SexpExt};

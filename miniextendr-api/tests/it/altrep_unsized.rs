@@ -43,7 +43,7 @@ fn trailing_dst_implements_length_and_extraction_as_a_view() {
     accepts_extraction_view::<Tagged<[i32]>>();
 }
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 #[test]
 fn boxed_slice_marker_transfers_the_original_allocation_to_r() {

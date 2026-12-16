@@ -1,6 +1,6 @@
 //! Integration tests for IntoR conversions that require an embedded R runtime.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::NA_LOGICAL;
 use miniextendr_api::into_r::IntoR;

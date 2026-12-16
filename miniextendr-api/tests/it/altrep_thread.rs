@@ -13,7 +13,7 @@
 
 #![cfg(feature = "arrow")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 mod arrow_altrep_thread {
     use super::r_test_utils;

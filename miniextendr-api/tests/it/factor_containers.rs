@@ -1,7 +1,7 @@
 //! The containers of a `#[derive(RFactor)]` enum convert as factors with
 //! the type's levels (#2365, #2367). A plain `MatchArg` enum stays character.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::factor::build_factor_with_levels;
 use miniextendr_api::gc_protect::OwnedProtect;

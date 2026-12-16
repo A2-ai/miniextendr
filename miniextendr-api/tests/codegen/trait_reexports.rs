@@ -1,5 +1,5 @@
 //! Re-exporting a trait must carry enough metadata for ABI registration.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{ExternalPtr, RClone, RToVec, miniextendr};

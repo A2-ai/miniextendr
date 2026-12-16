@@ -1,5 +1,5 @@
 //! A concrete iterator class retains its type, cache and serialization policy.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::{AltIntegerData, AltrepLen, AltrepSerialize, IterIntData};
 use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep};

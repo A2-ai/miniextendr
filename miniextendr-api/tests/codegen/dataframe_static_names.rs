@@ -1,5 +1,5 @@
 //! Each generated frame owns its writable names, including split partitions.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::dataframe::{DataFrameShape, IntoDataFrameSplit};
 use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, SEXP, SexpExt};

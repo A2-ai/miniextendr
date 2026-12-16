@@ -5,7 +5,7 @@
 //! never a panic. A Latin-1 string is translated by every read:
 //! `SexpExt::string_elt_str` and `r_char_str` included, which panic, naming
 //! the element, only on a string that is not text.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::TryFromRoot;
 

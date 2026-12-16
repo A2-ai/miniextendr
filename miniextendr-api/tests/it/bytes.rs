@@ -1,6 +1,6 @@
 #![cfg(feature = "bytes")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use bytes::{Bytes, BytesMut};
 use miniextendr_api::from_r::TryFromSexp;

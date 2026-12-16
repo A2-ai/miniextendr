@@ -5,7 +5,7 @@
 
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::collections::BTreeMap;
 

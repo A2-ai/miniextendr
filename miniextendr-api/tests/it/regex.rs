@@ -1,6 +1,6 @@
 #![cfg(feature = "regex")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::Regex;
 use miniextendr_api::from_r::TryFromSexp;

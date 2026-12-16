@@ -1,6 +1,6 @@
 #![cfg(feature = "indexmap")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::IndexMap;
 use miniextendr_api::SEXPTYPE;

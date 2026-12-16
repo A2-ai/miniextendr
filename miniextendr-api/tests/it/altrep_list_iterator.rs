@@ -1,5 +1,5 @@
 //! List iterators retain fresh R objects through allocation, copy and save.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::cell::Cell;
 use std::rc::Rc;

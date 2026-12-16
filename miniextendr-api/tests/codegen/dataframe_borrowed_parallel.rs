@@ -1,7 +1,7 @@
 //! Borrowed rows should use Rayon only for the Rust fill.
 #![cfg(feature = "rayon")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};

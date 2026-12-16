@@ -3,7 +3,7 @@
 //! All scenarios are run inside a single test to ensure R API calls stay on the
 //! thread that initialized R (required for main-thread-only R APIs).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::allocator::RAllocator;
 use std::alloc::{GlobalAlloc, Layout};

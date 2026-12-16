@@ -1,5 +1,5 @@
 //! Native buffer growth, value duplication and serialization through R.
-mod r_test_utils;
+use crate::r_test_utils;
 use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::AltVec;
 use miniextendr_api::{Altrep, AltrepBuffer, IntoR, OwnedProtect, SexpExt, TryFromSexp};

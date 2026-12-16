@@ -1,4 +1,4 @@
-mod r_test_utils;
+use crate::r_test_utils;
 
 #[test]
 fn checkpoint_checks_the_thread_before_calling_r() {

@@ -1,6 +1,6 @@
 //! Generated tag columns, R labels and the Rust spellings of column names and types.
 extern crate alloc;
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::dataframe::{
     ColumnarFrame, DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,

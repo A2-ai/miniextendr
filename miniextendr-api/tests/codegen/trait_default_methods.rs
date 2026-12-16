@@ -1,6 +1,6 @@
 //! Default methods keep their Rust bodies and expose concrete ABI/R wrappers,
 //! whether the trait is generic or not.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::{ExternalPtr, IntoR, TryFromSexp, miniextendr};

@@ -6,7 +6,7 @@
 //! PRINTNAME is made in the native encoding, so the old path left non-ASCII
 //! levels unmarked, while the CHARSXP path marks them UTF-8.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::factor::{build_factor_with_levels, build_levels_sexp};
 use miniextendr_api::gc_protect::OwnedProtect;

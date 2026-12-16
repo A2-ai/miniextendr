@@ -1,5 +1,5 @@
 //! Runtime shapes of the shared strict contiguous-container conversions.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::strict::{checked_rows_into_sexp, checked_slice_into_sexp};

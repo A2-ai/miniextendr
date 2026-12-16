@@ -1,5 +1,5 @@
 //! String ALTREPs cache each element in data2, and NA there is a value, not a miss.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::cell::Cell;
 

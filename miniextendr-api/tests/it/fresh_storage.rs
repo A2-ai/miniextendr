@@ -4,7 +4,7 @@
 //! read its slice before it writes it, so every API that hands out a fresh
 //! payload as `&mut [T]` gives each element a value first.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::gc_protect::OwnedProtect;

@@ -1,5 +1,5 @@
 //! ALTREP lists can return fresh, uncached values from every Elt callback.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::{AltListData, AltrepLen};
 use miniextendr_api::expression::r_eval_str_global;

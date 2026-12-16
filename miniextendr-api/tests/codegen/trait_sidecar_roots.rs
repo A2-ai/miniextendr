@@ -1,5 +1,5 @@
 //! Erased trait objects must transfer pending sidecars into R-traced slots.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::externalptr::Sidecar;
 use miniextendr_api::gc_protect::OwnedProtect;

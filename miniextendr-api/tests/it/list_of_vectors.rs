@@ -5,7 +5,7 @@
 //! Every row must land exactly as the matching flat `Vec<T>` would: same R
 //! type, same smart INTSXP-or-REALSXP choice for the wide integers.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::NA_INTEGER;
 use miniextendr_api::gc_protect::ProtectScope;

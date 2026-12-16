@@ -1,5 +1,5 @@
 //! R replacement-function boundaries can refresh Rust-owned ALTREP storage.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::{AltVec, Altrep};

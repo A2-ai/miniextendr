@@ -3,7 +3,7 @@
 //! These tests require R to be initialized and test the actual PROTECT/UNPROTECT
 //! behavior. For best results, run with gctorture() enabled to catch imbalances.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope, Protected, tls};
 use miniextendr_api::prelude::SEXP;

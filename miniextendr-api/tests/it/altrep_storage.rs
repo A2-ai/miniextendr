@@ -1,5 +1,5 @@
 //! Storage consistency across direct and materialized ALTREP buffers.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::{
     AltComplex, AltInteger, AltLogical, AltRaw, AltReal, AltVec, Altrep, UNKNOWN_SORTEDNESS,

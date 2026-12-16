@@ -2,7 +2,7 @@
 //!
 //! A `Sidecar` converts its value when it is made (#2216), so a conversion
 //! panic unwinds out of `Sidecar::new`, before any constructor allocates.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::externalptr::Sidecar;
 use miniextendr_api::{ExternalPtr, IntoR, SEXP, TryFromSexp};

@@ -1,7 +1,7 @@
 //! `REnv::get` / `get_inherits` / `define`: the same answers on every R the
 //! crate supports (`R_getVarEx` from R 4.5, `base::get0()` before).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::{REnv, r_eval_str_global};
 use miniextendr_api::gc_protect::ProtectScope;

@@ -1,5 +1,5 @@
 //! Cow borrows need roots; raw conversions and trait results must own data.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope};
 use miniextendr_api::{ExternalPtr, IntoR, SEXP, SexpExt, TryFromRoot, TryFromSexp, miniextendr};

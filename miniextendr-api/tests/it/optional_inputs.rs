@@ -10,7 +10,7 @@
 //! `Option<T::Inner>` bound sent the solver through the self-recursive
 //! `Vec` impls.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::gc_protect::OwnedProtect;

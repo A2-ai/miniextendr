@@ -1,6 +1,6 @@
 #![cfg(feature = "num-bigint")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};
 use miniextendr_api::from_r::TryFromSexp;

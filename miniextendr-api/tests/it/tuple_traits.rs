@@ -1,5 +1,5 @@
 //! Tuple traits share positional list semantics through arity twelve.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::coerce::{Coerce, TryCoerce};
 use miniextendr_api::externalptr::TypedExternal;

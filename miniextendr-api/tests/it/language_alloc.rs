@@ -1,6 +1,6 @@
 //! Portable allocation of language objects, including R 4.4.0.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::{SEXPTYPE, SexpExt};

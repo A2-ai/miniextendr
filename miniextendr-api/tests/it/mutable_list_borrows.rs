@@ -1,5 +1,5 @@
 //! Mutable list conversions reject raw-buffer overlap before producing references.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::{AltIntegerData, AltrepDataptr, AltrepLen};
 use miniextendr_api::gc_protect::ProtectScope;

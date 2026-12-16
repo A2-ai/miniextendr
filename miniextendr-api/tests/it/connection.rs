@@ -2,7 +2,7 @@
 // `nonapi` feature (`RCustomConnection::build`); the file is gated whole.
 #![cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::connection::{
     EXPECTED_CONNECTIONS_VERSION, RConnectionIo, RCustomConnection, check_connections_version,

@@ -1,7 +1,7 @@
 //! `ListAccumulator` under `gctorture(TRUE)`: a pushed value is rooted before
 //! the list grows, and a named accumulator always carries `names` (#1907).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::{IntoR, ListAccumulator, Preserved, SEXP, SEXPTYPE, SexpExt};

@@ -1,5 +1,5 @@
 //! Owned arrays retain their type and length while using normal ALTREP storage.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep::RegisterAltrep;
 use miniextendr_api::altrep_data::AltrepExtract;

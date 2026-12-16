@@ -5,7 +5,7 @@
 //! getter read `NULL`; there is no setter; a pointer restored from a saved
 //! session is refused.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::{ConditionKind, RCondition, RConditionData};
 use miniextendr_api::expression::RCall;

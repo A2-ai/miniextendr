@@ -1,6 +1,6 @@
 //! `Preserved`: one precious-list root per handle, released on drop.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::{IntoR, Preserved, SexpExt};

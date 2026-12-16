@@ -1,7 +1,7 @@
 //! Public L-BFGS-B adapter on the embedded R thread. The raw ABI tests in
 //! `lbfgsb.rs` also cover the invalid nbd codes a Bound cannot express.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::optim::{
     Bound, LbfgsbError, LbfgsbOptions, LbfgsbResult, LbfgsbStatus, lbfgsb,

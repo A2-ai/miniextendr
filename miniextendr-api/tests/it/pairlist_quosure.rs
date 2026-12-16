@@ -6,7 +6,7 @@
 //! only `Quosure::new` and `Quosure::args` on a bare expression need rlang;
 //! those parts skip when it is not installed.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

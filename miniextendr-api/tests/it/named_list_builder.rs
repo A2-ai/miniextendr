@@ -2,7 +2,7 @@
 //! `BuiltDataFrame` handles, and the data frame's editing chain), and
 //! GC/drop-order invariants.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::{RCall, r_eval_str_global};
 use miniextendr_api::{

@@ -52,7 +52,7 @@
 //! calling the bridge trait function directly is the accurate simulation
 //! of that unchecked dispatch path, not a shortcut around it.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::IntoRAltrep;
 use miniextendr_api::altrep_traits::{AltInteger, AltLogical, AltString};

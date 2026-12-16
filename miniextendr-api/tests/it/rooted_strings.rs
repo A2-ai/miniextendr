@@ -1,5 +1,5 @@
 //! Borrowed strings must retain uncached ALTSTRING Elt results.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::{AltString, AltVec, Altrep};
 use miniextendr_api::{IntoR, ProtectScope, ProtectedStrVec, R_xlen_t, SEXP, StrVec, TryFromRoot};

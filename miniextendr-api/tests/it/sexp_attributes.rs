@@ -1,7 +1,7 @@
 //! `SexpExt::has_attributes` and `SexpExt::is_identical`, checked against
 //! R's own `attributes()` and `identical()`.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::{SEXP, SexpExt, r_str};

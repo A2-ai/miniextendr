@@ -16,7 +16,7 @@
 //! cover their under-tested error + unchecked branches alongside, since the
 //! issue lists them.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::TryFromRoot;
 

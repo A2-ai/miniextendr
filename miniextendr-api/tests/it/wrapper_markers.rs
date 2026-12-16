@@ -8,7 +8,7 @@
 //! - `WrapAsS3` (#1521): the R wrapper puts the value in its S3 class; the
 //!   Rust side converts the payload unchanged.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::{ConditionKind, RCondition, RError};
 use miniextendr_api::expression::{RCall, REnv, r_eval_str_global};

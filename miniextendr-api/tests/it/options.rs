@@ -1,6 +1,6 @@
 //! Integration tests for `get_option` (reading `getOption()` from Rust).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::RError;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};

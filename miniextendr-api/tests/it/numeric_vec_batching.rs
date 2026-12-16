@@ -13,7 +13,7 @@
 //! Rust type is not in the message (an argument error carries it as
 //! `e$rust_type`, #1591).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::collections::{BTreeSet, HashSet};
 

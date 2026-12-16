@@ -1,6 +1,6 @@
 //! Direct conversion of dependency types through a local definition (#2312).
 
-mod r_test_utils;
+use crate::r_test_utils;
 use miniextendr_api::{DataFrameRow, IntoDataFrame};
 
 #[derive(DataFrameRow)]

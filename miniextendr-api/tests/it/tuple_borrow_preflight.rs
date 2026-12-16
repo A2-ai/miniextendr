@@ -1,5 +1,5 @@
 //! Tuple alias checks run before creating any Rust references (#2014).
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::RCondition;
 use miniextendr_api::from_r::borrow::assert_no_aliases;

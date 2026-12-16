@@ -1,5 +1,5 @@
 //! Guard selection must not silently disable the default data pointer.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::{Altrep, AltrepGuard};
 use miniextendr_api::gc_protect::OwnedProtect;

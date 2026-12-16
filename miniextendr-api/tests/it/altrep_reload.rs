@@ -1,7 +1,7 @@
 //! Runtime shutdown and reinitialization in one resident image (#2347).
 //! The R subprocess test also exercises R's reset of the old method tables.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep::{RegisterAltrep, assert_altrep_class_uniqueness};
 use miniextendr_api::thread::{miniextendr_runtime_init, miniextendr_runtime_shutdown};

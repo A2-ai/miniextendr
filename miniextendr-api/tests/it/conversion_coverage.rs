@@ -18,7 +18,7 @@
 //!
 //! See analysis/conversion-coverage-2026-05-29.md for the full report.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use miniextendr_api::from_r::{SexpError, TryFromSexp};

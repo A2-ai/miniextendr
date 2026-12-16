@@ -10,7 +10,7 @@
 //! finite objective); those paths are exercised through `.Call` in the rpkg
 //! testthat suite, where the framework catches the longjmp.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::sys::{lbfgsb, vmaxget, vmaxset};
 use std::any::Any;

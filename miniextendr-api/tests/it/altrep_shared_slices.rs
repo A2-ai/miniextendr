@@ -1,5 +1,5 @@
 //! Shared slice ownership, pointer lifetime, duplication and current-value serialization.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::{AltInteger, AltLogical, AltString, AltVec};

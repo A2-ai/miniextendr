@@ -1,7 +1,7 @@
 //! Enum split partitions for every field shape, from owned and borrowed rows:
 //! column names and types, width padding, `nan_as_na`, nested and map
 //! columns, and zero-row partitions for absent variants.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::collections::BTreeMap;
 

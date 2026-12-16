@@ -2,7 +2,7 @@
 
 #[path = "../refcount/gc.rs"]
 mod gc;
-mod r_test_utils;
+use crate::r_test_utils;
 
 use gc::check_insertion;
 use miniextendr_api::prelude::SEXP;

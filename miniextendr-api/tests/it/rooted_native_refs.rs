@@ -1,6 +1,6 @@
 //! Shared references are bounded by their Root, including trait-shim arguments.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::SexpError;
 use miniextendr_api::gc_protect::ProtectScope;

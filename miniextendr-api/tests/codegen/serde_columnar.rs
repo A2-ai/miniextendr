@@ -4,7 +4,7 @@
 
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::NamedListBuilder;
 use miniextendr_api::dataframe::{DataFrameShape, SplitResults};

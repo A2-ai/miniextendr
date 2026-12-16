@@ -13,7 +13,7 @@
 //! upper-tail flag, the df = 2 chi-squared upper quantile on the log scale,
 //! quantile/probability round trips) don't use R's results at all.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::sys::{Rf_dnorm4, Rf_pnorm5, Rf_qchisq, Rf_qnorm5};

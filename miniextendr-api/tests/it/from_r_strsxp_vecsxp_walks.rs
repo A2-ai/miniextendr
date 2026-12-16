@@ -9,7 +9,7 @@
 //! now centralize (previously duplicated, and untested, in each hand-rolled
 //! walk).
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::TryFromRoot;
 

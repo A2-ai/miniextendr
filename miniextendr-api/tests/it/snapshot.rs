@@ -5,7 +5,7 @@
 //! one made before the type moved to another module comes back too.
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::{
     ConditionKind, ConditionParent, RCondition, RConditionData, catch_condition,

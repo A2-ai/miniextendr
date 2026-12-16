@@ -17,7 +17,7 @@
 
 #![cfg(feature = "serde")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::serde::{from_r, to_r};
 use serde::{Deserialize, Serialize};

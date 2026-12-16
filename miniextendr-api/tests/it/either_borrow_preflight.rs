@@ -9,7 +9,7 @@
 //! the generated wrappers themselves.
 #![cfg(feature = "either")]
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::cell::Cell;
 

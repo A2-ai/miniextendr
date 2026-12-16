@@ -9,7 +9,7 @@
 //! added in PR #938 item 2: they verify that lowered calls produce results
 //! identical to the string-eval fallback path.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::condition::RError;
 use miniextendr_api::expression::{RCall, REnv, r_eval_str};

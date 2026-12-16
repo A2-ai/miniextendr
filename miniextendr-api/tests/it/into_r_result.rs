@@ -13,7 +13,7 @@
 //! once routed through the macro-generated tagged-condition wrapper, which an
 //! `into_sexp()`-level unit test can't construct. See issue #760.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::SEXPTYPE;
 use miniextendr_api::condition::RConditionData;

@@ -1,6 +1,6 @@
 //! Integration tests for List wrapper and IntoList/TryFromList derives.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::from_r::{SexpLengthError, TryFromSexp};
 use miniextendr_api::into_r::IntoR;

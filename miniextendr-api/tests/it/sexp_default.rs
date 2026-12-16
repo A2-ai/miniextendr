@@ -2,7 +2,7 @@
 //! value converted into a list, through `IntoR for SEXP`, is one R can print
 //! and save.
 
-mod r_test_utils;
+use crate::r_test_utils;
 
 use miniextendr_api::expression::RCall;
 use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt};

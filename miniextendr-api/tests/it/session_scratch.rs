@@ -2,7 +2,7 @@
 #![cfg(all(feature = "tempfile", not(miri)))]
 
 /// Shared R thread for this test process.
-mod r_test_utils;
+use crate::r_test_utils;
 
 use std::path::Path;
 
