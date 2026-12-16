@@ -67,6 +67,8 @@ pub mod character_only;
 pub mod check_user_interrupt;
 #[path = "coerce.rs"]
 pub mod coerce;
+#[path = "connection.rs"]
+pub mod connection;
 #[path = "conversion_coverage.rs"]
 pub mod conversion_coverage;
 #[path = "either_borrow_preflight.rs"]
@@ -129,6 +131,12 @@ pub mod nalgebra_generic;
 pub mod named_list_builder;
 #[path = "native_strings.rs"]
 pub mod native_strings;
+#[path = "ndarray_all_types.rs"]
+pub mod ndarray_all_types;
+#[path = "ndarray_generic.rs"]
+pub mod ndarray_generic;
+#[path = "ndarray_string.rs"]
+pub mod ndarray_string;
 #[path = "nullable.rs"]
 pub mod nullable;
 #[path = "num_bigint.rs"]

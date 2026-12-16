@@ -545,13 +545,12 @@ test *args:
         MINIEXTENDR_SKIP_UI=1 cargo test --workspace --no-fail-fast $cargo_flags -- --no-capture $test_args
     }
     leg_ndarray() {
-        cargo test -p miniextendr-api --features ndarray --no-fail-fast --test ndarray_generic --test ndarray_all_types --test ndarray_string $cargo_flags -- --no-capture $test_args
+        cargo test -p miniextendr-api --features ndarray --no-fail-fast --test it $cargo_flags -- ndarray_generic:: ndarray_all_types:: ndarray_string:: --no-capture $test_args
     }
     # The custom-connection suites need the opt-in `connections` feature; the
-    # lib binary's other tests already ran in the root leg.
+    # lib and `it` binaries' other tests already ran in the root leg.
     leg_connections() {
-        cargo test -p miniextendr-api --features connections --no-fail-fast --lib $cargo_flags -- connection:: --no-capture $test_args &&
-        cargo test -p miniextendr-api --features connections --no-fail-fast --test connection $cargo_flags -- --no-capture $test_args
+        cargo test -p miniextendr-api --features connections --no-fail-fast --lib --test it $cargo_flags -- connection:: --no-capture $test_args
     }
     # Feature-gated like the ndarray suites. The miniextendr-bench binary is a
     # dependent of miniextendr-api: it checks that the build script's
