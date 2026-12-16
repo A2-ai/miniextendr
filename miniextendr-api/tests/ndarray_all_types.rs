@@ -1,13 +1,11 @@
+#![cfg(feature = "ndarray")]
+
 mod r_test_utils;
 
-#[cfg(feature = "ndarray")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::{Array0, Array1, Array2};
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array1_all_rnative_types() {
     // Verify Array1 blanket impl works for all RNativeType: i32, f64, u8, RLogical
@@ -52,7 +50,6 @@ fn array1_all_rnative_types() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array0_scalar_all_types() {
     // Verify Array0 (scalar) works for all types
@@ -77,7 +74,6 @@ fn array0_scalar_all_types() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array2_u8_blanket_impl() {
     // Verify Array2 works for u8 (raw matrices)
@@ -106,7 +102,6 @@ fn array2_u8_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn arrayd_i32_from_vector() {
     // Test ArrayD created from R vector (1D)
@@ -129,7 +124,6 @@ fn arrayd_i32_from_vector() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array1_empty() {
     r_test_utils::with_r_thread(|| {

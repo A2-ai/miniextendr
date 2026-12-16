@@ -1,15 +1,12 @@
+#![cfg(feature = "ordered-float")]
+
 mod r_test_utils;
 
-#[cfg(feature = "ordered-float")]
 use miniextendr_api::OrderedFloat;
-#[cfg(feature = "ordered-float")]
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};
-#[cfg(feature = "ordered-float")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "ordered-float")]
 use miniextendr_api::into_r::IntoR;
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn ordered_float_scalar_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -23,7 +20,6 @@ fn ordered_float_scalar_roundtrip() {
     });
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn ordered_float_vector_and_option() {
     r_test_utils::with_r_thread(|| {
@@ -40,7 +36,6 @@ fn ordered_float_vector_and_option() {
 
 // region: Coerce/TryCoerce tests for OrderedFloat
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn coerce_f64_to_ordered_float_f64() {
     // f64 -> OrderedFloat<f64>: infallible wrapping
@@ -56,7 +51,6 @@ fn coerce_f64_to_ordered_float_f64() {
     assert!(inf.0.is_infinite());
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn coerce_f32_to_ordered_float_f32() {
     // f32 -> OrderedFloat<f32>: infallible wrapping
@@ -64,7 +58,6 @@ fn coerce_f32_to_ordered_float_f32() {
     assert_eq!(of.0, 2.5);
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn try_coerce_f64_to_ordered_float_f32_success() {
     // f64 -> OrderedFloat<f32>: narrowing that fits exactly
@@ -78,7 +71,6 @@ fn try_coerce_f64_to_ordered_float_f32_success() {
     assert_eq!(int_result.unwrap().0, 42.0f32);
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn try_coerce_f64_to_ordered_float_f32_precision_loss() {
     // f64 -> OrderedFloat<f32>: errors on precision loss
@@ -95,7 +87,6 @@ fn try_coerce_f64_to_ordered_float_f32_precision_loss() {
     assert!(large_result.is_err());
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn try_coerce_f64_to_ordered_float_f32_overflow() {
     // f64 -> OrderedFloat<f32>: errors on overflow (beyond f32 range)
@@ -108,7 +99,6 @@ fn try_coerce_f64_to_ordered_float_f32_overflow() {
     assert_eq!(result2, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn try_coerce_f64_to_ordered_float_f32_special_values() {
     // NaN narrows to NaN
@@ -127,7 +117,6 @@ fn try_coerce_f64_to_ordered_float_f32_special_values() {
     assert!(neg_inf_result.unwrap().0.is_sign_negative());
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn coerce_i32_to_ordered_float_f64() {
     // i32 -> OrderedFloat<f64>: widening
@@ -143,7 +132,6 @@ fn coerce_i32_to_ordered_float_f64() {
     assert_eq!(max.0, i32::MAX as f64);
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn try_coerce_i32_to_ordered_float_f32() {
     // Small i32 values fit in f32
@@ -158,7 +146,6 @@ fn try_coerce_i32_to_ordered_float_f32() {
     assert_eq!(large_result, Err(CoerceError::PrecisionLoss));
 }
 
-#[cfg(feature = "ordered-float")]
 #[test]
 fn coerce_ordered_float_to_f64() {
     // OrderedFloat<f64> -> f64: unwrapping

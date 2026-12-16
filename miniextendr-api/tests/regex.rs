@@ -1,13 +1,11 @@
+#![cfg(feature = "regex")]
+
 mod r_test_utils;
 
-#[cfg(feature = "regex")]
 use miniextendr_api::Regex;
-#[cfg(feature = "regex")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "regex")]
 use miniextendr_api::into_r::IntoR;
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_from_pattern() {
     r_test_utils::with_r_thread(|| {
@@ -19,7 +17,6 @@ fn regex_from_pattern() {
     });
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_option_none() {
     r_test_utils::with_r_thread(|| {
@@ -30,7 +27,6 @@ fn regex_option_none() {
     });
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_option_some() {
     r_test_utils::with_r_thread(|| {
@@ -42,7 +38,6 @@ fn regex_option_some() {
     });
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_invalid_pattern_error() {
     r_test_utils::with_r_thread(|| {
@@ -53,7 +48,6 @@ fn regex_invalid_pattern_error() {
     });
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_complex_pattern() {
     r_test_utils::with_r_thread(|| {

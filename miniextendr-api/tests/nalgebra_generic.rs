@@ -1,13 +1,11 @@
+#![cfg(feature = "nalgebra")]
+
 mod r_test_utils;
 
-#[cfg(feature = "nalgebra")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "nalgebra")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "nalgebra")]
 use miniextendr_api::{DMatrix, DVector, SMatrix, SVector};
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn dvector_i32_blanket_impl() {
     // Verify blanket impl works for i32 (not just f64)
@@ -28,7 +26,6 @@ fn dvector_i32_blanket_impl() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn dvector_f64_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -45,7 +42,6 @@ fn dvector_f64_roundtrip() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn dmatrix_i32_blanket_impl() {
     // Verify blanket impl works for i32
@@ -76,7 +72,6 @@ fn dmatrix_i32_blanket_impl() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn dmatrix_u8_blanket_impl() {
     // Verify blanket impl works for u8 (raw bytes)
@@ -105,7 +100,6 @@ fn dmatrix_u8_blanket_impl() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn dvector_empty() {
     r_test_utils::with_r_thread(|| {
@@ -120,7 +114,6 @@ fn dvector_empty() {
 
 // region: SVector tests (statically-sized vectors)
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn svector_f64_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -137,7 +130,6 @@ fn svector_f64_roundtrip() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn svector_i32_from_r() {
     r_test_utils::with_r_thread(|| {
@@ -163,7 +155,6 @@ fn svector_i32_from_r() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn svector_length_mismatch() {
     r_test_utils::with_r_thread(|| {
@@ -189,7 +180,6 @@ fn svector_length_mismatch() {
 
 // region: SMatrix tests (statically-sized matrices)
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn smatrix_f64_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -210,7 +200,6 @@ fn smatrix_f64_roundtrip() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn smatrix_i32_from_r() {
     r_test_utils::with_r_thread(|| {
@@ -239,7 +228,6 @@ fn smatrix_i32_from_r() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn smatrix_dimension_mismatch() {
     r_test_utils::with_r_thread(|| {
@@ -262,7 +250,6 @@ fn smatrix_dimension_mismatch() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn smatrix_4x4_transformation() {
     // Common use case: 4x4 transformation matrix for 3D graphics
@@ -297,7 +284,6 @@ fn smatrix_4x4_transformation() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn option_smatrix_some() {
     r_test_utils::with_r_thread(|| {
@@ -312,7 +298,6 @@ fn option_smatrix_some() {
     });
 }
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn option_smatrix_none() {
     r_test_utils::with_r_thread(|| {
@@ -325,7 +310,6 @@ fn option_smatrix_none() {
 }
 // endregion
 
-#[cfg(feature = "nalgebra")]
 #[test]
 fn oversized_matrix_axis_returns_a_conversion_error() {
     r_test_utils::with_r_thread(|| {

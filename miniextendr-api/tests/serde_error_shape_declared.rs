@@ -185,8 +185,8 @@ fn serde_condition_without_a_declaration_takes_the_crate_family_class() {
     assert_eq!(
         condition.class,
         [
-            "serde_error_shape_declared_error_overdrawn",
-            "serde_error_shape_declared_error"
+            concat!(env!("CARGO_CRATE_NAME"), "_error_overdrawn"),
+            concat!(env!("CARGO_CRATE_NAME"), "_error")
         ]
     );
     assert_eq!(condition.message, "overdrawn by 4");

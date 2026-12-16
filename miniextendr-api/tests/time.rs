@@ -1,13 +1,11 @@
+#![cfg(feature = "time")]
+
 mod r_test_utils;
 
-#[cfg(feature = "time")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "time")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "time")]
 use miniextendr_api::{Date, OffsetDateTime};
 
-#[cfg(feature = "time")]
 #[test]
 fn datetime_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -26,7 +24,6 @@ fn datetime_roundtrip() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn datetime_epoch() {
     r_test_utils::with_r_thread(|| {
@@ -43,7 +40,6 @@ fn datetime_epoch() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn datetime_option_none() {
     r_test_utils::with_r_thread(|| {
@@ -54,7 +50,6 @@ fn datetime_option_none() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn datetime_option_some() {
     r_test_utils::with_r_thread(|| {
@@ -67,7 +62,6 @@ fn datetime_option_some() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn datetime_vec_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -87,7 +81,6 @@ fn datetime_vec_roundtrip() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn date_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -101,7 +94,6 @@ fn date_roundtrip() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn date_epoch() {
     r_test_utils::with_r_thread(|| {
@@ -115,7 +107,6 @@ fn date_epoch() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn date_option_none() {
     r_test_utils::with_r_thread(|| {
@@ -126,7 +117,6 @@ fn date_option_none() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn date_option_some() {
     r_test_utils::with_r_thread(|| {
@@ -139,7 +129,6 @@ fn date_option_some() {
     });
 }
 
-#[cfg(feature = "time")]
 #[test]
 fn date_vec_roundtrip() {
     r_test_utils::with_r_thread(|| {

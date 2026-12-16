@@ -7,21 +7,16 @@
 //! one diagnostic (capped at 10 + "and N more") instead of bailing on the
 //! first (#1143).
 
+#![cfg(any(
+    feature = "uuid",
+    feature = "regex",
+    feature = "url",
+    feature = "num-bigint"
+))]
+
 mod r_test_utils;
 
-#[cfg(any(
-    feature = "uuid",
-    feature = "regex",
-    feature = "url",
-    feature = "num-bigint"
-))]
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
-#[cfg(any(
-    feature = "uuid",
-    feature = "regex",
-    feature = "url",
-    feature = "num-bigint"
-))]
 use miniextendr_api::into_r::IntoR;
 
 #[cfg(feature = "uuid")]

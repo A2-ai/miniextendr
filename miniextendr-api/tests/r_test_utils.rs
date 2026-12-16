@@ -66,6 +66,12 @@ where
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let job: Job = Box::new(move || {
         let result = catch_unwind(AssertUnwindSafe(f));
+        if result.is_err() {
+            // The test may have panicked under `gctorture(TRUE)`; every later
+            // test of this binary would run under it.
+            unsafe { miniextendr_api::expression::r_eval_str_global("gctorture(FALSE)") }
+                .expect("gctorture(FALSE)");
+        }
         let _ = result_tx.send(result);
     });
 

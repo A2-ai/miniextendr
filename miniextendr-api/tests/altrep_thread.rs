@@ -11,9 +11,10 @@
 //!
 //! Run with: `cargo test -p miniextendr-api --test altrep_thread --features arrow`
 
+#![cfg(feature = "arrow")]
+
 mod r_test_utils;
 
-#[cfg(feature = "arrow")]
 mod arrow_altrep_thread {
     use super::r_test_utils;
     use miniextendr_api::is_r_main_thread;

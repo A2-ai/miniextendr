@@ -456,10 +456,8 @@ fn two_serde_types_of_one_crate_with_the_same_name_fail_to_register() {
         let message = payload
             .downcast_ref::<String>()
             .expect("a formatted panic message");
-        assert!(
-            message.contains("`snapshot::first::Twin` and `snapshot::second::Twin`"),
-            "{message}"
-        );
+        let twins = format!("`{0}::first::Twin` and `{0}::second::Twin`", module_path!());
+        assert!(message.contains(&twins), "{message}");
         // The first one still works.
         let ptr = ExternalPtr::new(first::Twin { n: 3 });
         let back = reload(ptr.as_sexp());

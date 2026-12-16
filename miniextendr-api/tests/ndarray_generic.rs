@@ -1,13 +1,11 @@
+#![cfg(feature = "ndarray")]
+
 mod r_test_utils;
 
-#[cfg(feature = "ndarray")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::{Array0, Array1, Array2, Array3, ArrayD};
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array1_i32_blanket_impl() {
     // Verify blanket impl works for i32
@@ -29,7 +27,6 @@ fn array1_i32_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array1_u8_blanket_impl() {
     // Verify blanket impl works for u8 (raw)
@@ -50,7 +47,6 @@ fn array1_u8_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array2_i32_blanket_impl() {
     // Verify blanket impl works for i32 matrices
@@ -79,7 +75,6 @@ fn array2_i32_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array3_i32_blanket_impl() {
     // Verify blanket impl works for 3D arrays
@@ -107,7 +102,6 @@ fn array3_i32_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array0_scalar_blanket_impl() {
     // Verify Array0 (scalar) blanket impl works
@@ -120,7 +114,6 @@ fn array0_scalar_blanket_impl() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array1_f64_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -137,7 +130,6 @@ fn array1_f64_roundtrip() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn empty_arrays_report_unrepresentable_ndarray_shapes() {
     use miniextendr_api::preserved::Preserved;
@@ -172,7 +164,6 @@ fn empty_arrays_report_unrepresentable_ndarray_shapes() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn arrayd_dynamic_dims() {
     // Test ArrayD with dynamic number of dimensions
@@ -200,7 +191,6 @@ fn arrayd_dynamic_dims() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn array_blanket_coverage_all_rnative_types() {
     // Verify blanket impl works for all RNativeType: i32, f64, u8, RLogical
@@ -235,7 +225,6 @@ fn array_blanket_coverage_all_rnative_types() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn owned_vector_uses_its_logical_slice() {
     r_test_utils::with_r_thread(|| {
@@ -245,7 +234,6 @@ fn owned_vector_uses_its_logical_slice() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn dynamic_numeric_arrays_preserve_empty_axes_and_scalars() {
     r_test_utils::with_r_thread(|| {
@@ -271,7 +259,6 @@ fn dynamic_numeric_arrays_preserve_empty_axes_and_scalars() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn oversized_numeric_and_character_axes_return_errors() {
     r_test_utils::with_r_thread(|| {
@@ -288,7 +275,6 @@ fn oversized_numeric_and_character_axes_return_errors() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn strided_matrix_is_written_in_r_column_order() {
     r_test_utils::with_r_thread(|| unsafe {

@@ -1,21 +1,15 @@
+#![cfg(feature = "indexmap")]
+
 mod r_test_utils;
 
-#[cfg(feature = "indexmap")]
 use miniextendr_api::IndexMap;
-#[cfg(feature = "indexmap")]
 use miniextendr_api::SEXPTYPE;
-#[cfg(feature = "indexmap")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "indexmap")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "indexmap")]
 use miniextendr_api::prelude::{SEXP, SexpExt};
-#[cfg(feature = "indexmap")]
 use miniextendr_api::sexp_types::cetype_t;
-#[cfg(feature = "indexmap")]
 use miniextendr_api::sys::{Rf_allocVector, Rf_mkCharLenCE, Rf_protect, Rf_unprotect};
 
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_roundtrip_ints() {
     r_test_utils::with_r_thread(|| {
@@ -38,7 +32,6 @@ fn indexmap_roundtrip_ints() {
     });
 }
 
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_roundtrip_strings() {
     r_test_utils::with_r_thread(|| {
@@ -54,7 +47,6 @@ fn indexmap_roundtrip_strings() {
     });
 }
 
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_empty() {
     r_test_utils::with_r_thread(|| {
@@ -65,7 +57,6 @@ fn indexmap_empty() {
     });
 }
 
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_preserves_insertion_order() {
     r_test_utils::with_r_thread(|| {
@@ -87,7 +78,6 @@ fn indexmap_preserves_insertion_order() {
     });
 }
 
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_nested() {
     r_test_utils::with_r_thread(|| {
@@ -115,7 +105,6 @@ fn indexmap_nested() {
 /// `names<-` in R rejects `NA_character_`/`""` names on `data.frame`s but a
 /// plain list tolerates them, and a raw `Rf_mkCharLenCE(..., CE_BYTES)` name
 /// can carry non-UTF-8 bytes no R-level assignment could produce cleanly.
-#[cfg(feature = "indexmap")]
 #[test]
 fn indexmap_degenerate_names_use_charsxp_to_string_lossy_fallbacks() {
     r_test_utils::with_r_thread(|| unsafe {

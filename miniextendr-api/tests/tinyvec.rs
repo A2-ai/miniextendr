@@ -1,13 +1,11 @@
+#![cfg(feature = "tinyvec")]
+
 mod r_test_utils;
 
-#[cfg(feature = "tinyvec")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "tinyvec")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "tinyvec")]
 use miniextendr_api::{ArrayVec, TinyVec};
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_i32_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -26,7 +24,6 @@ fn tinyvec_i32_roundtrip() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_f64_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -43,7 +40,6 @@ fn tinyvec_f64_roundtrip() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_u8_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -62,7 +58,6 @@ fn tinyvec_u8_roundtrip() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_stays_inline() {
     r_test_utils::with_r_thread(|| {
@@ -81,7 +76,6 @@ fn tinyvec_stays_inline() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_spills_to_heap() {
     r_test_utils::with_r_thread(|| {
@@ -101,7 +95,6 @@ fn tinyvec_spills_to_heap() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn arrayvec_capacity_ok() {
     r_test_utils::with_r_thread(|| {
@@ -118,7 +111,6 @@ fn arrayvec_capacity_ok() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn arrayvec_capacity_error() {
     r_test_utils::with_r_thread(|| {
@@ -142,7 +134,6 @@ fn arrayvec_capacity_error() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_empty() {
     r_test_utils::with_r_thread(|| {
@@ -153,10 +144,8 @@ fn tinyvec_empty() {
     });
 }
 
-#[cfg(feature = "tinyvec")]
 use miniextendr_api::coerce::Coerce;
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn tinyvec_coerce_i8_to_i32() {
     // Test element-wise coercion for TinyVec
@@ -173,7 +162,6 @@ fn tinyvec_coerce_i8_to_i32() {
     assert_eq!(coerced[2], 127i32);
 }
 
-#[cfg(feature = "tinyvec")]
 #[test]
 fn arrayvec_coerce_u8_to_i32() {
     // Test element-wise coercion for ArrayVec

@@ -1,15 +1,12 @@
+#![cfg(feature = "num-bigint")]
+
 mod r_test_utils;
 
-#[cfg(feature = "num-bigint")]
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};
-#[cfg(feature = "num-bigint")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "num-bigint")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "num-bigint")]
 use miniextendr_api::{BigInt, BigUint};
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn bigint_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -24,7 +21,6 @@ fn bigint_roundtrip() {
     });
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn biguint_vector_with_na() {
     r_test_utils::with_r_thread(|| {
@@ -39,7 +35,6 @@ fn biguint_vector_with_na() {
 
 // region: Coerce/TryCoerce tests for BigInt/BigUint
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn coerce_i32_to_bigint() {
     // i32 -> BigInt: lossless
@@ -58,7 +53,6 @@ fn coerce_i32_to_bigint() {
     assert_eq!(min.to_string(), i32::MIN.to_string());
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn coerce_i64_to_bigint() {
     // i64 -> BigInt: lossless
@@ -70,7 +64,6 @@ fn coerce_i64_to_bigint() {
     assert_eq!(neg.to_string(), "-999999999999999999");
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn coerce_u32_to_biguint() {
     // u32 -> BigUint: lossless
@@ -81,7 +74,6 @@ fn coerce_u32_to_biguint() {
     assert_eq!(max.to_string(), u32::MAX.to_string());
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn coerce_u64_to_biguint() {
     // u64 -> BigUint: lossless
@@ -89,7 +81,6 @@ fn coerce_u64_to_biguint() {
     assert_eq!(bu.to_string(), "12345678901234567890");
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_bigint_success() {
     // f64 -> BigInt: succeeds for integral values
@@ -108,7 +99,6 @@ fn try_coerce_f64_to_bigint_success() {
     assert_eq!(zero_result.unwrap().to_string(), "0");
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_bigint_fractional_error() {
     // f64 -> BigInt: errors on fractional values
@@ -119,7 +109,6 @@ fn try_coerce_f64_to_bigint_fractional_error() {
     assert_eq!(small_frac, Err(CoerceError::PrecisionLoss));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_bigint_nan_error() {
     // f64 -> BigInt: errors on NaN
@@ -127,7 +116,6 @@ fn try_coerce_f64_to_bigint_nan_error() {
     assert_eq!(result, Err(CoerceError::NaN));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_bigint_inf_error() {
     // f64 -> BigInt: errors on infinity
@@ -138,7 +126,6 @@ fn try_coerce_f64_to_bigint_inf_error() {
     assert_eq!(neg_inf, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_biguint_success() {
     // f64 -> BigUint: succeeds for non-negative integral values
@@ -151,7 +138,6 @@ fn try_coerce_f64_to_biguint_success() {
     assert_eq!(zero_result.unwrap().to_string(), "0");
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_biguint_negative_error() {
     // f64 -> BigUint: errors on negative values
@@ -159,7 +145,6 @@ fn try_coerce_f64_to_biguint_negative_error() {
     assert_eq!(result, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_f64_to_biguint_fractional_error() {
     // f64 -> BigUint: errors on fractional values
@@ -167,7 +152,6 @@ fn try_coerce_f64_to_biguint_fractional_error() {
     assert_eq!(result, Err(CoerceError::PrecisionLoss));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_bigint_to_i32() {
     use std::str::FromStr;
@@ -195,7 +179,6 @@ fn try_coerce_bigint_to_i32() {
     assert_eq!(small_result, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_bigint_to_i64() {
     use std::str::FromStr;
@@ -212,7 +195,6 @@ fn try_coerce_bigint_to_i64() {
     assert_eq!(huge_result, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_biguint_to_u32() {
     use std::str::FromStr;
@@ -229,7 +211,6 @@ fn try_coerce_biguint_to_u32() {
     assert_eq!(large_result, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "num-bigint")]
 #[test]
 fn try_coerce_bigint_to_f64() {
     use std::str::FromStr;

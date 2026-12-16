@@ -1,13 +1,11 @@
+#![cfg(feature = "bytes")]
+
 mod r_test_utils;
 
-#[cfg(feature = "bytes")]
 use bytes::{Bytes, BytesMut};
-#[cfg(feature = "bytes")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "bytes")]
 use miniextendr_api::into_r::IntoR;
 
-#[cfg(feature = "bytes")]
 #[test]
 fn bytes_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -22,7 +20,6 @@ fn bytes_roundtrip() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn bytesmut_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -37,7 +34,6 @@ fn bytesmut_roundtrip() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn bytes_empty() {
     r_test_utils::with_r_thread(|| {
@@ -48,7 +44,6 @@ fn bytes_empty() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn bytes_from_raw_vector() {
     r_test_utils::with_r_thread(|| {
@@ -68,7 +63,6 @@ fn bytes_from_raw_vector() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn bytesmut_from_raw_vector() {
     r_test_utils::with_r_thread(|| {
@@ -90,7 +84,6 @@ fn bytesmut_from_raw_vector() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn option_bytes_some() {
     r_test_utils::with_r_thread(|| {
@@ -104,7 +97,6 @@ fn option_bytes_some() {
     });
 }
 
-#[cfg(feature = "bytes")]
 #[test]
 fn option_bytes_none() {
     r_test_utils::with_r_thread(|| {

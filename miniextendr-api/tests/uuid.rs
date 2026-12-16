@@ -1,13 +1,11 @@
+#![cfg(feature = "uuid")]
+
 mod r_test_utils;
 
-#[cfg(feature = "uuid")]
 use miniextendr_api::Uuid;
-#[cfg(feature = "uuid")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "uuid")]
 use miniextendr_api::into_r::IntoR;
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_scalar_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -18,7 +16,6 @@ fn uuid_scalar_roundtrip() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_from_string() {
     r_test_utils::with_r_thread(|| {
@@ -29,7 +26,6 @@ fn uuid_from_string() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_option_none() {
     r_test_utils::with_r_thread(|| {
@@ -40,7 +36,6 @@ fn uuid_option_none() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_option_some() {
     r_test_utils::with_r_thread(|| {
@@ -52,7 +47,6 @@ fn uuid_option_some() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_vec_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -63,7 +57,6 @@ fn uuid_vec_roundtrip() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_vec_option_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -74,7 +67,6 @@ fn uuid_vec_option_roundtrip() {
     });
 }
 
-#[cfg(feature = "uuid")]
 #[test]
 fn uuid_invalid_parse_error() {
     r_test_utils::with_r_thread(|| {

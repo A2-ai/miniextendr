@@ -5,22 +5,19 @@
 //! content, NA handling, and layout independence (standard vs Fortran
 //! memory order must produce the same column-major R storage).
 
+#![cfg(feature = "ndarray")]
+
 mod r_test_utils;
 
-#[cfg(feature = "ndarray")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::into_r::IntoR;
-#[cfg(feature = "ndarray")]
 use miniextendr_api::{Array0, Array1, Array2, Array3, ArrayD, IxDyn, ShapeBuilder};
 
 /// Helper: owned strings from string literals.
-#[cfg(feature = "ndarray")]
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| (*x).to_string()).collect()
 }
 
-#[cfg(feature = "ndarray")]
 fn labels() -> Array2<Option<String>> {
     ndarray::array![
         [Some("a"), None, Some("β")],
@@ -29,7 +26,6 @@ fn labels() -> Array2<Option<String>> {
     .mapv(|s| s.map(str::to_owned))
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn strided_string_views_preserve_column_order_and_na() {
     use miniextendr_api::expression::r_eval_str_global;
@@ -66,7 +62,6 @@ fn strided_string_views_preserve_column_order_and_na() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn fixed_and_dynamic_string_views_keep_dimensions() {
     use miniextendr_api::{OwnedProtect, SexpExt};
@@ -100,7 +95,6 @@ fn fixed_and_dynamic_string_views_keep_dimensions() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn owned_and_shared_string_array_tags_include_the_element_type() {
     use miniextendr_api::externalptr::TypedExternal;
@@ -111,7 +105,6 @@ fn owned_and_shared_string_array_tags_include_the_element_type() {
     );
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn shared_string_arrays_allow_another_owner() {
     use miniextendr_api::{OwnedProtect, SexpExt};
@@ -135,7 +128,6 @@ fn shared_string_arrays_allow_another_owner() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_matrix_round_trip_column_major() {
     r_test_utils::with_r_thread(|| {
@@ -169,7 +161,6 @@ fn string_matrix_round_trip_column_major() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_matrix_layout_independence() {
     r_test_utils::with_r_thread(|| {
@@ -198,7 +189,6 @@ fn string_matrix_layout_independence() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn option_string_matrix_na_round_trip() {
     r_test_utils::with_r_thread(|| {
@@ -241,7 +231,6 @@ fn option_string_matrix_na_round_trip() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_matrix_na_is_lossy_without_option() {
     r_test_utils::with_r_thread(|| {
@@ -261,7 +250,6 @@ fn string_matrix_na_is_lossy_without_option() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_array3_utf8_round_trip() {
     r_test_utils::with_r_thread(|| {
@@ -297,7 +285,6 @@ fn string_array3_utf8_round_trip() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_arrayd_round_trip() {
     r_test_utils::with_r_thread(|| {
@@ -322,7 +309,6 @@ fn string_arrayd_round_trip() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_matrix_empty_dims() {
     r_test_utils::with_r_thread(|| {
@@ -359,7 +345,6 @@ fn string_matrix_empty_dims() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_scalar_and_vector_shapes() {
     r_test_utils::with_r_thread(|| {
@@ -396,7 +381,6 @@ fn string_scalar_and_vector_shapes() {
     });
 }
 
-#[cfg(feature = "ndarray")]
 #[test]
 fn string_array_dim_mismatch_errors() {
     r_test_utils::with_r_thread(|| {

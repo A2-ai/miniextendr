@@ -1,15 +1,12 @@
+#![cfg(feature = "rust_decimal")]
+
 mod r_test_utils;
 
-#[cfg(feature = "rust_decimal")]
 use miniextendr_api::Decimal;
-#[cfg(feature = "rust_decimal")]
 use miniextendr_api::coerce::{Coerce, CoerceError, TryCoerce};
-#[cfg(feature = "rust_decimal")]
 use miniextendr_api::from_r::TryFromSexp;
-#[cfg(feature = "rust_decimal")]
 use miniextendr_api::into_r::IntoR;
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_roundtrip() {
     r_test_utils::with_r_thread(|| {
@@ -24,7 +21,6 @@ fn decimal_roundtrip() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_vector_with_na() {
     r_test_utils::with_r_thread(|| {
@@ -37,7 +33,6 @@ fn decimal_vector_with_na() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_from_numeric() {
     r_test_utils::with_r_thread(|| {
@@ -49,7 +44,6 @@ fn decimal_from_numeric() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_from_integer() {
     r_test_utils::with_r_thread(|| {
@@ -60,7 +54,6 @@ fn decimal_from_integer() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_vector_from_numeric() {
     r_test_utils::with_r_thread(|| {
@@ -73,7 +66,6 @@ fn decimal_vector_from_numeric() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_vector_from_integer() {
     r_test_utils::with_r_thread(|| {
@@ -86,7 +78,6 @@ fn decimal_vector_from_integer() {
     });
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn decimal_option_from_numeric_na() {
     r_test_utils::with_r_thread(|| {
@@ -101,7 +92,6 @@ fn decimal_option_from_numeric_na() {
 
 // region: Coerce/TryCoerce tests for Decimal
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn coerce_i32_to_decimal() {
     // i32 -> Decimal: lossless
@@ -120,7 +110,6 @@ fn coerce_i32_to_decimal() {
     assert_eq!(min.to_string(), i32::MIN.to_string());
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn coerce_i64_to_decimal() {
     // i64 -> Decimal: lossless (Decimal has 28-29 digit precision)
@@ -131,7 +120,6 @@ fn coerce_i64_to_decimal() {
     assert_eq!(neg.to_string(), "-999999999999999");
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_f64_to_decimal_success() {
     // f64 -> Decimal: succeeds for finite values
@@ -152,7 +140,6 @@ fn try_coerce_f64_to_decimal_success() {
     assert_eq!(zero_result.unwrap().to_string(), "0");
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_f64_to_decimal_nan_error() {
     // f64 -> Decimal: errors on NaN
@@ -160,7 +147,6 @@ fn try_coerce_f64_to_decimal_nan_error() {
     assert_eq!(result, Err(CoerceError::NaN));
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_f64_to_decimal_inf_error() {
     // f64 -> Decimal: errors on infinity
@@ -171,7 +157,6 @@ fn try_coerce_f64_to_decimal_inf_error() {
     assert_eq!(neg_inf_result, Err(CoerceError::Overflow));
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_decimal_to_f64() {
     use std::str::FromStr;
@@ -189,7 +174,6 @@ fn try_coerce_decimal_to_f64() {
     assert_eq!(large_result.unwrap(), 1234567890.0);
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_decimal_to_i64() {
     use std::str::FromStr;
@@ -207,7 +191,6 @@ fn try_coerce_decimal_to_i64() {
     assert_eq!(neg_result.unwrap(), -999);
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_decimal_to_i64_precision_loss() {
     use std::str::FromStr;
@@ -218,7 +201,6 @@ fn try_coerce_decimal_to_i64_precision_loss() {
     assert_eq!(result, Err(CoerceError::PrecisionLoss));
 }
 
-#[cfg(feature = "rust_decimal")]
 #[test]
 fn try_coerce_decimal_to_i32() {
     use std::str::FromStr;

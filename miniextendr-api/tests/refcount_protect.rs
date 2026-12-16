@@ -206,20 +206,27 @@ fn multiple_guards_for_same_value() {
 
 // region: Capacity and growth tests
 
-// Use a separate R process from the lazy initialization test in refcount_growth.
+// Another test may have initialized the R thread's arena already: fill it to
+// its capacity, so the insertion under test grows the backing list.
 #[test]
 fn fast_growth_keeps_the_incoming_value_alive() {
     r_test_utils::with_r_thread(|| unsafe {
         ThreadLocalArena::init_with_capacity(1);
-        let first = ThreadLocalArena::protect_fast(SEXP::scalar_integer(1));
-        assert_eq!(ThreadLocalArena::capacity(), 1);
+        let before = ThreadLocalArena::len();
+        let mut held = Vec::new();
+        while ThreadLocalArena::len() < ThreadLocalArena::capacity() {
+            held.push(ThreadLocalArena::protect_fast(SEXP::scalar_integer(1)));
+        }
+        let capacity = ThreadLocalArena::capacity();
         check_insertion(
             |x| ThreadLocalArena::protect_fast(x),
             |x| ThreadLocalArena::unprotect_fast(x),
         );
-        assert!(ThreadLocalArena::capacity() > 1);
-        ThreadLocalArena::unprotect_fast(first);
-        assert!(ThreadLocalArena::is_empty());
+        assert!(ThreadLocalArena::capacity() > capacity);
+        for x in held {
+            ThreadLocalArena::unprotect_fast(x);
+        }
+        assert_eq!(ThreadLocalArena::len(), before);
     });
 }
 
