@@ -1049,6 +1049,22 @@ jobs:
           cargo test -p miniextendr-api --locked --no-fail-fast --features blas-lapack --test blas_lapack
           env -u LD_LIBRARY_PATH cargo test -p miniextendr-bench --locked --no-fail-fast --features blas-lapack --test blas_lapack_link
 
+      # The disk the test steps above left in use, and how much of it the
+      # test executables take. Cargo names each executable it links for a
+      # test target <name>-<16 hex digits>; cargo 1.100 keeps them in
+      # target/debug/build/<package>/<hash>/out/, older cargo in
+      # target/debug/deps/.
+      - name: Report disk and test executable size
+        if: always()
+        run: |
+          df -h /
+          du -sh target target/debug/build target/debug/deps target/debug/incremental 2>/dev/null || true
+          if [ -d target/debug ]; then
+            find target/debug -regextype posix-extended -type f -perm -u+x \
+              -regex '.*-[0-9a-f]{16}' ! -name 'build_script_build*' -printf '%s\n' |
+              awk '{n++; s+=$1} END {printf "%d test executables under target/debug, %.0f MiB\n", n, s/1048576}'
+          fi
+
       # cargo-revendor is a standalone workspace excluded from the root
       # workspace, so the `--workspace` step above never reaches it (#778).
       - name: Tests (cargo-revendor)
