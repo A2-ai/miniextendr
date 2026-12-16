@@ -6,15 +6,16 @@ name: webR / wasm32
 # it when a PR touches wasm-specific code (`wasm_registry.rs` generation,
 # `build.rs` wasm branches, `Dockerfile.webr*`, `tests/webr-*`, configure /
 # Makevars wasm wiring, minirextendr's webR templates) or when a reviewer asks
-# for the check. Adding the label starts a run of the wasm32 jobs and removing
-# it stops them (`labeled` / `unlabeled` in the activity types; see the
-# concurrency block and pin-lockstep's `webr` output for which run owns them).
-# Matching pushes to main run pin-lockstep and both wasm32 checks. The weekly
-# schedule, v* tags and manual dispatch also run the tier-2/3 install and
-# smoke tests (#2345). Every PR commit gets pin-lockstep.
+# for the check. pin-lockstep reads the PR's labels when the run starts.
+# This workflow does not run on label events: pr-labels.yml re-runs the PR's
+# run when `webr` is added after it skipped the wasm32 jobs, and cancels them
+# when `webr` is removed (scripts/pr-label.sh). Matching pushes to main run
+# pin-lockstep and both wasm32 checks. The weekly schedule, v* tags and
+# manual dispatch also run the tier-2/3 install and smoke tests (#2345). Only
+# pin-lockstep stays unconditional on matching PRs.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
     paths:
       - 'miniextendr-api/**'
       - 'miniextendr-macros/**'
@@ -63,6 +64,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
   # Needed for the tier-2 job to pull ghcr.io/a2-ai/webr-mirror, which is
   # currently a private GHCR package. The `credentials:` block on the job
   # container reads $GITHUB_TOKEN with this scope. Once the mirror package
@@ -73,23 +75,9 @@ permissions:
 concurrency:
   # Group PRs by number and pushes by ref. GitHub keeps only one pending
   # run per group, so give each scheduled and manual run its own slot even
-  # when it targets main. A label event for any label but `webr` runs
-  # nothing (see pin-lockstep), so it gets its own slot too: it must not
-  # wait behind, replace or interrupt the PR's runs.
-  group: >-
-    ${{ github.workflow }}-${{ github.event_name }}-${{
-        (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
-        github.event.label.name != 'webr' && github.run_id ||
-        github.event.pull_request.number ||
-        (github.event_name == 'push' && github.ref) || github.run_id }}
-  # A push or reopen supersedes the PR's run in progress, and removing
-  # `webr` stops its wasm32 jobs. Opening a PR and adding `webr` cancel
-  # nothing: only the adding run starts the wasm32 jobs, so it waits behind
-  # the opening run's short pin check (or the reverse, when GitHub delivers
-  # the two events out of order, #1715) instead of cancelling it.
-  cancel-in-progress: >-
-    ${{ github.event_name == 'pull_request' &&
-        github.event.action != 'opened' && github.event.action != 'labeled' }}
+  # when it targets main. Only PRs cancel a superseded run in progress.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -105,25 +93,22 @@ jobs:
   # Downstream projects use the same digest from the public upstream image.
   pin-lockstep:
     name: webR image pin lockstep
-    # A label event for any label but `webr` changes nothing here.
-    if: >-
-      github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
-      github.event.label.name == 'webr'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
-      # Whether this PR run owns the wasm32 jobs. A commit runs them once, in
-      # the run of the event that brought the label: adding `webr`, or a push
-      # or reopen while it is on. The labels are the event payload's, fixed
-      # when the event fired, so a run started just before the label was
-      # added does not also see it. An `opened` run never owns them: labels
-      # given at creation (`gh pr create --label`, the web form) each arrive
-      # as their own `labeled` event.
-      webr: >-
-        ${{ github.event.action == 'labeled' && github.event.label.name == 'webr' ||
-            (github.event.action == 'synchronize' || github.event.action == 'reopened') &&
-            contains(github.event.pull_request.labels.*.name, 'webr') }}
+      labels: ${{ steps.labels.outputs.names || '[]' }}
     steps:
+      # scripts/pr-label.sh finds this step, this job and the tier-2 job by
+      # name: rename them there too.
+      - name: Read current PR labels
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name] | @json')
+          echo "names=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
 
       - name: Compare the four pinned digests
@@ -150,7 +135,7 @@ jobs:
     timeout-minutes: 20
     if: >-
       github.event_name != 'pull_request' ||
-      needs.pin-lockstep.outputs.webr == 'true'
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     steps:
       - uses: actions/checkout@v7
 
@@ -209,7 +194,7 @@ jobs:
     timeout-minutes: 25
     if: >-
       github.event_name != 'pull_request' ||
-      needs.pin-lockstep.outputs.webr == 'true'
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     steps:
       - uses: actions/checkout@v7
 
@@ -336,7 +321,7 @@ jobs:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/v') ||
-      needs.pin-lockstep.outputs.webr == 'true'
+      contains(fromJSON(needs.pin-lockstep.outputs.labels), 'webr')
     # Outside PRs, allow extra time for the tier-3 testthat pass
     # (#1255, up to 40 min at the step cap) plus the
     # monorepo scaffold leg (#1271, two extra compiles of a minimal crate —

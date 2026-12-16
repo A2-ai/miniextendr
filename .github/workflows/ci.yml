@@ -2,13 +2,14 @@ name: CI
 
 on:
   pull_request:
-    # `labeled` / `unlabeled` let the opt-in jobs react to PR labels without a
-    # new push: `run-e2e` (r-roundtrip-e2e), `heap-check` (the MALLOC_CHECK_
-    # rounds in r-tests), `gc-stress` (r-stress-tests), `windows`
-    # (r-check-windows), `msrv` (msrv), and the R version aliases `oldrel`, `devel` and
-    # `next`. `full-ci` adds oldrel and devel (see `changes`). The default
-    # activity types (opened/synchronize/reopened) cover everything else.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # The opt-in jobs read the PR's labels when the run starts (`changes`):
+    # `run-e2e` (r-roundtrip-e2e), `heap-check` (the MALLOC_CHECK_ rounds in
+    # r-tests), `gc-stress` (r-stress-tests), `windows` (r-check-windows),
+    # `msrv` (msrv), and the R version aliases `oldrel`, `devel` and `next`.
+    # `full-ci` adds oldrel and devel. This workflow does not run on label
+    # events: pr-labels.yml re-runs the PR's run when one of these labels is
+    # added or removed after the run read its labels (scripts/pr-label.sh).
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     tags: ["v*"]
@@ -23,19 +24,8 @@ permissions:
 concurrency:
   # Group PRs by number and pushes by ref. GitHub keeps only one pending
   # run per group, so give each scheduled and manual run its own slot even
-  # when it targets main. A label event for a label no job reads (`webr`,
-  # triage labels) runs nothing (see `changes`, which repeats the list), so
-  # it gets its own slot too: it must not wait behind, replace or interrupt
-  # the PR's runs, or queue a second full run of the same commit.
-  group: >-
-    ${{ github.workflow }}-${{ github.event_name }}-${{
-        (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
-        !contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) &&
-        !startsWith(github.event.label.name, 'oldrel/') && github.run_id ||
-        github.event.pull_request.number ||
-        (github.event_name == 'push' && github.ref) || github.run_id }}
-  # Only PRs cancel a superseded run in progress. Adding or removing an
-  # opt-in label also restarts the PR's run with the new label set.
+  # when it targets main. Only PRs cancel a superseded run in progress.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -227,13 +217,6 @@ jobs:
   # output is empty; a real 'false' is a non-empty string and wins).
   changes:
     name: Detect changes
-    # A label event for a label no job reads skips this job and with it
-    # every job that needs it. Keep the list in step with the concurrency
-    # group's.
-    if: >-
-      github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
-      contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) ||
-      startsWith(github.event.label.name, 'oldrel/')
     runs-on: ubuntu-slim
     outputs:
       labels: ${{ steps.labels.outputs.names || '[]' }}
@@ -244,6 +227,8 @@ jobs:
       r_check_matrix: ${{ steps.r-check-matrix.outputs.matrix }}
       extended_r: ${{ steps.r-check-matrix.outputs.extended }}
     steps:
+      # scripts/pr-label.sh finds this step and this job by name: rename
+      # them there too.
       - name: Read current PR labels
         id: labels
         if: github.event_name == 'pull_request'

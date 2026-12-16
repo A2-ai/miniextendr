@@ -213,6 +213,11 @@ non-gating while Windows support is deferred (#1654). The MSRV job
 `workflow_dispatch` and PRs labeled `msrv`. Add `msrv` to a PR that raises
 the floor or adopts a newer std API.
 
+CI and webR runs read the PR's labels when they start; neither workflow runs
+on label events. A label added or removed later re-runs or cancels the head
+commit's run (`.github/workflows/pr-labels.yml`, `scripts/pr-label.sh`), so a
+run that skipped everything never replaces real results in the check list.
+
 ### Reproducing CI clippy before PR
 
 `just clippy` ≠ CI. Three CI clippy steps must all pass `-D warnings`:
