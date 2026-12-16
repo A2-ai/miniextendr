@@ -16,7 +16,8 @@
 #   it already has the change: nothing to do.
 # - `webr`: adding it re-runs a run that skipped (or had cancelled) the
 #   wasm32 jobs, once that run completes; removing it cancels the run while
-#   they are queued or running. A run that ran them is left alone.
+#   they are queued or running and then re-runs it, so the list shows them
+#   skipped, not cancelled. A run that ran them is left alone.
 # - Opt-in CI labels: restart the run (cancel it if it is still running,
 #   then re-run it), as their label events did before.
 #
@@ -77,13 +78,15 @@ if [ "$label" = webr ]; then
     exit 1
   fi
   echo "Tier-2 job: $tier2."
+  # Removing the label cancels the wasm32 jobs and then re-runs the run, so
+  # the new attempt skips them instead of leaving them cancelled.
   case "$action $tier2" in
-    "labeled completed skipped" | "labeled completed cancelled") ;;
+    "labeled completed skipped" | "labeled completed cancelled" | "unlabeled completed cancelled") ;;
     "unlabeled completed "*) echo "Nothing is running: nothing to do."; exit 0 ;;
     unlabeled*)
       echo "Cancelling run $run."
-      [ -n "$dry" ] || gh run cancel "$run"
-      exit 0 ;;
+      # Another label change may have cancelled it already.
+      [ -n "$dry" ] || gh run cancel "$run" || true ;;
     *) echo "The wasm32 jobs are running or ran: nothing to do."; exit 0 ;;
   esac
 else

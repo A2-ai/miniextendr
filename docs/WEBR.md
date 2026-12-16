@@ -649,7 +649,7 @@ manual dispatch run all jobs. Matching pushes to `main` run `pin-lockstep`,
 tier 1 and `monorepo-wasm-check`. Matching PRs always run `pin-lockstep`
 and need the `webr` label for the rest. A run reads the labels when it
 starts. Adding `webr` later re-runs the PR's run if it skipped those jobs,
-and removing it cancels them (`pr-labels.yml`). The path filter for branch pushes
+and removing it cancels them and re-runs the run without them (`pr-labels.yml`). The path filter for branch pushes
 and PRs covers
 `miniextendr-api/**`, `miniextendr-macros/**`, `miniextendr-engine/**`,
 `miniextendr-lint/**`, `rpkg/**`, `minirextendr/**`, `tests/cross-package/**`,

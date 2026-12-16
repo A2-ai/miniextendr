@@ -8,8 +8,9 @@ name: webR / wasm32
 # Makevars wasm wiring, minirextendr's webR templates) or when a reviewer asks
 # for the check. pin-lockstep reads the PR's labels when the run starts.
 # This workflow does not run on label events: pr-labels.yml re-runs the PR's
-# run when `webr` is added after it skipped the wasm32 jobs, and cancels them
-# when `webr` is removed (scripts/pr-label.sh). Matching pushes to main run
+# run when `webr` is added after it skipped the wasm32 jobs; when `webr` is
+# removed, it cancels them and re-runs the run without them
+# (scripts/pr-label.sh). Matching pushes to main run
 # pin-lockstep and both wasm32 checks. The weekly schedule, v* tags and
 # manual dispatch also run the tier-2/3 install and smoke tests (#2345). Only
 # pin-lockstep stays unconditional on matching PRs.
