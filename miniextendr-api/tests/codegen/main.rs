@@ -1,6 +1,6 @@
 //! miniextendr-api's integration tests of generated code: the files named
 //! `dataframe_*`, `serde_*` and `trait_*`, each a module of this test binary.
-//! `../it/main.rs` describes the layout.
+//! `../it/main.rs` describes the layout and holds the test that keeps it.
 
 // `dataframe_column_spellings` spells `::alloc::...` paths.
 extern crate alloc;
