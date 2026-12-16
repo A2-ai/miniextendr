@@ -373,6 +373,10 @@ exn = { version = "0.3.1", optional = true, default-features = false }
 
 [dev-dependencies]
 miniextendr-engine = { workspace = true }
+# A test keeps the writer's GENERATOR_VERSION equal to the version the
+# package build script checks (`WASM_REGISTRY_GENERATOR_VERSION`). Path only,
+# so `cargo package` drops it.
+miniextendr-lint = { path = "../miniextendr-lint" }
 proptest = "1.12"
 # The snapshot and exact-encoding tests serialize std::collections::HashMap.
 serde = { version = "1.0.228", default-features = false, features = ["std"] }

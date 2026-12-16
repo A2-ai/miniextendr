@@ -2615,6 +2615,7 @@ dependencies = [
  "log",
  "md5",
  "miniextendr-engine",
+ "miniextendr-lint",
  "miniextendr-macros",
  "nalgebra",
  "ndarray",

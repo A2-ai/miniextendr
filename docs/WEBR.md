@@ -326,22 +326,30 @@ overrides `CC=emcc`, `CXX=em++`, `LDFLAGS=-s SIDE_MODULE=1 -s WASM_BIGINT
 
 …and refuses to proceed if `src/rust/wasm_registry.rs` is absent (the wasm
 install path can't run the host wrapper-gen pass that would otherwise regenerate
-it). `rpkg/src/rust/build.rs` enforces a related invariant: when building
-for wasm32 it parses the `// generator-version: N` header out of
-`wasm_registry.rs` and panics if it doesn't match the constant mirrored
-from `miniextendr-api/src/wasm_registry_writer.rs::GENERATOR_VERSION`.
-Version 7 records disambiguated wrapper and vtable symbols. Regenerate older
-snapshots before cross-compiling, since their declarations can refer to a
-different function. When the snapshot format changes, bump the writer and
-the readers in rpkg and both scaffold templates together.
+it). The package's build script enforces a related invariant through
+`miniextendr_lint::build_script()`, whatever `MINIEXTENDR_LINT` says: on a
+wasm32 target it requires `wasm_registry.rs` beside `Cargo.toml`, parses its
+`// generator-version: N` header and stops the build unless the number equals
+`miniextendr_lint::WASM_REGISTRY_GENERATOR_VERSION`. A package's `build.rs`
+holds no version of its own. Version 7 records disambiguated wrapper and
+vtable symbols. Regenerate older snapshots before cross-compiling, since their
+declarations can refer to a different function. When the snapshot format
+changes, bump `GENERATOR_VERSION` in
+`miniextendr-api/src/wasm_registry_writer.rs` and
+`WASM_REGISTRY_GENERATOR_VERSION` in `miniextendr-lint/src/lib.rs` together
+(a `miniextendr-api` test fails while they differ), and the header of the
+stub snapshots in `tests/cross-package/*/src/rust/` (a `miniextendr-lint`
+test runs the check on them).
 
-For a downstream
-build reporting a generator-version mismatch, use the same framework revision,
-Cargo lockfile and package features for both builds. Run a native
-`R CMD INSTALL` of the package, then rebuild the wasm tarball from that tree
-so it includes the regenerated `src/rust/wasm_registry.rs`. The header
-identifies the generator format. Two framework revisions can share a format
-number even when they register different functions.
+A generator-version mismatch has one of two causes. Either the snapshot is
+stale: run a native `R CMD INSTALL` of the package, then rebuild the wasm
+tarball from that tree so it includes the regenerated
+`src/rust/wasm_registry.rs`. Or the package's `Cargo.lock` resolves
+`miniextendr-api` and `miniextendr-lint` to different commits: pin both to the
+same one. Use the same framework revision, Cargo lockfile and package features
+for both builds. The header identifies the generator format. Two framework
+revisions can share a format number even when they register different
+functions.
 
 `Makevars.in` branches the `$(WRAPPERS_R)` recipe on `IS_WASM_INSTALL`: the
 native branch `dyn.load`s the freshly-built shared object and calls back into it
