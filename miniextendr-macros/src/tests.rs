@@ -2263,6 +2263,124 @@ fn parsed_fn_missing_choice_refuses_default() {
 
 // endregion
 
+#[test]
+fn literal_aliases_are_grouped_by_choice_but_absent_from_help() {
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(aliases(grey = "gray", "light gray" = "gray"))]
+            #[miniextendr(choices("red", "gray"), aliases(r = "red"))]
+            #[miniextendr(aliases("listed" = "gray", listed = false))]
+            color: String,
+        ) {}
+    });
+    let attr = parsed.param_attrs("color").unwrap();
+    assert_eq!(
+        crate::choice_aliases::r_args(&attr.aliases),
+        r#", aliases = base::c("r" = "red", "grey" = "gray", "light gray" = "gray", "listed" = "gray"), listed = " (or \"r\" for \"red\", \"grey\" for \"gray\", \"light gray\" for \"gray\")""#
+    );
+    assert_eq!(
+        attr.literal_choices_doc().unwrap(),
+        r#"One of "red", "gray"."#
+    );
+}
+
+#[test]
+fn literal_aliases_require_choices_and_exact_unambiguous_spellings() {
+    for (attr, expected) in [
+        (quote::quote!(aliases()), "at least one"),
+        (quote::quote!(aliases(listed = false)), "at least one"),
+        (
+            quote::quote!(aliases(grey = "gray", listed = false, listed = true)),
+            "given twice",
+        ),
+        (
+            quote::quote!(aliases(grey = "gray", listed = "false")),
+            "expected boolean",
+        ),
+        (
+            quote::quote!(aliases("a\0b" = "gray")),
+            "cannot contain NUL",
+        ),
+        (
+            quote::quote!(aliases(grey = "gray"), aliases(grey = "red")),
+            "given more than once",
+        ),
+        (quote::quote!(aliases(grey = "grey")), "not a choice"),
+        (quote::quote!(aliases(gr = "red")), "prefix"),
+        (quote::quote!(aliases = "grey"), "write `aliases"),
+    ] {
+        let err = param_attr_error(quote::quote! {
+            fn f(#[miniextendr(choices("red", "gray"), #attr)] color: String) {}
+        });
+        assert!(err.contains(expected), "{err}");
+    }
+    for attr in [
+        quote::quote!(aliases(grey = "gray")),
+        quote::quote!(match_arg, aliases(grey = "gray")),
+    ] {
+        let err = param_attr_error(quote::quote! {
+            fn f(#[miniextendr(#attr)] color: Color) {}
+        });
+        assert!(err.contains("requires literal `choices"), "{err}");
+    }
+}
+
+#[test]
+fn option_names_follow_the_formal_and_signature_order() {
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(match_arg, formal = "z.name", option = "pkg.z")] z: Mode,
+            #[miniextendr(choices("low", "high"), several_ok)]
+            #[miniextendr(option = "pkg.a")] a: Vec<String>,
+            #[miniextendr(match_arg)] other: Mode,
+        ) {}
+    });
+    assert_eq!(
+        parsed.choice_options(),
+        [
+            ("z.name".to_string(), "pkg.z".to_string()),
+            ("a".to_string(), "pkg.a".to_string())
+        ],
+    );
+}
+
+#[test]
+fn option_requires_one_nonempty_name_and_a_choice() {
+    for (tokens, expected) in [
+        (
+            quote::quote! { fn f(#[miniextendr(option = "pkg.x")] x: i32) {} },
+            "requires `match_arg` or `choices(...)`",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "")] x: Mode) {} },
+            "nonempty",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "a\0b")] x: Mode) {} },
+            "no NUL",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = 2)] x: Mode) {} },
+            "expected `option =",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option)] x: Mode) {} },
+            "expected `option =",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "x", option = "y")] x: Mode) {} },
+            "only one R option",
+        ),
+        (
+            quote::quote! { fn f(#[miniextendr(match_arg, option = "x")] #[miniextendr(option = "y")] x: Mode) {} },
+            "only one R option",
+        ),
+    ] {
+        let err = param_attr_error(tokens);
+        assert!(err.contains(expected), "{err}");
+    }
+}
+
 // region: `no_default` on a choice parameter (#1828)
 
 /// `no_default` reads the same in one attribute or its own, on `match_arg`

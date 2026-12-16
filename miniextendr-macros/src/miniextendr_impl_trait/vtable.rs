@@ -1416,6 +1416,12 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     entry.several_ok = true;
                     Ok(())
                 })?;
+            } else if meta.path.is_ident("aliases") {
+                per_param_span.get_or_insert(meta.path.span());
+                crate::miniextendr_fn::parse_method_aliases(&meta, &mut per_param)?;
+            } else if meta.path.is_ident("option") {
+                per_param_span.get_or_insert(meta.path.span());
+                crate::miniextendr_fn::parse_method_option(&meta, &mut per_param)?;
             } else if meta.path.is_ident("no_default") {
                 per_param_span.get_or_insert(meta.path.span());
                 // `no_default(p, q)` — choice params whose R formal has no
@@ -1456,7 +1462,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                      `env`, `r6`, `s7`, `s3`, `s4`, `coerce`, `no_coerce`, \
                      `check_interrupt`, `rng`, `unwrap_in_r`, `serialize`, `skip`, `no_shortcut`, `r_name`, \
                      `defaults`, `dots`, `strict`, `no_strict`, `lifecycle`, `r_entry`, `r_post_checks`, `r_on_exit`, \
-                     `choices`, `choices_several_ok`, `no_default`, `inherits`, `not_inherits`, `no_na`, \
+                     `choices`, `choices_several_ok`, `aliases`, `option`, `no_default`, `inherits`, `not_inherits`, `no_na`, \
                      `preconditions`, `no_preconditions`, `call = none`",
                 ));
             }

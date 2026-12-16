@@ -7,6 +7,22 @@
 use miniextendr_api::either_impl::Either;
 use miniextendr_api::{DataFrame, MatchArg, Missing, miniextendr};
 
+/// A literal color choice or a number. Both arms report the listed aliases.
+#[miniextendr(noexport)]
+pub fn choices_alias_color_or_number(
+    #[miniextendr(
+        choices("red", "gray", "blue"),
+        aliases(grey = "gray"),
+        aliases(gris = "gray", listed = false)
+    )]
+    color: Either<String, f64>,
+) -> String {
+    match color {
+        Either::Left(color) => color,
+        Either::Right(n) => format!("number:{n}"),
+    }
+}
+
 /// Route of administration: the choice arm of the fixtures below.
 #[derive(Copy, Clone, Debug, PartialEq, MatchArg)]
 #[match_arg(rename_all = "lower")]

@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 57870600501b0cd1
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: a93b1ac60911abdb
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -229,7 +229,8 @@
 }
 
 # Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what), index = NULL) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = NULL, index = NULL, label = NULL) {
+  if (is.null(message)) message <- if (is.null(label)) sprintf("'%s' %s", param, what) else sprintf("%s %s", label, what)
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
   fields <- list(message = message, call = call, kind = "conversion", param = param)
   if (length(index)) fields$index <- unname(index)
@@ -240,17 +241,17 @@
 }
 
 # Internal helper for matching one choice and attributing errors to the wrapper.
-.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
+.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "", label = NULL) {
   if (is.null(arg)) return(choices[[1L]])
   if (is.factor(arg)) arg <- as.character(arg)
-  if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) "must not be NA" else "must be NULL or a character vector", call)
+  if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) "must not be NA" else "must be NULL or a character vector", call, label = label)
   if (identical(arg, choices)) return(arg[[1L]])
-  if (length(arg) != 1L) .miniextendr_arg_error(arg_name, if (anyNA(arg) && !pmatch(NA_character_, choices, nomatch = 0L)) "must not be NA" else "must be of length 1", call)
+  if (length(arg) != 1L) .miniextendr_arg_error(arg_name, if (anyNA(arg) && !pmatch(NA_character_, choices, nomatch = 0L)) "must not be NA" else "must be of length 1", call, label = label)
   if (!is.null(aliases) && !is.na(a <- match(arg, names(aliases)))) return(aliases[[a]])
   i <- pmatch(arg, choices, nomatch = 0L, duplicates.ok = TRUE)
   if (is.na(i) || i == 0L) {
-    if (is.na(arg)) .miniextendr_arg_error(arg_name, "must not be NA", call)
-    .miniextendr_arg_error(arg_name, sprintf("should be one of %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call)
+    if (is.na(arg)) .miniextendr_arg_error(arg_name, "must not be NA", call, label = label)
+    .miniextendr_arg_error(arg_name, sprintf("should be one of %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call, label = label)
   }
   choices[[i]]
 }
@@ -1122,7 +1123,7 @@ SimpleCounter$get_value <- function() {
   .miniextendr_env_method(self, name, SimpleCounter)
 }
 
-# Generated from Rust impl `StatefulCounter` (lib.rs:449:6)
+# Generated from Rust impl `StatefulCounter` (lib.rs:450:6)
 #' @title StatefulCounter Class
 #' @name StatefulCounter
 #' @rdname StatefulCounter
@@ -1130,7 +1131,7 @@ SimpleCounter$get_value <- function() {
 #' @export
 StatefulCounter <- new.env(parent = emptyenv())
 
-# StatefulCounter::get_value (lib.rs:451:8)
+# StatefulCounter::get_value (lib.rs:452:8)
 #' @description \code{StatefulCounter$get_value()}: Get current value (inherent method)
 #' @name StatefulCounter$get_value
 #' @rdname StatefulCounter
@@ -1140,7 +1141,7 @@ StatefulCounter$get_value <- function() {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# StatefulCounter::history_len (lib.rs:456:8)
+# StatefulCounter::history_len (lib.rs:457:8)
 #' @description \code{StatefulCounter$history_len()}: Get how many history entries exist
 #' @name StatefulCounter$history_len
 #' @rdname StatefulCounter
@@ -1166,7 +1167,7 @@ StatefulCounter$history_len <- function() {
   .miniextendr_env_method(self, name, StatefulCounter)
 }
 
-# Generated from Rust impl `LabelledValue` (lib.rs:604:6)
+# Generated from Rust impl `LabelledValue` (lib.rs:607:6)
 #' @rdname LabelledValue
 #' @title LabelledValue (Env-style)
 #' @name LabelledValue
@@ -1175,7 +1176,7 @@ StatefulCounter$history_len <- function() {
 #' @export
 LabelledValue <- new.env(parent = emptyenv())
 
-# LabelledValue::new (lib.rs:607:8)
+# LabelledValue::new (lib.rs:610:8)
 #' @description \code{LabelledValue$new()}: Create a LabelledValue with one label
 #'
 #' \describe{
@@ -1208,7 +1209,7 @@ LabelledValue$new <- function(first) {
   .miniextendr_env_method(self, name, LabelledValue)
 }
 
-# Generated from Rust fn `new_stateful_counter` (lib.rs:561:8)
+# Generated from Rust fn `new_stateful_counter` (lib.rs:562:8)
 #' @title new_stateful_counter
 #' @description Create a new StatefulCounter with cross-package trait dispatch support
 #' @param initial Initial counter value
@@ -1220,7 +1221,7 @@ new_stateful_counter <- function(initial) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_counter` (lib.rs:572:8)
+# Generated from Rust fn `new_counter` (lib.rs:573:8)
 #' @title new_counter
 #' @description Create a new counter with cross-package trait dispatch support
 #' @param initial Initial counter value
@@ -1232,7 +1233,7 @@ new_counter <- function(initial) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `counter_get_value` (lib.rs:583:8)
+# Generated from Rust fn `counter_get_value` (lib.rs:584:8)
 #' @title counter_get_value
 #' @description Get the value from a trait-wrapped counter
 #' @param counter_sexp An external pointer from new_counter()
@@ -1244,7 +1245,7 @@ counter_get_value <- function(counter_sexp) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_labelled` (lib.rs:636:8)
+# Generated from Rust fn `new_labelled` (lib.rs:639:8)
 #' @title new_labelled
 #' @description Create a LabelledValue for cross-package trait dispatch
 #'
@@ -1259,7 +1260,7 @@ new_labelled <- function(first) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `debug_tag_counter` (lib.rs:649:8)
+# Generated from Rust fn `debug_tag_counter` (lib.rs:652:8)
 #' @title debug_tag_counter
 #' @description Debug: Get TAG_Counter as hex string
 #' @export
@@ -1269,7 +1270,7 @@ debug_tag_counter <- function() {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `debug_tag_resettable` (lib.rs:656:8)
+# Generated from Rust fn `debug_tag_resettable` (lib.rs:659:8)
 #' @title debug_tag_resettable
 #' @description Debug: Get TAG_Resettable as hex string
 #' @export
@@ -1279,7 +1280,7 @@ debug_tag_resettable <- function() {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `debug_shared_data_type_name` (lib.rs:663:8)
+# Generated from Rust fn `debug_shared_data_type_name` (lib.rs:666:8)
 #' @title debug_shared_data_type_name
 #' @description Debug: Get the ExternalPtr type name for SharedData
 #' @export
@@ -1289,7 +1290,7 @@ debug_shared_data_type_name <- function() {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `get_r_class` (lib.rs:673:8)
+# Generated from Rust fn `get_r_class` (lib.rs:676:8)
 #' @title get_r_class
 #' @description Get class of any R object (for cross-package testing)
 #' @param x Any R object
@@ -1301,7 +1302,7 @@ get_r_class <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_temperature` (lib.rs:719:8)
+# Generated from Rust fn `new_temperature` (lib.rs:722:8)
 #' @title new_temperature
 #' @description Create a `producer_temp` vctrs vector (Celsius temperatures).
 #'
@@ -1318,7 +1319,7 @@ new_temperature <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_oven_temperature` (lib.rs:760:8)
+# Generated from Rust fn `new_oven_temperature` (lib.rs:763:8)
 #' @title new_oven_temperature
 #' @description Create a `producer_oven_temp` vctrs vector that inherits from `producer_temp`.
 #'
@@ -1335,7 +1336,7 @@ new_oven_temperature <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_internal_probe` (lib.rs:772:8)
+# Generated from Rust fn `producer_internal_probe` (lib.rs:775:8)
 #' @description Internal entry point named through the crate default: `Cargo.toml` sets
 #' `[package.metadata.miniextendr] noexport_postfix = "_impl"`, so the R
 #' wrapper is `producer_internal_probe_impl` while the C symbol keeps the
@@ -1348,7 +1349,7 @@ producer_internal_probe_impl <- function(.call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_internal_probe_explicit` (lib.rs:778:8)
+# Generated from Rust fn `producer_internal_probe_explicit` (lib.rs:781:8)
 #' @description The per-item `postfix` wins over the crate default.
 #' @source Generated by miniextendr from Rust fn `producer_internal_probe_explicit`
 #' @noRd
@@ -1358,7 +1359,7 @@ producer_internal_probe_explicit_own <- function(.call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_internal_probe_r_name` (lib.rs:784:8)
+# Generated from Rust fn `producer_internal_probe_r_name` (lib.rs:787:8)
 #' @description `r_name` wins over the crate default.
 #' @source Generated by miniextendr from Rust fn `producer_internal_probe_r_name`
 #' @noRd
@@ -1368,7 +1369,7 @@ producer_internal_probe_renamed <- function(.call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_exported_probe` (lib.rs:791:8)
+# Generated from Rust fn `producer_exported_probe` (lib.rs:794:8)
 #' @title producer_exported_probe
 #' @description Exported functions keep their Rust name; the default is for internal entry
 #' points only.
@@ -1379,7 +1380,7 @@ producer_exported_probe <- function() {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_attributed_probe` (lib.rs:804:8)
+# Generated from Rust fn `producer_attributed_probe` (lib.rs:807:8)
 #' @description Internal entry point attributed through the crate default: `Cargo.toml`
 #' sets `call_attribution = "caller"`, so this wrapper binds `.mx_call` and
 #' reports its hand-written caller (`producer_attributed()` in
@@ -1392,7 +1393,7 @@ producer_attributed_probe_impl <- function(x, .call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_self_attributed_probe` (lib.rs:814:8)
+# Generated from Rust fn `producer_self_attributed_probe` (lib.rs:817:8)
 #' @description The per-item attribute wins over the crate default: this one keeps the
 #' wrapper's own call.
 #' @source Generated by miniextendr from Rust fn `producer_self_attributed_probe`
@@ -1402,7 +1403,7 @@ producer_self_attributed_probe_impl <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_exported_attributed_probe` (lib.rs:824:8)
+# Generated from Rust fn `producer_exported_attributed_probe` (lib.rs:827:8)
 #' @title producer_exported_attributed_probe
 #' @description A crate default of `caller` never applies to an exported function: its
 #' caller is arbitrary user code, so it falls back to `wrapper`.
@@ -1414,7 +1415,7 @@ producer_exported_attributed_probe <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_count_twice` (lib.rs:879:8)
+# Generated from Rust fn `producer_count_twice` (lib.rs:882:8)
 #' @title producer_count_twice
 #' @description Classed conversion error plus the crate default: a bad `n` raises
 #' `c("producer_error_not_positive", "producer_error", "producer_error_argument", "rust_error", ...)`.
@@ -1426,7 +1427,7 @@ producer_count_twice <- function(n) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_int_twice` (lib.rs:887:8)
+# Generated from Rust fn `producer_int_twice` (lib.rs:890:8)
 #' @title producer_int_twice
 #' @description Plain `SexpError` conversion (no R-side precondition): a bad `x` gets only
 #' the crate default, `c("producer_error_argument", "producer_error", "rust_error", ...)`.
@@ -1438,7 +1439,7 @@ producer_int_twice <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_ratio` (lib.rs:899:8)
+# Generated from Rust fn `producer_ratio` (lib.rs:902:8)
 #' @description Scalar `AsNumeric` arguments: two values for `num` fail its R-side length
 #' check, which raises the crate classes like a failed conversion (#1591).
 #' The crate default `preconditions = false` drops the R-side checks, so
@@ -1456,7 +1457,7 @@ producer_ratio_impl <- function(num, den, .call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_peak` (lib.rs:907:8)
+# Generated from Rust fn `producer_peak` (lib.rs:910:8)
 #' @description An `AsNumericVec` argument: `"BLQ"` passes the R-side type check and fails
 #' the Rust conversion, with the same classes as the length check above.
 #' @param dv Numbers, strings or factor labels.
@@ -1468,7 +1469,7 @@ producer_peak_impl <- function(dv, .call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_named_checks` (lib.rs:916:8)
+# Generated from Rust fn `producer_named_checks` (lib.rs:919:8)
 #' @description `no_na`, `inherits` and `choices` failures carry the crate classes too;
 #' `call = wrapper` keeps the helpers' default call, the wrapper's own.
 #' @param x A classed double vector without NA.
@@ -1483,7 +1484,7 @@ producer_named_checks_impl <- function(x, mode = c("fast", "slow")) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_named_checks_msg` (lib.rs:930:8)
+# Generated from Rust fn `producer_named_checks_msg` (lib.rs:933:8)
 #' @description `no_na` / `inherits` with the author's messages: the message is the
 #' author's, the classes still the crate's. `x` keeps its type check under
 #' the crate's `preconditions = false`, so the class message covers it.
@@ -1498,7 +1499,7 @@ producer_named_checks_msg_impl <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_no_na_dv` (lib.rs:943:8)
+# Generated from Rust fn `producer_no_na_dv` (lib.rs:946:8)
 #' @description `no_na` on a reading marker: the text `"NA"` passes `anyNA()` and is
 #' refused after the conversion, with the crate classes like the R guard.
 #' @param dv Numbers, strings or factor labels, none of them missing.
@@ -1510,7 +1511,7 @@ producer_no_na_dv_impl <- function(dv) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_arg_error` (lib.rs:960:8)
+# Generated from Rust fn `producer_arg_error` (lib.rs:963:8)
 #' @description `arg_error!` from a body (#1740): `mode` is checked by the body, which
 #' raises the condition `producer_named_checks()`'s choices check raises,
 #' crate classes included (the generated R fills them in).
@@ -1522,7 +1523,7 @@ producer_arg_error_impl <- function(mode) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_match_arg_param` (lib.rs:971:8)
+# Generated from Rust fn `producer_match_arg_param` (lib.rs:974:8)
 #' @description `match_arg_param()` on a raw `mode` (#1741): the result and the argument
 #' error of `producer_named_checks()`'s check.
 #' @param mode One of `"fast"`, `"slow"`, matched by the body.
@@ -1533,7 +1534,7 @@ producer_match_arg_param_impl <- function(mode) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_arg_error_attributed` (lib.rs:981:8)
+# Generated from Rust fn `producer_arg_error_attributed` (lib.rs:984:8)
 #' @description `producer_arg_error` under the crate default `call = caller`: the
 #' condition names the call the wrapper's checks name.
 #' @param mode A string; anything but `"fast"` or `"slow"` raises.
@@ -1545,7 +1546,7 @@ producer_arg_error_attributed_impl <- function(mode, .call = NULL) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, .mx_call) else .val
 }
 
-# Generated from Rust fn `producer_arg_error_guard` (lib.rs:993:8)
+# Generated from Rust fn `producer_arg_error_guard` (lib.rs:996:8)
 #' @description `arg_error!` inside the raising guard ALTREP `RUnwind` callbacks use: no
 #' generated R raises it, so Rust fills in the crate classes that
 #' `miniextendr_init!` registered.
@@ -1557,7 +1558,7 @@ producer_arg_error_guard_impl <- function(mode) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `producer_prose_links_probe` (lib.rs:1018:8)
+# Generated from Rust fn `producer_prose_links_probe` (lib.rs:1021:8)
 #' @title producer_prose_links_probe
 #' @description Leading prose written for roxygen2: `Cargo.toml` sets
 #' `roxygen_prose_links = "keep"`, so [producer_int_twice()] and
@@ -1571,7 +1572,7 @@ producer_prose_links_probe <- function(x) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_counter_external` (lib.rs:1039:8)
+# Generated from Rust fn `new_counter_external` (lib.rs:1042:8)
 #' @title new_counter_external
 #' @description Create an ordinary external pointer for inherited-wrapper tests.
 #' @param initial Initial counter value.
@@ -1583,7 +1584,7 @@ new_counter_external <- function(initial) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `new_weight` (lib.rs:1069:8)
+# Generated from Rust fn `new_weight` (lib.rs:1072:8)
 #' @title new_weight
 #' @description Make a weight, the value the Weighs trait's methods borrow
 #' @param value Integer scalar.
@@ -1595,7 +1596,7 @@ new_weight <- function(value) {
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
-# Generated from Rust fn `weight_value` (lib.rs:1078:8)
+# Generated from Rust fn `weight_value` (lib.rs:1081:8)
 #' @title weight_value
 #' @description Read a weight's value
 #' @param weight A weight from new_weight()
@@ -1812,7 +1813,7 @@ SimpleCounter$Resettable$is_default <- function(.mx_self) {
 }
 attr(SimpleCounter$Resettable$is_default, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `Counter` for `StatefulCounter` (lib.rs:462:18)
+# Generated from Rust impl `Counter` for `StatefulCounter` (lib.rs:463:18)
 # Trait methods and consts for StatefulCounter implementing Counter
 # Generated by #[miniextendr] impl Counter for StatefulCounter
 
@@ -1974,7 +1975,7 @@ StatefulCounter$Counter$raise_error_with_parents <- function(.mx_self) {
 }
 attr(StatefulCounter$Counter$raise_error_with_parents, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `Resettable` for `StatefulCounter` (lib.rs:544:21)
+# Generated from Rust impl `Resettable` for `StatefulCounter` (lib.rs:545:21)
 # Trait methods and consts for StatefulCounter implementing Resettable
 # Generated by #[miniextendr] impl Resettable for StatefulCounter
 
@@ -1999,7 +2000,7 @@ StatefulCounter$Resettable$is_default <- function(.mx_self) {
 }
 attr(StatefulCounter$Resettable$is_default, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `Tagged` for `LabelledValue` (lib.rs:615:17)
+# Generated from Rust impl `Tagged` for `LabelledValue` (lib.rs:618:17)
 # Trait methods and consts for LabelledValue implementing Tagged
 # Generated by #[miniextendr] impl Tagged for LabelledValue
 
@@ -2028,7 +2029,7 @@ LabelledValue$Tagged$add_label <- function(.mx_self, label) {
 }
 attr(LabelledValue$Tagged$add_label, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `AliasedValues` for `SimpleCounter` (lib.rs:1029:44)
+# Generated from Rust impl `AliasedValues` for `SimpleCounter` (lib.rs:1032:44)
 # Trait methods and consts for SimpleCounter implementing AliasedValues
 # Generated by #[miniextendr] impl AliasedValues for SimpleCounter
 
@@ -2051,7 +2052,7 @@ SimpleCounter$AliasedValues$echo <- function(.mx_self, values) {
 }
 attr(SimpleCounter$AliasedValues$echo, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `Weighs` for `SimpleCounter` (lib.rs:1047:32)
+# Generated from Rust impl `Weighs` for `SimpleCounter` (lib.rs:1050:32)
 # Trait methods and consts for SimpleCounter implementing Weighs
 # Generated by #[miniextendr] impl Weighs for SimpleCounter
 
@@ -2086,7 +2087,7 @@ SimpleCounter$Weighs$count_dots <- function(.mx_self, ...) {
 }
 attr(SimpleCounter$Weighs$count_dots, ".__mx_instance__") <- TRUE
 
-# Generated from Rust impl `Captures` for `SimpleCounter` (lib.rs:1086:34)
+# Generated from Rust impl `Captures` for `SimpleCounter` (lib.rs:1089:34)
 # Trait methods and consts for SimpleCounter implementing Captures
 # Generated by #[miniextendr] impl Captures for SimpleCounter
 
@@ -2098,7 +2099,7 @@ SimpleCounter$Captures$capture <- function(.mx_self, cond, tidy, environment) {
 }
 attr(SimpleCounter$Captures$capture, ".__mx_instance__") <- TRUE
 
-# Generated from Rust derive(Vctrs) on `ProducerTemp` (lib.rs:702:12)
+# Generated from Rust derive(Vctrs) on `ProducerTemp` (lib.rs:705:12)
 #' @export
 format.producer_temp <- function(x, ...) {
   format(unclass(x), ...)
@@ -2164,7 +2165,7 @@ vec_cast.double.producer_temp <- function(x, to, ...) {
   vctrs::vec_data(x)
 }
 
-# Generated from Rust derive(Vctrs) on `ProducerOvenTemp` (lib.rs:743:12)
+# Generated from Rust derive(Vctrs) on `ProducerOvenTemp` (lib.rs:746:12)
 #' @export
 format.producer_oven_temp <- function(x, ...) {
   format(unclass(x), ...)

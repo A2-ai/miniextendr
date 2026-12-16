@@ -33,6 +33,6 @@ Arguments of \code{AliasPalette$new()}:
 \code{AliasPalette$paint()}: Replace the colour and return it.
 
 \describe{
-\item{\code{color}}{One of the following. \itemize{\item \verb{"red"} Highlight a warning. \item \verb{"gray"} Use a neutral shade at 50\verb{\%} brightness. \item \verb{"blue"}}}
+\item{\code{color}}{One of the following. When set, \verb{getOption("miniextendr.test.paint")} supplies an omitted or NULL argument. \itemize{\item \verb{"red"} Highlight a warning. \item \verb{"gray"} Use a neutral shade at 50\verb{\%} brightness. \item \verb{"blue"}}}
 }
 }

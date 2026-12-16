@@ -728,6 +728,23 @@ const FORMAL_NOT_STRING: &str =
 const FORMAL_TWICE: &str = "`formal` is given twice on this parameter; a parameter has one R \
                             formal, so keep one of them";
 
+const OPTION_TWICE: &str = "a choice parameter can read only one R option";
+const OPTION_SYNTAX: &str = "expected `option = \"pkg.name\"` on a choice parameter";
+
+fn set_choice_option(slot: &mut Option<String>, literal: &syn::LitStr) -> syn::Result<()> {
+    let name = literal.value();
+    if name.is_empty() || name.contains('\0') {
+        return Err(syn::Error::new(
+            literal.span(),
+            "an R option name must be nonempty and contain no NUL",
+        ));
+    }
+    if slot.replace(name).is_some() {
+        return Err(syn::Error::new(literal.span(), OPTION_TWICE));
+    }
+    Ok(())
+}
+
 /// Parsed per-parameter `#[miniextendr(...)]` attribute content.
 ///
 /// A single attribute can contain multiple items, e.g.
@@ -747,6 +764,8 @@ pub(crate) struct PerParamMiniextendrAttr {
     pub default_value: Option<(String, proc_macro2::Span)>,
     /// Choices for string parameters: `#[miniextendr(choices("a", "b", "c"))]`.
     pub choices: Option<Vec<String>>,
+    /// Exact alternatives to the literal choices, never part of the formal.
+    pub aliases: Vec<crate::choice_aliases::Alias>,
     /// Whether `several_ok` was present, enabling multi-value `match.arg(several.ok = TRUE)`.
     /// Only valid with `choices(...)` or `match_arg`.
     pub has_several_ok: bool,
@@ -754,6 +773,8 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// no default (#1828). Only valid with `choices(...)` or `match_arg`, and
     /// not together with `default`.
     pub has_no_default: bool,
+    /// R option supplying an omitted or NULL choice.
+    pub option: Option<String>,
     /// `inherits = "cls"` / `inherits("a", "b")`, `not_inherits` (the same
     /// spellings) and `no_na`, each with an optional `message = "..."`: R-side
     /// checks named by the author (see
@@ -775,6 +796,11 @@ impl PerParamMiniextendrAttr {
     /// `message` per check; the error says which). A second `formal` is an
     /// error.
     pub(crate) fn merge(&mut self, other: PerParamMiniextendrAttr) -> Result<(), String> {
+        if let Some(option) = other.option
+            && self.option.replace(option).is_some()
+        {
+            return Err(OPTION_TWICE.to_string());
+        }
         if let Some(formal) = other.formal {
             if self.formal.is_some() {
                 return Err(FORMAL_TWICE.to_string());
@@ -795,6 +821,7 @@ impl PerParamMiniextendrAttr {
         if self.choices.is_none() {
             self.choices = other.choices;
         }
+        self.aliases.extend(other.aliases);
         self.checks.merge(other.checks)
     }
 
@@ -805,7 +832,9 @@ impl PerParamMiniextendrAttr {
             || self.has_match_arg
             || self.has_several_ok
             || self.has_no_default
+            || self.option.is_some()
             || self.choices.is_some()
+            || !self.aliases.is_empty()
             || self.default_value.is_some()
             || !self.checks.is_empty()
             || self.preconditions.is_some()
@@ -819,7 +848,9 @@ impl PerParamMiniextendrAttr {
             match_arg: self.has_match_arg,
             several_ok: self.has_several_ok,
             no_default: self.has_no_default,
+            option: self.option,
             choices: self.choices,
+            aliases: self.aliases,
             default: self.default_value.map(|(value, _)| value),
             checks: self.checks,
             preconditions: self.preconditions,
@@ -956,6 +987,30 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
         }
         let unknown = || syn::Error::new_spanned(meta, "unknown or malformed parameter option");
         match meta {
+            syn::Meta::List(list) if list.path.is_ident("aliases") => {
+                result
+                    .aliases
+                    .extend(list.parse_args_with(crate::choice_aliases::parse)?);
+            }
+            _ if meta.path().is_ident("aliases") => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "write `aliases(grey = \"gray\")`",
+                ));
+            }
+            syn::Meta::NameValue(nv) if nv.path.is_ident("option") => {
+                let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(name),
+                    ..
+                }) = &nv.value
+                else {
+                    return Err(syn::Error::new_spanned(&nv.value, OPTION_SYNTAX));
+                };
+                set_choice_option(&mut result.option, name)?;
+            }
+            _ if meta.path().is_ident("option") => {
+                return Err(syn::Error::new_spanned(meta, OPTION_SYNTAX));
+            }
             syn::Meta::Path(path) => {
                 if let Some(policy) = Conversion::from_path(path) {
                     result
@@ -1524,6 +1579,36 @@ fn parse_method_when(
     inherits_hint(classes, message).map_err(|msg| opt.error(msg))
 }
 
+/// `aliases(color(grey = "gray"))` on an inherent or trait method.
+pub(crate) fn parse_method_aliases(
+    meta: &syn::meta::ParseNestedMeta,
+    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
+) -> syn::Result<()> {
+    meta.parse_nested_meta(|entry| {
+        let name = method_check_param(&entry)?;
+        let content;
+        syn::parenthesized!(content in entry.input);
+        per_param
+            .entry(name)
+            .or_default()
+            .aliases
+            .extend(crate::choice_aliases::parse(&content)?);
+        Ok(())
+    })
+}
+
+/// `option(mode = "pkg.mode")` for inherent and trait methods.
+pub(crate) fn parse_method_option(
+    meta: &syn::meta::ParseNestedMeta,
+    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
+) -> syn::Result<()> {
+    meta.parse_nested_meta(|entry| {
+        let name = method_check_param(&entry)?;
+        let value: syn::LitStr = entry.value()?.parse()?;
+        set_choice_option(&mut per_param.entry(name).or_default().option, &value)
+    })
+}
+
 /// Method-level `no_default(p, q)` names a `match_arg` /
 /// `choices` parameter whose R formal has no default (#1828). Shared by the
 /// inherent-impl and trait-impl method parsers; [`finalize_method_param_attrs`]
@@ -1837,6 +1922,8 @@ pub(crate) struct ParamAttrs {
     pub match_arg: bool,
     pub several_ok: bool,
     pub choices: Option<Vec<String>>,
+    /// Exact alternatives to the literal choices, never part of the formal.
+    pub aliases: Vec<crate::choice_aliases::Alias>,
     pub default: Option<String>,
     /// `Option<..>` layer of a `match_arg` / `choices` parameter (#1473):
     /// `NULL` means no choice, so the prelude skips the check for it and Rust
@@ -1859,6 +1946,8 @@ pub(crate) struct ParamAttrs {
     /// not change. Set from the parameter's `no_default` or the method's
     /// `no_default(p)`.
     pub no_default: bool,
+    /// Read this option for an omitted or NULL choice before explicit checks.
+    pub option: Option<String>,
     /// `Either<.., R>` layer of a `match_arg` / `choices` parameter, over a
     /// scalar choice (`Either<T, R>`) or a `several_ok` list
     /// (`Either<Vec<T>, R>` / `Either<Box<[T]>, R>`): the R-facing name of the
@@ -1884,6 +1973,16 @@ pub(crate) struct ParamAttrs {
     pub formal: Option<syn::LitStr>,
 }
 
+fn choice_doc_literal(text: &str) -> String {
+    // Keep punctuation literal under both Rd and roxygen Markdown.
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
+        .replace('%', "\\%");
+    format!("\\verb{{{escaped}}}")
+}
+
 impl ParamAttrs {
     /// Whether this parameter's options leave its argument unforced, as a
     /// `Quoted` / `Quosure` parameter needs (#1835): none but `formal`, which
@@ -1897,10 +1996,12 @@ impl ParamAttrs {
             match_arg,
             several_ok,
             choices,
+            aliases,
             default,
             optional,
             omittable,
             no_default,
+            option,
             either_noun,
             checks,
             preconditions,
@@ -1912,9 +2013,11 @@ impl ParamAttrs {
             && !match_arg
             && !several_ok
             && choices.is_none()
+            && aliases.is_empty()
             && !optional
             && !omittable
             && !no_default
+            && option.is_none()
             && either_noun.is_none()
             && checks.is_empty()
             && preconditions.is_none()
@@ -1986,6 +2089,15 @@ impl ParamAttrs {
                 "; omitting the argument or passing the whole list means no choice"
             });
         }
+        if let Some(option) = &self.option {
+            let lookup = choice_doc_literal(&format!(
+                "getOption(\"{}\")",
+                crate::naming::r_string_escape(option)
+            ));
+            suffix.push_str(&format!(
+                ". When set, {lookup} supplies an omitted or NULL argument"
+            ));
+        }
         suffix
     }
 
@@ -2006,13 +2118,7 @@ impl ParamAttrs {
                 {
                     return quoted;
                 }
-                // Keep punctuation literal under both Rd and roxygen Markdown.
-                let escaped = quoted
-                    .replace('\\', "\\\\")
-                    .replace('{', "\\{")
-                    .replace('}', "\\}")
-                    .replace('%', "\\%");
-                format!("\\verb{{{escaped}}}")
+                choice_doc_literal(&quoted)
             })
             .collect();
         let prefix = if self.several_ok {
@@ -2048,6 +2154,7 @@ impl ParamAttrs {
         let choices = self.choices.as_ref().filter(|_| either)?;
         Some(ChoiceLeaf::Literal {
             choices: choices.clone(),
+            aliases: self.aliases.clone(),
             several: self.several_ok,
         })
     }
@@ -2099,7 +2206,26 @@ pub(crate) fn classify_choice_param(
     has_default: bool,
 ) -> syn::Result<()> {
     use syn::spanned::Spanned;
+    if let Some(first) = attrs.aliases.first() {
+        let Some(choices) = attrs.choices.as_deref().filter(|_| !attrs.match_arg) else {
+            return Err(syn::Error::new_spanned(
+                &first.spelling,
+                format!(
+                    "`aliases` on parameter `{param_name}` requires literal `choices(...)` without `match_arg`"
+                ),
+            ));
+        };
+        crate::choice_aliases::check_aliases(choices, &mut attrs.aliases)?;
+    }
     if !attrs.is_choice() {
+        if attrs.option.is_some() {
+            return Err(syn::Error::new_spanned(
+                ty,
+                format!(
+                    "`option` on parameter `{param_name}` requires `match_arg` or `choices(...)`"
+                ),
+            ));
+        }
         return Ok(());
     }
     if attrs
@@ -2222,6 +2348,18 @@ pub(crate) fn per_param_in_signature_order<'a>(
         };
         per_param.get_key_value(&crate::naming::ident_name(&pat_ident.ident))
     })
+}
+
+/// Options are read before explicit checks, in signature order, using the
+/// same R names as the guards and the matcher.
+pub(crate) fn choice_options(
+    inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
+    per_param: &std::collections::HashMap<String, ParamAttrs>,
+    formals: &crate::r_wrapper_builder::Formals,
+) -> Vec<(String, String)> {
+    per_param_in_signature_order(inputs, per_param)
+        .filter_map(|(name, attrs)| Some((formals.of(name), attrs.option.clone()?)))
+        .collect()
 }
 
 /// The non-empty [`ParamAttrs::checks`] of `per_param` (keyed by Rust name),
@@ -2431,6 +2569,8 @@ pub(crate) fn finalize_method_param_attrs(
                 || a.match_arg
                 || a.choices.is_some()
                 || a.no_default
+                || a.option.is_some()
+                || !a.aliases.is_empty()
                 || !a.checks.is_empty()
                 || a.preconditions.is_some())
                 && !sig_names.contains(name.as_str())
@@ -2443,6 +2583,18 @@ pub(crate) fn finalize_method_param_attrs(
             return Err(syn::Error::new(
                 span,
                 format!("conversion policy references non-existent parameter `{first}`"),
+            ));
+        }
+        if let Some(alias) = per_param[*first].aliases.first() {
+            return Err(syn::Error::new_spanned(
+                &alias.spelling,
+                format!("aliases references non-existent parameter `{first}`"),
+            ));
+        }
+        if per_param[*first].option.is_some() {
+            return Err(syn::Error::new(
+                span,
+                format!("option references non-existent parameter `{first}`"),
             ));
         }
         if per_param[*first].convert {
@@ -2632,6 +2784,18 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             let mut options = parameter_options(&pat_type.attrs)?;
             pat_type.attrs.retain(|a| !a.path().is_ident("miniextendr"));
 
+            if is_extern && !options.aliases.is_empty() {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`aliases` requires a generated R wrapper",
+                ));
+            }
+            if is_extern && options.option.is_some() {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`option` requires a generated R wrapper",
+                ));
+            }
             if is_extern && options.has_convert {
                 return Err(syn::Error::new_spanned(
                     &pat_type.ty,
@@ -2915,6 +3079,10 @@ impl MiniextendrFunctionParsed {
             &self.param_defaults(),
             &self.formals(),
         )
+    }
+
+    pub(crate) fn choice_options(&self) -> Vec<(String, String)> {
+        choice_options(&self.item.sig.inputs, &self.per_param, &self.formals())
     }
 
     /// The `inherits` / `not_inherits` / `no_na` checks of every parameter,

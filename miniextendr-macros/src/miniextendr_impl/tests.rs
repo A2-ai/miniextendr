@@ -6315,6 +6315,82 @@ fn method_no_default_choice_text_drops_the_omission_note() {
     assert!(wrapper.contains("function(color)"), "{wrapper}");
 }
 
+#[test]
+fn method_aliases_follow_their_named_literal_parameters() {
+    let item = syn::parse_quote! {
+        impl Picker {
+            pub fn new() -> Self { unimplemented!() }
+            #[miniextendr(
+                aliases(level(middle = "mid"), colors(grey = "gray", listed = false)),
+                choices_several_ok(colors = "red, gray"),
+                choices(level = "low, mid")
+            )]
+            pub fn pick(&self, level: String, colors: Vec<String>) {}
+        }
+    };
+    let wrapper = generate_env_r_wrapper(&parse_impl(ClassSystem::Env, item));
+    assert!(
+        wrapper.contains(
+            r#"aliases = base::c("middle" = "mid"), listed = " (or \"middle\" for \"mid\")""#
+        ),
+        "{wrapper}"
+    );
+    assert!(
+        wrapper.contains(r#"aliases = base::c("grey" = "gray"))"#),
+        "{wrapper}"
+    );
+}
+
+#[test]
+fn method_choice_options_require_a_real_choice_parameter() {
+    for (attr, expected) in [
+        (
+            quote::quote!(aliases(other(middle = "mid"))),
+            "non-existent parameter `other`",
+        ),
+        (
+            quote::quote!(aliases(level(middle = "mid"))),
+            "requires literal `choices(...)`",
+        ),
+        (
+            quote::quote!(
+                match_arg(level),
+                choices(level = "low, mid"),
+                aliases(level(middle = "mid"))
+            ),
+            "without `match_arg`",
+        ),
+        (
+            quote::quote!(choices(level = "low, mid"), aliases(level(middle = "high"))),
+            "not a choice",
+        ),
+        (
+            quote::quote!(option(other = "pkg.level")),
+            "non-existent parameter `other`",
+        ),
+        (
+            quote::quote!(option(level = "pkg.level")),
+            "requires `match_arg` or `choices(...)`",
+        ),
+        (
+            quote::quote!(
+                choices(level = "low, high"),
+                option(level = "a", level = "b")
+            ),
+            "only one R option",
+        ),
+    ] {
+        let item = syn::parse_quote! {
+            impl Picker {
+                #[miniextendr(#attr)]
+                pub fn pick(&self, level: String) {}
+            }
+        };
+        let err = ParsedImpl::parse(default_impl_attrs(ClassSystem::Env), item).unwrap_err();
+        assert!(err.to_string().contains(expected), "{err}");
+    }
+}
+
 /// The method-level `no_default(p)` is refused where it cannot apply (#1828):
 /// on a parameter that is no choice, with a `defaults(p = ...)`, and on a
 /// name that is no parameter. Each message names the parameter.
