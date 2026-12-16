@@ -126,7 +126,7 @@ pub fn add(x: i32, y: i32) -> i32 {
 ```r
 # Generated, simplified
 #' @export
-add <- function(x, y) .Call(C_mypkg_add, .call = sys.call(), x, y)
+add <- function(x, y) .Call(C_mypkg__mx_frame_add, environment())
 ```
 
 `add` appears in `NAMESPACE` and is importable by downstream packages.
@@ -157,7 +157,7 @@ pub fn debug_repr(x: i32) -> String {
 ```r
 # Generated, simplified
 #' @keywords internal
-debug_repr <- function(x) .Call(C_mypkg_debug_repr, .call = sys.call(), x)
+debug_repr <- function(x) .Call(C_mypkg__mx_frame_debug_repr, environment())
 ```
 
 `@keywords internal` hides the function from `help.search()` results by default. It remains
@@ -204,7 +204,7 @@ pub fn summarise_widget(x: i32) -> i32 {
 
 ```r
 # Generated, simplified
-summarise_widget_impl <- function(x) .Call(C_mypkg_summarise_widget, .call = sys.call(), x)
+summarise_widget_impl <- function(x) .Call(C_mypkg__mx_frame_summarise_widget, environment())
 
 # Hand-written, in R/:
 #' @export

@@ -1,7 +1,8 @@
 //! Side-by-side fixture for `docs/CALL_ATTRIBUTION.md`.
 //!
 //! Two functions raise the same error message. One goes through the standard
-//! `#[miniextendr]` wrapper (which emits `.call = sys.call()`); the other is
+//! `#[miniextendr]` wrapper (which passes its frame, resolved to its call
+//! when a condition is raised); the other is
 //! `extern "C-unwind"`, whose R wrapper has no call slot.
 //! The R-side error rendering is dramatically different.
 
@@ -11,8 +12,8 @@ use miniextendr_api::{Call, CallerCall, Missing, defer_warning, miniextendr};
 
 use crate::match_arg_tests::Mode;
 
-/// Wrapped path. The generated R wrapper passes `.call = sys.call()` into the
-/// C entry. The wrapper raises the tagged condition with the captured call.
+/// Wrapped path. The generated R wrapper passes its frame to the function's
+/// frame entry, which raises the tagged condition on the wrapper's call.
 ///
 /// @param left Ignored.
 /// @param right Ignored.

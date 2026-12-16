@@ -642,7 +642,7 @@ anything else reaches Rust unchanged:
 ```r
 set_route <- function(route = c("oral", "bolus", "infusion")) {
   if (is.character(route) || is.factor(route)) route <- .miniextendr_match_arg(route, c("oral", "bolus", "infusion"), "route")
-  .Call(C_mypkg_set_route, .call = sys.call(), route)
+  .Call(C_mypkg__mx_frame_set_route, environment())
 }
 
 set_route()                         # Left(Oral), the first choice
@@ -746,7 +746,7 @@ pub fn set_routes(
 ```r
 set_routes <- function(routes = c("oral", "bolus", "infusion")) {
   if (is.character(routes) || is.factor(routes)) routes <- .miniextendr_match_arg_several(routes, c("oral", "bolus", "infusion"), "routes")
-  .Call(C_mypkg_set_routes, .call = sys.call(), routes)
+  .Call(C_mypkg__mx_frame_set_routes, environment())
 }
 
 set_routes()                        # Left([Oral, Bolus, Infusion]), every choice

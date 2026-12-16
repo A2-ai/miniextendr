@@ -481,17 +481,36 @@ When a failure occurs, the generated C wrapper calls `make_rust_condition_value(
 - class attribute: `"rust_condition_value"`
 - `__rust_condition__` attribute: `TRUE`
 
-This value is returned as a normal SEXP from the `.Call()` interface. No R error is raised
+The value leaves the guarded Rust code as a normal SEXP. No R error is raised
 at this point -- all Rust stack frames have already unwound.
 
-### The R Wrapper (R Side)
+### Raising the condition
 
-A wrapper that directly returns its result calls a shared helper when the value
-has the transport class.
+One R helper, `.miniextendr_raise_condition`, turns the value into a condition
+and raises it. Who calls it depends on the wrapper.
+
+A function with the default call attribution whose arguments are all plain
+formals passes its frame to a second routine, its frame entry. The frame
+entry forces the arguments, calls the C wrapper and raises the condition
+that comes back: outside the guarded Rust code it evaluates
+`return(.miniextendr_raise_condition(.val, <frame>))` in that frame. The R
+function has nothing to check.
 
 ```r
 my_function <- function(x) {
-  .val <- .Call(C_mypkg_my_function, .call = sys.call(), x)
+  .Call(C_mypkg__mx_frame_my_function, environment())
+}
+```
+
+Every other wrapper (a class or trait method, a function with `...`,
+`Missing<T>`, `NArgs`, an unevaluated argument or another call attribution)
+gets the value back and checks it, and so does code that calls a C wrapper
+directly, from R or from Rust. A wrapper that directly returns its result
+calls a shared helper when the value has the transport class.
+
+```r
+my_method <- function(x, ...) {
+  .val <- .Call(C_mypkg_my_method, .call = sys.call(), x, list(...))
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 ```

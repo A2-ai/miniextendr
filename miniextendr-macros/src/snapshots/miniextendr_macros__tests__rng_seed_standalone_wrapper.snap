@@ -19,8 +19,7 @@ seeded_draws <- function(n, seed = NULL) {
     set.seed(seed)
     .mx_rng_state <- structure(seed, kind = as.list(RNGkind()))
   }
-  .val <- .Call(C_miniextendr_macros_seeded_draws, .call = sys.call(), n, seed)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_miniextendr_macros__mx_frame_seeded_draws, environment())
   if (!is.null(.val) && (is.atomic(.val) || is.list(.val))) attr(.val, "seed") <- .mx_rng_state
   .val
 }

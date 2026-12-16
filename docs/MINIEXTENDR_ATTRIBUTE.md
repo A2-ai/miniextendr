@@ -513,12 +513,18 @@ return markers, renamed imports and type aliases do not select the syntax.
 
 Every generated wrapper passes a call object to its C entry point
 (`.Call(C_pkg_f, .call = <call>, ...)`), and conditions raised from Rust are
-attributed to it, as written. Which call it is has three attributions and up
+attributed to it, as written. A function with the default attribution whose
+arguments are all plain formals passes its frame instead, to a second
+routine that calls that entry point
+(`.Call(C_pkg__mx_frame_f, environment())`), and the same call is read from
+the frame when a condition is raised (see
+[CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md#wrappers-that-pass-their-frame)).
+Which call it is has three attributions and up
 to three equivalent spellings (#1566, #1851), most specific first:
 
 | | `wrapper` (default) | `caller` | `none` |
 |-|---------------------|----------|--------|
-| `.call =` | `sys.call()` | `.mx_call`, the caller's call, or the frame / call passed as `.call` | `FALSE`: no call |
+| `.call =` | `sys.call()`, or the frame alone | `.mx_call`, the caller's call, or the frame / call passed as `.call` | `FALSE`: no call |
 | Marker parameter | `call: Call` | `call: CallerCall` | none |
 | Attribute | `call = wrapper` | `call = caller` | `call = none` |
 | `Cargo.toml` default | `call_attribution = "wrapper"` | `call_attribution = "caller"` | `call_attribution = "none"` |
