@@ -1,6 +1,6 @@
 # Tests for dataframe_to_vec + with_dataframe_rows (#671a).
 #
-# The Rust-side integration tests (miniextendr-api/tests/dataframe_de.rs) cover
+# The Rust-side integration tests (miniextendr-api/tests/codegen/dataframe_de.rs) cover
 # round-trip correctness, NA handling, type-mismatch errors, and missing-column
 # errors using the embedded R engine.  These R tests verify:
 #   - GC safety under gctorture(TRUE) for both public entry points

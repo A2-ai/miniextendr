@@ -1,5 +1,5 @@
 //! The snapshot encoding's choices, on the Rust-side tree (no R needed). The
-//! round trips through R are in `tests/serde_exact.rs`.
+//! round trips through R are in `tests/codegen/serde_exact.rs`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

@@ -862,5 +862,5 @@ impl ThreadLocalArena {
     }
 }
 
-// Tests are in tests/refcount_protect.rs (requires R runtime via miniextendr-engine)
+// Tests are in tests/it/refcount_protect.rs (requires R runtime via miniextendr-engine)
 // endregion

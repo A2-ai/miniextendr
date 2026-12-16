@@ -1,6 +1,6 @@
 # Tests for dataframe_to_vec_borrowed + BorrowedRows<'a, T> (#671b).
 #
-# The Rust-side integration tests (miniextendr-api/tests/dataframe_de_borrowed.rs)
+# The Rust-side integration tests (miniextendr-api/tests/codegen/dataframe_de_borrowed.rs)
 # cover round-trip correctness, NA handling, empty data.frame, and non-data.frame
 # rejection. This R test verifies GC safety under gctorture(TRUE) for the no-arg
 # fixture.

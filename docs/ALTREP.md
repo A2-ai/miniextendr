@@ -398,7 +398,7 @@ the same SEXP: `y[1] <- 0L` writes into `x`, `names(y) <- ...` and
 `class(y) <- ...` rename and reclass `x`, `as.vector(y)` strips `x`'s names,
 and a function that modifies its argument modifies the caller's vector. A
 hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
-`tests/altrep_assignment.rs` does, but it gives up R's value semantics. A live
+`tests/it/altrep_assignment.rs` does, but it gives up R's value semantics. A live
 view that keeps attributes per copy is tracked in
 [#2051](https://github.com/A2-ai/miniextendr/issues/2051).
 
@@ -1143,7 +1143,7 @@ let value: Box<Altrep<Tagged<[i32]>>> =
 The sized `Box<Tagged<[i32]>>` is the owner: it implements `TypedExternal`,
 the data traits and `RegisterAltrep`. An `AltrepExtract` impl on
 `Tagged<[i32]>` gives the callbacks the unsized view, which is valid only
-while the R vector is. `miniextendr-api/tests/altrep_unsized.rs` has the
+while the R vector is. `miniextendr-api/tests/it/altrep_unsized.rs` has the
 whole example.
 
 ### `Box<[T]>` (Immutable Owned Slice)
