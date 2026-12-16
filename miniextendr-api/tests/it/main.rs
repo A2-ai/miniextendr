@@ -8,7 +8,7 @@
 // one binary takes one package init.
 miniextendr_api::miniextendr_init!();
 
-#[path = "../r_test_utils.rs"]
+#[path = "../common/r_test_utils.rs"]
 mod r_test_utils;
 
 pub mod allocator;

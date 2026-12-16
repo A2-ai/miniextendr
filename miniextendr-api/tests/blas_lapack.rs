@@ -16,6 +16,7 @@
 
 #![cfg(feature = "blas-lapack")]
 
+#[path = "common/r_test_utils.rs"]
 mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;

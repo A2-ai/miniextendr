@@ -3,7 +3,7 @@
 //! binaries use), so they live in the lib's test binary instead of `tests/`.
 //! Miri cannot call into R, so the R-driven modules are compiled out under it.
 
-#[path = "../tests/r_test_utils.rs"]
+#[path = "../tests/common/r_test_utils.rs"]
 mod r_test_utils;
 
 pub(crate) use r_test_utils::with_r_thread;

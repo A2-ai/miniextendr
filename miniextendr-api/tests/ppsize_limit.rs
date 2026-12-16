@@ -9,6 +9,7 @@
 //! cargo test --manifest-path=miniextendr-api/Cargo.toml --features serde --test ppsize_limit
 //! ```
 
+#[path = "common/r_test_utils.rs"]
 mod r_test_utils;
 
 use miniextendr_api::convert::AsNamedList;

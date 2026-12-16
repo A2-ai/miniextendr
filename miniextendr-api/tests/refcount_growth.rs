@@ -2,6 +2,7 @@
 
 #[path = "refcount/gc.rs"]
 mod gc;
+#[path = "common/r_test_utils.rs"]
 mod r_test_utils;
 
 use gc::check_insertion;

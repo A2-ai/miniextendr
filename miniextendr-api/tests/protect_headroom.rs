@@ -5,6 +5,7 @@
 //! This binary's R starts with `--max-ppsize=10000`, the smallest stack R
 //! accepts, so the size the harness finds can be checked against the option.
 
+#[path = "common/r_test_utils.rs"]
 mod r_test_utils;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
