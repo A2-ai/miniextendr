@@ -75,7 +75,7 @@ test_that("a monorepo gets separate R and Rust checks with both workspaces", {
     expect_identical(bridge$needs, "check")
     expect_identical(bridge$defaults$run[["working-directory"]], subdir)
     expect_match(bridge$container$image, "^ghcr.io/r-wasm/webr@sha256:[a-f0-9]{64}$")
-    expect_match(bridge[["if"]], "needs.check.outputs.labels", fixed = TRUE)
+    expect_match(bridge[["if"]], "github.event.label.name == 'webr'", fixed = TRUE)
     # The upstream monorepo smoke runs these exact step IDs from the rendered file.
     steps <- Filter(function(s) !is.null(s$id), bridge$steps)
     expect_identical(vapply(steps, `[[`, "", "id"), c("native", "wasm", "smoke"))

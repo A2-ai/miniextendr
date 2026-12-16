@@ -215,8 +215,8 @@ Label a PR that adds or changes a path holding SEXPs across allocations
 (`Vec<SEXP>`, sidecar fields, generic-list buffers, a new `gc_stress_*`
 fixture) and re-label after a force-push if the label was removed.
 CI reads the current labels at the start of each PR run. A skipped job
-passes `CI Success`. A failing shard fails that check. Changing an unrelated
-label lets running checks finish.
+passes `CI Success`. A failing shard fails that check. Changing a label no
+CI job reads lets running checks finish and starts none.
 
 Weekly runs, `v*` tags and manual dispatch also add the three
 `MALLOC_CHECK_` rounds, oldrel and devel R checks and, in the webR workflow,

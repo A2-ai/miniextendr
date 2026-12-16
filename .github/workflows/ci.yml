@@ -23,14 +23,20 @@ permissions:
 concurrency:
   # Group PRs by number and pushes by ref. GitHub keeps only one pending
   # run per group, so give each scheduled and manual run its own slot even
-  # when it targets main. Only PRs cancel a superseded run in progress.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
-  # A triage label can queue a check, but must not interrupt one in progress.
-  cancel-in-progress: >-
-    ${{ github.event_name == 'pull_request' &&
-        (github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
-         contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) ||
-         startsWith(github.event.label.name, 'oldrel/')) }}
+  # when it targets main. A label event for a label no job reads (`webr`,
+  # triage labels) runs nothing (see `changes`, which repeats the list), so
+  # it gets its own slot too: it must not wait behind, replace or interrupt
+  # the PR's runs, or queue a second full run of the same commit.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+        (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+        !contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) &&
+        !startsWith(github.event.label.name, 'oldrel/') && github.run_id ||
+        github.event.pull_request.number ||
+        (github.event_name == 'push' && github.ref) || github.run_id }}
+  # Only PRs cancel a superseded run in progress. Adding or removing an
+  # opt-in label also restarts the PR's run with the new label set.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -221,6 +227,13 @@ jobs:
   # output is empty; a real 'false' is a non-empty string and wins).
   changes:
     name: Detect changes
+    # A label event for a label no job reads skips this job and with it
+    # every job that needs it. Keep the list in step with the concurrency
+    # group's.
+    if: >-
+      github.event.action != 'labeled' && github.event.action != 'unlabeled' ||
+      contains(fromJSON('["run-e2e","heap-check","gc-stress","windows","msrv","full-ci","oldrel","devel","next"]'), github.event.label.name) ||
+      startsWith(github.event.label.name, 'oldrel/')
     runs-on: ubuntu-slim
     outputs:
       labels: ${{ steps.labels.outputs.names || '[]' }}
