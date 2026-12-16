@@ -368,7 +368,7 @@ receive it:
   opt-out. Every `serialize()` encodes the whole value (parallel worker
   sends and `digest` hashing included), a save while a `&mut self` call
   holds the object raises `miniextendr_borrow_conflict`. The save uses the
-  exact mode of the serde-to-R path (`serde/exact.rs`, #2256): the value
+  exact mode of the serde-to-R path (`miniextendr-api/src/serde/exact.rs`, #2256): the value
   comes back bit for bit, through untagged / internally tagged enums and
   `flatten` too (only `i128`/`u128` there fail: serde's `Content` has none);
   `to_r`/`from_r` keep the general, lossy mapping (#1417, #1419). A

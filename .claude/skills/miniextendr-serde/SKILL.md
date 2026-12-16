@@ -93,7 +93,7 @@ serializes as `NULL` (the serializer never sees the absent inner type). So
 exact: `Some(NA_real_)` reads back as `None`, a one-element `Vec` as its
 element inside an untagged enum, an integer above 2^53 as a double (#1417),
 `i32::MIN` as `NA` (#1419). An `ExternalPtr` snapshot uses the exact mode
-in `serde/exact.rs` instead (#2256; `docs/EXTERNALPTR.md`, "The snapshot
+in `miniextendr-api/src/serde/exact.rs` instead (#2256; `docs/EXTERNALPTR.md`, "The snapshot
 encoding").
 
 ### R objects in a serde value: `RObject`
@@ -189,7 +189,7 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
   `RDeserializeNative`, `to_r`, `from_r`, and `AsSerialize<T>`.
 - `miniextendr-api/src/serde/ser.rs` — `RSerializer` (serde Serializer impl).
 - `miniextendr-api/src/serde/de.rs` — `RDeserializer` (serde Deserializer impl).
-- `miniextendr-api/src/serde/exact.rs` (+ `exact/ser.rs`, `exact/de.rs`) — the
+- `miniextendr-api/src/serde/exact.rs` (+ `miniextendr-api/src/serde/exact/ser.rs`, `miniextendr-api/src/serde/exact/de.rs`) — the
   exact snapshot encoding an `ExternalPtr` save uses; module docs hold its
   encoding and `deserialize_any` tables.
 - `miniextendr-api/src/serde/robject.rs` — `RObject` and its hand-over to the

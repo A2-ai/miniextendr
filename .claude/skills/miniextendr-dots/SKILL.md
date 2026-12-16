@@ -226,7 +226,7 @@ pub fn configure_model(dots: ...) -> String {
 
 - `docs/DOTS_TYPED_LIST.md` — full documentation with examples.
 - `miniextendr-api/src/dots.rs` — `Dots` type, `TypedList`, `TypedListSpec`, `TypedListError`.
-- `miniextendr-api/src/lazy_dots.rs` — `LazyDots`; `lazy_dots/element.rs` — `LazyDot`, `LazyDotsIter`, `iter` / `get`.
+- `miniextendr-api/src/lazy_dots.rs` — `LazyDots`; `miniextendr-api/src/lazy_dots/element.rs` — `LazyDot`, `LazyDotsIter`, `iter` / `get`.
 - `miniextendr-macros/src/typed_list.rs` — `typed_list!` macro implementation.
 
 ## Common pitfalls
