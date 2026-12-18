@@ -1,14 +1,14 @@
 # Call attribution
 
-Generated R wrappers pass `.call = sys.call()` into every `.Call()` so that errors raised from Rust are attributed to the user's call, as the user wrote it. This page shows the difference using a real, runnable fixture.
+Generated R wrappers hand their call to the C wrapper so that errors raised from Rust are attributed to the user's call, as the user wrote it. Most pass `.call = sys.call()` into the `.Call()`. A function whose arguments are all plain formals passes its frame, from which the call is read when a condition is raised ([below](#wrappers-that-pass-their-frame)). This page shows the difference using a real, runnable fixture.
 
 ## The fixture
 
 `rpkg/src/rust/call_attribution_demo.rs` defines two functions that raise the same error message. The unwrapped fixture uses the test package’s own raw binding to trigger an R exit.
 
 ```rust
-// Wrapped path. Generated R wrapper passes `.call = sys.call()` into the
-// C entry. The wrapper raises the tagged condition with the captured call.
+// Wrapped path. The generated R wrapper passes its frame to the function's
+// frame entry, which raises the tagged condition on the wrapper's call.
 #[miniextendr]
 pub fn call_attr_with(_left: i32, _right: i32) -> i32 {
     panic!("left + right is too risky")
@@ -35,8 +35,7 @@ Generated R wrappers (excerpted from `rpkg/R/miniextendr-wrappers.R`):
 ```r
 call_attr_with <- function(left, right) {
   # ... preconditions ...
-  .val <- .Call(C_miniextendr_call_attr_with, .call = sys.call(), left, right)
-  # ... tagged-condition demux ...
+  .Call(C_miniextendr__mx_frame_call_attr_with, environment())   # the frame: arguments and call
 }
 
 unsafe_C_call_attr_without <- function(left, right) {
@@ -113,7 +112,8 @@ the call with its formals matched (`match.call()`):
    `FUN(X[[i]], ...)`, the frames' own calls; there is no `...` to expand.
 4. **The cheaper form.** The slot is evaluated on every call, not only when
    one raises. `sys.call()` is a closure with one default argument around an
-   `.Internal()`; `match.call()` has four, and matches the formals.
+   `.Internal()`; `match.call()` has four, and matches the formals. A wrapper
+   that passes its frame builds no call until a condition is raised.
 5. **Structured `rust_error` class.** The wrapped path goes through the
    tagged-condition decoder and returns a condition with class `rust_error`,
    which downstream handlers can catch specifically. The unwrapped path
@@ -130,11 +130,15 @@ reports the arguments `do.call()` was given.
 R user calls:  call_attr_with(1L, 2L)
                        │
                        ▼
-R wrapper:     .Call(C_miniextendr_call_attr_with, .call = sys.call(), left, right)
+R wrapper:     .Call(C_miniextendr__mx_frame_call_attr_with, environment())
                        │
                        ▼
-C wrapper:     extern "C-unwind" fn(__miniextendr_call: SEXP, left: SEXP, right: SEXP)
+Frame entry:   extern "C-unwind" fn(frame: SEXP)
                   │
+                  ├── forces `left`, `right` in the frame
+                  ▼
+C wrapper:     extern "C-unwind" fn(__miniextendr_call: SEXP, left: SEXP, right: SEXP)
+                  │                       the frame in the call slot
                   └── with_r_unwind_protect(closure, Some(__miniextendr_call))
                           │
                           ▼
@@ -144,14 +148,90 @@ C wrapper:     extern "C-unwind" fn(__miniextendr_call: SEXP, left: SEXP, right:
                      Return tagged condition with __miniextendr_call
                           │
                           ▼
-                     R wrapper raises the condition
+Frame entry:   raises the condition: the frame is resolved to its call
                           │
                           ▼
                      R error: "Error in call_attr_with(1L, 2L) : ..."
 ```
 
+A wrapper that passes `.call = sys.call()` calls the C wrapper itself, with
+the call and the arguments, and raises the tagged condition that comes back.
+
 The `extern "C-unwind"` fixture has no call slot. It calls R's `Rf_error`
 directly, so R supplies the call from the wrapper frame.
+
+## Wrappers that pass their frame
+
+Every function has a C wrapper that takes the call and one argument per
+parameter, `C_<pkg>_<fn>(call, x, y)`. A standalone function also gets a
+second routine, its frame entry `C_<pkg>__mx_frame_<fn>(frame)`, and an R
+wrapper that calls it with the frame alone, when all of these hold:
+
+- every argument is a plain formal: no `...` (`&Dots`, `LazyDots`), no
+  `NArgs`, no `Missing<T>`, no `Quoted` / `Quosure`. Those are computed in R
+  (`list(...)`, `nargs()`, `missing(x)`, the unevaluated expression), so the
+  wrapper passes each argument;
+- it reports its own call: the default `wrapper` attribution without a `Call`
+  parameter, or an S3 method's (the generic's call, [below](#s3-methods-the-generic-call)).
+  `call = caller`, `call_arg`, `call = none` and a `Call` parameter name
+  another call or need the call object up front;
+- it has no `c_symbol`: a routine the author named is one they call.
+
+```r
+add <- function(x, y = 0L) {
+  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer")
+  # ... the other R-side checks, unchanged ...
+  .Call(C_mypkg__mx_frame_add, environment())
+}
+```
+
+The frame entry forces each formal by evaluating its symbol in the frame, as
+the R statement `x` would, in the order of the signature, and then calls the
+C wrapper with the values. That is the order `.Call()` gave when the wrapper
+passed the arguments: R evaluated them left to right before entering the C
+wrapper. A promise runs in the environment the caller wrote it in, a default
+in the frame, and an omitted argument without a default is R's own
+`argument "y" is missing, with no default` on the wrapper's call. The
+frame entry holds no Rust value while it forces and has no unwind boundary
+of its own: the caller's handlers and restarts see whatever an argument
+signals, and an argument that fails or exits leaves through R as it did when
+R evaluated it for `.Call()`. Each forced value is protected until the C
+wrapper returns.
+
+The frame takes the call's place in every condition: an `Err` or panic, a
+failed conversion, a `warning!()` or a deferred warning. It is resolved to
+the frame's call, `sys.call()` of that frame, by `.miniextendr_frame_call()`
+when a condition is raised and never on the success path. The frame entry
+raises the condition the C wrapper returns, by evaluating
+`return(.miniextendr_raise_condition(.val, <frame>))` in the frame after the
+Rust code has unwound. A `warning!()`, `message!()` or `condition!()` exit
+therefore still returns `invisible(NULL)` from the R function. The R
+function has no check after the `.Call()`.
+
+Per call this saves the `sys.call()` (about 200 ns) and the check of the
+returned value (about 160 ns) and costs one `environment()` (about 120 ns)
+and the native forcing (a few ns per argument), measured on R 4.6 with
+byte-compiled wrappers.
+
+The C wrapper is the same routine either way, registered under the same name
+with the same arguments. Code that calls it directly is not affected: R code
+passes the call and the arguments and gets a condition back as a value, and
+so does Rust code that calls the function `C_<pkg>_<fn>`.
+
+```r
+.Call(C_mypkg_add, quote(add(x, y)), 1L, 2L)
+```
+
+R code that calls the frame entry instead passes the frame of a function
+that binds every formal by name. That function belongs to the package, like
+a generated wrapper: the frame entry raises with the package's
+`.miniextendr_raise_condition`, which it looks up from the frame.
+
+```r
+add_impl <- function(x, y) .Call(C_mypkg__mx_frame_add, environment())
+```
+
+Conditions then report `add_impl`'s call.
 
 ## Internal entry points: caller attribution
 
@@ -665,7 +745,11 @@ and `NULL` in the lambda frames below. In all three cases `call = none`
 selects `.call = FALSE`. Standalone functions use the same
 `CallAttribution::dot_call_arg()` logic and can also pass `.mx_call` for
 `caller`, `call_arg` and an S3 method with a `Call` parameter.
-The C wrapper receives `__miniextendr_call: SEXP` as its first parameter.
+The C wrapper receives `__miniextendr_call: SEXP` as its first parameter:
+the call, or the frame when the frame entry of a function that
+[passes its frame](#wrappers-that-pass-their-frame) calls it
+(`naming::bare_fn_frame_entry_ident`, generated next to the C wrapper in
+`miniextendr-macros/src/lib.rs`).
 
 It applies uniformly to:
 

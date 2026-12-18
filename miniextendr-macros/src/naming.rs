@@ -215,6 +215,16 @@ pub(crate) fn bare_fn_c_wrapper_ident(rust_ident: &syn::Ident) -> syn::Ident {
     quote::format_ident!("C_{prefix}_{suffix}")
 }
 
+/// `C_<crate>__mx_frame_<fn>` — the frame entry of a bare fn whose R wrapper
+/// passes its frame (`miniextendr_api::frame`): a second routine next to
+/// [`bare_fn_c_wrapper_ident`]'s. `wrapper_suffix` keeps the `_mx_` family
+/// from every function's own C wrapper, so the two names never meet.
+pub(crate) fn bare_fn_frame_entry_ident(rust_ident: &syn::Ident) -> syn::Ident {
+    let prefix = crate_prefix();
+    let suffix = wrapper_suffix(&[&ident_name(rust_ident)]);
+    quote::format_ident!("C_{prefix}__mx_frame_{suffix}")
+}
+
 /// `C_<crate>_<Type>__<method>` — impl-method C wrapper identifier.
 pub(crate) fn impl_method_c_wrapper_ident(
     type_ident: &syn::Ident,

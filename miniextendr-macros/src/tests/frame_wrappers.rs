@@ -1,0 +1,198 @@
+//! Which standalone wrappers pass their frame (`miniextendr_api::frame`), and
+//! what each side of one looks like.
+
+use super::{normalize_tokens, r_wrapper_text};
+use quote::quote;
+
+/// The R wrapper text and the whitespace-free expansion of the function `item`.
+fn expansion(attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream) -> (String, String) {
+    let expanded: proc_macro2::TokenStream = crate::expand_fn(attr, item);
+    let wrapper =
+        r_wrapper_text(expanded.clone()).unwrap_or_else(|| panic!("no R wrapper in\n{expanded}"));
+    (wrapper.trim_end().to_string(), normalize_tokens(expanded))
+}
+
+/// A wrapper whose arguments are all plain formals passes its frame alone,
+/// to the function's frame entry, and checks nothing after the `.Call()`.
+/// The frame entry forces each formal by its R name and calls the C wrapper,
+/// which keeps its signature and its registration.
+#[test]
+fn plain_wrapper_passes_its_frame() {
+    let (wrapper, tokens) = expansion(
+        quote!(),
+        quote! {
+            pub fn scale(#[miniextendr(formal = "conf.level")] level: f64, r#type: i32) -> f64 {
+                unimplemented!()
+            }
+        },
+    );
+    assert!(
+        wrapper.ends_with("\n  .Call(C_miniextendr_macros__mx_frame_scale, environment())\n}"),
+        "{wrapper}"
+    );
+    for gone in ["sys.call()", ".val", "rust_condition_value"] {
+        assert!(!wrapper.contains(gone), "`{gone}` in\n{wrapper}");
+    }
+    for needle in [
+        // The frame entry and its registration.
+        "unsafeextern\"C-unwind\"fnC_miniextendr_macros__mx_frame_scale(frame:::miniextendr_api::SEXP",
+        "::miniextendr_api::frame::Formal::new(c\"conf.level\")",
+        "::miniextendr_api::frame::Formal::new(c\"type\")",
+        "::miniextendr_api::frame::__mx_call(frame,&FORMALS,|[value_0,value_1]|\
+         C_miniextendr_macros_scale(frame,value_0,value_1)",
+        "name:c\"C_miniextendr_macros__mx_frame_scale\".as_ptr()",
+        "numArgs:1,",
+        // The C wrapper, as every function has it.
+        "fnC_miniextendr_macros_scale(__miniextendr_call:::miniextendr_api::SEXP,",
+        "::miniextendr_api::deferred_condition::finish(",
+        "name:c\"C_miniextendr_macros_scale\".as_ptr()",
+        "numArgs:3,",
+    ] {
+        assert!(tokens.contains(needle), "no `{needle}` in\n{tokens}");
+    }
+    // Signature order: R forces the formals in the order the function lists them.
+    assert!(
+        tokens.find("Formal::new(c\"conf.level\")") < tokens.find("Formal::new(c\"type\")"),
+        "{tokens}"
+    );
+}
+
+/// A function without arguments passes its frame too: the frame is the call
+/// its conditions report.
+#[test]
+fn no_argument_wrapper_passes_its_frame() {
+    let (wrapper, tokens) = expansion(
+        quote!(),
+        quote! { pub fn now() -> f64 { unimplemented!() } },
+    );
+    assert!(
+        wrapper.ends_with("{\n  .Call(C_miniextendr_macros__mx_frame_now, environment())\n}"),
+        "{wrapper}"
+    );
+    assert!(
+        tokens.contains("__mx_call(frame,&FORMALS,|[]|C_miniextendr_macros_now(frame)"),
+        "{tokens}"
+    );
+}
+
+/// What follows the `.Call()` (an invisible return, a class wrap, the seed
+/// attribute) reads `.val`, with no condition check in between.
+#[test]
+fn frame_wrapper_keeps_its_return_expression() {
+    let (wrapper, _) = expansion(
+        quote!(),
+        quote! { pub fn touch(x: i32) { unimplemented!() } },
+    );
+    assert!(
+        wrapper.ends_with(
+            "\n  .val <- .Call(C_miniextendr_macros__mx_frame_touch, environment())\n  invisible(.val)\n}"
+        ),
+        "{wrapper}"
+    );
+}
+
+/// An S3 method already reports its frame as the call, so one with plain
+/// formals passes it alone as well.
+#[test]
+fn s3_method_with_plain_formals_passes_its_frame() {
+    let (wrapper, tokens) = expansion(
+        quote!(s3(generic = "length", class = "mx_len")),
+        quote! { pub fn length_mx_len(x: i32) -> i32 { unimplemented!() } },
+    );
+    assert!(
+        wrapper
+            .ends_with("\n  .Call(C_miniextendr_macros__mx_frame_length_mx_len, environment())\n}"),
+        "{wrapper}"
+    );
+    assert!(tokens.contains("frame::__mx_call("), "{tokens}");
+}
+
+/// A wrapper that computes one of its arguments in R, or that reports another
+/// call than its own, keeps passing its arguments and the call.
+#[test]
+fn other_wrappers_keep_passing_arguments() {
+    for (attr, item, call_arg) in [
+        (
+            quote!(),
+            quote! { pub fn f(x: i32, _dots: &Dots) -> i32 { unimplemented!() } },
+            ".call = sys.call(), x, list(...))",
+        ),
+        (
+            quote!(),
+            quote! { pub fn f(x: i32, rest: LazyDots) -> i32 { unimplemented!() } },
+            ".call = sys.call(), x, environment())",
+        ),
+        (
+            quote!(),
+            quote! { pub fn f(x: i32, n: NArgs) -> i32 { unimplemented!() } },
+            ".call = sys.call(), x, nargs())",
+        ),
+        (
+            quote!(),
+            quote! { pub fn f(x: Missing<i32>) -> i32 { unimplemented!() } },
+            ".call = sys.call(), if (missing(x)) quote(expr=) else x)",
+        ),
+        (
+            quote!(),
+            quote! { pub fn f(x: Quoted) -> i32 { unimplemented!() } },
+            ".call = sys.call(), ",
+        ),
+        (
+            quote!(),
+            quote! { pub fn f(x: i32, call: Call) -> i32 { unimplemented!() } },
+            ".call = sys.call(), x)",
+        ),
+        (
+            quote!(call = none),
+            quote! { pub fn f(x: i32) -> i32 { unimplemented!() } },
+            ".call = FALSE, x)",
+        ),
+        (
+            quote!(call_arg),
+            quote! { pub fn f(x: i32) -> i32 { unimplemented!() } },
+            ".call = .mx_call, x)",
+        ),
+        (
+            quote!(call = caller, noexport),
+            quote! { pub fn f(x: i32) -> i32 { unimplemented!() } },
+            ".call = .mx_call, x)",
+        ),
+    ] {
+        let (wrapper, tokens) = expansion(attr, item);
+        assert!(
+            wrapper.contains(&format!(".Call(C_miniextendr_macros_f, {call_arg}")),
+            "no `{call_arg}` in\n{wrapper}"
+        );
+        assert!(wrapper.contains("rust_condition_value"), "{wrapper}");
+        assert!(!tokens.contains("miniextendr_api::frame::"), "{tokens}");
+    }
+}
+
+/// A function with `c_symbol` names its routine to call it, so the wrapper
+/// keeps calling that routine with the arguments.
+#[test]
+fn named_routine_keeps_passing_arguments() {
+    let (wrapper, tokens) = expansion(
+        quote!(c_symbol = "C_custom_f"),
+        quote! { pub fn f(x: i32) -> i32 { unimplemented!() } },
+    );
+    assert!(
+        wrapper.contains(".Call(C_custom_f, .call = sys.call(), x)"),
+        "{wrapper}"
+    );
+    assert!(!tokens.contains("miniextendr_api::frame::"), "{tokens}");
+}
+
+/// A function named like the frame entries is escaped, as every `_mx_` name
+/// is, so its C wrapper is never another function's frame entry.
+#[test]
+fn frame_entry_name_is_reserved() {
+    let (_, tokens) = expansion(
+        quote!(),
+        quote! { pub fn _mx_frame_f(x: i32) -> i32 { unimplemented!() } },
+    );
+    assert!(
+        !tokens.contains("fnC_miniextendr_macros__mx_frame_f("),
+        "{tokens}"
+    );
+}

@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 4acc82254cc16b9e
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 07cfe776f1605ac8
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -287,8 +287,7 @@ DoubleCounter$create <- function(initial) {
 #' @return The same ExternalPtr (pass-through)
 #' @export
 passthrough_ptr <- function(ptr) {
-  .val <- .Call(C_consumer_pkg_passthrough_ptr, .call = sys.call(), ptr)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_passthrough_ptr, environment())
 }
 
 # Generated from Rust fn `is_external_ptr` (lib.rs:39:8)
@@ -298,8 +297,7 @@ passthrough_ptr <- function(ptr) {
 #' @return TRUE if it's an ExternalPtr
 #' @export
 is_external_ptr <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_is_external_ptr, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_is_external_ptr, environment())
 }
 
 # Generated from Rust fn `consumer_get_class` (lib.rs:49:8)
@@ -309,8 +307,7 @@ is_external_ptr <- function(sexp) {
 #' @return Character vector of class names
 #' @export
 consumer_get_class <- function(x) {
-  .val <- .Call(C_consumer_pkg_consumer_get_class, .call = sys.call(), x)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_consumer_get_class, environment())
 }
 
 # Generated from Rust fn `has_class` (lib.rs:59:8)
@@ -323,8 +320,7 @@ consumer_get_class <- function(x) {
 has_class <- function(x, class_name) {
   if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
-  .val <- .Call(C_consumer_pkg_has_class, .call = sys.call(), x, class_name)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_has_class, environment())
 }
 
 # Generated from Rust fn `new_double_counter` (lib.rs:185:8)
@@ -337,8 +333,7 @@ has_class <- function(x, class_name) {
 new_double_counter <- function(initial) {
   if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
-  .val <- .Call(C_consumer_pkg_new_double_counter, .call = sys.call(), initial)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_new_double_counter, environment())
 }
 
 # Generated from Rust fn `increment_twice` (lib.rs:200:8)
@@ -349,8 +344,7 @@ new_double_counter <- function(initial) {
 #' @return The counter's value after incrementing twice
 #' @export
 increment_twice <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg_increment_twice, .call = sys.call(), counter_sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_increment_twice, environment())
 }
 
 # Generated from Rust fn `add_and_get` (lib.rs:213:8)
@@ -363,8 +357,7 @@ increment_twice <- function(counter_sexp) {
 add_and_get <- function(counter_sexp, n) {
   if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
-  .val <- .Call(C_consumer_pkg_add_and_get, .call = sys.call(), counter_sexp, n)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_add_and_get, environment())
 }
 
 # Generated from Rust fn `peek_value` (lib.rs:224:8)
@@ -374,8 +367,7 @@ add_and_get <- function(counter_sexp, n) {
 #' @return The counter's current value
 #' @export
 peek_value <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg_peek_value, .call = sys.call(), counter_sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_peek_value, environment())
 }
 
 # Generated from Rust fn `counter_add_raw` (lib.rs:236:8)
@@ -387,8 +379,7 @@ peek_value <- function(counter_sexp) {
 #' @param n Any R value, passed to the shim as is
 #' @export
 counter_add_raw <- function(counter_sexp, n) {
-  .val <- .Call(C_consumer_pkg_counter_add_raw, .call = sys.call(), counter_sexp, n)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_add_raw, environment())
   invisible(.val)
 }
 
@@ -404,8 +395,7 @@ counter_add_raw <- function(counter_sexp, n) {
 #' @return The object's value after the call
 #' @export
 add_around <- function(obj, f) {
-  .val <- .Call(C_consumer_pkg_add_around, .call = sys.call(), obj, f)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_add_around, environment())
 }
 
 # Generated from Rust fn `weigh` (lib.rs:275:8)
@@ -419,8 +409,7 @@ add_around <- function(obj, f) {
 #' @return The object's value plus the weight's
 #' @export
 weigh <- function(obj, weight) {
-  .val <- .Call(C_consumer_pkg_weigh, .call = sys.call(), obj, weight)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_weigh, environment())
 }
 
 # Generated from Rust fn `load_weight` (lib.rs:288:8)
@@ -433,8 +422,7 @@ weigh <- function(obj, weight) {
 #' @return NULL, invisibly
 #' @export
 load_weight <- function(obj, weight) {
-  .val <- .Call(C_consumer_pkg_load_weight, .call = sys.call(), obj, weight)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_load_weight, environment())
   invisible(.val)
 }
 
@@ -459,8 +447,7 @@ count_dots <- function(obj, ...) {
 #' @return An integer count
 #' @export
 frame_drops <- function() {
-  .val <- .Call(C_consumer_pkg_frame_drops, .call = sys.call())
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_frame_drops, environment())
 }
 
 # Generated from Rust fn `add_around_holding` (lib.rs:337:8)
@@ -474,8 +461,7 @@ frame_drops <- function() {
 #' @return The object's value after the call
 #' @export
 add_around_holding <- function(obj, f) {
-  .val <- .Call(C_consumer_pkg_add_around_holding, .call = sys.call(), obj, f)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_add_around_holding, environment())
 }
 
 # Generated from Rust fn `warn_and_add_holding` (lib.rs:351:8)
@@ -488,8 +474,7 @@ add_around_holding <- function(obj, f) {
 #' @return The object's value after the call
 #' @export
 warn_and_add_holding <- function(obj) {
-  .val <- .Call(C_consumer_pkg_warn_and_add_holding, .call = sys.call(), obj)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_warn_and_add_holding, environment())
 }
 
 # Generated from Rust fn `is_counter` (lib.rs:362:8)
@@ -499,8 +484,7 @@ warn_and_add_holding <- function(obj) {
 #' @return TRUE if the object implements Counter trait
 #' @export
 is_counter <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_is_counter, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_is_counter, environment())
 }
 
 # Generated from Rust fn `view_value_after_gc` (lib.rs:375:8)
@@ -514,8 +498,7 @@ is_counter <- function(sexp) {
 #' @return The counter's value, or `NA` if the collection finalized it
 #' @export
 view_value_after_gc <- function(make_counter) {
-  .val <- .Call(C_consumer_pkg_view_value_after_gc, .call = sys.call(), make_counter)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_view_value_after_gc, environment())
 }
 
 # Generated from Rust fn `tagged_add_and_read` (lib.rs:418:8)
@@ -531,8 +514,7 @@ view_value_after_gc <- function(make_counter) {
 tagged_add_and_read <- function(obj, label) {
   if (!is.character(label)) .miniextendr_arg_error("label", "must be character")
   if (!isTRUE(length(label) == 1L)) .miniextendr_arg_error("label", "must have length 1")
-  .val <- .Call(C_consumer_pkg_tagged_add_and_read, .call = sys.call(), obj, label)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_tagged_add_and_read, environment())
 }
 
 # Generated from Rust fn `reset_and_check` (lib.rs:435:8)
@@ -543,8 +525,7 @@ tagged_add_and_read <- function(obj, label) {
 #' @return TRUE if the object is in default state after reset
 #' @export
 reset_and_check <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_reset_and_check, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_reset_and_check, environment())
 }
 
 # Generated from Rust fn `check_is_default` (lib.rs:446:8)
@@ -554,8 +535,7 @@ reset_and_check <- function(sexp) {
 #' @return TRUE if the object is in default state
 #' @export
 check_is_default <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_check_is_default, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_check_is_default, environment())
 }
 
 # Generated from Rust fn `is_resettable` (lib.rs:456:8)
@@ -565,8 +545,7 @@ check_is_default <- function(sexp) {
 #' @return TRUE if the object implements Resettable trait
 #' @export
 is_resettable <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_is_resettable, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_is_resettable, environment())
 }
 
 # Generated from Rust fn `increment_then_reset` (lib.rs:469:8)
@@ -577,8 +556,7 @@ is_resettable <- function(sexp) {
 #' @return TRUE if the object is in default state after increment+reset
 #' @export
 increment_then_reset <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_increment_then_reset, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_increment_then_reset, environment())
 }
 
 # Generated from Rust fn `get_reset_get` (lib.rs:487:8)
@@ -589,8 +567,7 @@ increment_then_reset <- function(sexp) {
 #' @return The counter value after reset
 #' @export
 get_reset_get <- function(sexp) {
-  .val <- .Call(C_consumer_pkg_get_reset_get, .call = sys.call(), sexp)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_get_reset_get, environment())
 }
 
 # Generated from Rust fn `debug_consumer_tag_resettable` (lib.rs:500:8)
@@ -598,8 +575,7 @@ get_reset_get <- function(sexp) {
 #' @description Debug: Get TAG_Resettable as hex string
 #' @export
 debug_consumer_tag_resettable <- function() {
-  .val <- .Call(C_consumer_pkg_debug_consumer_tag_resettable, .call = sys.call())
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_resettable, environment())
 }
 
 # Generated from Rust fn `counter_panic_plain` (lib.rs:514:8)
@@ -611,8 +587,7 @@ debug_consumer_tag_resettable <- function() {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_panic_plain <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg_counter_panic_plain, .call = sys.call(), counter_sexp)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_panic_plain, environment())
   invisible(.val)
 }
 
@@ -628,8 +603,7 @@ counter_panic_plain <- function(counter_sexp) {
 counter_error_with_class <- function(counter_sexp, class_name) {
   if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_error_with_class, .call = sys.call(), counter_sexp, class_name)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_error_with_class, environment())
   invisible(.val)
 }
 
@@ -646,8 +620,7 @@ counter_error_with_class <- function(counter_sexp, class_name) {
 counter_raise_error <- function(counter_sexp, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_error, .call = sys.call(), counter_sexp, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error, environment())
   invisible(.val)
 }
 
@@ -664,8 +637,7 @@ counter_raise_error <- function(counter_sexp, msg) {
 counter_raise_warning <- function(counter_sexp, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_warning, .call = sys.call(), counter_sexp, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning, environment())
   invisible(.val)
 }
 
@@ -684,8 +656,7 @@ counter_raise_warning <- function(counter_sexp, msg) {
 counter_raise_warning_without_call <- function(counter_sexp, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_warning_without_call, .call = sys.call(), counter_sexp, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_without_call, environment())
   invisible(.val)
 }
 
@@ -704,8 +675,7 @@ counter_raise_warning_without_call <- function(counter_sexp, msg) {
 counter_raise_warning_with_call <- function(counter_sexp, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_warning_with_call, .call = sys.call(), counter_sexp, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_with_call, environment())
   invisible(.val)
 }
 
@@ -723,8 +693,7 @@ counter_raise_warning_with_call <- function(counter_sexp, msg) {
 counter_raise_arg_error <- function(counter_sexp, mode) {
   if (!is.character(mode)) .miniextendr_arg_error("mode", "must be character")
   if (!isTRUE(length(mode) == 1L)) .miniextendr_arg_error("mode", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_arg_error, .call = sys.call(), counter_sexp, mode)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_arg_error, environment())
   invisible(.val)
 }
 
@@ -741,8 +710,7 @@ counter_raise_arg_error <- function(counter_sexp, mode) {
 counter_raise_message <- function(counter_sexp, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_message, .call = sys.call(), counter_sexp, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_message, environment())
   invisible(.val)
 }
 
@@ -763,8 +731,7 @@ counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
-  .val <- .Call(C_consumer_pkg_counter_raise_condition_classed, .call = sys.call(), counter_sexp, class_name, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_condition_classed, environment())
   invisible(.val)
 }
 
@@ -783,8 +750,7 @@ counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_raise_error_with_data <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg_counter_raise_error_with_data, .call = sys.call(), counter_sexp)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_data, environment())
   invisible(.val)
 }
 
@@ -794,8 +760,7 @@ counter_raise_error_with_data <- function(counter_sexp) {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_raise_error_with_parents <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg_counter_raise_error_with_parents, .call = sys.call(), counter_sexp)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_parents, environment())
   invisible(.val)
 }
 
@@ -808,8 +773,7 @@ counter_raise_error_with_parents <- function(counter_sexp) {
 consumer_greet <- function(name) {
   if (!is.character(name)) .miniextendr_arg_error("name", "must be character")
   if (!isTRUE(length(name) == 1L)) .miniextendr_arg_error("name", "must have length 1")
-  .val <- .Call(C_consumer_pkg_consumer_greet, .call = sys.call(), name)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_consumer_greet, environment())
 }
 
 # Generated from Rust fn `consumer_magic_number` (lib.rs:682:8)
@@ -818,8 +782,7 @@ consumer_greet <- function(name) {
 #' @return The number 42
 #' @export
 consumer_magic_number <- function() {
-  .val <- .Call(C_consumer_pkg_consumer_magic_number, .call = sys.call())
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_consumer_magic_number, environment())
 }
 
 # Generated from Rust fn `debug_consumer_tag_counter` (lib.rs:689:8)
@@ -827,8 +790,7 @@ consumer_magic_number <- function() {
 #' @description Debug: Get TAG_Counter as hex string
 #' @export
 debug_consumer_tag_counter <- function() {
-  .val <- .Call(C_consumer_pkg_debug_consumer_tag_counter, .call = sys.call())
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_counter, environment())
 }
 
 # Generated from Rust fn `inherited_values` (lib.rs:699:8)
@@ -839,8 +801,7 @@ debug_consumer_tag_counter <- function() {
 #' @return The integer vector returned by the producer.
 #' @export
 inherited_values <- function(object, values) {
-  .val <- .Call(C_consumer_pkg_inherited_values, .call = sys.call(), object, values)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_consumer_pkg__mx_frame_inherited_values, environment())
 }
 
 # Generated from Rust fn `view_capture` (lib.rs:718:8)

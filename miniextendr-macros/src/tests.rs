@@ -1,3 +1,4 @@
+mod frame_wrappers;
 mod generated_std_names;
 
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
@@ -623,7 +624,8 @@ fn fn_compile_errors(
 /// Under `rng(seed = <param>)` a standalone wrapper writes the seed contract
 /// of `stats::simulate()`: the prelude after the argument checks, with no
 /// type check on the seed (`set.seed()` validates it), and the `seed`
-/// attribute after the result's condition check. The function spells
+/// attribute on the result, which the function reaches only when its frame
+/// entry raised no condition (it passes its frame). The function spells
 /// `preconditions, no_coerce, no_strict`: the argument checks are part of
 /// the contract, so the snapshot holds whatever the
 /// `no-preconditions-default`, `coerce-default` and `strict-default`
@@ -650,7 +652,7 @@ fn rng_seed_standalone_wrapper() {
     };
     assert!(at(".miniextendr_arg_error(\"n\"") < at("if (!exists(\".Random.seed\""));
     assert!(at("set.seed(seed)") < at(".val <- .Call("));
-    assert!(at("\"rust_condition_value\"") < at("attr(.val, \"seed\") <-"));
+    assert!(at(".val <- .Call(") < at("attr(.val, \"seed\") <-"));
     assert!(
         !wrapper.contains(".miniextendr_arg_error(\"seed\""),
         "the seed has no type check\n{wrapper}"
@@ -4364,7 +4366,6 @@ fn rng_seed_reads_the_declared_formal() {
         "if (is.null(seed.value)) {",
         "set.seed(seed.value)",
         ".mx_rng_state <- structure(seed.value, kind = as.list(RNGkind()))",
-        ", n, seed.value)",
     ] {
         assert!(wrapper.contains(needle), "no `{needle}` in\n{wrapper}");
     }

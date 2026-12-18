@@ -12,6 +12,6 @@ conversion through \verb{ExternalPtr<PanickingSidecar>}).}
 }
 \description{
 Standalone fn that accepts the sidecar object and panics. Exercises the
-standalone-fn path: the R wrapper carries \code{.call = sys.call()} so
+standalone-fn path: the R wrapper passes its frame, so
 \code{conditionCall(e)} is non-NULL and references the wrapper.
 }

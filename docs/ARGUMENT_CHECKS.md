@@ -11,8 +11,12 @@ behaviors. The two optimizations below are implemented. The
 **An earlier failed check stops the wrapper.** In
 `pcb_two("wrong", stop("later"))` the wrapper must report
 `'a' must be integer` without forcing `b`. The same type test in Rust
-would run too late. R evaluates the arguments to `.Call`
-before entering the native wrapper. The wrapper for the
+would run too late: every argument is evaluated before the first is
+converted. `.Call` evaluates the arguments it is given, and the frame entry
+of a wrapper that
+[passes its frame](CALL_ATTRIBUTION.md#wrappers-that-pass-their-frame)
+forces every formal, in the same order, before the C wrapper converts the
+first. The wrapper for the
 [paired fixture](../rpkg/src/rust/precondition_bench_fixtures.rs) needs
 this order.
 
@@ -22,8 +26,7 @@ pcb_two <- function(a, b) {
   if (!isTRUE(length(a) == 1L)) .miniextendr_arg_error("a", "must have length 1")
   if (!is.double(b)) .miniextendr_arg_error("b", "must be double")
   if (!isTRUE(length(b) == 1L)) .miniextendr_arg_error("b", "must have length 1")
-  .val <- .Call(C_miniextendr_pcb_two, .call = sys.call(), a, b)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  .Call(C_miniextendr__mx_frame_pcb_two, environment())
 }
 ```
 
@@ -215,8 +218,10 @@ Preserve deferred conditions, result wrapping and visibility after
 
 Keep the [call slot exceptions](CALL_ATTRIBUTION.md#where-it-is-intentionally-absent).
 A manually registered `extern "C-unwind"` function and a sidecar accessor
-have different signatures. A direct native conversion failure returns a
-`rust_condition_value`. Its R wrapper raises the condition.
+have different signatures. A native conversion failure is a
+`rust_condition_value` the C wrapper returns. The R wrapper raises it after
+the `.Call`, or the frame entry of a function that passes its frame raises
+it before returning.
 
 ## How to extend the design
 

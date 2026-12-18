@@ -39,7 +39,12 @@ For every `#[miniextendr] pub fn foo(x: i32) -> String`, the macro generates:
 2. A `#[distributed_slice(MX_CALL_DEFS)]` entry containing the C function pointer
    and name string, registered with R at package load via `R_init_*`.
 3. A `#[distributed_slice(MX_R_WRAPPERS)]` entry containing an R wrapper function
-   string that calls `.Call(C_<crate>_foo, .call = sys.call(), x)`. This string is
+   string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
+   standalone function whose arguments are all plain formals passes its frame
+   to a second registered routine, its frame entry, which forces the formals,
+   calls the C wrapper with them and raises the condition it returns
+   (`miniextendr_api::frame`). Every other wrapper calls the C wrapper itself,
+   `.Call(C_<crate>_foo, .call = sys.call(), x, ...)`. This string is
    written to `R/miniextendr-wrappers.R` after the link, when the build loads
    the package library and calls `miniextendr_write_wrappers` in
    `miniextendr-api/src/registry.rs`.
@@ -99,6 +104,11 @@ tagged-condition transport:
   `miniextendr-macros/src/method_return_builder.rs`): if the value inherits
   `"rust_condition_value"` and carries the `__rust_condition__` attribute, it
   calls `.miniextendr_raise_condition(.val, sys.call())`.
+- A frame entry makes that check itself (`miniextendr_api::frame::__mx_call`,
+  after its `with_r_unwind_protect` returned) and evaluates
+  `return(.miniextendr_raise_condition(.val, <frame>))` in the R function's
+  frame, so that R function has no check after its `.Call()`. The C wrapper it
+  calls is unchanged and still returns the tagged value to a direct caller.
 - `.miniextendr_raise_condition` (emitted once at the top of
   `R/miniextendr-wrappers.R`) dispatches on `.val$kind` and raises the condition
   with the layered class vector `c(user_class, "rust_error", "simpleError",

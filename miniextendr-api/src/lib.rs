@@ -802,6 +802,7 @@ pub use nargs::NArgs;
 /// Unevaluated-argument markers (`Quoted` / `Quosure`) for `#[miniextendr]` parameters.
 pub mod quoted;
 pub use quoted::{Quosure, Quoted};
+pub mod frame;
 pub mod lazy_dots;
 #[cfg(r_4_6)]
 pub use lazy_dots::DotState;

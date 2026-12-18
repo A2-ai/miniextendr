@@ -30,10 +30,14 @@ test_that("no_preconditions wrapper raises a rust_error for bad input", {
 })
 
 test_that("no_preconditions passes the call as written", {
-  # No guard, but the same `.call = sys.call()` slot as every wrapper.
-  body_text <- paste(deparse(body(fast_i32_no_preconditions)), collapse = "\n")
-  expect_match(body_text, ".call = sys.call()", fixed = TRUE)
-  expect_false(grepl("miniextendr_arg_error", body_text, fixed = TRUE))
+  # No guard: the body is the call alone, and it passes the frame, which
+  # stands for the call (resolved only when a condition is raised).
+  expect_identical(
+    body(fast_i32_no_preconditions),
+    quote({
+      .Call(C_miniextendr__mx_frame_fast_i32_no_preconditions, environment())
+    })
+  )
   e <- tryCatch(fast_i32_no_preconditions("not an int"), error = function(e) e)
   expect_identical(conditionCall(e), quote(fast_i32_no_preconditions("not an int")))
 })

@@ -106,12 +106,13 @@ mod choice_arm {
     fn choice_wrapper_can_treat_one_logical_na_as_absent() {
         r_test_utils::with_r_thread(|| {
             // Intercept the R wrapper's .Call to see exactly what reaches
-            // the decoder. Direct entry is exercised separately below.
+            // the decoder: the wrapper passes its frame, and the frame entry
+            // reads `mode` from it. Direct entry is exercised separately below.
             let wrapper = r_wrapper("marker_choice_table");
             let args = eval(&format!(
                 r#"
                 local({{
-                    .Call <- function(native, .call, mode) mode
+                    .Call <- function(native, frame) get("mode", envir = frame, inherits = FALSE)
                     {wrapper}
                     lapply(list(NA, NULL, TRUE, c(NA, NA), NA_integer_), marker_choice_table)
                 }})

@@ -1645,7 +1645,94 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     } else {
         call_attribution
     };
-    if uses_internal_c_wrapper {
+
+    // The frame entry: a wrapper that would pass every formal as itself and
+    // report its own call passes its frame instead,
+    // `.Call(C_<crate>__mx_frame_<fn>, environment())`. That second routine
+    // forces the formals from the frame in the same order and calls the C
+    // wrapper above with them and the frame as the call (resolved only when
+    // a condition is raised, like an S3 method's), then raises a condition
+    // the C wrapper returned, so nothing is checked after the `.Call()`
+    // (`miniextendr_api::frame`). What it saves per call is `sys.call()` and
+    // that check. Wrappers that compute an argument (`...`, `nargs()`,
+    // `missing()`, an unevaluated argument) or name another call (`caller`,
+    // `call_arg`, `none`, a `Call` parameter) keep passing arguments, and so
+    // does a function with `c_symbol`, whose routine the author names to
+    // call it. The C wrapper keeps its signature and registration either
+    // way: Rust and R code that call it directly are not affected.
+    let frame_formals: Vec<String> = inputs
+        .iter()
+        .filter_map(|arg| match arg {
+            syn::FnArg::Typed(pt) => match pt.pat.as_ref() {
+                syn::Pat::Ident(pat_ident) => Some(formals.of_ident(&pat_ident.ident)),
+                _ => None,
+            },
+            syn::FnArg::Receiver(_) => None,
+        })
+        .collect();
+    let frame_wrapper = uses_internal_c_wrapper
+        && c_symbol.is_none()
+        && call_marker.is_none()
+        && matches!(
+            call_attribution,
+            r_wrapper_builder::CallAttribution::Wrapper
+                | r_wrapper_builder::CallAttribution::Generic
+        )
+        && r_call_args_strs == frame_formals;
+    let frame_entry_ident = crate::naming::bare_fn_frame_entry_ident(rust_ident);
+    // Inside an anonymous const: R reaches the routine through its
+    // registration, and nothing in Rust may call it (it leaves by an R jump).
+    let frame_entry = frame_wrapper.then(|| {
+        let count = frame_formals.len();
+        let formal_names = frame_formals.iter().map(|formal| {
+            syn::LitCStr::new(
+                std::ffi::CString::new(formal.as_str())
+                    .expect("an R formal holds no NUL")
+                    .as_c_str(),
+                proc_macro2::Span::call_site(),
+            )
+        });
+        let values: Vec<syn::Ident> = (0..count)
+            .map(|index| quote::format_ident!("value_{index}"))
+            .collect();
+        let registration = crate::call_method_def::call_method_def(
+            &quote::format_ident!("CALL_METHOD_DEF"),
+            &frame_entry_ident,
+            1,
+        );
+        let doc = format!(
+            "Frame entry of [`{rust_ident}`]: forces its formals in the R wrapper's frame, \
+             calls [`{c_ident}`] with them and raises the condition it returns."
+        );
+        quote::quote! {
+            #(#cfg_attrs)*
+            const _: () = {
+                #[doc = #doc]
+                #[unsafe(no_mangle)]
+                #[allow(non_snake_case)]
+                unsafe extern "C-unwind" fn #frame_entry_ident(
+                    frame: ::miniextendr_api::SEXP,
+                ) -> ::miniextendr_api::SEXP {
+                    static FORMALS: [::miniextendr_api::frame::Formal; #count] =
+                        [#(::miniextendr_api::frame::Formal::new(#formal_names)),*];
+                    // SAFETY: R calls this routine on its main thread with the
+                    // generated wrapper's frame, and this is its whole body.
+                    unsafe {
+                        ::miniextendr_api::frame::__mx_call(
+                            frame,
+                            &FORMALS,
+                            |[#(#values),*]| #c_ident(frame #(, #values)*),
+                        )
+                    }
+                }
+                #registration
+            };
+        }
+    });
+
+    if frame_wrapper {
+        r_call_args_strs = vec!["environment()".to_string()];
+    } else if uses_internal_c_wrapper {
         r_call_args_strs.insert(0, call_attribution.dot_call_arg().to_string());
     } else if matches!(
         call_attribution_attr,
@@ -1677,7 +1764,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Build the R body string consistently
     let c_ident_str = c_ident.to_string();
     let call_args_joined = r_call_args_strs.join(", ");
-    let call_expr = if r_call_args_strs.is_empty() {
+    let call_expr = if frame_wrapper {
+        format!(".Call({frame_entry_ident}, {call_args_joined})")
+    } else if r_call_args_strs.is_empty() {
         format!(".Call({})", c_ident_str)
     } else {
         format!(".Call({}, {})", c_ident_str, call_args_joined)
@@ -1702,14 +1791,25 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         } else {
             final_return
         };
-        // `call = caller` binds `.mx_call` at the head of the prelude (see
-        // `combined_prelude` below), ahead of every R-side check.
-        crate::method_return_builder::standalone_body_with_call_default(
-            &call_expr,
-            &final_return,
-            "  ",
-            call_attribution.raise_default(),
-        )
+        if frame_wrapper {
+            // The frame entry raised any condition already: the value is
+            // the function's. `.Call()` returns visibly whatever forcing an
+            // argument left behind, so a plain return is the call itself.
+            if final_return == ".val" {
+                call_expr
+            } else {
+                format!(".val <- {call_expr}\n  {final_return}")
+            }
+        } else {
+            // `call = caller` binds `.mx_call` at the head of the prelude (see
+            // `combined_prelude` below), ahead of every R-side check.
+            crate::method_return_builder::standalone_body_with_call_default(
+                &call_expr,
+                &final_return,
+                "  ",
+                call_attribution.raise_default(),
+            )
+        }
     };
     // The trailing `.call = NULL` formal of a `caller` wrapper (#1613) or a
     // `call_arg` one (#1834): a hand-written helper between the public
@@ -2171,6 +2271,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         // C wrapper
         #(#cfg_attrs)*
         #c_wrapper
+
+        // Frame entry, for a wrapper that passes its frame
+        #frame_entry
 
         // R wrapper (self-registers via distributed_slice)
         #(#cfg_attrs)*

@@ -106,9 +106,15 @@ fn r_wrappers_and_wasm_use_the_distinct_native_symbols() {
         .collect();
     let wasm = format_wasm_registry(&calls, &[], &[], &[], &[]);
     let r = registry::collect_r_wrappers().join("\n");
+    // The R wrappers of `A_b` and `A__b` pass their frame to a frame entry,
+    // which calls the C wrapper: both routines are registered, and R names
+    // only the frame entry.
+    let behind_a_frame_entry = ["C_symbol_joins_A_b", "C_symbol_joins_0_4_A__b"];
     for symbol in [
         "C_symbol_joins_A_b",
         "C_symbol_joins_0_4_A__b",
+        "C_symbol_joins__mx_frame_A_b",
+        "C_symbol_joins__mx_frame_0_4_A__b",
         "C_symbol_joins_A__b",
         "C_symbol_joins_A___b",
         "C_symbol_joins_0_2_A__1_b",
@@ -121,9 +127,10 @@ fn r_wrappers_and_wasm_use_the_distinct_native_symbols() {
         "chosen__symbol",
         "raw__identity",
     ] {
-        assert!(
+        assert_eq!(
             r.contains(&format!(".Call({symbol},")),
-            "{symbol} absent from R wrappers"
+            !behind_a_frame_entry.contains(&symbol),
+            "{symbol} in the R wrappers"
         );
         assert_eq!(
             wasm.matches(&format!("pub fn {symbol}(")).count(),

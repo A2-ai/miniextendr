@@ -199,7 +199,7 @@ if (is.null(seed)) {
   .mx_rng_state <- structure(seed, kind = as.list(RNGkind()))
 }
 .val <- .Call(...)
-# ... the result's condition check ...
+# ... the result's condition check, unless the wrapper passes its frame (its frame entry raises) ...
 if (!is.null(.val) && (is.atomic(.val) || is.list(.val))) attr(.val, "seed") <- .mx_rng_state
 .val
 ```
