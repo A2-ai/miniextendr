@@ -2005,11 +2005,15 @@ impl<T: crate::newtype::ArrayElement, const N: usize> TryFromSexp for [T; N] {
     }
 }
 
-pub(crate) fn array_from_slice<T: Copy, const N: usize>(slice: &[T]) -> Result<[T; N], SexpError> {
-    <[T; N]>::try_from(slice).map_err(|_| {
+/// Move decoded enums out of their Vec; copy only borrowed native slices.
+pub(crate) fn array_from_values<T, const N: usize>(
+    values: impl AsRef<[T]> + TryInto<[T; N]>,
+) -> Result<[T; N], SexpError> {
+    let actual = values.as_ref().len();
+    values.try_into().map_err(|_| {
         SexpLengthError {
             expected: N,
-            actual: slice.len(),
+            actual,
         }
         .into()
     })

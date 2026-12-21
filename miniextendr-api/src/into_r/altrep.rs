@@ -62,6 +62,8 @@ use crate::into_r::IntoR;
 ///
 /// Built-in supported types:
 /// - `Vec<i32>`, `Vec<f64>`, `Vec<bool>`, `Vec<u8>`, `Vec<String>`
+/// - `Vec<T>` for derived `RFactor` or `MatchArg` enums: the vector moves
+///   without copying; codes or strings are converted on demand.
 /// - `Box<[i32]>`, `Box<[f64]>`, `Box<[bool]>`, `Box<[u8]>`, `Box<[String]>`
 /// - `VecDeque<i32>`, `VecDeque<f64>`, `VecDeque<u8>`, `VecDeque<Rcomplex>`
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
@@ -194,17 +196,19 @@ where
             crate::sys::Rf_protect_unchecked(data1);
             let out = cls.new_altrep(data1, crate::SEXP::nil());
             crate::sys::Rf_unprotect_unchecked(1);
+            T::init_attributes(out);
             out
         }
     }
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = crate::externalptr::ExternalPtr::new(self.0);
+        let ext_ptr = unsafe { crate::externalptr::ExternalPtr::new_unchecked(self.0) };
         let data1 = ext_ptr.as_sexp();
         unsafe {
             crate::sys::Rf_protect_unchecked(data1);
             let out = cls.new_altrep_unchecked(data1, crate::SEXP::nil());
             crate::sys::Rf_unprotect_unchecked(1);
+            T::init_attributes(out);
             out
         }
     }

@@ -4,7 +4,7 @@
 use miniextendr_api::MatchArg;
 
 /// Simple mode enum with default variant ordering.
-#[derive(Copy, Clone, Debug, PartialEq, MatchArg)]
+#[derive(Debug, PartialEq, MatchArg)]
 pub enum Mode {
     Fast,
     Safe,

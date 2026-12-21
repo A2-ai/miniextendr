@@ -66,9 +66,9 @@ pub(crate) fn factor_class_sexp() -> SEXP {
 /// for those same scalar and container conversions. Without it, `Vec<T>`
 /// returns a character vector of the choices by default. [`FactorVec`] and
 /// [`FactorOptionVec`] let individual functions return factors either way.
-pub trait RFactor: crate::match_arg::MatchArg + Copy + 'static {
+pub trait RFactor: crate::match_arg::MatchArg {
     /// Convert variant to 1-based level index.
-    fn to_level_index(self) -> i32;
+    fn to_level_index(&self) -> i32;
 
     /// Convert 1-based level index to variant, or `None` if out of range.
     fn from_level_index(idx: i32) -> Option<Self>;
@@ -405,21 +405,21 @@ impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        factor_elements_into_sexp(self.0.into_iter())
+        factor_elements_into_sexp(&self.0)
     }
 }
 
 /// The factor writer shared by owned vectors and borrowed slices.
 #[doc(hidden)]
-pub fn factor_elements_into_sexp<T: UnitEnumFactor>(values: impl Iterator<Item = T>) -> SEXP {
-    let indices: Vec<i32> = values.map(T::to_factor_index).collect();
+pub fn factor_elements_into_sexp<T: UnitEnumFactor>(values: &[T]) -> SEXP {
+    let indices: Vec<i32> = values.iter().map(T::to_factor_index).collect();
     build_factor_with_levels(&indices, T::FACTOR_LEVELS)
 }
 
 /// The array reader shares the vector's level validation and batched errors.
 #[doc(hidden)]
 pub fn factor_array_from_sexp<T: RFactor, const N: usize>(sexp: SEXP) -> Result<[T; N], SexpError> {
-    crate::from_r::array_from_slice(&factor_vec_from_sexp::<T>(sexp)?)
+    crate::from_r::array_from_values(factor_vec_from_sexp::<T>(sexp)?)
 }
 
 impl<T: UnitEnumFactor> TryFromSexp for FactorVec<T> {
@@ -467,9 +467,9 @@ impl<T> std::ops::DerefMut for FactorOptionVec<T> {
 }
 
 // Blanket: every RFactor type is also a UnitEnumFactor (provides IntoR for FactorOptionVec<T>).
-impl<T: RFactor + crate::match_arg::MatchArg> UnitEnumFactor for T {
+impl<T: RFactor> UnitEnumFactor for T {
     const FACTOR_LEVELS: &'static [&'static str] = T::CHOICES;
-    fn to_factor_index(self) -> i32 {
+    fn to_factor_index(&self) -> i32 {
         self.to_level_index()
     }
     fn from_factor_index(idx: i32) -> Option<Self> {
@@ -492,7 +492,7 @@ impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
 ///
 /// Provides the level names and 1-based index needed to convert enum values
 /// into R factor SEXPs. Unlike `RFactor`, this trait does **not** require
-/// `Copy` or `MatchArg`, making it usable with `DataFrameRow`-derived types
+/// `MatchArg`, making it usable with `DataFrameRow`-derived types
 /// that only need to participate as factor columns in data frames.
 ///
 /// Implemented automatically by `#[derive(DataFrameRow)]` on unit-only enums.
@@ -508,7 +508,7 @@ pub trait UnitEnumFactor: Sized {
     const FACTOR_LEVELS: &'static [&'static str];
 
     /// Convert `self` to a 1-based R factor level index.
-    fn to_factor_index(self) -> i32;
+    fn to_factor_index(&self) -> i32;
 
     /// Inverse: 1-based level index → variant, or `None` if out of range.
     ///

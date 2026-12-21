@@ -73,7 +73,7 @@ struct OwnedLevel(i32);
 
 impl miniextendr_api::factor::UnitEnumFactor for OwnedLevel {
     const FACTOR_LEVELS: &'static [&'static str] = &["low", "high"];
-    fn to_factor_index(self) -> i32 {
+    fn to_factor_index(&self) -> i32 {
         self.0
     }
     fn from_factor_index(idx: i32) -> Option<Self> {

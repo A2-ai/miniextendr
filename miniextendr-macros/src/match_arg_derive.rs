@@ -170,7 +170,7 @@ pub fn derive_match_arg_into_r(input: &DeriveInput) -> TokenStream {
             }
 
             fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::IntoR::into_sexp(<Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(self))
+                ::miniextendr_api::IntoR::into_sexp(<Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(&self))
             }
         }
     }
@@ -235,7 +235,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
         &target,
         &input.generics,
         &quote!(&'static str),
-        &quote!(::miniextendr_api::match_arg::MatchArg::to_choice),
+        &quote!(|value| ::miniextendr_api::match_arg::MatchArg::to_choice(&value)),
     );
     // Reject generics for v1
     if !input.generics.params.is_empty() {
@@ -346,7 +346,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
                 }
             }
 
-            fn to_choice(self) -> &'static str {
+            fn to_choice(&self) -> &'static str {
                 match self {
                     #(Self::#variant_idents => #choice_strs,)*
                 }
@@ -377,7 +377,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
             #[inline]
             fn altrep_value(&self) -> ::core::option::Option<&str> {
                 ::core::option::Option::Some(
-                    <Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(*self),
+                    <Self as ::miniextendr_api::match_arg::MatchArg>::to_choice(self),
                 )
             }
         }

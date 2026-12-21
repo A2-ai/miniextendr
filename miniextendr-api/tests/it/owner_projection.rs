@@ -119,12 +119,12 @@ fn the_published_pointer_and_its_duplicate_outlive_the_owner() {
     });
 }
 
-#[derive(Clone, Copy, miniextendr_api::RFactor)]
+#[derive(miniextendr_api::RFactor)]
 enum Rank {
     Bronze,
     Gold,
 }
-#[derive(Clone, Copy, miniextendr_api::MatchArg)]
+#[derive(miniextendr_api::MatchArg)]
 enum Choice {
     Green,
     Blue,

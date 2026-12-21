@@ -12,7 +12,6 @@ help: the trait `IntoR` is conditionally implemented for `FactorOptionVec<T>`
    | ^^^^^^^^--------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |         |
    |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`
-   |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`
 
 error[E0277]: the trait bound `Status: UnitEnumFactor` is not satisfied
   --> tests/ui/derive_dataframe_enum_nested_enum_as_factor_payload.rs:18:17
@@ -45,5 +44,4 @@ help: the trait `IntoR` is conditionally implemented for `FactorVec<T>`
    | impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
    | ^^^^^^^^--------------^^^^^^^^^^^^^^^^^^^^^^^^
    |         |
-   |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`
    |         unsatisfied requirement introduced here: `Status: UnitEnumFactor`

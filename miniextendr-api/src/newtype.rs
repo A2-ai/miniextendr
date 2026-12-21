@@ -245,7 +245,7 @@ pub trait IntoROptionElement: Sized {
 /// `#[derive(RFactor)]` and `#[as_factor]`. A second blanket on
 /// `MatchArg` would overlap the native one for a type implementing both traits.
 #[doc(hidden)]
-pub trait ArrayElement: Copy + 'static {
+pub trait ArrayElement: Sized + 'static {
     /// Whether the array accepts only character or factor input.
     const CHARACTER_ONLY: bool;
 

@@ -3540,8 +3540,8 @@ pub fn derive_dataframe_row(input: proc_macro::TokenStream) -> proc_macro::Token
 ///
 /// # Requirements
 ///
-/// The enum must be `Copy` (`RFactor` and its supertrait `MatchArg` require it):
-/// derive `Copy, Clone` with it.
+/// Level lookup borrows the enum. Neither `Copy` nor `Clone` is required.
+/// Return `Altrep<Vec<T>>` to defer conversion to factor codes.
 #[proc_macro_derive(RFactor, attributes(r_factor))]
 pub fn derive_r_factor(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
@@ -3600,7 +3600,8 @@ pub fn as_factor(
 ///
 /// # Requirements
 ///
-/// The enum must be `Copy` (`MatchArg: Copy`): derive `Copy, Clone` with it.
+/// Choice lookup borrows the enum. Neither `Copy` nor `Clone` is required.
+/// Return `Altrep<Vec<T>>` to defer conversion to R strings.
 ///
 /// # Generated Implementations
 ///

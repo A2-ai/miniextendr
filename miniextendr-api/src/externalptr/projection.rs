@@ -222,14 +222,15 @@ impl<O: TypedExternal, T: AltrepElement> crate::altrep::RegisterAltrep for Slice
     fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
         crate::altrep::generic_altrep_class::<Self>(|| std::any::type_name::<Self>().to_owned())
     }
+
+    unsafe fn init_attributes(x: SEXP) {
+        unsafe { crate::altrep_data::set_slice_altrep_attributes::<Self>(x) };
+    }
 }
 
 impl<O: TypedExternal, T: AltrepElement> IntoR for SliceView<O, T> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let x = Altrep(self).into_sexp();
-        // SAFETY: this is a fresh slice ALTREP; the helper roots it first.
-        unsafe { crate::altrep_data::set_slice_altrep_attributes::<Self>(x) };
-        Ok(x)
+        Altrep(self).try_into_sexp()
     }
 }

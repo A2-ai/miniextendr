@@ -51,7 +51,7 @@ impl MatchArg for InterpChoice {
         Some(InterpChoice(inner))
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         match self.0 {
             wrapped::Interp::Linear => "linear",
             wrapped::Interp::Cubic => "cubic",
@@ -86,8 +86,8 @@ impl MatchArg for ResetChoice {
         }
     }
 
-    fn to_choice(self) -> &'static str {
-        self.0.map_or("auto", MatchArg::to_choice)
+    fn to_choice(&self) -> &'static str {
+        self.0.as_ref().map_or("auto", MatchArg::to_choice)
     }
 }
 

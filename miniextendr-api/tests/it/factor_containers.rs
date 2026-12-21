@@ -285,3 +285,56 @@ fn match_arg_vec_stays_character() {
         assert_eq!(modes.string_elt_str(1), Some("Fast"));
     });
 }
+
+#[test]
+fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
+    use miniextendr_api::{Altrep, IntoRAltrep, altrep_data1_as, sys};
+
+    #[derive(Debug, PartialEq, RFactor)]
+    enum Rank {
+        Gold,
+        Silver,
+    }
+    #[derive(Debug, PartialEq, MatchArg)]
+    enum Speed {
+        Slow,
+        Fast,
+    }
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = vec![Rank::Silver, Rank::Gold];
+        let original = values.as_ptr();
+        let x = OwnedProtect::new(Altrep(values).into_sexp());
+        assert!(x.get().is_altrep() && x.get().is_factor());
+        let source = altrep_data1_as::<Vec<Rank>>(x.get()).unwrap();
+        assert_eq!(source.borrow().as_ptr(), original);
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+        assert_eq!(x.get().integer_elt(0), 2);
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+        let ranks = <[Rank; 2]>::try_from_sexp(x.get()).unwrap();
+        let eager = OwnedProtect::new(ranks.as_slice().into_sexp());
+        assert_eq!(ranks, [Rank::Silver, Rank::Gold]);
+        assert_eq!(codes_and_levels(eager.get()).0, [2, 1]);
+        let y = OwnedProtect::new(ranks.into_sexp_unchecked());
+        assert_eq!(codes_and_levels(y.get()).1, ["Gold", "Silver"]);
+
+        let modes = vec![Speed::Fast, Speed::Slow];
+        let ptr = modes.as_ptr();
+        let x = OwnedProtect::new(modes.into_sexp_altrep_unchecked());
+        assert!(x.get().is_altrep() && !x.get().is_factor());
+        assert_eq!(
+            altrep_data1_as::<Vec<Speed>>(x.get())
+                .unwrap()
+                .borrow()
+                .as_ptr(),
+            ptr
+        );
+        let modes = <[Speed; 2]>::try_from_sexp(x.get()).unwrap();
+        let eager = OwnedProtect::new(modes.as_slice().into_sexp());
+        assert_eq!(modes, [Speed::Fast, Speed::Slow]);
+        assert_eq!(eager.get().string_elt_str(0), Some("Fast"));
+        let empty = OwnedProtect::new(Vec::<Rank>::new().into_sexp_altrep());
+        assert_eq!(codes_and_levels(empty.get()).1, ["Gold", "Silver"]);
+        assert_eq!(<[Rank; 0]>::try_from_sexp(empty.get()).unwrap(), []);
+    });
+}

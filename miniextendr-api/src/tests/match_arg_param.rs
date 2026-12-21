@@ -39,7 +39,7 @@ macro_rules! choice_type {
                 Self::CHOICES.iter().position(|c| *c == choice).map($name)
             }
 
-            fn to_choice(self) -> &'static str {
+            fn to_choice(&self) -> &'static str {
                 Self::CHOICES[self.0]
             }
         }
@@ -701,7 +701,7 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
                 assert_eq!(r, want, "R helper on `{input}`");
                 let got: Vec<&str> = rust
                     .unwrap_or_else(|e| panic!("match_arg_vec_from_sexp on `{input}`: {e}"))
-                    .into_iter()
+                    .iter()
                     .map(MatchArg::to_choice)
                     .collect();
                 assert_eq!(&got, expected, "match_arg_vec_from_sexp on `{input}`");
@@ -717,7 +717,7 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
         let value = OwnedProtect::new(r_eval_str(input, env).expect("evaluates"));
         let got: Vec<&str> = miniextendr_api::match_arg_vec_from_sexp::<NaPrefixed>(value.get())
             .expect("NA selects NAME")
-            .into_iter()
+            .iter()
             .map(MatchArg::to_choice)
             .collect();
         assert_eq!(got, ["other", "NAME"]);

@@ -387,7 +387,7 @@ impl crate::MatchArg for log::LevelFilter {
         choice.parse().ok()
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         // Exhaustive match — if `log` ever adds a variant, this stops
         // compiling and forces CHOICES above to be updated in lockstep.
         match self {
