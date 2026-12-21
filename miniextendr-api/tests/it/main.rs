@@ -33,6 +33,7 @@ pub mod altrep_iterator_policy;
 pub mod altrep_list_iterator;
 pub mod altrep_missing_values;
 pub mod altrep_native_logical;
+pub mod altrep_optional;
 pub mod altrep_reload;
 pub mod altrep_shared_slices;
 pub mod altrep_sparse_iter;
