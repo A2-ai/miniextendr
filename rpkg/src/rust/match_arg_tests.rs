@@ -169,6 +169,26 @@ pub fn choices_correlation(
     format!("method={}, x={}, y={}", method, x, y)
 }
 
+/// Return the canonical spelling of a literal color choice.
+#[miniextendr_api::miniextendr(internal)]
+pub fn choices_alias_color(
+    #[miniextendr(choices("red", "gray", "blue"), aliases(grey = "gray"))]
+    #[miniextendr(aliases(gris = "gray", "light \"grey\"" = "gray", listed = false))]
+    color: &str,
+) -> String {
+    color.to_owned()
+}
+
+/// Return each canonical spelling, including repeats.
+#[miniextendr_api::miniextendr(noexport)]
+pub fn choices_alias_colors(
+    #[miniextendr(choices("red", "gray", "blue"), several_ok, aliases(grey = "gray"))] colors: Vec<
+        String,
+    >,
+) -> Vec<String> {
+    colors
+}
+
 #[miniextendr_api::miniextendr]
 pub fn choices_color(#[miniextendr(choices("red", "green", "blue"))] color: String) -> String {
     format!("color={}", color)

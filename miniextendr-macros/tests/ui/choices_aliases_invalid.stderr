@@ -1,0 +1,47 @@
+error: an alias can't be empty: the empty string matches no choice
+ --> tests/ui/choices_aliases_invalid.rs:9:17
+  |
+9 |         aliases("" = "red", NA = "gray", red = "gray"),
+  |                 ^^
+
+error: alias "NA" would read as a missing value
+ --> tests/ui/choices_aliases_invalid.rs:9:29
+  |
+9 |         aliases("" = "red", NA = "gray", red = "gray"),
+  |                             ^^
+
+error: alias "red" is already a choice
+ --> tests/ui/choices_aliases_invalid.rs:9:42
+  |
+9 |         aliases("" = "red", NA = "gray", red = "gray"),
+  |                                          ^^^
+
+error: alias "grey" is given more than once
+  --> tests/ui/choices_aliases_invalid.rs:10:32
+   |
+10 |         aliases(grey = "gray", grey = "gray", gr = "gray"),
+   |                                ^^^^
+
+error: alias "gr" for "gray" is a prefix of the choice "green", so it would change what typing "gr" selects
+  --> tests/ui/choices_aliases_invalid.rs:10:47
+   |
+10 |         aliases(grey = "gray", grey = "gray", gr = "gray"),
+   |                                               ^^
+
+error: alias "bleu" names "blue", which is not a choice
+  --> tests/ui/choices_aliases_invalid.rs:11:24
+   |
+11 |         aliases(bleu = "blue")
+   |                        ^^^^^^
+
+error: `aliases` on parameter `color` requires literal `choices(...)` without `match_arg`
+  --> tests/ui/choices_aliases_invalid.rs:18:37
+   |
+18 | fn no_choices(#[miniextendr(aliases(grey = "gray"))] color: String) {}
+   |                                     ^^^^
+
+error: alias "grey" names "green", which is not a choice
+  --> tests/ui/choices_aliases_invalid.rs:22:70
+   |
+22 |     #[miniextendr(choices(color = "red, gray"), aliases(color(grey = "green")))]
+   |                                                                      ^^^^^^^

@@ -102,7 +102,7 @@ fn active_setter_precondition_checks(
         syn::punctuated::Punctuated::new();
     inputs.push(syn::FnArg::Typed(value_arg));
 
-    crate::r_class_formatter::build_method_precondition_checks(
+    let mut lines = crate::r_class_formatter::build_method_precondition_checks(
         &inputs,
         &per_param,
         setter.method_attrs.coerce,
@@ -110,7 +110,16 @@ fn active_setter_precondition_checks(
         setter.method_attrs.preconditions,
         impl_preconditions,
         setter.call_attribution().r_check_call(),
-    )
+    );
+    // A choice parameter without a guard reads its option at its choice
+    // check (`CallAttribution::match_arg_lines`), which the binding lacks.
+    if let Some(attrs) = per_param.get("value")
+        && let Some(key) = &attrs.option
+        && attrs.checks.is_empty()
+    {
+        lines.extend(crate::r_wrapper_builder::option_read_lines("value", key));
+    }
+    lines
 }
 
 /// Build class-level `@field` documentation for an R6 active binding.

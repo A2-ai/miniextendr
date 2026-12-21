@@ -342,6 +342,57 @@ error the check raises, word for word: `'mode' should be one of "Fast",
 "Safe", "Debug"`, `'mode' must be of length 1`, `'mode' must be NULL or a
 character vector` (#1767). Only `e$rust_type` tells the two apart.
 
+### Choice from an R option
+
+Use `option = "pkg.mode"` alongside `match_arg` or `choices(...)` to let an
+R option supply an omitted or `NULL` argument. The option belongs to just
+that parameter. This example uses the `Mode` enum above with `Safe` as the
+default when the option is unset.
+
+```rust
+#[miniextendr]
+pub fn select_mode(
+    #[miniextendr(match_arg, option = "pkg.mode", default = "\"Safe\"")] mode: Mode,
+) -> Mode {
+    mode
+}
+```
+
+```r
+local({
+  old <- options(pkg.mode = "De")
+  on.exit(options(old))
+  select_mode()       # "Debug"
+  select_mode(NULL)   # "Debug"
+  select_mode("F")    # "Fast"
+  options(pkg.mode = NULL)
+  select_mode()       # "Safe"
+})
+```
+
+The R formal stays `mode = c("Safe", "Fast", "Debug")`. Any explicit
+non-`NULL` input, including that whole vector, bypasses the option. With
+no option set, the ordinary rules for `NULL` and omission apply, including
+`Option`, `Missing` and `no_default`. An option that selects the only
+choice of a `Missing<T>` parameter supplies a present value.
+
+The option must supply a choice, or choices with `several_ok`. The wrapper
+reads it once, right before it first checks that parameter, so an invalid
+earlier argument is still refused before a later argument is evaluated.
+Factor labels, aliases, prefixes
+and explicit class and NA checks work as for a direct choice. For an
+`Either<T, R>` parameter, pass a value for the other arm explicitly.
+
+If `pkg.mode` is set to `"bad"`, the choice error reads
+`` `options(pkg.mode)` should be one of "Safe", "Fast", "Debug" ``.
+The condition keeps the same classes, call and `param = "mode"` as a
+direct argument error. A custom check message still wins. The generated
+help names `getOption("pkg.mode")` unless you supply your own `@param`.
+
+On a method use `#[miniextendr(match_arg(mode), option(mode = "pkg.mode"))]`
+or combine `option(mode = "pkg.mode")` with `choices(mode = "a, b")`.
+The latter also works on trait implementations.
+
 ### Matching a Raw Argument in the Body
 
 Some arguments are only a choice on some paths: an argument the body hands on
@@ -907,7 +958,44 @@ paint("gre")    # Error: 'color' should be one of "red", "gray", "blue" (or "gre
   "re"` on `Gray` would change what `"re"`, today `"red"`, selects). A prefix
   of its own choice is allowed.
 
-`choices("a", "b")` parameters take no aliases yet (#1873).
+For a literal `choices(...)` list, put `aliases(...)` on the same parameter.
+Each pair maps a spelling to an existing choice. Rust receives the canonical
+string. For example, `paint("grey")`, `paint("light grey")` and `paint("gris")`
+all return `"gray"`.
+
+```rust
+#[miniextendr]
+pub fn paint(
+    #[miniextendr(
+        choices("red", "gray", "blue"),
+        aliases(grey = "gray", "light grey" = "gray"),
+        aliases(gris = "gray", listed = false)
+    )]
+    color: String,
+) -> String {
+    color
+}
+```
+
+Write a spelling as an identifier or a quoted string. Quote `"listed"`
+when it is a spelling. The flag `listed = false` applies to its own
+`aliases(...)` group. Errors list aliases in choice order and then in
+declaration order within each choice. The compiler checks the same rules as
+for enums and rejects unknown targets. Prefixes, formals and generated help
+still use only the canonical choices.
+
+On an inherent or trait method, name the parameter inside `aliases(...)`.
+Use the same form with `choices_several_ok` to match each element.
+
+```rust
+#[miniextendr(
+    choices(color = "red, gray, blue"),
+    aliases(color(grey = "gray"))
+)]
+pub fn paint(&self, color: String) -> String {
+    color
+}
+```
 
 ### Via `#[miniextendr]`
 

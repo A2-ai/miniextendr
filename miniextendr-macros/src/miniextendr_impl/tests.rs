@@ -6315,6 +6315,162 @@ fn method_no_default_choice_text_drops_the_omission_note() {
     assert!(wrapper.contains("function(color)"), "{wrapper}");
 }
 
+#[test]
+fn method_aliases_follow_their_named_literal_parameters() {
+    let item = syn::parse_quote! {
+        impl Picker {
+            pub fn new() -> Self { unimplemented!() }
+            #[miniextendr(
+                aliases(level(middle = "mid"), colors(grey = "gray", listed = false)),
+                choices_several_ok(colors = "red, gray"),
+                choices(level = "low, mid")
+            )]
+            pub fn pick(&self, level: String, colors: Vec<String>) {}
+        }
+    };
+    let wrapper = generate_env_r_wrapper(&parse_impl(ClassSystem::Env, item));
+    assert!(
+        wrapper.contains(
+            r#"aliases = base::c("middle" = "mid"), listed = " (or \"middle\" for \"mid\")""#
+        ),
+        "{wrapper}"
+    );
+    assert!(
+        wrapper.contains(r#"aliases = base::c("grey" = "gray"))"#),
+        "{wrapper}"
+    );
+}
+
+#[test]
+fn method_choice_options_require_a_real_choice_parameter() {
+    for (attr, expected) in [
+        (
+            quote::quote!(aliases(other(middle = "mid"))),
+            "non-existent parameter `other`",
+        ),
+        (
+            quote::quote!(aliases(level(middle = "mid"))),
+            "requires literal `choices(...)`",
+        ),
+        (
+            quote::quote!(
+                match_arg(level),
+                choices(level = "low, mid"),
+                aliases(level(middle = "mid"))
+            ),
+            "without `match_arg`",
+        ),
+        (
+            quote::quote!(choices(level = "low, mid"), aliases(level(middle = "high"))),
+            "not a choice",
+        ),
+        (
+            quote::quote!(option(other = "pkg.level")),
+            "non-existent parameter `other`",
+        ),
+        (
+            quote::quote!(option(level = "pkg.level")),
+            "requires `match_arg` or `choices(...)`",
+        ),
+        (
+            quote::quote!(
+                choices(level = "low, high"),
+                option(level = "a", level = "b")
+            ),
+            "only one R option",
+        ),
+    ] {
+        let item = syn::parse_quote! {
+            impl Picker {
+                #[miniextendr(#attr)]
+                pub fn pick(&self, level: String) {}
+            }
+        };
+        let err = ParsedImpl::parse(default_impl_attrs(ClassSystem::Env), item).unwrap_err();
+        assert!(err.to_string().contains(expected), "{err}");
+    }
+}
+
+/// A method reads an option where a standalone wrapper does: in front of the
+/// parameter's first explicit guard, or of its own choice check when it has
+/// no guard, so `level` is refused before `tint` is evaluated (#2254).
+#[test]
+fn method_option_is_read_at_its_parameters_first_check() {
+    let item_impl: syn::ItemImpl = syn::parse_quote! {
+        impl Picker {
+            pub fn new() -> Self { unimplemented!() }
+            #[miniextendr(
+                choices(level = "low, high", tint = "light, dark"),
+                option(level = "pkg.level", tint = "pkg.tint"),
+                no_na(level)
+            )]
+            pub fn pick(&self, level: String, tint: Option<String>) -> String { unimplemented!() }
+        }
+    };
+    let parsed = parse_impl(ClassSystem::Env, item_impl);
+    let wrapper = generate_env_r_wrapper(&parsed);
+    let lines: Vec<&str> = wrapper.lines().map(str::trim_start).collect();
+    let position = |prefix: &str| {
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].starts_with(prefix))
+            .collect();
+        assert_eq!(found.len(), 1, "`{prefix}` in:\n{wrapper}");
+        found[0]
+    };
+    for (param, first_check) in [
+        ("level", "if (!isTRUE(!anyNA(level)))"),
+        ("tint", "if (!is.null(.mx_option_tint) || "),
+    ] {
+        let label = position(&format!(".mx_option_{param} <- if (!is.null(.mx_option)) "));
+        assert_eq!(
+            position(&format!(
+                ".mx_option <- if (missing({param}) || is.null({param})) base::getOption("
+            )),
+            label - 1,
+            "{wrapper}"
+        );
+        assert_eq!(position(first_check), label + 1, "{wrapper}");
+    }
+    assert!(
+        position("level <- .miniextendr_match_arg(level, ")
+            < position(".mx_option <- if (missing(tint) "),
+        "{wrapper}"
+    );
+}
+
+/// The setter branch of an R6 active binding has the setter's guards but no
+/// choice check, so the option of a parameter without a guard is read there,
+/// once, before the `.Call()`.
+#[test]
+fn r6_active_binding_setter_reads_its_choice_option() {
+    let item_impl: syn::ItemImpl = syn::parse_quote! {
+        impl Gauge {
+            pub fn new() -> Self { unimplemented!() }
+            #[miniextendr(r6(active))]
+            pub fn level(&self) -> String { unimplemented!() }
+            #[miniextendr(
+                r6(setter, prop = "level"),
+                choices(level = "low, high"),
+                option(level = "pkg.level")
+            )]
+            pub fn set_level(&mut self, level: String) { unimplemented!() }
+        }
+    };
+    let parsed = parse_impl(ClassSystem::R6, item_impl);
+    let wrapper = generate_r6_r_wrapper(&parsed);
+    let active = wrapper
+        .split("$set(\"active\"")
+        .nth(1)
+        .expect("wrapper must contain an active binding $set call");
+    let read = ".mx_option <- if (missing(value) || is.null(value)) base::getOption(\"pkg.level\")\n\
+                \x20   .mx_option_value <- if (!is.null(.mx_option)) ";
+    assert_eq!(active.matches(read).count(), 1, "{active}");
+    assert!(
+        active.find(read) < active.find(".val <- .Call(C_miniextendr_macros_Gauge__set_level"),
+        "{active}"
+    );
+}
+
 /// The method-level `no_default(p)` is refused where it cannot apply (#1828):
 /// on a parameter that is no choice, with a `defaults(p = ...)`, and on a
 /// name that is no parameter. Each message names the parameter.
