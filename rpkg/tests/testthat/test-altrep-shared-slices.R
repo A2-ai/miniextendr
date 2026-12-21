@@ -67,3 +67,46 @@ test_that("shared slices survive writes and copies under gctorture", {
   expect_identical(i, 1:3)
   expect_identical(j, c(1L, 2L, 30L))
 })
+
+# Derived snapshots share the Rust source, never the R write target.
+test_that("snapshot assignment preserves the RHS and sort does not change its input", {
+  for (make in list(miniextendr:::altrep_roll_snapshot, miniextendr:::altrep_score_snapshot)) {
+    for (expose in c(FALSE, TRUE)) {
+      x <- make()
+      expect_true(is_altrep(x))
+      if (expose) invisible(altrep_sexp_materialize_int(x))
+      x[3:1] <- x
+      expect_identical(x, 3:1)
+      expect_identical(sort.int(x, method = "quick"), 1:3)
+      expect_identical(x, 3:1)
+
+      x <- make()
+      if (expose) invisible(altrep_sexp_materialize_int(x))
+      y <- x
+      names(y) <- letters[1:3]
+      expect_true(is_altrep(y))
+      x[3:1] <- y
+      expect_identical(x, 3:1)
+      expect_identical(y, c(a = 1L, b = 2L, c = 3L))
+      y[1L] <- 99L
+      expect_identical(x, 3:1)
+      expect_identical(unserialize(serialize(y, NULL)), c(a = 99L, b = 2L, c = 3L))
+    }
+  }
+})
+
+test_that("string snapshot copies isolate writes even with a partial cache", {
+  x <- miniextendr:::altrep_word_snapshot()
+  expect_identical(x[[1L]], "a")
+  y <- x
+  y[2L] <- NA_character_
+  x[3:1] <- x
+  expect_identical(x, c("c", "b", "a"))
+  expect_identical(y, c("a", NA_character_, "c"))
+})
+
+test_that("a snapshot roots its source and private cache under gctorture", {
+  skip_gc_stress_if_disabled()
+  x <- with_gc_torture(miniextendr:::gc_stress_altrep_snapshot())
+  expect_identical(x, c("a", NA_character_, "c"))
+})

@@ -1,9 +1,10 @@
 //! ALTREP vectors read from a slice field: what `#[derive(Altrep)]` builds.
 //!
 //! `#[derive(Altrep)]` on a struct with one array, `Vec<T>`, `Box<[T]>` or
-//! `&'static [T]` field implements [`AltrepSlice`] for it: the struct names the
-//! slice and its element type. Everything else comes from the impls here, one
-//! per ALTREP trait, chosen by the element's [`AltrepElement::Family`]:
+//! `&'static [T]` field, or an `Rc`/`Arc` slice or vector, implements
+//! [`AltrepSlice`] for it: the struct names the slice and its element type.
+//! Everything else comes from the impls here, one per ALTREP trait, chosen
+//! by the element's [`AltrepElement::Family`]:
 //!
 //! | Element | R vector | `Family` |
 //! |---|---|---|
@@ -23,7 +24,8 @@
 //! A native element (`AltrepElement::NATIVE`) lets R read the slice in place.
 //! R writes through the pointer when the slice is owned; a `&'static [T]`
 //! field is copied into an R vector (the class's data2) before R writes, so
-//! the borrowed data is never written.
+//! the borrowed data is never written. For a shared snapshot even a read-only
+//! pointer request creates a private R cache: no pointer aliases the producer.
 
 use crate::altrep::RBase;
 use crate::altrep_data::{
@@ -47,6 +49,11 @@ use crate::{RLogical, RNativeType, Rcomplex, SEXP};
 pub trait AltrepSlice: TypedExternal + Sized {
     /// The element type; its [`AltrepElement::Family`] picks the R vector type.
     type Element: AltrepElement;
+
+    /// Immutable shared storage. Element and region reads use the source;
+    /// the first pointer request (even read-only) publishes a private R cache.
+    /// Duplicates share only the source and copy any existing cache.
+    const SNAPSHOT: bool = false;
 
     /// The elements.
     fn altrep_slice(&self) -> &[Self::Element];
@@ -170,7 +177,7 @@ where
         if let Some(ptr) = crate::altrep_data::cached_numeric_dataptr::<S>(x, writable) {
             return ptr;
         }
-        if <T::Element as AltrepElement>::NATIVE {
+        if !T::SNAPSHOT && <T::Element as AltrepElement>::NATIVE {
             if !writable {
                 // R reads only: the shared borrow serves an owned and a
                 // borrowed slice alike.
@@ -202,7 +209,7 @@ where
         if let Some(data2) = crate::altrep_data::materialized_altrep_data2(x) {
             return crate::sys::DATAPTR_RO(data2);
         }
-        if <T::Element as AltrepElement>::NATIVE {
+        if !T::SNAPSHOT && <T::Element as AltrepElement>::NATIVE {
             return T::with_altrep_data(x, |data| data.altrep_slice().as_ptr().cast());
         }
         core::ptr::null()
@@ -438,7 +445,13 @@ where
 
 // region: Low-level traits
 
-crate::__impl_altrep_base!({T} T {T: AltrepSlice}, RUnwind);
+crate::__impl_altrep_base!({T} T {T: AltrepSlice}, RUnwind, extra = {
+    const HAS_DUPLICATE: bool = T::SNAPSHOT;
+    fn duplicate(x: SEXP, _deep: bool) -> SEXP {
+        // R registers this hook only for immutable snapshot fields.
+        unsafe { crate::altrep_impl::duplicate_altrep_snapshot(x) }
+    }
+});
 
 impl<T: AltrepSlice> crate::altrep_traits::AltVec for T {
     const HAS_DATAPTR: bool = true;

@@ -131,3 +131,11 @@ fn explicit_class_name_rejects_an_interior_nul() {
     .unwrap_err();
     assert!(err.to_string().contains("NUL"), "{err}");
 }
+
+#[test]
+fn snapshot_owners_expose_only_read_access() {
+    let out = expand(quote! { struct Rolls(std::rc::Rc<Vec<i32>>); }).unwrap();
+    assert!(has(&out, quote! { const SNAPSHOT: bool = true; }));
+    assert!(out.contains("RollsRef"));
+    assert!(!out.contains("RollsMut"));
+}

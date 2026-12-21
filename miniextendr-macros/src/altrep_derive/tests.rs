@@ -256,3 +256,11 @@ fn list_takes_generics_but_no_slice_field() {
     );
     assert!(err.contains("not supported for AltrepList"), "{err}");
 }
+
+#[test]
+fn a_shared_slice_never_exposes_a_native_pointer_or_mutable_accessor() {
+    let out = expand(derive_altrep_integer, quote! { struct Scores(Arc<[i32]>); }).unwrap();
+    assert!(out.contains("duplicate_altrep_snapshot"));
+    assert!(out.contains("__impl_altvec_materializing_dataptr"));
+    assert!(!out.contains("ScoresMut"));
+}

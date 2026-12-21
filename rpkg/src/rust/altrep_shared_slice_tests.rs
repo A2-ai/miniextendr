@@ -44,3 +44,39 @@ pub fn shared_slice_logicals() -> Altrep<Arc<[bool]>> {
     Altrep(Arc::from([true, false]))
 }
 // endregion
+
+// region: Snapshot fields
+
+/// A generation of a growable Rust vector. Only the producer can resize it.
+#[derive(Altrep)]
+pub struct RollSnapshot(Rc<Vec<i32>>);
+
+/// Snapshot a generation, then grow and drop the producer before R reads it.
+#[miniextendr(noexport)]
+pub fn altrep_roll_snapshot() -> RollSnapshot {
+    let mut rolls = Rc::new(vec![1, 2, 3]);
+    let snapshot = RollSnapshot(Rc::clone(&rolls));
+    Rc::make_mut(&mut rolls).push(4);
+    snapshot
+}
+
+/// Family derives use the same snapshot policy as the bare derive.
+#[derive(miniextendr_api::AltrepInteger)]
+pub struct ScoreSnapshot(Arc<[i32]>);
+
+/// Three scores backed by an immutable shared slice.
+#[miniextendr(noexport)]
+pub fn altrep_score_snapshot() -> ScoreSnapshot {
+    ScoreSnapshot(Arc::from([1, 2, 3]))
+}
+
+/// A snapshot with a lazily filled R string cache.
+#[derive(Altrep)]
+pub struct WordSnapshot(Arc<Vec<String>>);
+
+/// Three strings shared until R requests individual elements or a pointer.
+#[miniextendr(noexport)]
+pub fn altrep_word_snapshot() -> WordSnapshot {
+    WordSnapshot(Arc::new(vec!["a".into(), "b".into(), "c".into()]))
+}
+// endregion
