@@ -392,15 +392,13 @@ serialization use it, and the Rust data stays as it was. So under
 original unchanged, and a list or string saved after a write restores as an
 ordinary vector holding the written values.
 
-There is no derive option that returns the original object from `Duplicate`.
-R's `DuplicateEX` then leaves the attributes alone, so every copy R makes is
-the same SEXP: `y[1] <- 0L` writes into `x`, `names(y) <- ...` and
-`class(y) <- ...` rename and reclass `x`, `as.vector(y)` strips `x`'s names,
-and a function that modifies its argument modifies the caller's vector. A
-hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
-`tests/it/altrep_assignment.rs` does, but it gives up R's value semantics. A live
-view that keeps attributes per copy is tracked in
-[#2051](https://github.com/A2-ai/miniextendr/issues/2051).
+With `#[altrep(duplicate = "shared")]`, R still duplicates the **header**,
+but not the **elements**. Each header keeps its own attributes, while every
+header refers to the same Rust owner and lazy R cache. This is an explicit
+opt-out from R's usual copy-on-modify behavior, even for deep duplicates.
+A function that writes an element can change its caller's vector. Use it
+only when that is part of the class's contract. See
+[Duplicate - Custom Object Duplication](#duplicate-custom-object-duplication).
 
 `AltrepBuffer<T>` is a native owner that can grow after R has a pointer to
 it. Return `Altrep(AltrepBuffer::new(values))` for `i32`, `f64`, `u8`,
@@ -1715,43 +1713,44 @@ impl Altrep for MyData {
 
 ### Duplicate - Custom Object Duplication
 
-The `duplicate()` and `duplicate_ex()` methods customize how R duplicates your ALTREP object when copy-on-write semantics require it.
+R can request a duplicate before replacing an element or changing attributes.
+The class decides what to share. For a live view, no `Clone` is required:
 
+<!-- docs-examples-check -->
 ```rust
-impl Altrep for LazyWithCache {
-    const HAS_DUPLICATE: bool = true;
+use miniextendr_api::AltrepInteger;
 
-    fn duplicate(x: SEXP, deep: bool) -> SEXP {
-        let handle = unsafe { altrep_data1_as::<LazyWithCache>(x) }?;
-        let data = handle.borrow();
-
-        if deep {
-            // Deep copy: clone cached data too
-            let new_data = LazyWithCache {
-                params: data.params.clone(),
-                cache: RefCell::new(data.cache.borrow().clone()),
-            };
-            new_data.into_sexp()
-        } else {
-            // Shallow copy: share cache (default R behavior)
-            x  // Return self
-        }
-    }
-}
+#[derive(AltrepInteger)]
+#[altrep(duplicate = "shared")]
+pub struct LiveInts(Vec<i32>);
 ```
 
-**When to use**:
-- Controlling what gets copied (cache vs params)
-- Optimizing duplication for large cached data
-- Implementing copy-on-write semantics
-- Sharing immutable state across copies
+Given `x` returned from `LiveInts(vec![10, 20])`:
 
-**When to skip**:
-- Default R duplication is correct
-- No shared mutable state
-- No expensive cached data
+```r
+y <- x
+y[1L] <- 99L
+names(y) <- c("a", "b")
+stopifnot(x[[1L]] == 99L, is.null(names(x)))
+```
 
-**Note**: `duplicate_ex()` is the newer extended version - prefer it over `duplicate()` if implementing both.
+The `Duplicate` hook creates a fresh ALTREP header for both shallow and deep
+duplicates. R's [default `DuplicateEX`](https://github.com/r-devel/r-svn/blob/dcf54523d4f2d46295d3e817753b65da1de68928/src/main/altrep.c#L740-L761)
+then copies attributes and object flags. Returning the original SEXP instead
+would also share names, dimensions and class. Implement `duplicate_ex()`
+yourself only if you need to handle those attributes too.
+
+Shared headers point to **one** data1 external pointer, including its borrow
+checks, sidecars and finalizer. A direct pointer still belongs to that owner;
+duplication does not invalidate it or make resizing safe. Keep the length
+fixed if any view has length-dependent attributes. For materializing classes,
+the first duplicate puts the cache in a shared data2 cell. That preserves
+partial string caches and shares later writes even if neither view has yet
+materialized. As usual, writes to an R cache do not edit the Rust source.
+
+This policy applies to duplication, not every R operation. Coercion, extension
+or subsetting may produce an independent vector. Serialization saves each
+view's current values, not the live connection between views.
 
 ### Coerce - Custom Type Conversion
 

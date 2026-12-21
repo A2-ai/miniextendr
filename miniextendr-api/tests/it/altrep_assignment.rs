@@ -8,12 +8,10 @@ use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{IntoR, SEXP, SexpExt, TryFromSexp};
 use std::borrow::Cow;
 
-// The duplicate policy is essential: R can duplicate before entering a
-// replacement function. Its default would materialize an ordinary R vector.
-// The live view's hand-written Duplicate returns the same object; the derive
-// offers only the value-semantics `duplicate = "clone"` policy.
+// A replacement can prompt R to duplicate before entering the setter. Both
+// policies keep the class but only the live view shares its owner's storage.
 #[derive(miniextendr_api::AltrepInteger)]
-#[altrep(manual, no_lowlevel, class = "AssignmentLiveVec")]
+#[altrep(manual, dataptr, duplicate = "shared", class = "AssignmentLiveVec")]
 struct LiveVec(miniextendr_api::AltrepBuffer<i32>);
 
 #[derive(Clone, miniextendr_api::AltrepInteger)]
@@ -36,10 +34,6 @@ macro_rules! direct_integer_view {
 }
 direct_integer_view!(LiveVec);
 direct_integer_view!(CowVec);
-miniextendr_api::__impl_altvec_dataptr!(LiveVec, i32);
-miniextendr_api::__impl_altinteger_methods!(LiveVec);
-miniextendr_api::impl_inferbase_integer!(LiveVec);
-
 impl miniextendr_api::altrep_data::AltrepDataptr<i32> for LiveVec {
     fn dataptr(&mut self, _: bool) -> Option<*mut i32> {
         miniextendr_api::altrep_data::AltrepDataptr::dataptr(&mut self.0, true)
@@ -56,21 +50,6 @@ impl miniextendr_api::altrep_data::AltrepDataptr<i32> for CowVec {
         Some(self.0.as_ptr())
     }
 }
-impl Altrep for LiveVec {
-    fn length(x: SEXP) -> miniextendr_api::R_xlen_t {
-        unsafe {
-            Self::with_altrep_data(x, |data| data.0.len())
-                .try_into()
-                .unwrap()
-        }
-    }
-    const HAS_DUPLICATE: bool = true;
-    fn duplicate(x: SEXP, _: bool) -> SEXP {
-        // Explicit reference semantics: aliases observe the same owner's growth.
-        x
-    }
-}
-
 // Test-only .Call callbacks. Typed accessors validate the object as generated
 // entry points do; a regression that materializes it must fail, not cast an
 // ordinary vector's header as ALTREP data1.
@@ -152,6 +131,33 @@ fn replacement_function_refreshes_a_live_vec_after_capacity_growth() {
         // The old allocation survives the shared owner's edit boundary.
         assert_ne!(old_ptr, current_ptr);
         assert_eq!(*old_ptr.cast::<i32>(), 10);
+    });
+}
+
+#[test]
+fn shared_duplicate_keeps_one_owner_and_pointer_but_separates_attributes() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(LiveVec(vec![10_i32, 20].into()).into_sexp());
+        let old = <LiveVec as AltVec>::dataptr(x.get(), false);
+        let env = assignment_env(x.get(), grow_live_vec);
+        r_eval_str(
+            "y <- x; y[1L] <- 99L;
+             stopifnot(x[[1L]] == 99L);
+             names(y) <- c('a', 'b'); class(y) <- 'view';
+             stopifnot(is.null(names(x)), !is.object(x),
+                       identical(names(y), c('a', 'b')), inherits(y, 'view'))",
+            env.get(),
+        )
+        .unwrap();
+        let y = OwnedProtect::new(r_eval_str("y", env.get()).unwrap());
+        assert_ne!(x.get(), y.get());
+        assert_eq!(x.get().altrep_data1_raw(), y.get().altrep_data1_raw());
+        assert_eq!(old, <LiveVec as AltVec>::dataptr(y.get(), false));
+        assert_eq!(*old.cast::<i32>(), 99);
+        let z = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(y.get()));
+        assert_ne!(z.get(), y.get());
+        assert_eq!(z.get().altrep_data1_raw(), x.get().altrep_data1_raw());
+        assert_eq!(z.get().altrep_data2_raw(), x.get().altrep_data2_raw());
     });
 }
 

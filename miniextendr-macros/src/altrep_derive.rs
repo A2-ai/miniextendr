@@ -279,6 +279,7 @@ struct AltrepFamilyConfig<'a> {
 /// | `dataptr` | Flag | Enable `Dataptr` method registration, allowing R to get a direct pointer to the underlying data. Mutually exclusive with `subset`. Not supported for List. |
 /// | `serialize` | Flag | Enable `Serialized_state` and `Unserialize` method registration for ALTREP serialization support. Not on generic structs (#2364). |
 /// | `duplicate = "clone"` | String | Keep ALTREP on duplication: clone the owner (requires `Clone`) and copy the R cache. Omission retains R's default, which materializes an ordinary vector. |
+/// | `duplicate = "shared"` | String | Share the owner and element writes across distinct ALTREP headers, keeping attributes separate. |
 /// | `subset` | Flag | Enable `Extract_subset` method registration. Mutually exclusive with `dataptr`. Supported on all atomic families. Not supported for List. |
 /// | `unsafe` | Flag | Set native-read guard to `Unsafe` for trivial native reads. Allocating bridges stay protected. |
 /// | `rust_unwind` | Flag | Set native-read guard to `RustUnwind` -- `catch_unwind` only; reads must not call fallible R APIs. |
@@ -364,10 +365,10 @@ impl AltrepAttrs {
                         return Err(meta.error("duplicate `duplicate` policy"));
                     }
                     let policy: syn::LitStr = meta.value()?.parse()?;
-                    if policy.value() != "clone" {
+                    if !matches!(policy.value().as_str(), "clone" | "shared") {
                         return Err(syn::Error::new(
                             policy.span(),
-                            "duplicate policy must be `clone`",
+                            "duplicate policy must be `clone` or `shared`",
                         ));
                     }
                     duplicate = Some(policy);
@@ -490,14 +491,19 @@ impl AltrepAttrs {
     /// Extra methods in the existing base impl; R's DuplicateEX still copies
     /// attributes and object flags around this Duplicate hook.
     fn duplicate_methods(&self) -> TokenStream {
-        if self.duplicate.is_none() {
+        let Some(policy) = &self.duplicate else {
             return quote! {};
-        }
+        };
+        let hook = if policy.value() == "shared" {
+            quote! { ::miniextendr_api::altrep_impl::share_altrep_owner }
+        } else {
+            quote! { ::miniextendr_api::altrep_impl::duplicate_altrep_owner }
+        };
         quote! {
             , extra = {
                 const HAS_DUPLICATE: bool = true;
                 fn duplicate(x: ::miniextendr_api::SEXP, _deep: bool) -> ::miniextendr_api::SEXP {
-                    unsafe { ::miniextendr_api::altrep_impl::duplicate_altrep_owner::<Self>(x) }
+                    unsafe { #hook::<Self>(x) }
                 }
             }
         }

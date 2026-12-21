@@ -3957,10 +3957,15 @@ fn test_derive_altrep_clone_duplicate_composes_and_is_opt_in() {
     assert!(cloned.contains("duplicate_altrep_owner"));
     assert!(cloned.contains("with_serialize"));
     assert!(cloned.contains("HAS_DUPLICATE"));
-    // Returning the same object from Duplicate would let an alias's element
-    // and attribute edits reach the original, so there is no "shared" policy.
+    let shared = crate::altrep_derive::derive_altrep_integer(input(
+        quote::quote! { duplicate = "shared", serialize },
+    ))
+    .unwrap()
+    .to_string();
+    assert!(shared.contains("share_altrep_owner"));
+    assert!(shared.contains("HAS_DUPLICATE"));
     for options in [
-        quote::quote! { duplicate = "shared" },
+        quote::quote! { duplicate = "shared", no_lowlevel },
         quote::quote! { duplicate = "unknown" },
         quote::quote! { duplicate = "clone", no_lowlevel },
         quote::quote! { duplicate = "clone", duplicate = "clone" },

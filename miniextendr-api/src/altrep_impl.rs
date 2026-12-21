@@ -45,6 +45,30 @@ where
     }
 }
 
+/// Make another ALTREP header for the same owner and lazy cache. R's default
+/// `DuplicateEX` installs the new header's attributes after we return.
+///
+/// # Safety
+/// `x` must be a rooted ALTREP of `T` using the bridge's data2 convention,
+/// on R's thread. The owner must keep exposed storage alive across edits.
+#[doc(hidden)]
+pub unsafe fn share_altrep_owner<T: crate::altrep::RegisterAltrep>(x: crate::SEXP) -> crate::SEXP {
+    use crate::{PairListExt, SEXP, SEXPTYPE, SexpExt};
+
+    unsafe {
+        // Sharing data1 itself also shares its borrow checks, sidecars and
+        // single finalizer. A pairlist cell (never a vector cache) lets both
+        // headers see a cache first allocated *after* duplication.
+        let mut cell = x.altrep_data2_raw();
+        if cell.type_of() != SEXPTYPE::LISTSXP {
+            cell = cell.cons(SEXP::nil());
+            // No allocation before x roots the new cell.
+            x.set_altrep_data2(cell);
+        }
+        T::get_or_init_class().new_altrep_unchecked(x.altrep_data1_raw(), cell)
+    }
+}
+
 // region: Checked string-to-CHARSXP helper
 
 /// Create a CHARSXP from a Rust string, with checked length conversion.
@@ -82,17 +106,13 @@ pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
 /// `x` must be a live ALTSTRING using the bridge's data2 convention, on R's
 /// main thread.
 unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
-    use crate::SexpExt;
-    use crate::altrep_ext::AltrepSexpExt;
-
-    let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
-    if !data2.is_null_ptr() && data2.type_of() == crate::SEXPTYPE::STRSXP {
+    if let Some(data2) = unsafe { crate::altrep_data::materialized_altrep_data2(x) } {
         return data2;
     }
     unsafe {
         let cache = new_altstring_cache(n);
         // Attaching the cache allocates nothing, so it needs no protection.
-        AltrepSexpExt::set_altrep_data2(&x, cache);
+        crate::altrep_data::install_altrep_cache(x, cache);
         cache
     }
 }
@@ -325,7 +345,7 @@ where
                 for j in 0..n {
                     values.get().set_vector_elt(j, T::elt(x, j));
                 }
-                crate::altrep_ext::AltrepSexpExt::set_altrep_data2(&x, values.get());
+                crate::altrep_data::install_altrep_cache(x, values.get());
                 values.get()
             }
         };

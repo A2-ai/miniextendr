@@ -86,6 +86,84 @@ pub fn altrep_cloned_strings(values: Vec<Option<String>>) -> ClonedStrings {
 }
 // endregion
 
+// region: duplicate = "shared"
+
+/// R writes through the native pointer shared by every header.
+#[derive(miniextendr_api::AltrepInteger)]
+#[altrep(duplicate = "shared", serialize, class = "OwnershipSharedInts")]
+pub struct SharedInts(Vec<i32>);
+
+impl AltrepSerialize for SharedInts {
+    fn serialized_state(&self) -> SEXP {
+        self.0.clone().into_sexp()
+    }
+
+    fn unserialize(state: SEXP) -> Option<Self> {
+        use miniextendr_api::TryFromSexp;
+        Vec::<i32>::try_from_sexp(state).ok().map(Self)
+    }
+}
+
+/// An integer vector shared across duplicates, with a native pointer.
+#[miniextendr(noexport)]
+pub fn altrep_shared_ints(values: Vec<i32>) -> SharedInts {
+    SharedInts(values)
+}
+
+/// A constant vector whose first pointer request creates a shared R cache.
+#[derive(miniextendr_api::AltrepInteger)]
+#[altrep(
+    len = "len",
+    elt = "value",
+    duplicate = "shared",
+    class = "OwnershipSharedConstant"
+)]
+pub struct SharedConstant {
+    len: usize,
+    value: i32,
+}
+
+/// A constant integer vector shared across duplicates.
+#[miniextendr(noexport)]
+pub fn altrep_shared_constant(len: usize, value: i32) -> SharedConstant {
+    SharedConstant { len, value }
+}
+
+/// A string vector with a shared, possibly partial, element cache.
+#[derive(miniextendr_api::AltrepString)]
+#[altrep(duplicate = "shared", class = "OwnershipSharedStrings")]
+pub struct SharedStrings(Vec<String>);
+
+/// A string vector shared across duplicates.
+#[miniextendr(noexport)]
+pub fn altrep_shared_strings(values: Vec<String>) -> SharedStrings {
+    SharedStrings(values)
+}
+
+/// A list that first allocates its shared cache on a write.
+#[derive(miniextendr_api::AltrepList)]
+#[altrep(manual, duplicate = "shared", class = "OwnershipSharedList")]
+pub struct SharedList(Vec<i32>);
+
+impl AltrepLen for SharedList {
+    fn altrep_len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl AltListData for SharedList {
+    fn elt(&self, i: usize) -> SEXP {
+        self.0[i].into_sexp()
+    }
+}
+
+/// A list of scalar integers shared across duplicates.
+#[miniextendr(noexport)]
+pub fn altrep_shared_list(values: Vec<i32>) -> SharedList {
+    SharedList(values)
+}
+// endregion
+
 // region: AltrepBuffer
 
 /// A native integer buffer ALTREP.

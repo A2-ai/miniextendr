@@ -3046,6 +3046,8 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// - `#[altrep(subset)]` registers `Extract_subset`. Choose either `subset` or `dataptr`.
 /// - `#[altrep(duplicate = "clone")]` keeps a duplicate ALTREP by cloning its `Clone` owner
 ///   and copying its R cache. This requires the generated low-level traits.
+/// - `#[altrep(duplicate = "shared")]` shares the owner and element writes, not
+///   attributes. This opts out of R's value semantics even for deep copies.
 /// - `#[altrep(r_unwind)]` (default) guards native reads against Rust panics and R longjmps.
 ///   `rust_unwind` catches Rust panics only. `unsafe` requires reads that neither panic nor
 ///   call a fallible R API. Allocating bridge callbacks always use `r_unwind`.
