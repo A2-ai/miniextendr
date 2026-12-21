@@ -106,17 +106,36 @@ pub fn altrep_buffer_logicals(values: Vec<RLogical>) -> Altrep<AltrepBuffer<RLog
     Altrep(AltrepBuffer::new(values))
 }
 
-/// Append to an integer buffer ALTREP in place and return it.
-#[miniextendr(noexport)]
-pub fn altrep_buffer_extend(x: SEXP, values: Vec<i32>) -> SEXP {
+fn integer_buffer(x: SEXP) -> miniextendr_api::ExternalPtr<AltrepBuffer<i32>> {
     let class = <AltrepBuffer<i32> as RegisterAltrep>::get_or_init_class();
     assert!(
         x.is_altrep() && unsafe { class.inherits(x) },
         "not an integer buffer ALTREP"
     );
-    let buffer = unsafe { miniextendr_api::altrep_data1_as::<AltrepBuffer<i32>>(x) }
-        .expect("integer buffer owner");
-    buffer.borrow_mut().edit(|current| current.extend(values));
+    unsafe { miniextendr_api::altrep_data1_as(x) }.expect("integer buffer owner")
+}
+
+/// Append to a new integer buffer, leaving the input unchanged.
+#[miniextendr(noexport)]
+pub fn altrep_buffer_extend_copy(x: SEXP, values: Vec<i32>) -> Altrep<AltrepBuffer<i32>> {
+    Altrep(
+        integer_buffer(x)
+            .borrow()
+            .edit_copy(|current| current.extend(values)),
+    )
+}
+
+/// Append to an integer buffer in place for all aliases of the input.
+#[miniextendr(noexport)]
+pub fn altrep_buffer_extend_in_place(x: SEXP, values: Vec<i32>) -> SEXP {
+    let buffer = integer_buffer(x);
+    assert!(
+        !x.has_attributes(),
+        "cannot resize an attributed buffer in place"
+    );
+    buffer
+        .borrow_mut()
+        .edit_in_place(|current| current.extend(values));
     x
 }
 // endregion

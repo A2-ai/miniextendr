@@ -402,34 +402,39 @@ hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
 view that keeps attributes per copy is tracked in
 [#2051](https://github.com/A2-ai/miniextendr/issues/2051).
 
-`AltrepBuffer<T>` is a native owner that can grow after R has a pointer to
-it. Return `Altrep(AltrepBuffer::new(values))` for `i32`, `f64`, `u8`,
-`Rcomplex` or `RLogical`. Its `edit(|vec| ...)` method gives the closure the
-`Vec`. Once R has requested a pointer, an edit first clones the values and
-by default keeps the old `Vec` until the owner is dropped. Its pointer stays
-valid and later callbacks read the edited values. Edits before exposure
-reuse the allocation. The built-in buffer classes clone on R duplication and
-serialize the current values. A custom class can delegate its native data
-traits to the buffer and pick its own duplication policy.
+`AltrepBuffer<T>` is a growable native owner. Return
+`Altrep(AltrepBuffer::new(values))` for `i32`, `f64`, `u8`, `Rcomplex` or
+`RLogical`. The built-in classes clone on R duplication and serialize the
+current values. How you edit a buffer is a separate choice:
 
-Every binding of the same R object sees an in-place edit. R can keep a
-pointer to any earlier version and gives no notice when it stops using it.
-Alternating pointer requests and edits therefore keeps one allocation per
-round ([#2052](https://github.com/A2-ai/miniextendr/issues/2052)).
-
-For repeated updates, return a fresh ALTREP object and reassign the result
-in R. Cloning the buffer copies just the current values, including R's
-writes. Earlier objects can be collected once their owners let them go.
-
+<!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{Altrep, AltrepBuffer};
 
 fn appended(source: &AltrepBuffer<i32>, value: i32) -> Altrep<AltrepBuffer<i32>> {
-    let mut next = source.clone();
-    next.edit(|v| v.push(value));
-    Altrep(next)
+    Altrep(source.edit_copy(|v| v.push(value)))
+}
+
+fn append_in_place(source: &mut AltrepBuffer<i32>, value: i32) {
+    source.edit_in_place(|v| v.push(value));
 }
 ```
+
+**For repeated updates, use `edit_copy` and reassign the result in R.**
+It always copies the current values, including R's writes, but none of the
+previous allocations. Returning a fresh ALTREP leaves aliases unchanged and
+lets R collect the old object when its last reference is gone. The new
+object does not inherit R attributes. Set any needed attributes to match
+its new length.
+
+**Use `edit_in_place` only when every binding of the same object should
+see the change.** This does not share writes across R duplicates. Before
+pointer exposure the edit can reuse the allocation. After exposure it
+copies the current values and retains the old allocation. R gives no notice
+when a pointer expires, so alternating pointer requests and in-place edits
+keeps one allocation per round until the owner is dropped
+([#2052](https://github.com/A2-ai/miniextendr/issues/2052)). Do not resize
+in place if it would invalidate names, dimensions or other attributes.
 
 A native owner that controls **all** pointer users can call
 `unsafe { buffer.release_exposed() }` after the last use of every old and
@@ -447,16 +452,15 @@ delegates to `Duplicate` and handles attributes on a returned copy; overriding
 
 R's own wrapper classes coordinate duplication with a data lock once a pointer
 has been exposed (see
-[`wrapper_Duplicate` and `wrapper_Dataptr`](https://github.com/r-devel/r-svn/blob/cf22bdfad2161aa9b2f8e79b786b68588936d722/src/main/altclasses.c#L1439)).
+[`wrapper_Duplicate` and `wrapper_Dataptr`](https://github.com/r-devel/r-svn/blob/dcf54523d4f2d46295d3e817753b65da1de68928/src/main/altclasses.c#L1456-L1608)).
 This is a useful model for ordinary value semantics: preserve the old object's
 buffer and mutate a detached replacement. A live-view class has explicit
 reference semantics and needs a more restrictive pointer/borrow protocol.
 
-An already returned pointer still refers to the old allocation. End Rust borrows
-before the replacement call and reacquire pointers afterwards; do not keep a
-slice or C pointer across a boundary that may resize its owner. Pointer refresh
-at the callback boundary and preservation of outstanding borrows are distinct
-requirements.
+After an in-place edit detaches storage, an earlier pointer still refers to
+**the old allocation at its old length**. Writes through it cannot update
+the edited values. End Rust borrows before the edit and reacquire pointers
+and lengths together afterwards.
 
 Current design follow-ups include composing container duplication and mutation
 policies [#1924](https://github.com/A2-ai/miniextendr/issues/1924), native-newtype
