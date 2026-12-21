@@ -111,7 +111,7 @@ test_that("R writes into a native buffer reach reads, copies and serialization",
   expect_identical(y, c(0L, 99L, 3L))
   expect_true(is_altrep(y))
   restored <- unserialize(serialize(x, NULL))
-  expect_true(is_altrep(restored))
+  expect_false(is_altrep(restored))
   expect_identical(restored, c(1L, 99L, 3L))
 })
 
@@ -158,7 +158,9 @@ test_that("real and logical buffers read, copy and serialize their values", {
   r <- miniextendr:::altrep_buffer_reals(c(1.5, NA, 3))
   r[1L] <- 2.5
   expect_identical(r, c(2.5, NA, 3))
-  expect_true(is_altrep(unserialize(serialize(r, NULL))))
+  restored <- unserialize(serialize(r, NULL))
+  expect_false(is_altrep(restored))
+  expect_identical(restored, c(2.5, NA, 3))
   l <- miniextendr:::altrep_buffer_logicals(c(TRUE, NA, FALSE))
   expect_identical(l, c(TRUE, NA, FALSE))
   expect_identical(l[[2L]], NA)

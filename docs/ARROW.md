@@ -328,7 +328,7 @@ pub fn string_lengths(x: RStringArray) -> Vec<i32> {
 
 ### ALTREP for Cow string vectors
 
-`Vec<Cow<'static, str>>` supports ALTREP with serialization. Borrowed input tied to
+`Vec<Cow<'static, str>>` supports ALTREP and saves as ordinary R strings. Borrowed input tied to
 one call must become owned before it can back a persistent ALTREP object;
 static Rust strings can remain borrowed:
 
@@ -343,7 +343,7 @@ pub fn lazy_strings(prefix: &str, n: i32) -> SEXP {
         .collect();
     strings.into_sexp_altrep()
     // R sees a character vector; elements computed on demand via ALTREP Elt
-    // saveRDS/readRDS works - serializes to STRSXP, deserializes back to Vec<Cow>
+    // readRDS restores a character vector without a Rust owner.
 }
 ```
 

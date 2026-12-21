@@ -2,42 +2,31 @@
 //!
 //! The parametric `__impl_inferbase!` macro provides the shared implementation.
 //! Each `impl_inferbase_*!` macro is a thin wrapper that passes family-specific
-//! parameters (`RBase` variant, `R_make_alt*_class` function, `install_*` function).
+//! parameters (`RBase` variant, `install_*` function).
 //!
 //! These macros are used by the `#[derive(Altrep)]` proc macro and by the
 //! built-in type implementations in `super::builtins`.
 
 /// Parametric implementation of `InferBase` for any ALTREP family.
 ///
-/// Takes the type, RBase variant, R_make_alt*_class function, and family installer.
+/// Takes the type, RBase variant, and family installer.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __impl_inferbase {
-    ($ty:ty, $base:ident, $make_fn:path, $install_fn:ident) => {
-        $crate::__impl_inferbase!({} $ty {}, $base, $make_fn, $install_fn);
+    ($ty:ty, $base:ident, $install_fn:ident) => {
+        $crate::__impl_inferbase!({} $ty {}, $base, $install_fn);
     };
-    // Generic form: `{$gen} $ty {$where}, $base, $make_fn, $install_fn`. Brace
+    // Generic form: `{$gen} $ty {$where}, $base, $install_fn`. Brace
     // delimiters (not `[]`/`()`) are deliberate — see `__impl_altrep_base!` in
     // `altrep_impl/macros.rs` for why: `{` can never start a `$ty:ty` fragment,
     // so the bare-`$ty:ty` arm above fails cleanly against a brace-led
     // invocation instead of hard-erroring on a bogus type parse. The
     // non-generic arm above forwards here with empty `{}` brackets so there
     // is exactly one emission body.
-    ({$($gen:tt)*} $ty:ty {$($whr:tt)*}, $base:ident, $make_fn:path, $install_fn:ident) => {
+    ({$($gen:tt)*} $ty:ty {$($whr:tt)*}, $base:ident, $install_fn:ident) => {
         impl<$($gen)*> $crate::altrep_data::InferBase for $ty where $($whr)* {
             const BASE: $crate::altrep::RBase = $crate::altrep::RBase::$base;
 
-            unsafe fn make_class(
-                class_name: *const ::core::ffi::c_char,
-                pkg_name: *const ::core::ffi::c_char,
-            ) -> $crate::sys::altrep::R_altrep_class_t {
-                // R needs the current DllInfo to reset this class's methods
-                // during DLL removal, even when the OS keeps the image mapped.
-                let dll = $crate::altrep_dll_info();
-                let cls = unsafe { $make_fn(class_name, pkg_name, dll) };
-                let name = unsafe { ::core::ffi::CStr::from_ptr(class_name) };
-                $crate::altrep::validate_altrep_class(cls, name, $crate::altrep::RBase::$base)
-            }
 
             unsafe fn install_methods(cls: $crate::sys::altrep::R_altrep_class_t) {
                 unsafe { $crate::altrep_bridge::install_base::<$ty>(cls) };
@@ -62,7 +51,6 @@ macro_rules! impl_inferbase_integer {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             Int,
-            $crate::sys::altrep::R_make_altinteger_class,
             install_int
         );
     };
@@ -79,7 +67,6 @@ macro_rules! impl_inferbase_real {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             Real,
-            $crate::sys::altrep::R_make_altreal_class,
             install_real
         );
     };
@@ -96,7 +83,6 @@ macro_rules! impl_inferbase_logical {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             Logical,
-            $crate::sys::altrep::R_make_altlogical_class,
             install_lgl
         );
     };
@@ -113,7 +99,6 @@ macro_rules! impl_inferbase_raw {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             Raw,
-            $crate::sys::altrep::R_make_altraw_class,
             install_raw
         );
     };
@@ -130,7 +115,6 @@ macro_rules! impl_inferbase_string {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             String,
-            $crate::sys::altrep::R_make_altstring_class,
             install_str
         );
     };
@@ -147,7 +131,6 @@ macro_rules! impl_inferbase_complex {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             Complex,
-            $crate::sys::altrep::R_make_altcomplex_class,
             install_cplx
         );
     };
@@ -164,7 +147,6 @@ macro_rules! impl_inferbase_list {
         $crate::__impl_inferbase!(
             {$($gen)*} $ty {$($whr)*},
             List,
-            $crate::sys::altrep::R_make_altlist_class,
             install_list
         );
     };

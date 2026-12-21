@@ -1,28 +1,10 @@
 //! Shared slice ownership, pointer lifetime, duplication and current-value serialization.
 use crate::r_test_utils;
 
+use crate::roundtrip;
 use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::{AltInteger, AltLogical, AltString, AltVec};
-use miniextendr_api::expression::RCall;
 use miniextendr_api::{Altrep, IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp};
-
-unsafe fn roundtrip(x: SEXP) -> OwnedProtect {
-    unsafe {
-        let bytes = OwnedProtect::new(
-            RCall::new("serialize")
-                .arg(x)
-                .arg(SEXP::nil())
-                .eval_base()
-                .unwrap(),
-        );
-        OwnedProtect::new(
-            RCall::new("unserialize")
-                .arg(bytes.get())
-                .eval_base()
-                .unwrap(),
-        )
-    }
-}
 
 macro_rules! shared_owner_tests {
     ($module:ident, $owner:path) => {
@@ -72,8 +54,8 @@ macro_rules! shared_owner_tests {
                         <Owner<[i32]> as AltVec>::dataptr(x.get(), false),
                         pointer.cast()
                     );
-                    let restored = roundtrip(x.get());
-                    assert!(restored.get().is_altrep());
+                    let restored = roundtrip(&x);
+                    assert!(!restored.get().is_altrep());
                     assert_eq!(Vec::<i32>::try_from_sexp(restored.get()).unwrap(), [17, 2]);
                 });
             }
@@ -105,7 +87,7 @@ macro_rules! shared_owner_tests {
                     assert_eq!(<Owner<[bool]> as AltLogical>::elt(copy.get(), 0), i32::MIN);
                     *pointer = 0;
                     assert_eq!(<Owner<[bool]> as AltLogical>::elt(copy.get(), 0), i32::MIN);
-                    let restored = roundtrip(copy.get());
+                    let restored = roundtrip(&copy);
                     assert_eq!(
                         Vec::<Option<bool>>::try_from_sexp(restored.get()).unwrap(),
                         [None, Some(false)]
@@ -126,7 +108,7 @@ macro_rules! shared_owner_tests {
                         Vec::<Option<String>>::try_from_sexp(copy.get()).unwrap(),
                         [None, Some("b".into())]
                     );
-                    let restored = roundtrip(copy.get());
+                    let restored = roundtrip(&copy);
                     assert_eq!(
                         Vec::<Option<String>>::try_from_sexp(restored.get()).unwrap(),
                         [None, Some("b".into())]
@@ -135,10 +117,8 @@ macro_rules! shared_owner_tests {
             }
 
             #[test]
-            fn read_only_strings_keep_the_class_through_duplicate_and_serialize() {
+            fn read_only_strings_keep_the_class_only_through_duplicate() {
                 r_test_utils::with_r_thread(|| unsafe {
-                    use miniextendr_api::altrep_traits::Altrep as AltrepClass;
-
                     let x = OwnedProtect::new(
                         Altrep(Owner::<[String]>::from([
                             "a".into(),
@@ -154,12 +134,8 @@ macro_rules! shared_owner_tests {
                     );
                     let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
                     assert!(copy.get().is_altrep());
-                    assert!(
-                        !<Owner<[String]> as AltrepClass>::serialized_state(copy.get())
-                            .is_null_ptr()
-                    );
-                    let restored = roundtrip(copy.get());
-                    assert!(restored.get().is_altrep());
+                    let restored = roundtrip(&copy);
+                    assert!(!restored.get().is_altrep());
                     assert_eq!(
                         Vec::<String>::try_from_sexp(restored.get()).unwrap(),
                         ["a", "b", "c"]
@@ -168,12 +144,9 @@ macro_rules! shared_owner_tests {
                     // A copy of a written cache is written too.
                     <Owner<[String]> as AltString>::set_elt(x.get(), 2, SEXP::na_string());
                     let written = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
-                    assert!(
-                        <Owner<[String]> as AltrepClass>::serialized_state(written.get())
-                            .is_null_ptr()
-                    );
+                    let saved = roundtrip(&written);
                     assert_eq!(
-                        Vec::<Option<String>>::try_from_sexp(written.get()).unwrap(),
+                        Vec::<Option<String>>::try_from_sexp(saved.get()).unwrap(),
                         [Some("a".into()), Some("b".into()), None]
                     );
                 });
@@ -264,7 +237,7 @@ fn snapshot_pins_a_generation_not_a_borrow_or_a_growable_pointer() {
         assert_eq!(Vec::<i32>::try_from_sexp(y.get()).unwrap(), [10, 20, 30]);
         assert_eq!(Vec::<i32>::try_from_sexp(z.get()).unwrap(), [7, 20, 30]);
         assert_eq!(
-            Vec::<i32>::try_from_sexp(roundtrip(x.get()).get()).unwrap(),
+            Vec::<i32>::try_from_sexp(roundtrip(&x).get()).unwrap(),
             [9, 20, 30]
         );
         assert_eq!(source.upgrade().unwrap().as_slice(), [10, 20, 30]);

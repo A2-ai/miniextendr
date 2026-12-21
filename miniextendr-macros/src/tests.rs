@@ -3341,10 +3341,9 @@ fn test_derive_altrep_integer_basic() {
         "AltrepInteger derive must generate into_sexp method"
     );
 
-    // Registration: linkme distributed_slice entry
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepInteger derive must generate linkme distributed_slice entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepInteger without a reader should register on first use"
     );
 
     // Registration: Ref and Mut accessor types
@@ -3393,6 +3392,7 @@ fn test_derive_altrep_integer_with_options() {
     // Should pass options to macro
     assert!(output_str.contains("dataptr"));
     assert!(output_str.contains("serialize"));
+    assert!(output_str.contains("MX_ALTREP_REGISTRATIONS"));
 }
 
 #[test]
@@ -3448,8 +3448,8 @@ fn test_derive_altrep_logical_basic() {
         "AltrepLogical derive must generate into_sexp method"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepLogical derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepLogical without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestLogicalRef"),
@@ -3520,7 +3520,7 @@ fn test_derive_altrep_real_generates_registration() {
     assert!(output_str.contains("__impl_altreal_methods"));
     assert!(output_str.contains("impl_inferbase_real"));
 
-    // Registration: TypedExternal, AltrepClass, RegisterAltrep, IntoR, linkme, Ref/Mut
+    // Registration: TypedExternal, AltrepClass, RegisterAltrep, IntoR, Ref/Mut
     assert!(
         output_str.contains("TypedExternal"),
         "AltrepReal derive must generate TypedExternal impl"
@@ -3542,8 +3542,8 @@ fn test_derive_altrep_real_generates_registration() {
         "AltrepReal derive must generate into_sexp method"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepReal derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepReal without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestRealRef"),
@@ -3601,8 +3601,8 @@ fn test_derive_altrep_raw_generates_registration() {
         "AltrepRaw derive must generate into_sexp method"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepRaw derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepRaw without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestRawRef"),
@@ -3662,8 +3662,8 @@ fn test_derive_altrep_string_generates_registration() {
         "AltrepString derive must generate into_sexp method"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepString derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepString without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestStringRef"),
@@ -3721,8 +3721,8 @@ fn test_derive_altrep_complex_generates_registration() {
         "AltrepComplex derive must generate into_sexp method"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepComplex derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepComplex without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestComplexRef"),
@@ -3771,8 +3771,8 @@ fn test_derive_altrep_list_generates_registration() {
         "AltrepList derive must generate into_sexp"
     );
     assert!(
-        output_str.contains("distributed_slice") || output_str.contains("MX_ALTREP_REGISTRATIONS"),
-        "AltrepList derive must generate linkme entry"
+        !output_str.contains("MX_ALTREP_REGISTRATIONS"),
+        "AltrepList without a reader should register on first use"
     );
     assert!(
         output_str.contains("TestListDataRef"),

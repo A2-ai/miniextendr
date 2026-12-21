@@ -28,11 +28,11 @@ test_that("a string ALTREP keeps NA, takes writes, and copies keep their own", {
   expect_identical(y, c("one", "two", "three"))
 })
 
-test_that("an unwritten vector is saved as its class, a written one as a plain vector", {
+test_that("both unwritten and written strings save as plain vectors", {
   r <- miniextendr:::owned_str_rc_altrep()
   expect_identical(r[3], "same")
   restored <- unserialize(serialize(r, NULL))
-  expect_true(is_altrep(restored))
+  expect_false(is_altrep(restored))
   expect_identical(restored, c("same", "other", "same"))
   r[2] <- NA
   expect_identical(unserialize(serialize(r, NULL)), c("same", NA, "same"))

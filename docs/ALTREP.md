@@ -844,7 +844,8 @@ impl AltrepDataptr<i32> for LazyIntSeqData {
 
 ## Serialization Support
 
-To make ALTREP objects serializable (for `saveRDS`/`readRDS`), add `serialize`
+R already saves the current values by default. To save a **recipe** and
+recreate a lazy object instead, add `serialize`
 to the derive attribute from the previous section —
 `#[altrep(manual, dataptr, serialize, class = "LazyIntSeq")]` — and implement
 `AltrepSerialize`:
@@ -890,7 +891,7 @@ save (#2186). `#[derive(ExternalPtr)]` registers, for a type that derives
 `Serialize` and `Deserialize`, a zero-length raw ALTREP class
 (`miniextendr_saved:<crate>::<Type>`, without the module path, so a type
 moved to another module still finds its saves) through the same eager
-registration as the derives here, and every pointer of the type keeps an
+registration as concrete `serialize` derives, and every pointer of the type keeps an
 instance of it as the last element of its protection list. Its
 `Serialized_state` encodes the value through the serde-to-R path, and its
 `Unserialize` decodes it and never raises. A failure, kept with the object,
@@ -906,19 +907,24 @@ the class to the current DLL. R uses `dll_info` to reset that DLL's method
 tables when the DLL is removed. miniextendr records this pointer during
 `package_init` and passes it to each class constructor.
 
-### Registration before readRDS
+### What gets registered and when
 
-**Derived classes** on concrete types contribute a registration function
-to `MX_ALTREP_REGISTRATIONS`. During `R_init`, miniextendr calls every
-entry's `register` function, which calls `get_or_init_class()` for its
-type. A generic type registers its classes lazily, one per instantiation.
-The derives reject `serialize` on generic types because a fresh session
-may have no class for the saved instantiation (#2364).
+| Source | Class registration | `readRDS()` result |
+|---|---|---|
+| `Vec`, `Box`, `Cow`, deques, shared slices, `AltrepBuffer`, Arrow, ordinary derives | First use | Ordinary R values, including R edits and attributes |
+| Generic value type | First use per instantiation | Ordinary R values |
+| Compact `Range`, concrete `#[altrep(serialize)]` | Package initialization | Lazy object reconstructed from its saved state |
 
-**Built-in classes** (`Vec<f64>`, `Box<[i32]>`, Arrow arrays and others)
-register through the same table as derived classes. R can therefore find
-them during `readRDS()`, even before a Rust value has been converted in
-this session.
+Calling `saveRDS()` on a value class may read the entire vector. It stores
+neither a Rust owner nor a package-specific decoder. The result is portable
+provided that any attributes and nested elements are portable too. Custom
+recipes trade that portability for a compact file or a lazy restored object.
+
+At `R_init`, the package invokes `MX_ALTREP_REGISTRATIONS` entries so readers
+are available even before their first constructor call. Concrete hand-written
+low-level classes (`no_lowlevel` or bare `Altrep` with `manual`) also register
+at load because they can supply their own reader. Generic derives reject
+`serialize`: a fresh process may not have registered that instantiation (#2364).
 
 ### Class handles and DLL reloads
 
@@ -937,16 +943,17 @@ See [DLL unload and live objects](THREADS.md#unload).
 
 ### What happens during readRDS
 
-For example, saving a `Vec<f64>` ALTREP from `miniextendr` stores its
-state as an R double vector and records the class `Vec_f64` and package
-`miniextendr`. In a fresh session, `readRDS()` looks up that class.
-If the lookup fails, R tries loading the package namespace and looks
-again. The package need not be attached with `library()`. The registered
-unserialize method reconstructs a live ALTREP backed by Rust data.
+For a saved recipe, such as a `Range<i32>`, R looks up the class and
+package. On a miss it tries loading the package namespace and looks again.
+The package need not be attached with `library()`. If the class is still
+missing, R can warn and return a **zero-length vector** instead of the data.
 
-If the class is still unavailable, R warns and returns a zero-length
-vector of the corresponding type. To save values for readers without
-the package, materialize a plain vector first.
+**File format change:** older files that stored container classes such as
+`Vec_f64` require the producer version that wrote them. Before upgrading,
+load those files with that version and resave the ordinary values. For a
+plain numeric vector, `saveRDS(x, path, version = 2L)` in the old session
+bypasses ALTREP recipes. Verify values and attributes in a fresh session;
+this is not a migration method for package-specific external pointers.
 
 ### Adding serialization to new types
 
@@ -967,8 +974,8 @@ entries automatically.
 
 `R_make_alt*_class` expects a unique `(class_name, pkg_name)` pair. Two
 registrations that pick the same name silently clobber each other. miniextendr
-catches this at package init by tracking every registered class name and
-panicking on the first duplicate:
+rejects a duplicate **before** calling R, whether during package initialization
+or on a class’s first use:
 
 ```
 miniextendr: duplicate ALTREP class name "MyClass" - each ALTREP type must have
@@ -978,7 +985,7 @@ a unique class name within the package
 If you hit this, check every `#[altrep(class = "...")]` string in your crate
 (derive-generated and manual paths combined). Two types share the same name.
 Built-in classes (`Vec<i32>`, `Box<[f64]>`, etc.) are registered with names the
-framework guarantees unique, so the collision is always in your own code.
+framework reserves; avoid reusing them in your own code.
 
 ---
 
@@ -1226,9 +1233,8 @@ buffer is different, because R may write through it:
 `bool` and `String` vectors keep R's values in data2 (a logical vector, or the
 string element cache). `Duplicate` copies data2's current values, NA included;
 a string cache is copied slot by slot, and the copy computes the slots not yet
-read from its own owner. Native owners serialize their values and come back as
-the same class; once R has written to a `bool` or `String` vector, it is saved
-as an ordinary vector.
+read from its own owner. All shared slices save the current values as ordinary R
+vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or
 downgrade it through unsafe extraction (`with_altrep_data` /
@@ -1573,7 +1579,7 @@ miniextendr_api::impl_altinteger_from_data!(MyType);
 // With dataptr support (enables DATAPTR method)
 miniextendr_api::impl_altinteger_from_data!(MyType, dataptr);
 
-// With serialization (enables saveRDS/readRDS)
+// With a custom saveRDS/readRDS recipe
 miniextendr_api::impl_altinteger_from_data!(MyType, serialize);
 
 // With subset optimization (enables optimized x[i] for index vectors)
@@ -1598,7 +1604,7 @@ must stay generic.
 | Option | What it does | Requires |
 |--------|--------------|----------|
 | `dataptr` | Enables `DATAPTR` method | `impl AltrepDataptr<T>` |
-| `serialize` | Enables serialization | `impl AltrepSerialize` |
+| `serialize` | Saves custom state | `impl AltrepSerialize` |
 | `subset` | Enables optimized subsetting | `impl AltrepSubset` |
 
 ---
@@ -2139,9 +2145,7 @@ aliases. For a materialized class, mutating data1 does not replace the R cache.
 A shared growable container therefore needs an explicit snapshot or mutation
 policy; the ALTREP callbacks alone cannot make reallocation transparent.
 
-Built-in Cow deserialization creates owned slices and strings. The temporary
-serialization state is not retained as a sidecar, so borrowing it would outlive
-its GC root.
+Built-in `Cow` containers restore as ordinary R vectors, not borrowed storage.
 
 ### Example: Controlling Materialization
 
@@ -2215,7 +2219,7 @@ let values = Altrep(vec![RLogical::FALSE, RLogical::NA, RLogical::TRUE]);
 Element reads, region reads and pointer access use the same storage, including
 raw nonzero logical values. Writes are visible to later reads and serialization.
 `Cow::Borrowed` stays borrowed during read-only access and detaches on the first
-writable pointer request. Deserialization always restores owned storage.
+writable pointer request. Deserialization restores an ordinary R vector.
 
 Use a truly static slice for borrowed storage, or ensure an R-backed borrow stays
 rooted for the entire ALTREP lifetime. The `Cow` itself does not root an R owner.

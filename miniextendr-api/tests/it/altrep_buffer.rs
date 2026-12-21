@@ -26,19 +26,8 @@ fn native_buffer_preserves_old_pointers_and_current_serialized_values() {
         assert!(copy.get().is_altrep());
         *<Buffer as AltVec>::dataptr(copy.get(), true).cast::<i32>() = 11;
         assert_eq!(*current, 7);
-        let serialized = OwnedProtect::new(
-            miniextendr_api::expression::RCall::new("serialize")
-                .arg(x.get())
-                .arg(miniextendr_api::SEXP::nil())
-                .eval_base()
-                .unwrap(),
-        );
-        let restored = OwnedProtect::new(
-            miniextendr_api::expression::RCall::new("unserialize")
-                .arg(serialized.get())
-                .eval_base()
-                .unwrap(),
-        );
+        let restored = crate::roundtrip(&x);
+        assert!(!restored.get().is_altrep());
         let values = Vec::<i32>::try_from_sexp(restored.get()).unwrap();
         assert_eq!(values.len(), 4096);
         assert_eq!(values[0], 7);

@@ -1450,7 +1450,6 @@ impl AltrepDataptr<i32> for DVector<i32> {
 crate::impl_altreal_from_data!(DVector<f64>, dataptr);
 crate::impl_altinteger_from_data!(DVector<i32>, dataptr);
 
-use crate::altrep::RegisterAltrep;
 use crate::altrep_impl::builtins::impl_register_altrep_builtin;
 
 impl_register_altrep_builtin!(DVector<f64>, "nalgebra_DVector_f64");

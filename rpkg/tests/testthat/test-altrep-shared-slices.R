@@ -19,7 +19,7 @@ test_that("copies are independent and serialize their current values", {
   expect_identical(x, 1:3)
   expect_identical(y, c(10L, 2L, 3L))
   restored <- unserialize(serialize(y, NULL))
-  expect_true(is_altrep(restored))
+  expect_false(is_altrep(restored))
   expect_identical(restored, c(10L, 2L, 3L))
 })
 
@@ -33,11 +33,11 @@ test_that("a string vector takes writes, NA included, and copies keep their own"
   expect_identical(x, c("z", "b", "c"))
   expect_identical(y, c("a", "b", NA))
   expect_identical(unserialize(serialize(y, NULL)), c("a", "b", NA))
-  # Only read: still saved as the shared-slice class.
+  # A partial string cache is also saved as an ordinary R vector.
   r <- miniextendr:::shared_slice_strings()
   expect_identical(r[3], "c")
   restored <- unserialize(serialize(r, NULL))
-  expect_true(is_altrep(restored))
+  expect_false(is_altrep(restored))
   expect_identical(restored, c("a", "b", "c"))
 })
 
