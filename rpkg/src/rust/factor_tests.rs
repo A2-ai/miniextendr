@@ -283,7 +283,7 @@ pub fn factor_outcome_stages_round_trip(stages: Vec<OutcomeStage>) -> Vec<Outcom
 #[derive(Copy, Clone)]
 pub struct Switch<const YES_NO: bool>(bool);
 
-#[miniextendr_api::rfactor_conversions]
+#[miniextendr_api::as_factor]
 impl<const YES_NO: bool> MatchArg for Switch<YES_NO> {
     const CHOICES: &'static [&'static str] = if YES_NO {
         &["yes", "no"]

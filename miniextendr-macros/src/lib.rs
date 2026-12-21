@@ -3496,7 +3496,7 @@ pub fn derive_dataframe_row(input: proc_macro::TokenStream) -> proc_macro::Token
 ///
 /// `Vec<T>`, `Box<[T]>`, `[T; N]`, `Option<T>` and `Vec<Option<T>>` read and
 /// return factors with the enum's levels (`NA` for `None`). For hand-written
-/// `MatchArg` and `RFactor` implementations, use [`rfactor_conversions`].
+/// `MatchArg` and `RFactor` implementations, use [`as_factor`].
 ///
 /// # Usage
 ///
@@ -3555,14 +3555,17 @@ pub fn derive_r_factor(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// This generates `IntoR`, `TryFromSexp` and their container element impls.
 /// Remove existing implementations of those conversions and any custom
 /// `__mx_vec_into_sexp` override first. Keep both trait implementations.
+///
+/// The field option `#[dataframe(as_factor)]` of `#[derive(DataFrameRow)]` is
+/// a different attribute: it stores one field as a factor column.
 #[proc_macro_attribute]
-pub fn rfactor_conversions(
+pub fn as_factor(
     attr: proc_macro::TokenStream,
     item: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     syn::parse_macro_input!(attr as syn::parse::Nothing);
     let item = syn::parse_macro_input!(item as syn::ItemImpl);
-    factor_derive::rfactor_conversions(item)
+    factor_derive::as_factor(item)
         .unwrap_or_else(|e| e.into_compile_error())
         .into()
 }

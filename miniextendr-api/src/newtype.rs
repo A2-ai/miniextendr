@@ -11,7 +11,7 @@
 //! [`try_from_sexp_via_str_parse!`](crate::try_from_sexp_via_str_parse), which
 //! implements [`TryFromSexpElement`] with
 //! [`ParsedRStr`](crate::from_r::ParsedRStr) as the inner type (#1766).
-//! `#[derive(RFactor)]` and [`#[rfactor_conversions]`](crate::rfactor_conversions)
+//! `#[derive(RFactor)]` and [`#[as_factor]`](crate::as_factor)
 //! implement [`TryFromSexpElement`] and [`IntoRNewtype`] with
 //! [`FactorValue`](crate::factor::FactorValue) as the inner type, so the
 //! containers read and write factors (#2365, #2370).
@@ -242,7 +242,7 @@ pub trait IntoROptionElement: Sized {
 /// storage. A factor's integer codes are never reinterpreted as Rust enums.
 ///
 /// Implemented for every `RNativeType` and concretely by `#[derive(MatchArg)]`,
-/// `#[derive(RFactor)]` and `#[rfactor_conversions]`. A second blanket on
+/// `#[derive(RFactor)]` and `#[as_factor]`. A second blanket on
 /// `MatchArg` would overlap the native one for a type implementing both traits.
 #[doc(hidden)]
 pub trait ArrayElement: Copy + 'static {
@@ -266,7 +266,7 @@ pub trait ArrayElement: Copy + 'static {
 /// Vec<T>` blanket slot. Implemented concretely per type — by `#[derive(IntoR)]`
 /// for newtypes (forwarding to `Vec<Inner>`), and by the `MatchArg` bridge in
 /// `match_arg.rs` for `match.arg` enums (STRSXP by variant name; a factor for
-/// `#[derive(RFactor)]` and `#[rfactor_conversions]`, which override the
+/// `#[derive(RFactor)]` and `#[as_factor]`, which override the
 /// hook the bridge calls, #2365). See the module docs for why this cannot be two
 /// competing blankets.
 pub trait IntoRVecElement: Sized {

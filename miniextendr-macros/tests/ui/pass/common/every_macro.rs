@@ -17,7 +17,7 @@ use miniextendr_api::externalptr::{Computed, RSidecar, Sidecar};
 use miniextendr_api::{
     Call, CallerCall, Checked, DataFrame, ExternalPtr, IntoR, LazyDots, List, MatchArg, Missing,
     NArgs, NonNa, Quoted, RCondition, RCow, Rcomplex, RngGuard, SEXP, StrVec, TryFromSexp, Unchecked,
-    miniextendr, typed_list,
+    as_factor, miniextendr, typed_list,
 };
 
 // region: standalone functions
@@ -249,6 +249,51 @@ pub fn level_containers(
     staged: ::std::vec::Vec<::core::option::Option<Staged>>,
 ) -> ::std::vec::Vec<::core::option::Option<Level>> {
     let _ = (levels, staged);
+    ::std::vec::Vec::new()
+}
+
+// A hand-written factor: `#[as_factor]` on the `MatchArg` impl.
+#[derive(::core::clone::Clone, ::core::marker::Copy, Debug)]
+pub struct Switch(bool);
+
+#[as_factor]
+impl MatchArg for Switch {
+    const CHOICES: &'static [&'static str] = &["on", "off"];
+
+    fn from_choice(choice: &str) -> ::core::option::Option<Self> {
+        match choice {
+            "on" => ::core::option::Option::Some(Self(true)),
+            "off" => ::core::option::Option::Some(Self(false)),
+            _ => ::core::option::Option::None,
+        }
+    }
+
+    fn to_choice(self) -> &'static str {
+        if self.0 { "on" } else { "off" }
+    }
+}
+
+impl miniextendr_api::RFactor for Switch {
+    fn to_level_index(self) -> i32 {
+        if self.0 { 1 } else { 2 }
+    }
+
+    fn from_level_index(index: i32) -> ::core::option::Option<Self> {
+        match index {
+            1 => ::core::option::Option::Some(Self(true)),
+            2 => ::core::option::Option::Some(Self(false)),
+            _ => ::core::option::Option::None,
+        }
+    }
+}
+
+#[miniextendr]
+pub fn switches(
+    one: Switch,
+    maybe: ::core::option::Option<Switch>,
+    many: ::std::vec::Vec<Switch>,
+) -> ::std::vec::Vec<::core::option::Option<Switch>> {
+    let _ = (one, maybe, many);
     ::std::vec::Vec::new()
 }
 

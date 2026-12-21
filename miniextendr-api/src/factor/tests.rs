@@ -8,7 +8,7 @@ enum TestColor {
     Blue,
 }
 
-#[crate::rfactor_conversions]
+#[crate::as_factor]
 impl MatchArg for TestColor {
     const CHOICES: &'static [&'static str] = &["Red", "Green", "Blue"];
 

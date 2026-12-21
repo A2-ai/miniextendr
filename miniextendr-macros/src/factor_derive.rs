@@ -124,7 +124,7 @@ fn parse_r_factor_attrs(attrs: &[syn::Attribute]) -> syn::Result<RFactorAttrs> {
 /// - `impl RFactor` (1-based level index conversion)
 /// - `impl IntoR` (Rust enum -> R factor SEXP)
 /// - `impl TryFromSexp` (R factor SEXP -> Rust enum)
-/// - The same factor containers as `#[rfactor_conversions]`, via
+/// - The same factor containers as `#[as_factor]`, via
 ///   [`conversion_impls`] and [`vec_into_sexp_override`]
 ///
 /// Returns `Err` for structs, unions, or invalid attribute combinations.
@@ -509,13 +509,13 @@ fn vec_into_sexp_override() -> TokenStream {
 /// Add the vector writer to the user's `MatchArg` implementation itself.
 /// The shared `Vec<T>` blanket dispatches there. A separate impl on `T`
 /// cannot change the default character writer (#2370).
-pub fn rfactor_conversions(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
+pub fn as_factor(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
     if !matches!(&item.trait_, Some((None, path, _))
         if path.segments.last().is_some_and(|s| s.ident == "MatchArg"))
     {
         return Err(syn::Error::new(
             item.impl_token.span,
-            "put `#[rfactor_conversions]` on `impl MatchArg for T` and implement `RFactor` separately",
+            "put `#[as_factor]` on `impl MatchArg for T` and implement `RFactor` separately",
         ));
     }
     item.items.push(syn::parse2(vec_into_sexp_override())?);

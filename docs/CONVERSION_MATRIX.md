@@ -387,7 +387,7 @@ the moment it sees `NULL` instead.
 | Rust Return Type | `None` becomes | Test with | Why |
 |-------------------|-----------------|-----------|-----|
 | `Option<i32>` / `Option<f64>` / `Option<bool>` / `Option<Rboolean>` / `Option<RLogical>` / `Option<Rcomplex>` / `Option<String>` / coerced scalars (`i8`, `i16`, `u16`, `u32`, `f32`, `i64`, `u64`, `isize`, `usize`) | `NA_<type>_` | `is.na(x)` | Owned scalar — R has a native NA sentinel for each of these types |
-| `Option<T>` with `#[derive(RFactor)]` or `#[rfactor_conversions]` | Length-one factor with an NA code | `is.na(x)` | Retains all levels |
+| `Option<T>` with `#[derive(RFactor)]` or `#[as_factor]` | Length-one factor with an NA code | `is.na(x)` | Retains all levels |
 | `Option<T>` with `#[derive(MatchArg)]` | `NA_character_` | `is.na(x)` | Each choice is a string |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
@@ -449,7 +449,7 @@ vector rather than a `list(NULL, NULL, ...)`.
 Fixed-size array returns `[T; N]` delegate to `&[T]`: native, smart-integer,
 coerced numeric, `String`, `&str`, `bool` and `Rboolean` elements keep their
 slice representation and error type. Arrays with `#[derive(RFactor)]` or
-`#[rfactor_conversions]` return factors. Arrays with `#[derive(MatchArg)]`
+`#[as_factor]` return factors. Arrays with `#[derive(MatchArg)]`
 return character vectors. Both conversions also accept input
 of exactly `N` elements (see [enum conversions](ENUMS_AND_FACTORS.md)).
 `N = 0` produces a typed empty vector. `Option<[T; N]>` maps `None` to `NULL`.

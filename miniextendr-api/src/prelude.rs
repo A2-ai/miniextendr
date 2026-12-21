@@ -57,10 +57,10 @@ pub use crate::{
     MatchArg,
     MatchArgIntoR,
     RFactor,
+    as_factor,
     list,
     miniextendr,
     reexport,
-    rfactor_conversions,
     typed_dataframe,
     typed_list,
 };
