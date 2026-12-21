@@ -1667,13 +1667,18 @@ unsafe fn optional_doubles_to_sexp_unchecked<T: Copy + Into<f64>>(
     sexp
 }
 
+// Both eager and lazy vectors must choose one R type for the entire input.
+pub(crate) fn optional_integers_need_real(values: &[Option<i32>]) -> bool {
+    values.contains(&Some(NA_INTEGER))
+}
+
 /// An explicit `Some(i32::MIN)` requires a double vector to distinguish it
 /// from `None`. Bare integer buffers keep R's native NA sentinel.
 ///
 /// # Safety
 /// Must be called on R's main thread.
 unsafe fn optional_i32s_to_sexp_unchecked(values: &[Option<i32>]) -> crate::SEXP {
-    if values.contains(&Some(NA_INTEGER)) {
+    if optional_integers_need_real(values) {
         return unsafe { optional_doubles_to_sexp_unchecked(values) };
     }
     let (sexp, dst) = unsafe { alloc_r_vector_unchecked::<i32>(values.len()) };
@@ -2051,10 +2056,10 @@ crate::tuple_macros::for_each_tuple!(impl_tuple_into_r);
 ///
 /// | Operation | Regular (IntoR) | ALTREP (IntoRAltrep) |
 /// |-----------|-----------------|------------------------|
-/// | Creation | O(n) copy | O(1) wrap |
-/// | Memory | Duplicated in R | Single copy in Rust |
+/// | Creation | O(n) copy | O(1) wrap for fixed types; O(n) scan for optional `i32` |
+/// | Memory | R buffer | Rust source, plus an R cache if materialized |
 /// | Element access | Direct pointer | Callback (~10ns overhead) |
-/// | DATAPTR ops | O(1) | O(1) if Vec/Box, N/A if lazy |
+/// | DATAPTR ops | O(1) | O(1) for direct native storage; otherwise may materialize |
 ///
 /// # When to Use ALTREP
 ///
@@ -2121,18 +2126,6 @@ pub trait IntoRAltrep {
     }
 }
 
-impl<T> IntoRAltrep for T
-where
-    T: crate::altrep::RegisterAltrep + crate::externalptr::TypedExternal,
-{
-    fn into_sexp_altrep(self) -> crate::SEXP {
-        Altrep(self).into_sexp()
-    }
-
-    unsafe fn into_sexp_altrep_unchecked(self) -> crate::SEXP {
-        unsafe { Altrep(self).into_sexp_unchecked() }
-    }
-}
 // endregion
 
 // region: Additional collection type conversions for DataFrameRow support

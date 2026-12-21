@@ -63,6 +63,7 @@ A struct with one array, `Vec<T>`, `Box<[T]>`, `&'static [T]` or
 | `String` | character |
 | a `#[derive(RFactor)]` enum | factor, with the enum's levels |
 | a `#[derive(MatchArg)]` enum | character (the choice names) |
+| `Option<T>` for `f64`, `Rcomplex`, `bool`, `RLogical`, `String` or a derived enum | the same vector, with `None` read as `NA` |
 
 <!-- docs-examples-check: slice-field -->
 ```rust
@@ -281,6 +282,49 @@ fn get_data() -> SEXP {
 - Lazy evaluation (compute on access)
 - External data (files, APIs, databases)
 - Zero-copy requirements
+
+### Optional elements
+
+Return `Altrep<Vec<Option<T>>>` to move a vector into R without first building
+an R buffer of values. `Lazy` is another name for `Altrep`. Boxed slices and
+fixed arrays use the same element rules. `None` is an R missing value, not
+`NULL`, an extra factor level or the string `"NA"`.
+
+<!-- docs-examples-check: optional-altrep -->
+```rust
+use miniextendr_api::{Altrep, Lazy, RFactor, miniextendr};
+
+#[derive(RFactor)]
+pub enum Grade { Pass, Fail }
+
+#[miniextendr]
+pub fn grades() -> Altrep<Vec<Option<Grade>>> {
+    Altrep(vec![Some(Grade::Pass), None, Some(Grade::Fail)])
+}
+
+#[miniextendr]
+pub fn measurements() -> Lazy<[Option<f64>; 3]> {
+    Lazy::new([Some(1.0), None, Some(f64::NAN)])
+}
+```
+
+R reads `grades()` as a factor with levels `Pass` and `Fail`. The levels are
+present even on an empty vector. `MatchArg` enums produce character vectors.
+For doubles, `None` is `NA_real_` and an ordinary `NaN` stays `NaN`. For
+`bool`, `RLogical`, `Rcomplex` and `String`, the result is logical, logical,
+complex and character respectively. R raw vectors have no missing sentinel.
+
+**Optional integers need a scan.** `Altrep<Vec<Option<i32>>>` uses the same
+rule as eager conversion: R gets integers unless any `Some(i32::MIN)` is
+present. In that case the *whole* result is double, so `-2147483648` and
+`NA_real_` are distinct. R requires the vector type at creation. The scan
+can take O(n) time but does not allocate a second element buffer. Use the
+owned return form for this conversion, not a slice-field derive: each
+derived class has one fixed R type. Bare `i32` retains its native sentinel.
+
+Rust `Option` slots are never exposed as R storage. R reads elements on
+demand; requesting a contiguous numeric pointer materializes a private R
+buffer. Subsequent reads and serialization see R's edits.
 
 ### Performance Comparison (Measured)
 

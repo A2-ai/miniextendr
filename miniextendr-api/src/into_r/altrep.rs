@@ -18,7 +18,7 @@
 //! For derive-driven ALTREP classes (rather than this on-demand wrapper),
 //! see the `#[derive(AltrepInteger)]` family.
 
-use crate::into_r::IntoR;
+use crate::into_r::{IntoR, IntoRAltrep};
 
 /// Marker type to opt-in to ALTREP representation for types that have both
 /// eager-copy and ALTREP implementations.
@@ -56,14 +56,18 @@ use crate::into_r::IntoR;
 ///
 /// # Supported Types
 ///
-/// `Altrep<T>` works with any type that implements both:
+/// `Altrep<T>` uses [`IntoRAltrep`]. Most owners select their ALTREP class
+/// by type, through the blanket implementation for types that implement both:
 /// - [`RegisterAltrep`](crate::altrep::RegisterAltrep) - for ALTREP class registration
 /// - [`TypedExternal`](crate::externalptr::TypedExternal) - for wrapping in ExternalPtr
 ///
 /// Built-in supported types:
 /// - `Vec<i32>`, `Vec<f64>`, `Vec<bool>`, `Vec<u8>`, `Vec<String>`
-/// - `Vec<T>` for derived `RFactor` or `MatchArg` enums: the vector moves
-///   without copying; codes or strings are converted on demand.
+/// - `Vec<T>`, `Box<[T]>` and `[T; N]` for derived `RFactor` or `MatchArg`
+///   enums. Codes or strings are converted on demand.
+/// - The same containers of `Option<T>` for those enums, `bool`, `RLogical`,
+///   `f64`, `Rcomplex`, `String` and `i32`. Optional integers scan for
+///   `Some(i32::MIN)` to choose doubles rather than lose that value to NA.
 /// - `Box<[i32]>`, `Box<[f64]>`, `Box<[bool]>`, `Box<[u8]>`, `Box<[String]>`
 /// - `VecDeque<i32>`, `VecDeque<f64>`, `VecDeque<u8>`, `VecDeque<Rcomplex>`
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
@@ -112,11 +116,10 @@ impl<T> Altrep<T> {
     /// `.into_sexp()` / `.into_sexp_altrep()` instead.
     pub fn into_altrep_sexp(self) -> crate::altrep_sexp::AltrepSexp
     where
-        T: crate::altrep::RegisterAltrep + crate::externalptr::TypedExternal,
+        T: IntoRAltrep,
     {
-        let sexp = self.into_sexp();
-        // Safety: we just created an ALTREP SEXP via R_new_altrep
-        unsafe { crate::altrep_sexp::AltrepSexp::from_raw(sexp) }
+        crate::altrep_sexp::AltrepSexp::try_wrap(self.into_sexp())
+            .expect("IntoRAltrep must produce an ALTREP vector")
     }
 }
 
@@ -136,7 +139,7 @@ impl<T: ?Sized> Altrep<T> {
 /// A boxed unsized marker uses the same owned backend as `Altrep<Box<T>>`.
 impl<T: ?Sized> IntoR for Box<Altrep<T>>
 where
-    Box<T>: crate::altrep::RegisterAltrep + crate::externalptr::TypedExternal,
+    Box<T>: IntoRAltrep,
 {
     type Error = std::convert::Infallible;
 
@@ -176,10 +179,7 @@ impl<T: ?Sized> std::ops::DerefMut for Altrep<T> {
 ///
 /// This creates an ALTREP object where the data stays in Rust and is
 /// provided to R on-demand through ALTREP callbacks.
-impl<T> IntoR for Altrep<T>
-where
-    T: crate::altrep::RegisterAltrep + crate::externalptr::TypedExternal,
-{
+impl<T: IntoRAltrep> IntoR for Altrep<T> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -188,8 +188,22 @@ where
         Ok(unsafe { self.into_sexp_unchecked() })
     }
     fn into_sexp(self) -> crate::SEXP {
+        self.0.into_sexp_altrep()
+    }
+    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
+        unsafe { self.0.into_sexp_altrep_unchecked() }
+    }
+}
+
+// Most owners have one class per Rust type. Value-dependent conversions
+// instead choose a concrete owner before entering this registration path.
+impl<T> IntoRAltrep for T
+where
+    T: crate::altrep::RegisterAltrep + crate::externalptr::TypedExternal,
+{
+    fn into_sexp_altrep(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = crate::externalptr::ExternalPtr::new(self.0);
+        let ext_ptr = crate::externalptr::ExternalPtr::new(self);
         let data1 = ext_ptr.as_sexp();
         // Protect data1 across new_altrep — it may allocate and trigger GC.
         unsafe {
@@ -200,9 +214,9 @@ where
             out
         }
     }
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
+    unsafe fn into_sexp_altrep_unchecked(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = unsafe { crate::externalptr::ExternalPtr::new_unchecked(self.0) };
+        let ext_ptr = unsafe { crate::externalptr::ExternalPtr::new_unchecked(self) };
         let data1 = ext_ptr.as_sexp();
         unsafe {
             crate::sys::Rf_protect_unchecked(data1);

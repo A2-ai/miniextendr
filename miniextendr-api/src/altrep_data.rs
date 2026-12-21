@@ -41,6 +41,7 @@ mod deque;
 mod iter;
 /// Helper macros for implementing ALTREP data traits.
 pub mod macros;
+mod optional;
 mod slice;
 mod stream;
 mod traits;

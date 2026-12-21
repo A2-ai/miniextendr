@@ -14,6 +14,7 @@
 //! | `String` | character | [`family::Character`] |
 //! | `#[derive(RFactor)]` enum | factor (codes, `levels`, `class`) | [`family::Integer`] |
 //! | `#[derive(MatchArg)]` enum | character (the choice names) | [`family::Character`] |
+//! | `Option<T>` for `bool`, `RLogical`, `f64`, `Rcomplex`, `String`, or either enum | missing slots become `NA` | same as `T` |
 //!
 //! Each trait has exactly one impl over `T: AltrepSlice`. Rust doesn't tell
 //! impls apart by an associated type, so two impls of one trait for
@@ -98,30 +99,43 @@ pub trait AltrepSlice: TypedExternal + Sized {
     fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]>;
 }
 
-// A moved enum Vec is a private source. R sees only the converted codes
-// or strings and duplicates can share that source, never its writable cache.
-impl<T: crate::MatchArg + AltrepElement> AltrepSlice for Vec<T> {
-    type Element = T;
-    const SNAPSHOT: bool = true;
+// These owners never expose their Rust representation as R storage. R
+// duplicates can share the original values, not the writable R cache.
+trait Converted: AltrepElement {}
+impl<T: crate::MatchArg + AltrepElement> Converted for T {}
+impl<T: crate::MatchArg + AltrepElement> Converted for Option<T> where T::Family: Missing {}
+impl Converted for Option<f64> {}
+impl Converted for Option<Rcomplex> {}
+impl Converted for Option<RLogical> {}
+impl Converted for Option<bool> {}
 
-    fn source_slice(&self) -> Option<&[T]> {
-        Some(self)
-    }
+macro_rules! converted_owner {
+    ({$($gen:tt)*} $owner:ty, $element:ty) => {
+        impl<$($gen)*> AltrepSlice for $owner {
+            type Element = $element;
+            const SNAPSHOT: bool = true;
 
-    fn altrep_slice_mut(&mut self) -> Option<&mut [T]> {
-        None
-    }
+            fn source_slice(&self) -> Option<&[Self::Element]> { Some(self) }
+            fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]> { None }
+        }
+
+        impl<$($gen)*> crate::altrep::RegisterAltrep for $owner {
+            fn get_or_init_class() -> R_altrep_class_t {
+                crate::altrep::generic_altrep_class::<Self>(|| std::any::type_name::<Self>().to_owned())
+            }
+
+            unsafe fn init_attributes(x: SEXP) {
+                unsafe { set_slice_altrep_attributes::<Self>(x) };
+            }
+        }
+    };
 }
-
-impl<T: crate::MatchArg + AltrepElement> crate::altrep::RegisterAltrep for Vec<T> {
-    fn get_or_init_class() -> R_altrep_class_t {
-        crate::altrep::generic_altrep_class::<Self>(|| std::any::type_name::<Self>().to_owned())
-    }
-
-    unsafe fn init_attributes(x: SEXP) {
-        unsafe { set_slice_altrep_attributes::<Self>(x) };
-    }
-}
+converted_owner!({T: Converted} Vec<T>, T);
+converted_owner!({T: Converted} Box<[T]>, T);
+converted_owner!({T: Converted, const N: usize} [T; N], T);
+// Vec<Option<String>> already has a serializable built-in class.
+converted_owner!({} Box<[Option<String>]>, Option<String>);
+converted_owner!({const N: usize} [Option<String>; N], Option<String>);
 
 /// The R form of one element of a `#[derive(Altrep)]` slice.
 ///
@@ -443,6 +457,54 @@ unsafe impl AltrepElement for String {
         Some(self.as_str())
     }
 }
+
+// A missing factor is a missing integer code, not an extra level. The
+// character family uses None, not the literal string "NA".
+trait Missing: AltrepFamily {
+    fn missing<'a>() -> Self::Value<'a>;
+}
+impl Missing for family::Integer {
+    fn missing<'a>() -> Self::Value<'a> {
+        i32::R_NA
+    }
+}
+impl Missing for family::Character {
+    fn missing<'a>() -> Self::Value<'a> {
+        None
+    }
+}
+
+// SAFETY: never NATIVE, even if an Option happens to have the size of T.
+unsafe impl<T: crate::MatchArg + AltrepElement> AltrepElement for Option<T>
+where
+    T::Family: Missing,
+{
+    type Family = T::Family;
+    fn altrep_value(&self) -> <Self::Family as AltrepFamily>::Value<'_> {
+        self.as_ref()
+            .map_or_else(T::Family::missing, T::altrep_value)
+    }
+    fn altrep_levels() -> Option<SEXP> {
+        T::altrep_levels()
+    }
+}
+
+macro_rules! optional_element {
+    ($ty:ty, $na:expr) => {
+        // SAFETY: callbacks convert the value, never cast Option storage.
+        unsafe impl AltrepElement for Option<$ty> {
+            type Family = <$ty as AltrepElement>::Family;
+            fn altrep_value(&self) -> <Self::Family as AltrepFamily>::Value<'_> {
+                self.as_ref().map_or($na, AltrepElement::altrep_value)
+            }
+        }
+    };
+}
+optional_element!(f64, f64::R_NA);
+optional_element!(Rcomplex, Rcomplex::R_NA);
+optional_element!(bool, Logical::Na);
+optional_element!(RLogical, Logical::Na);
+optional_element!(String, None);
 // endregion
 
 // region: Data traits
