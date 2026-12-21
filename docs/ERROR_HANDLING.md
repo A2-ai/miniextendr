@@ -448,7 +448,8 @@ the error, and gives R code a typed condition class to catch.
 
 This is the **only** transport for `#[miniextendr]` functions and methods. The
 `unwrap_in_r` attribute (orthogonal to the transport) instead returns `Result<T, E>`
-to R as a list with an `$error` slot — `Err` never traverses the condition pipeline.
+to R as a value: `Ok(v)` is `v` and `Err(e)` is `list(error = "<message>")`, so `Err`
+never traverses the condition pipeline.
 
 ### What Gets Caught
 
@@ -606,13 +607,38 @@ counter$get()  # Still returns 1
 
 The default transport treats `Result::Err` as a Rust-origin failure (kind `"result_err"`,
 class `rust_error`). The `unwrap_in_r` attribute instead returns the `Result<T, E>` to
-R as a list with an `$error` slot, leaving the caller to decide what to do:
+R as a value, leaving the caller to decide what to do. `Ok(v)` is `v` itself, with no
+list around it. `Err(e)` is a one-element list holding `e`'s `Display` text:
 
 | | default | `unwrap_in_r` |
 |---|---|---|
-| `Err(e)` reaches R | as a `rust_error` condition (via `stop()`) | as `list(value = NULL, error = e)` |
-| Catchable by class | Yes (`tryCatch(..., rust_error = ...)`) | n/a — no error is raised |
-| Use case | Most code; cleanly maps Rust errors to R errors | Returning structured error data alongside values |
+| `Ok(v)` reaches R | as `v` | as `v` |
+| `Err(e)` reaches R | as a `rust_error` condition (via `stop()`) | as `list(error = "<message>")` |
+| Catchable by class | Yes (`tryCatch(..., rust_error = ...)`) | n/a: no error is raised |
+| Use case | Most code; cleanly maps Rust errors to R errors | Callers that branch on the failure message instead of using `tryCatch` |
+
+```rust
+#[miniextendr(unwrap_in_r)]
+pub fn double_non_negative(x: i32) -> Result<i32, String> {
+    if x >= 0 { Ok(x * 2) } else { Err(format!("negative input: {x}")) }
+}
+```
+
+```r
+double_non_negative(5L)          # 10L
+res <- double_non_negative(-1L)  # list(error = "negative input: -1")
+is.list(res) && !is.null(res$error)  # TRUE
+```
+
+Test with `is.list()` first: an `Ok` value can be atomic, and `$` on an atomic vector
+is an R error.
+
+Three things are the same in both modes:
+
+- **`Result<T, ()>`.** `Err(())` returns `NULL`. A unit error has no message to report.
+- **An `Ok` value that fails to convert to R.** Its conversion raises its own condition.
+- **Arguments.** A failed R-side check or argument conversion raises before the function
+  runs.
 
 ---
 

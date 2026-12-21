@@ -106,7 +106,7 @@ pub use crate::{
 //
 // The `As*Ext` family is blanket-impl'd over the `Into*` traits and provides the
 // method-style return verbs (`value.wrap_data_frame()`, `.wrap_list()`,
-// `.wrap_external_ptr()`, …) that a `#[derive(DataFrameRow)]` / `#[derive(List)]`
+// `.wrap_external_ptr()`, …) that a `#[derive(DataFrameRow)]` / `#[derive(IntoList)]`
 // / … type gets for free. They were already re-exported at the crate root but
 // not from the prelude, leaving `IntoDataFrame` / `FromDataFrame` (above) exposed
 // while their `.wrap_*()` companions were not — this closes that gap so the

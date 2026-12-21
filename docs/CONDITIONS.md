@@ -1674,8 +1674,9 @@ Two narrow cases still degrade:
   already provides the outer guard, so this only affects unusual call sites.
 
 Functions that explicitly opt out via `#[miniextendr(unwrap_in_r)]` deliver
-`Result<T, E>` to R as a list with an `$error` slot rather than treating `Err`
-as a Rust-origin failure — `Err` never traverses the condition pipeline.
+`Result<T, E>` to R as a value rather than treating `Err` as a Rust-origin
+failure: `Ok(v)` is `v` and `Err(e)` is `list(error = "<message>")`, so `Err`
+never traverses the condition pipeline.
 
 ## `AsRError` — wrapping `std::error::Error`
 
