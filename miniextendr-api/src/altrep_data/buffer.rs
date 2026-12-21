@@ -4,18 +4,17 @@ use crate::{IntoR, RNativeType, SEXP, TryFromSexp};
 
 /// A growable native buffer whose exposed allocations survive later edits.
 ///
-/// Wrap in `Altrep` to return it to R. Built-in classes use value semantics:
-/// R duplication clones the current values, so a copy R makes keeps its own
-/// values. An edit through the owner of an R object changes that object in
-/// place, for every binding R has of it.
+/// Wrap in `Altrep` to return it to R. Built-in classes clone the current
+/// values when R duplicates the object. Choose how to edit the owner:
 ///
-/// [`edit`](Self::edit) detaches first if R has requested a data pointer.
-/// Earlier pointers still refer to the prior values. Subsequent callbacks
-/// see the new values. R provides no pointer-release notification, so an
-/// edit after each exposure retains one buffer per round until this owner
-/// is dropped. A caller that controls all pointer users can explicitly
-/// [release old allocations](Self::release_exposed). Reads through `Elt` or
-/// `Get_region` alone never trigger a copy.
+/// - [`edit_copy`](Self::edit_copy) returns a new buffer for reassignment in
+///   R. It copies only the current values, not earlier allocations.
+/// - [`edit_in_place`](Self::edit_in_place) changes the object for every
+///   binding of it. After R requests a data pointer, the next edit detaches
+///   and keeps the previous allocation alive. R provides no pointer-release
+///   notification, so alternating exposure and edits retains one allocation
+///   per round until the owner is dropped. Reads through `Elt` or `Get_region`
+///   alone never trigger a copy.
 ///
 /// This type deliberately has no `DerefMut` or method returning `&mut Vec<T>`:
 /// growth must pass through the edit boundary.
@@ -41,10 +40,26 @@ impl<T: RNativeType> AltrepBuffer<T> {
         &self.values
     }
 
-    /// Edit the Vec, retaining its old allocation if a pointer was exposed.
+    /// Edit a copy of the current values, including writes made through R's
+    /// data pointer. Return the result as a fresh ALTREP object so the old
+    /// owner can be collected once its last reference is gone.
+    #[must_use = "edit_copy leaves the original buffer unchanged"]
+    pub fn edit_copy(&self, edit: impl FnOnce(&mut Vec<T>)) -> Self {
+        let mut next = self.clone();
+        edit(&mut next.values);
+        next
+    }
+
+    /// Edit this buffer for all aliases, retaining its old allocation if a
+    /// pointer was exposed. Prefer [`edit_copy`](Self::edit_copy) for repeated
+    /// updates unless every alias must see the change.
+    ///
+    /// Earlier pointers still address the old values at the old length. Obtain
+    /// a new pointer for the edited values. When resizing, the caller must
+    /// also account for length-dependent R attributes such as names and dim.
     /// A panic in `edit` leaves earlier pointers valid and keeps any changes
     /// already made to the new Vec; it does not roll the edit back.
-    pub fn edit<R>(&mut self, edit: impl FnOnce(&mut Vec<T>) -> R) -> R {
+    pub fn edit_in_place<R>(&mut self, edit: impl FnOnce(&mut Vec<T>) -> R) -> R {
         if self.exposed {
             let next = self.values.clone();
             self.retired.push(std::mem::replace(&mut self.values, next));
@@ -66,7 +81,7 @@ impl<T: RNativeType> AltrepBuffer<T> {
     /// older allocations and pointers retained by R or native code. Returning
     /// from an R call or running the garbage collector does not establish this.
     /// If this cannot be proved, leave the allocations alone. For repeated
-    /// edits, clone the buffer, edit the clone and return a new ALTREP object.
+    /// edits, use [`edit_copy`](Self::edit_copy) and return a new ALTREP object.
     pub unsafe fn release_exposed(&mut self) {
         self.retired = Vec::new();
         self.exposed = false;
@@ -102,7 +117,7 @@ impl<T: RNativeType> Clone for AltrepBuffer<T> {
         Self::new(self.values.clone())
     }
     fn clone_from(&mut self, source: &Self) {
-        self.edit(|values| values.clone_from(&source.values));
+        self.edit_in_place(|values| values.clone_from(&source.values));
     }
 }
 impl<T: RNativeType> AltrepLen for AltrepBuffer<T> {

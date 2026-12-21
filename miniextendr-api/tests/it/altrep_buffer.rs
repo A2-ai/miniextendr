@@ -12,7 +12,7 @@ fn native_buffer_preserves_old_pointers_and_current_serialized_values() {
         let old = <Buffer as AltVec>::dataptr(x.get(), true).cast::<i32>();
         *old = 4;
         <Buffer as AltrepExtract>::with_altrep_data_mut(x.get(), |buffer| {
-            buffer.edit(|v| {
+            buffer.edit_in_place(|v| {
                 v.resize(4096, 9);
                 v[0] = 7;
             })

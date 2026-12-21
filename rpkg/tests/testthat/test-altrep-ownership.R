@@ -115,17 +115,41 @@ test_that("R writes into a native buffer reach reads, copies and serialization",
   expect_identical(restored, c(1L, 99L, 3L))
 })
 
-test_that("a buffer edit after R took its pointer keeps R's writes", {
+test_that("copy edits preserve aliases and include writes made through R", {
+  x <- miniextendr:::altrep_buffer_ints(c(1L, 2L, 3L))
+  x[3L] <- 30L
+  original <- x
+  for (i in seq_len(128L)) {
+    invisible(altrep_sexp_materialize_int(x)) # force DATAPTR_RO
+    x <- miniextendr:::altrep_buffer_extend_copy(x, i)
+  }
+  expect_true(is_altrep(x))
+  expect_identical(original, c(1L, 2L, 30L))
+  expect_identical(x, c(1L, 2L, 30L, seq_len(128L)))
+  expect_identical(unserialize(serialize(x, NULL)), x)
+})
+
+test_that("a resized copy leaves dimensions on the original only", {
+  x <- miniextendr:::altrep_buffer_ints(c(1L, 2L))
+  dim(x) <- c(1L, 2L)
+  expect_error(miniextendr:::altrep_buffer_extend_in_place(x, 3L), "attributed buffer")
+  expect_identical(miniextendr:::altrep_buffer_extend_copy(x, 3L), 1:3)
+  expect_identical(x, matrix(1:2, nrow = 1L))
+})
+
+test_that("in-place edits reach all aliases but not R duplicates", {
   x <- miniextendr:::altrep_buffer_ints(c(1L, 2L, 3L))
   invisible(x + 0L)
   x[3L] <- 30L
-  miniextendr:::altrep_buffer_extend(x, c(4L, 5L))
+  alias <- x
+  miniextendr:::altrep_buffer_extend_in_place(x, c(4L, 5L))
+  expect_identical(alias, c(1L, 2L, 30L, 4L, 5L))
   expect_true(is_altrep(x))
   expect_identical(x, c(1L, 2L, 30L, 4L, 5L))
   expect_identical(x + 0L, c(1L, 2L, 30L, 4L, 5L))
   y <- x
   y[5L] <- 50L
-  miniextendr:::altrep_buffer_extend(x, 6L)
+  miniextendr:::altrep_buffer_extend_in_place(x, 6L)
   expect_identical(x, c(1L, 2L, 30L, 4L, 5L, 6L))
   expect_identical(y, c(1L, 2L, 30L, 4L, 50L))
 })

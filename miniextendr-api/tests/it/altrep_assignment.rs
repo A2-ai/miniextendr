@@ -79,7 +79,9 @@ unsafe extern "C-unwind" fn grow_live_vec(x: SEXP, size: SEXP) -> SEXP {
     let Ok(view) = LiveVecMut::try_from_sexp(x) else {
         return SEXP::nil();
     };
-    view.borrow_mut().0.edit(|values| values.resize(size, 99));
+    view.borrow_mut()
+        .0
+        .edit_in_place(|values| values.resize(size, 99));
     x
 }
 
