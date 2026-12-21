@@ -7448,3 +7448,18 @@ pub fn gc_stress_progress_roots() -> Result<(), String> {
 }
 
 // endregion
+
+/// Drop the original handle before collecting and accessing both projections.
+#[miniextendr(noexport)]
+pub fn gc_stress_owner_projection() -> SEXP {
+    use crate::owner_projection_tests::{projection_book, projection_chapter, projection_scores};
+    let book = projection_book();
+    let chapter = projection_chapter(book.same_object());
+    let scores = unsafe { OwnedProtect::new(projection_scores(book).into_sexp()) };
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(
+        crate::owner_projection_tests::projection_name(&chapter),
+        "old"
+    );
+    scores.get()
+}

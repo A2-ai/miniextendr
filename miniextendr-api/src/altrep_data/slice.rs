@@ -38,6 +38,30 @@ use crate::{RLogical, RNativeType, Rcomplex, SEXP};
 
 // region: The owner and element traits
 
+/// A projected field can be read under an owner borrow or from the R
+/// values saved just before mutation. The latter need no `Clone` on `T`.
+#[doc(hidden)]
+pub enum SliceValues<'a, T: AltrepElement> {
+    Field(&'a [T]),
+    Frozen(&'a [<T::Family as AltrepFamily>::Owned]),
+}
+
+impl<'a, T: AltrepElement> SliceValues<'a, T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Field(values) => values.len(),
+            Self::Frozen(values) => values.len(),
+        }
+    }
+
+    fn get(&self, i: usize) -> <T::Family as AltrepFamily>::Value<'a> {
+        match *self {
+            Self::Field(values) => values[i].altrep_value(),
+            Self::Frozen(values) => T::Family::read(&values[i]),
+        }
+    }
+}
+
 /// A struct whose ALTREP vector is the elements of one slice field.
 ///
 /// `#[derive(Altrep)]` implements it; there is no reason to write it by hand.
@@ -55,8 +79,21 @@ pub trait AltrepSlice: TypedExternal + Sized {
     /// Duplicates share only the source and copy any existing cache.
     const SNAPSHOT: bool = false;
 
-    /// The elements.
-    fn altrep_slice(&self) -> &[Self::Element];
+    /// Read a slice under a temporary borrow, without publishing an address.
+    fn with_slice<R>(&self, read: impl FnOnce(SliceValues<'_, Self::Element>) -> R) -> R {
+        read(self.altrep_slice())
+    }
+
+    /// The elements, with storage stable for the whole borrow.
+    fn altrep_slice(&self) -> SliceValues<'_, Self::Element>;
+
+    /// In-place storage, if available without borrowing another owner.
+    fn source_slice(&self) -> Option<&[Self::Element]> {
+        match self.altrep_slice() {
+            SliceValues::Field(values) => Some(values),
+            SliceValues::Frozen(_) => None,
+        }
+    }
 
     /// The elements, for R to write through when they are native; `None`
     /// for borrowed data, which R gets a copy of instead.
@@ -125,6 +162,13 @@ pub trait AltrepFamily: sealed::Sealed + 'static {
     /// `Option<&str>` (`None` is `NA`).
     type Value<'a>;
 
+    /// The detached representation of one R element.
+    type Owned: 'static;
+    /// Copy the R value, not any unrelated state in the Rust element.
+    fn freeze(value: Self::Value<'_>) -> Self::Owned;
+    /// Borrow an element of a detached generation.
+    fn read(value: &Self::Owned) -> Self::Value<'_>;
+
     /// The R base type.
     const BASE: RBase;
 
@@ -182,7 +226,11 @@ where
                 // R reads only: the shared borrow serves an owned and a
                 // borrowed slice alike.
                 return T::with_altrep_data(x, |data| {
-                    data.altrep_slice().as_ptr().cast_mut().cast()
+                    data.source_slice()
+                        .expect("direct native field")
+                        .as_ptr()
+                        .cast_mut()
+                        .cast()
                 });
             }
             if let Some(ptr) = T::with_altrep_data_mut(x, |data| {
@@ -210,7 +258,12 @@ where
             return crate::sys::DATAPTR_RO(data2);
         }
         if !T::SNAPSHOT && <T::Element as AltrepElement>::NATIVE {
-            return T::with_altrep_data(x, |data| data.altrep_slice().as_ptr().cast());
+            return T::with_altrep_data(x, |data| {
+                data.source_slice()
+                    .expect("direct native field")
+                    .as_ptr()
+                    .cast()
+            });
         }
         core::ptr::null()
     }
@@ -218,8 +271,10 @@ where
 
 /// The elements as R's storage type, when they have its layout.
 fn native_slice<T: AltrepSlice, S>(owner: &T) -> Option<&[S]> {
-    <T::Element as AltrepElement>::NATIVE.then(|| {
-        let values = owner.altrep_slice();
+    if !T::Element::NATIVE {
+        return None;
+    }
+    owner.source_slice().map(|values| {
         // SAFETY: a NATIVE element has the layout of the family's storage
         // (the `AltrepElement` contract); callers pass that storage as `S`.
         unsafe { core::slice::from_raw_parts(values.as_ptr().cast::<S>(), values.len()) }
@@ -232,6 +287,13 @@ macro_rules! numeric_family {
 
         impl AltrepFamily for family::$family {
             type Value<'a> = $value;
+            type Owned = $value;
+            fn freeze(value: $value) -> $value {
+                value
+            }
+            fn read(value: &$value) -> $value {
+                *value
+            }
             const BASE: RBase = RBase::$base;
 
             unsafe fn install<T>(cls: R_altrep_class_t)
@@ -275,6 +337,13 @@ impl sealed::Sealed for family::Character {}
 
 impl AltrepFamily for family::Character {
     type Value<'a> = Option<&'a str>;
+    type Owned = Option<Box<str>>;
+    fn freeze(value: Option<&str>) -> Self::Owned {
+        value.map(Box::from)
+    }
+    fn read(value: &Self::Owned) -> Option<&str> {
+        value.as_deref()
+    }
     const BASE: RBase = RBase::String;
 
     unsafe fn install<T>(cls: R_altrep_class_t)
@@ -357,8 +426,22 @@ unsafe impl AltrepElement for String {
 
 impl<T: AltrepSlice> AltrepLen for T {
     fn altrep_len(&self) -> usize {
-        self.altrep_slice().len()
+        self.with_slice(|values| values.len())
     }
+}
+
+// A projection may have to acquire an owner borrow. Do that once per
+// region, not once for every element of a bulk scan.
+macro_rules! slice_region {
+    ($storage:ty $(, $convert:ident)?) => {
+        fn get_region(&self, start: usize, len: usize, buf: &mut [$storage]) -> usize {
+            self.with_slice(|values| {
+                super::fill_region(start, len, values.len(), buf, |i| {
+                    values.get(i)$(.$convert())?
+                })
+            })
+        }
+    };
 }
 
 impl<T> AltIntegerData for T
@@ -366,8 +449,10 @@ where
     T: AltrepSlice,
     T::Element: AltrepElement<Family = family::Integer>,
 {
+    slice_region!(i32);
+
     fn elt(&self, i: usize) -> i32 {
-        self.altrep_slice()[i].altrep_value()
+        self.with_slice(|values| values.get(i))
     }
 
     fn as_slice(&self) -> Option<&[i32]> {
@@ -380,8 +465,10 @@ where
     T: AltrepSlice,
     T::Element: AltrepElement<Family = family::Real>,
 {
+    slice_region!(f64);
+
     fn elt(&self, i: usize) -> f64 {
-        self.altrep_slice()[i].altrep_value()
+        self.with_slice(|values| values.get(i))
     }
 
     fn as_slice(&self) -> Option<&[f64]> {
@@ -394,8 +481,10 @@ where
     T: AltrepSlice,
     T::Element: AltrepElement<Family = family::Logical>,
 {
+    slice_region!(i32, to_r_int);
+
     fn elt(&self, i: usize) -> Logical {
-        self.altrep_slice()[i].altrep_value()
+        self.with_slice(|values| values.get(i))
     }
 
     fn as_r_slice(&self) -> Option<&[i32]> {
@@ -409,8 +498,10 @@ where
     T: AltrepSlice,
     T::Element: AltrepElement<Family = family::Raw>,
 {
+    slice_region!(u8);
+
     fn elt(&self, i: usize) -> u8 {
-        self.altrep_slice()[i].altrep_value()
+        self.with_slice(|values| values.get(i))
     }
 
     fn as_slice(&self) -> Option<&[u8]> {
@@ -423,8 +514,10 @@ where
     T: AltrepSlice,
     T::Element: AltrepElement<Family = family::Complex>,
 {
+    slice_region!(Rcomplex);
+
     fn elt(&self, i: usize) -> Rcomplex {
-        self.altrep_slice()[i].altrep_value()
+        self.with_slice(|values| values.get(i))
     }
 
     fn as_slice(&self) -> Option<&[Rcomplex]> {
@@ -438,7 +531,11 @@ where
     T::Element: AltrepElement<Family = family::Character>,
 {
     fn elt(&self, i: usize) -> Option<&str> {
-        self.altrep_slice()[i].altrep_value()
+        self.altrep_slice().get(i)
+    }
+
+    fn with_elt<R>(&self, i: usize, read: impl FnOnce(Option<&str>) -> R) -> R {
+        self.with_slice(|values| read(values.get(i)))
     }
 }
 // endregion

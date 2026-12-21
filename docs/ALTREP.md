@@ -193,6 +193,42 @@ changing a generation other snapshots still own.
 - **Serialization:** by default R saves the current vector values, not the
   live Rust producer or its sharing relationships.
 
+### Projected slices
+
+An existing `ExternalPtr<Game>` can expose `Game::rolls: Vec<i32>` without
+changing the game to use `Rc` or cloning the vector in the getter.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{ExternalPtr, SliceView, miniextendr};
+
+#[derive(ExternalPtr)]
+pub struct Game { rolls: Vec<i32> }
+
+#[miniextendr]
+pub fn rolls(game: ExternalPtr<Game>) -> SliceView<Game, i32> {
+    game.slice_view(|g| &g.rolls)
+}
+```
+
+A `SliceView` holds a rooted handle and a field selector, not a `&[T]`.
+It borrows the owner once per element or region read. Before granting the
+next exclusive borrow, even one editing an unrelated field, the owner saves
+the old R values for each surviving view. Each view then releases its owner.
+A dropped view costs no copy: the owner tracks it weakly. Separate calls to
+`slice_view` create separate snapshots. Prefer [shared snapshots](#shared-snapshots)
+when you control the storage and often return the same large field.
+
+Select a stable slice and mutate it **only through checked exclusive owner
+access**. A selector whose result changes with time, interior mutability,
+or a raw write bypasses the snapshot mechanism. For a live child rather
+than an R value, use a [read-only field handle](EXTERNALPTR.md#read-only-field-handles).
+
+The slice follows `AltrepElement` rules, including factors and `MatchArg`.
+Neither the owner nor the element needs `Clone`. R pointers refer to private
+materialized storage, never the owner's field. R assignment cannot change
+the owner; `saveRDS` records current vector values, not the owner or selector.
+
 ---
 
 ## Choosing ALTREP vs Regular Conversion

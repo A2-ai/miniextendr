@@ -91,6 +91,7 @@ pub mod optional_inputs;
 pub mod options;
 pub mod ordered_float;
 pub mod owned_str;
+pub mod owner_projection;
 pub mod pairlist_quosure;
 pub mod prelude_methods;
 pub mod preserved;

@@ -283,6 +283,14 @@ pub trait AltStringData: AltrepLen {
     /// Return `None` for NA values.
     fn elt(&self, i: usize) -> Option<&str>;
 
+    /// Read a string while the source's scoped borrow is live.
+    fn with_elt<R>(&self, i: usize, read: impl FnOnce(Option<&str>) -> R) -> R
+    where
+        Self: Sized,
+    {
+        read(self.elt(i))
+    }
+
     /// Optional: sortedness hint.
     fn is_sorted(&self) -> Option<Sortedness> {
         None

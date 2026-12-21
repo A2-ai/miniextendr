@@ -287,7 +287,7 @@ pub(crate) fn altrep_generics(generics: &syn::Generics) -> syn::Result<syn::Gene
             lifetime.lifetime.span(),
             "ALTREP derives take no lifetime parameters: R keeps the struct in an external \
              pointer, which needs `'static` data; own the elements (`Vec<T>`, `Box<[T]>`, \
-             `[T; N]`) or borrow `'static` ones (`&'static [T]`)",
+             `[T; N]`), borrow `'static` ones (`&'static [T]`), or project an external pointer field with `SliceView`",
         ));
     }
     let mut generics = generics.clone();
