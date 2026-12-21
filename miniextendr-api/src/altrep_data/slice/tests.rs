@@ -14,8 +14,8 @@ macro_rules! owner {
         impl AltrepSlice for $name {
             type Element = $elem;
 
-            fn altrep_slice(&self) -> SliceValues<'_, $elem> {
-                SliceValues::Field(&self.0)
+            fn source_slice(&self) -> Option<&[$elem]> {
+                Some(&self.0)
             }
 
             fn altrep_slice_mut(&mut self) -> Option<&mut [$elem]> {
@@ -45,8 +45,8 @@ impl TypedExternal for Borrowed {
 impl AltrepSlice for Borrowed {
     type Element = i32;
 
-    fn altrep_slice(&self) -> SliceValues<'_, i32> {
-        SliceValues::Field(self.0)
+    fn source_slice(&self) -> Option<&[i32]> {
+        Some(self.0)
     }
 
     fn altrep_slice_mut(&mut self) -> Option<&mut [i32]> {

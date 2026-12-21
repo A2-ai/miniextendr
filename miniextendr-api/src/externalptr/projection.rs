@@ -49,6 +49,8 @@ impl<O: TypedExternal, F: ?Sized + 'static> TypedExternal for Projection<O, F> {
     const TYPE_NAME_CSTR: &'static [u8] = b"Projection\0";
     const TYPE_ID_CSTR: &'static [u8] = b"miniextendr_api::Projection\0";
 }
+// A missing IntoR impl elsewhere should not suggest this specialized handle.
+#[diagnostic::do_not_recommend]
 impl<O: TypedExternal, F: ?Sized + 'static> IntoExternalPtr for Projection<O, F> {}
 
 impl<O: TypedExternal> ExternalPtr<O> {

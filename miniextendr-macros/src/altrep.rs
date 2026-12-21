@@ -446,8 +446,8 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
             type Element = #elem;
             const SNAPSHOT: bool = #snapshot;
 
-            fn altrep_slice(&self) -> ::miniextendr_api::altrep_data::SliceValues<'_, #elem> {
-                ::miniextendr_api::altrep_data::SliceValues::Field(#values)
+            fn source_slice(&self) -> ::core::option::Option<&[#elem]> {
+                ::core::option::Option::Some(#values)
             }
 
             fn altrep_slice_mut(&mut self) -> ::core::option::Option<&mut [#elem]> {

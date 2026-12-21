@@ -84,16 +84,14 @@ pub trait AltrepSlice: TypedExternal + Sized {
         read(self.altrep_slice())
     }
 
-    /// The elements, with storage stable for the whole borrow.
-    fn altrep_slice(&self) -> SliceValues<'_, Self::Element>;
+    /// The elements, with storage stable for the whole borrow. Projected
+    /// slices override this to freeze the values before lending them.
+    fn altrep_slice(&self) -> SliceValues<'_, Self::Element> {
+        SliceValues::Field(self.source_slice().expect("direct slice field"))
+    }
 
     /// In-place storage, if available without borrowing another owner.
-    fn source_slice(&self) -> Option<&[Self::Element]> {
-        match self.altrep_slice() {
-            SliceValues::Field(values) => Some(values),
-            SliceValues::Frozen(_) => None,
-        }
-    }
+    fn source_slice(&self) -> Option<&[Self::Element]>;
 
     /// The elements, for R to write through when they are native; `None`
     /// for borrowed data, which R gets a copy of instead.
