@@ -146,14 +146,19 @@ tools::pkg2HTML(
 )
 if (!identical(render_dir, pkg_dir)) unlink(dirname(render_dir), recursive = TRUE)
 
-# 5. pkg2HTML hard-codes an absolute path to R's logo; ship a copy instead.
+# 5. The logo is a copy next to the page. pkg2HTML names R's logo by an
+#    absolute path (R 4.6) or by a URL under its `resources` argument (R 4.7),
+#    and a package's own man/figures/logo.{png,svg} by an absolute path
+#    (R 4.6) or inline as a data: URI (R 4.7), which stays as it is.
 #    A base package's index page has no "#topic+<alias>" anchors, so each such
 #    link goes to the page of the Rd file that has the alias, looked up in the
 #    package's installed help index (stderr is on showConnections.html). An
 #    alias missing from it keeps the index page, without the fragment.
 r_html_dir <- file.path(R.home("doc"), "html")
 html <- readLines(out_html, encoding = "UTF-8", warn = FALSE)
-html <- gsub(file.path(r_html_dir, "Rlogo.svg"), "Rlogo.svg", html, fixed = TRUE)
+logo_tag <- '(<img class="toplogo" src=")(?!data:)[^"]*/([^"/]+)"'
+logo <- sub(logo_tag, "\\2", unlist(regmatches(html, gregexpr(logo_tag, html, perl = TRUE))), perl = TRUE)
+html <- sub(logo_tag, '\\1\\2"', html, perl = TRUE)
 base_links <- unique(unlist(regmatches(html, gregexpr(
   'https://search[.]r-project[.]org/R/refmans/[^/]+/html/00Index[.]html#topic[+][^"]+', html))))
 base_rd <- list()
@@ -172,6 +177,9 @@ for (link in base_links) {
 writeLines(html, out_html, useBytes = TRUE)
 for (f in c("R-nav.css", "Rlogo.svg")) {
   stopifnot(file.copy(file.path(r_html_dir, f), out_dir, overwrite = TRUE))
+}
+for (f in setdiff(logo, "Rlogo.svg")) {
+  stopifnot(file.copy(file.path(pkg_dir, "man", "figures", f), out_dir, overwrite = TRUE))
 }
 
 # 6. Built vignettes, when present (tools::buildVignettes() or R CMD build).

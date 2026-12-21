@@ -65,6 +65,10 @@ test_that("build-html-reference.R renders a package's Rd sources to one page", {
   expect_false(grepl("00Index.html", html, fixed = TRUE))
   expect_false(grepl("refman/refpkg", html, fixed = TRUE))
   expect_false(grepl(R.home(), html, fixed = TRUE))
+  # The logo is the copy beside the page. R 4.6 names R's logo by an absolute
+  # path and R 4.7 by a URL; before 4.6 the page has no logo.
+  logo <- regmatches(html, gregexpr('<img class="toplogo" src="[^"]*"', html))[[1L]]
+  expect_true(all(logo == '<img class="toplogo" src="Rlogo.svg"'), info = logo)
   expect_match(res$output, "wrote .*refpkg[.]html [(][0-9]+ topics[)]")
 
   # An explicit output directory beside a rustdoc crate index: the manual is
@@ -101,6 +105,27 @@ test_that("build-html-reference.R renders a package's Rd sources to one page", {
   expect_identical(res$status, 0L, info = res$output)
   expect_match(res$output, "building anyway", fixed = TRUE)
   expect_true(file.exists(file.path(root, "lenient", "refpkg.html")))
+})
+
+test_that("build-html-reference.R ships a package's own logo beside the page", {
+  skip_if(getRversion() < "4.4.0", "tools::pkg2HTML() needs R >= 4.4.0")
+  root <- withr::local_tempdir()
+  pkg <- write_refpkg(file.path(root, "refpkg"))
+  dir.create(file.path(pkg, "man", "figures"))
+  writeLines('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+             file.path(pkg, "man", "figures", "logo.svg"))
+
+  page <- miniextendr_html_reference(pkg, out = file.path(root, "out"))
+  html <- paste(readLines(page, warn = FALSE), collapse = "\n")
+  # R 4.6 names the logo by its path in the package and R 4.7 inlines it as a
+  # data: URI; before 4.6 the page has no logo. A named logo is the copy
+  # beside the page, and no path into the package is left.
+  src <- sub('^.*src="([^"]*)"$', "\\1",
+             regmatches(html, gregexpr('<img class="toplogo" src="[^"]*"', html))[[1L]])
+  named <- src[!startsWith(src, "data:")]
+  expect_true(all(named == "logo.svg"), info = named)
+  expect_true(all(file.exists(file.path(root, "out", named))))
+  expect_false(grepl("man/figures", html, fixed = TRUE))
 })
 
 test_that("build-html-reference.R leaves out internal topics nothing on the page links to", {
