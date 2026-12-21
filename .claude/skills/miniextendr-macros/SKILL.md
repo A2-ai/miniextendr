@@ -119,9 +119,9 @@ Trait-ABI shims also return a tagged condition. The runtime keeps
 guard can report it, the generated loader drops the payload before
 calling the fixed-message fallback in `miniextendr-api/src/init.rs`.
 
-Opt-out: `#[miniextendr(unwrap_in_r)]` passes `Result<T, E>` to R as a list with
-an error field rather than treating `Err` as a Rust-origin failure. This is
-orthogonal to the transport (`unwrap_in_r` returns the Result intact; tagged
+Opt-out: `#[miniextendr(unwrap_in_r)]` passes `Result<T, E>` to R as a value
+rather than treating `Err` as a Rust-origin failure: `Ok(v)` is `v` and `Err(e)`
+is `list(error = "<message>")`. This is orthogonal to the transport (tagged
 conditions only fire for panics and unwrapped errors).
 
 ### `RCondition` macros
@@ -243,7 +243,7 @@ miniextendr-externalptr and miniextendr-ffi skills.
 | `strict` | Lossy integer types (`i64`, `u64`, `isize`, `usize`) use checked conversions that panic on overflow instead of silent truncation. Also controls `-> Result<T, E>` wrapping. |
 | `internal` | Adds `@keywords internal` to generated roxygen; class is still exported but not user-visible in docs. |
 | `noexport` | Omits `@export` from generated roxygen; function is not exported from the package namespace. |
-| `unwrap_in_r` | `Result<T, E>` is passed to R as a list with an `$error` field instead of treating `Err` as a Rust-origin failure. Orthogonal to the tagged-condition transport (which only fires for panics and unwrapped errors). |
+| `unwrap_in_r` | `Result<T, E>` is passed to R as a value instead of treating `Err` as a Rust-origin failure: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")`. Orthogonal to the tagged-condition transport (which only fires for panics and unwrapped errors). |
 | `check_interrupt` | Inserts `R_CheckUserInterrupt` around the call. |
 | `rng` | Wraps the call in `GetRNGstate`/`PutRNGstate`. A `&RngGuard` parameter (no R formal) receives the guard; draw with `rng.unif_rand()` etc. `&RngGuard` without `rng` is a compile error. |
 | `dots = typed_list!(...)` | Validates `...` arguments; generates `dots_typed` parameter. See `miniextendr-dots` skill. |

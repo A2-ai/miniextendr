@@ -244,8 +244,8 @@ impl UserFacingType { ... }
 
 `unwrap_in_r` is orthogonal to the tagged-condition transport. It controls
 whether `Result<T, E>` is treated as a Rust-origin failure (`Err` → tagged
-condition → `stop()`) or as a value to surface to R as a list with an `$error`
-slot. There is no conflict to resolve:
+condition → `stop()`) or as a value: `Ok(v)` reaches R as `v` and `Err(e)` as
+`list(error = "<message>")`. There is no conflict to resolve:
 
 ```rust
 #[miniextendr(unwrap_in_r)]

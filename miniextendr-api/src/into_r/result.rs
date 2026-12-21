@@ -76,7 +76,7 @@ use crate::into_r::IntoR;
 ///     else { Ok(x / y) }
 /// }
 /// // In R: result <- divide_safe(1, 0)
-/// //       if (!is.null(result$error)) { handle error }
+/// //       if (is.list(result) && !is.null(result$error)) { handle error }
 /// ```
 impl<T, E> IntoR for Result<T, E>
 where

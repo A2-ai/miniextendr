@@ -642,8 +642,8 @@ source reader. Its value is then converted to `T` with `TryCoerce`.
 There is no default for `R`. The first two inputs produce the same target,
 but each reader refuses the other's R input. A package author who wants
 one parameter to accept several numeric sources can use
-`#[miniextendr(coerce)]`. The `Lax<T>` proposal in #1214 selects this same
-policy through the parameter type.
+`#[miniextendr(coerce)]`, or select the same policy through the parameter
+type with [`Lax<T>`](MINIEXTENDR_ATTRIBUTE.md#choosing-one-input-or-return).
 
 ```rust
 use miniextendr_api::prelude::*;

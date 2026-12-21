@@ -1313,7 +1313,7 @@ wrappers without such a parameter keep the unqualified form.
 | Attribute | Effect |
 |-----------|--------|
 | (default) | The R wrapper raises Rust panics and `Result::Err` as conditions. |
-| `unwrap_in_r` | Return `Result<T, E>` as a list with `value` and `error` slots. |
+| `unwrap_in_r` | Return `Result<T, E>` as a value and raise nothing for `Err`: `Ok(v)` is `v`, and `Err(e)` is `list(error = "<message>")`. |
 | `serde_error(tag = "kind", skip("detail"), rename(line = "row"))` | Customize the condition classes and payload for a serializable `Err` under the `serde` feature. Functions and methods use the same options. See [Deriving the classes from a serde error type](CONDITIONS.md#deriving-the-classes-from-a-serde-error-type). |
 
 ```rust
@@ -1323,12 +1323,30 @@ pub fn parse_data(s: String) -> Result<i32, String> {
     s.parse::<i32>().map_err(|e| e.to_string())
 }
 
-// `unwrap_in_r`: Err is delivered as `list(value = NULL, error = "...")`
+// `unwrap_in_r`: Ok is the bare value, Err is `list(error = "...")`
 #[miniextendr(unwrap_in_r)]
 pub fn parse_data_unwrap(s: String) -> Result<i32, String> {
     s.parse::<i32>().map_err(|e| e.to_string())
 }
 ```
+
+```r
+parse_data_unwrap("42")  # 42L
+parse_data_unwrap("x")   # list(error = "invalid digit found in string")
+```
+
+`Ok(v)` returns `v` itself, with no list around it. `Err(e)` returns a
+one-element list whose `error` is `e`'s `Display` text. An `Ok` value can be
+atomic, and `$` on an atomic vector is an R error, so test with
+`is.list(x) && !is.null(x$error)`.
+
+Three things are the same with and without `unwrap_in_r`:
+
+- `Err(())` from a `Result<T, ()>` returns `NULL`.
+- An `Ok` value that fails to convert to R raises that conversion's own
+  condition.
+- A failed argument check or argument conversion raises before the function
+  runs.
 
 #### Miscellaneous
 
@@ -1646,7 +1664,7 @@ impl Person {
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Convert the complete return value through `AsSerialize<T>` |
 | `rng` | RNG state management; a `&RngGuard` parameter receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |
-| `unwrap_in_r` | Return `Result<T, E>` as a list with `$value`/`$error` instead of raising on `Err` |
+| `unwrap_in_r` | Return `Result<T, E>` as a value instead of raising on `Err`: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")` |
 | `r_name = "..."` / `postfix = "_impl"` | Set the R method name or append a suffix to its Rust name. |
 | `r_entry = "..."` | Inject R code at method entry |
 | `r_post_checks = "..."` | Inject R code after checks |
