@@ -35,37 +35,31 @@ where
         // Clone the handle as well as T so sidecar slots are preserved.
         let owner = original.clone();
         let data1 = crate::OwnedProtect::new(owner.as_sexp());
-        let class = T::get_or_init_class();
-        let out =
-            crate::OwnedProtect::new(class.new_altrep_unchecked(data1.get(), crate::SEXP::nil()));
+        duplicate_with_source(x, data1.get())
+    }
+}
+
+/// Duplicate an ALTREP backed by an immutable snapshot. The source can be
+/// shared, but R may use even a shallow duplicate as scratch space (for
+/// example, the right side of `x[3:1] <- x`). Never share a writable cache.
+///
+/// # Safety
+/// `x` must be a rooted bridge ALTREP on R's thread whose data1 is immutable
+/// and whose pointer and setter callbacks publish only private data2 storage.
+#[doc(hidden)]
+pub unsafe fn duplicate_altrep_snapshot(x: crate::SEXP) -> crate::SEXP {
+    unsafe { duplicate_with_source(x, x.altrep_data1_raw()) }
+}
+
+/// Both inputs are rooted for the call. R's DuplicateEX handles attributes.
+unsafe fn duplicate_with_source(x: crate::SEXP, source: crate::SEXP) -> crate::SEXP {
+    unsafe {
+        let class = crate::sys::altrep::R_altrep_class_t::from_sexp(crate::sys::ALTREP_CLASS(x));
+        let out = crate::OwnedProtect::new(class.new_altrep_unchecked(source, crate::SEXP::nil()));
         if let Some(cache) = crate::altrep_data::materialized_altrep_data2(x) {
             out.get().set_altrep_data2(duplicate_altrep_data2(cache));
         }
         out.get()
-    }
-}
-
-/// Make another ALTREP header for the same owner and lazy cache. R's default
-/// `DuplicateEX` installs the new header's attributes after we return.
-///
-/// # Safety
-/// `x` must be a rooted ALTREP of `T` using the bridge's data2 convention,
-/// on R's thread. The owner must keep exposed storage alive across edits.
-#[doc(hidden)]
-pub unsafe fn share_altrep_owner<T: crate::altrep::RegisterAltrep>(x: crate::SEXP) -> crate::SEXP {
-    use crate::{PairListExt, SEXP, SEXPTYPE, SexpExt};
-
-    unsafe {
-        // Sharing data1 itself also shares its borrow checks, sidecars and
-        // single finalizer. A pairlist cell (never a vector cache) lets both
-        // headers see a cache first allocated *after* duplication.
-        let mut cell = x.altrep_data2_raw();
-        if cell.type_of() != SEXPTYPE::LISTSXP {
-            cell = cell.cons(SEXP::nil());
-            // No allocation before x roots the new cell.
-            x.set_altrep_data2(cell);
-        }
-        T::get_or_init_class().new_altrep_unchecked(x.altrep_data1_raw(), cell)
     }
 }
 
@@ -106,13 +100,17 @@ pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
 /// `x` must be a live ALTSTRING using the bridge's data2 convention, on R's
 /// main thread.
 unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
-    if let Some(data2) = unsafe { crate::altrep_data::materialized_altrep_data2(x) } {
+    use crate::SexpExt;
+    use crate::altrep_ext::AltrepSexpExt;
+
+    let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
+    if !data2.is_null_ptr() && data2.type_of() == crate::SEXPTYPE::STRSXP {
         return data2;
     }
     unsafe {
         let cache = new_altstring_cache(n);
         // Attaching the cache allocates nothing, so it needs no protection.
-        crate::altrep_data::install_altrep_cache(x, cache);
+        AltrepSexpExt::set_altrep_data2(&x, cache);
         cache
     }
 }
@@ -345,7 +343,7 @@ where
                 for j in 0..n {
                     values.get().set_vector_elt(j, T::elt(x, j));
                 }
-                crate::altrep_data::install_altrep_cache(x, values.get());
+                crate::altrep_ext::AltrepSexpExt::set_altrep_data2(&x, values.get());
                 values.get()
             }
         };

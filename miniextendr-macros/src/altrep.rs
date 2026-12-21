@@ -54,6 +54,7 @@ pub(crate) fn generate_direct_altrep_registration(
     input: &syn::DeriveInput,
     class_name: Option<&syn::LitStr>,
     slice: bool,
+    snapshot: bool,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let visibility = &input.vis;
@@ -164,6 +165,50 @@ pub(crate) fn generate_direct_altrep_registration(
                 ::miniextendr_api::altrep_data::set_slice_altrep_attributes::<Self>(altrep);
             }
         }
+    });
+
+    // Snapshots may share the same immutable data1 across R duplicates.
+    // Never hand out a safe mutable accessor to that source.
+    let mutable_accessor = (!snapshot).then(|| quote! {
+        #[doc = #mut_doc]
+        #visibility struct #mut_ident #impl_generics (::miniextendr_api::externalptr::ExternalPtr<#ident #ty_generics>) #where_clause;
+
+        impl #impl_generics ::miniextendr_api::TryFromSexp for #mut_ident #ty_generics #where_clause {
+            type Error = ::miniextendr_api::SexpTypeError;
+
+            ::miniextendr_api::owned_sexp!();
+            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpTypeError> {
+                use ::miniextendr_api::SEXPTYPE;
+
+                if !::miniextendr_api::SexpExt::is_altrep(&sexp) {
+                    return ::core::result::Result::Err(::miniextendr_api::SexpTypeError {
+                        expected: <#ident #ty_generics as ::miniextendr_api::altrep::AltrepClass>::BASE.sexptype(),
+                        actual: ::miniextendr_api::SexpExt::type_of(&sexp),
+                    });
+                }
+
+                match unsafe { ::miniextendr_api::altrep_data1_as::<#ident #ty_generics>(sexp) } {
+                    ::core::option::Option::Some(ptr) => ::core::result::Result::Ok(#mut_ident(ptr)),
+                    ::core::option::Option::None => ::core::result::Result::Err(::miniextendr_api::SexpTypeError {
+                        expected: SEXPTYPE::EXTPTRSXP,
+                        actual: ::miniextendr_api::SexpExt::type_of(&sexp),
+                    }),
+                }
+            }
+        }
+
+        impl #impl_generics #mut_ident #ty_generics #where_clause {
+            /// Hold a shared borrow of the stored data.
+            pub fn borrow(&self) -> ::miniextendr_api::ExternalPtrRef<'_, #ident #ty_generics> {
+                self.0.borrow()
+            }
+
+            /// Hold an exclusive borrow of the stored data.
+            pub fn borrow_mut(&self) -> ::miniextendr_api::ExternalPtrMut<'_, #ident #ty_generics> {
+                self.0.borrow_mut()
+            }
+        }
+
     });
 
     let source_loc_doc = crate::source_location_doc(ident.span());
@@ -281,45 +326,7 @@ pub(crate) fn generate_direct_altrep_registration(
             }
         }
 
-        #[doc = #mut_doc]
-        #visibility struct #mut_ident #impl_generics (::miniextendr_api::externalptr::ExternalPtr<#ident #ty_generics>) #where_clause;
-
-        impl #impl_generics ::miniextendr_api::TryFromSexp for #mut_ident #ty_generics #where_clause {
-            type Error = ::miniextendr_api::SexpTypeError;
-
-            ::miniextendr_api::owned_sexp!();
-            fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, ::miniextendr_api::SexpTypeError> {
-                use ::miniextendr_api::SEXPTYPE;
-
-                if !::miniextendr_api::SexpExt::is_altrep(&sexp) {
-                    return ::core::result::Result::Err(::miniextendr_api::SexpTypeError {
-                        expected: <#ident #ty_generics as ::miniextendr_api::altrep::AltrepClass>::BASE.sexptype(),
-                        actual: ::miniextendr_api::SexpExt::type_of(&sexp),
-                    });
-                }
-
-                match unsafe { ::miniextendr_api::altrep_data1_as::<#ident #ty_generics>(sexp) } {
-                    ::core::option::Option::Some(ptr) => ::core::result::Result::Ok(#mut_ident(ptr)),
-                    ::core::option::Option::None => ::core::result::Result::Err(::miniextendr_api::SexpTypeError {
-                        expected: SEXPTYPE::EXTPTRSXP,
-                        actual: ::miniextendr_api::SexpExt::type_of(&sexp),
-                    }),
-                }
-            }
-        }
-
-        impl #impl_generics #mut_ident #ty_generics #where_clause {
-            /// Hold a shared borrow of the stored data.
-            pub fn borrow(&self) -> ::miniextendr_api::ExternalPtrRef<'_, #ident #ty_generics> {
-                self.0.borrow()
-            }
-
-            /// Hold an exclusive borrow of the stored data.
-            pub fn borrow_mut(&self) -> ::miniextendr_api::ExternalPtrMut<'_, #ident #ty_generics> {
-                self.0.borrow_mut()
-            }
-        }
-
+        #mutable_accessor
         #altrep_reg_entry
     })
 }
@@ -327,8 +334,9 @@ pub(crate) fn generate_direct_altrep_registration(
 /// Entry point for `#[derive(Altrep)]`.
 ///
 /// Reads the length and elements from the struct's slice field (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`; `#[altrep(field = "name")]` picks
-/// one of several, a tuple index works), and implements the hidden
+/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
+/// `#[altrep(field = "name")]` picks one of several, a tuple index works),
+/// and implements the hidden
 /// `AltrepSlice` for it: miniextendr-api's impls over `AltrepSlice` give the
 /// low-level ALTREP traits, with the R vector type chosen by the element's
 /// `AltrepElement` impl. Then the registration, as for the family derives.
@@ -402,7 +410,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
                  traits yourself: use one",
             ));
         }
-        return generate_direct_altrep_registration(&input, class_name.as_ref(), false);
+        return generate_direct_altrep_registration(&input, class_name.as_ref(), false, false);
     }
 
     let Some(slice) = shape::slice_field(&input, field.as_ref(), "Altrep")? else {
@@ -432,9 +440,11 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
         Some(values_mut) => quote! { ::core::option::Option::Some(#values_mut) },
         None => quote! { ::core::option::Option::None },
     };
+    let snapshot = slice.snapshot();
     let slice_impl = quote! {
         impl #impl_generics ::miniextendr_api::altrep_data::AltrepSlice for #name #ty_generics #where_clause {
             type Element = #elem;
+            const SNAPSHOT: bool = #snapshot;
 
             fn altrep_slice(&self) -> &[#elem] {
                 #values
@@ -445,7 +455,8 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
             }
         }
     };
-    let registration = generate_direct_altrep_registration(&input, class_name.as_ref(), true)?;
+    let registration =
+        generate_direct_altrep_registration(&input, class_name.as_ref(), true, slice.snapshot())?;
     Ok(quote! {
         #slice_impl
         #registration

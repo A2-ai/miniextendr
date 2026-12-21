@@ -253,8 +253,7 @@ pub trait AltrepDataptr<T> {
 
 /// Return the bridge's R vector cache, if materialization has started.
 ///
-/// The cache is a vector of the ALTREP's type, in data2 directly or in the
-/// CAR of a pairlist cell shared by `duplicate = "shared"` headers.
+/// Bridge-generated classes reserve data2 for a vector of the ALTREP's type.
 /// Once present, its values are the vector's: read them, not the Rust data.
 /// A string cache can be partial: slots not computed yet are C `NULL`, so
 /// read it through the string Elt callback, never directly.
@@ -263,33 +262,11 @@ pub trait AltrepDataptr<T> {
 /// `x` must be a live ALTREP using the bridge's data2 convention, on R's thread.
 #[doc(hidden)]
 pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
-    use crate::{PairListExt, SEXPTYPE};
+    use crate::SexpExt;
+    use crate::altrep_ext::AltrepSexpExt;
 
-    let data2 = unsafe { x.altrep_data2_raw() };
-    if data2.is_null_ptr() {
-        return None;
-    }
-    let cache = if data2.type_of() == SEXPTYPE::LISTSXP {
-        data2.car()
-    } else {
-        data2
-    };
-    (cache.type_of() == x.type_of()).then_some(cache)
-}
-
-/// Publish the first cache to every header sharing this owner, without allocating.
-///
-/// # Safety
-/// As for [`materialized_altrep_data2`]; `cache` is a live vector of x's type.
-pub(crate) unsafe fn install_altrep_cache(x: SEXP, cache: SEXP) {
-    use crate::{PairListExt, SEXPTYPE};
-
-    let data2 = unsafe { x.altrep_data2_raw() };
-    if !data2.is_null_ptr() && data2.type_of() == SEXPTYPE::LISTSXP {
-        data2.set_car(cache);
-    } else {
-        unsafe { x.set_altrep_data2(cache) };
-    }
+    let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
+    (!data2.is_null_ptr() && data2.type_of() == x.type_of()).then_some(data2)
 }
 
 /// Whether R may have changed the vector's values since it was built.
@@ -387,6 +364,7 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
     writable: bool,
 ) -> *mut core::ffi::c_void {
     use crate::SexpExt;
+    use crate::altrep_ext::AltrepSexpExt;
 
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
@@ -403,7 +381,7 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
             let marker = crate::cached_class::altrep_read_only_symbol();
             cache.get().set_attr_unchecked(marker, marker);
         }
-        install_altrep_cache(x, cache.get());
+        AltrepSexpExt::set_altrep_data2(&x, cache.get());
         if writable {
             T::dataptr_mut(cache.get()).cast()
         } else {

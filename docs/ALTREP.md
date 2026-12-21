@@ -52,9 +52,9 @@ sum(x)   # 42000000 (uses default R sum)
 
 ## A Vector from a Slice Field
 
-A struct with one array, `Vec<T>`, `Box<[T]>` or `&'static [T]` field becomes
-an R vector with a bare `#[derive(Altrep)]`. The element type picks the
-vector:
+A struct with one array, `Vec<T>`, `Box<[T]>`, `&'static [T]` or
+[shared snapshot](#shared-snapshots) field becomes an R vector with a bare
+`#[derive(Altrep)]`. The element type picks the vector:
 
 | Element | R vector |
 |---|---|
@@ -140,7 +140,58 @@ The rest of the rules:
   for `AltrepLen` that names `AltrepSlice` if it has a slice field, or "has
   none" if it doesn't; `manual` is the fix for both.
 - **Other collections.** `VecDeque`, `BinaryHeap`, sets, `LinkedList` and
-  shared slices are not slice fields yet (#2368).
+  maps are not slice fields yet (#2368).
+
+### Shared snapshots
+
+Use `Rc<Vec<T>>` or `Arc<Vec<T>>` for a growable producer, or `Rc<[T]>` or
+`Arc<[T]>` for a fixed slice. The bare and family derives infer snapshot
+semantics from the field. No `Clone` on the struct or duplication option is
+needed.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::Altrep;
+use std::rc::Rc;
+
+pub struct Game {
+    rolls: Rc<Vec<i32>>,
+}
+
+#[derive(Altrep)]
+pub struct Rolls(Rc<Vec<i32>>);
+
+impl Game {
+    pub fn rolls(&self) -> Rolls {
+        Rolls(Rc::clone(&self.rolls))
+    }
+
+    pub fn roll(&mut self, value: i32) {
+        Rc::make_mut(&mut self.rolls).push(value);
+    }
+}
+```
+
+Return `Rolls` directly to R. It owns a strong reference to that generation,
+not a borrow of `Game`. The game can grow or be dropped while R still uses
+its snapshot. `Rc::make_mut` reuses exclusive storage or detaches before
+changing a generation other snapshots still own.
+
+- **Reads:** element and region callbacks read the source without copying the
+  whole vector. The generated `RollsRef` borrows that source, not later R
+  edits. There is no `RollsMut`. To read R's current values use normal vector
+  conversion. `Arc` does not permit R callbacks on a worker thread.
+- **Pointers:** a numeric pointer probe returns null until materialization.
+  The first pointer request, even read-only, creates a private R vector in
+  data2. Subsequent requests use the same storage. A pointer never aliases the
+  producer. A pointer is not a Rust borrow: keep its R vector rooted and do
+  not hold Rust slices across R calls that could write through it.
+- **Duplication:** R can share the immutable source in data1. Each header has
+  independent attributes and its own cache, including string writes. A copy
+  made after materialization copies the current cache. `x[3:1] <- x` must
+  still reverse three elements, not overwrite the input while reading it.
+- **Serialization:** by default R saves the current vector values, not the
+  live Rust producer or its sharing relationships.
 
 ---
 
@@ -392,13 +443,15 @@ serialization use it, and the Rust data stays as it was. So under
 original unchanged, and a list or string saved after a write restores as an
 ordinary vector holding the written values.
 
-With `#[altrep(duplicate = "shared")]`, R still duplicates the **header**,
-but not the **elements**. Each header keeps its own attributes, while every
-header refers to the same Rust owner and lazy R cache. This is an explicit
-opt-out from R's usual copy-on-modify behavior, even for deep duplicates.
-A function that writes an element can change its caller's vector. Use it
-only when that is part of the class's contract. See
-[Duplicate - Custom Object Duplication](#duplicate-custom-object-duplication).
+There is no derive option that returns the original object from `Duplicate`.
+R's `DuplicateEX` then leaves the attributes alone, so every copy R makes is
+the same SEXP: `y[1] <- 0L` writes into `x`, `names(y) <- ...` and
+`class(y) <- ...` rename and reclass `x`, `as.vector(y)` strips `x`'s names,
+and a function that modifies its argument modifies the caller's vector. A
+hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
+`tests/it/altrep_assignment.rs` does, but it gives up R's value semantics.
+Sharing writable storage even between distinct headers breaks overlapping
+assignment and sorting. Use [shared snapshots](#shared-snapshots) instead.
 
 `AltrepBuffer<T>` is a native owner that can grow after R has a pointer to
 it. Return `Altrep(AltrepBuffer::new(values))` for `i32`, `f64`, `u8`,
@@ -1713,44 +1766,13 @@ impl Altrep for MyData {
 
 ### Duplicate - Custom Object Duplication
 
-R can request a duplicate before replacing an element or changing attributes.
-The class decides what to share. For a live view, no `Clone` is required:
-
-<!-- docs-examples-check -->
-```rust
-use miniextendr_api::AltrepInteger;
-
-#[derive(AltrepInteger)]
-#[altrep(duplicate = "shared")]
-pub struct LiveInts(Vec<i32>);
-```
-
-Given `x` returned from `LiveInts(vec![10, 20])`:
-
-```r
-y <- x
-y[1L] <- 99L
-names(y) <- c("a", "b")
-stopifnot(x[[1L]] == 99L, is.null(names(x)))
-```
-
-The `Duplicate` hook creates a fresh ALTREP header for both shallow and deep
-duplicates. R's [default `DuplicateEX`](https://github.com/r-devel/r-svn/blob/dcf54523d4f2d46295d3e817753b65da1de68928/src/main/altrep.c#L740-L761)
-then copies attributes and object flags. Returning the original SEXP instead
-would also share names, dimensions and class. Implement `duplicate_ex()`
-yourself only if you need to handle those attributes too.
-
-Shared headers point to **one** data1 external pointer, including its borrow
-checks, sidecars and finalizer. A direct pointer still belongs to that owner;
-duplication does not invalidate it or make resizing safe. Keep the length
-fixed if any view has length-dependent attributes. For materializing classes,
-the first duplicate puts the cache in a shared data2 cell. That preserves
-partial string caches and shares later writes even if neither view has yet
-materialized. As usual, writes to an R cache do not edit the Rust source.
-
-This policy applies to duplication, not every R operation. Coercion, extension
-or subsetting may produce an independent vector. Serialization saves each
-view's current values, not the live connection between views.
+A shallow duplicate may share immutable storage, but must isolate writes.
+R relies on this for overlapping assignment; a deep duplicate can also be
+scratch space for sorting. Prefer [shared snapshots](#shared-snapshots) for
+reference-counted fields or `#[altrep(duplicate = "clone")]` on a family
+derive for an owner whose `Clone` detaches writable storage. R's default
+`DuplicateEX` copies attributes when `Duplicate` returns a new header.
+Implement `duplicate_ex()` only if you also need to handle those attributes.
 
 ### Coerce - Custom Type Conversion
 

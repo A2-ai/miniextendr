@@ -9,7 +9,7 @@
 //! / `Complex` variants) drive one of three code paths:
 //!
 //! 1. **Slice field** — a struct with one field the derive reads as a slice
-//!    (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`), or the one
+//!    (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`), or the one
 //!    `#[altrep(field = "name")]` names (a tuple index works too), gets its
 //!    length and elements from that field. Element `i` is
 //!    `Coerce::<R>::coerce` of a clone of element `i`, with `R` fixed by the
@@ -270,7 +270,7 @@ struct AltrepFamilyConfig<'a> {
 ///
 /// | Key | Type | Description |
 /// |-----|------|-------------|
-/// | `field = "field"` | `String` | The slice field (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`) to read the length and elements from; a tuple index (`"0"`) works. Needed only when the struct has several. |
+/// | `field = "field"` | `String` | The slice field (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`) to read the length and elements from; a tuple index (`"0"`) works. Needed only when the struct has several. |
 /// | `len = "field"` | `String` | Name (or tuple index) of the struct field that holds the vector length. Auto-detected if a field is named `len` or `length`. |
 /// | `elt = "field"` | `String` | Name (or tuple index) of the struct field to return as the element value (produces a constant-value vector). If omitted, the default `elt()` returns `NA` / `NaN` / `0` / `None` depending on the family. |
 /// | `elt_delegate = "field"` | `String` | Name (or tuple index) of a field whose own `elt(i)` gives each element. |
@@ -279,7 +279,6 @@ struct AltrepFamilyConfig<'a> {
 /// | `dataptr` | Flag | Enable `Dataptr` method registration, allowing R to get a direct pointer to the underlying data. Mutually exclusive with `subset`. Not supported for List. |
 /// | `serialize` | Flag | Enable `Serialized_state` and `Unserialize` method registration for ALTREP serialization support. Not on generic structs (#2364). |
 /// | `duplicate = "clone"` | String | Keep ALTREP on duplication: clone the owner (requires `Clone`) and copy the R cache. Omission retains R's default, which materializes an ordinary vector. |
-/// | `duplicate = "shared"` | String | Share the owner and element writes across distinct ALTREP headers, keeping attributes separate. |
 /// | `subset` | Flag | Enable `Extract_subset` method registration. Mutually exclusive with `dataptr`. Supported on all atomic families. Not supported for List. |
 /// | `unsafe` | Flag | Set native-read guard to `Unsafe` for trivial native reads. Allocating bridges stay protected. |
 /// | `rust_unwind` | Flag | Set native-read guard to `RustUnwind` -- `catch_unwind` only; reads must not call fallible R APIs. |
@@ -365,10 +364,10 @@ impl AltrepAttrs {
                         return Err(meta.error("duplicate `duplicate` policy"));
                     }
                     let policy: syn::LitStr = meta.value()?.parse()?;
-                    if !matches!(policy.value().as_str(), "clone" | "shared") {
+                    if policy.value() != "clone" {
                         return Err(syn::Error::new(
                             policy.span(),
-                            "duplicate policy must be `clone` or `shared`",
+                            "duplicate policy must be `clone`",
                         ));
                     }
                     duplicate = Some(policy);
@@ -490,20 +489,19 @@ impl AltrepAttrs {
 
     /// Extra methods in the existing base impl; R's DuplicateEX still copies
     /// attributes and object flags around this Duplicate hook.
-    fn duplicate_methods(&self) -> TokenStream {
-        let Some(policy) = &self.duplicate else {
-            return quote! {};
-        };
-        let hook = if policy.value() == "shared" {
-            quote! { ::miniextendr_api::altrep_impl::share_altrep_owner }
+    fn duplicate_methods(&self, snapshot: bool) -> TokenStream {
+        let duplicate = if self.duplicate.is_some() {
+            quote! { ::miniextendr_api::altrep_impl::duplicate_altrep_owner::<Self>(x) }
+        } else if snapshot {
+            quote! { ::miniextendr_api::altrep_impl::duplicate_altrep_snapshot(x) }
         } else {
-            quote! { ::miniextendr_api::altrep_impl::duplicate_altrep_owner }
+            return quote! {};
         };
         quote! {
             , extra = {
                 const HAS_DUPLICATE: bool = true;
                 fn duplicate(x: ::miniextendr_api::SEXP, _deep: bool) -> ::miniextendr_api::SEXP {
-                    unsafe { #hook::<Self>(x) }
+                    unsafe { #duplicate }
                 }
             }
         }
@@ -617,7 +615,8 @@ impl AltrepAttrs {
             .unwrap_or_else(|| syn::Ident::new(default_guard, proc_macro2::Span::call_site()));
 
         // 1. Altrep base, with an explicit guard.
-        let duplicate = self.duplicate_methods();
+        let snapshot = slice.is_some_and(SliceField::snapshot);
+        let duplicate = self.duplicate_methods(snapshot);
         let base_impl = if self.option("serialize").is_some() {
             quote! { ::miniextendr_api::__impl_altrep_base!(#target, #guard, with_serialize #duplicate); }
         } else {
@@ -634,6 +633,8 @@ impl AltrepAttrs {
         };
         let vec_impl = if self.option("subset").is_some() {
             quote! { ::miniextendr_api::__impl_altvec_extract_subset!(#target); }
+        } else if snapshot {
+            materializing()
         } else if let Some(slice) = slice {
             match slice_family.native_storage() {
                 Some(storage) => {
@@ -868,6 +869,7 @@ fn derive_altrep_generic(
         &input,
         attrs.class_name.as_ref(),
         false,
+        slice.as_ref().is_some_and(SliceField::snapshot),
     )?;
 
     Ok(quote! {
@@ -1182,7 +1184,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             .guard
             .clone()
             .unwrap_or_else(|| syn::Ident::new("RUnwind", proc_macro2::Span::call_site()));
-        let duplicate = attrs.duplicate_methods();
+        let duplicate = attrs.duplicate_methods(false);
         let base_impl = if has_serialize {
             quote! { ::miniextendr_api::__impl_altrep_base!(#target, #guard, with_serialize #duplicate); }
         } else {
@@ -1232,6 +1234,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
     let registration_impl = crate::altrep::generate_direct_altrep_registration(
         &input,
         attrs.class_name.as_ref(),
+        false,
         false,
     )?;
 

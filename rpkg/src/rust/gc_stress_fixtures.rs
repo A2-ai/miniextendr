@@ -452,23 +452,19 @@ pub fn gc_stress_altrep_clone_cache() -> SEXP {
     unsafe { miniextendr_api::sys::Rf_duplicate(x.get()) }
 }
 
-/// Duplicate before the first cache allocation, write through the second
-/// header, then duplicate a partially filled cache under GC pressure.
+/// Duplicate a partial string snapshot, then write both sides under GC pressure.
 #[miniextendr(noexport)]
-pub fn gc_stress_altrep_shared_cache() -> SEXP {
-    use crate::altrep_ownership_tests::{SharedStrings, altrep_shared_strings};
+pub fn gc_stress_altrep_snapshot() -> SEXP {
+    use crate::altrep_shared_slice_tests::{WordSnapshot, altrep_word_snapshot};
     use miniextendr_api::altrep_traits::AltString;
-    use miniextendr_api::sys::Rf_duplicate;
 
     unsafe {
-        let values = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
-        let x = OwnedProtect::new(altrep_shared_strings(values).into_sexp());
-        let y = OwnedProtect::new(Rf_duplicate(x.get()));
-        <SharedStrings as AltString>::set_elt(y.get(), 1, SEXP::na_string());
-        let z = OwnedProtect::new(Rf_duplicate(x.get()));
-        let written = OwnedProtect::new(SEXP::charsxp("written"));
-        <SharedStrings as AltString>::set_elt(z.get(), 0, written.get());
-        x.get()
+        let x = OwnedProtect::new(altrep_word_snapshot().into_sexp());
+        <WordSnapshot as AltString>::elt(x.get(), 0);
+        let y = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        <WordSnapshot as AltString>::set_elt(x.get(), 0, SEXP::na_string());
+        <WordSnapshot as AltString>::set_elt(y.get(), 1, SEXP::na_string());
+        y.get()
     }
 }
 

@@ -3036,7 +3036,7 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 ///
 /// - `#[altrep(class = "Name")]` names the ALTREP class. The default is the struct name.
 /// - `#[altrep(field = "field_name")]` - Read length and elements from a slice field
-///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`); only needed with several
+///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`); only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
 /// - `#[altrep(elt_delegate = "data")]` reads element `i` with `AltIntegerData::elt(&self.data, i)`.
@@ -3046,8 +3046,6 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// - `#[altrep(subset)]` registers `Extract_subset`. Choose either `subset` or `dataptr`.
 /// - `#[altrep(duplicate = "clone")]` keeps a duplicate ALTREP by cloning its `Clone` owner
 ///   and copying its R cache. This requires the generated low-level traits.
-/// - `#[altrep(duplicate = "shared")]` shares the owner and element writes, not
-///   attributes. This opts out of R's value semantics even for deep copies.
 /// - `#[altrep(r_unwind)]` (default) guards native reads against Rust panics and R longjmps.
 ///   `rust_unwind` catches Rust panics only. `unsafe` requires reads that neither panic nor
 ///   call a fallible R API. Allocating bridge callbacks always use `r_unwind`.
@@ -3193,8 +3191,8 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// Derive an ALTREP vector from a struct's slice field.
 ///
 /// The struct has one field the derive reads as a slice (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`; a tuple struct's `.0` works), and
-/// the element type picks the R vector:
+/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
+/// a tuple struct's `.0` works), and the element type picks the R vector:
 ///
 /// | Element | R vector |
 /// |---|---|
@@ -3209,8 +3207,13 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// ([`AltrepInteger`](derive@AltrepInteger), ...) instead.
 ///
 /// R writes through the pointer to an owned field of a native element; a
-/// `&'static [T]` field is copied before R writes. Generic structs (const
-/// and type parameters) get one R class per instantiation, named by the
+/// `&'static [T]` field is copied before R writes. `Rc`/`Arc` fields are
+/// snapshots: R duplicates share the immutable source, never writable storage.
+/// The first pointer request, even read-only, creates a private R cache. Only
+/// the `Ref` accessor is generated; it sees the source, not later R writes.
+///
+/// Generic structs (const and type parameters) get one R class per
+/// instantiation, named by the
 /// class name and the parameters (`Dice_5`), registered on first
 /// conversion; R saves such a vector as the plain vector.
 ///

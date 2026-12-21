@@ -219,3 +219,118 @@ macro_rules! shared_owner_tests {
 }
 shared_owner_tests!(rc, std::rc::Rc);
 shared_owner_tests!(arc, std::sync::Arc);
+
+// region: Derived snapshot fields
+
+#[derive(miniextendr_api::Altrep)]
+#[expect(
+    clippy::rc_buffer,
+    reason = "the producer resizes the Vec while R holds its old generation"
+)]
+struct Generation<T>(std::rc::Rc<Vec<T>>);
+
+#[derive(miniextendr_api::AltrepInteger)]
+struct SharedScores(std::sync::Arc<[i32]>);
+
+#[test]
+fn snapshot_pins_a_generation_not_a_borrow_or_a_growable_pointer() {
+    use std::rc::Rc;
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut producer = Rc::new(vec![10_i32, 20, 30]);
+        let source = Rc::downgrade(&producer);
+        let x = OwnedProtect::new(Generation(Rc::clone(&producer)).into_sexp());
+        let y = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        assert_ne!(x.get(), y.get());
+        assert_eq!(x.get().altrep_data1_raw(), y.get().altrep_data1_raw());
+        assert_eq!(Rc::strong_count(&producer), 2);
+        Rc::make_mut(&mut producer).resize(4096, 40);
+        drop(producer);
+        let mut region = [0; 2];
+        assert_eq!(
+            <Generation<i32> as AltInteger>::get_region(y.get(), 1, 2, &mut region),
+            2
+        );
+        assert_eq!(region, [20, 30]);
+        assert!(miniextendr_api::sys::DATAPTR_OR_NULL(y.get()).is_null());
+        let read = miniextendr_api::sys::DATAPTR_RO(x.get()).cast::<i32>();
+        let write = <Generation<i32> as AltVec>::dataptr(x.get(), true).cast::<i32>();
+        assert_eq!(read, write.cast_const());
+        assert_ne!(read, source.upgrade().unwrap().as_ptr());
+        *write = 7;
+        let z = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        assert_ne!(x.get().altrep_data2_raw(), z.get().altrep_data2_raw());
+        *write = 9;
+        assert_eq!(miniextendr_api::sys::DATAPTR_OR_NULL(x.get()), read.cast());
+        assert_eq!(Vec::<i32>::try_from_sexp(y.get()).unwrap(), [10, 20, 30]);
+        assert_eq!(Vec::<i32>::try_from_sexp(z.get()).unwrap(), [7, 20, 30]);
+        assert_eq!(
+            Vec::<i32>::try_from_sexp(roundtrip(x.get()).get()).unwrap(),
+            [9, 20, 30]
+        );
+        assert_eq!(source.upgrade().unwrap().as_slice(), [10, 20, 30]);
+    });
+}
+
+#[test]
+fn r_uses_snapshot_duplicates_as_scratch_without_touching_the_producer() {
+    use miniextendr_api::expression::{RCall, r_eval_str};
+    use std::rc::Rc;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = Rc::new(vec![1_i32, 2, 3]);
+        let x = OwnedProtect::new(Generation(Rc::clone(&source)).into_sexp());
+        let env = OwnedProtect::new(RCall::new("new.env").eval_base().unwrap());
+        miniextendr_api::sys::Rf_defineVar(
+            miniextendr_api::sys::Rf_install(c"x".as_ptr()),
+            x.get(),
+            env.get(),
+        );
+        r_eval_str(
+            "alias <- x; x[3:1] <- x;
+             stopifnot(identical(x, 3:1), identical(alias, 1:3),
+                       identical(sort.int(x, method = 'quick'), 1:3), identical(x, 3:1));
+             names(alias) <- letters[1:3]; alias[1L] <- 42L;
+             stopifnot(is.null(names(x)), identical(x, 3:1), alias[[1L]] == 42L)",
+            env.get(),
+        )
+        .unwrap();
+        assert_eq!(source.as_slice(), [1, 2, 3]);
+    });
+}
+
+#[test]
+fn last_snapshot_releases_the_generation_without_a_retirement_list() {
+    use std::rc::Rc;
+    r_test_utils::with_r_thread(|| unsafe {
+        let producer = Rc::new(vec![1_i32, 2, 3]);
+        let generation = Rc::downgrade(&producer);
+        let x = OwnedProtect::new(Generation(producer).into_sexp());
+        let y = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        let read = miniextendr_api::sys::DATAPTR_RO(x.get()).cast::<i32>();
+        drop(y);
+        miniextendr_api::sys::R_gc();
+        assert_eq!(generation.strong_count(), 1);
+        assert_eq!(*read.add(1), 2);
+        drop(x);
+        miniextendr_api::sys::R_gc();
+        assert!(generation.upgrade().is_none());
+    });
+}
+
+#[test]
+fn family_snapshot_never_publishes_the_shared_source() {
+    use std::sync::Arc;
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = Arc::<[i32]>::from([2, 4]);
+        let x = OwnedProtect::new(SharedScores(Arc::clone(&source)).into_sexp());
+        assert!(<SharedScores as AltVec>::dataptr_or_null(x.get()).is_null());
+        let read = <SharedScores as AltVec>::dataptr(x.get(), false);
+        assert_ne!(read.cast_const(), source.as_ptr().cast());
+        let write = <SharedScores as AltVec>::dataptr(x.get(), true);
+        assert_eq!(read, write);
+        *write.cast::<i32>() = 6;
+        assert_eq!(<SharedScores as AltInteger>::elt(x.get(), 0), 6);
+        assert_eq!(source[0], 2);
+    });
+}
+// endregion

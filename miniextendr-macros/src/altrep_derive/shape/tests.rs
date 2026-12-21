@@ -41,23 +41,30 @@ fn a_selector_names_a_field_of_the_struct() {
 }
 
 #[test]
-fn slice_fields_are_arrays_vecs_boxed_and_static_slices() {
-    for (ty, borrowed) in [
-        (quote! { [Die; N] }, false),
-        (quote! { Vec<Die> }, false),
-        (quote! { ::std::vec::Vec<Die> }, false),
-        (quote! { Box<[Die]> }, false),
-        (quote! { &'static [Die] }, true),
+fn slice_fields_infer_the_storage_contract() {
+    use SliceStorage::{Borrowed, Owned, Snapshot};
+    for (ty, expected) in [
+        (quote! { [Die; N] }, Owned),
+        (quote! { Vec<Die> }, Owned),
+        (quote! { ::std::vec::Vec<Die> }, Owned),
+        (quote! { Box<[Die]> }, Owned),
+        (quote! { &'static [Die] }, Borrowed),
+        (quote! { Rc<[Die]> }, Snapshot),
+        (quote! { ::std::sync::Arc<[Die]> }, Snapshot),
+        (quote! { ::std::rc::Rc<Vec<Die>> }, Snapshot),
+        (quote! { Arc<std::vec::Vec<Die>> }, Snapshot),
     ] {
-        let ty: syn::Type = syn::parse2(ty.clone()).unwrap();
-        let (elem, is_borrowed) = slice_element(&ty).expect("a slice field");
+        let ty: syn::Type = syn::parse2(ty).unwrap();
+        let (elem, storage) = slice_element(&ty).expect("a slice field");
         assert_eq!(elem.to_token_stream().to_string(), "Die");
-        assert_eq!(is_borrowed, borrowed);
+        assert_eq!(storage, expected);
     }
     for ty in [
         quote! { &'a [Die] },
         quote! { &'static mut [Die] },
         quote! { Box<Die> },
+        quote! { Rc<RefCell<Vec<Die>>> },
+        quote! { Weak<[Die]> },
         quote! { std::collections::VecDeque<Die> },
         quote! { usize },
     ] {

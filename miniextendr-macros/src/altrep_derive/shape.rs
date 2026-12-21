@@ -6,7 +6,7 @@ use quote::{ToTokens, quote};
 use syn::spanned::Spanned;
 
 /// The field kinds a derive reads as a slice, for messages.
-pub(crate) const SLICE_KINDS: &str = "`[T; N]`, `Vec<T>`, `Box<[T]>` or `&'static [T]`";
+pub(crate) const SLICE_KINDS: &str = "`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Rc<[T]>`, `Arc<[T]>`, `Rc<Vec<T>>` or `Arc<Vec<T>>`";
 
 // region: Selectors
 
@@ -101,42 +101,52 @@ fn member_name(member: &syn::Member) -> String {
 
 // region: The slice field
 
+/// Whether a field may supply a native R pointer, or only snapshot reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliceStorage {
+    Owned,
+    Borrowed,
+    Snapshot,
+}
+
 /// The struct field a slice ALTREP reads.
 pub(crate) struct SliceField {
     /// The field, spanned at its type.
     pub(crate) member: syn::Member,
     /// The element type, as written in the field's type.
     pub(crate) elem: syn::Type,
-    /// A `&'static [T]` field: R reads it in place, never writes it.
-    pub(crate) borrowed: bool,
+    storage: SliceStorage,
 }
 
 impl SliceField {
+    pub(crate) fn snapshot(&self) -> bool {
+        self.storage == SliceStorage::Snapshot
+    }
+
     /// The elements, as `&[elem]`, in a `&self` method.
     pub(crate) fn values(&self) -> TokenStream {
         let Self { member, elem, .. } = self;
-        quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&self.#member) }
+        if self.snapshot() {
+            // Deref the smart pointer first: its target is [T] or Vec<T>.
+            quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&*self.#member) }
+        } else {
+            quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&self.#member) }
+        }
     }
 
-    /// The elements, as `&mut [elem]`, in a `&mut self` method; `None` for
-    /// a borrowed field.
+    /// Only exclusively owned storage can be written through in place.
     pub(crate) fn values_mut(&self) -> Option<TokenStream> {
-        let Self {
-            member,
-            elem,
-            borrowed,
-        } = self;
-        (!borrowed).then(|| quote! { ::core::convert::AsMut::<[#elem]>::as_mut(&mut self.#member) })
+        let Self { member, elem, .. } = self;
+        (self.storage == SliceStorage::Owned)
+            .then(|| quote! { ::core::convert::AsMut::<[#elem]>::as_mut(&mut self.#member) })
     }
 }
 
-/// The element type of a field the derives read as a slice, and whether it
-/// is borrowed (`&'static [T]`).
-fn slice_element(ty: &syn::Type) -> Option<(syn::Type, bool)> {
+fn slice_element(ty: &syn::Type) -> Option<(syn::Type, SliceStorage)> {
     match ty {
         syn::Type::Group(group) => slice_element(&group.elem),
         syn::Type::Paren(paren) => slice_element(&paren.elem),
-        syn::Type::Array(array) => Some(((*array.elem).clone(), false)),
+        syn::Type::Array(array) => Some(((*array.elem).clone(), SliceStorage::Owned)),
         syn::Type::Reference(reference)
             if reference.mutability.is_none()
                 && reference
@@ -145,7 +155,7 @@ fn slice_element(ty: &syn::Type) -> Option<(syn::Type, bool)> {
                     .is_some_and(|lifetime| lifetime.ident == "static") =>
         {
             match &*reference.elem {
-                syn::Type::Slice(slice) => Some(((*slice.elem).clone(), true)),
+                syn::Type::Slice(slice) => Some(((*slice.elem).clone(), SliceStorage::Borrowed)),
                 _ => None,
             }
         }
@@ -162,10 +172,19 @@ fn slice_element(ty: &syn::Type) -> Option<(syn::Type, bool)> {
                 return None;
             };
             if segment.ident == "Vec" {
-                Some((inner.clone(), false))
+                Some((inner.clone(), SliceStorage::Owned))
+            } else if segment.ident == "Rc" || segment.ident == "Arc" {
+                let elem = match inner {
+                    syn::Type::Slice(slice) => (*slice.elem).clone(),
+                    syn::Type::Path(path) if path.path.segments.last()?.ident == "Vec" => {
+                        slice_element(inner)?.0
+                    }
+                    _ => return None,
+                };
+                Some((elem, SliceStorage::Snapshot))
             } else if segment.ident == "Box" {
                 match inner {
-                    syn::Type::Slice(slice) => Some(((*slice.elem).clone(), false)),
+                    syn::Type::Slice(slice) => Some(((*slice.elem).clone(), SliceStorage::Owned)),
                     _ => None,
                 }
             } else {
@@ -186,11 +205,11 @@ fn slice_candidates(input: &syn::DeriveInput) -> Vec<SliceField> {
         .zip(field_members(&data.fields))
         .filter(|(field, _)| !field.attrs.iter().any(|a| a.path().is_ident("r_data")))
         .filter_map(|(field, member)| {
-            let (elem, borrowed) = slice_element(&field.ty)?;
+            let (elem, storage) = slice_element(&field.ty)?;
             Some(SliceField {
                 member: respan_member(member, field.ty.span()),
                 elem,
-                borrowed,
+                storage,
             })
         })
         .collect()
@@ -217,7 +236,7 @@ pub(crate) fn slice_field(
 ) -> syn::Result<Option<SliceField>> {
     if let Some(selector) = selector {
         let field = selector.field(input)?;
-        let Some((elem, borrowed)) = slice_element(&field.ty) else {
+        let Some((elem, storage)) = slice_element(&field.ty) else {
             return Err(syn::Error::new(
                 selector.span,
                 format!(
@@ -230,7 +249,7 @@ pub(crate) fn slice_field(
         return Ok(Some(SliceField {
             member: selector.member.clone(),
             elem,
-            borrowed,
+            storage,
         }));
     }
     let mut candidates = slice_candidates(input);
