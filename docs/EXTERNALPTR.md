@@ -254,6 +254,57 @@ impl Holder {
 `same_object()` takes no borrow and gives no access to the value: reads
 through the new handle are checked like any other.
 
+## Read-only field handles
+
+Use `owner.project` when R needs to keep reading a child object that Rust
+cannot clone. A `Projection` follows the owner, not the original child.
+The child needs neither a derive nor its own R class.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{ExternalPtr, Projection, SliceView, miniextendr};
+
+pub struct Chapter {
+    name: String,
+    scores: Vec<i32>,
+}
+
+#[derive(ExternalPtr)]
+pub struct Book { chapter: Chapter }
+
+#[miniextendr]
+pub fn chapter(book: ExternalPtr<Book>) -> Projection<Book, Chapter> {
+    book.project(|b| &b.chapter)
+}
+
+#[miniextendr]
+pub fn chapter_name(chapter: &Projection<Book, Chapter>) -> String {
+    chapter.with(|c| c.name.clone())
+}
+
+#[miniextendr]
+pub fn scores(book: ExternalPtr<Book>) -> SliceView<Book, i32> {
+    book.slice_view(|b| &b.chapter.scores)
+}
+```
+
+Both results keep the owner alive after its R binding goes out of scope.
+They differ when a method replaces `book.chapter`:
+
+- `chapter_name(ch)` reads the **new** chapter. `with` checks the current
+  owner and borrows it only for the callback. Return a result independent
+  of that borrow, not a reference to the child. An exclusive borrow or a
+  consumed owner causes a checked error. Saving and restoring a handle does
+  not recreate an owner; get a fresh handle from a live book.
+- `scores(book)` returns an [ALTREP snapshot](ALTREP.md#projected-slices).
+  A vector obtained before replacement keeps its **old** scores. It can be
+  saved, written to, or read after the book has been consumed.
+
+Use a noncapturing function that selects an always-present field. There is
+no stored reference, mutable child access, or cached child address.
+`Projection::new(book, field)` and `SliceView::new(book, field)` take an
+existing handle by value instead of borrowing the handle.
+
 ## Consuming and Dropping
 
 | Method | Effect |
@@ -1378,7 +1429,7 @@ The internal layout of an `ExternalPtr`-created `EXTPTRSXP`:
 ```text
 EXTPTRSXP
   addr  → *mut Box<dyn Any> (thin pointer → heap-allocated fat pointer)
-            └→ RefCell<T> (the Rust value and its borrow flag)
+            └→ OwnerCell<T> (RefCell<T> plus optional weak slice observers)
   tag   → SYMSXP (TYPE_NAME_CSTR, for display)
   prot  → VECSXP[2 + T::R_SLOT_COUNT (+ 1 for a serde type)], named "", "",
           then the Sidecar fields' names (and "" for the carrier)
@@ -1388,7 +1439,7 @@ EXTPTRSXP
             [last] → a serde type's carrier: the ALTREP that saves its value
 ```
 
-Internally the value is stored as `Box<Box<dyn Any>>`: the outer `Box` is a thin pointer that fits in R's `EXTPTRSXP` `addr` slot, and the inner `Box<dyn Any>` carries the trait-object vtable needed for `Any::downcast` at retrieval time. This lets one non-generic finalizer (`release_any`) free any `T` without per-type monomorphization. Type safety relies on `Any::downcast`, not on the `prot` symbols. The `Any` value is a `RefCell<T>`, which the generated code borrows (see [Reentrant Calls](#reentrant-calls)).
+Internally the value is stored as `Box<Box<dyn Any>>`: the outer `Box` is a thin pointer that fits in R's `EXTPTRSXP` `addr` slot, and the inner `Box<dyn Any>` carries the trait-object vtable needed for `Any::downcast` at retrieval time. This lets one non-generic finalizer (`release_any`) free any `T` without per-type monomorphization. Type safety relies on `Any::downcast`, not on the `prot` symbols. The `Any` value is an `OwnerCell<T>` containing the `RefCell<T>` that generated code borrows (see [Reentrant Calls](#reentrant-calls)).
 
 The `prot` slot holds a list. Slot 0 is the namespaced type ID symbol, retained for display/debug parity; authoritative type checking is `Any::downcast`. Slot 1 is available for user-protected R objects that should be kept alive alongside the pointer. The slots after it hold the type's `Sidecar<T>` values; `TypedExternal::R_SLOT_COUNT`, which the derive sets, gives their number. A serde type's list ends with its carrier ("A serde type comes back after `readRDS()`").
 

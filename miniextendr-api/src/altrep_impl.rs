@@ -193,9 +193,11 @@ where
     }
     let index = usize::try_from(i).expect("ALTREP element index is non-negative");
     let value = unsafe {
-        T::with_altrep_data(x, |data| match data.elt(index) {
-            Some(s) => checked_mkchar(s),
-            None => crate::SEXP::na_string(),
+        T::with_altrep_data(x, |data| {
+            data.with_elt(index, |s| match s {
+                Some(s) => checked_mkchar(s),
+                None => crate::SEXP::na_string(),
+            })
         })
     };
     cache.set_string_elt(i, value);

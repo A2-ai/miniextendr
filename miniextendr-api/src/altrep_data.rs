@@ -47,15 +47,15 @@ mod traits;
 
 pub use slice::{AltrepElement, AltrepFamily, AltrepSlice, family};
 #[doc(hidden)]
-pub use slice::{native_view, native_view_mut, set_slice_altrep_attributes};
+pub use slice::{SliceValues, native_view, native_view_mut, set_slice_altrep_attributes};
 
 pub use buffer::AltrepBuffer;
-pub(crate) use core::fill_region;
 pub use core::{
     AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepSerialize, InferBase,
     Logical, Sortedness, altrep_values_written, cached_numeric_dataptr, materialize_altrep_data2,
     materialized_altrep_data2, materialized_altrep_region, with_altrep_data1,
 };
+pub(crate) use core::{fill_region, with_data_borrow};
 pub use iter::*;
 pub use stream::*;
 pub use traits::*;

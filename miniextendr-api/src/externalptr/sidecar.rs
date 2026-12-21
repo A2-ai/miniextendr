@@ -432,11 +432,11 @@ pub(crate) fn discard_pending_sidecars<T: TypedExternal>(value: &T) {
 ///
 /// # Safety
 ///
-/// On R's main thread; `any_raw` must own a `RefCell<T>`, and `owner` must be
+/// On R's main thread; `any_raw` must own an `OwnerCell<T>`, and `owner` must be
 /// the live `EXTPTRSXP` holding it, with a `prot` list built by `ExternalPtr`.
 pub(super) unsafe fn init_sidecars<T: TypedExternal>(any_raw: *mut Box<dyn Any>, owner: SEXP) {
     let value = unsafe { &*any_raw }
-        .downcast_ref::<RefCell<T>>()
+        .downcast_ref::<super::OwnerCell<T>>()
         .expect("ExternalPtr stores a T at construction")
         .borrow();
     let prot = unsafe { R_ExternalPtrProtected(owner) };
@@ -824,7 +824,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
 
     /// Validate the stored type and protection-list shape. A saved pointer can
     /// retain named slots even if it has no live Rust value.
-    fn checked_prot(&self, require_live: bool) -> (SEXP, Option<&RefCell<T>>) {
+    fn checked_prot(&self, require_live: bool) -> (SEXP, Option<&super::OwnerCell<T>>) {
         let receiver = self.receiver;
         let x = self.pointer;
         let mut any_raw = unsafe { R_ExternalPtrAddr(x) }.cast::<Box<dyn Any>>();
@@ -857,7 +857,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
             if unsafe { super::stored_type_id_symbol(x) }.is_none() {
                 refuse_other_type::<T>(receiver, Refused::OtherType);
             }
-            match unsafe { &*any_raw }.downcast_ref::<RefCell<T>>() {
+            match unsafe { &*any_raw }.downcast_ref::<super::OwnerCell<T>>() {
                 Some(cell) => Some(cell),
                 None => refuse_other_type::<T>(receiver, Refused::OtherType),
             }
@@ -877,26 +877,24 @@ impl<T: TypedExternal> SidecarReceiver<T> {
 
     /// Borrow the live value for a computed or converted field getter.
     pub fn borrow(&self) -> Ref<'_, T> {
-        super::borrow_value(
-            self.checked_prot(true)
-                .1
-                .expect("a live receiver was required"),
-        )
+        self.checked_prot(true)
+            .1
+            .expect("a live receiver was required")
+            .borrow()
     }
 
     /// Borrow the live value for a converted field setter.
     pub fn borrow_mut(&self) -> RefMut<'_, T> {
-        super::borrow_value_mut(
-            self.checked_prot(true)
-                .1
-                .expect("a live receiver was required"),
-        )
+        self.checked_prot(true)
+            .1
+            .expect("a live receiver was required")
+            .borrow_mut()
     }
 
     /// Report receiver and borrow errors before converting a setter's value.
     pub fn check_write(&self, require_live: bool) {
         if let (_, Some(cell)) = self.checked_prot(require_live) {
-            drop(super::borrow_value_mut(cell));
+            drop(super::borrow_value_mut(&cell.value));
         }
     }
 
@@ -912,7 +910,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
                 None => missing_slot::<T>(name),
             };
         };
-        field(&super::borrow_value(cell)).flush_into(prot, index);
+        field(&cell.borrow()).flush_into(prot, index);
         prot.vector_elt(prot_index(index))
     }
 
@@ -927,7 +925,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
         // once they have been flushed.
         let out = unsafe { crate::gc_protect::OwnedProtect::new(SEXP::alloc_list(n)) };
         let (prot, live) = self.checked_prot(true);
-        let value = super::borrow_value(live.expect("a live receiver was required"));
+        let value = live.expect("a live receiver was required").borrow();
         flush_sidecars(&*value, prot);
         for (at, &index) in (0..n).zip(indices) {
             assert!(index < T::R_SLOT_COUNT, "sidecar index out of bounds");
@@ -963,7 +961,7 @@ impl<T: TypedExternal> SidecarReceiver<T> {
             }
             return;
         };
-        super::borrow_value_mut(cell).__mx_visit_sidecars(&mut |i, _, field| {
+        cell.borrow_mut().__mx_visit_sidecars(&mut |i, _, field| {
             if i == index {
                 field.__mx_discard_pending();
             }

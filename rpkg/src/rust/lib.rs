@@ -327,6 +327,7 @@ mod optional_input_tests;
 mod ordered_float_adapter_tests;
 mod own_page_docs;
 mod owned_str_tests;
+mod owner_projection_tests;
 mod panic_location_tests;
 mod panic_telemetry_tests;
 mod panic_tests;

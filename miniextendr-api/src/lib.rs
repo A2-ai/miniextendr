@@ -877,6 +877,8 @@ pub use externalptr::{
     ExternalPtrRef,
     ExternalSlice,
     IntoExternalPtr,
+    Projection,
+    SliceView,
     TypedExternal,
     // ALTREP helpers (checked)
     altrep_data1_as,

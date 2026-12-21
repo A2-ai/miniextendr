@@ -440,7 +440,7 @@ pub trait AltrepExtract {
 /// Release the cell borrow even if a provider exits through R. R runs the
 /// cleanup before returning or continuing a jump. A Rust panic is resumed
 /// after R has removed its cleanup context.
-fn with_data_borrow<G, F, R>(guard: G, op: F) -> R
+pub(crate) fn with_data_borrow<G, F, R>(guard: G, op: F) -> R
 where
     F: FnOnce(&mut G) -> R,
 {
