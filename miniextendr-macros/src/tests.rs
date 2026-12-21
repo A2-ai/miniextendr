@@ -2348,6 +2348,52 @@ fn option_names_follow_the_formal_and_signature_order() {
     );
 }
 
+/// An option is read where its parameter is first evaluated without one: in
+/// front of the parameter's first explicit guard, or of its own choice check
+/// when it has no guard. The read evaluates the argument, so an earlier
+/// parameter is refused before a later argument is evaluated (#2254).
+#[test]
+fn option_is_read_at_its_parameters_first_check() {
+    let wrapper = fn_r_wrapper(
+        quote::quote!(),
+        quote::quote! {
+            pub fn f(
+                #[miniextendr(choices("low", "high"), option = "pkg.level", no_na)] level: String,
+                #[miniextendr(choices("light", "dark"), option = "pkg.tint")] tint: Option<String>,
+                #[miniextendr(match_arg, option = "pkg.mode")] mode: Mode,
+            ) {}
+        },
+    );
+    let lines: Vec<&str> = wrapper.lines().map(str::trim_start).collect();
+    let position = |prefix: &str| {
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].starts_with(prefix))
+            .collect();
+        assert_eq!(found.len(), 1, "`{prefix}` in:\n{wrapper}");
+        found[0]
+    };
+    for (param, first_check) in [
+        ("level", "if (!isTRUE(!anyNA(level)))"),
+        ("tint", "if (!is.null(.mx_option_tint) || "),
+        ("mode", "mode <- .miniextendr_match_arg(mode, "),
+    ] {
+        let label = position(&format!(".mx_option_{param} <- if (!is.null(.mx_option)) "));
+        assert_eq!(
+            position(&format!(
+                ".mx_option <- if (missing({param}) || is.null({param})) base::getOption("
+            )),
+            label - 1,
+            "{wrapper}"
+        );
+        assert_eq!(position(first_check), label + 1, "{wrapper}");
+    }
+    assert!(
+        position("level <- .miniextendr_match_arg(level, ")
+            < position(".mx_option <- if (missing(tint) "),
+        "{wrapper}"
+    );
+}
+
 #[test]
 fn option_requires_one_nonempty_name_and_a_choice() {
     for (tokens, expected) in [

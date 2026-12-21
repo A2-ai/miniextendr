@@ -80,6 +80,30 @@ test_that("several parameters retain their own option labels and NULL defaults",
   expect_error(choices_option_checked(), "`options(miniextendr.test.level)` should be one of", fixed = TRUE)
 })
 
+test_that("an earlier argument is refused before a later option's argument is evaluated", {
+  withr::local_options(miniextendr.test.level = NULL, "miniextendr.test-tint" = NULL)
+  later <- function() stop("forced tint")
+  # Each refusal of `level` comes first: its NA guard, its class guard and
+  # its choice check.
+  expect_error(choices_option_checked(NA, later()), "'level' must not be NA", fixed = TRUE)
+  expect_error(
+    choices_option_checked(structure("high", class = "disallowed"), later()),
+    "'level' must not inherit from 'disallowed'",
+    fixed = TRUE
+  )
+  expect_error(choices_option_checked("other", later()), "'level' should be one of", fixed = TRUE)
+  # So does the refusal of a value that the option of `level` supplies.
+  options(miniextendr.test.level = NA)
+  expect_error(
+    choices_option_checked(tint = later()),
+    "`options(miniextendr.test.level)` must not be NA",
+    fixed = TRUE
+  )
+  # A valid `level` leaves `tint` to be evaluated.
+  options(miniextendr.test.level = NULL)
+  expect_error(choices_option_checked("high", later()), "forced tint", fixed = TRUE)
+})
+
 test_that("methods read options and leave handwritten parameter help unchanged", {
   withr::local_options(miniextendr.test.paint = "grey", miniextendr.test.grades = c("mi", "hi"))
   palette <- AliasPalette$new()

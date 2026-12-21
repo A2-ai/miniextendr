@@ -1946,7 +1946,10 @@ pub(crate) struct ParamAttrs {
     /// not change. Set from the parameter's `no_default` or the method's
     /// `no_default(p)`.
     pub no_default: bool,
-    /// Read this option for an omitted or NULL choice before explicit checks.
+    /// The R option read for an omitted or NULL choice, where the parameter
+    /// is first evaluated: in front of its first explicit guard, or of its
+    /// choice check when it has none
+    /// ([`crate::r_wrapper_builder::option_read_lines`]).
     pub option: Option<String>,
     /// `Either<.., R>` layer of a `match_arg` / `choices` parameter, over a
     /// scalar choice (`Either<T, R>`) or a `several_ok` list
@@ -2350,8 +2353,10 @@ pub(crate) fn per_param_in_signature_order<'a>(
     })
 }
 
-/// Options are read before explicit checks, in signature order, using the
-/// same R names as the guards and the matcher.
+/// The option of each choice parameter that has one, in signature order,
+/// keyed by the R name its guards and choice check use. The guards read the
+/// option of a parameter they have a block for
+/// ([`crate::r_preconditions::PreconditionOutput::guards_with_options`]).
 pub(crate) fn choice_options(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     per_param: &std::collections::HashMap<String, ParamAttrs>,

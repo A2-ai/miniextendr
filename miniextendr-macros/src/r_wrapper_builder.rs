@@ -686,6 +686,33 @@ pub(crate) fn absent_flag(formal: &str) -> String {
     format!(".mx_absent_{formal}")
 }
 
+/// The two prelude lines that read the R option `key` for the choice
+/// parameter with R formal `formal` when its argument is omitted or `NULL`
+/// (#2254). A set option replaces the argument and binds
+/// `.mx_option_<formal>` to its label, `` `options(<key>)` ``, which the
+/// parameter's guards and choice check name in place of the argument. An
+/// unset one binds `NULL` and leaves the formal alone: `missing()` still
+/// matters to `Missing<T>`, and an explicit `NULL` can differ from omission.
+///
+/// `is.null(<formal>)` evaluates a supplied argument, so the lines sit where
+/// the parameter is evaluated anyway: in front of its first explicit guard
+/// ([`crate::r_preconditions::PreconditionOutput::guards_with_options`]), or
+/// of its choice check when it has no guard
+/// ([`CallAttribution::match_arg_lines`]). An earlier parameter is then
+/// refused before a later argument is evaluated.
+pub(crate) fn option_read_lines(formal: &str, key: &str) -> [String; 2] {
+    let option = crate::naming::r_string_escape(key);
+    let name = crate::naming::r_string_escape(&crate::naming::r_namespace_name(key));
+    [
+        format!(
+            ".mx_option <- if (missing({formal}) || is.null({formal})) base::getOption(\"{option}\")"
+        ),
+        format!(
+            ".mx_option_{formal} <- if (!is.null(.mx_option)) {{ {formal} <- .mx_option; \"`options({name})`\" }}"
+        ),
+    ]
+}
+
 // region: Missing<T> detection for automatic defaults
 
 /// Check if a type is `Missing<T>` by examining the last path segment.
@@ -1127,7 +1154,9 @@ impl CallAttribution {
     /// ([`crate::miniextendr_fn::ParamAttrs::reads_formal_as_absent`]), the
     /// binding of its [`absent_flag`]:
     /// `.mx_absent_<p> <- missing(<p>) || identical(<p>, <choices>)`, where
-    /// `choices` is also the parameter's formal.
+    /// `choices` is also the parameter's formal. A parameter with an `option`
+    /// and no explicit check starts with its [`option_read_lines`]: this is
+    /// where the argument is first evaluated.
     ///
     /// The argument is compared with its formal once, before the match
     /// (#2182). The check skips a flagged value, and the `.Call()` argument
@@ -1146,6 +1175,13 @@ impl CallAttribution {
         attrs: &crate::miniextendr_fn::ParamAttrs,
     ) -> Vec<String> {
         let mut lines = Vec::new();
+        // A parameter with an explicit check read its option in front of
+        // its first guard (`PreconditionOutput::guards_with_options`).
+        if let Some(key) = &attrs.option
+            && attrs.checks.is_empty()
+        {
+            lines.extend(option_read_lines(param, key));
+        }
         if attrs.reads_formal_as_absent() {
             let mut absent = format!("missing({param}) || identical({param}, {choices})");
             if attrs.option.is_some() {

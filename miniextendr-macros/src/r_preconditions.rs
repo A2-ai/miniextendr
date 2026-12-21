@@ -1450,8 +1450,12 @@ pub struct PreconditionOutput {
 }
 
 impl PreconditionOutput {
-    /// Read any configured choice options, then one block per parameter, in
-    /// formal order. Keep the shared NULL check outside the explicit guards.
+    /// One block per parameter, in formal order. A choice parameter's option
+    /// (`options`: R formal and option name) is read in front of its block
+    /// ([`crate::r_wrapper_builder::option_read_lines`]); the option of a
+    /// parameter without a block is read by its choice check instead
+    /// ([`crate::r_wrapper_builder::CallAttribution::match_arg_lines`]).
+    /// Keep the shared NULL check outside the explicit guards.
     /// Only the type checks on an optional scalar skip plain NA (#2305). A
     /// failed check raises through `.miniextendr_arg_error` (#1591).
     ///
@@ -1465,24 +1469,15 @@ impl PreconditionOutput {
         options: &[(String, String)],
     ) -> Vec<String> {
         let mut lines = Vec::new();
-        // Force neither an omitted formal nor an option for an explicit value.
-        // An unset option must not assign the formal: missing() still matters
-        // to Missing<T>, and an explicit NULL can differ from omission.
-        for (param, key) in options {
-            let option = r_string_escape(key);
-            let name = r_string_escape(&crate::naming::r_namespace_name(key));
-            // The value is temporary. Keep the label (or NULL) per formal
-            // so several choice parameters can use independent options.
-            lines.push(format!(
-                ".mx_option <- if (missing({param}) || is.null({param})) base::getOption(\"{option}\")"
-            ));
-            lines.push(format!(
-                ".mx_option_{param} <- if (!is.null(.mx_option)) {{ {param} <- .mx_option; \"`options({name})`\" }}"
-            ));
-        }
         for group in self.assertions.chunk_by(|a, b| a.param == b.param) {
             let Some(first) = group.first() else { continue };
-            let has_option = options.iter().any(|(param, _)| param == &first.param);
+            // The read evaluates the argument, as the block's first guard
+            // does, so no later argument is evaluated ahead of this block.
+            let option = options.iter().find(|(param, _)| param == &first.param);
+            if let Some((param, key)) = option {
+                lines.extend(crate::r_wrapper_builder::option_read_lines(param, key));
+            }
+            let has_option = option.is_some();
             if first.skip == Skip::Never {
                 lines.extend(group.iter().map(|a| a.to_guard(call, has_option)));
                 continue;

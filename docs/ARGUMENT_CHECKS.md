@@ -186,9 +186,17 @@ attribution, entry hooks, exit handlers and lifecycle checks in place.
 Run the dots policy before the generated argument checks. In
 `r_preconditions.rs` walk the checked formals in order. Within each one,
 run its applicable `no_na` check, `inherits`, `not_inherits`, then the
-type and length checks. Preserve the subsequent choice matching and
-`r_post_checks`. The latter can rely on the preceding guards. Leave
-`Quoted`, `Quosure` and lazy dots unevaluated.
+type and length checks. Preserve the subsequent choice matching
+(`match_arg` parameters first, then literal `choices(...)`, each group in
+signature order) and `r_post_checks`. The latter can rely on the preceding
+guards. Leave `Quoted`, `Quosure` and lazy dots unevaluated.
+
+A choice parameter with an `option` reads it right before its own first
+check: its first guard, or its choice match when it has no guard. The read
+evaluates the argument, so reading it earlier would evaluate a later
+argument ahead of an earlier parameter's refusal. For
+`choices_option_checked(NA, stop("forced tint"))` the wrapper must report
+`'level' must not be NA`.
 
 Keep [seed setup](../rpkg/tests/testthat/test-rng-seed.R) after the R
 checks. For `simulate(seed_fit, nsim = -1, seed = 42)` a missing

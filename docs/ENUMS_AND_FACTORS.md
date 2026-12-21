@@ -375,7 +375,9 @@ no option set, the ordinary rules for `NULL` and omission apply, including
 choice of a `Missing<T>` parameter supplies a present value.
 
 The option must supply a choice, or choices with `several_ok`. The wrapper
-reads it once before checking the value. Factor labels, aliases, prefixes
+reads it once, right before it first checks that parameter, so an invalid
+earlier argument is still refused before a later argument is evaluated.
+Factor labels, aliases, prefixes
 and explicit class and NA checks work as for a direct choice. For an
 `Either<T, R>` parameter, pass a value for the other arm explicitly.
 

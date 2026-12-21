@@ -313,9 +313,9 @@ pub(crate) fn match_arg_skip_set(
         .collect()
 }
 
-/// Read any choice options before checking the supplied values. A choice
-/// skips its type-derived checks. The explicit class and NA checks still
-/// apply. For other parameters, `crate::r_preconditions::resolve_type_checks`
+/// A choice skips its type-derived checks. Its explicit class and NA checks
+/// still apply, and read its option first when it has one. For other
+/// parameters, `crate::r_preconditions::resolve_type_checks`
 /// combines the per-parameter decision with the method, impl and crate
 /// settings and the `no-preconditions-default` feature.
 ///
