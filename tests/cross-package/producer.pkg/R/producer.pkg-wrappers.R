@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: c8cf0794de3376ae
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: f9bd15d939cb2fcc
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -229,7 +229,8 @@
 }
 
 # Internal helper for raising a type or value error on a named argument.
-.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = sprintf("'%s' %s", param, what), index = NULL) {
+.miniextendr_arg_error <- function(param, what, call = sys.call(-1L), message = NULL, index = NULL, label = NULL) {
+  if (is.null(message)) message <- if (is.null(label)) sprintf("'%s' %s", param, what) else sprintf("%s %s", label, what)
   if (is.environment(call)) call <- .miniextendr_frame_call(call)
   fields <- list(message = message, call = call, kind = "conversion", param = param)
   if (length(index)) fields$index <- unname(index)
@@ -240,17 +241,17 @@
 }
 
 # Internal helper for matching one choice and attributing errors to the wrapper.
-.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "") {
+.miniextendr_match_arg <- function(arg, choices, arg_name, call = sys.call(-1L), aliases = NULL, listed = "", label = NULL) {
   if (is.null(arg)) return(choices[[1L]])
   if (is.factor(arg)) arg <- as.character(arg)
-  if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) "must not be NA" else "must be NULL or a character vector", call)
+  if (!is.character(arg)) .miniextendr_arg_error(arg_name, if (is.atomic(arg) && anyNA(arg)) "must not be NA" else "must be NULL or a character vector", call, label = label)
   if (identical(arg, choices)) return(arg[[1L]])
-  if (length(arg) != 1L) .miniextendr_arg_error(arg_name, if (anyNA(arg) && !pmatch(NA_character_, choices, nomatch = 0L)) "must not be NA" else "must be of length 1", call)
+  if (length(arg) != 1L) .miniextendr_arg_error(arg_name, if (anyNA(arg) && !pmatch(NA_character_, choices, nomatch = 0L)) "must not be NA" else "must be of length 1", call, label = label)
   if (!is.null(aliases) && !is.na(a <- match(arg, names(aliases)))) return(aliases[[a]])
   i <- pmatch(arg, choices, nomatch = 0L, duplicates.ok = TRUE)
   if (is.na(i) || i == 0L) {
-    if (is.na(arg)) .miniextendr_arg_error(arg_name, "must not be NA", call)
-    .miniextendr_arg_error(arg_name, sprintf("should be one of %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call)
+    if (is.na(arg)) .miniextendr_arg_error(arg_name, "must not be NA", call, label = label)
+    .miniextendr_arg_error(arg_name, sprintf("should be one of %s%s", paste(dQuote(choices, FALSE), collapse = ", "), listed), call, label = label)
   }
   choices[[i]]
 }
