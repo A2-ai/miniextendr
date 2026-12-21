@@ -34,13 +34,20 @@ pub fn probe_int_altrep() -> miniextendr_api::Altrep<Vec<i32>> {
     miniextendr_api::Altrep(vec![11, 22, 33])
 }
 
-/// Test whether an ALTREP vector uses this package's integer vector class.
+/// Build a compact range whose reader must be registered by this package.
+#[miniextendr]
+pub fn probe_range_altrep() -> miniextendr_api::Altrep<std::ops::Range<i32>> {
+    miniextendr_api::Altrep(11..14)
+}
+
+/// Test whether an ALTREP vector belongs to one of this package's probes.
 /// @param x An ALTREP vector.
 #[miniextendr]
 pub fn is_mxsmoke_int_altrep(x: miniextendr_api::AltrepSexp) -> bool {
     use miniextendr_api::altrep::RegisterAltrep;
-    let class = Vec::<i32>::get_or_init_class();
+    let vector = Vec::<i32>::get_or_init_class();
+    let range = std::ops::Range::<i32>::get_or_init_class();
     // SAFETY: the wrapper runs on R's main thread and keeps x live for the call.
-    unsafe { class.inherits(x.as_raw()) }
+    unsafe { vector.inherits(x.as_raw()) || range.inherits(x.as_raw()) }
 }
 RUST
