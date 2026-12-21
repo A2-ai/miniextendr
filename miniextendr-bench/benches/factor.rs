@@ -65,7 +65,7 @@ impl MatchArg for ColorUncached {
         }
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         match self {
             Self::Red => "Red",
             Self::Green => "Green",
@@ -80,7 +80,7 @@ impl MatchArg for ColorUncached {
 }
 
 impl RFactor for ColorUncached {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         match self {
             Self::Red => 1,
             Self::Green => 2,

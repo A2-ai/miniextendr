@@ -383,6 +383,20 @@ pub fn altrep_slice_saved_dice() -> SavedDiceValues {
 }
 // endregion
 
+/// Move a non-Copy factor vector into ALTREP without building codes first.
+#[miniextendr(noexport)]
+pub fn altrep_owned_colors() -> Altrep<Vec<crate::factor_tests::Color>> {
+    use crate::factor_tests::Color::*;
+    Altrep(vec![Green, Blue, Red])
+}
+
+/// Move non-Copy choices into a lazy character vector.
+#[miniextendr(noexport)]
+pub fn altrep_owned_modes() -> Altrep<Vec<crate::match_arg_tests::Mode>> {
+    use crate::match_arg_tests::Mode::*;
+    Altrep(vec![Safe, Debug, Fast])
+}
+
 // region: gctorture fixture
 
 /// Make slice ALTREP factors of two instantiations, read their codes, set
@@ -408,6 +422,12 @@ pub fn gc_stress_altrep_slice_factor() {
         };
         let outcomes =
             unsafe { miniextendr_api::OwnedProtect::new(Outcomes(OUTCOMES_3).into_sexp()) };
+        let colors =
+            unsafe { miniextendr_api::OwnedProtect::new(altrep_owned_colors().into_sexp()) };
+        let modes = unsafe { miniextendr_api::OwnedProtect::new(altrep_owned_modes().into_sexp()) };
+        assert_eq!(colors.get().integer_elt(1), 3);
+        assert_eq!(colors.get().get_levels().len(), 3);
+        assert_eq!(modes.get().string_elt_str(0), Some("Safe"));
         let codes: Vec<i32> = (0..5).map(|i| dice.get().integer_elt(i)).collect();
         assert_eq!(codes, [5, 5, 3, 4, 1]);
         assert_eq!(dice.get().get_levels().len(), 6);

@@ -178,7 +178,7 @@ impl MatchArg for Mode {
         Self::CHOICES.iter().position(|c| *c == choice).map(Mode)
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         Self::CHOICES[self.0]
     }
 }

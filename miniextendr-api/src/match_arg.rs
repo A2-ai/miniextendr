@@ -75,7 +75,7 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 /// Use `#[derive(MatchArg)]` to auto-generate this implementation. A wrapper
 /// that implements `MatchArg` by hand can derive [`MatchArgIntoR`](crate::MatchArgIntoR)
 /// to return its [`to_choice`](Self::to_choice) string to R.
-pub trait MatchArg: Sized + Copy + 'static {
+pub trait MatchArg: Sized + 'static {
     /// The canonical choice strings, in variant declaration order.
     ///
     /// The first choice is the default when the R argument is `NULL`.
@@ -120,7 +120,7 @@ pub trait MatchArg: Sized + Copy + 'static {
     fn from_choice(choice: &str) -> Option<Self>;
 
     /// Convert the enum variant to its canonical choice string.
-    fn to_choice(self) -> &'static str;
+    fn to_choice(&self) -> &'static str;
 
     /// How `Vec<Self>` converts to R, through the
     /// [`IntoRVecElement`](crate::newtype::IntoRVecElement) bridge below:
@@ -1201,21 +1201,19 @@ fn match_string<T: MatchArg>(input: &str, aliases: &[MatchArgAlias]) -> Result<T
 /// below calls for `IntoR for Vec<MyEnum>`. `#[derive(RFactor)]` and
 /// [`#[as_factor]`](crate::as_factor) override it with a factor.
 pub fn match_arg_vec_into_sexp<T: MatchArg>(values: Vec<T>) -> SEXP {
-    match_arg_elements_into_sexp(values.into_iter())
+    match_arg_elements_into_sexp(&values)
 }
 
 /// The choice writer shared by owned vectors and borrowed slices.
 #[doc(hidden)]
-pub fn match_arg_elements_into_sexp<T: MatchArg>(values: impl ExactSizeIterator<Item = T>) -> SEXP {
+pub fn match_arg_elements_into_sexp<T: MatchArg>(values: &[T]) -> SEXP {
     unsafe {
         let scope = ProtectScope::new();
         // Preserve the R_BlankString short-circuit: skips hash-lookup on the
         // interned empty CHARSXP for any empty choice strings.
-        // A safe ExactSizeIterator implementation can overstate or understate
-        // its length. Never let it write past the allocation.
         let len = values.len();
         let vec = scope.alloc_strsxp(len).into_raw();
-        for (i, v) in (0isize..).take(len).zip(values) {
+        for (i, v) in (0isize..).zip(values) {
             let s = v.to_choice();
             let charsxp = if s.is_empty() {
                 SEXP::blank_string()
@@ -1295,7 +1293,7 @@ pub fn match_arg_array_from_sexp<T: MatchArg, const N: usize>(
             Err(error) => errors.push(index, error.into()),
         }
     }
-    crate::from_r::array_from_slice(&errors.into_result(values, "element")?)
+    crate::from_r::array_from_values(errors.into_result(values, "element")?)
 }
 
 /// Extract multiple strings from an R SEXP (STRSXP) and match each against

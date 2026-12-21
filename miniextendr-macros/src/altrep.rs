@@ -161,8 +161,8 @@ pub(crate) fn generate_direct_altrep_registration(
     // `levels` and `class`). The ALTREP holds data1, so only it is protected.
     let attributes = slice.then(|| {
         quote! {
-            unsafe {
-                ::miniextendr_api::altrep_data::set_slice_altrep_attributes::<Self>(altrep);
+            unsafe fn init_attributes(altrep: ::miniextendr_api::SEXP) {
+                unsafe { ::miniextendr_api::altrep_data::set_slice_altrep_attributes::<Self>(altrep) };
             }
         }
     });
@@ -235,6 +235,7 @@ pub(crate) fn generate_direct_altrep_registration(
             fn get_or_init_class() -> ::miniextendr_api::sys::altrep::R_altrep_class_t {
                 #get_or_init_class
             }
+            #attributes
         }
 
         // IntoR — convert to R ALTREP SEXP (wraps self in ExternalPtr)
@@ -251,43 +252,11 @@ pub(crate) fn generate_direct_altrep_registration(
             }
 
             fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                use ::miniextendr_api::altrep_registration::RegisterAltrep;
-                use ::miniextendr_api::externalptr::ExternalPtr;
-                use ::miniextendr_api::SEXP;
-                use ::miniextendr_api::sys::{Rf_protect, Rf_unprotect};
-
-                let ext_ptr = ExternalPtr::new(self);
-                let cls = Self::get_or_init_class();
-                let data1 = ext_ptr.as_sexp();
-                let altrep = unsafe {
-                    Rf_protect(data1);
-                    let altrep = cls.new_altrep(data1, SEXP::nil());
-                    Rf_unprotect(1);
-                    altrep
-                };
-                #attributes
-                altrep
+                ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::Altrep(self))
             }
 
             unsafe fn into_sexp_unchecked(self) -> ::miniextendr_api::SEXP {
-                use ::miniextendr_api::altrep_registration::RegisterAltrep;
-                use ::miniextendr_api::externalptr::ExternalPtr;
-                use ::miniextendr_api::sys::{Rf_protect_unchecked, Rf_unprotect_unchecked};
-
-                let ext_ptr = ExternalPtr::new_unchecked(self);
-                let cls = Self::get_or_init_class();
-                let data1 = ext_ptr.as_sexp();
-                let altrep = unsafe {
-                    Rf_protect_unchecked(data1);
-                    let altrep = cls.new_altrep_unchecked(
-                        data1,
-                        ::miniextendr_api::SEXP::nil(),
-                    );
-                    Rf_unprotect_unchecked(1);
-                    altrep
-                };
-                #attributes
-                altrep
+                unsafe { ::miniextendr_api::IntoR::into_sexp_unchecked(::miniextendr_api::Altrep(self)) }
             }
         }
 

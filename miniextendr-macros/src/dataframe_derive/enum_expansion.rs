@@ -1992,7 +1992,7 @@ pub(super) fn derive_enum_dataframe(
                     // to build factor SEXPs from `Vec<Option<Self>>` companion columns.
                     impl ::miniextendr_api::factor::UnitEnumFactor for #row_name {
                         const FACTOR_LEVELS: &'static [&'static str] = &[#(#variant_strs_lit),*];
-                        fn to_factor_index(self) -> i32 {
+                        fn to_factor_index(&self) -> i32 {
                             match self {
                                 #(#row_name::#variant_idents => #indices,)*
                             }
@@ -2045,7 +2045,7 @@ pub(super) fn derive_enum_dataframe(
                         for #row_name #ty_generics #where_clause
                     {
                         const FACTOR_LEVELS: &'static [&'static str] = &[#(#variant_strs_lit),*];
-                        fn to_factor_index(self) -> i32 {
+                        fn to_factor_index(&self) -> i32 {
                             match self {
                                 #(#row_name::#variant_idents => #indices,)*
                             }

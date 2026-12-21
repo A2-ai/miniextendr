@@ -117,3 +117,24 @@ test_that("slice ALTREP factors keep their levels and class under gctorture", {
   expect_identical(outcomes[[1]], outcomes[[2]])
   expect_identical(primes, c(1L, 3L, 5L, 7L, 11L))
 })
+
+test_that("owned enum vectors keep value semantics across writes and array conversions", {
+  colors <- miniextendr:::altrep_owned_colors()
+  modes <- miniextendr:::altrep_owned_modes()
+  expect_true(is_altrep(colors))
+  expect_true(is_altrep(modes))
+  expected <- factor(c("Green", "Blue", "Red"), levels = c("Red", "Green", "Blue"))
+  choices <- c("Safe", "Debug", "Fast")
+  expect_identical(miniextendr:::factor_color_array(colors), expected)
+  expect_identical(miniextendr:::match_arg_mode_array(modes), choices)
+  other <- colors
+  other[3:1] <- other
+  edited <- modes
+  edited[2L] <- "Fast"
+  expect_identical(other, rev(expected))
+  expect_identical(colors, expected)
+  expect_identical(edited, c("Safe", "Fast", "Fast"))
+  expect_identical(modes, choices)
+  expect_identical(unserialize(serialize(other, NULL)), rev(expected))
+  expect_identical(unserialize(serialize(edited, NULL)), edited)
+})

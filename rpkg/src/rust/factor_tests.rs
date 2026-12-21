@@ -6,7 +6,7 @@
 use miniextendr_api::{MatchArg, RFactor};
 
 /// Color enum demonstrating basic RFactor usage.
-#[derive(Copy, Clone, Debug, PartialEq, RFactor)]
+#[derive(Debug, PartialEq, RFactor)]
 pub enum Color {
     Red,
     Green,
@@ -298,13 +298,13 @@ impl<const YES_NO: bool> MatchArg for Switch<YES_NO> {
             .map(|i| Self(i == 0))
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         Self::CHOICES[usize::from(!self.0)]
     }
 }
 
 impl<const YES_NO: bool> RFactor for Switch<YES_NO> {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         if self.0 { 1 } else { 2 }
     }
 

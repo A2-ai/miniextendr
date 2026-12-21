@@ -257,7 +257,7 @@ fn get_data() -> Vec<i32> {
 - Temporary results
 - When simplicity matters
 
-### ALTREP Conversion (IntoRAltrep) - Zero-Copy
+### ALTREP Conversion (IntoRAltrep) - Move the vector
 
 ```rust
 use miniextendr_api::prelude::*;
@@ -271,10 +271,10 @@ fn get_data() -> SEXP {
 ```
 
 **Behavior**:
-- Data stays in Rust (ExternalPtr wrapper)
-- No copying, no duplication
-- R accesses via ALTREP callbacks
-- O(1) creation, ~10ns per element overhead
+- R takes ownership of the Rust vector through an external pointer, without copying its elements.
+- R can read native integers directly from the original allocation.
+- `Altrep<Vec<T>>` also works for [derived `RFactor` and `MatchArg` enums](ENUMS_AND_FACTORS.md#move-a-vector-into-altrep). R reads codes or strings on demand. A contiguous pointer request materializes a private R buffer for these types.
+- Duplication and writes preserve R value semantics and can require a copy.
 
 **Best for**:
 - Large vectors (>1000 elements)

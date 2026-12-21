@@ -21,7 +21,7 @@ impl MatchArg for TestColor {
         }
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         match self {
             TestColor::Red => "Red",
             TestColor::Green => "Green",
@@ -31,7 +31,7 @@ impl MatchArg for TestColor {
 }
 
 impl RFactor for TestColor {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         match self {
             TestColor::Red => 1,
             TestColor::Green => 2,
@@ -142,7 +142,7 @@ impl MatchArg for Size {
         }
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         match self {
             Size::Small => "Small",
             Size::Large => "Large",
@@ -151,7 +151,7 @@ impl MatchArg for Size {
 }
 
 impl RFactor for Size {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         match self {
             Size::Small => 1,
             Size::Large => 2,
@@ -204,13 +204,13 @@ impl MatchArg for ColorSize {
         Self::from_level_index(idx_1)
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         Self::CHOICES[(self.to_level_index() - 1) as usize]
     }
 }
 
 impl RFactor for ColorSize {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         match self {
             Self::Red(inner) => {
                 let inner_idx_0 = inner.to_level_index() - 1;

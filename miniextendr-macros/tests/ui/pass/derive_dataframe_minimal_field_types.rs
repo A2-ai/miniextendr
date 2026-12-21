@@ -126,7 +126,7 @@ struct FactorTuple(#[dataframe(as_factor)] Level);
 struct ManualFactor;
 impl miniextendr_api::factor::UnitEnumFactor for ManualFactor {
     const FACTOR_LEVELS: &'static [&'static str] = &["one"];
-    fn to_factor_index(self) -> i32 { 1 }
+    fn to_factor_index(&self) -> i32 { 1 }
     fn from_factor_index(idx: i32) -> Option<Self> {
         (idx == 1).then_some(Self)
     }

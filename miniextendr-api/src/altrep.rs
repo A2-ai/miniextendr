@@ -110,6 +110,14 @@ pub trait RegisterAltrep {
     /// 3. Cache the result in a static [`ClassCell`] for a concrete type or through
     ///    [`generic_altrep_class`] for a generic one
     fn get_or_init_class() -> R_altrep_class_t;
+
+    /// Attach class-specific attributes before returning a fresh vector to R.
+    ///
+    /// # Safety
+    /// `x` is a new, unprotected instance of this class on the R thread.
+    /// Protect it before allocating.
+    #[doc(hidden)]
+    unsafe fn init_attributes(_x: crate::SEXP) {}
 }
 
 /// An ALTREP class cached for one load of this DLL.

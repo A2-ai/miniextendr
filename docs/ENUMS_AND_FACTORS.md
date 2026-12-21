@@ -19,10 +19,10 @@ Note the two are **mutually exclusive**: deriving `ExternalPtr` alongside
 ## RFactor: enum as R Factor
 
 Maps a Rust enum to an R factor with levels. Each variant becomes a level.
-The enum must be `Copy` (`RFactor` and its supertrait `MatchArg` require it).
+Level lookup borrows the enum. Neither `Copy` nor `Clone` is required.
 
 ```rust
-#[derive(Copy, Clone, RFactor)]
+#[derive(RFactor)]
 pub enum Color {
     Red,    // level index 1
     Green,  // level index 2
@@ -62,7 +62,7 @@ favorite()
 ### Rename Variants
 
 ```rust
-#[derive(Copy, Clone, RFactor)]
+#[derive(RFactor)]
 #[r_factor(rename_all = "snake_case")]
 pub enum Status {
     InProgress,   // level: "in_progress"
@@ -70,7 +70,7 @@ pub enum Status {
     NotStarted,   // level: "not_started"
 }
 
-#[derive(Copy, Clone, RFactor)]
+#[derive(RFactor)]
 pub enum Priority {
     #[r_factor(rename = "lo")]
     Low,
@@ -94,10 +94,10 @@ at compile time. `sep` joins each outer and inner level and defaults to `"."`.
 ```rust
 use miniextendr_api::RFactor;
 
-#[derive(Clone, Copy, RFactor)]
+#[derive(RFactor)]
 pub enum Dose { Low, High }
 
-#[derive(Clone, Copy, RFactor)]
+#[derive(RFactor)]
 #[r_factor(interaction = ["Low", "High"], sep = "_")]
 pub enum Treatment { Control(Dose), Treated(Dose) }
 ```
@@ -154,6 +154,40 @@ naming every refused element in one error.
 `FactorVec<T>` and `FactorOptionVec<T>` can also return a factor for a
 unit-only `#[derive(DataFrameRow)]` enum or a hand-written `RFactor`.
 
+### Move a vector into ALTREP
+
+Return `Vec<T>` for eager conversion or `Altrep<Vec<T>>` to transfer the
+existing vector to R without copying its elements. A derived `RFactor`
+produces a factor with its levels attached immediately. A derived `MatchArg`
+produces a character vector.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{Altrep, MatchArg, RFactor, miniextendr};
+
+#[derive(RFactor)]
+enum Color { Red, Blue }
+
+#[derive(MatchArg)]
+enum Mode { Fast, Safe }
+
+#[miniextendr]
+fn colors() -> Altrep<Vec<Color>> {
+    Altrep(vec![Color::Red, Color::Blue])
+}
+
+#[miniextendr]
+fn modes() -> Altrep<Vec<Mode>> {
+    Altrep(vec![Mode::Safe, Mode::Fast])
+}
+```
+
+Only the handoff is zero-copy. R reads individual codes or strings on demand.
+A request for a contiguous pointer materializes a private R buffer, not a
+pointer into Rust enum storage. Reading an R vector back as `Vec<T>` or
+`[T; N]` decodes new Rust values. Use plain `Vec<T>` if R will immediately
+need the entire converted vector.
+
 ### Hand-written factors
 
 When a type already has hand-written `MatchArg` and `RFactor` implementations,
@@ -166,7 +200,6 @@ separate attribute from the data-frame field option `#[dataframe(as_factor)]`
 ```rust
 use miniextendr_api::{MatchArg, RFactor, as_factor};
 
-#[derive(Copy, Clone)]
 struct Switch(bool);
 
 #[as_factor]
@@ -181,13 +214,13 @@ impl MatchArg for Switch {
         }
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         Self::CHOICES[usize::from(!self.0)]
     }
 }
 
 impl RFactor for Switch {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         if self.0 { 1 } else { 2 }
     }
 
@@ -252,7 +285,6 @@ Instead of `#[derive(RFactor)]`, you can use the attribute macro:
 
 ```rust
 #[miniextendr]
-#[derive(Copy, Clone)]
 pub enum Color { Red, Green, Blue }
 ```
 
@@ -265,8 +297,7 @@ RFactor derive internally.
 
 Maps a Rust enum to R character strings with `match.arg()` validation. Supports
 partial matching and defaults to the first variant when `NULL` is passed (an
-`Option<T>` parameter is the exception; see "Optional Choice" below). The enum
-must be `Copy` (`MatchArg: Copy`).
+`Option<T>` parameter is the exception; see "Optional Choice" below). Choice lookup borrows the enum; neither `Copy` nor `Clone` is required.
 
 With `#[derive(MatchArg)]`, an `Option<T>` return gives a single choice or
 `NA_character_`. A plain `[T; N]` argument matches exactly `N` strings or
@@ -275,7 +306,7 @@ Only an explicit `match_arg` parameter with `several_ok` expands `NULL` to
 all choices. A returned array contains the canonical choice strings.
 
 ```rust
-#[derive(Copy, Clone, MatchArg)]
+#[derive(MatchArg)]
 pub enum Mode {
     Fast,    // choice: "Fast"
     Safe,    // choice: "Safe"
@@ -406,7 +437,7 @@ wrapper's call):
 ```rust
 use miniextendr_api::{MatchArg, SEXP, match_arg_param, miniextendr};
 
-#[derive(Copy, Clone, MatchArg)]
+#[derive(MatchArg)]
 #[match_arg(rename_all = "snake_case")]
 pub enum Fill {
     Drop,
@@ -879,14 +910,14 @@ classes](MINIEXTENDR_ATTRIBUTE.md#refusing-classes) for the attribute itself.
 Same syntax as RFactor but with `#[match_arg(...)]`:
 
 ```rust
-#[derive(Copy, Clone, MatchArg)]
+#[derive(MatchArg)]
 #[match_arg(rename_all = "snake_case")]
 pub enum BuildStatus {
     InProgress,    // choice: "in_progress"
     Completed,     // choice: "completed"
 }
 
-#[derive(Copy, Clone, MatchArg)]
+#[derive(MatchArg)]
 pub enum Priority {
     #[match_arg(rename = "lo")]  Low,
     #[match_arg(rename = "med")] Medium,
@@ -901,7 +932,7 @@ choice without making it a choice of its own. It is repeatable, and
 `rename_all` does not change it:
 
 ```rust
-#[derive(Copy, Clone, MatchArg)]
+#[derive(MatchArg)]
 #[match_arg(rename_all = "lower")]
 pub enum Color {
     Red,
@@ -1001,7 +1032,6 @@ pub fn paint(&self, color: String) -> String {
 
 ```rust
 #[miniextendr(match_arg)]
-#[derive(Copy, Clone)]
 pub enum Mode { Fast, Safe, Debug }
 ```
 
@@ -1020,7 +1050,7 @@ use miniextendr_api::{MatchArg, MatchArgIntoR, SEXP, SexpError, TryFromSexp, min
 // Owned by the wrapped library; no miniextendr types anywhere near it.
 use wrapped::Interp;
 
-#[derive(Copy, Clone, MatchArgIntoR)]
+#[derive(MatchArgIntoR)]
 pub struct InterpChoice(pub Interp);
 
 impl MatchArg for InterpChoice {
@@ -1035,7 +1065,7 @@ impl MatchArg for InterpChoice {
         }))
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         match self.0 {
             Interp::Linear => "linear",
             Interp::Cubic => "cubic",

@@ -975,7 +975,7 @@ pub fn producer_arg_error(mode: &str) -> String {
 pub fn producer_match_arg_param(mode: SEXP) -> String {
     let mode: ProducerMode =
         miniextendr_api::match_arg_param(mode, "mode").unwrap_or_else(|e| e.raise());
-    miniextendr_api::MatchArg::to_choice(mode).to_string()
+    miniextendr_api::MatchArg::to_choice(&mode).to_string()
 }
 
 /// `producer_arg_error` under the crate default `call = caller`: the

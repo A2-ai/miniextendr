@@ -432,7 +432,7 @@ impl<T: crate::RNativeType> crate::newtype::ArrayElement for T {
     fn array_from_sexp<const N: usize>(sexp: crate::SEXP) -> Result<[Self; N], crate::SexpError> {
         // SAFETY: copy the slice immediately while the input is live.
         let slice: &[T] = unsafe { crate::TryFromSexp::__mx_read(sexp)? };
-        crate::from_r::array_from_slice(slice)
+        crate::from_r::array_from_values(slice)
     }
 
     #[inline]

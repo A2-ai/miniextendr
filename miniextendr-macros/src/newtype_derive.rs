@@ -384,7 +384,7 @@ pub(crate) fn array_element_impl(
             }
 
             fn slice_into_sexp(values: &[Self]) -> ::miniextendr_api::SEXP {
-                #write(::core::iter::Iterator::copied(values.iter()))
+                #write(values)
             }
         }
     }

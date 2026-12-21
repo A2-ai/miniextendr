@@ -192,7 +192,7 @@ fn altrep_element_impl(
 
             #[inline]
             fn altrep_value(&self) -> i32 {
-                <Self as ::miniextendr_api::RFactor>::to_level_index(*self)
+                <Self as ::miniextendr_api::RFactor>::to_level_index(self)
             }
 
             fn altrep_levels() -> ::core::option::Option<::miniextendr_api::SEXP> {
@@ -270,7 +270,7 @@ fn derive_simple_factor(
                 }
             }
 
-            fn to_choice(self) -> &'static str {
+            fn to_choice(&self) -> &'static str {
                 match self {
                     #(Self::#variant_idents => #level_name_strs,)*
                 }
@@ -280,7 +280,7 @@ fn derive_simple_factor(
         }
 
         impl #impl_generics ::miniextendr_api::RFactor for #name #ty_generics #where_clause {
-            fn to_level_index(self) -> i32 {
+            fn to_level_index(&self) -> i32 {
                 match self {
                     #(Self::#variant_idents => #indices,)*
                 }
@@ -470,7 +470,7 @@ fn derive_interaction_factor(
                 <Self as ::miniextendr_api::RFactor>::from_level_index(idx_1)
             }
 
-            fn to_choice(self) -> &'static str {
+            fn to_choice(&self) -> &'static str {
                 <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES[(<Self as ::miniextendr_api::RFactor>::to_level_index(self) - 1) as usize]
             }
 
@@ -478,7 +478,7 @@ fn derive_interaction_factor(
         }
 
         impl #impl_generics ::miniextendr_api::RFactor for #name #ty_generics #where_clause {
-            fn to_level_index(self) -> i32 {
+            fn to_level_index(&self) -> i32 {
                 match self {
                     #(#to_index_arms)*
                 }
@@ -543,14 +543,14 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
                     <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES
                 )
             });
-            ::miniextendr_api::build_factor(&[<Self as ::miniextendr_api::RFactor>::to_level_index(self)], levels)
+            ::miniextendr_api::build_factor(&[<Self as ::miniextendr_api::RFactor>::to_level_index(&self)], levels)
         }
     } else {
         // A static in a generic impl is shared by every instantiation,
         // whose choices can differ. Keep these levels local to the build.
         quote! {
             ::miniextendr_api::factor::build_factor_with_levels(
-                &[<Self as ::miniextendr_api::RFactor>::to_level_index(self)],
+                &[<Self as ::miniextendr_api::RFactor>::to_level_index(&self)],
                 <Self as ::miniextendr_api::match_arg::MatchArg>::CHOICES,
             )
         }

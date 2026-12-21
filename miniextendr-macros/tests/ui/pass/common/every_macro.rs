@@ -268,13 +268,13 @@ impl MatchArg for Switch {
         }
     }
 
-    fn to_choice(self) -> &'static str {
+    fn to_choice(&self) -> &'static str {
         if self.0 { "on" } else { "off" }
     }
 }
 
 impl miniextendr_api::RFactor for Switch {
-    fn to_level_index(self) -> i32 {
+    fn to_level_index(&self) -> i32 {
         if self.0 { 1 } else { 2 }
     }
 

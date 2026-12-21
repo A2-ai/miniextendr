@@ -98,6 +98,31 @@ pub trait AltrepSlice: TypedExternal + Sized {
     fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]>;
 }
 
+// A moved enum Vec is a private source. R sees only the converted codes
+// or strings and duplicates can share that source, never its writable cache.
+impl<T: crate::MatchArg + AltrepElement> AltrepSlice for Vec<T> {
+    type Element = T;
+    const SNAPSHOT: bool = true;
+
+    fn source_slice(&self) -> Option<&[T]> {
+        Some(self)
+    }
+
+    fn altrep_slice_mut(&mut self) -> Option<&mut [T]> {
+        None
+    }
+}
+
+impl<T: crate::MatchArg + AltrepElement> crate::altrep::RegisterAltrep for Vec<T> {
+    fn get_or_init_class() -> R_altrep_class_t {
+        crate::altrep::generic_altrep_class::<Self>(|| std::any::type_name::<Self>().to_owned())
+    }
+
+    unsafe fn init_attributes(x: SEXP) {
+        unsafe { set_slice_altrep_attributes::<Self>(x) };
+    }
+}
+
 /// The R form of one element of a `#[derive(Altrep)]` slice.
 ///
 /// The `RFactor`, `MatchArg` and `RNativeType` derives implement it, and the
