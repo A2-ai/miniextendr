@@ -98,7 +98,7 @@ fn factor_conversions_are_shared() {
     for expansion in [
         derive_r_factor(simple),
         derive_r_factor(interaction),
-        rfactor_conversions(manual),
+        as_factor(manual),
     ] {
         let code = expansion.unwrap().to_string();
         assert_eq!(code.matches("IntoR for").count(), 1, "{code}");
@@ -120,7 +120,10 @@ fn manual_conversions_go_on_the_match_arg_impl() {
         syn::parse_quote! { impl Size {} },
         syn::parse_quote! { impl RFactor for Size {} },
     ] {
-        let err = rfactor_conversions(input).unwrap_err();
-        assert!(err.to_string().contains("impl MatchArg for T"), "{err}");
+        let err = as_factor(input).unwrap_err().to_string();
+        assert!(
+            err.contains("put `#[as_factor]` on `impl MatchArg for T`"),
+            "{err}"
+        );
     }
 }

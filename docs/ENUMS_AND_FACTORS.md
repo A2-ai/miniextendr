@@ -157,17 +157,19 @@ unit-only `#[derive(DataFrameRow)]` enum or a hand-written `RFactor`.
 ### Hand-written factors
 
 When a type already has hand-written `MatchArg` and `RFactor` implementations,
-put `#[rfactor_conversions]` on the `MatchArg` block to give the type and its
+put `#[as_factor]` on the `MatchArg` block to give the type and its
 containers the same factor conversions as `#[derive(RFactor)]`. The attribute
-goes there because `MatchArg` selects how a `Vec<T>` is returned.
+goes there because `MatchArg` selects how a `Vec<T>` is returned. It is a
+separate attribute from the data-frame field option `#[dataframe(as_factor)]`
+(see [data frames](DATAFRAME.md)), which stores one field as a factor column.
 
 ```rust
-use miniextendr_api::{MatchArg, RFactor, rfactor_conversions};
+use miniextendr_api::{MatchArg, RFactor, as_factor};
 
 #[derive(Copy, Clone)]
 struct Switch(bool);
 
-#[rfactor_conversions]
+#[as_factor]
 impl MatchArg for Switch {
     const CHOICES: &'static [&'static str] = &["on", "off"];
 

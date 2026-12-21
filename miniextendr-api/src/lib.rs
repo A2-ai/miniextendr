@@ -240,6 +240,8 @@ pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
 pub use miniextendr_macros::ExternalPtr;
 #[doc(inline)]
+pub use miniextendr_macros::as_factor;
+#[doc(inline)]
 pub use miniextendr_macros::impl_typed_external;
 #[doc(inline)]
 pub use miniextendr_macros::list;
@@ -253,8 +255,6 @@ pub use miniextendr_macros::r_ffi_checked;
 pub use miniextendr_macros::reexport;
 #[doc(inline)]
 pub use miniextendr_macros::register_external_snapshot;
-#[doc(inline)]
-pub use miniextendr_macros::rfactor_conversions;
 #[doc(inline)]
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
