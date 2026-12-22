@@ -186,6 +186,27 @@ impl<C: crate::IntoRAltrep> crate::Altrep<C> {
     }
 }
 
+// A lazy frame is an ordinary data.frame. Only a source with a vector
+// representation can be shaped, using the same checks as explicit Altrep.
+impl<C: crate::IntoRAltrep> crate::Lazy<C> {
+    /// Shape a vector as in [`Altrep::with_dim`](crate::Altrep::with_dim).
+    pub fn with_dim<T: RVectorElement, const N: usize>(
+        self,
+        dims: [usize; N],
+    ) -> Result<RArray<T, N>, SexpError> {
+        crate::Altrep(self.into_inner()).with_dim(dims)
+    }
+
+    /// Shape and label a vector as in [`Altrep::with_dimnames`](crate::Altrep::with_dimnames).
+    pub fn with_dimnames<T: RVectorElement, const N: usize, S: AsRef<str>>(
+        self,
+        dims: [usize; N],
+        labels: [Option<&[S]>; N],
+    ) -> Result<RArray<T, N>, SexpError> {
+        crate::Altrep(self.into_inner()).with_dimnames(dims, labels)
+    }
+}
+
 impl<T> RVector<T> {
     /// Check the current rank and shape, sharing this vector's existing root.
     /// No payload elements are read. An absent `dim` means rank one.
