@@ -10,7 +10,7 @@
 //! | [`large_integers`] | `i64`, `u64`, `isize`, `usize` → REALSXP, plus string/bool/Option scalars |
 //! | [`collections`] | `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet` → named/unnamed lists |
 //! | [`result`] | `Result<T, E>` → list with `ok`/`err` fields |
-//! | [`altrep`] | `Altrep<T>` marker type, `Lazy<T>` alias, `IntoRAltrep` trait |
+//! | [`altrep`] | `Altrep<T>` marker type, `Lazy<T>` output, `IntoRAltrep` trait |
 //!
 //! # Choosing the right outbound conversion
 //!

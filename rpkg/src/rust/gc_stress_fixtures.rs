@@ -7580,3 +7580,16 @@ pub fn gc_stress_altrep_row_frame() -> SEXP {
     assert_eq!(labels.get(0).unwrap().as_deref(), Some("first"));
     labels.into_sexp()
 }
+
+/// Retain a factor after the derived frame and its other columns disappear.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn gc_stress_lazy_readings() -> SEXP {
+    let quality = {
+        let frame =
+            unsafe { OwnedProtect::new(crate::lazy_tests::test_lazy_readings(2).into_sexp()) };
+        miniextendr_api::Preserved::new(frame.get().vector_elt(5))
+    };
+    unsafe { miniextendr_api::sys::R_gc() };
+    quality.as_sexp()
+}

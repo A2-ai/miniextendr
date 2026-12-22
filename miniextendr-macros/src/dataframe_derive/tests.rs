@@ -56,7 +56,9 @@ fn struct_as_factor_is_one_readable_column() {
     assert!(matches!(&resolved, ResolvedField::Single(_)));
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
-    assert!(code.contains("FactorVec"));
+    assert!(code.contains("write_factor_column"));
+    assert!(code.contains("read_factor_column"));
+    assert!(code.contains("push_factor_field"));
     assert!(code.contains("Self :: try_from_dataframe (sexp)"));
 }
 
