@@ -7534,10 +7534,26 @@ pub fn gc_stress_rvector() {
     assert!(text[0].as_deref().unwrap().starts_with("borrowed-"));
 
     // The handle is the only root of a fresh provider across its reads.
-    let fresh = || Altrep(vec![1.5_f64; 600]).into_sexp();
-    let vector = RVector::<f64>::try_from_sexp(fresh()).unwrap();
-    assert_eq!(vector.try_to_vec().unwrap(), [1.5; 600]);
-    let vector = RVector::<Option<f64>>::try_from_sexp(fresh()).unwrap();
+    let values = vec![1.5_f64; 600];
+    let original = values.as_ptr();
+    let vector = RVector::<f64>::try_from_sexp(Altrep(values).into_sexp()).unwrap();
+    vector
+        .try_with_slice(|s| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            assert_eq!(s.as_ptr(), original);
+            assert_eq!(s, [1.5; 600]);
+        })
+        .unwrap();
+    vector.as_sexp().set_real_elt(0, 2.5);
+    vector
+        .try_with_slice(|s| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            assert_ne!(s.as_ptr(), original);
+            assert_eq!(s[0], 2.5);
+        })
+        .unwrap();
+    let vector =
+        RVector::<Option<f64>>::try_from_sexp(Altrep(vec![1.5_f64; 600]).into_sexp()).unwrap();
     assert_eq!(vector.try_copy(300..302).unwrap(), [Some(1.5); 2]);
 }
 

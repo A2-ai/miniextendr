@@ -2365,8 +2365,22 @@ impl ExternalPtr<()> {
     /// is borrowed mutably.
     #[inline]
     pub fn downcast_ref<T: TypedExternal>(&self) -> Option<ExternalPtrRef<'_, T>> {
+        self.try_downcast_ref::<T>()
+            .unwrap_or_else(|_| borrow_conflict::<T>())
+    }
+
+    /// Distinguish a writer from a missing or differently typed owner before
+    /// entering a fallible Rust read. The regular callback reports an R error.
+    pub(crate) fn try_downcast_ref<T: TypedExternal>(
+        &self,
+    ) -> Result<Option<ExternalPtrRef<'_, T>>, std::cell::BorrowError> {
         self.stored_cell::<T>()
-            .map(|cell| ExternalPtrRef::from_guard(&self.sexp, cell.borrow()))
+            .map(|cell| {
+                cell.value
+                    .try_borrow()
+                    .map(|guard| ExternalPtrRef::from_guard(&self.sexp, guard))
+            })
+            .transpose()
     }
 
     /// Borrow the stored value mutably if it is a `T`, like

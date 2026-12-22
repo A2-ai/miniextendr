@@ -176,9 +176,32 @@ takes `NULL` as `None`.
   position in the range, counted as R counts them.
 - `try_for_each_region` (native `T`) calls the closure with a block of Rust
   memory, so the closure may call R.
-- `try_with_slice` (enum `T`) lends the enum values. A vector that this package
-  made from a `Vec` of the enum lends that allocation. After R writes to it,
-  and for any other input, the values are decoded into a temporary `Vec`.
+- `try_with_slice` calls a closure once with contiguous `&[T]` values, or
+  reports conversion errors before calling it. The slice cannot escape.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn checksum(x: &RVector<u8>) -> Result<u64, SexpError> {
+    x.try_with_slice(|bytes| bytes.iter().copied().map(u64::from).sum())
+}
+```
+
+A matching `Vec<T>`, `Box<[T]>`, `Rc<[T]>` or `Arc<[T]>` ALTREP from this
+package can lend its Rust allocation. This includes converted values such as
+strings, factors and optional integers, even when R uses doubles to distinguish
+`Some(i32::MIN)` from `None`. A shared owner need not detach just to read it.
+The owner stays borrowed during the closure: a conflicting request to write
+that allocation is refused. To edit the same input during a computation, use
+`try_to_vec()` first.
+
+Ordinary R vectors, foreign classes and incompatible owners use a temporary
+Rust `Vec<T>`. So do edited caches and native buffers for which R already
+requested a writable pointer: the pointer may still be in use. The temporary
+also preserves R's interpretation when a Rust value would decode differently,
+for example `Some(NA_real_)` becoming `None`. Use `try_for_each_region` for
+native vectors when a full temporary would be too large.
 
 The handle roots the original object, so returning it gives R back the same
 vector with its attributes. A list element read as `RObject` has its own root

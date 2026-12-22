@@ -8,7 +8,7 @@ use crate::externalptr::PoolRoot;
 use crate::from_r::{ElementErrors, NativeBorrow, native_slice_type, try_charsxp_to_cow};
 use crate::unwind_protect::call_r_callback;
 use crate::{
-    IntoR, IsNA, MatchArg, OwnedProtect, R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE,
+    IntoR, IsNA, OwnedProtect, R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE,
     SexpError, SexpExt, SexpNaError, SexpTypeError, TryFromSexp, sys,
 };
 
@@ -226,6 +226,67 @@ impl<T: RVectorElement> RVector<T> {
         unsafe { T::copy(self, range) }
     }
 
+    /// Run `read` once with the vector's current values in contiguous storage.
+    ///
+    /// A matching Rust-owned ALTREP can lend its original allocation under a
+    /// checked shared borrow. A direct writer cannot acquire that allocation
+    /// during the call. After a writable pointer was published, after R edits,
+    /// or when the source cannot lend exactly `T`, this takes a Rust snapshot
+    /// with [`try_to_vec`](Self::try_to_vec) first. No slice ever points into
+    /// ordinary R storage. Use [`Self::try_copy`] for a smaller range.
+    ///
+    /// ```compile_fail
+    /// fn escape(v: &miniextendr_api::RVector<i32>) -> &[i32] {
+    ///     v.try_with_slice(|s| s).unwrap()
+    /// }
+    /// ```
+    pub fn try_with_slice<U>(&self, read: impl FnOnce(&[T]) -> U) -> Result<U, SexpError> {
+        use crate::altrep_data::{OptionalIntegers, altrep_values_written, with_data_borrow};
+        use crate::externalptr::ErasedExternalPtr;
+        use std::sync::Arc;
+
+        let x = self.as_sexp();
+        if self.is_altrep() {
+            // Only inspect slots of a class registered for this exact owner in
+            // this DLL load. In particular a foreign data1 need not be Rust.
+            macro_rules! owner {
+                ($ty:ty) => {
+                    if let Some(class) = crate::altrep::registered_class::<$ty>()
+                        && unsafe { class.inherits(x) }
+                    {
+                        // SAFETY: these built-ins always store the typed owner
+                        // in data1. Keep the slot rooted through reentrant calls.
+                        let owner =
+                            unsafe { ErasedExternalPtr::from_sexp(x.altrep_data1_raw_unchecked()) };
+                        let root = owner.same_object();
+                        // Rooting can run finalizers. Only now check for a prior
+                        // direct writer (EXTPTR marker) or an edited R cache.
+                        if !unsafe { x.altrep_data2_raw_unchecked() }.is_external_ptr()
+                            && !unsafe { altrep_values_written(x) }
+                            && let Some(guard) = owner.try_downcast_ref::<$ty>().map_err(|_| {
+                                SexpError::InvalidValue("ALTREP owner is borrowed mutably".into())
+                            })?
+                        {
+                            let values: &[T] = guard.as_ref();
+                            if values.len() == self.len && T::can_lend(values) {
+                                return Ok(with_data_borrow((guard, root), |(data, _)| {
+                                    read(data.as_ref())
+                                }));
+                            }
+                        }
+                    }
+                };
+            }
+            owner!(Vec<T>);
+            owner!(Box<[T]>);
+            owner!(Rc<[T]>);
+            owner!(Arc<[T]>);
+            owner!(OptionalIntegers<false, Vec<T>>);
+            owner!(OptionalIntegers<true, Vec<T>>);
+        }
+        Ok(read(&self.try_to_vec()?))
+    }
+
     /// Read all values into independent Rust storage.
     pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
         self.try_copy(0..self.len)
@@ -259,31 +320,6 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     }
 }
 
-impl<T: MatchArg + crate::altrep_data::AltrepElement> RVector<T> {
-    /// Use the original private enum allocation when possible. A plain R
-    /// vector, a foreign class or a vector with possible R writes is decoded
-    /// into a temporary instead. The slice cannot escape `read`.
-    ///
-    /// This does not lend native R memory: enum data is never exposed through
-    /// DATAPTR, and the owner is borrowed for the duration of the closure.
-    pub fn try_with_slice<U>(&self, read: impl FnOnce(&[T]) -> U) -> Result<U, SexpError> {
-        let x = self.object.as_sexp();
-        if self.is_altrep()
-            && let Some(class) = crate::altrep::registered_generic_class::<Vec<T>>()
-            // SAFETY: this rooted object belongs to this DLL's snapshot class
-            // before either slot is inspected. Even a partial cache can
-            // contain writes. Never inspect foreign slots.
-            && unsafe { class.inherits(x) }
-            && !unsafe { crate::altrep_data::altrep_values_written(x) }
-        {
-            return Ok(unsafe {
-                <Vec<T> as crate::AltrepExtract>::with_altrep_data(x, |values| read(values))
-            });
-        }
-        Ok(read(&self.try_to_vec()?))
-    }
-}
-
 /// What one element of an [`RVector`] reads as. Implemented for the seven R
 /// vector families and for enums that derive `MatchArg` or `RFactor`, which
 /// is how a package adds its own element type. Transparent native newtypes
@@ -304,6 +340,11 @@ pub unsafe trait RVectorElement: Sized + 'static {
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
     const MAY_CALL_R: bool = true;
+    /// Whether the original elements are equivalent to decoding their R slots.
+    #[doc(hidden)]
+    fn can_lend(_values: &[Self]) -> bool {
+        true
+    }
     #[doc(hidden)]
     fn check(x: SEXP) -> Result<(), SexpError>;
     /// # Safety
@@ -343,9 +384,10 @@ macro_rules! native {
 native!(i32, f64, RLogical, u8, Rcomplex);
 
 macro_rules! optional_native {
-    ($($t:ty => $some:ty, $decode:expr;)*) => {$(
+    ($($t:ty => $some:ty, $decode:expr $(, $check:expr)?;)*) => {$(
 
         unsafe impl RVectorElement for Option<$some> {
+            $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
@@ -356,9 +398,9 @@ macro_rules! optional_native {
     )*};
 }
 optional_native!(
-    f64 => f64, |x: f64| (!x.is_na()).then_some(x);
-    RLogical => RLogical, |x: RLogical| (!x.is_na()).then_some(x);
-    Rcomplex => Rcomplex, |x: Rcomplex| (!x.is_na()).then_some(x);
+    f64 => f64, |x: f64| (!x.is_na()).then_some(x), |x| !x.is_na();
+    RLogical => RLogical, |x: RLogical| (!x.is_na()).then_some(x), |x| !x.is_na();
+    Rcomplex => Rcomplex, |x: Rcomplex| (!x.is_na()).then_some(x), |x| !x.is_na();
     RLogical => bool, |x: RLogical| x.to_option_bool();
 );
 
@@ -417,6 +459,9 @@ unsafe impl RVectorElement for RObject {
 }
 
 unsafe impl RVectorElement for Option<String> {
+    fn can_lend(values: &[Self]) -> bool {
+        values.iter().flatten().all(|s| !s.as_bytes().contains(&0))
+    }
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::STRSXP)
     }
@@ -451,7 +496,13 @@ macro_rules! present {
         }
     };
 }
-present!(String, STRSXP);
+present!(
+    String,
+    STRSXP,
+    fn can_lend(values: &[Self]) -> bool {
+        values.iter().all(|s| !s.as_bytes().contains(&0))
+    }
+);
 present!(
     bool,
     LGLSXP,
