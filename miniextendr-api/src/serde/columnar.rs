@@ -68,7 +68,7 @@ macro_rules! reject_non_struct {
 }
 
 /// Convert a slice of serializable structs to an R
-/// [`DataFrame`](crate::dataframe::DataFrame) in columnar layout.
+/// [`DataFrame`] in columnar layout.
 ///
 /// Each field of `T` becomes a column (R atomic vector). Nested structs are
 /// recursively flattened into prefixed columns (`parent_child` naming).
@@ -237,7 +237,7 @@ where
 /// 3. **Merge in row order** (main thread). Chunk results come back ordered
 ///    (rayon's [`collect`](rayon::iter::ParallelIterator::collect) on an `IndexedParallelIterator` preserves index order), so
 ///    concatenating each chunk's column buffers reproduces the original row
-///    order exactly. The merged buffers are assembled into a [`DataFrame`](crate::dataframe::DataFrame).
+///    order exactly. The merged buffers are assembled into a [`DataFrame`].
 ///
 /// # Schema scope (homogeneous only)
 ///

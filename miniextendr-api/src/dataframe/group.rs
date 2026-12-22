@@ -342,7 +342,7 @@ impl GroupedDataFrame {
     /// frame via [`DataFrame::select_rows`].
     ///
     /// Main thread only. Each yielded frame is an owned, GC-rooted
-    /// [`DataFrame`](crate::dataframe::DataFrame) (#1247) — safe to
+    /// [`DataFrame`] (#1247) — safe to
     /// hold across later iterations' allocations. Pass each handle directly to
     /// [`NamedListBuilder::push`](crate::NamedListBuilder::push)
     /// to collect the frames into an owned named list.
