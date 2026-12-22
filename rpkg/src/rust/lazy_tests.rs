@@ -1,6 +1,8 @@
 //! Test fixtures for `Lazy<T>` ALTREP wrappers.
 
-use miniextendr_api::{DataFrameRow, Lazy, miniextendr};
+use miniextendr_api::{
+    DataFrame, DataFrameRow, Lazy, RMatrix, RNativeType, RVector, SexpError, miniextendr,
+};
 
 // region: Lazy<Vec<T>> (already supported)
 
@@ -141,6 +143,23 @@ pub fn test_lazy_readings(n: i32) -> Lazy<Vec<LazyReading>> {
             })
             .collect(),
     )
+}
+
+/// Keep only the selected projections alive while generating a fresh matrix.
+#[miniextendr(noexport)]
+pub fn test_lazy_measurements(frame: DataFrame) -> Result<RMatrix<f64>, SexpError> {
+    let score = frame
+        .column::<RVector<Option<i32>>>("score")?
+        .ok_or("missing score")?;
+    let value = frame
+        .column::<RVector<f64>>("pair_1")?
+        .ok_or("missing pair_1")?;
+    let n = frame.nrow();
+    drop(frame);
+    RMatrix::try_from_fn([n, 2], |[row, col]| match col {
+        0 => Ok(score.get(row)?.map_or(f64::R_NA, f64::from)),
+        _ => value.get(row),
+    })
 }
 
 // endregion

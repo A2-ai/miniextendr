@@ -117,12 +117,29 @@ materializes that column privately, never the struct layout. R edits do not
 write into the rows. Saving the frame writes the current column values rather
 than an external pointer or a recipe for reopening the producer.
 
-**Retention:** each extracted column keeps *all* rows alive, even after the
-frame is collected. If a small numeric column should live independently,
-copy just that column (e.g. `id <- frame$id[]` is not guaranteed to detach;
-use `id <- integer(nrow(frame)); id[] <- frame$id` for an unclassed integer
-column). Prefer eager `IntoDataFrame` if most columns will be fully consumed
-and keeping the rows alongside materialized columns would cost too much.
+**Retention:** one extracted projection keeps *all* rows alive. Forwarding or
+cloning its rooted handle preserves identity and has the same retention cost.
+If you only need the values of one native column, copy them directly into
+independent R storage. This example preserves the difference between an
+absent column and a conversion error:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrame, RVector, SexpError};
+
+fn detached_ids(frame: &DataFrame) -> Result<Option<RVector<i32>>, SexpError> {
+    frame.column::<RVector<i32>>("id")?
+        .map(|ids| ids.try_copy_to_r(..))
+        .transpose()
+}
+```
+
+The result has no names, dimensions or class. Use `..n` for just the first
+`n` entries. R can release the row allocation once the frame and every
+original projection are unreachable. In R, `frame$id[]` need not detach;
+`id <- integer(nrow(frame)); id[] <- frame$id` makes a separate unclassed
+integer vector. Prefer eager `IntoDataFrame` if most columns will be fully
+consumed and retaining the rows alongside them would cost too much.
 
 ## The two verbs
 

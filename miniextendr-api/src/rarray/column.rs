@@ -121,23 +121,9 @@ impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
     /// Copy directly into a rooted ordinary R vector. The result has no
     /// dimensions, names or link to its parent. No intermediate `Vec`.
     pub fn try_copy_to_r(&self) -> Result<RVector<T>, SexpError> {
-        // SAFETY: the checked range or iterator initializes every slot on
-        // success. Keep contiguous selections on the bulk region path.
-        unsafe {
-            RVector::init_native(self.len, |dst: *mut T| {
-                if self.stride == 1 {
-                    return crate::rvector::copy_range(
-                        self.values.as_sexp(),
-                        self.start,
-                        dst,
-                        self.len,
-                    );
-                }
-                for (i, value) in self.iter().enumerate() {
-                    dst.add(i).write(value?);
-                }
-                Ok(())
-            })
+        if self.stride == 1 {
+            return self.values.try_copy_to_r(self.start..self.start + self.len);
         }
+        RVector::try_from_fn(self.len, |i| self.values.get(self.start + i * self.stride))
     }
 }

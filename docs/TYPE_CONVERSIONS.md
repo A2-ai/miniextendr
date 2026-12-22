@@ -201,8 +201,15 @@ A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
 takes `NULL` as `None`.
 
 - `get(i)` and `iter()` read one element at a time and report its error alone.
-- `try_copy(range)` and `try_to_vec()` copy, and one error names every invalid
-  position in the range, counted as R counts them.
+- `try_copy(range)` copies to a Rust `Vec<T>`; `try_to_vec()` copies the whole
+  vector. One conversion error names all invalid positions in the requested
+  range, numbered from one in the source vector.
+- `try_copy_to_r(range)` (native `T`) copies directly into a new, ordinary
+  `RVector<T>` with no attributes or reference to the original owner. Both
+  range methods take zero-based Rust bounds: `..` for everything, `..3` for
+  the first three, `2..=4` for positions 3 through 5 in R. Out-of-bounds
+  requests fail rather than clipping. A provider may still choose to build
+  its own buffer, but the copy never asks it for a full pointer.
 - `try_for_each_region` (native `T`) calls the closure with a block of Rust
   memory, so the closure may call R.
 - `try_with_slice` calls a closure once with contiguous `&[T]` values, or

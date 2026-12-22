@@ -99,6 +99,53 @@ fn frame_reads_only_the_requested_field_and_retains_rows_through_an_extracted_co
 }
 
 #[test]
+fn detached_range_reads_only_requested_cells_and_does_not_retain_rows() {
+    r_test_utils::with_r_thread(|| {
+        let rows = Rc::new(
+            (0..5)
+                .map(|id| Row {
+                    id,
+                    label: Some(format!("row {id}")),
+                    id_reads: Cell::new(0),
+                    label_reads: Cell::new(0),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let owner = Rc::downgrade(&rows);
+        let mut columns = NamedListBuilder::with_capacity(2);
+        columns.push_field("id", &rows, |row| {
+            row.id_reads.set(row.id_reads.get() + 1);
+            &row.id
+        });
+        columns.push_field("label", &rows, |row| {
+            row.label_reads.set(row.label_reads.get() + 1);
+            &row.label
+        });
+        let frame = columns.into_data_frame().unwrap();
+        let ids = frame.column::<RVector<i32>>("id").unwrap().unwrap();
+        let detached = ids.try_copy_to_r(1..=3).unwrap();
+        assert_ne!(detached.as_sexp(), ids.as_sexp());
+        assert!(!detached.is_altrep());
+        assert!(unsafe { sys::INTEGER_OR_NULL(ids.as_sexp()) }.is_null());
+        assert_eq!(
+            rows.iter().map(|r| r.id_reads.get()).collect::<Vec<_>>(),
+            [0, 1, 1, 1, 0]
+        );
+        assert!(rows.iter().all(|r| r.label_reads.get() == 0));
+        drop((rows, frame));
+        unsafe { sys::R_gc() };
+        assert!(owner.upgrade().is_some());
+        drop(ids);
+        unsafe {
+            sys::R_gc();
+            sys::R_gc();
+        }
+        assert!(owner.upgrade().is_none());
+        assert_eq!(detached.try_to_vec().unwrap(), [1, 2, 3]);
+    });
+}
+
+#[test]
 fn optional_integer_fields_keep_explicit_min_and_na_distinct() {
     r_test_utils::with_r_thread(|| {
         let rows: Rc<[_]> = Rc::from([(Some(i32::MIN), Some(42_i32)), (None, None)]);
