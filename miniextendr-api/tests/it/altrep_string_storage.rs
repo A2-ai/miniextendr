@@ -267,3 +267,35 @@ fn a_subset_after_a_write_reads_the_written_value() {
         );
     });
 }
+
+#[test]
+fn frame_admission_and_positional_reads_skip_lazy_names() {
+    use miniextendr_api::{DataFrame, NamedListBuilder, RVector};
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut columns = NamedListBuilder::new();
+        columns.push("first", vec![1_i32]);
+        columns.push("second", vec![2_i32]);
+        let frame = columns.into_data_frame().unwrap();
+        let names = lazy(vec![Some("x".into()), Some("x".into())]);
+        frame.as_sexp().set_names(names.get());
+        assert_eq!(frame.as_sexp().get_names(), names.get());
+        let calls = || LazyStrings::with_altrep_data(names.get(), |data| data.calls.get());
+        let df = DataFrame::from_sexp(frame.as_sexp()).unwrap();
+        assert_eq!(calls(), 0);
+        assert_eq!(df.column_index::<i32>(1).unwrap(), Some(2));
+        assert_eq!(df.column_index::<i32>(usize::MAX).unwrap(), None);
+        assert!(df.column_index::<String>(1).is_err());
+        assert!(!df.contains_column(""));
+        assert_eq!(calls(), 0);
+        // If a lookup scans past the first match, the second name fails.
+        LazyStrings::with_altrep_data(names.get(), |data| data.fail_at.set(Some(1)));
+        assert!(df.contains_column("x"));
+        assert_eq!(df.column_raw("x"), Some(frame.as_sexp().vector_elt(0)));
+        assert_eq!(df.column::<i32>("x").unwrap(), Some(1));
+        assert!(df.column::<RVector<String>>("x").is_err());
+        assert_eq!(calls(), 1);
+        LazyStrings::with_altrep_data(names.get(), |data| data.fail_at.set(None));
+        assert_eq!(df.column::<String>("absent").unwrap(), None);
+        assert_eq!(calls(), 2);
+    });
+}

@@ -354,7 +354,7 @@ df.ncol();                       // column count
 df.names()?;                     // Vec<String> of column names (Err for a name marked as bytes)
 df.contains_column("sensor");    // bool
 
-let values: Vec<f64> = df.column("value").unwrap();   // typed column accessor
+let values: Vec<f64> = df.column("value")?.expect("value column");
 let raw: SEXP = df.column_raw("sensor").unwrap();      // untyped column SEXP
 
 let df = df
@@ -364,6 +364,26 @@ let df = df
 ```
 
 Use `DataFrame::from_sexp(sexp)` to validate an arbitrary SEXP, and `as_sexp()` / `as_list()` to drop down to the raw representation when you need it.
+
+`column` and `column_index` return `Result<Option<T>, T::Error>`. A missing
+name or out-of-range index gives `Ok(None)`. A present column that cannot be
+converted gives the original `Err`. Neither admission nor a positional read
+visits the column names; a name search stops at the first nonempty match.
+For many repeated lookups, build a `NamedList` index explicitly.
+
+To forward a column without decoding the strings, request a rooted handle.
+The handle keeps that column alive independently of the frame. A projected
+column may in turn retain all source rows. Use `try_to_vec()` for a detached
+Rust copy. The inner `Option<String>` below represents a missing **cell**.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrame, RVector, SexpError};
+
+fn labels(frame: DataFrame) -> Result<Option<RVector<Option<String>>>, SexpError> {
+    frame.column("label")
+}
+```
 
 ### Frame attributes
 

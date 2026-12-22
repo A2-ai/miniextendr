@@ -79,8 +79,8 @@ fn workers_fill_each_eligible_cell_once_and_fall_back_for_non_sync_rows() {
         let parallel = rows.as_slice().into_dataframe_par().unwrap();
         assert_eq!(WORKER_CLONES.swap(0, Ordering::Relaxed), rows.len());
         assert_eq!(
-            parallel.column::<Vec<i32>>("id").unwrap(),
-            serial.column::<Vec<i32>>("id").unwrap()
+            parallel.column::<Vec<i32>>("id").unwrap().unwrap(),
+            serial.column::<Vec<i32>>("id").unwrap().unwrap()
         );
 
         let events = vec![
@@ -192,11 +192,17 @@ fn a_tag_and_borrowed_cells_do_not_extend_the_source_lifetime() {
             rows.as_slice().into_dataframe_par().unwrap()
         };
         assert_eq!(
-            result.column::<Vec<String>>("category").unwrap(),
+            result.column::<Vec<String>>("category").unwrap().unwrap(),
             ["Tagged"]
         );
-        assert_eq!(result.column::<Vec<String>>("text").unwrap(), ["from user"]);
-        assert_eq!(result.column::<Vec<String>>("owned").unwrap(), ["owned"]);
-        assert_eq!(result.column::<Vec<i32>>("values_1").unwrap(), [3]);
+        assert_eq!(
+            result.column::<Vec<String>>("text").unwrap().unwrap(),
+            ["from user"]
+        );
+        assert_eq!(
+            result.column::<Vec<String>>("owned").unwrap().unwrap(),
+            ["owned"]
+        );
+        assert_eq!(result.column::<Vec<i32>>("values_1").unwrap().unwrap(), [3]);
     });
 }

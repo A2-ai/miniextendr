@@ -401,9 +401,10 @@ impl DataFrame {
         if !sexp.is_data_frame() {
             return Err(DataFrameError::NotDataFrame);
         }
-        // Require a names attribute (columns must be named).
-        let list = unsafe { List::from_raw(sexp) };
-        NamedList::new(list).ok_or(DataFrameError::NoNames)?;
+        // Admission checks metadata only. Names may themselves be lazy.
+        if sexp.get_names().is_nil() {
+            return Err(DataFrameError::NoNames);
+        }
         // Confirm nrow is extractable.
         extract_nrow(sexp)?;
         Ok(Self { sexp })
@@ -411,40 +412,47 @@ impl DataFrame {
 
     // region: Read API (R → Rust column / row access)
 
-    /// Get a column by name, converting to type `T`.
+    /// Read the first column with this nonempty name. Stop at the first match;
+    /// no index is built and later names are not requested.
     ///
-    /// Returns `None` if the column name is not found or conversion fails.
-    ///
-    /// `T` may be a vector/collection target (`Vec<f64>`, `Vec<i32>`,
-    /// `Vec<String>`, …) — the natural shape for a column — or a scalar for a
-    /// length-1 column. The conversion error is discarded (that is what makes
-    /// this return `Option`), so `T::Error` is unconstrained; use
-    /// [`column_raw`](Self::column_raw) when you need the error.
-    #[inline]
-    pub fn column<T>(self, name: &str) -> Option<T>
+    /// `Ok(None)` means absent. A present column keeps the converter's error.
+    /// Choose [`RVector<T>`](crate::RVector) to keep the column independently
+    /// rooted without decoding its elements, or `Vec<T>` for an owned copy.
+    pub fn column<T>(self, name: &str) -> Result<Option<T>, T::Error>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
-        self.named_list().get(name)
+        if !name.is_empty()
+            && let Some((i, _)) = self.as_list().text_names().find(|&(_, s)| s == name)
+        {
+            return self.column_index(usize::try_from(i).expect("nonnegative list position"));
+        }
+        Ok(None)
     }
 
-    /// Get a column by 0-based index, converting to type `T`.
-    ///
-    /// As with [`column`](Self::column), `T` may be a vector/collection or a
-    /// scalar target type; the conversion error is discarded.
-    #[inline]
-    pub fn column_index<T>(self, idx: usize) -> Option<T>
+    /// Read a column by zero-based index without visiting its name. Out of
+    /// bounds is `Ok(None)`; an incompatible column is `Err`.
+    pub fn column_index<T>(self, idx: usize) -> Result<Option<T>, T::Error>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
-        let idx_isize: isize = idx.try_into().ok()?;
-        self.named_list().get_index(idx_isize)
+        if idx >= self.ncol() {
+            return Ok(None);
+        }
+        // An ALTLIST can return a fresh child. Keep it alive while the
+        // converter allocates, including when it acquires its own root.
+        let i = isize::try_from(idx).expect("index below XLENGTH");
+        let child = unsafe { crate::OwnedProtect::new(self.sexp.vector_elt(i)) };
+        T::try_from_sexp(child.get()).map(Some)
     }
 
-    /// Get the raw SEXP for a column by name.
+    /// Get the raw SEXP of the first matching column, without rooting it.
     #[inline]
     pub fn column_raw(self, name: &str) -> Option<SEXP> {
-        self.named_list().get_raw(name)
+        if name.is_empty() {
+            return None;
+        }
+        self.as_list().get_named_sexp(name)
     }
 
     /// Number of rows.
@@ -482,7 +490,7 @@ impl DataFrame {
     /// Check whether a column name exists.
     #[inline]
     pub fn contains_column(self, name: &str) -> bool {
-        self.named_list().contains(name)
+        !name.is_empty() && self.as_list().text_names().any(|(_, s)| s == name)
     }
 
     /// Validate the data frame's column types against a [`TypedListSpec`].
@@ -508,12 +516,6 @@ impl DataFrame {
         self.sexp
     }
 
-    /// Build the `NamedList` index for O(1) column-by-name access.
-    #[inline]
-    fn named_list(self) -> NamedList {
-        NamedList::new(unsafe { List::from_raw(self.sexp) })
-            .expect("DataFrame always carries a names attribute")
-    }
     // endregion
 
     // region: Post-assembly editing (absorbed from the old serde columnar assembler)
@@ -1117,28 +1119,14 @@ unsafe fn grouping_columns_kept(from: SEXP, to: SEXP) -> bool {
             .filter(|&var| var != Some(".rows"))
             .all(|var| {
                 let Some(var) = var else { return false };
-                match (column_named(from, var), column_named(to, var)) {
+                match (
+                    List::from_raw(from).get_named_sexp(var),
+                    List::from_raw(to).get_named_sexp(var),
+                ) {
                     (Some(before), Some(after)) => before == after,
                     _ => false,
                 }
             })
-    }
-}
-
-/// The first column of the data.frame list `frame` named `name`.
-///
-/// # Safety
-///
-/// R main thread; `frame` is a list.
-unsafe fn column_named(frame: SEXP, name: &str) -> Option<SEXP> {
-    unsafe {
-        let names = frame.get_names();
-        if names == SEXP::nil() {
-            return None;
-        }
-        (0..names.xlength())
-            .find(|&i| col_name(names, i) == Some(name))
-            .map(|i| frame.vector_elt(i))
     }
 }
 

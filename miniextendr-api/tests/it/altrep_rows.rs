@@ -2,7 +2,7 @@
 //! column transpose, and no Rust owner hidden in a data.frame attribute.
 use crate::r_test_utils;
 use miniextendr_api::expression::{RCall, r_eval_str};
-use miniextendr_api::{NamedListBuilder, OwnedProtect, RVector, SexpExt, sys};
+use miniextendr_api::{DataFrame, IntoR, NamedListBuilder, OwnedProtect, RVector, SexpExt, sys};
 use std::{cell::Cell, rc::Rc};
 
 struct Row {
@@ -37,9 +37,15 @@ fn frame_reads_only_the_requested_field_and_retains_rows_through_an_extracted_co
         });
         let frame = columns.into_data_frame().unwrap();
         assert_eq!((frame.nrow(), frame.ncol()), (4, 2));
-        let id = frame.column::<RVector<i32>>("id").unwrap();
-        let label = frame.column::<RVector<Option<String>>>("label").unwrap();
+        let id = frame.column::<RVector<i32>>("id").unwrap().unwrap();
+        let label = frame
+            .column::<RVector<Option<String>>>("label")
+            .unwrap()
+            .unwrap();
         assert!(id.is_altrep() && label.is_altrep());
+        assert_eq!(label.clone().into_sexp(), frame.as_sexp().vector_elt(1));
+        assert!(frame.column::<RVector<i32>>("label").is_err());
+        assert!(frame.column::<RVector<i32>>("unknown").unwrap().is_none());
         assert!(
             rows.iter()
                 .all(|r| r.id_reads.get() == 0 && r.label_reads.get() == 0)
@@ -57,10 +63,27 @@ fn frame_reads_only_the_requested_field_and_retains_rows_through_an_extracted_co
         {
             let env = OwnedProtect::new(RCall::new("new.env").eval_base().unwrap());
             sys::Rf_defineVar(sys::Rf_install(c"d".as_ptr()), frame.as_sexp(), env.get());
+            sys::Rf_defineVar(
+                sys::Rf_install(c"forwarded".as_ptr()),
+                label.clone().into_sexp(),
+                env.get(),
+            );
             r_eval_str("stopifnot(is.data.frame(d)); z <- d; z$id[1] <- 42L; z$label[3] <- 'edit';
                 saved <- unserialize(serialize(z, NULL));
                 stopifnot(identical(saved, data.frame(id=c(42L,2:4), label=c('row 1',NA,'edit','row 4'))),
-                          identical(d$id, 1:4), identical(d$label[3], 'row 3'))", env.get()).unwrap();
+                          identical(d$id, 1:4), identical(d$label[3], 'row 3'),
+                          identical(forwarded, d$label))", env.get()).unwrap();
+            for name in ["z", "saved"] {
+                let value = OwnedProtect::new(r_eval_str(name, env.get()).unwrap());
+                let edited = DataFrame::from_sexp(value.get()).unwrap();
+                let labels = edited
+                    .column::<RVector<Option<String>>>("label")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(labels.get(1).unwrap(), None);
+                assert_eq!(labels.get(2).unwrap().as_deref(), Some("edit"));
+                assert_eq!(label.get(2).unwrap().as_deref(), Some("row 3"));
+            }
         }
         assert_eq!(rows[0].id, 1);
         drop((id, frame, rows));
@@ -91,7 +114,10 @@ fn optional_integer_fields_keep_explicit_min_and_na_distinct() {
             frame.column_raw("narrow").unwrap().type_of(),
             miniextendr_api::SEXPTYPE::INTSXP
         );
-        let x = frame.column::<RVector<Option<i32>>>("wide").unwrap();
+        let x = frame
+            .column::<RVector<Option<i32>>>("wide")
+            .unwrap()
+            .unwrap();
         assert_eq!(x.try_to_vec().unwrap(), [Some(i32::MIN), None]);
     });
 }
@@ -118,7 +144,7 @@ struct Reading {
 
 #[test]
 fn derive_projects_rows_and_preserves_the_eager_schema() {
-    use miniextendr_api::{IntoDataFrame, IntoR, Lazy};
+    use miniextendr_api::{IntoDataFrame, Lazy};
     let records = || {
         vec![
             Reading {
@@ -172,7 +198,7 @@ fn derive_projects_rows_and_preserves_the_eager_schema() {
 
 #[test]
 fn lazy_writer_preserves_transforms_and_tuple_positions() {
-    use miniextendr_api::{DataFrameRow, IntoR, IsNA, Lazy};
+    use miniextendr_api::{DataFrameRow, IsNA, Lazy};
     #[derive(DataFrameRow)]
     struct Pair(#[dataframe(rename = "first")] i32, bool);
     #[derive(DataFrameRow)]
