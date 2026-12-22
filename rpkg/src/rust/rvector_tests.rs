@@ -29,6 +29,11 @@ pub fn rvector_squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 }
 
 #[miniextendr(noexport)]
+pub fn rvector_map(x: RVector<f64>, scale: f64) -> RVector<f64> {
+    x.map(move |value| scale * value)
+}
+
+#[miniextendr(noexport)]
 pub fn rvector_return(x: RVector<i32>) -> RVector<i32> {
     x
 }
