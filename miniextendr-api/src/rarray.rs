@@ -38,7 +38,7 @@
 //! to limit a copy or reduction to just one axis.
 
 use crate::from_r::{NativeBorrow, SexpError, SexpLengthError, TryFromSexp};
-use crate::{IntoR, R_xlen_t, RNativeType, RVector, RVectorElement, SEXP, SEXPTYPE, SexpExt, sys};
+use crate::{IntoR, RNativeType, RVector, RVectorElement, SEXP, SEXPTYPE, SexpExt, sys};
 
 mod column;
 pub use column::MatrixSelection;
@@ -80,24 +80,50 @@ fn checked_len<const N: usize>(dims: [usize; N]) -> Option<usize> {
     dims.into_iter().try_fold(1usize, usize::checked_mul)
 }
 
-// R stores each axis as an integer, even when XLENGTH is a long vector.
-// Check the intermediate products too: Rf_dimgets multiplies from the left.
-fn r_dimensions<const N: usize>(dims: [usize; N]) -> Result<([i32; N], usize), SexpError> {
-    if N == 0 {
-        return Err("an R array needs at least one dimension".into());
+impl<T, const N: usize> RArray<T, N> {
+    // Check dimensions before invoking the producer. It must return a fresh,
+    // unpublished vector: changing attributes through an existing handle could
+    // silently reshape every clone. Do not expose this on RVector.
+    fn build(
+        dims: [usize; N],
+        produce: impl FnOnce(usize) -> Result<RVector<T>, SexpError>,
+    ) -> Result<Self, SexpError> {
+        if N == 0 {
+            return Err("an R array needs at least one dimension".into());
+        }
+        // Rf_dimgets multiplies from the left, even for a later zero axis.
+        let mut shape = [0; N];
+        let mut len = 1_isize;
+        for (out, d) in shape.iter_mut().zip(dims) {
+            *out = i32::try_from(d).map_err(|_| format!("array dimension {d} exceeds i32::MAX"))?;
+            len = len
+                .checked_mul(isize::try_from(d).expect("dimension fits i32"))
+                .ok_or("array dimension product exceeds R_xlen_t::MAX")?;
+        }
+        let expected = usize::try_from(len).expect("nonnegative dimension product");
+        let values = produce(expected)?;
+        if values.len() != expected {
+            return Err(SexpLengthError {
+                expected,
+                actual: values.len(),
+            }
+            .into());
+        }
+        let x = values.as_sexp();
+        // SAFETY: keep both roots outside the R calls. The callbacks only
+        // capture plain data. As in R's dim<-, remove flat names.
+        unsafe {
+            let dim = crate::OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
+                shape.into_sexp()
+            })?);
+            let shape = dim.get();
+            crate::unwind_protect::call_r_callback(|| {
+                sys::Rf_dimgets(x, shape);
+                sys::Rf_setAttrib(x, sys::R_NamesSymbol, sys::R_NilValue);
+            })?;
+        }
+        Ok(Self { values, dims })
     }
-    let mut shape = [0; N];
-    let mut len = 1_isize;
-    for (out, d) in shape.iter_mut().zip(dims) {
-        *out = i32::try_from(d).map_err(|_| format!("array dimension {d} exceeds i32::MAX"))?;
-        len = len
-            .checked_mul(isize::try_from(d).expect("dimension fits i32"))
-            .ok_or("array dimension product exceeds R_xlen_t::MAX")?;
-    }
-    Ok((
-        shape,
-        usize::try_from(len).expect("nonnegative dimension product"),
-    ))
 }
 
 impl<C: crate::IntoRAltrep> crate::Altrep<C> {
@@ -114,27 +140,7 @@ impl<C: crate::IntoRAltrep> crate::Altrep<C> {
         self,
         dims: [usize; N],
     ) -> Result<RArray<T, N>, SexpError> {
-        let (shape, expected) = r_dimensions(dims)?;
-        let values = RVector::<T>::try_from_sexp(self.into_sexp())?;
-        if values.len() != expected {
-            return Err(SexpLengthError {
-                expected,
-                actual: values.len(),
-            }
-            .into());
-        }
-        let x = values.as_sexp();
-        // As in R's dim<-, drop flat names. Only the new, unpublished header
-        // is changed; never set attributes through a borrowed RVector.
-        unsafe {
-            let dim = crate::OwnedProtect::new(shape.into_sexp());
-            let shape = dim.get();
-            crate::unwind_protect::call_r_callback(|| {
-                sys::Rf_dimgets(x, shape);
-                sys::Rf_setAttrib(x, sys::R_NamesSymbol, sys::R_NilValue);
-            })?;
-        }
-        Ok(RArray { values, dims })
+        RArray::build(dims, |_| RVector::try_from_sexp(self.into_sexp()))
     }
 
     /// Like [`Self::with_dim`], with optional labels for each axis. Pass
@@ -340,6 +346,7 @@ impl<T: RNativeType, const N: usize> RArray<T, N> {
     /// # Safety
     /// On R's thread `x` must be a live, ordinary vector of `T` slots with
     /// exactly the given shape. No ALTREP callbacks may be needed.
+    #[cfg(feature = "rayon")]
     pub(crate) unsafe fn from_allocated(x: SEXP, dims: [usize; N]) -> Self {
         Self {
             values: unsafe { RVector::from_storage(x, x.len()) },
@@ -542,7 +549,64 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
 
 // region: Allocation
 
+impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
+    /// Generate a rooted, ordinary R array directly in column-major order.
+    /// The first zero-based coordinate varies fastest. A zero axis means no
+    /// calls. Invalid dimensions are rejected before the generator runs.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RMatrix, SexpError};
+    /// # fn example() -> Result<(), SexpError> {
+    /// let m = RMatrix::from_fn([2, 3], |[row, col]| i32::from(row == col))?;
+    /// assert_eq!(m.get([1, 1])?, 1);
+    /// # Ok(()) }
+    /// ```
+    pub fn from_fn(
+        dims: [usize; N],
+        mut generate: impl FnMut([usize; N]) -> T,
+    ) -> Result<Self, SexpError> {
+        Self::try_from_fn(dims, |index| Ok(generate(index)))
+    }
+
+    /// Like [`Self::from_fn`], collecting all returned errors by one-based
+    /// linear position, as in [`RVector::try_from_fn`]. No partial result
+    /// is returned. R exits still interrupt generation.
+    pub fn try_from_fn(
+        dims: [usize; N],
+        mut generate: impl FnMut([usize; N]) -> Result<T, SexpError>,
+    ) -> Result<Self, SexpError> {
+        Self::build(dims, |len| {
+            let mut index = [0; N];
+            RVector::try_from_fn(len, |_| {
+                let result = generate(index);
+                // Carry into the next axis even when this cell failed.
+                for (i, size) in index.iter_mut().zip(dims) {
+                    *i += 1;
+                    if *i < size {
+                        break;
+                    }
+                    *i = 0;
+                }
+                result
+            })
+        })
+    }
+}
+
 impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
+    // `new` must offer readable slots, whereas `zeros` needs only one fill.
+    unsafe fn filled(dims: [usize; NDIM], value: T) -> Self {
+        Self::build(dims, |len| unsafe {
+            RVector::init_native(len, |dst: *mut T| {
+                for i in 0..len {
+                    dst.add(i).write(value);
+                }
+                Ok(())
+            })
+        })
+        .expect("cannot allocate R array")
+    }
+
     /// Allocate a new R array with the given dimensions.
     ///
     /// The array is allocated. The closure receives a mutable slice to
@@ -555,38 +619,21 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// # Example
     ///
-    /// ```ignore
-    /// let matrix = unsafe {
-    ///     RMatrix::<f64>::new([3, 4], |slice| {
-    ///         for (i, v) in slice.iter_mut().enumerate() {
-    ///             *v = i as f64;
-    ///         }
-    ///     })
-    /// };
+    /// ```no_run
+    /// use miniextendr_api::{RMatrix, RNativeType};
+    /// // SAFETY: run on R's main thread.
+    /// let matrix = unsafe { RMatrix::<f64>::new([3, 4], |slots| slots[0] = 1.0) };
+    /// assert_eq!(matrix.get([0, 0]).unwrap(), 1.0);
+    /// assert_eq!(matrix.get([1, 0]).unwrap().to_bits(), f64::R_NA.to_bits());
     /// ```
     pub unsafe fn new<F>(dims: [usize; NDIM], init: F) -> Self
     where
         F: FnOnce(&mut [T]),
     {
-        let (shape, total_len) = r_dimensions(dims).expect("invalid R array dimensions");
-        let r_len = R_xlen_t::try_from(total_len).unwrap();
-
-        // Rooted until it is returned: `set_dims` and `init` may allocate.
-        let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
-        let _root = unsafe { crate::OwnedProtect::new(sexp) };
-
-        sexp.set_dim(shape.into_sexp());
-
-        // The payload is uninitialized and `init` may read it, so every element
-        // starts as `NA`.
-        let ptr = unsafe { T::dataptr_mut(sexp) };
-        for i in 0..total_len {
-            unsafe { ptr.add(i).write(T::R_NA) };
-        }
-        let slice = unsafe { crate::from_r::r_slice_mut(ptr, total_len) };
-        init(slice);
-
-        unsafe { Self::from_allocated(sexp, dims) }
+        let mut array = unsafe { Self::filled(dims, T::R_NA) };
+        // No other handle to this freshly initialized array exists.
+        init(unsafe { array.as_slice_mut() });
+        array
     }
 
     /// Allocate a new R array filled with zeros.
@@ -599,11 +646,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     where
         T: Default + Copy,
     {
-        unsafe {
-            Self::new(dims, |slice| {
-                slice.fill(T::default());
-            })
-        }
+        unsafe { Self::filled(dims, T::default()) }
     }
 }
 // endregion

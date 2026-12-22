@@ -220,3 +220,32 @@ test_that("lazy arrays keep their labels and selected rows rooted under GC", {
   skip_gc_stress_if_disabled()
   expect_null(with_gc_torture(miniextendr:::gc_stress_rarray_column()))
 })
+
+test_that("generated transposes read lazy cells and own their shape and values", {
+  transpose <- miniextendr:::rarray_transpose
+  x <- miniextendr:::rarray_region_matrix(FALSE)
+  y <- transpose(x)
+  expect_false(miniextendr:::rarray_matrix_has_buffer(x))
+  expect_identical(y, t(matrix(as.double(0:9), 5L, 2L)))
+  expect_identical(dim(x), c(5L, 2L))
+  copy <- y
+  y[1L, 1L] <- -1
+  expect_identical(copy[1L, 1L], 0)
+  expect_identical(miniextendr:::rarray_matrix_cell(x, 1L, 1L), 0)
+  for (m in list(matrix(numeric(), 0L, 3L), matrix(numeric(), 4L, 0L),
+                 matrix(c(NA_real_, NaN, 1, Inf), 2L))) {
+    expect_identical(transpose(m), t(m))
+  }
+  x <- miniextendr:::rarray_region_matrix(FALSE, TRUE)
+  err <- tryCatch(transpose(x), error = identity)
+  expect_s3_class(err, "matrix_provider_error")
+  expect_identical(err$offset, 7L)
+  expect_identical(transpose(x), copy)
+})
+
+test_that("a generated cube survives collection during and after construction", {
+  skip_gc_stress_if_disabled()
+  x <- with_gc_torture(miniextendr:::gc_stress_rarray_generate())
+  expect_identical(x, array(c(0L, 1L, 10L, 11L, 20L, 21L,
+                              100L, 101L, 110L, 111L, 120L, 121L), c(2L, 3L, 2L)))
+})

@@ -293,6 +293,34 @@ impl<T: RVectorElement> RVector<T> {
     }
 }
 
+impl<T: RNativeType> RVector<T> {
+    /// Allocate and root an unpublished vector before a scalar or bulk fill.
+    ///
+    /// # Safety
+    /// `T` must have the layout of the indicated native R slots.
+    /// `fill` must initialize all `len` slots on success and must not retain
+    /// the pointer. It is not called for an empty vector.
+    pub(crate) unsafe fn init_native(
+        len: usize,
+        fill: impl FnOnce(*mut T) -> Result<(), SexpError>,
+    ) -> Result<Self, SexpError> {
+        let count = crate::into_r_error::r_length(len)?;
+        std::alloc::Layout::array::<T>(len)
+            .map_err(|_| crate::into_r_error::IntoRError::LengthOverflow { len })?;
+        // A fresh atomic vector contains no child SEXPs for GC to traverse.
+        // Only the allocation needs an R boundary. Keep Rust-owned state
+        // outside it and never lend a slice across a generator call.
+        let x = crate::with_r_thread(|| unsafe {
+            call_r_callback(|| sys::Rf_allocVector(T::SEXP_TYPE, count))
+        })?;
+        let out = unsafe { Self::from_storage(x, len) };
+        if len != 0 {
+            fill(unsafe { T::dataptr_mut(x) })?;
+        }
+        Ok(out)
+    }
+}
+
 impl<T: RNativeType + RVectorElement> RVector<T> {
     /// Generate an ordinary R vector directly in its final storage.
     ///
@@ -338,31 +366,6 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
             }
         })?;
         errors.into_result(out, "element")
-    }
-
-    /// Allocate and root an unpublished vector before a scalar or bulk fill.
-    ///
-    /// # Safety
-    /// `fill` must initialize all `len` slots on success and must not retain
-    /// the pointer. It is not called for an empty vector.
-    pub(crate) unsafe fn init_native(
-        len: usize,
-        fill: impl FnOnce(*mut T) -> Result<(), SexpError>,
-    ) -> Result<Self, SexpError> {
-        let count = crate::into_r_error::r_length(len)?;
-        std::alloc::Layout::array::<T>(len)
-            .map_err(|_| crate::into_r_error::IntoRError::LengthOverflow { len })?;
-        // A fresh atomic vector contains no child SEXPs for GC to traverse.
-        // Only the allocation needs an R boundary. Keep Rust-owned state
-        // outside it and never lend a slice across a generator call.
-        let x = crate::with_r_thread(|| unsafe {
-            call_r_callback(|| sys::Rf_allocVector(T::SEXP_TYPE, count))
-        })?;
-        let out = unsafe { Self::from_storage(x, len) };
-        if len != 0 {
-            fill(unsafe { T::dataptr_mut(x) })?;
-        }
-        Ok(out)
     }
 
     /// Native storage copy used by `#[derive(RNativeType)]` and the primitives.
