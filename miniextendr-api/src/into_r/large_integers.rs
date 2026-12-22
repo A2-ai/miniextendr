@@ -548,19 +548,7 @@ impl<T: crate::externalptr::IntoExternalPtr> IntoR for T {
     }
 }
 
-/// Helper to convert a string slice to R CHARSXP.
-/// Uses UTF-8 encoding. Empty strings return R_BlankString (static, no allocation).
-#[inline]
-pub(crate) fn str_to_charsxp(s: &str) -> crate::SEXP {
-    if s.is_empty() {
-        crate::SEXP::blank_string()
-    } else {
-        let _len: i32 = s.len().try_into().expect("string exceeds i32::MAX bytes");
-        crate::SEXP::charsxp(s)
-    }
-}
-
-/// Unchecked version of [`str_to_charsxp`].
+/// UTF-8 conversion inside an existing R-thread boundary.
 #[inline]
 pub(crate) unsafe fn str_to_charsxp_unchecked(s: &str) -> crate::SEXP {
     unsafe {
@@ -635,7 +623,7 @@ impl IntoR for char {
         // Convert char to a single-character string — always ≤ 4 bytes, cannot overflow i32
         let mut buf = [0u8; 4];
         let s = self.encode_utf8(&mut buf);
-        crate::SEXP::scalar_string(str_to_charsxp(s))
+        crate::SEXP::scalar_string_from_str(s)
     }
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
@@ -651,7 +639,7 @@ impl IntoR for &str {
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         let _len = i32::try_from(self.len())
             .map_err(|_| crate::into_r_error::IntoRError::StringTooLong { len: self.len() })?;
-        Ok(crate::SEXP::scalar_string(str_to_charsxp(self)))
+        Ok(crate::SEXP::scalar_string_from_str(self))
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
@@ -659,7 +647,7 @@ impl IntoR for &str {
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
-        crate::SEXP::scalar_string(str_to_charsxp(self))
+        crate::SEXP::scalar_string_from_str(self)
     }
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
@@ -680,11 +668,7 @@ impl IntoR for Option<&str> {
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
-            Some(s) => {
-                let _len = i32::try_from(s.len())
-                    .map_err(|_| crate::into_r_error::IntoRError::StringTooLong { len: s.len() })?;
-                Ok(crate::SEXP::scalar_string(str_to_charsxp(s)))
-            }
+            Some(s) => s.try_into_sexp(),
             None => Ok(crate::SEXP::scalar_string(crate::SEXP::na_string())),
         }
     }
@@ -695,7 +679,7 @@ impl IntoR for Option<&str> {
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
         let charsxp = match self {
-            Some(s) => str_to_charsxp(s),
+            Some(s) => crate::SEXP::charsxp(s),
             None => crate::SEXP::na_string(),
         };
         crate::SEXP::scalar_string(charsxp)

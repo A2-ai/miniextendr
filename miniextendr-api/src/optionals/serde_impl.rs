@@ -651,18 +651,6 @@ fn json_number_fits_i32(n: &serde_json::Number) -> bool {
     }
 }
 
-/// Discriminant for JSON value type, used for homogeneous array detection.
-fn json_discriminant(v: &JsonValue) -> u8 {
-    match v {
-        JsonValue::Null => 0,
-        JsonValue::Bool(_) => 1,
-        JsonValue::Number(_) => 2,
-        JsonValue::String(_) => 3,
-        JsonValue::Array(_) => 4,
-        JsonValue::Object(_) => 5,
-    }
-}
-
 fn json_value_to_sexp(value: &JsonValue) -> SEXP {
     match value {
         JsonValue::Null => crate::SEXP::nil(),
@@ -688,13 +676,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
             sexp.set_real_elt(0, f);
             sexp
         }
-        JsonValue::String(s) => {
-            // Protect the vector before Rf_mkCharLenCE, which can trigger GC (#1760).
-            let sexp = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, 1)) };
-            let charsxp = unsafe { crate::altrep_impl::checked_mkchar(s) };
-            sexp.get().set_string_elt(0, charsxp);
-            sexp.get()
-        }
+        JsonValue::String(s) => s.as_str().into_sexp(),
         JsonValue::Array(arr) => json_array_to_sexp(arr),
         JsonValue::Object(map) => {
             let len = map.len();
@@ -713,7 +695,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
             };
 
             for (i, (key, val)) in map.iter().enumerate() {
-                let charsxp = unsafe { crate::altrep_impl::checked_mkchar(key) };
+                let charsxp = SEXP::charsxp(key);
                 names
                     .get()
                     .set_string_elt(isize::try_from(i).expect("index overflow"), charsxp);
@@ -745,10 +727,8 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
         return unsafe { Rf_allocVector(SEXPTYPE::VECSXP, 0) };
     }
 
-    let first_disc = json_discriminant(&arr[0]);
-    let all_same = arr.iter().all(|v| json_discriminant(v) == first_disc);
-
-    if all_same {
+    let kind = std::mem::discriminant(&arr[0]);
+    if arr[1..].iter().all(|v| std::mem::discriminant(v) == kind) {
         match &arr[0] {
             JsonValue::Bool(_) => {
                 let sexp = unsafe {
@@ -800,26 +780,10 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
                 return sexp;
             }
             JsonValue::String(_) => {
-                // Protect sexp before Rf_mkCharLenCE calls which can trigger GC
-                let sexp = unsafe {
-                    OwnedProtect::new(Rf_allocVector(
-                        SEXPTYPE::STRSXP,
-                        isize::try_from(arr.len()).expect("length exceeds R_xlen_t"),
-                    ))
-                };
-                for (i, v) in arr.iter().enumerate() {
-                    if let JsonValue::String(s) = v {
-                        unsafe {
-                            let charsxp = crate::altrep_impl::checked_mkchar(s);
-
-                            sexp.get().set_string_elt(
-                                isize::try_from(i).expect("index overflow"),
-                                charsxp,
-                            );
-                        }
-                    }
-                }
-                return sexp.get();
+                return crate::into_r::str_iter_to_strsxp(
+                    arr.iter()
+                        .map(|value| value.as_str().expect("homogeneous string array")),
+                );
             }
             _ => {
                 // Null, Array, Object - fall through to generic list
