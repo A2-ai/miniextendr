@@ -215,7 +215,7 @@ fn types(frame: &BuiltDataFrame) -> Vec<SEXPTYPE> {
 /// Each cell of a double column: `NA` for R's missing value, `NaN` for a
 /// value that is not a number, otherwise the number.
 fn doubles(frame: &BuiltDataFrame, name: &str) -> Vec<String> {
-    let column = frame.column::<Vec<f64>>(name).unwrap();
+    let column = frame.column::<Vec<f64>>(name).unwrap().unwrap();
     column
         .into_iter()
         .map(|x| {
@@ -246,14 +246,20 @@ fn every_field_shape_splits_with_its_values_from_owned_and_borrowed_rows() {
             assert_eq!(fixed.nrow(), 2);
             assert_eq!(fixed.names().unwrap(), FIXED);
             assert_eq!(types(&fixed), FIXED_TYPES);
-            assert_eq!(fixed.column::<Vec<i32>>("id").unwrap(), [1, 2]);
-            assert_eq!(fixed.column::<Vec<String>>("name").unwrap(), ["é", ""]);
+            assert_eq!(fixed.column::<Vec<i32>>("id").unwrap().unwrap(), [1, 2]);
+            assert_eq!(
+                fixed.column::<Vec<String>>("name").unwrap().unwrap(),
+                ["é", ""]
+            );
             assert_eq!(doubles(&fixed, "value"), ["NA", "4"]);
             assert_eq!(
-                fixed.column::<Vec<String>>("pair_1").unwrap(),
+                fixed.column::<Vec<String>>("pair_1").unwrap().unwrap(),
                 ["é-1", "-1"]
             );
-            assert_eq!(fixed.column::<Vec<String>>("pair_2").unwrap(), ["", ""]);
+            assert_eq!(
+                fixed.column::<Vec<String>>("pair_2").unwrap().unwrap(),
+                ["", ""]
+            );
             assert_eq!(doubles(&fixed, "nums_1"), ["NA", "4"]);
             assert_eq!(doubles(&fixed, "nums_2"), ["NA", "NA"]);
             // Without `nan_as_na` a NaN stays NaN.
@@ -265,11 +271,17 @@ fn every_field_shape_splits_with_its_values_from_owned_and_borrowed_rows() {
             assert_eq!(padded.names().unwrap(), PADDED);
             assert_eq!(types(&padded), PADDED_TYPES);
             assert_eq!(
-                padded.column::<Vec<Option<String>>>("words_1").unwrap(),
+                padded
+                    .column::<Vec<Option<String>>>("words_1")
+                    .unwrap()
+                    .unwrap(),
                 [Some("a".into()), Some("w".into()), None]
             );
             assert_eq!(
-                padded.column::<Vec<Option<String>>>("words_3").unwrap(),
+                padded
+                    .column::<Vec<Option<String>>>("words_3")
+                    .unwrap()
+                    .unwrap(),
                 [None, Some("y".into()), None]
             );
             assert_eq!(doubles(&padded, "samples_1"), ["NA", "1", "NA"]);
@@ -277,12 +289,14 @@ fn every_field_shape_splits_with_its_values_from_owned_and_borrowed_rows() {
             assert_eq!(
                 padded
                     .column::<Vec<Option<i32>>>("borrowed_firsts_1")
+                    .unwrap()
                     .unwrap(),
                 [Some(7), Some(7), None]
             );
             assert_eq!(
                 padded
                     .column::<Vec<Option<i32>>>("borrowed_firsts_2")
+                    .unwrap()
                     .unwrap(),
                 [None, Some(8), None]
             );
@@ -311,44 +325,70 @@ fn every_field_shape_splits_with_its_values_from_owned_and_borrowed_rows() {
                 ]
             );
             assert_eq!(
-                auto.column::<Vec<Option<String>>>("tags_3").unwrap(),
+                auto.column::<Vec<Option<String>>>("tags_3")
+                    .unwrap()
+                    .unwrap(),
                 [Some("λ".into()), None]
             );
             assert_eq!(doubles(&auto, "curve_1"), ["1", "NA"]);
             assert_eq!(doubles(&auto, "curve_2"), ["NA", "NA"]);
             assert_eq!(
-                auto.column::<Vec<Option<i32>>>("borrowed_rest_3").unwrap(),
+                auto.column::<Vec<Option<i32>>>("borrowed_rest_3")
+                    .unwrap()
+                    .unwrap(),
                 [Some(9), None]
             );
 
             assert_eq!(nested.nrow(), 2);
             assert_eq!(nested.names().unwrap(), NESTED);
             assert_eq!(types(&nested), NESTED_TYPES);
-            assert_eq!(nested.column::<Vec<i32>>("inner_q").unwrap(), [3, -1]);
             assert_eq!(
-                nested.column::<Vec<String>>("inner_label").unwrap(),
+                nested.column::<Vec<i32>>("inner_q").unwrap().unwrap(),
+                [3, -1]
+            );
+            assert_eq!(
+                nested
+                    .column::<Vec<String>>("inner_label")
+                    .unwrap()
+                    .unwrap(),
                 ["Å", ""]
             );
             assert_eq!(
-                nested.column::<Vec<Vec<String>>>("attrs_keys").unwrap(),
+                nested
+                    .column::<Vec<Vec<String>>>("attrs_keys")
+                    .unwrap()
+                    .unwrap(),
                 [vec!["a".to_string(), "b".into()], Vec::new()]
             );
             assert_eq!(
-                nested.column::<Vec<Vec<String>>>("attrs_values").unwrap(),
+                nested
+                    .column::<Vec<Vec<String>>>("attrs_values")
+                    .unwrap()
+                    .unwrap(),
                 [vec!["α".to_string(), String::new()], Vec::new()]
             );
             assert_eq!(
-                nested.column::<Vec<Vec<i32>>>("counts_keys").unwrap(),
+                nested
+                    .column::<Vec<Vec<i32>>>("counts_keys")
+                    .unwrap()
+                    .unwrap(),
                 [vec![1, 2], Vec::new()]
             );
             // Map values keep NaN: `nan_as_na` is not set on them.
-            let counts = nested.column::<Vec<Vec<f64>>>("counts_values").unwrap();
+            let counts = nested
+                .column::<Vec<Vec<f64>>>("counts_values")
+                .unwrap()
+                .unwrap();
             assert_eq!(counts[0][0], 0.5);
             assert!(counts[0][1].is_nan() && !counts[0][1].is_na());
             assert!(counts[1].is_empty());
             assert!(nested.column_raw("level").unwrap().is_factor());
             assert_eq!(
-                nested.column::<FactorVec<Level>>("level").unwrap().0,
+                nested
+                    .column::<FactorVec<Level>>("level")
+                    .unwrap()
+                    .unwrap()
+                    .0,
                 [Level::High, Level::Low]
             );
 
@@ -387,7 +427,10 @@ fn absent_variants_split_to_zero_row_frames_with_typed_columns() {
                 assert_eq!(empty.ncol(), 0);
                 if rows.len() == 1 {
                     assert_eq!(
-                        padded.column::<Vec<Option<String>>>("words_3").unwrap(),
+                        padded
+                            .column::<Vec<Option<String>>>("words_3")
+                            .unwrap()
+                            .unwrap(),
                         [None]
                     );
                     assert_eq!(doubles(&padded, "samples_1"), ["NA"]);
@@ -429,7 +472,7 @@ fn borrowed_splits_and_fills_equal_the_owned_ones_at_size() {
             assert_eq!(frame.nrow(), 1200);
         }
         let ids: Vec<i32> = (0..6000).step_by(5).collect();
-        assert_eq!(owned[0].column::<Vec<i32>>("id").unwrap(), ids);
+        assert_eq!(owned[0].column::<Vec<i32>>("id").unwrap().unwrap(), ids);
         for borrowed in [
             partitions(rows.as_slice().into_dataframe_split()),
             partitions((&rows).into_dataframe_split()),
@@ -442,7 +485,7 @@ fn borrowed_splits_and_fills_equal_the_owned_ones_at_size() {
         let aligned = rows.clone().into_dataframe().unwrap();
         assert_eq!(aligned.nrow(), 6000);
         assert_eq!(
-            aligned.column::<Vec<String>>("kind").unwrap()[..5],
+            aligned.column::<Vec<String>>("kind").unwrap().unwrap()[..5],
             ["Fixed", "Padded", "Auto", "Nested", "Empty"]
         );
         for frame in [

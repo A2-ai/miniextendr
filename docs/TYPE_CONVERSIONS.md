@@ -799,8 +799,9 @@ Accept a validated `DataFrame` view and use its typed column accessors:
 ```rust
 #[miniextendr]
 pub fn get_column(df: DataFrame, name: &str) -> Result<Vec<f64>, String> {
-    df.column(name)
-        .ok_or_else(|| format!("missing or non-numeric column {name:?}"))
+    df.column::<Vec<f64>>(name)
+        .map_err(|error| format!("column {name:?}: {error}"))?
+        .ok_or_else(|| format!("missing column {name:?}"))
 }
 ```
 

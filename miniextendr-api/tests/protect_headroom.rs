@@ -255,7 +255,7 @@ fn projected_fields_share_row_ownership_without_protecting_every_column() {
             columns.into_data_frame().unwrap()
         });
         assert_eq!((frame.nrow(), frame.ncol()), (1, 5_000));
-        assert_eq!(frame.column::<Vec<i32>>("x4999").unwrap(), [42]);
+        assert_eq!(frame.column::<Vec<i32>>("x4999").unwrap().unwrap(), [42]);
     });
 }
 
@@ -680,7 +680,7 @@ fn remote_rows_use_constant_headroom() {
         for frame in [borrowed, owned] {
             assert_eq!(frame.nrow(), N);
             assert_eq!(
-                frame.column::<Vec<String>>("end").unwrap()[N - 1],
+                frame.column::<Vec<String>>("end").unwrap().unwrap()[N - 1],
                 N.to_string()
             );
         }
@@ -717,6 +717,7 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
                     parallel
                         .column::<Vec<Option<String>>>("event_reason")
                         .unwrap()
+                        .unwrap()
                         .iter()
                         .flatten()
                         .count(),
@@ -726,7 +727,10 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
             under_headroom(|| rows.as_slice().into_dataframe().unwrap())
         };
         assert_eq!(frame.nrow(), N);
-        let reason = frame.column::<Vec<Option<String>>>("event_reason").unwrap();
+        let reason = frame
+            .column::<Vec<Option<String>>>("event_reason")
+            .unwrap()
+            .unwrap();
         assert_eq!(reason.iter().flatten().count(), N / 2);
     });
 }

@@ -110,7 +110,7 @@ fn varying_widths_keep_literal_positions_and_values() {
             check_independent(
                 || {
                     let frame = rows.as_slice().into_dataframe().unwrap();
-                    assert_eq!(frame.column::<Vec<i32>>("last").unwrap(), [13]);
+                    assert_eq!(frame.column::<Vec<i32>>("last").unwrap().unwrap(), [13]);
                     frame
                 },
                 &names,
