@@ -282,6 +282,17 @@ fn named_ints() -> Vec<(String, i32)> {
 }
 
 #[test]
+fn direct_native_generation_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let v = miniextendr_api::RVector::from_fn(N, |i| i32::try_from(i).unwrap()).unwrap();
+            v.get(N - 1).unwrap()
+        });
+        assert_eq!(last, 4_999);
+    });
+}
+
+#[test]
 fn sidecar_list() {
     use miniextendr_api::externalptr::{ExternalPtr, Sidecar, SidecarReceiver};
 

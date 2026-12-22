@@ -156,6 +156,35 @@ pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
 }
 ```
 
+When the output size is known and its values do not yet exist, fill an
+ordinary R vector directly. `RVector::from_fn` calls the generator once per
+zero-based index, in order. It returns a `Result` because the length and
+allocation can fail. `RVector::try_from_fn` also accepts a fallible generator:
+it collects returned errors across all positions and reports them together,
+numbered from one as in R. An R exit (for example, a condition raised by an
+ALTREP provider inside a package call) still interrupts generation and
+propagates to R. Neither path returns a partially filled vector.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::try_from_fn(x.len(), |i| {
+        let value = x.get(i)?;
+        Ok(value * value)
+    })
+}
+```
+
+Both constructors root the destination before the first call and need no
+staging `Vec`. They write exact R slots: `i32`, `f64`, `RLogical`, `Rcomplex`,
+`u8`, and compatible transparent `RNativeType` newtypes. Use `RLogical`
+instead of `bool` and native missing sentinels instead of `Option<T>` when
+generating slots. If Rust **already owns** the values, `Altrep(values)` can
+transfer their storage. If R already owns them, return the handle unchanged.
+
 `T` decides how an element reads:
 
 | `T` | R vector | `NA` |

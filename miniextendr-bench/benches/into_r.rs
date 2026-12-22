@@ -79,6 +79,35 @@ fn slice_i32(bencher: divan::Bencher, n: usize) {
 }
 // endregion
 
+// region: Generate the same integers, return them, then read the first R slot
+
+mod generate_i32 {
+    use super::*;
+    use miniextendr_api::{Altrep, OwnedProtect, RNativeType, RVector};
+
+    #[divan::bench(args = LARGE_SIZES)]
+    fn direct(n: usize) -> i32 {
+        let x = RVector::from_fn(n, |i| i32::try_from(i).unwrap()).unwrap();
+        let x = unsafe { OwnedProtect::new(x.into_sexp()) };
+        i32::elt(divan::black_box(x.get()), 0)
+    }
+
+    #[divan::bench(args = LARGE_SIZES)]
+    fn eager(n: usize) -> i32 {
+        let values: Vec<_> = (0..n).map(|i| i32::try_from(i).unwrap()).collect();
+        let x = unsafe { OwnedProtect::new(values.into_sexp()) };
+        i32::elt(divan::black_box(x.get()), 0)
+    }
+
+    #[divan::bench(args = LARGE_SIZES)]
+    fn transferred(n: usize) -> i32 {
+        let values: Vec<_> = (0..n).map(|i| i32::try_from(i).unwrap()).collect();
+        let x = unsafe { OwnedProtect::new(Altrep(values).into_sexp()) };
+        i32::elt(divan::black_box(x.get()), 0)
+    }
+}
+// endregion
+
 // region: Vector conversions - floats
 
 fn make_real_vec(n: usize) -> Vec<f64> {
