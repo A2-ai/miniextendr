@@ -293,6 +293,20 @@ fn direct_native_generation_uses_constant_protect_headroom() {
 }
 
 #[test]
+fn generated_matrix_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let m = miniextendr_api::RMatrix::from_fn([100, 50], |[row, col]| {
+                i32::try_from(row + 100 * col).unwrap()
+            })
+            .unwrap();
+            m.get([99, 49]).unwrap()
+        });
+        assert_eq!(last, 4_999);
+    });
+}
+
+#[test]
 fn sidecar_list() {
     use miniextendr_api::externalptr::{ExternalPtr, Sidecar, SidecarReceiver};
 

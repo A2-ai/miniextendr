@@ -300,3 +300,9 @@ pub fn rarray_beside_slice(x: RMatrix<f64>, y: &mut [f64]) -> Result<f64, SexpEr
 pub fn rarray_lazy_grid() -> Result<RMatrix<i32>, SexpError> {
     Altrep(1..7).with_dimnames([2, 3], [None, Some(&["a", "b", "c"])])
 }
+
+/// Generate an ordinary transpose without asking the input for a data pointer.
+#[miniextendr(noexport)]
+pub fn rarray_transpose(x: RMatrix<f64>) -> Result<RMatrix<f64>, SexpError> {
+    RMatrix::try_from_fn([x.ncol(), x.nrow()], |[row, col]| x.get([col, row]))
+}

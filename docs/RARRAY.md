@@ -37,7 +37,40 @@ Rust indices are zero-based. R stores values in **column-major** order: `[row, c
 
 ## Creating arrays
 
-Attach dimensions when handing off an owned Rust value. `Altrep` and its alias `Lazy` use the same methods. The return type selects the element reader, so use an annotation when a local binding has no other type context.
+### Generate values in final R storage
+
+When the shape is known but the values have not been computed, use
+`RArray::from_fn` or `RArray::try_from_fn`. The generator gets zero-based
+coordinates with the first axis changing fastest. The destination is an
+ordinary rooted R vector, not a new ALTREP class. There is no staging `Vec`
+or preliminary NA fill.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{miniextendr, RArray3D, RMatrix, SexpError};
+
+#[miniextendr]
+pub fn transpose_values(x: RMatrix<f64>) -> Result<RMatrix<f64>, SexpError> {
+    RMatrix::try_from_fn([x.ncol(), x.nrow()], |[row, col]| x.get([col, row]))
+}
+
+#[miniextendr]
+pub fn diagonal_cube() -> Result<RArray3D<i32>, SexpError> {
+    RArray3D::from_fn([3, 3, 3], |[i, j, k]| i32::from(i == j && j == k))
+}
+```
+
+Both constructors check the shape before visiting any cells. An empty axis
+keeps the requested dimensions and calls the generator zero times. As with
+[`RVector::try_from_fn`](TYPE_CONVERSIONS.md), returned errors are collected
+by one-based linear position: `[1, 2]` is position 6 in a 2 × 3 matrix.
+An R exit interrupts generation. Neither failure returns a partial array.
+Only the shape and values are generated: the transpose above does not copy
+labels or other attributes from `x`.
+
+### Transfer existing values
+
+Attach dimensions when handing off an owned Rust value. `Altrep` and `Lazy` use the same methods. The return type selects the element reader, so use an annotation when a local binding has no other type context.
 
 <!-- docs-examples-check -->
 ```rust
@@ -110,6 +143,9 @@ This is an arithmetic example, not a replacement for R's missing-value or roundi
 
 R handles stay on R's thread. Copy a selection to owned, `Send` Rust data before handing it to workers. The generated wrapper checks lazy matrix arguments against competing mutable borrows before entering the function.
 
-For direct R allocation, `unsafe { RMatrix::<f64>::new([2, 3], |slots| slots.fill(0.0)) }` allocates, roots and initializes native storage. Every slot starts as NA (zero for raw) before the initializer runs. `zeros` fills the requested shape with defaults. The returned array owns its root.
+If an algorithm needs a readable mutable slice during construction, use
+`unsafe { RMatrix::<f64>::new([2, 3], |slots| slots[0] = 1.0) }` on R's main
+thread. Unlike a generator, the initializer can read any slot, so every slot
+starts as NA (zero for raw). `zeros` fills the shape directly with defaults.
 
 A GC root is not permission to mutate a shared R value. `as_slice_mut`, `column_mut`, `set` and `set_rc` are unsafe: establish exclusive ownership and prevent R reentry and pointer invalidation for the borrow. A cloned handle or an argument borrowed from R is not evidence of exclusivity. Prefer a new result instead. The raw attribute getters (`get_names`, `get_class`, `get_dimnames`, `get_rownames`, `get_colnames`) do not root the returned pointers separately.

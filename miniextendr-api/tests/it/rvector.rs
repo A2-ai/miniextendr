@@ -593,6 +593,9 @@ fn newtype_rows_and_columns_share_the_native_reader() {
         let ids = RVector::from_fn(3, |i| Id(i32::try_from(i).unwrap())).unwrap();
         assert_eq!(ids.try_to_vec().unwrap(), [Id(0), Id(1), Id(2)]);
         assert_eq!(i32::elt(ids.as_sexp(), 2), 2);
+        let shaped = RMatrix::try_from_fn([1, 3], |[_, j]| ids.get(j)).unwrap();
+        assert_eq!(shaped.get([0, 2]).unwrap(), Id(2));
+        assert!(ids.as_sexp().get_dim().is_nil());
         let m: RMatrix<Id> = Altrep(1..13).with_dim([3, 4]).unwrap();
         assert_eq!(m.get([1, 2]).unwrap(), Id(8));
         assert_eq!(
@@ -618,6 +621,81 @@ fn newtype_rows_and_columns_share_the_native_reader() {
         assert!(
             RMatrix::<Id>::try_from_sexp(r("structure(factor('a'),dim=c(1L,1L))").get()).is_err()
         );
+    });
+}
+
+#[test]
+fn generated_arrays_follow_r_order_and_retain_shape_through_frames() {
+    use miniextendr_api::{DataFrame, RArray1D, RArray3D};
+    r_test_utils::with_r_thread(|| {
+        let mut coords = Vec::new();
+        let cube = RArray3D::from_fn([2, 1, 3], |[i, j, k]| {
+            coords.push([i, j, k]);
+            i32::try_from(i + 10 * j + 100 * k).unwrap()
+        })
+        .unwrap();
+        assert_eq!(
+            coords,
+            [
+                [0, 0, 0],
+                [1, 0, 0],
+                [0, 0, 1],
+                [1, 0, 1],
+                [0, 0, 2],
+                [1, 0, 2]
+            ]
+        );
+        assert_eq!(
+            cube.values().try_to_vec().unwrap(),
+            [0, 1, 100, 101, 200, 201]
+        );
+        assert_eq!(cube.get([1, 0, 2]).unwrap(), 201);
+        let one = RArray1D::from_fn([1], |_| 5_u8).unwrap();
+        assert!(!one.as_sexp().get_dim().is_nil());
+        assert_eq!(one.get([0]).unwrap(), 5);
+
+        let m = RMatrix::from_fn([2, 3], |[i, j]| i32::try_from(i + 10 * j).unwrap()).unwrap();
+        let raw = m.as_sexp();
+        assert!(!m.values().is_altrep());
+        assert_eq!(m.clone().into_sexp(), raw);
+        let frame = DataFrame::builder(2).build().with_column("grid", m);
+        let grid = frame.column::<RMatrix<i32>>("grid").unwrap().unwrap();
+        drop(frame);
+        unsafe { sys::R_gc() };
+        assert_eq!(grid.as_sexp(), raw);
+        assert_eq!(grid.dims(), [2, 3]);
+        assert_eq!(grid.row(1).unwrap().try_to_vec().unwrap(), [1, 11, 21]);
+    });
+}
+
+#[test]
+fn generated_shapes_validate_before_visiting_and_batch_in_linear_order() {
+    use miniextendr_api::RArray;
+    r_test_utils::with_r_thread(|| {
+        for dims in [[0, 3], [3, 0], [0, 0]] {
+            let empty = RMatrix::<f64>::from_fn(dims, |_| unreachable!()).unwrap();
+            assert_eq!(empty.values().array::<2>().unwrap().dims(), dims);
+            assert!(empty.is_empty());
+        }
+        assert!(RArray::<i32, 0>::from_fn([], |_| unreachable!()).is_err());
+        assert!(RMatrix::<u8>::from_fn([0, usize::MAX], |_| unreachable!()).is_err());
+        assert!(RArray::<i32, 3>::from_fn([1 << 30; 3], |_| unreachable!()).is_err());
+        assert!(RMatrix::<u8>::from_fn([1 << 28; 2], |_| unreachable!()).is_err());
+        let mut visits = 0;
+        let error = RMatrix::try_from_fn([2, 3], |[row, col]| {
+            visits += 1;
+            if row == 1 || col == 2 {
+                Err(SexpError::from("bad cell"))
+            } else {
+                Ok(0.0)
+            }
+        })
+        .unwrap_err();
+        assert_eq!(visits, 6);
+        let SexpError::Elements { index, .. } = error else {
+            panic!("expected all cell failures")
+        };
+        assert_eq!(index, [2, 4, 5, 6]);
     });
 }
 
