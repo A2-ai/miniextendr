@@ -8,6 +8,39 @@ use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::{IntoR, IntoRAltrep, Rcomplex};
 
 #[test]
+fn double_sums_match_the_host_r_accumulator() {
+    use miniextendr_api::{SexpExt, altrep_traits::NA_REAL, expression::RCall};
+    r_test_utils::with_r_thread(|| unsafe {
+        for values in [
+            vec![1e16, 1.0, -1e16],
+            vec![f64::MAX, f64::MAX, -f64::MAX],
+            vec![1.0, NA_REAL, 3.0],
+            vec![1.0, f64::from_bits(0x7ff8_0000_0000_07a2), 3.0],
+            vec![1.0, f64::NAN, 3.0],
+            vec![NA_REAL, f64::NAN],
+            vec![f64::NAN, NA_REAL],
+        ] {
+            let plain = OwnedProtect::new(values.as_slice().into_sexp());
+            let lazy = OwnedProtect::new(values.into_sexp_altrep());
+            for na_rm in [false, true] {
+                let flag = OwnedProtect::new(na_rm.into_sexp());
+                let sum = |x| {
+                    OwnedProtect::new(
+                        RCall::new("sum")
+                            .arg(x)
+                            .named_arg("na.rm", flag.get())
+                            .eval_base()
+                            .unwrap(),
+                    )
+                };
+                let expected = sum(plain.get());
+                assert!(sum(lazy.get()).get().is_identical(expected.get()));
+            }
+        }
+    });
+}
+
+#[test]
 fn integer_sums_at_the_na_sentinel_match_base_r() {
     use miniextendr_api::{SexpExt, expression::RCall};
 

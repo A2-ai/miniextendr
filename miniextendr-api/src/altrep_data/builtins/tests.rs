@@ -57,60 +57,35 @@ fn vec_f64_no_na_all_finite_is_true() {
 
 // endregion
 
-// region: Vec<f64> sum — NA vs NaN
+// region: Numeric summaries
 
-/// sum with na_rm=false and NA_real_ present should return Some(NA_REAL).
 #[test]
-fn vec_f64_sum_na_propagates() {
-    let v: Vec<f64> = vec![1.0, NA_REAL, 3.0];
-    let result = AltRealData::sum(&v, false);
-    assert!(result.is_some());
-    let bits = result.unwrap().to_bits();
-    assert_eq!(
-        bits,
-        NA_REAL.to_bits(),
-        "sum with NA should return NA_real_"
-    );
-}
-
-/// sum with na_rm=true and NA_real_ present should skip the NA and sum the rest.
-#[test]
-fn vec_f64_sum_na_rm_skips_na() {
-    let v: Vec<f64> = vec![1.0, NA_REAL, 3.0];
-    let result = AltRealData::sum(&v, true);
-    assert_eq!(result, Some(4.0));
-}
-
-/// sum with na_rm=false and regular NaN present should return Some(NaN) — NOT NA.
-#[test]
-fn vec_f64_sum_nan_propagates_as_nan_not_na() {
-    let v: Vec<f64> = vec![1.0, f64::NAN, 3.0];
-    let result = AltRealData::sum(&v, false);
-    assert!(result.is_some());
-    let val = result.unwrap();
-    assert!(val.is_nan(), "sum with NaN (not NA) should return NaN");
-    assert_ne!(
-        val.to_bits(),
-        NA_REAL.to_bits(),
-        "sum with regular NaN should NOT return NA_real_"
-    );
-}
-
-/// sum with na_rm=true and regular NaN present should skip the NaN.
-#[test]
-fn vec_f64_sum_nan_rm_skips_nan() {
-    let v: Vec<f64> = vec![1.0, f64::NAN, 3.0];
-    let result = AltRealData::sum(&v, true);
-    assert_eq!(result, Some(4.0));
-}
-
-/// A computed NA propagates as NA (not NaN) and is skipped by na_rm.
-#[test]
-fn vec_f64_sum_computed_na() {
-    let v: Vec<f64> = vec![1.0, COMPUTED_NA, 3.0];
-    let na = AltRealData::sum(&v, false).expect("sum is always computed");
-    assert!(na.is_na(), "{:#x}", na.to_bits());
-    assert_eq!(AltRealData::sum(&v, true), Some(4.0));
+fn order_requires_a_consistent_direction_and_no_missing_values() {
+    for (values, expected) in [
+        (vec![], Some(Sortedness::Increasing)),
+        (vec![0, 0], Some(Sortedness::Increasing)),
+        (vec![1, 1, 3, 3], Some(Sortedness::Increasing)),
+        (vec![3, 3, 1, 1], Some(Sortedness::Decreasing)),
+        (vec![1, 2, 1], Some(Sortedness::KnownUnsorted)),
+        (vec![1, i32::MIN, 3], None),
+    ] {
+        assert_eq!(AltIntegerData::is_sorted(&values), expected);
+    }
+    for missing in [f64::NAN, COMPUTED_NA, NA_REAL] {
+        assert_eq!(AltRealData::is_sorted(&[missing]), None);
+        assert_eq!(AltRealData::is_sorted(&[1.0, missing]), None);
+    }
+    for first in [0.0_f64, -0.0] {
+        let pair = [first, -first];
+        assert_eq!(
+            AltRealData::min(&pair, false).unwrap().to_bits(),
+            first.to_bits()
+        );
+        assert_eq!(
+            AltRealData::max(&pair, false).unwrap().to_bits(),
+            first.to_bits()
+        );
+    }
 }
 
 /// NA wins over NaN whatever the order, as in R's `rmin` / `rmax`.
@@ -121,11 +96,7 @@ fn vec_f64_min_max_na_trumps_nan() {
         vec![COMPUTED_NA, f64::NAN, 1.0],
         vec![1.0, f64::NAN, NA_REAL],
     ] {
-        for extreme in [
-            AltRealData::min(&v, false),
-            AltRealData::max(&v, false),
-            AltRealData::sum(&v, false),
-        ] {
+        for extreme in [AltRealData::min(&v, false), AltRealData::max(&v, false)] {
             let value = extreme.expect("missing values give a result");
             assert!(value.is_na(), "{v:?} gave {:#x}", value.to_bits());
         }

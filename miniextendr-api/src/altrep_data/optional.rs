@@ -29,11 +29,13 @@ impl<const WIDE: bool, S: 'static> AltrepLen for OptionalIntegers<WIDE, S> {
 impl<S: Index<usize, Output = Option<i32>> + 'static> AltIntegerData
     for OptionalIntegers<false, S>
 {
+    numeric_summaries!(AltIntegerData, (s => (0..s.1).map(|i| s.elt(i))));
     fn elt(&self, i: usize) -> i32 {
         self.0[i].unwrap_or(i32::R_NA)
     }
 }
 impl<S: Index<usize, Output = Option<i32>> + 'static> AltRealData for OptionalIntegers<true, S> {
+    numeric_summaries!(AltRealData, (s => (0..s.1).map(|i| s.elt(i))));
     fn elt(&self, i: usize) -> f64 {
         self.0[i].map_or(f64::R_NA, f64::from)
     }
