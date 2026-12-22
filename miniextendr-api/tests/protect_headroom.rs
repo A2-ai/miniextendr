@@ -243,6 +243,22 @@ fn an_r_error_from_evaluated_code_reaches_the_caller_unchanged() {
 
 // region: Builders of one container from n inputs
 
+#[test]
+fn projected_fields_share_row_ownership_without_protecting_every_column() {
+    with_r(|| {
+        let rows = std::rc::Rc::new(vec![(42_i32,)]);
+        let frame = with_protect_headroom(1_000, || {
+            let mut columns = miniextendr_api::NamedListBuilder::new();
+            for i in 0..5_000 {
+                columns.push_field(format!("x{i}"), &rows, |row| &row.0);
+            }
+            columns.into_data_frame().unwrap()
+        });
+        assert_eq!((frame.nrow(), frame.ncol()), (1, 5_000));
+        assert_eq!(frame.column::<Vec<i32>>("x4999").unwrap(), [42]);
+    });
+}
+
 /// Elements per input: five times what 1 000 free entries hold.
 const N: usize = 5_000;
 

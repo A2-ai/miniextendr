@@ -7569,3 +7569,14 @@ pub fn gc_stress_altrep_collections() -> SEXP {
         .into_sexp()
     }
 }
+
+/// Keep a lazy column after releasing the frame and every other column.
+#[miniextendr(noexport)]
+pub fn gc_stress_altrep_row_frame() -> SEXP {
+    let labels = crate::altrep_collection_tests::altrep_row_frame(false)
+        .column::<miniextendr_api::RVector<Option<String>>>("label")
+        .unwrap();
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(labels.get(0).unwrap().as_deref(), Some("first"));
+    labels.into_sexp()
+}

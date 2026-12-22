@@ -42,6 +42,9 @@ mod iter;
 /// Helper macros for implementing ALTREP data traits.
 pub mod macros;
 mod optional;
+mod rows;
+#[doc(hidden)]
+pub use rows::RowField;
 mod slice;
 mod stream;
 mod traits;

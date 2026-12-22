@@ -4,35 +4,38 @@ use super::{AltIntegerData, AltRealData, AltrepLen};
 use crate::altrep::{RegisterAltrep, generic_altrep_class};
 use crate::sys::altrep::R_altrep_class_t;
 use crate::{IntoRAltrep, RNativeType, SEXP, TypedExternal};
+use std::ops::Index;
 
-struct OptionalIntegers<const WIDE: bool>(Vec<Option<i32>>);
+struct OptionalIntegers<const WIDE: bool, S>(S, usize);
 
-impl<const WIDE: bool> TypedExternal for OptionalIntegers<WIDE> {
+impl<const WIDE: bool, S: 'static> TypedExternal for OptionalIntegers<WIDE, S> {
     const TYPE_NAME: &'static str = "OptionalIntegers";
     const TYPE_NAME_CSTR: &'static [u8] = b"OptionalIntegers\0";
     const TYPE_ID_CSTR: &'static [u8] = b"miniextendr_api::OptionalIntegers\0";
 }
 
-impl<const WIDE: bool> AltrepLen for OptionalIntegers<WIDE> {
+impl<const WIDE: bool, S: 'static> AltrepLen for OptionalIntegers<WIDE, S> {
     fn altrep_len(&self) -> usize {
-        self.0.len()
+        self.1
     }
 }
 
-impl AltIntegerData for OptionalIntegers<false> {
+impl<S: Index<usize, Output = Option<i32>> + 'static> AltIntegerData
+    for OptionalIntegers<false, S>
+{
     fn elt(&self, i: usize) -> i32 {
         self.0[i].unwrap_or(i32::R_NA)
     }
 }
-impl AltRealData for OptionalIntegers<true> {
+impl<S: Index<usize, Output = Option<i32>> + 'static> AltRealData for OptionalIntegers<true, S> {
     fn elt(&self, i: usize) -> f64 {
         self.0[i].map_or(f64::R_NA, f64::from)
     }
 }
-crate::impl_altinteger_from_data!(OptionalIntegers<false>);
-crate::impl_altreal_from_data!(OptionalIntegers<true>);
+crate::impl_altinteger_from_data_generic!({S} OptionalIntegers<false,S> { S: Index<usize, Output=Option<i32>> + 'static });
+crate::impl_altreal_from_data_generic!({S} OptionalIntegers<true,S> { S: Index<usize, Output=Option<i32>> + 'static });
 
-impl<const WIDE: bool> RegisterAltrep for OptionalIntegers<WIDE>
+impl<const WIDE: bool, S: 'static> RegisterAltrep for OptionalIntegers<WIDE, S>
 where
     Self: super::InferBase,
 {
@@ -41,13 +44,20 @@ where
     }
 }
 
+pub(super) fn into_optional_altrep<S: Index<usize, Output = Option<i32>> + 'static>(
+    len: usize,
+    values: S,
+) -> SEXP {
+    if crate::into_r::optional_integers_need_real((0..len).map(|i| &values[i])) {
+        OptionalIntegers::<true, _>(values, len).into_sexp_altrep()
+    } else {
+        OptionalIntegers::<false, _>(values, len).into_sexp_altrep()
+    }
+}
+
 impl IntoRAltrep for Vec<Option<i32>> {
     fn into_sexp_altrep(self) -> SEXP {
-        if crate::into_r::optional_integers_need_real(&self) {
-            OptionalIntegers::<true>(self).into_sexp_altrep()
-        } else {
-            OptionalIntegers::<false>(self).into_sexp_altrep()
-        }
+        into_optional_altrep(self.len(), self)
     }
 }
 

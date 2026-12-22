@@ -176,3 +176,37 @@ test_that("lazy collections survive gctorture", {
 })
 
 # endregion
+
+test_that("a regular frame can mix lazy row fields with ordinary columns", {
+  x <- miniextendr:::altrep_row_frame(FALSE)
+  expect_identical(class(x), "data.frame")
+  expect_true(all(vapply(x[1:4], is_altrep, logical(1))))
+  ref <- data.frame(id = 1:3, score = c(-2147483648, NA_real_, 5),
+                    label = c("first", NA, "last"),
+                    suit = factor(c("Hearts", NA, "Clubs"), levels = c("Clubs", "Hearts", "Spades")),
+                    known = rep(TRUE, 3))
+  other <- x
+  other$id[3:1] <- other$id
+  other$label[2] <- "middle"
+  other$suit[1] <- "Spades"
+  expect_identical(x, ref)
+  ref$id <- 3:1
+  ref$label[2] <- "middle"
+  ref$suit[1] <- "Spades"
+  expect_identical(other, ref)
+  expect_identical(unserialize(serialize(other, NULL)), ref)
+  labels <- x$label
+  rm(x, other)
+  gc()
+  expect_identical(labels, c("first", NA, "last"))
+  empty <- miniextendr:::altrep_row_frame(TRUE)
+  expect_identical(dim(empty), c(0L, 5L))
+  expect_identical(levels(empty$suit), levels(ref$suit))
+  expect_type(empty$score, "integer")
+})
+
+test_that("a projected field survives collection without its frame", {
+  skip_gc_stress_if_disabled()
+  expect_identical(with_gc_torture(miniextendr:::gc_stress_altrep_row_frame()),
+                   c("first", NA, "last"))
+})
