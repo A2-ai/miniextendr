@@ -366,15 +366,26 @@ mod string_altrep {
             });
     }
 
-    /// Forces materialization into STRSXP cached in data2 slot.
-    #[divan::bench(args = SIZE_INDICES)]
-    fn force_materialize(size_idx: usize) {
-        let len = miniextendr_bench::SIZES[size_idx];
-        let data: Vec<Option<String>> = (0..len).map(|i| Some(format!("str_{i}"))).collect();
-        let sexp = (BenchString { data }).into_sexp();
-        unsafe {
-            divan::black_box(sys::DATAPTR_RO(sexp));
-        }
+    /// Full pointer requests with a cold, partially read or published cache.
+    /// Construction and priming are not part of the measurement.
+    #[divan::bench(args = [0, 50, 100], sample_size = 1)]
+    fn force_materialize(bencher: divan::Bencher, percent: usize) {
+        bencher
+            .with_inputs(|| unsafe {
+                let data = (0..4096).map(|i| Some(format!("name-{i:09}"))).collect();
+                let x = miniextendr_api::OwnedProtect::new(BenchString { data }.into_sexp());
+                if percent == 100 {
+                    sys::DATAPTR_RO(x.get());
+                } else if percent == 50 {
+                    for i in (0..4096).step_by(2) {
+                        raw_ffi::STRING_ELT(x.get(), i);
+                    }
+                }
+                x
+            })
+            .bench_local_refs(|x| {
+                divan::black_box(unsafe { sys::DATAPTR_RO(x.get()) });
+            });
     }
 
     /// Plain STRSXP elt access (baseline).

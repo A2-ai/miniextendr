@@ -88,6 +88,10 @@ pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
 
 // region: String ALTREP element cache
 
+// A private attribute on the ordinary STRSXP, independent of the written
+// mark. Only Dataptr interns this symbol: Dataptr_or_null must not allocate.
+static COMPLETE: std::sync::OnceLock<crate::SEXP> = std::sync::OnceLock::new();
+
 /// Return a bridge string ALTREP's data2 element cache, allocating it on first use.
 ///
 /// Slots not computed yet hold C `NULL`, as in R's own deferred string class
@@ -155,7 +159,12 @@ unsafe fn new_altstring_cache(n: crate::R_xlen_t) -> crate::SEXP {
 pub(crate) unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
     use crate::SexpExt;
 
-    if data2.type_of() != crate::SEXPTYPE::STRSXP {
+    // A completed STRSXP has no holes. Let R copy it and both markers.
+    if data2.type_of() != crate::SEXPTYPE::STRSXP
+        || COMPLETE
+            .get()
+            .is_some_and(|&key| unsafe { data2.get_attr_unchecked(key) == key })
+    {
         return unsafe { crate::sys::Rf_duplicate_unchecked(data2) };
     }
     unsafe {
@@ -174,36 +183,27 @@ pub(crate) unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
     }
 }
 
-/// Read cache slot `i`, computing it from the Rust data on first use.
-///
-/// # Safety
-///
-/// As for [`altstring_cache`]; `cache` is `x`'s cache and `0 <= i < length`.
-unsafe fn altstring_cached_elt<T>(
-    x: crate::SEXP,
+/// Fill a missing slot inside the provider borrow. No Rust string escapes
+/// `with_elt`, and the ordinary STRSXP keeps the result alive before the
+/// provider resumes. A reentrant setter takes precedence over the source.
+fn fill_string_slot<T: crate::altrep_data::AltStringData>(
+    data: &T,
     cache: crate::SEXP,
     i: crate::R_xlen_t,
-) -> crate::SEXP
-where
-    T: crate::altrep_data::AltrepExtract + crate::altrep_data::AltStringData + 'static,
-{
+) -> crate::SEXP {
     use crate::SexpExt;
 
-    let cached = cache.string_elt(i);
-    if !cached.is_null_ptr() {
-        return cached;
-    }
     let index = usize::try_from(i).expect("ALTREP element index is non-negative");
-    let value = unsafe {
-        T::with_altrep_data(x, |data| {
-            data.with_elt(index, |s| match s {
-                Some(s) => checked_mkchar(s),
-                None => crate::SEXP::na_string(),
-            })
-        })
-    };
-    cache.set_string_elt(i, value);
-    value
+    data.with_elt(index, |s| {
+        let value = s.map_or_else(crate::SEXP::na_string, crate::SEXP::charsxp);
+        let current = cache.string_elt(i);
+        if current.is_null_ptr() {
+            cache.set_string_elt(i, value);
+            value
+        } else {
+            current
+        }
+    })
 }
 
 /// `Elt` for bridge-generated string ALTREPs: each element is computed once.
@@ -225,7 +225,12 @@ where
     let i = i.max(0);
     unsafe {
         let cache = altstring_cache::<T>(x);
-        altstring_cached_elt::<T>(x, cache, i)
+        use crate::SexpExt;
+        let value = cache.string_elt(i);
+        if !value.is_null_ptr() {
+            return value;
+        }
+        T::with_altrep_data(x, |data| fill_string_slot(data, cache, i))
     }
 }
 
@@ -246,17 +251,60 @@ where
         + crate::altrep_data::AltStringData
         + 'static,
 {
+    use crate::SexpExt;
+
     unsafe {
         let cache = altstring_cache::<T>(x);
-        let n = crate::sys::Rf_xlength_unchecked(cache);
-        for i in 0..n {
-            altstring_cached_elt::<T>(x, cache, i);
+        // Intern outside OnceLock initialization: R can exit non-locally.
+        let key = match COMPLETE.get() {
+            Some(&key) => key,
+            None => {
+                let key =
+                    crate::sys::Rf_install_unchecked(c"miniextendr_strings_complete".as_ptr());
+                let _ = COMPLETE.set(key);
+                key
+            }
+        };
+        if cache.get_attr_unchecked(key) != key {
+            // A previous Elt scan or a series of edits may have populated
+            // everything already. Do not require a live owner in that case.
+            let n = crate::sys::Rf_xlength_unchecked(cache);
+            if let Some(first) = (0..n).find(|&i| cache.string_elt_unchecked(i).is_null_ptr()) {
+                T::with_altrep_data(x, |data| {
+                    for i in first..n {
+                        if cache.string_elt_unchecked(i).is_null_ptr() {
+                            fill_string_slot(data, cache, i);
+                        }
+                    }
+                });
+            }
+            // Publish only after every slot is valid, including on retries.
+            cache.set_attr_unchecked(key, key);
         }
         if writable {
             mark_altstring_written(cache);
         }
         crate::sys::DATAPTR_RO_unchecked(cache).cast_mut()
     }
+}
+
+/// Probe a bridge character cache without allocating or calling its provider.
+///
+/// # Safety
+/// As for [`altstring_elt`].
+#[doc(hidden)]
+pub unsafe fn altstring_dataptr_or_null(x: crate::SEXP) -> *const core::ffi::c_void {
+    use crate::SexpExt;
+
+    unsafe {
+        if let Some(&key) = COMPLETE.get()
+            && let Some(cache) = crate::altrep_bridge::plain_string_cache(x)
+            && cache.get_attr_unchecked(key) == key
+        {
+            return crate::sys::DATAPTR_RO_unchecked(cache);
+        }
+    }
+    core::ptr::null()
 }
 
 /// `Set_elt` for bridge-generated string ALTREPs; R's default raises an error.

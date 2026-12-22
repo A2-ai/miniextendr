@@ -442,7 +442,7 @@ unsafe extern "C-unwind" fn t_str_length<T: AltString>(x: SEXP) -> R_xlen_t {
 /// # Safety
 /// `x` must be a live ALTSTRING on R's thread.
 #[inline]
-unsafe fn plain_string_cache(x: SEXP) -> Option<SEXP> {
+pub(crate) unsafe fn plain_string_cache(x: SEXP) -> Option<SEXP> {
     unsafe {
         let cache = x.altrep_data2_raw_unchecked();
         (!cache.is_null_ptr()

@@ -403,13 +403,12 @@ impl AltrepFamily for family::Character {
         unsafe { crate::altrep_impl::altstring_dataptr::<T>(x, writable) }
     }
 
-    unsafe fn dataptr_or_null<T>(_x: SEXP) -> *const core::ffi::c_void
+    unsafe fn dataptr_or_null<T>(x: SEXP) -> *const core::ffi::c_void
     where
         T: AltrepSlice,
         T::Element: AltrepElement<Family = Self>,
     {
-        // As for every bridge string class: R reads through Elt.
-        core::ptr::null()
+        unsafe { crate::altrep_impl::altstring_dataptr_or_null(x) }
     }
 }
 // endregion
