@@ -3,8 +3,8 @@
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
 mod map;
-pub use map::MapOutput;
 pub(crate) use map::map_source;
+pub use map::{MapInput, MapOutput};
 
 use std::{
     marker::PhantomData,
@@ -142,6 +142,13 @@ impl<T: RVectorElement> TryFromSexp for Option<RVector<T>> {
             return Ok(None);
         }
         RVector::try_from_sexp(x).map(Some)
+    }
+}
+
+impl<T> crate::newtype::IntoROptionElement for RVector<T> {
+    type Repr = crate::Nullable<Self>;
+    fn option_repr(value: Option<Self>) -> Self::Repr {
+        crate::Nullable(value)
     }
 }
 
@@ -503,6 +510,18 @@ native!(i32, f64, RLogical, u8, Rcomplex);
 macro_rules! optional_native {
     ($($t:ty => $some:ty, $decode:expr $(, $check:expr)?;)*) => {$(
 
+        impl map::Input for Option<$some> {
+            const EMPTY: Self = None;
+            unsafe fn fill(x: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError> {
+                // The destination is bounded to one native read block.
+                for_each_block::<$t>(x, start..start + dst.len(), |slots| {
+                    for (value, &slot) in dst.iter_mut().zip(slots) {
+                        *value = ($decode)(slot);
+                    }
+                    Ok(())
+                })
+            }
+        }
         unsafe impl RVectorElement for Option<$some> {
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
@@ -520,6 +539,31 @@ optional_native!(
     Rcomplex => Rcomplex, |x: Rcomplex| (!x.is_na()).then_some(x), |x| !x.is_na();
     RLogical => bool, |x: RLogical| x.to_option_bool();
 );
+
+impl map::Input for Option<i32> {
+    const EMPTY: Self = None;
+    unsafe fn fill(x: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError> {
+        let range = start..start + dst.len();
+        if x.type_of() == SEXPTYPE::INTSXP {
+            return for_each_block::<i32>(x, range, |slots| {
+                for (value, &n) in dst.iter_mut().zip(slots) {
+                    *value = (!n.is_na()).then_some(n);
+                }
+                Ok(())
+            });
+        }
+        for_each_block::<f64>(x, range, |slots| {
+            let mut errors = ElementErrors::default();
+            for (index, (value, &n)) in dst.iter_mut().zip(slots).enumerate() {
+                match narrow(n) {
+                    Ok(v) => *value = v,
+                    Err(e) => errors.push(start + index, e),
+                }
+            }
+            errors.into_result((), "element")
+        })
+    }
+}
 
 unsafe impl RVectorElement for Option<i32> {
     const MAY_CALL_R: bool = false;

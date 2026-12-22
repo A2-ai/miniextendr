@@ -156,7 +156,7 @@ pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
 }
 ```
 
-When the result depends on an existing native vector and R may only need a
+When the result depends on an existing vector and R may only need a
 few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
 it reads no elements. A scalar lookup transforms one element; a region read
 uses input blocks of at most 256 slots. A provider can still materialize its
@@ -174,13 +174,33 @@ pub fn scale_values(x: RVector<f64>, scale: f64) -> RVector<f64> {
 ```
 
 The result has the same length but no names, dimensions or class. A map can
-change the element type: outputs are `i32`, `f64`, `RLogical`, `Rcomplex` or
-`u8`. The closure receives **native slots**, including missing sentinels. For
-example, `x.map(f64::from)` on an integer vector turns `NA_integer_` into the
-number −2147483648; branch on `i32::MIN` and return `f64::R_NA` (with
-`RNativeType` in scope) to preserve missingness instead.
+change the element type. Native `i32`, `f64`, `RLogical`, `Rcomplex` and `u8`
+pass their slots through as stored. For instance, `x.map(f64::from)` on an
+integer vector converts `NA_integer_` to the number −2147483648.
 
-`x.zip_map(&y, f)` combines two native vectors lazily by position. Lengths
+To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
+`Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
+`map` or `zip_map`. The closure receives **every requested slot**, including
+`None`: use `Option::map` to propagate it, or `unwrap_or` to replace it.
+Ordinary double `NaN` is `Some(NaN)`, not `None`. Outer `Option` means `NULL`:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, miniextendr};
+
+#[miniextendr]
+pub fn roots(x: Option<RVector<Option<f64>>>) -> Option<RVector<Option<f64>>> {
+    x.map(|values| values.map(|v| v.map(f64::sqrt)))
+}
+```
+
+A lazy `Option<i32>` **map result always uses R doubles**. This stores every
+`i32` exactly, including `Some(i32::MIN)`, without inspecting future results
+or running the closure twice. In contrast, an already populated `Vec<Option<i32>>`
+only needs doubles if a present value collides with R's integer NA. On input,
+a fractional or out-of-range double is an error when that position is read.
+
+`x.zip_map(&y, f)` combines two vectors lazily by position. Lengths
 must match, or one input must have length one. A scalar paired with an empty
 vector gives an empty vector. There is no truncation or other recycling:
 length 2 paired with length 4 is an error before any element is read. Both
@@ -250,7 +270,7 @@ transfer their storage. If R already owns them, return the handle unchanged.
 | `RObject` | A list | A `NULL` element is an object (`is_null()`) |
 
 A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
-takes `NULL` as `None`.
+reads and returns `NULL` as `None`. An empty vector is still `Some`.
 
 - `get(i)` and `iter()` read one element at a time and report its error alone.
 - `try_copy(range)` copies to a Rust `Vec<T>`; `try_to_vec()` copies the whole
