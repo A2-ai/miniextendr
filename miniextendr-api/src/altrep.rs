@@ -168,6 +168,12 @@ pub(crate) fn clear_class_caches() {
     REGISTERED_CLASS_NAMES.with_borrow_mut(HashSet::clear);
 }
 
+/// Look up a generic class in this DLL without registering a new one when
+/// inspecting an unrelated or foreign ALTREP.
+pub(crate) fn registered_generic_class<T: 'static>() -> Option<R_altrep_class_t> {
+    GENERIC_CLASSES.with_borrow(|classes| classes.get(&core::any::TypeId::of::<T>()).copied())
+}
+
 /// The ALTREP class of one instantiation of a generic type, registered on
 /// its first use under the name `name()` returns.
 ///
@@ -192,7 +198,7 @@ where
 {
     crate::with_r_thread(|| {
         let key = core::any::TypeId::of::<T>();
-        if let Some(class) = GENERIC_CLASSES.with_borrow(|classes| classes.get(&key).copied()) {
+        if let Some(class) = registered_generic_class::<T>() {
             return class;
         }
         let c_name = std::ffi::CString::new(name()).expect("ALTREP class name contains no NUL");

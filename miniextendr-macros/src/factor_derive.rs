@@ -500,6 +500,9 @@ fn derive_interaction_factor(
 /// type's levels, as the scalar is (#2365).
 fn vec_into_sexp_override() -> TokenStream {
     quote! {
+        const __MX_FACTOR_READER: ::core::option::Option<fn(i32) -> ::core::option::Option<Self>> =
+            ::core::option::Option::Some(<Self as ::miniextendr_api::RFactor>::from_level_index);
+
         fn __mx_vec_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
             ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::FactorVec(values))
         }
@@ -518,7 +521,8 @@ pub fn as_factor(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
             "put `#[as_factor]` on `impl MatchArg for T` and implement `RFactor` separately",
         ));
     }
-    item.items.push(syn::parse2(vec_into_sexp_override())?);
+    item.items
+        .push(syn::ImplItem::Verbatim(vec_into_sexp_override()));
     let target = &item.self_ty;
     let conversions = conversion_impls(&quote!(#target), &item.generics);
     let cfg = crate::util::extract_cfg_attrs(&item.attrs);

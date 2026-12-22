@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(miniextendr_api::AltrepString)]
 #[altrep(manual, no_lowlevel, class = "TransientBorrowStrings")]
-struct TransientStrings;
+pub struct TransientStrings;
 
 impl Altrep for TransientStrings {
     fn length(_: SEXP) -> R_xlen_t {

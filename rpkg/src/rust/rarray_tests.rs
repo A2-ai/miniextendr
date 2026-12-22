@@ -1,4 +1,4 @@
-//! Test fixtures for RArray/RMatrix/RVector.
+//! Test fixtures for RArray/RMatrix/RArray1D.
 
 use std::cell::Cell;
 
@@ -7,7 +7,7 @@ use miniextendr_api::expression::RCall;
 use miniextendr_api::list::List;
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::prelude::*;
-use miniextendr_api::rarray::{RMatrix, RVector};
+use miniextendr_api::rarray::{RArray1D, RMatrix};
 use miniextendr_api::{RNativeType, SEXPTYPE};
 
 fn strings_from_sexp(sexp: SEXP) -> Vec<String> {
@@ -29,11 +29,11 @@ pub fn rarray_matrix_len(x: RMatrix<f64>) -> usize {
     x.len()
 }
 
-/// Sum all elements of a numeric vector via RVector.
+/// Sum all elements of a numeric vector via RArray1D.
 /// @param x An R vector or matrix accepted by the selected helper.
 #[miniextendr]
 pub fn rarray_vector_sum(x: SEXP) -> f64 {
-    let vec = unsafe { RVector::<f64>::from_sexp(x).expect("expected numeric vector") };
+    let vec = unsafe { RArray1D::<f64>::from_sexp(x).expect("expected numeric vector") };
     let slice = unsafe { vec.as_slice() };
     slice.iter().sum()
 }

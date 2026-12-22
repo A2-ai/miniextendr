@@ -42,6 +42,13 @@ impl BufferRange {
         };
         Self::new(data, sexp.len())
     }
+
+    /// The buffer `sexp` exposes without building one. Empty if there is none.
+    unsafe fn exposed<T: RNativeType>(sexp: SEXP) -> Self {
+        let len = sexp.len();
+        let data = unsafe { T::dataptr_or_null(sexp) };
+        Self::new(data, if data.is_null() { 0 } else { len })
+    }
 }
 
 /// The native vector storage borrowed by a conversion.
@@ -62,6 +69,10 @@ enum BorrowShape {
         mutable: bool,
         scalar: bool,
     },
+    /// A rooted handle ([`RVector`](crate::RVector), [`RObject`](crate::RObject))
+    /// holding no pointer. It reads the vector, or anything in the list,
+    /// while the call's other borrows are live.
+    Lazy,
     Tuple(&'static [Option<NativeBorrow>]),
     /// The arms of an `Either`, left first. Which arm borrows depends on which
     /// conversion succeeds, so the walk takes both (#1504).
@@ -93,6 +104,16 @@ impl NativeBorrow {
                 mutable,
                 scalar: false,
             },
+            list_depth: 0,
+        }
+    }
+
+    /// A handle that reads its vector, or a list and everything in it, during
+    /// the call. It conflicts with a mutable borrow of the same storage. The
+    /// check never makes a lazy vector build a contiguous copy.
+    pub const fn lazy() -> Self {
+        Self {
+            shape: BorrowShape::Lazy,
             list_depth: 0,
         }
     }
@@ -166,7 +187,7 @@ impl NativeBorrow {
                 }
                 false
             }
-            BorrowShape::Vector { .. } | BorrowShape::ChoiceOr(_) => false,
+            BorrowShape::Vector { .. } | BorrowShape::Lazy | BorrowShape::ChoiceOr(_) => false,
         }
     }
 
@@ -180,7 +201,8 @@ impl NativeBorrow {
                 BorrowShape::Tuple(_) => true,
                 BorrowShape::Either(arms) => Self::reads_list(arms[0]) || Self::reads_list(arms[1]),
                 BorrowShape::ChoiceOr(right) => Self::reads_list(*right),
-                BorrowShape::Vector { .. } => false,
+                // A handle roots each element it reads.
+                BorrowShape::Vector { .. } | BorrowShape::Lazy => false,
             }
     }
 
@@ -204,7 +226,7 @@ impl NativeBorrow {
     /// `Either`, a choice `Either`'s other arm. Empty for a leaf.
     fn parts(self) -> &'static [Option<Self>] {
         match self.shape {
-            BorrowShape::Vector { .. } => &[],
+            BorrowShape::Vector { .. } | BorrowShape::Lazy => &[],
             BorrowShape::Tuple(fields) => fields,
             BorrowShape::Either(arms) => arms,
             BorrowShape::ChoiceOr(right) => core::slice::from_ref(right),
@@ -234,17 +256,20 @@ impl NativeBorrow {
 
     #[inline(never)]
     fn parts_conflict_with(self, other: Self) -> bool {
-        if let BorrowShape::Vector { .. } = self.shape {
-            other
+        match (self.shape, other.shape) {
+            (BorrowShape::Lazy, BorrowShape::Lazy) => false,
+            (BorrowShape::Lazy, BorrowShape::Vector { mutable, .. })
+            | (BorrowShape::Vector { mutable, .. }, BorrowShape::Lazy) => mutable,
+            (BorrowShape::Vector { .. } | BorrowShape::Lazy, _) => other
                 .parts()
                 .iter()
                 .flatten()
-                .any(|b| self.conflicts_with(*b))
-        } else {
-            self.parts()
+                .any(|b| self.conflicts_with(*b)),
+            _ => self
+                .parts()
                 .iter()
                 .flatten()
-                .any(|a| a.conflicts_with(other))
+                .any(|a| a.conflicts_with(other)),
         }
     }
 
@@ -264,7 +289,7 @@ impl NativeBorrow {
             return self.conflicts_with(self);
         }
         match self.shape {
-            BorrowShape::Vector { .. } => false,
+            BorrowShape::Vector { .. } | BorrowShape::Lazy => false,
             BorrowShape::Tuple(fields) => needs_check(fields),
             // One arm converts, so the arms never borrow together.
             BorrowShape::Either(_) | BorrowShape::ChoiceOr(_) => self
@@ -275,14 +300,32 @@ impl NativeBorrow {
         }
     }
 
-    /// The exact storage the leaf conversion will request. The caller has
-    /// already checked its type and nonzero length.
+    /// The storage the leaf conversion will request, or for a lazy handle the
+    /// storage it can read: a buffer that already exists, never one built for
+    /// this check. The caller has already checked a vector leaf's type and
+    /// nonzero length. `None` if the storage is unknown.
     unsafe fn buffer_range(self, sexp: SEXP) -> Option<BufferRange> {
-        let BorrowShape::Vector {
-            sexptype, mutable, ..
-        } = self.shape
-        else {
-            unreachable!("only a vector leaf has a buffer")
+        let (sexptype, mutable) = match self.shape {
+            BorrowShape::Vector {
+                sexptype, mutable, ..
+            } => (sexptype, mutable),
+            BorrowShape::Lazy => {
+                // SAFETY: the argument roots the leaf, and with it the vector
+                // a wrapper holds. The buffer request below is its last use.
+                let x = unsafe { crate::rvector::unwrapped(sexp) };
+                return match x.type_of() {
+                    SEXPTYPE::INTSXP => Some(unsafe { BufferRange::exposed::<i32>(x) }),
+                    SEXPTYPE::REALSXP => Some(unsafe { BufferRange::exposed::<f64>(x) }),
+                    SEXPTYPE::LGLSXP => Some(unsafe { BufferRange::exposed::<RLogical>(x) }),
+                    SEXPTYPE::CPLXSXP => Some(unsafe { BufferRange::exposed::<Rcomplex>(x) }),
+                    SEXPTYPE::RAWSXP => Some(unsafe { BufferRange::exposed::<u8>(x) }),
+                    // Its elements exist only once they are read.
+                    SEXPTYPE::VECSXP if x.is_altrep() => None,
+                    // Not storage that a mutable slice can lend.
+                    _ => Some(BufferRange { start: 0, bytes: 0 }),
+                };
+            }
+            _ => unreachable!("only a vector or a lazy handle is a leaf"),
         };
         Some(unsafe {
             match sexptype {
@@ -302,7 +345,10 @@ impl NativeBorrow {
         match self.shape {
             BorrowShape::Vector { scalar: true, .. } => length == 1,
             BorrowShape::Vector { scalar: false, .. } => length > 0,
-            BorrowShape::Tuple(_) | BorrowShape::Either(_) | BorrowShape::ChoiceOr(_) => false,
+            BorrowShape::Lazy
+            | BorrowShape::Tuple(_)
+            | BorrowShape::Either(_)
+            | BorrowShape::ChoiceOr(_) => false,
         }
     }
 }
@@ -509,8 +555,14 @@ unsafe fn for_each_conflict<const N: usize>(
                                 if preparing && (select_a || select_b) {
                                     return true;
                                 }
-                                match (borrow_a.buffer_range(leaf_a), borrow_b.buffer_range(leaf_b))
-                                {
+                                // Building a mutable slice's buffer can change
+                                // which one a lazy handle exposes: do it first.
+                                let (first, last) = if borrow_a.shape == BorrowShape::Lazy {
+                                    ((borrow_b, leaf_b), (borrow_a, leaf_a))
+                                } else {
+                                    ((borrow_a, leaf_a), (borrow_b, leaf_b))
+                                };
+                                match (first.0.buffer_range(first.1), last.0.buffer_range(last.1)) {
                                     (Some(a), Some(b)) => a.overlaps(b),
                                     _ => true,
                                 }
@@ -568,6 +620,15 @@ fn message<const N: usize>(
             " (an `Either` whose arm is not known before conversion is checked against both arms)",
         );
     }
+    if [i, j].into_iter().any(|k| {
+        borrows[k].is_some_and(|borrow| borrow.shape == BorrowShape::Lazy)
+            && args[k].0.type_of() == SEXPTYPE::VECSXP
+    }) {
+        message.push_str(
+            " (a list read during the call counts with all its elements, and an ALTREP list's \
+             elements are unknown until then)",
+        );
+    }
     message
 }
 
@@ -622,6 +683,30 @@ unsafe fn visit_leaves(
     unsafe { visit_nested(sexp, borrow, lists_only, path, visit) }
 }
 
+/// [`visit_leaves`] for a lazy handle: the object, and for a list everything
+/// in it. One leaf position covers all of it. A list can hold another one
+/// many times over, so each is walked once.
+unsafe fn visit_readable(
+    sexp: SEXP,
+    borrow: NativeBorrow,
+    path: &[R_xlen_t],
+    visit: &mut impl FnMut(SEXP, &[R_xlen_t], NativeBorrow) -> bool,
+) -> bool {
+    let mut walked = std::collections::HashSet::new();
+    let mut pending = vec![sexp];
+    while let Some(x) = pending.pop() {
+        if visit(x, path, borrow) {
+            return true;
+        }
+        // SAFETY: the argument roots every ordinary list's children.
+        let x = unsafe { crate::rvector::unwrapped(x) };
+        if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {
+            pending.extend((0..x.xlength()).map(|i| x.vector_elt(i)));
+        }
+    }
+    false
+}
+
 /// [`visit_leaves`] for a list, a tuple or an `Either`.
 #[inline(never)]
 unsafe fn visit_nested(
@@ -634,6 +719,9 @@ unsafe fn visit_nested(
     if borrow.list_depth == 0 {
         match borrow.shape {
             BorrowShape::Vector { .. } => unreachable!("visit_leaves visits a plain vector"),
+            BorrowShape::Lazy => {
+                return !lists_only && unsafe { visit_readable(sexp, borrow, path, visit) };
+            }
             // Whichever arm converts, its leaves are among these.
             BorrowShape::Either(arms) => {
                 return arms

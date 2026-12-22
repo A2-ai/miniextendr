@@ -226,3 +226,8 @@ test_that("serde sequences of integers and of structs", {
 })
 
 # endregion
+
+test_that("independent RVector list children use pooled rather than stack roots", {
+  x <- as.list(seq_len(5000L))
+  expect_equal(fits_headroom(function() miniextendr:::rvector_children(x)), length(x))
+})

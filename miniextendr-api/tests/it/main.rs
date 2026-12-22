@@ -133,6 +133,7 @@ pub mod rooted_native_refs;
 pub mod rooted_strings;
 pub mod roundtrip_properties;
 pub mod rust_decimal;
+pub mod rvector;
 pub mod session_scratch;
 pub mod sexp_attributes;
 pub mod sexp_default;

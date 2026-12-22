@@ -7463,3 +7463,40 @@ pub fn gc_stress_owner_projection() -> SEXP {
     );
     scores.get()
 }
+
+/// The selected list child must survive independent of the parent and of
+/// the first clone of the vector handle, including during ALTREP reads.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector() {
+    use miniextendr_api::{Altrep, RObject, RVector, TryFromSexp};
+    let raw = miniextendr_api::list!(vec![31_i32, 32]).into_sexp();
+    let parent = RVector::<RObject>::try_from_sexp(raw).unwrap();
+    let child = parent.get(0).unwrap().vector::<i32>().unwrap();
+    let last = child.clone();
+    drop(child);
+    drop(parent);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(last.try_to_vec().unwrap(), [31, 32]);
+
+    // A provider that keeps none of the elements it hands out.
+    let lazy = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp()).unwrap();
+    let children = lazy.try_to_vec().unwrap();
+    drop(lazy);
+    for (index, child) in children.iter().enumerate() {
+        let child = child.vector::<i32>().unwrap();
+        assert_eq!(
+            child.try_to_vec().unwrap(),
+            [i32::try_from(index).unwrap(); 3]
+        );
+    }
+    let text = RVector::<Option<String>>::try_from_sexp(GcTransientBorrowString.into_sexp());
+    let text = text.unwrap().try_to_vec().unwrap();
+    assert!(text[0].as_deref().unwrap().starts_with("borrowed-"));
+
+    // The handle is the only root of a fresh provider across its reads.
+    let fresh = || Altrep(vec![1.5_f64; 600]).into_sexp();
+    let vector = RVector::<f64>::try_from_sexp(fresh()).unwrap();
+    assert_eq!(vector.try_to_vec().unwrap(), [1.5; 600]);
+    let vector = RVector::<Option<f64>>::try_from_sexp(fresh()).unwrap();
+    assert_eq!(vector.try_copy(300..302).unwrap(), [Some(1.5); 2]);
+}

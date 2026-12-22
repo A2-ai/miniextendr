@@ -25,6 +25,12 @@ Return types mirror the same table. `&[T]` / `&str` arguments borrow the R
 data with no copy — prefer them for read-only inputs. No lifetime annotations
 needed; explicit `<'a>` lifetimes are also fine (type/const generics are not).
 
+Take `RVector<T>` when the function reads part of a vector, stops early, or
+returns or stores the vector. `get(i)`, `iter()`, `try_copy(range)` and
+`try_for_each_region(|block| ...)` read on demand, so `1:n` and other lazy
+(ALTREP) vectors stay lazy, where `&[T]` makes R build the whole buffer.
+`RVector<RObject>` reads a list. Refused beside a `&mut [T]` of the same vector.
+
 ## Three conversion modes
 
 - **Normal** — exact types. `i32` accepts only `integer()`, `f64` only

@@ -7,7 +7,7 @@
 //!
 //! | Alias | Type | R Equivalent |
 //! |-------|------|--------------|
-//! | [`RVector<T>`] | `RArray<T, 1>` | `vector` (with dim) |
+//! | [`RArray1D<T>`] | `RArray<T, 1>` | `vector` (with dim) |
 //! | [`RMatrix<T>`] | `RArray<T, 2>` | `matrix` |
 //! | [`RArray3D<T>`] | `RArray<T, 3>` | `array(..., dim=c(a,b,c))` |
 //!
@@ -93,7 +93,7 @@ mod column;
 // region: Type aliases
 
 /// A 1-dimensional R vector with explicit dim attribute.
-pub type RVector<T> = RArray<T, 1>;
+pub type RArray1D<T> = RArray<T, 1>;
 
 /// A 2-dimensional R matrix.
 pub type RMatrix<T> = RArray<T, 2>;

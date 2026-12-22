@@ -2,12 +2,13 @@
 use crate::r_test_utils;
 
 use miniextendr_api::condition::RCondition;
+use miniextendr_api::expression::r_eval_str_global;
 use miniextendr_api::from_r::borrow::assert_no_aliases;
 use miniextendr_api::from_r::{NativeBorrow, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::ListBuilder;
 use miniextendr_api::unwind_protect::with_r_unwind_protect;
-use miniextendr_api::{IntoR, SEXP, SexpExt};
+use miniextendr_api::{IntoR, RObject, RVector, SEXP, SexpExt};
 
 type Pair = (&'static mut i32, &'static i32);
 
@@ -266,5 +267,174 @@ fn preflight_checks_storage_shared_with_an_altrep_cache() {
             [(x, "data"), (y, "view")],
             [<&[i32]>::NATIVE_BORROW; 2]
         ));
+    });
+}
+
+/// `RVector` and `RObject` read R's values during the call, so a mutable
+/// slice of the same storage must be refused, however the handle reaches it.
+#[test]
+fn lazy_handles_conflict_with_a_mutable_slice_they_can_read() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(vec![1.0_f64, 2.0].into_sexp()).get();
+        let other = scope.protect(vec![3.0_f64].into_sexp()).get();
+        let inner = list(&scope, &[other, x]);
+        let nested = list(&scope, &[SEXP::nil(), inner]);
+        let mutable = <&mut [f64]>::NATIVE_BORROW;
+
+        assert_pair(
+            alias_error(
+                [(x, "lazy"), (x, "slice")],
+                [RVector::<f64>::NATIVE_BORROW, mutable],
+            ),
+            "lazy",
+            "slice",
+        );
+        for handle in [x, inner, nested] {
+            assert_pair(
+                alias_error(
+                    [(x, "slice"), (handle, "lazy")],
+                    [mutable, RObject::NATIVE_BORROW],
+                ),
+                "slice",
+                "lazy",
+            );
+        }
+        assert_pair(
+            alias_error(
+                [(nested, "lazy"), (x, "slice")],
+                [RVector::<RObject>::NATIVE_BORROW, mutable],
+            ),
+            "lazy",
+            "slice",
+        );
+
+        // Unrelated storage, shared slices and other lazy handles are fine.
+        let fresh = scope.protect(vec![5.0_f64].into_sexp()).get();
+        assert!(!rejects(
+            [(nested, "lazy"), (fresh, "slice")],
+            [RObject::NATIVE_BORROW, mutable]
+        ));
+        assert!(!rejects(
+            [(x, "lazy"), (x, "slice"), (nested, "object")],
+            [
+                RVector::<f64>::NATIVE_BORROW,
+                <&[f64]>::NATIVE_BORROW,
+                RObject::NATIVE_BORROW
+            ]
+        ));
+        let empty = scope.protect(Vec::<f64>::new().into_sexp()).get();
+        assert!(!rejects(
+            [(empty, "lazy"), (empty, "slice")],
+            [RVector::<f64>::NATIVE_BORROW, mutable]
+        ));
+    });
+}
+
+/// The check must not ask a lazy argument for a contiguous pointer: with a
+/// mutable slice beside it, that would expand the whole vector.
+#[test]
+fn checking_a_lazy_handle_leaves_compact_data_compact() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let compact = scope
+            .protect(r_eval_str_global("as.double(seq_len(100000L))").unwrap())
+            .get();
+        let wrapper = scope
+            .protect(r_eval_str_global("structure(seq_len(100000L), tag = 'a')").unwrap())
+            .get();
+        let children = list(&scope, &[compact, wrapper]);
+        let inside = miniextendr_api::sys::R_altrep_data1(wrapper);
+        let mutable = <&mut [f64]>::NATIVE_BORROW;
+        let slice = scope.protect(vec![1.0_f64].into_sexp()).get();
+        for lazy in [compact, wrapper, children] {
+            assert!(!rejects(
+                [(lazy, "lazy"), (slice, "slice")],
+                [RObject::NATIVE_BORROW, mutable]
+            ));
+            assert!(!rejects(
+                [(slice, "slice"), (lazy, "lazy")],
+                [mutable, RObject::NATIVE_BORROW]
+            ));
+        }
+        assert!(miniextendr_api::sys::REAL_OR_NULL(compact).is_null());
+        assert_eq!(miniextendr_api::sys::R_altrep_data1(wrapper), inside);
+        assert!(miniextendr_api::sys::INTEGER_OR_NULL(inside).is_null());
+    });
+}
+
+/// Setting an attribute on a long vector wraps it, so the lazy handle and the
+/// slice are different R objects over the same storage.
+#[test]
+fn a_wrapper_conflicts_with_the_vector_it_shares() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let pair = scope
+            .protect(
+                r_eval_str_global(
+                    "local({ x <- as.double(1:100) + 0; list(x, structure(x, a = 1)) })",
+                )
+                .unwrap(),
+            )
+            .get();
+        let (x, wrapper) = (pair.vector_elt(0), pair.vector_elt(1));
+        assert!(!x.is_altrep() && wrapper.is_altrep());
+        for flip in [false, true] {
+            let (args, borrows) = if flip {
+                (
+                    [(x, "slice"), (wrapper, "lazy")],
+                    [<&mut [f64]>::NATIVE_BORROW, RVector::<f64>::NATIVE_BORROW],
+                )
+            } else {
+                (
+                    [(wrapper, "lazy"), (x, "slice")],
+                    [RVector::<f64>::NATIVE_BORROW, <&mut [f64]>::NATIVE_BORROW],
+                )
+            };
+            assert_pair(alias_error(args, borrows), args[0].1, args[1].1);
+        }
+    });
+}
+
+/// A lazy list's children are unknown until its provider makes them, and it
+/// may hand out the vector that a mutable slice lends.
+#[test]
+fn a_lazy_list_cannot_be_read_beside_a_mutable_slice() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let lazy = scope
+            .protect(crate::rooted_lists::TransientList.into_sexp())
+            .get();
+        let slice = scope.protect(vec![1_i32].into_sexp()).get();
+        let mutable = <&mut [i32]>::NATIVE_BORROW;
+        let message = alias_error(
+            [(lazy, "lazy"), (slice, "slice")],
+            [RVector::<RObject>::NATIVE_BORROW, mutable],
+        )
+        .expect("an alias error");
+        assert!(message.contains("ALTREP list"), "{message}");
+        let empty = scope.protect(Vec::<i32>::new().into_sexp()).get();
+        assert!(!rejects(
+            [(lazy, "lazy"), (empty, "slice")],
+            [RVector::<RObject>::NATIVE_BORROW, mutable]
+        ));
+    });
+}
+
+/// R shares list elements freely. A list that holds another one twice at
+/// every level has 2^40 paths to its one leaf, and is still 41 objects.
+#[test]
+fn a_shared_list_is_walked_once() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let x = scope.protect(vec![1.0_f64].into_sexp()).get();
+        let mut nested = list(&scope, &[x, x]);
+        for _ in 0..40 {
+            nested = list(&scope, &[nested, nested]);
+        }
+        let other = scope.protect(vec![1.0_f64].into_sexp()).get();
+        let borrows = [RObject::NATIVE_BORROW, <&mut [f64]>::NATIVE_BORROW];
+        assert!(!rejects([(nested, "lazy"), (other, "slice")], borrows));
+        assert!(rejects([(nested, "lazy"), (x, "slice")], borrows));
     });
 }

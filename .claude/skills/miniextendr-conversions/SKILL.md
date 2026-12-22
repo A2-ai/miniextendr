@@ -193,7 +193,9 @@ Do you need NA-awareness?
       No (vector)?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
         Vec<Option<T>> for NA-aware variants
-        &[T] for borrowed read-only slices (no copying)
+        &[T] for borrowed read-only slices (no copying; materializes ALTREP)
+        RVector<T> to read on demand or in blocks (ALTREP stays lazy), and
+        RVector<RObject> for a list (miniextendr-api/src/rvector.rs)
     Is it a factor?
       → a #[derive(RFactor)] enum E: E, Option<E>, Vec<E>, Box<[E]>,
         Vec<Option<E>> (factor NA → None). Returned, Vec<E> / Box<[E]> /
