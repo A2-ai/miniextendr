@@ -4200,7 +4200,7 @@ pub fn gc_stress_reader_enum_flatten() {
 ///
 /// Builds a `REMove` frame with the writer, holds the df SEXP live, then reads
 /// it back with `Vec::<REMove>::from_dataframe`. The reader calls
-/// `unit_factor_option_vec_from_sexp` which validates levels and reads INTSXP
+/// `UnitEnumFactor::read_optional_factor_column` which validates levels and reads INTSXP
 /// elements — exercises the factor PROTECT path.
 /// No arguments — suitable for the fast gctorture no-arg fixture sweep.
 #[miniextendr(noexport)]

@@ -305,42 +305,6 @@ pub fn factor_from_sexp<T: RFactor>(sexp: SEXP) -> Result<T, SexpError> {
     })
 }
 
-/// Convert an R factor SEXP to a Vec of Option enum values (NA → None).
-#[inline]
-pub(crate) fn factor_option_vec_from_sexp<T: RFactor>(
-    sexp: SEXP,
-) -> Result<Vec<Option<T>>, SexpError> {
-    validate_factor_levels(sexp, T::CHOICES)?;
-    read_factor_codes(sexp, |idx| {
-        if idx.is_na() {
-            return Ok(None);
-        }
-        T::from_level_index(idx)
-            .map(Some)
-            .ok_or_else(|| code_not_a_level(idx))
-    })
-}
-
-/// Convert an R factor SEXP to a `Vec<Option<T>>` using [`UnitEnumFactor`] (NA → `None`).
-///
-/// Used by the enum DataFrame reader to reconstruct `as_factor` columns.
-/// Unlike `factor_option_vec_from_sexp` (which requires `RFactor + MatchArg`),
-/// this accepts any `UnitEnumFactor` — including `#[derive(DataFrameRow)]`
-/// unit-only enums that do not implement `RFactor`.
-#[inline]
-pub fn unit_factor_option_vec_from_sexp<T: UnitEnumFactor>(
-    sexp: SEXP,
-) -> Result<Vec<Option<T>>, SexpError> {
-    validate_factor_levels(sexp, T::FACTOR_LEVELS)?;
-    read_factor_codes(sexp, |idx| {
-        if idx.is_na() {
-            return Ok(None);
-        }
-        T::from_factor_index(idx)
-            .map(Some)
-            .ok_or_else(|| code_not_a_level(idx))
-    })
-}
 // endregion
 
 // region: Newtype wrappers (for orphan rule workaround)
@@ -457,12 +421,12 @@ impl<T: RFactor> UnitEnumFactor for T {
     }
 }
 
-impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
+impl<T: UnitEnumFactor> TryFromSexp for FactorOptionVec<T> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        factor_option_vec_from_sexp(sexp).map(FactorOptionVec)
+        T::read_optional_factor_column(sexp).map(FactorOptionVec)
     }
 }
 
@@ -476,8 +440,8 @@ impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
 /// that only need to participate as factor columns in data frames.
 ///
 /// Implemented automatically by `#[derive(DataFrameRow)]` on unit-only enums.
-/// `FactorVec<T>` and `FactorOptionVec<T>` provide the SEXP conversion used by the
-/// companion struct's `into_data_frame` method.
+/// The derive and the `FactorVec<T>` / `FactorOptionVec<T>` wrappers share
+/// these column conversions.
 ///
 /// # Safety contract
 ///
@@ -508,6 +472,28 @@ pub trait UnitEnumFactor: Sized {
         })
     }
 
+    /// Check the levels and all codes, preserving each missing value as `None`.
+    fn read_optional_factor_column(sexp: SEXP) -> Result<Vec<Option<Self>>, SexpError> {
+        validate_factor_levels(sexp, Self::FACTOR_LEVELS)?;
+        read_factor_codes(sexp, |idx| {
+            if idx.is_na() {
+                return Ok(None);
+            }
+            Self::from_factor_index(idx)
+                .map(Some)
+                .ok_or_else(|| code_not_a_level(idx))
+        })
+    }
+
+    /// Encode a nullable column without cloning the levels' Rust values.
+    fn write_optional_factor_column(values: &[Option<Self>]) -> SEXP {
+        let indices: Vec<i32> = values
+            .iter()
+            .map(|value| value.as_ref().map_or(NA_INTEGER, Self::to_factor_index))
+            .collect();
+        build_factor_with_levels(&indices, Self::FACTOR_LEVELS)
+    }
+
     /// Encode a borrowed column without cloning the levels' Rust values.
     fn write_factor_column(values: &[Self]) -> SEXP {
         let indices: Vec<i32> = values.iter().map(Self::to_factor_index).collect();
@@ -524,18 +510,7 @@ impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        // Generic statics aren't allowed in Rust, so levels are built per call.
-        // build_factor_with_levels protects the levels STRSXP across the
-        // build_factor allocation — see "PROTECT discipline against R-devel GC".
-        let indices: Vec<i32> = self
-            .0
-            .into_iter()
-            .map(|opt| match opt {
-                None => NA_INTEGER,
-                Some(v) => v.to_factor_index(),
-            })
-            .collect();
-        build_factor_with_levels(&indices, T::FACTOR_LEVELS)
+        T::write_optional_factor_column(&self.0)
     }
 }
 // endregion: UnitEnumFactor
@@ -589,7 +564,7 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Ok(factor_option_vec_from_sexp::<T>(sexp)?
+        Ok(T::read_optional_factor_column(sexp)?
             .into_iter()
             .map(|value| value.map(FactorValue))
             .collect())
