@@ -148,7 +148,9 @@ pub use crate::{r, r_str};
 // `miniextendr_api::sys::*` is the raw-FFI escape hatch — `extern
 // "C-unwind"` symbols and the ALTREP method type aliases only. The prelude
 // is for the abstraction surface, not the raw R C API.
-pub use crate::{PairListExt, RObject, RVector, SEXP, SexpExt};
+pub use crate::{
+    PairListExt, RArray, RArray1D, RArray3D, RMatrix, RObject, RVector, SEXP, SexpExt,
+};
 // endregion
 
 // region: Optional feature re-exports

@@ -711,7 +711,7 @@ where
 {
     let sexp = with_r_matrix(nrow, ncol, f);
     // Safety: we just allocated this with correct type and dims
-    unsafe { crate::rarray::RMatrix::from_sexp_unchecked(sexp) }
+    unsafe { crate::rarray::RMatrix::from_allocated(sexp, [nrow, ncol]) }
 }
 
 /// Pre-allocate an N-dimensional R array and return it as [`RArray<T, NDIM>`][crate::rarray::RArray].
@@ -738,7 +738,7 @@ where
 {
     let sexp = with_r_array(dims, f);
     // Safety: we just allocated this with correct type and dims
-    unsafe { crate::rarray::RArray::from_sexp_unchecked(sexp) }
+    unsafe { crate::rarray::RArray::from_allocated(sexp, dims) }
 }
 
 // endregion

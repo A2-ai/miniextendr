@@ -96,7 +96,9 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
         miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise(
             || {
                 let _witness = Witness(dropped);
-                matrix.is_empty()
+                RMatrix::<i32>::try_from_sexp(matrix.as_sexp())
+                    .unwrap()
+                    .is_empty()
             },
             None,
         );
@@ -124,11 +126,16 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
         let matrix = RMatrix::<i32>::try_from_sexp(provider.as_sexp()).unwrap();
 
         FAIL_LENGTH.store(true, Ordering::Relaxed);
-        let err = matrix.try_len().unwrap_err();
-        assert!(err.inherits("matrix_length_error"));
+        assert_eq!(matrix.len(), 2); // cached metadata does not reenter R
+        let Err(SexpError::Condition(error)) = RMatrix::<i32>::try_from_sexp(matrix.as_sexp())
+        else {
+            panic!("expected a length error at admission")
+        };
+        let Some(ConditionParent::R(err)) = error.parent() else {
+            panic!("expected the R length condition")
+        };
+        assert_eq!(err.classes()[0], "matrix_length_error");
         assert_eq!(err.message(), "length failed");
-        let condition = miniextendr_api::List::try_from_sexp(err.condition()).unwrap();
-        assert_eq!(condition.get_named::<i32>("detail"), Some(42));
 
         FAIL_LENGTH.store(true, Ordering::Relaxed);
         let mut call = (matrix, Cell::new(false));
@@ -137,7 +144,7 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
             Rboolean::FALSE
         );
         assert!(call.1.get());
-        assert_eq!(matrix.len(), 2);
+        assert_eq!(call.0.len(), 2);
 
         // Rf_dimgets may materialize the integer dim to validate it. It keeps
         // the very same ALTREP object, whose Length method can still fail.
@@ -146,9 +153,7 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
         assert_eq!(ordinary.as_sexp().get_dim(), provider.as_sexp());
         let view = RMatrix::<i32>::try_from_sexp(ordinary.as_sexp()).unwrap();
         FAIL_LENGTH.store(true, Ordering::Relaxed);
-        assert!(view.try_dims().unwrap_err().inherits("matrix_length_error"));
         assert_eq!(view.dims(), [1, 2]);
-        FAIL_LENGTH.store(true, Ordering::Relaxed);
         let Err(SexpError::Condition(error)) = RMatrix::<i32>::try_from_sexp(ordinary.as_sexp())
         else {
             panic!("expected a condition from dimension rank admission");
@@ -169,9 +174,8 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
 }
 
 #[test]
-fn standalone_matrix_cell_panics_and_column_returns_provider_condition() {
+fn standalone_matrix_cell_and_column_return_provider_conditions() {
     use miniextendr_api::{Preserved, RMatrix, sys};
-    use std::panic::catch_unwind;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static FAIL_NEXT: AtomicBool = AtomicBool::new(false);
@@ -207,16 +211,14 @@ fn standalone_matrix_cell_panics_and_column_returns_provider_condition() {
         let matrix = RMatrix::<f64>::try_from_sexp(provider.as_sexp()).unwrap();
 
         FAIL_NEXT.store(true, Ordering::Relaxed);
-        let panic =
-            catch_unwind(|| matrix.get([0, 0])).expect_err("standalone cell read should panic");
-        assert_eq!(
-            panic.downcast_ref::<String>().map(String::as_str),
-            Some("R array element access failed: matrix read failed")
-        );
-        assert_eq!(matrix.get([0, 0]), 17.0);
+        let Err(SexpError::Condition(error)) = matrix.get([0, 0]) else {
+            panic!("expected a provider condition from a cell")
+        };
+        assert_eq!(error.message_str(), "matrix read failed");
+        assert_eq!(matrix.get([0, 0]).unwrap(), 17.0);
 
         FAIL_NEXT.store(true, Ordering::Relaxed);
-        let Err(SexpError::Condition(error)) = matrix.copy_column_to_r(0) else {
+        let Err(SexpError::Condition(error)) = matrix.column(0).unwrap().try_copy_to_r() else {
             panic!("standalone column read should return a provider condition");
         };
         assert_eq!(error.message_str(), "matrix read failed");
@@ -228,8 +230,8 @@ fn standalone_matrix_cell_panics_and_column_returns_provider_condition() {
             );
         };
         assert_eq!(cause.classes(), ["matrix_read_error", "error", "condition"]);
-        let column = matrix.copy_column_to_r(0).unwrap();
-        assert_eq!(column.real_elt(0), 17.0);
+        let column = matrix.column(0).unwrap().try_copy_to_r().unwrap();
+        assert_eq!(column.get(0).unwrap(), 17.0);
     });
 }
 
@@ -263,13 +265,15 @@ fn matrix_columns_of_every_native_type_copy_through_regions() {
         }
     }
 
-    unsafe fn second_column<T: RNativeType>(provider: SEXP) -> Vec<T> {
+    unsafe fn second_column<T: RNativeType + miniextendr_api::RVectorElement>(
+        provider: SEXP,
+    ) -> Vec<T> {
         let provider = Preserved::new(provider);
         let shape = Preserved::new([300_i32, 2]);
         provider.as_sexp().set_dim(shape.as_sexp());
         assert!(unsafe { T::dataptr_or_null(provider.as_sexp()) }.is_null());
         let matrix = RMatrix::<T>::try_from_sexp(provider.as_sexp()).unwrap();
-        let column = unsafe { matrix.copy_column_to_r(1) }.unwrap();
+        let column = matrix.column(1).unwrap().try_copy_to_r().unwrap();
         assert_eq!(column.as_sexp().type_of(), T::SEXP_TYPE);
         assert!(column.as_sexp().get_dim().is_nil());
         unsafe { column.as_sexp().as_slice::<T>() }.to_vec()
@@ -330,7 +334,7 @@ fn matrix_columns_of_every_native_type_copy_through_regions() {
             "R expanded the compact sequence before the copy"
         );
         let matrix = RMatrix::<i32>::try_from_sexp(compact.as_sexp()).unwrap();
-        let column = matrix.copy_column_to_r(1).unwrap();
+        let column = matrix.column(1).unwrap().try_copy_to_r().unwrap();
         assert_eq!(
             column.as_sexp().as_slice::<i32>(),
             (301..=600).collect::<Vec<_>>().as_slice()
@@ -484,7 +488,7 @@ fn integer_conversions_refuse_a_factor_but_not_another_class() {
             assert!(is_factor_error(Vec::<Option<i32>>::try_from_sexp(x)));
             assert!(is_factor_error(Vec::<i64>::try_from_sexp(x)));
             assert!(is_factor_error(Vec::<Option<i64>>::try_from_sexp(x)));
-            assert!(is_factor_error(RArray::<i32, 1>::from_sexp(x)));
+            assert!(is_factor_error(RArray::<i32, 1>::try_from_sexp(x)));
         }
         let one = eval("factor('b', levels = c('a', 'b'))");
         assert!(is_factor_error(i32::try_from_sexp(one.as_sexp())));

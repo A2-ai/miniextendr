@@ -1966,6 +1966,10 @@ crate::tuple_macros::for_each_tuple!(impl_tuple_into_r);
 pub trait IntoRAltrep {
     /// Convert to R SEXP using ALTREP zero-copy representation.
     ///
+    /// Return a fresh, unshared header. Shaped outputs attach ordinary R
+    /// dimensions to that header before publishing it. The backing storage
+    /// itself may be shared.
+    ///
     /// This is equivalent to `Altrep(self).into_sexp()` but more discoverable
     /// and explicit about the zero-copy intent.
     fn into_sexp_altrep(self) -> crate::SEXP;

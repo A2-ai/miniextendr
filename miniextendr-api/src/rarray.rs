@@ -33,497 +33,364 @@
 //! `RMatrix` parameters are read there. No attribute is required.
 //!
 //! To use the data on other threads (Rayon, `std::thread::spawn`), copy it with
-//! [`to_vec()`][RArray::to_vec] on the main thread and pass the owned `Vec` on.
-//!
-//! # Performance
-//!
-//! For best performance, prefer slice-based and column-based access over per-element
-//! indexing:
-//!
-//! | Method | Speed | Use Case |
-//! |--------|-------|----------|
-//! | [`as_slice()`][RArray::as_slice] | Fastest | Full-buffer iteration, SIMD |
-//! | [`column()`][RMatrix::column] | Fast | Per-column operations (matrices) |
-//! | [`column_mut()`][RMatrix::column_mut] | Fast | Per-column mutation |
-//! | [`get()`][RArray::get] / [`get_rc()`][RMatrix::get_rc] | Slower | Single-element access |
-//!
-//! **Why?** Per-element methods like `get()` perform index translation and bounds
-//! checks on every call. For tight loops, this overhead dominates.
-//!
-//! ```ignore
-//! // Slow: per-element access
-//! for row in 0..nrow {
-//!     for col in 0..ncol {
-//!         let val = unsafe { matrix.get_rc(row, col) };
-//!     }
-//! }
-//!
-//! // Fast: slice-based iteration
-//! for val in unsafe { matrix.as_slice() } {
-//!     // ...
-//! }
-//!
-//! // Fast: column-wise iteration (columns are contiguous in R)
-//! for col in 0..ncol {
-//!     for val in unsafe { matrix.column(col) } {
-//!         // ...
-//!     }
-//! }
-//! ```
-//!
-//! # Example
-//!
-//! ```ignore
-//! use miniextendr_api::rarray::{RMatrix, RArray};
-//!
-//! // Runs on the main thread due to the RMatrix parameter (RArray is !Send)
-//! #[miniextendr]
-//! fn matrix_sum(m: RMatrix<f64>) -> f64 {
-//!     unsafe { m.as_slice().iter().sum() }
-//! }
-//! ```
+//! [`try_to_vec()`][RVector::try_to_vec] on the main thread. A selection borrows
+//! its array, not R's data pointer; use [`RMatrix::column`] or [`RMatrix::row`]
+//! to limit a copy or reduction to just one axis.
 
-use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
-use crate::into_r::IntoR;
-use crate::{R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
-use core::marker::PhantomData;
+use crate::from_r::{NativeBorrow, SexpError, SexpLengthError, TryFromSexp};
+use crate::{IntoR, R_xlen_t, RNativeType, RVector, RVectorElement, SEXP, SEXPTYPE, SexpExt, sys};
 
 mod column;
+pub use column::MatrixSelection;
 
-// region: Type aliases
-
-/// A 1-dimensional R vector with explicit dim attribute.
+/// One-dimensional array. A vector with no dim attribute also has rank one.
 pub type RArray1D<T> = RArray<T, 1>;
-
-/// A 2-dimensional R matrix.
+/// Two-dimensional R array, indexed in column-major order.
 pub type RMatrix<T> = RArray<T, 2>;
-
-/// A 3-dimensional R array.
+/// Three-dimensional R array.
 pub type RArray3D<T> = RArray<T, 3>;
-// endregion
 
-// region: RArray
-
-/// An N-dimensional R array.
+/// A rooted R vector and its checked dimensions at admission. Cloning shares
+/// the root, not a Rust reference to the payload. Reads see current R values.
+/// Do not change the length, dimensions or class behind a live handle.
 ///
-/// This type wraps an R array SEXP. The dimension count `NDIM` is tracked
-/// at compile time, but dimension sizes are read from the R object.
-///
-/// # Type Parameters
-///
-/// - `T`: The element type, must implement [`RNativeType`]
-/// - `NDIM`: The number of dimensions (compile-time constant)
-///
-/// # Thread Safety
-///
-/// This type is `!Send` and `!Sync` because its methods require access to
-/// R APIs that must run on the R main thread.
-#[derive(Clone, Copy)]
-#[repr(transparent)]
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<miniextendr_api::RMatrix<f64>>();
+/// ```
 pub struct RArray<T, const NDIM: usize> {
-    sexp: SEXP,
-    // PhantomData<*const T> keeps T in the type AND makes this !Send + !Sync
-    _marker: PhantomData<*const T>,
+    values: RVector<T>,
+    dims: [usize; NDIM],
 }
-// endregion
 
-// region: Basic methods (no T bounds - available for all RArray types)
-
-impl<T, const NDIM: usize> RArray<T, NDIM> {
-    /// Create an RArray from a SEXP without validation.
-    ///
-    /// # Safety
-    ///
-    /// - The SEXP must be protected from GC
-    /// - The SEXP must have the correct type for `T`
-    /// - The SEXP must have exactly `NDIM` dimensions
-    #[inline]
-    pub const unsafe fn from_sexp_unchecked(sexp: SEXP) -> Self {
+impl<T, const N: usize> Clone for RArray<T, N> {
+    fn clone(&self) -> Self {
         Self {
-            sexp,
-            _marker: PhantomData,
+            values: self.values.clone(),
+            dims: self.dims,
         }
-    }
-
-    /// Get the underlying SEXP.
-    #[inline]
-    pub const fn as_sexp(&self) -> SEXP {
-        self.sexp
-    }
-
-    /// Consume and return the underlying SEXP.
-    #[inline]
-    pub fn into_inner(self) -> SEXP {
-        self.sexp
-    }
-
-    /// Get the dimensions as an array.
-    ///
-    /// # Panics
-    ///
-    /// Panics on a provider error in standalone Rust. Use [`Self::try_dims`]
-    /// to inspect the condition.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn dims(&self) -> [usize; NDIM] {
-        unsafe { self.try_dims() }
-            .unwrap_or_else(|err| panic!("R array dimension access failed: {err}"))
-    }
-
-    /// Read the shape, returning a provider's condition to standalone Rust.
-    /// In a miniextendr boundary the original condition resumes in R.
-    ///
-    /// # Safety
-    ///
-    /// The array must be valid and rooted on R's main thread.
-    pub unsafe fn try_dims(&self) -> Result<[usize; NDIM], crate::REvalError> {
-        let sexp = self.sexp;
-        let dim = sexp.get_dim();
-        // An implicit 1-D shape reads the vector's own length.
-        let source = if dim.type_of() == SEXPTYPE::INTSXP {
-            dim
-        } else {
-            sexp
-        };
-        read_metadata(sexp, source, || unsafe { get_dims(sexp, dim) })
-    }
-
-    /// Get a specific dimension size.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `dim >= NDIM`.
-    #[inline]
-    pub unsafe fn dim(&self, dim: usize) -> usize {
-        assert!(dim < NDIM, "dimension index out of bounds");
-        unsafe { self.dims()[dim] }
-    }
-
-    /// Get the total number of elements.
-    ///
-    /// # Panics
-    ///
-    /// Panics on a provider error in standalone Rust. Use [`Self::try_len`]
-    /// to inspect the condition.
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.try_len()
-            .unwrap_or_else(|err| panic!("R array length access failed: {err}"))
-    }
-
-    /// Read the payload length, returning a provider's condition to standalone
-    /// Rust. In a miniextendr boundary the original condition resumes in R.
-    pub fn try_len(&self) -> Result<usize, crate::REvalError> {
-        read_metadata(self.sexp, self.sexp, || self.sexp.len())
-    }
-
-    /// Check if the array is empty.
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Convert N-dimensional indices to linear index (column-major).
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid (needed to read dims).
-    ///
-    /// # Panics
-    ///
-    /// Panics if any index is out of bounds.
-    #[inline]
-    pub unsafe fn linear_index(&self, indices: [usize; NDIM]) -> usize {
-        Self::index_from_dims(unsafe { self.dims() }, indices)
-    }
-
-    #[inline]
-    fn index_from_dims(dims: [usize; NDIM], indices: [usize; NDIM]) -> usize {
-        let mut linear = 0;
-        let mut stride = 1;
-        for i in 0..NDIM {
-            assert!(
-                indices[i] < dims[i],
-                "index {} out of bounds for dimension {} (size {})",
-                indices[i],
-                i,
-                dims[i]
-            );
-            linear += indices[i] * stride;
-            stride *= dims[i];
-        }
-        linear
     }
 }
-// endregion
 
-// region: Native type methods (T: RNativeType - slice access, mutation, etc.)
+// A zero anywhere makes the product zero even if earlier axes would overflow.
+fn checked_len<const N: usize>(dims: [usize; N]) -> Option<usize> {
+    if dims.contains(&0) {
+        return Some(0);
+    }
+    dims.into_iter().try_fold(1usize, usize::checked_mul)
+}
 
-impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
-    /// Create an RArray from a SEXP, validating type and dimensions.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be protected from GC for the lifetime of the returned RArray.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - The SEXP type doesn't match `T::SEXP_TYPE`, or it is a factor (`T` an integer)
-    /// - The dim attribute has wrong number of dimensions
-    #[inline]
-    pub unsafe fn from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
-        // Type, and for integers not a factor (#1660).
-        crate::from_r::native_slice_type::<T>(sexp)?;
+// R stores each axis as an integer, even when XLENGTH is a long vector.
+// Check the intermediate products too: Rf_dimgets multiplies from the left.
+fn r_dimensions<const N: usize>(dims: [usize; N]) -> Result<([i32; N], usize), SexpError> {
+    if N == 0 {
+        return Err("an R array needs at least one dimension".into());
+    }
+    let mut shape = [0; N];
+    let mut len = 1_isize;
+    for (out, d) in shape.iter_mut().zip(dims) {
+        *out = i32::try_from(d).map_err(|_| format!("array dimension {d} exceeds i32::MAX"))?;
+        len = len
+            .checked_mul(isize::try_from(d).expect("dimension fits i32"))
+            .ok_or("array dimension product exceeds R_xlen_t::MAX")?;
+    }
+    Ok((
+        shape,
+        usize::try_from(len).expect("nonnegative dimension product"),
+    ))
+}
 
-        // Validate dimensions count
-        let ndim = get_ndim(sexp)?;
-        if ndim != NDIM {
+impl<C: crate::IntoRAltrep> crate::Altrep<C> {
+    /// Shape a fresh lazy output in R's column-major order. Does not read the
+    /// payload or duplicate it. The result type selects the element reader.
+    ///
+    /// ```no_run
+    /// use miniextendr_api::{Altrep, RMatrix, SexpError};
+    /// fn grid() -> Result<RMatrix<i32>, SexpError> {
+    ///     Altrep(1..7).with_dim([2, 3])
+    /// }
+    /// ```
+    pub fn with_dim<T: RVectorElement, const N: usize>(
+        self,
+        dims: [usize; N],
+    ) -> Result<RArray<T, N>, SexpError> {
+        let (shape, expected) = r_dimensions(dims)?;
+        let values = RVector::<T>::try_from_sexp(self.into_sexp())?;
+        if values.len() != expected {
             return Err(SexpLengthError {
-                expected: NDIM,
-                actual: ndim,
+                expected,
+                actual: values.len(),
             }
             .into());
         }
+        let x = values.as_sexp();
+        // As in R's dim<-, drop flat names. Only the new, unpublished header
+        // is changed; never set attributes through a borrowed RVector.
+        unsafe {
+            let dim = crate::OwnedProtect::new(shape.into_sexp());
+            let shape = dim.get();
+            crate::unwind_protect::call_r_callback(|| {
+                sys::Rf_dimgets(x, shape);
+                sys::Rf_setAttrib(x, sys::R_NamesSymbol, sys::R_NilValue);
+            })?;
+        }
+        Ok(RArray { values, dims })
+    }
 
-        Ok(Self {
-            sexp,
-            _marker: PhantomData,
+    /// Like [`Self::with_dim`], with optional labels for each axis. Pass
+    /// `None` for an unnamed axis. Labels are metadata, not payload elements.
+    pub fn with_dimnames<T: RVectorElement, const N: usize, S: AsRef<str>>(
+        self,
+        dims: [usize; N],
+        labels: [Option<&[S]>; N],
+    ) -> Result<RArray<T, N>, SexpError> {
+        let mut errors = crate::from_r::ElementErrors::default();
+        for (i, names) in labels.iter().enumerate() {
+            if let Some(names) = names
+                && names.len() != dims[i]
+            {
+                errors.push(
+                    i,
+                    SexpLengthError {
+                        expected: dims[i],
+                        actual: names.len(),
+                    }
+                    .into(),
+                );
+            }
+        }
+        errors.into_result((), "dimnames axis")?;
+        let array = self.with_dim(dims)?;
+        let x = array.as_sexp();
+        // The list roots completed axes; only one guard is needed even for
+        // many dimensions. Keep both roots outside R's unwind boundary.
+        unsafe {
+            let rank = isize::try_from(N).expect("rank fits R_xlen_t");
+            let names = crate::OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
+                sys::Rf_allocVector(SEXPTYPE::VECSXP, rank)
+            })?);
+            for (i, axis) in labels.into_iter().enumerate() {
+                if let Some(axis) = axis {
+                    let labels = crate::into_r::str_iter_to_strsxp(axis.iter().map(AsRef::as_ref));
+                    names
+                        .get()
+                        .set_vector_elt(isize::try_from(i).unwrap(), labels);
+                }
+            }
+            let names = names.get();
+            crate::unwind_protect::call_r_callback(|| {
+                sys::Rf_dimnamesgets(x, names);
+            })?;
+        }
+        Ok(array)
+    }
+}
+
+impl<T> RVector<T> {
+    /// Check the current rank and shape, sharing this vector's existing root.
+    /// No payload elements are read. An absent `dim` means rank one.
+    pub fn array<const N: usize>(&self) -> Result<RArray<T, N>, SexpError> {
+        let dim = self.as_sexp().get_dim();
+        let mut dims = [0; N];
+        if dim.is_nil() {
+            if N != 1 {
+                return Err(SexpLengthError {
+                    expected: N,
+                    actual: 1,
+                }
+                .into());
+            }
+            dims[0] = self.len();
+        } else {
+            if dim.type_of() != SEXPTYPE::INTSXP {
+                return Err(SexpError::InvalidValue(
+                    "expected integer array dimensions".into(),
+                ));
+            }
+            // A reentrant provider can replace the attribute during Length or Elt.
+            let _guard = unsafe { crate::OwnedProtect::new(dim) };
+            let read = || {
+                let actual = dim.len();
+                if actual != N {
+                    return Err(SexpLengthError {
+                        expected: N,
+                        actual,
+                    }
+                    .into());
+                }
+                let mut shape = [0usize; N];
+                for (i, d) in shape.iter_mut().enumerate() {
+                    *d = usize::try_from(
+                        dim.integer_elt(isize::try_from(i).expect("index below XLENGTH")),
+                    )
+                    .map_err(|_| SexpError::InvalidValue(format!("invalid array dimension {i}")))?;
+                }
+                Ok::<_, SexpError>(shape)
+            };
+            dims = if dim.is_altrep() {
+                unsafe { crate::unwind_protect::call_r_callback(read)? }
+            } else {
+                read()
+            }?;
+        }
+        if checked_len(dims) != Some(self.len()) {
+            return Err(SexpError::InvalidValue(
+                "array dimensions do not match its length".into(),
+            ));
+        }
+        Ok(RArray {
+            values: self.clone(),
+            dims,
         })
     }
+}
 
-    /// Get the data as a slice (column-major order).
+impl<T: RVectorElement, const N: usize> TryFromSexp for RArray<T, N> {
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> = RVector::<T>::NATIVE_BORROW;
+    crate::owned_sexp!();
+    fn try_from_sexp(x: SEXP) -> Result<Self, SexpError> {
+        RVector::<T>::try_from_sexp(x)?.array()
+    }
+}
+
+impl<T, const N: usize> IntoR for RArray<T, N> {
+    type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = RVector::<T>::OUTLIVES_CALL;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        self.values.try_into_sexp()
+    }
+}
+
+impl<T, const N: usize> RArray<T, N> {
+    /// Original R object. The raw pointer does not itself keep the object alive.
+    pub fn as_sexp(&self) -> SEXP {
+        self.values.as_sexp()
+    }
+    /// Flat view in R's storage order. The dim attribute stays on the object.
+    pub fn values(&self) -> &RVector<T> {
+        &self.values
+    }
+    /// The dimensions recorded at admission.
+    pub fn dims(&self) -> [usize; N] {
+        self.dims
+    }
+    /// Length of the selected axis (zero-based).
+    pub fn dim(&self, axis: usize) -> usize {
+        self.dims[axis]
+    }
+    /// Number of slots at admission, without calling the provider again.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+    /// Whether any dimension has length zero.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+    /// Translate zero-based coordinates into a column-major offset.
+    pub fn linear_index(&self, indices: [usize; N]) -> Result<usize, SexpError> {
+        let mut index = 0;
+        // Admission checked the product. A zero axis rejects every coordinate
+        // before any stride is calculated, including for very wide empty arrays.
+        for (axis, (&i, &size)) in indices.iter().zip(&self.dims).enumerate() {
+            if i >= size {
+                return Err(SexpError::InvalidValue(format!(
+                    "index {i} out of bounds for dimension {axis} (size {size})"
+                )));
+            }
+        }
+        for (i, size) in indices.into_iter().zip(self.dims).rev() {
+            index = index * size + i;
+        }
+        Ok(index)
+    }
+}
+
+impl<T: RVectorElement, const N: usize> RArray<T, N> {
+    /// Read one cell without requesting contiguous storage.
+    pub fn get(&self, indices: [usize; N]) -> Result<T, SexpError> {
+        self.values.get(self.linear_index(indices)?)
+    }
+}
+
+impl<T: RNativeType, const N: usize> RArray<T, N> {
+    /// Adopt a freshly constructed native array.
     ///
     /// # Safety
+    /// On R's thread `x` must be a live, ordinary vector of `T` slots with
+    /// exactly the given shape. No ALTREP callbacks may be needed.
+    pub(crate) unsafe fn from_allocated(x: SEXP, dims: [usize; N]) -> Self {
+        Self {
+            values: unsafe { RVector::from_storage(x, x.len()) },
+            dims,
+        }
+    }
+
+    /// Borrow contiguous native storage, materializing if necessary.
     ///
-    /// The SEXP must be protected and valid.
-    #[inline]
+    /// # Safety
+    /// Prevent mutations, pointer invalidation and R reentry for the borrow.
     pub unsafe fn as_slice(&self) -> &[T] {
-        unsafe { self.sexp.as_slice() }
+        unsafe { self.as_sexp().as_slice() }
     }
-
-    /// Get the data as a mutable slice (column-major order).
+    /// Borrow writable contiguous native storage, materializing if necessary.
     ///
     /// # Safety
-    ///
-    /// - The SEXP must be protected and valid
-    /// - No other references to the data may exist
-    #[inline]
+    /// Ensure exclusive, unshared access and no R reentry for the borrow.
     pub unsafe fn as_slice_mut(&mut self) -> &mut [T] {
+        let len = self.len();
+        unsafe { crate::from_r::r_slice_mut(T::dataptr_mut(self.as_sexp()), len) }
+    }
+    /// Write one native slot.
+    ///
+    /// # Safety
+    /// As for [`Self::as_slice_mut`].
+    pub unsafe fn set(&mut self, indices: [usize; N], value: T) {
+        let i = self
+            .linear_index(indices)
+            .expect("array index out of bounds");
         unsafe {
-            let len = self.len();
-            let ptr = T::dataptr_mut(self.sexp);
-            crate::from_r::r_slice_mut(ptr, len)
-        }
-    }
-
-    /// Copy array data to an owned `Vec<T>`.
-    ///
-    /// This method copies the data, making it safe to move to other threads
-    /// or pass to parallel computation. The copy is performed on the current
-    /// thread (which must be the R main thread).
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be protected and valid.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use miniextendr_api::rarray::RMatrix;
-    ///
-    /// #[miniextendr]
-    /// fn process_matrix(m: RMatrix<f64>) -> f64 {
-    ///     // Copy data - Vec<f64> is Send and can move to other threads
-    ///     let data: Vec<f64> = unsafe { m.to_vec() };
-    ///     // Now data can be passed to parallel computation
-    ///     data.iter().sum()
-    /// }
-    /// ```
-    #[inline]
-    pub unsafe fn to_vec(self) -> Vec<T>
-    where
-        T: Copy,
-    {
-        unsafe { self.as_slice().to_vec() }
-    }
-
-    /// Get an element by N-dimensional indices. ALTREP inputs use the
-    /// provider's element accessor, which may run R code or allocate.
-    /// A provider error propagates to the enclosing R handler.
-    ///
-    /// # Safety
-    ///
-    /// Call on R's main thread. Keep the source array rooted for the entire
-    /// call, including reentrant ALTREP callbacks. A `.Call` argument or a
-    /// live [`crate::Preserved`] handle suffices. The underlying type and
-    /// shape must remain valid for this view throughout the read.
-    ///
-    /// # Panics
-    ///
-    /// Panics if any index is out of bounds, or if an ALTREP reader raises
-    /// an R error in a standalone Rust embedding.
-    #[inline]
-    pub unsafe fn get(self, indices: [usize; NDIM]) -> T
-    where
-        T: Copy,
-    {
-        let sexp = self.sexp;
-        let dim = sexp.get_dim();
-        let read = |dim| {
-            let dims = unsafe { get_dims(sexp, dim) };
-            let idx = Self::index_from_dims(dims, indices);
-            T::elt(
-                sexp,
-                R_xlen_t::try_from(idx).expect("array index exceeds R_xlen_t"),
-            )
-        };
-        if sexp.is_altrep() || dim.is_altrep() {
-            // Elt, implicit length, and lazy dimensions can all enter R.
-            // Keep the dimension snapshot reachable if reentrant R code
-            // replaces the attribute. The caller already roots the array.
-            let _dim = unsafe { crate::OwnedProtect::new(dim) };
-            unsafe { crate::unwind_protect::call_r_callback(|| read(dim)) }
-                .unwrap_or_else(|err| panic!("R array element access failed: {err}"))
-        } else {
-            read(dim)
-        }
-    }
-
-    /// Set an element by N-dimensional indices.
-    ///
-    /// # Safety
-    ///
-    /// - The SEXP must be protected and valid
-    /// - No other references to the data may exist
-    ///
-    /// # Panics
-    ///
-    /// Panics if any index is out of bounds.
-    #[inline]
-    pub unsafe fn set(&mut self, indices: [usize; NDIM], value: T)
-    where
-        T: Copy,
-    {
-        let idx = unsafe { self.linear_index(indices) };
-        unsafe {
-            *self.as_slice_mut().get_unchecked_mut(idx) = value;
+            self.as_slice_mut()[i] = value;
         }
     }
 }
-// endregion
 
-// region: Matrix-specific methods (NDIM = 2)
+impl<T> RMatrix<T> {
+    /// Rows at admission.
+    pub fn nrow(&self) -> usize {
+        self.dims[0]
+    }
+    /// Columns at admission.
+    pub fn ncol(&self) -> usize {
+        self.dims[1]
+    }
+}
 
 impl<T: RNativeType> RMatrix<T> {
-    /// Get the number of rows.
+    /// Write one matrix cell.
     ///
     /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn nrow(self) -> usize {
-        unsafe { self.dim(0) }
+    /// As for [`Self::as_slice_mut`].
+    pub unsafe fn set_rc(&mut self, row: usize, col: usize, value: T) {
+        unsafe {
+            self.set([row, col], value);
+        }
     }
-
-    /// Get the number of columns.
+    /// Borrow one contiguous column, possibly materializing the whole matrix.
     ///
     /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn ncol(self) -> usize {
-        unsafe { self.dim(1) }
-    }
-
-    /// Get an element by row and column.
-    ///
-    /// # Safety
-    ///
-    /// The main-thread, rooting, and validity requirements of [`Self::get`]
-    /// apply.
-    #[inline]
-    pub unsafe fn get_rc(self, row: usize, col: usize) -> T
-    where
-        T: Copy,
-    {
-        unsafe { self.get([row, col]) }
-    }
-
-    /// Set an element by row and column.
-    ///
-    /// # Safety
-    ///
-    /// - The SEXP must be protected and valid
-    /// - No other references to the data may exist
-    #[inline]
-    pub unsafe fn set_rc(&mut self, row: usize, col: usize, value: T)
-    where
-        T: Copy,
-    {
-        unsafe { self.set([row, col], value) }
-    }
-
-    /// Get a column as a slice.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be protected and valid.
-    #[inline]
-    pub unsafe fn column(&self, col: usize) -> &[T] {
-        let nrow = unsafe { self.nrow() };
-        let ncol = unsafe { self.ncol() };
-        assert!(col < ncol, "column index out of bounds");
-        let start = col * nrow;
-        unsafe { &self.as_slice()[start..start + nrow] }
-    }
-
-    /// Get a mutable column as a slice.
-    ///
-    /// Columns are contiguous in R's column-major layout, so this returns
-    /// a proper `&mut [T]` without any striding.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be protected and valid.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `col >= ncol`.
-    #[inline]
+    /// As for [`Self::as_slice_mut`].
     pub unsafe fn column_mut(&mut self, col: usize) -> &mut [T] {
-        let nrow = unsafe { self.nrow() };
-        let ncol = unsafe { self.ncol() };
-        assert!(col < ncol, "column index out of bounds");
-        let start = col * nrow;
-        unsafe { &mut self.as_slice_mut()[start..start + nrow] }
+        let rows = self.nrow();
+        assert!(col < self.ncol(), "column index out of bounds");
+        unsafe { &mut self.as_slice_mut()[col * rows..(col + 1) * rows] }
     }
 }
-// endregion
 
 // region: Attribute access (equivalent to R's GET_*/SET_* macros)
 
-impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
+impl<T, const NDIM: usize> RArray<T, NDIM> {
     // region: Attribute getters
-
-    /// Get an arbitrary attribute by symbol (unchecked internal helper).
-    ///
-    /// # Safety
-    ///
-    /// - The SEXP must be valid.
-    /// - `what` must be a valid symbol SEXP.
-    #[inline]
-    fn get_attr_opt(self, name: SEXP) -> Option<SEXP> {
-        let attr = self.sexp.get_attr(name);
-        if attr.is_nil() { None } else { Some(attr) }
-    }
 
     /// Get the `names` attribute if present.
     ///
@@ -533,9 +400,9 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// The SEXP must be valid.
     #[inline]
-    pub unsafe fn get_names(self) -> Option<SEXP> {
+    pub unsafe fn get_names(&self) -> Option<SEXP> {
         // Safety: R_NamesSymbol is a known symbol
-        self.get_attr_opt(SEXP::names_symbol())
+        self.as_sexp().get_attr_opt(SEXP::names_symbol())
     }
 
     /// Get the `class` attribute if present.
@@ -546,9 +413,9 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// The SEXP must be valid.
     #[inline]
-    pub unsafe fn get_class(self) -> Option<SEXP> {
+    pub unsafe fn get_class(&self) -> Option<SEXP> {
         // Safety: R_ClassSymbol is a known symbol
-        self.get_attr_opt(SEXP::class_symbol())
+        self.as_sexp().get_attr_opt(SEXP::class_symbol())
     }
 
     /// Get the `dimnames` attribute if present.
@@ -559,9 +426,9 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// The SEXP must be valid.
     #[inline]
-    pub unsafe fn get_dimnames(self) -> Option<SEXP> {
+    pub unsafe fn get_dimnames(&self) -> Option<SEXP> {
         // Safety: R_DimNamesSymbol is a known symbol
-        self.get_attr_opt(SEXP::dimnames_symbol())
+        self.as_sexp().get_attr_opt(SEXP::dimnames_symbol())
     }
 
     /// Get row names from the `dimnames` attribute.
@@ -572,9 +439,9 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// The SEXP must be valid.
     #[inline]
-    pub unsafe fn get_rownames(self) -> Option<SEXP> {
+    pub unsafe fn get_rownames(&self) -> Option<SEXP> {
         unsafe {
-            let dimnames = self.sexp.get_dimnames();
+            let dimnames = self.as_sexp().get_dimnames();
             if dimnames.is_nil() {
                 return None;
             }
@@ -595,9 +462,9 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     ///
     /// The SEXP must be valid.
     #[inline]
-    pub unsafe fn get_colnames(self) -> Option<SEXP> {
+    pub unsafe fn get_colnames(&self) -> Option<SEXP> {
         unsafe {
-            let dimnames = self.sexp.get_dimnames();
+            let dimnames = self.as_sexp().get_dimnames();
             if dimnames.is_nil() {
                 return None;
             }
@@ -613,10 +480,6 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
 
     // region: Attribute setters
 
-    /// Set an arbitrary attribute by symbol (unchecked internal helper).
-    ///
-    /// # Safety
-    ///
     /// Set the `names` attribute.
     ///
     /// Equivalent to R's `SET_NAMES(x, n)`.
@@ -626,7 +489,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// The SEXP must be valid and not shared.
     #[inline]
     pub unsafe fn set_names(&mut self, names: SEXP) {
-        self.sexp.set_names(names);
+        self.as_sexp().set_names(names);
     }
 
     /// Set the `class` attribute.
@@ -638,7 +501,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// The SEXP must be valid and not shared.
     #[inline]
     pub unsafe fn set_class(&mut self, class: SEXP) {
-        self.sexp.set_class(class);
+        self.as_sexp().set_class(class);
     }
 
     /// Set the `dimnames` attribute.
@@ -650,13 +513,13 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// The SEXP must be valid and not shared.
     #[inline]
     pub unsafe fn set_dimnames(&mut self, dimnames: SEXP) {
-        self.sexp.set_dimnames(dimnames);
+        self.as_sexp().set_dimnames(dimnames);
     }
     // endregion
 }
 // endregion
 
-// region: Construction helpers
+// region: Allocation
 
 impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// Allocate a new R array with the given dimensions.
@@ -667,7 +530,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// # Safety
     ///
     /// Must be called from the R main thread (or via routed FFI).
-    /// The returned RArray holds an unprotected SEXP - caller must protect.
+    /// The returned array retains its own GC root.
     ///
     /// # Example
     ///
@@ -684,19 +547,14 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     where
         F: FnOnce(&mut [T]),
     {
-        let total_len: usize = dims
-            .iter()
-            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-            .expect("array total length overflows usize");
-
-        let r_len = R_xlen_t::try_from(total_len)
-            .unwrap_or_else(|_| panic!("array total length {total_len} exceeds R_xlen_t::MAX"));
+        let (shape, total_len) = r_dimensions(dims).expect("invalid R array dimensions");
+        let r_len = R_xlen_t::try_from(total_len).unwrap();
 
         // Rooted until it is returned: `set_dims` and `init` may allocate.
         let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
         let _root = unsafe { crate::OwnedProtect::new(sexp) };
 
-        unsafe { set_dims::<NDIM>(sexp, &dims) };
+        sexp.set_dim(shape.into_sexp());
 
         // The payload is uninitialized and `init` may read it, so every element
         // starts as `NA`.
@@ -707,10 +565,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
         let slice = unsafe { crate::from_r::r_slice_mut(ptr, total_len) };
         init(slice);
 
-        Self {
-            sexp,
-            _marker: PhantomData,
-        }
+        unsafe { Self::from_allocated(sexp, dims) }
     }
 
     /// Allocate a new R array filled with zeros.
@@ -718,7 +573,7 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
     /// # Safety
     ///
     /// Must be called from the R main thread (or via routed FFI).
-    /// The returned RArray holds an unprotected SEXP - caller must protect.
+    /// The returned array retains its own GC root.
     pub unsafe fn zeros(dims: [usize; NDIM]) -> Self
     where
         T: Default + Copy,
@@ -732,248 +587,14 @@ impl<T: RNativeType, const NDIM: usize> RArray<T, NDIM> {
 }
 // endregion
 
-// region: TryFromSexp implementation
-
-impl<T: RNativeType, const NDIM: usize> TryFromSexp for RArray<T, NDIM> {
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe { Self::from_sexp(sexp) }
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe { Self::from_sexp(sexp) }
-    }
-}
-// endregion
-
-// region: Direct coercion TryFromSexp implementations
-//
-// These implement TryFromSexp for RArray<T, NDIM> where T is not an R native type
-// but can be coerced from one. The RArray wraps the source SEXP directly (zero-copy).
-// Note: as_slice() is not available for coerced types - use to_vec_coerced() instead.
-
-use crate::RLogical;
-use crate::coerce::TryCoerce;
-use crate::sys::{self};
-
-/// Helper to validate all elements can be coerced.
-fn validate_coercion<S, T>(slice: &[S]) -> Result<(), SexpError>
-where
-    S: Copy + TryCoerce<T>,
-    <S as TryCoerce<T>>::Error: std::fmt::Debug,
-{
-    for &val in slice {
-        val.try_coerce()
-            .map_err(|e| SexpError::InvalidValue(format!("{e:?}")))?;
-    }
-    Ok(())
-}
-
-/// Implement `TryFromSexp for RArray<$target, NDIM>` by reading R's native `$source` type.
-///
-/// The RArray wraps the source SEXP directly. Use `to_vec_coerced()` to get coerced data.
-macro_rules! impl_rarray_try_from_sexp_coerce {
-    ($source:ty => $target:ty) => {
-        impl<const NDIM: usize> TryFromSexp for RArray<$target, NDIM> {
-            type Error = SexpError;
-
-            crate::owned_sexp!();
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                // Check source type
-                let actual = sexp.type_of();
-                if actual != <$source as RNativeType>::SEXP_TYPE {
-                    return Err(SexpTypeError {
-                        expected: <$source as RNativeType>::SEXP_TYPE,
-                        actual,
-                    }
-                    .into());
-                }
-
-                // Validate dimensions count
-                let ndim = get_ndim(sexp)?;
-                if ndim != NDIM {
-                    return Err(SexpLengthError {
-                        expected: NDIM,
-                        actual: ndim,
-                    }
-                    .into());
-                }
-
-                // Validate all elements can be coerced
-                let slice: &[$source] = unsafe { sexp.as_slice() };
-                validate_coercion::<$source, $target>(slice)?;
-
-                Ok(Self {
-                    sexp,
-                    _marker: PhantomData,
-                })
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-                Self::try_from_sexp(sexp)
-            }
-        }
-
-        impl<const NDIM: usize> RArray<$target, NDIM> {
-            /// Copy array data to an owned `Vec`, coercing from the R native type.
-            ///
-            /// # Safety
-            ///
-            /// The SEXP must be protected and valid.
-            ///
-            /// # Panics
-            ///
-            /// Panics if any element fails to coerce (shouldn't happen if constructed via TryFromSexp).
-            #[inline]
-            pub unsafe fn to_vec_coerced(self) -> Vec<$target> {
-                let slice: &[$source] = unsafe { self.sexp.as_slice() };
-                slice
-                    .iter()
-                    .copied()
-                    .map(|v| {
-                        <$source as TryCoerce<$target>>::try_coerce(v)
-                            .expect("coercion should succeed")
-                    })
-                    .collect()
-            }
-        }
-    };
-}
-
-// Integer coercions: R integer (i32) -> various Rust integer types
-impl_rarray_try_from_sexp_coerce!(i32 => i8);
-impl_rarray_try_from_sexp_coerce!(i32 => i16);
-impl_rarray_try_from_sexp_coerce!(i32 => i64);
-impl_rarray_try_from_sexp_coerce!(i32 => isize);
-impl_rarray_try_from_sexp_coerce!(i32 => u16);
-impl_rarray_try_from_sexp_coerce!(i32 => u32);
-impl_rarray_try_from_sexp_coerce!(i32 => u64);
-impl_rarray_try_from_sexp_coerce!(i32 => usize);
-
-// Float coercions: R numeric (f64) -> f32
-impl_rarray_try_from_sexp_coerce!(f64 => f32);
-
-// Logical coercions: R logical (RLogical) -> bool
-impl_rarray_try_from_sexp_coerce!(RLogical => bool);
-// endregion
-
-// region: IntoR implementation
-
-impl<T: RNativeType, const NDIM: usize> IntoR for RArray<T, NDIM> {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    fn into_sexp(self) -> SEXP {
-        self.sexp
-    }
-
-    unsafe fn into_sexp_unchecked(self) -> SEXP {
-        self.sexp
-    }
-}
-// endregion
-
-// region: Helper functions
-
-/// Guard exactly the metadata source that can dispatch. During admission the
-/// incoming array may have no other root. Keep the source as well when it is
-/// a dim attribute that reentrant R code could replace.
-fn read_metadata<T>(
-    array: SEXP,
-    source: SEXP,
-    read: impl FnOnce() -> T + Copy,
-) -> Result<T, crate::REvalError> {
-    if source.is_altrep() {
-        let _array = unsafe { crate::OwnedProtect::new(array) };
-        let _attribute = (source != array).then(|| unsafe { crate::OwnedProtect::new(source) });
-        unsafe { crate::unwind_protect::call_r_callback(read) }
-    } else {
-        Ok(read())
-    }
-}
-
-/// Get the rank without requesting any element of the array payload.
-fn get_ndim(sexp: SEXP) -> Result<usize, crate::REvalError> {
-    let dim = sexp.get_dim();
-    if dim.type_of() == SEXPTYPE::INTSXP {
-        read_metadata(sexp, dim, || dim.len())
-    } else {
-        // No dim attribute - treat as 1D.
-        Ok(1)
-    }
-}
-
-/// Get dimensions from SEXP as array.
-///
-/// # Safety
-///
-/// Caller must ensure SEXP has NDIM dimensions.
-unsafe fn get_dims<const NDIM: usize>(sexp: SEXP, dim_sexp: SEXP) -> [usize; NDIM] {
-    let mut dims = [0usize; NDIM];
-
-    unsafe {
-        if dim_sexp.type_of() != SEXPTYPE::INTSXP {
-            // No dim attribute - treat as 1D with length
-            if NDIM == 1 {
-                dims[0] = sexp.len();
-            }
-        } else {
-            // Fetch length first. No R call may invalidate the buffer between
-            // obtaining the pointer and copying its dimension values.
-            let count = dim_sexp.len().min(NDIM);
-            let ptr = sys::DATAPTR_RO(dim_sexp).cast::<i32>();
-            let values = crate::from_r::r_slice(ptr, count);
-            for (slot, &d) in dims.iter_mut().zip(values) {
-                *slot = usize::try_from(d).expect("R array dimension is negative");
-            }
-        }
-    }
-
-    dims
-}
-
-/// Set dimensions on a SEXP.
-///
-/// # Safety
-///
-/// Must be called from R main thread.
-unsafe fn set_dims<const NDIM: usize>(sexp: SEXP, dims: &[usize; NDIM]) {
-    unsafe {
-        let (dim_sexp, dim_slice) = crate::into_r::alloc_r_vector::<i32>(NDIM);
-        let _guard = crate::OwnedProtect::new(dim_sexp);
-
-        for (slot, &d) in dim_slice.iter_mut().zip(dims.iter()) {
-            slot.write(i32::try_from(d).unwrap_or_else(|_| {
-                panic!("array dimension {d} exceeds i32::MAX");
-            }));
-        }
-
-        sexp.set_dim(dim_sexp);
-    }
-}
-// endregion
-
-// region: Debug implementation
-
-impl<T: RNativeType, const NDIM: usize> std::fmt::Debug for RArray<T, NDIM> {
+impl<T, const N: usize> std::fmt::Debug for RArray<T, N> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RArray")
-            .field("ndim", &NDIM)
-            .field("len", &self.len())
-            .field("sexp", &self.sexp)
+            .field("dims", &self.dims)
+            .field("sexp", &self.as_sexp())
             .finish()
     }
 }
-// endregion
-
-// region: Tests
 
 #[cfg(test)]
 mod tests;
-// endregion

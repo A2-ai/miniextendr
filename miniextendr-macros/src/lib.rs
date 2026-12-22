@@ -2713,6 +2713,13 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
     }
     let element_where_clause = &element_generics.where_clause;
 
+    let mut reader_generics = input.generics.clone();
+    reader_generics
+        .make_where_clause()
+        .predicates
+        .push(syn::parse_quote!(#inner_ty: ::miniextendr_api::RVectorElement));
+    let reader_where_clause = &reader_generics.where_clause;
+
     let expanded = quote::quote! {
         impl #impl_generics ::miniextendr_api::RNativeType for #name #ty_generics #where_clause {
             const SEXP_TYPE: ::miniextendr_api::SEXPTYPE =
@@ -2755,6 +2762,21 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
                 unsafe {
                     <#inner_ty as ::miniextendr_api::RNativeType>::get_region(sexp, i, n, buf.cast())
                 }
+            }
+        }
+
+        // SAFETY: transparent over an already checked native element, with
+        // the same representation, scalar reads, and region ABI.
+        unsafe impl #impl_generics ::miniextendr_api::RVectorElement for #name #ty_generics #reader_where_clause {
+            const MAY_CALL_R: bool = <#inner_ty as ::miniextendr_api::RVectorElement>::MAY_CALL_R;
+            fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {
+                <#inner_ty as ::miniextendr_api::RVectorElement>::check(x)
+            }
+            unsafe fn read(x: ::miniextendr_api::SEXP, i: isize) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+                ::core::result::Result::Ok(<Self as ::miniextendr_api::RNativeType>::elt(x, i))
+            }
+            unsafe fn copy(v: &::miniextendr_api::RVector<Self>, range: ::core::ops::Range<usize>) -> ::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::SexpError> {
+                unsafe { v.copy_native_range(range) }
             }
         }
 
