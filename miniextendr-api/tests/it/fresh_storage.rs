@@ -19,13 +19,11 @@ fn rarray_new_starts_as_na_and_keeps_its_dims_under_gctorture() {
             seen.extend(slice.iter().map(|v| v.to_bits()));
             slice[5] = 1.5;
         });
-        let matrix = OwnedProtect::new(matrix.as_sexp());
         let array = RArray::<i32, 3>::new([2, 3, 4], |_| {});
-        let array = OwnedProtect::new(array.as_sexp());
+        miniextendr_api::sys::R_gc();
         r_eval_str_global("gctorture(FALSE)").unwrap();
 
         assert_eq!(seen, vec![f64::R_NA.to_bits(); 12]);
-        let matrix = RMatrix::<f64>::from_sexp(matrix.get()).unwrap();
         assert_eq!(matrix.dims(), [3, 4]);
         let values = matrix.as_slice();
         assert_eq!(values[5], 1.5);
@@ -36,7 +34,6 @@ fn rarray_new_starts_as_na_and_keeps_its_dims_under_gctorture() {
                 .all(|(i, v)| i == 5 || v.to_bits() == f64::R_NA.to_bits())
         );
 
-        let array = RArray::<i32, 3>::from_sexp(array.get()).unwrap();
         assert_eq!(array.dims(), [2, 3, 4]);
         assert_eq!(array.as_slice(), &[i32::R_NA; 24]);
     });

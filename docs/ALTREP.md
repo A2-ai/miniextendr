@@ -8,6 +8,8 @@ ALTREP (Alternative Representations) is R's system for creating custom vector im
 - **[Practical Examples](ALTREP_EXAMPLES.md)** - Real-world use cases
 - **[Test Suite](../rpkg/tests/testthat/)** - Working examples in `test-altrep*.R`
 
+Shape is independent of storage. For example, return `Altrep(1..7).with_dim([2, 3])` as `Result<RMatrix<i32>, SexpError>`. Use `with_dimnames` to label axes. See [R arrays](RARRAY.md) for checked construction, strided rows and bounded column reads.
+
 ## What is ALTREP?
 
 ALTREP allows you to create R vectors with custom internal representations. Instead of storing data in R's native format, you can:

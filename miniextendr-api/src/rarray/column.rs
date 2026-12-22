@@ -1,74 +1,148 @@
-//! Copying one selected matrix column into ordinary R storage.
-
-use crate::from_r::SexpError;
-use crate::{Preserved, R_xlen_t, RNativeType, SEXP, SexpExt, sys};
+//! Checked matrix selections. A selection borrows the rooted handle, never
+//! a data pointer, and cannot outlive its matrix.
 
 use super::RMatrix;
+use crate::from_r::ElementErrors;
+use crate::{R_xlen_t, RNativeType, RVector, RVectorElement, SexpError, sys};
 
-impl<T: RNativeType> RMatrix<T> {
-    /// Copy one zero-based column into a rooted, ordinary R vector of the
-    /// matrix's type (integer, double, logical, raw or complex).
-    ///
-    /// The result contains the column's values without matrix attributes. An
-    /// ordinary matrix or ALTREP with an exposed buffer takes one bulk copy.
-    /// An ALTREP without a buffer is read in bounded regions
-    /// ([`RNativeType::get_region`]). A provider can allocate or materialize
-    /// its own backing during a callback.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an out-of-range column, inconsistent dimensions,
-    /// or an ALTREP reader that returns an invalid count. R errors propagate
-    /// to the enclosing R handler. Standalone Rust callers receive an error.
-    ///
-    /// # Safety
-    ///
-    /// Keep this matrix valid and rooted on R's main thread throughout the
-    /// call. Its type and shape must remain valid across reentrant R code.
-    pub unsafe fn copy_column_to_r(self, col: usize) -> Result<Preserved, SexpError> {
-        // The result allocation and the provider can both signal. The bridge
-        // lets Rust owners unwind before R resumes the original condition.
-        let dim = self.as_sexp().get_dim();
-        let _dim = unsafe { crate::OwnedProtect::new(dim) };
-        unsafe { crate::unwind_protect::call_r_callback(|| copy_column(self, dim, col)) }?
+/// One row or column of an [`RMatrix`], with zero-based indexing. Selecting
+/// it reads no elements; iteration requests one element at a time.
+pub struct MatrixSelection<'a, T> {
+    values: &'a RVector<T>,
+    start: usize,
+    stride: usize,
+    len: usize,
+}
+
+impl<T: RVectorElement> RMatrix<T> {
+    /// A column in R's storage order. Does not request a data pointer.
+    pub fn column(&self, col: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
+        if col >= self.ncol() {
+            return Err(SexpError::InvalidValue(format!(
+                "column index {col} out of bounds for a matrix with {} columns",
+                self.ncol()
+            )));
+        }
+        Ok(MatrixSelection {
+            values: &self.values,
+            start: col * self.nrow(),
+            stride: 1,
+            len: self.nrow(),
+        })
+    }
+
+    /// A row across successive columns. A strided row is never a Rust slice.
+    pub fn row(&self, row: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
+        if row >= self.nrow() {
+            return Err(SexpError::InvalidValue(format!(
+                "row index {row} out of bounds for a matrix with {} rows",
+                self.nrow()
+            )));
+        }
+        Ok(MatrixSelection {
+            values: &self.values,
+            start: row,
+            stride: self.nrow(),
+            len: self.ncol(),
+        })
     }
 }
 
-// Keep only plain stack data across R calls in the bridge. Its R context
-// restores the protect stack automatically if a provider longjmps.
-unsafe fn copy_column<T: RNativeType>(
-    matrix: RMatrix<T>,
-    dim: SEXP,
-    col: usize,
-) -> Result<Preserved, SexpError> {
-    let src = matrix.as_sexp();
-    // This whole operation is already inside the callback bridge.
-    let [rows, cols] = unsafe { super::get_dims(src, dim) };
-    if col >= cols {
-        return Err(SexpError::InvalidValue(format!(
-            "column index {col} out of bounds for a matrix with {cols} columns"
-        )));
+impl<T: RVectorElement> MatrixSelection<'_, T> {
+    /// Number of cells in this selection.
+    pub fn len(&self) -> usize {
+        self.len
     }
-    let shape_len = rows
-        .checked_mul(cols)
-        .and_then(|n| R_xlen_t::try_from(n).ok());
-    if shape_len != Some(src.xlength()) {
-        return Err(SexpError::InvalidValue(
-            "matrix dimensions do not match its length".into(),
-        ));
+    /// Whether this row or column contains no cells.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
-    // The shape check and col < cols bound both conversions by XLENGTH.
-    let count = R_xlen_t::try_from(rows).expect("validated column length");
-    let start = R_xlen_t::try_from(col * rows).expect("validated column offset");
-    let out = unsafe { sys::Rf_protect(sys::Rf_allocVector(T::SEXP_TYPE, count)) };
-    let result = if rows == 0 {
+    /// Read one cell by its position in the selection.
+    pub fn get(&self, i: usize) -> Result<T, SexpError> {
+        if i >= self.len {
+            return Err(SexpError::InvalidValue(format!(
+                "index {i} out of bounds for a selection of length {}",
+                self.len
+            )));
+        }
+        self.values.get(self.start + i * self.stride)
+    }
+    /// Stop early without requesting any of the remaining cells.
+    pub fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Result<T, SexpError>> + DoubleEndedIterator + '_ {
+        (0..self.len).map(|i| self.values.get(self.start + i * self.stride))
+    }
+    /// Copy the selection to Rust. Decoding errors refer to positions in the
+    /// original vector, as for [`RVector::try_copy`].
+    pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
+        if self.stride == 1 {
+            return self.values.try_copy(self.start..self.start + self.len);
+        }
+        let mut values = Vec::with_capacity(self.len);
+        let mut errors = ElementErrors::default();
+        for (i, element) in self.iter().enumerate() {
+            match element {
+                Ok(v) => values.push(v),
+                Err(e) => errors.push(self.start + i * self.stride, e),
+            }
+        }
+        errors.into_result(values, "element")
+    }
+}
+
+impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
+    /// Visit bounded Rust-owned blocks. The visitor can enter R or stop the
+    /// scan. Contiguous columns use the vector's bulk/region path; rows read
+    /// only selected cells, not every intervening value.
+    pub fn try_for_each_region(
+        &self,
+        mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+    ) -> Result<(), SexpError> {
+        if self.stride == 1 {
+            return crate::rvector::for_each_block(
+                self.values.as_sexp(),
+                self.start..self.start + self.len,
+                visit,
+            );
+        }
+        let mut block = [T::R_NA; crate::rvector::BLOCK];
+        let mut cells = self.iter();
+        while cells.len() > 0 {
+            let n = cells.len().min(block.len());
+            for (slot, cell) in block[..n].iter_mut().zip(&mut cells) {
+                *slot = cell?;
+            }
+            visit(&block[..n])?;
+        }
         Ok(())
-    } else {
-        // A non-empty vector: the pointer is R's real storage.
-        let dst = unsafe { T::dataptr_mut(out) };
-        unsafe { crate::rvector::copy_native(src, start, dst, count) }
-    };
-    let result = result.map(|()| Preserved::new(out));
-    unsafe { sys::Rf_unprotect(1) };
-    result
+    }
+
+    /// Copy directly into a rooted ordinary R vector. The result has no
+    /// dimensions, names or link to its parent. No intermediate `Vec`.
+    pub fn try_copy_to_r(&self) -> Result<RVector<T>, SexpError> {
+        let count = R_xlen_t::try_from(self.len).expect("bounded by XLENGTH");
+        let source = self.values.as_sexp();
+        let start = self.start;
+        let stride = self.stride;
+        // Catch allocation separately. The rooted, unpublished destination
+        // survives a provider callback, including reentry or an R error.
+        unsafe {
+            let x = crate::unwind_protect::call_r_callback(|| {
+                sys::Rf_allocVector(T::SEXP_TYPE, count)
+            })?;
+            let out = RVector::from_storage(x, self.len);
+            if self.len > 0 {
+                let dst = T::dataptr_mut(x);
+                if stride == 1 {
+                    crate::rvector::copy_range(source, start, dst, self.len)?;
+                } else {
+                    for (i, value) in self.iter().enumerate() {
+                        dst.add(i).write(value?);
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
 }

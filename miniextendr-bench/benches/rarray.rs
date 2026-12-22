@@ -2,11 +2,11 @@
 //!
 //! Measures common access patterns on protected REAL matrices:
 //! - whole-buffer iteration via `as_slice`
-//! - element access via `get_rc`
+//! - element access via `get`
 //! - column-wise access via `column`
-//! - copying via `to_vec`
+//! - copying via `try_to_vec`
 
-use miniextendr_api::rarray::RMatrix;
+use miniextendr_api::{RMatrix, TryFromSexp};
 
 fn main() {
     miniextendr_bench::init();
@@ -21,22 +21,22 @@ fn fixtures() -> miniextendr_bench::Fixtures {
 #[divan::bench(args = [0usize, 1])]
 fn rmatrix_sum_as_slice(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);
-    let mat = unsafe { RMatrix::<f64>::from_sexp_unchecked(sexp) };
+    let mat = RMatrix::<f64>::try_from_sexp(sexp).unwrap();
     let sum: f64 = unsafe { mat.as_slice() }.iter().copied().sum();
     divan::black_box(sum);
 }
 
 #[divan::bench(args = [0usize, 1])]
-fn rmatrix_sum_get_rc(size_idx: usize) {
+fn rmatrix_sum_get(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);
-    let mat = unsafe { RMatrix::<f64>::from_sexp_unchecked(sexp) };
-    unsafe {
+    let mat = RMatrix::<f64>::try_from_sexp(sexp).unwrap();
+    {
         let nrow = mat.nrow();
         let ncol = mat.ncol();
         let mut sum = 0.0f64;
         for col in 0..ncol {
             for row in 0..nrow {
-                sum += mat.get_rc(row, col);
+                sum += mat.get([row, col]).unwrap();
             }
         }
         divan::black_box(sum);
@@ -46,12 +46,18 @@ fn rmatrix_sum_get_rc(size_idx: usize) {
 #[divan::bench(args = [0usize, 1])]
 fn rmatrix_sum_by_column_slices(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);
-    let mat = unsafe { RMatrix::<f64>::from_sexp_unchecked(sexp) };
-    unsafe {
+    let mat = RMatrix::<f64>::try_from_sexp(sexp).unwrap();
+    {
         let ncol = mat.ncol();
         let mut sum = 0.0f64;
         for col in 0..ncol {
-            sum += mat.column(col).iter().copied().sum::<f64>();
+            mat.column(col)
+                .unwrap()
+                .try_for_each_region(|block| {
+                    sum += block.iter().sum::<f64>();
+                    Ok(())
+                })
+                .unwrap();
         }
         divan::black_box(sum);
     }
@@ -60,7 +66,7 @@ fn rmatrix_sum_by_column_slices(size_idx: usize) {
 #[divan::bench(args = [0usize, 1])]
 fn rmatrix_to_vec(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);
-    let mat = unsafe { RMatrix::<f64>::from_sexp_unchecked(sexp) };
-    let vec = unsafe { mat.to_vec() };
+    let mat = RMatrix::<f64>::try_from_sexp(sexp).unwrap();
+    let vec = mat.values().try_to_vec().unwrap();
     divan::black_box(vec.len());
 }
