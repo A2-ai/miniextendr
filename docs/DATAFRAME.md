@@ -78,10 +78,11 @@ writer. The constant tag is an ordinary column. An `Option<i32>` projection
 still scans for the integer NA sentinel, as described below.
 
 If a field requires a transformation such as `nan_as_na`, a list column,
-flattening or dynamic expansion, the **whole frame** uses the existing eager
-writer. Generic rows and enum rows also use that writer. The schema never
-changes just because a caller requests lazy evaluation. Use `Altrep` for an
-explicit vector return and `IntoDataFrame` for an eager, rooted frame.
+flattening or dynamic expansion, `Lazy::new(rows)` fails to compile rather
+than quietly converting every column eagerly. Generic rows and enum rows
+also require an explicit choice. Use `rows.into_dataframe()?` for the eager
+writer, or mix `push_field` and `push` in a `NamedListBuilder` to project
+only selected columns. `Altrep` is the explicit vector return marker.
 
 Use `push_field` when the data already lives in a `Vec<Row>` and R might
 read only some fields. Use `Rc::new(rows)` to preserve an existing `Vec`

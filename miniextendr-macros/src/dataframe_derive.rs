@@ -4457,25 +4457,29 @@ fn derive_struct_dataframe(
         let tag = attrs.tag.as_ref().map(|name| quote! {
             columns.push_sexp(#name, ::miniextendr_api::dataframe::repeated_tag(#row_name_str, rows.len()));
         });
+        // A local row type as the dispatch key permits the downstream impl
+        // for Vec<Row> without overlapping the generic ALTREP vector writer.
         Some(quote! {
-            fn rows_into_lazy_dataframe(rows: ::std::vec::Vec<Self>) -> ::core::result::Result<
-                ::miniextendr_api::BuiltDataFrame, ::miniextendr_api::DataFrameError,
-            > {
-                let rows = ::std::rc::Rc::new(rows);
-                let mut columns = ::miniextendr_api::NamedListBuilder::with_capacity(#capacity);
-                #tag
-                #(#projections)*
-                columns.into_data_frame()
+            impl ::miniextendr_api::into_r::LazySource<#row_name> for ::std::vec::Vec<#row_name> {
+                fn into_lazy_sexp(self) -> ::core::result::Result<
+                    ::miniextendr_api::SEXP, ::miniextendr_api::DataFrameError,
+                > {
+                    let rows = ::std::rc::Rc::new(self);
+                    let mut columns = ::miniextendr_api::NamedListBuilder::with_capacity(#capacity);
+                    #tag
+                    #(#projections)*
+                    ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(columns.into_data_frame()?))
+                }
             }
         })
     })();
 
     let datarow_convert_impl = quote! {
+        #lazy_writer
+
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
             for #row_name #ty_generics #where_clause
         {
-            #lazy_writer
-
             fn rows_into_dataframe(
                 rows: ::std::vec::Vec<Self>,
             ) -> ::core::result::Result<
