@@ -2,6 +2,10 @@
 //!
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
+mod map;
+pub use map::MapOutput;
+pub(crate) use map::map_source;
+
 use std::{
     marker::PhantomData,
     ops::{Bound, Range, RangeBounds},
@@ -150,7 +154,7 @@ impl<T> IntoR for RVector<T> {
 }
 
 impl<T> RVector<T> {
-    // Only for freshly allocated native vectors. The producer guarantees
+    // Only for fresh ordinary or ALTREP vectors. The producer guarantees
     // both the storage type and the number of slots.
     pub(crate) unsafe fn from_storage(x: SEXP, len: usize) -> Self {
         Self {

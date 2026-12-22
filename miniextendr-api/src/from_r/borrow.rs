@@ -698,9 +698,12 @@ unsafe fn visit_readable(
         if visit(x, path, borrow) {
             return true;
         }
-        // SAFETY: the argument roots every ordinary list's children.
+        // The argument roots ordinary list children and each map's private
+        // source sidecar. A map can read its input even with no buffer of its own.
         let x = unsafe { crate::rvector::unwrapped(x) };
-        if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {
+        if let Some(source) = unsafe { crate::rvector::map_source(x) } {
+            pending.push(source);
+        } else if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {
             pending.extend((0..x.xlength()).map(|i| x.vector_elt(i)));
         }
     }

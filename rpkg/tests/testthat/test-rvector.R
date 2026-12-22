@@ -150,3 +150,76 @@ test_that("pooled roots survive forced collections", {
   tryCatch(miniextendr:::gc_stress_rvector(), finally = gctorture(FALSE))
   succeed()
 })
+
+test_that("lazy maps compose, retain inputs and isolate R writes", {
+  scale <- miniextendr:::rvector_map
+  source <- miniextendr:::rarray_compact_matrix(500L, 500L, TRUE)
+  mapped <- scale(scale(source, 2), 3)
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(mapped))
+  expect_null(attributes(mapped))
+  expect_identical(mapped[[250000L]], 1500000)
+  expect_identical(miniextendr:::rvector_copy(mapped, 20L, 23L), c(126, 132, 138))
+  expect_false(miniextendr:::rarray_matrix_has_buffer(source))
+  x <- c(1, NA_real_, NaN, -4)
+  y <- scale(x, 2)
+  x[[1L]] <- 12
+  expect_identical(y[[1L]], 2)
+  alias <- y
+  y[[4L]] <- 8
+  expect_identical(alias, c(2, NA_real_, NaN, -8))
+  expect_identical(x[[4L]], -4)
+  expect_identical(miniextendr:::rvector_owned(y), c(2, NA_real_, NaN, 8))
+  expect_identical(scale(y, 3), c(6, NA_real_, NaN, 24))
+  expect_identical(scale(numeric(), 2), numeric())
+  path <- tempfile(fileext = ".rds")
+  saveRDS(list(alias, y), path)
+  expect_identical(readRDS(path), list(c(2, NA_real_, NaN, -8), c(2, NA_real_, NaN, 8)))
+})
+
+test_that("lazy maps preserve source conditions on scalar and region reads", {
+  for (read in list(function(x) miniextendr:::rvector_read(x, 7L),
+                    function(x) miniextendr:::rvector_copy(x, 5L, 10L))) {
+    source <- miniextendr:::rarray_region_matrix(FALSE, TRUE)
+    mapped <- miniextendr:::rvector_map(source, 2)
+    expect_identical(mapped[[1L]], 0)
+    err <- tryCatch(read(mapped), error = identity)
+    expect_s3_class(err, "matrix_provider_error")
+    expect_identical(err$offset, 7L)
+    expect_identical(miniextendr:::rvector_read(mapped, 7L), 14)
+    expect_identical(miniextendr:::rvector_owned(mapped), as.double(0:9) * 2)
+  }
+})
+
+test_that("mutable slices cannot alias a still-lazy map's source", {
+  source <- c(1, 2)
+  first <- miniextendr:::rvector_map(source, 3)
+  second <- miniextendr:::rvector_map(first, 4)
+  read <- miniextendr:::rvector_beside_slice
+  expect_error(read(second, source), "independent vectors")
+  expect_error(read(first, source), "independent vectors")
+  expect_identical(source, c(1, 2))
+  expect_identical(read(second, c(20, 40)), 12)
+})
+
+test_that("the GC can trace and collect cycles through mapped sources", {
+  observed <- new.env(parent = emptyenv())
+  observed$done <- FALSE
+  finalized <- function(x) observed$done <- TRUE
+  local({
+    link <- new.env(parent = emptyenv())
+    reg.finalizer(link, finalized)
+    x <- structure(c(2, 3), link = link)
+    link$mapped <- miniextendr:::rvector_map(x, 4)
+    gc()
+    expect_identical(link$mapped[[2L]], 12)
+    expect_false(observed$done)
+  })
+  gc()
+  gc()
+  expect_true(observed$done)
+})
+
+test_that("chained maps stay rooted during callbacks and materialization", {
+  skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_map()))
+})
