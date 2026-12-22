@@ -169,8 +169,9 @@ Three field tiers are supported in sidecar slots:
   `mut self: ExternalPtrMut<'_, Self>`) and calls `Self::f(&self)`, in an
   inherent impl or a trait (which also works over a trait-ABI object).
   The struct holds nothing that points back at its pointer, so a plain
-  `&self` method (a standard trait's included) and an ALTREP data-trait
-  callback can't reach the values (#1880). A value passed to
+  `&self` method cannot reach the values. On an ALTREP family derive, use
+  `#[altrep(reader = MyReader)]`, implement the data traits on `MyReader<'_>`,
+  and read `MyType::f(&self.owner)`. A value passed to
   `Sidecar::new` is pending until the struct is wrapped or the field is next
   accessed; `into_inner` reads the slots back as pending values, and
   `ExternalPtr::clone` shares the slot values as R objects. Main thread only.

@@ -947,9 +947,9 @@ this UFCS form in Rust. Default trait bodies follow the same rule.
 
 A standard trait with a fixed `&self` signature, such as `Display`, still needs
 an explicit local adapter carrying the view, or an inherent method with a
-view receiver (#1880). High-level ALTREP data traits also receive only
-`&T`. ALTREP low-level callbacks can recover the owner explicitly with
-`altrep_data1_as_unchecked::<Self>(x)` and call `Self::keys(&owner)`. See
+view receiver. With a family ALTREP derive, `#[altrep(reader = MyReader)]`
+gives `MyReader<'_>` a callback-scoped `self.owner`. Implement the data traits
+on that reader and call `MyType::keys(&self.owner)`. See
 [Sidecars in callbacks](ALTREP.md#sidecars-in-callbacks).
 
 How the value moves:
