@@ -294,3 +294,52 @@ test_that("nested zip inputs and shaped output survive forced collection", {
   skip_gc_stress_if_disabled()
   expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_zip()))
 })
+
+test_that("nullable maps distinguish absent vectors, empty vectors and missing slots", {
+  id <- miniextendr:::rvector_nullable_id
+  expect_null(id(NULL))
+  expect_identical(id(integer()), numeric())
+  expect_identical(id(NA_integer_), NA_real_)
+  expect_identical(id(c(1L, NA, 3L)), c(1, NA, 3))
+  x <- id(c(-2147483648, NA, 7))
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  y <- id(x)
+  x[[1L]] <- 12
+  expect_identical(y, c(-2147483648, NA, 7))
+  expect_identical(id(x), c(12, NA, 7))
+  expect_identical(unserialize(serialize(y, NULL)), c(-2147483648, NA, 7))
+  expect_error(id("1"))
+})
+
+test_that("a lazy integer conversion only validates the requested region", {
+  source <- rep(1, 600)
+  source[c(300, 305)] <- c(1.5, NaN)
+  x <- miniextendr:::rvector_nullable_id(source)
+  expect_identical(x[[600L]], 1)
+  expect_error(x[[300L]], "element 300")
+  expect_error(miniextendr:::rvector_copy(x, 290L, 310L), "300.*305")
+  expect_identical(miniextendr:::rvector_copy(x, 305L, 307L), c(1, 1))
+})
+
+test_that("nullable operators preserve NaN, propagate NA and respect array shape", {
+  add <- miniextendr:::rvector_nullable_sum
+  roots <- miniextendr:::rvector_nullable_sqrt
+  x <- c(4, NA, NaN, 16)
+  expect_identical(roots(x), c(2, NA, NaN, 4))
+  expect_identical(add(roots(x), 2), c(4, NA, NaN, 6))
+  expect_identical(add(2, roots(x)), c(4, NA, NaN, 6))
+  expect_identical(add(x, NA_real_), rep(NA_real_, 4))
+  expect_identical(add(x, c(NA, 1, 1, 2)), c(NA, NA, NaN, 18))
+  expect_error(add(x, c(1, 2)), "equal lengths or a scalar")
+  matrix_roots <- miniextendr:::rmatrix_nullable_sqrt
+  expect_null(matrix_roots(NULL))
+  expect_error(matrix_roots(x))
+  m <- matrix(x, 2L, dimnames = list(c("a", "b"), c("x", "y")))
+  expect_identical(matrix_roots(m), sqrt(m))
+  expect_identical(matrix_roots(matrix(numeric(), 0L, 2L)), matrix(numeric(), 0L, 2L))
+})
+
+test_that("nullable sources survive GC through a widened intermediate", {
+  skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(miniextendr:::gc_stress_nullable_map()))
+})

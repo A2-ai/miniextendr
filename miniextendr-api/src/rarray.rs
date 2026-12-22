@@ -281,6 +281,24 @@ impl<T: RVectorElement, const N: usize> TryFromSexp for RArray<T, N> {
     }
 }
 
+impl<T: RVectorElement, const N: usize> TryFromSexp for Option<RArray<T, N>> {
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> = RArray::<T, N>::NATIVE_BORROW;
+    crate::owned_sexp!();
+    fn try_from_sexp(x: SEXP) -> Result<Self, SexpError> {
+        Option::<RVector<T>>::try_from_sexp(x)?
+            .map(|v| v.array())
+            .transpose()
+    }
+}
+
+impl<T, const N: usize> crate::newtype::IntoROptionElement for RArray<T, N> {
+    type Repr = crate::Nullable<Self>;
+    fn option_repr(value: Option<Self>) -> Self::Repr {
+        crate::Nullable(value)
+    }
+}
+
 impl<T, const N: usize> IntoR for RArray<T, N> {
     type Error = std::convert::Infallible;
     const OUTLIVES_CALL: bool = RVector::<T>::OUTLIVES_CALL;
@@ -549,8 +567,8 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
 
 // region: Allocation
 
-impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
-    /// Map native slots lazily, preserving shape and axis labels, not class
+impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
+    /// Map native or nullable slots lazily, preserving shape and axis labels, not class
     /// or other attributes. See [`RVector::map`] for the closure contract.
     pub fn map<U: crate::rvector::MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RArray<U, N> {
         self.shaped_map(self.values.map(f))
@@ -559,7 +577,7 @@ impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
     /// Pair identical shapes by position. Output labels come from `self`;
     /// names do not align or reorder values. Use [`RVector::zip_map`] on
     /// [`Self::values`] for flat pairing and scalar broadcasting.
-    pub fn zip_map<V: RNativeType + RVectorElement, U: crate::rvector::MapOutput>(
+    pub fn zip_map<V: crate::rvector::MapInput, U: crate::rvector::MapOutput>(
         &self,
         other: &RArray<V, N>,
         f: impl Fn(T, V) -> U + 'static,
@@ -597,7 +615,9 @@ impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
             dims: self.dims,
         }
     }
+}
 
+impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
     /// Generate a rooted, ordinary R array directly in column-major order.
     /// The first zero-based coordinate varies fastest. A zero axis means no
     /// calls. Invalid dimensions are rejected before the generator runs.
