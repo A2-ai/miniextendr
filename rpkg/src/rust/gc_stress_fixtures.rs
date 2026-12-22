@@ -7514,6 +7514,41 @@ pub fn gc_stress_rvector_map() {
     assert_eq!(result.try_to_vec().unwrap(), [11.0, 3.0, 5.0, 7.0]);
 }
 
+/// Force collections from both inputs and the combining closure, including
+/// after the original handles and the first result have gone away.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_zip() {
+    use miniextendr_api::{RMatrix, RNativeType};
+    let x = RMatrix::from_fn([2, 2], |[i, _]| i32::try_from(i).unwrap()).unwrap();
+    let y = RMatrix::from_fn([2, 2], |[_, j]| if j == 0 { 0.5 } else { 1.5 }).unwrap();
+    let sum = x
+        .map(|v| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            v
+        })
+        .zip_map(
+            &y.map(|v| {
+                unsafe { miniextendr_api::sys::R_gc() };
+                v
+            }),
+            |a, b| {
+                unsafe { miniextendr_api::sys::R_gc() };
+                f64::from(a) + b
+            },
+        )
+        .unwrap();
+    let result = sum.map(|v| 2.0 * v);
+    drop((x, y, sum));
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(result.get([1, 1]).unwrap(), 5.0);
+    assert_eq!(result.values().try_to_vec().unwrap(), [1.0, 3.0, 3.0, 5.0]);
+    unsafe {
+        *f64::dataptr_mut(result.as_sexp()) = 13.0;
+        miniextendr_api::sys::R_gc();
+    }
+    assert_eq!(result.get([0, 0]).unwrap(), 13.0);
+}
+
 /// The selected list child must survive independent of the parent and of
 /// the first clone of the vector handle, including during ALTREP reads.
 #[miniextendr(noexport)]

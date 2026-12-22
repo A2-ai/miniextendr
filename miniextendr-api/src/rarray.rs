@@ -550,6 +550,54 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
 // region: Allocation
 
 impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
+    /// Map native slots lazily, preserving shape and axis labels, not class
+    /// or other attributes. See [`RVector::map`] for the closure contract.
+    pub fn map<U: crate::rvector::MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RArray<U, N> {
+        self.shaped_map(self.values.map(f))
+    }
+
+    /// Pair identical shapes by position. Output labels come from `self`;
+    /// names do not align or reorder values. Use [`RVector::zip_map`] on
+    /// [`Self::values`] for flat pairing and scalar broadcasting.
+    pub fn zip_map<V: RNativeType + RVectorElement, U: crate::rvector::MapOutput>(
+        &self,
+        other: &RArray<V, N>,
+        f: impl Fn(T, V) -> U + 'static,
+    ) -> Result<RArray<U, N>, SexpError> {
+        if self.dims != other.dims {
+            return Err(format!(
+                "zip_map requires equal dimensions, got {:?} and {:?}",
+                self.dims, other.dims
+            )
+            .into());
+        }
+        Ok(self.shaped_map(self.values.zip_map(&other.values, f)?))
+    }
+
+    // Only attach metadata to a fresh map. Reuse the validated dimensions
+    // instead of reconstructing them, including the bare rank-one case.
+    fn shaped_map<U>(&self, values: RVector<U>) -> RArray<U, N> {
+        let src = self.as_sexp();
+        let dst = values.as_sexp();
+        let dim = src.get_dim();
+        if dim.is_nil() {
+            let names = src.get_names();
+            if !names.is_nil() {
+                dst.set_names(names);
+            }
+        } else {
+            dst.set_dim(dim);
+            let names = src.get_dimnames();
+            if !names.is_nil() {
+                dst.set_dimnames(names);
+            }
+        }
+        RArray {
+            values,
+            dims: self.dims,
+        }
+    }
+
     /// Generate a rooted, ordinary R array directly in column-major order.
     /// The first zero-based coordinate varies fastest. A zero axis means no
     /// calls. Invalid dimensions are rejected before the generator runs.

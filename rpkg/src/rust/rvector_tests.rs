@@ -34,6 +34,11 @@ pub fn rvector_map(x: RVector<f64>, scale: f64) -> RVector<f64> {
 }
 
 #[miniextendr(noexport)]
+pub fn rvector_zip_sub(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    x.zip_map(&y, |a, b| a - b)
+}
+
+#[miniextendr(noexport)]
 pub fn rvector_return(x: RVector<i32>) -> RVector<i32> {
     x
 }

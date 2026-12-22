@@ -223,3 +223,74 @@ test_that("chained maps stay rooted during callbacks and materialization", {
   skip_gc_stress_if_disabled()
   expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_map()))
 })
+
+test_that("lazy zip pairs by position and only broadcasts scalars", {
+  sub <- miniextendr:::rvector_zip_sub
+  x <- c(a = 10, b = 20, c = NA_real_, d = NaN)
+  y <- c(1, 2, 3, 4)
+  z <- sub(x, y)
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(z))
+  expect_null(attributes(z))
+  x[1L] <- 100
+  y[2L] <- 200
+  alias <- z
+  z[1L] <- 0
+  expect_identical(alias, c(9, 18, NA_real_, NaN))
+  expect_identical(z, c(0, 18, NA_real_, NaN))
+  expect_identical(sub(10, alias), c(1, -8, NA_real_, NaN))
+  expect_identical(sub(z, 8), c(-8, 10, NA_real_, NaN))
+  expect_identical(sub(numeric(), 1), numeric())
+  expect_identical(sub(1, numeric()), numeric())
+  expect_error(sub(x, c(1, 2)), "equal lengths or a scalar.*4 and 2")
+  path <- tempfile(fileext = ".rds")
+  saveRDS(list(z, alias), path)
+  expect_identical(readRDS(path), list(c(0, 18, NA_real_, NaN), c(9, 18, NA_real_, NaN)))
+})
+
+test_that("both zip operands participate in mutable borrow checks", {
+  x <- c(4, 8)
+  y <- c(1, 2)
+  z <- miniextendr:::rvector_zip_sub(x, miniextendr:::rvector_map(y, 2))
+  read <- miniextendr:::rvector_beside_slice
+  expect_error(read(z, x), "independent vectors")
+  expect_error(read(z, y), "independent vectors")
+  expect_identical(x, c(4, 8))
+  expect_identical(y, c(1, 2))
+  expect_identical(read(z, c(10, 11)), 2)
+})
+
+test_that("a failing second provider preserves its condition and can be retried", {
+  for (read in list(function(z) miniextendr:::rvector_read(z, 7L),
+                    function(z) miniextendr:::rvector_copy(z, 5L, 10L))) {
+    right <- miniextendr:::rarray_region_matrix(FALSE, TRUE)
+    z <- miniextendr:::rvector_zip_sub(rep(10, 10), right)
+    expect_identical(z[[1L]], 10)
+    err <- tryCatch(read(z), error = identity)
+    expect_s3_class(err, "matrix_provider_error")
+    expect_identical(err$offset, 7L)
+    expect_identical(miniextendr:::rvector_copy(z, 5L, 10L), as.double(5:1))
+  }
+})
+
+test_that("R collects a cycle through the second zip operand", {
+  observed <- new.env(parent = emptyenv())
+  observed$done <- FALSE
+  finalized <- function(x) observed$done <- TRUE
+  local({
+    link <- new.env(parent = emptyenv())
+    reg.finalizer(link, finalized)
+    x <- structure(c(2, 3), link = link)
+    link$mapped <- miniextendr:::rvector_zip_sub(10, x)
+    gc()
+    expect_identical(link$mapped[[2L]], 7)
+    expect_false(observed$done)
+  })
+  gc()
+  gc()
+  expect_true(observed$done)
+})
+
+test_that("nested zip inputs and shaped output survive forced collection", {
+  skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_zip()))
+})

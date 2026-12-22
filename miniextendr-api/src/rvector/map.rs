@@ -1,13 +1,13 @@
 //! One ALTREP class per output family. The function is erased once at construction,
 //! not per element, and never holds the input root: R traces the source sidecar.
-use super::{RVector, RVectorElement, for_each_block};
+use super::{BLOCK, RVector, RVectorElement, copy_range, for_each_block};
 use crate::altrep::RegisterAltrep;
 use crate::altrep_data::AltrepRead;
 use crate::altrep_data::{
     AltComplexData, AltIntegerData, AltLogicalData, AltRawData, AltRealData, AltrepLen, Logical,
 };
 use crate::externalptr::Sidecar;
-use crate::{IntoR, RLogical, RNativeType, Rcomplex, SEXP, SexpExt};
+use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
 use std::rc::Rc;
 
 impl<T: RNativeType + RVectorElement> RVector<T> {
@@ -26,16 +26,112 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     /// }
     /// ```
     pub fn map<U: MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RVector<U> {
-        U::mapped(self, f)
+        // SAFETY: the source is rooted by self and has T slots. Only the
+        // private callback reads it, through the R-traced sidecar.
+        unsafe {
+            U::mapped(self.as_sexp(), self.len(), move |x, start, dst| {
+                let mut slots = dst.iter_mut();
+                Source(x).visit::<T>(start, slots.len(), |_, block| {
+                    for (&value, slot) in block.iter().zip(&mut slots) {
+                        *slot = U::encode(f(value));
+                    }
+                });
+            })
+        }
+    }
+
+    /// Combine native slots lazily. Equal lengths pair by index. A length-one
+    /// input broadcasts to the other length (including zero); other unequal
+    /// lengths are errors. No truncation or partial recycling. Like [`Self::map`],
+    /// the result is unnamed and `f` must be replayable and handle NA itself.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// fn add(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    ///     x.zip_map(&y, |a, b| a + b)
+    /// }
+    /// ```
+    pub fn zip_map<V: RNativeType + RVectorElement, U: MapOutput>(
+        &self,
+        other: &RVector<V>,
+        f: impl Fn(T, V) -> U + 'static,
+    ) -> Result<RVector<U>, SexpError> {
+        let len = match (self.len(), other.len()) {
+            (1, n) | (n, 1) => n,
+            (n, m) if n == m => n,
+            (n, m) => {
+                return Err(
+                    format!("zip_map requires equal lengths or a scalar, got {n} and {m}").into(),
+                );
+            }
+        };
+        let left_scalar = self.len() == 1;
+        let right_scalar = other.len() == 1;
+        // Both R inputs are rooted. Keep their pair in one ordinary list so
+        // GC and mutable-borrow preflight see both edges, including shared DAGs.
+        let pair = unsafe {
+            OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
+                SEXP::alloc_list(2)
+            })?)
+        };
+        pair.get().set_vector_elt(0, self.as_sexp());
+        pair.get().set_vector_elt(1, other.as_sexp());
+        let fill = move |pair: SEXP, start: usize, dst: &mut [U::Slot]| {
+            let x = Source(pair.vector_elt(0));
+            let y = Source(pair.vector_elt(1));
+            if dst.len() == 1 {
+                dst[0] = U::encode(f(
+                    x.one(if left_scalar { 0 } else { start }),
+                    y.one(if right_scalar { 0 } else { start }),
+                ));
+            } else if left_scalar {
+                let a = x.one(0);
+                y.visit::<V>(start, dst.len(), |offset, block| {
+                    for (&b, slot) in block.iter().zip(&mut dst[offset..]) {
+                        *slot = U::encode(f(a, b));
+                    }
+                });
+            } else if right_scalar {
+                let b = y.one(0);
+                x.visit::<T>(start, dst.len(), |offset, block| {
+                    for (&a, slot) in block.iter().zip(&mut dst[offset..]) {
+                        *slot = U::encode(f(a, b));
+                    }
+                });
+            } else {
+                let mut rhs = [V::R_NA; BLOCK];
+                x.visit::<T>(start, dst.len(), |offset, block| {
+                    // SAFETY: both sources have the admitted length. The
+                    // first visit bounds each chunk by BLOCK; rhs is private.
+                    unsafe { copy_range(y.0, start + offset, rhs.as_mut_ptr(), block.len()) }
+                        .unwrap_or_else(|e| panic!("{e}"));
+                    for ((&a, &b), slot) in block.iter().zip(&rhs).zip(&mut dst[offset..]) {
+                        *slot = U::encode(f(a, b));
+                    }
+                });
+            }
+        };
+        // SAFETY: pair stays rooted until the sidecar adopts it; the private
+        // fill only accesses the two fixed, typed entries above.
+        Ok(unsafe { U::mapped(pair.get(), len, fill) })
     }
 }
 
-/// The five native output types of [`RVector::map`].
-pub trait MapOutput: RNativeType + RVectorElement {
-    #[doc(hidden)]
-    fn mapped<T: RNativeType + RVectorElement>(
-        source: &RVector<T>,
-        f: impl Fn(T) -> Self + 'static,
+/// The five native output types of [`RVector::map`] and [`RVector::zip_map`].
+pub trait MapOutput: RNativeType + RVectorElement + Family {}
+
+// Not re-exported. In particular, shape attachment relies on every output
+// family creating a fresh, unpublished ALTREP, never an alias of an input.
+pub trait Family: Sized {
+    type Slot: RNativeType;
+    fn encode(value: Self) -> Self::Slot;
+    /// # Safety
+    /// `source` is rooted through construction. The fill closure may access
+    /// it only while the bridge holds the owner and only at admitted indices.
+    unsafe fn mapped(
+        source: SEXP,
+        len: usize,
+        fill: impl Fn(SEXP, usize, &mut [Self::Slot]) + 'static,
     ) -> RVector<Self>;
 }
 
@@ -44,6 +140,37 @@ pub trait MapOutput: RNativeType + RVectorElement {
 // constructor and rooted by the reader. Never return it to package code.
 #[derive(Clone)]
 struct Source(SEXP);
+
+impl Source {
+    fn one<T: RNativeType>(&self, i: usize) -> T {
+        let x = self.0;
+        let read = || {
+            assert!(i < x.len(), "vector shortened after admission");
+            T::elt(x, isize::try_from(i).expect("index below XLENGTH"))
+        };
+        if x.is_altrep() {
+            // SAFETY: the reader roots x; the callback holds no Rust resources.
+            unsafe { crate::unwind_protect::call_r_callback(read) }
+                .unwrap_or_else(|e| panic!("{e}"))
+        } else {
+            read()
+        }
+    }
+
+    fn visit<T: RNativeType>(&self, start: usize, n: usize, mut visit: impl FnMut(usize, &[T])) {
+        if n == 1 {
+            visit(0, &[self.one(start)]);
+            return;
+        }
+        let mut offset = 0;
+        for_each_block::<T>(self.0, start..start + n, |block| {
+            visit(offset, block);
+            offset += block.len();
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
 
 impl IntoR for Source {
     type Error = std::convert::Infallible;
@@ -111,41 +238,15 @@ macro_rules! mapped {
             }
         }
 
-        impl MapOutput for $out {
-            fn mapped<T: RNativeType + RVectorElement>(
-                source: &RVector<T>,
-                f: impl Fn(T) -> Self + 'static,
-            ) -> RVector<Self> {
-                let len = source.len();
+        impl MapOutput for $out {}
+        impl Family for $out {
+            type Slot = $slot;
+            fn encode(value: Self) -> $slot { ($encode)(value) }
+            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fn(SEXP, usize, &mut [$slot]) + 'static) -> RVector<Self> {
                 let mapped = $class {
-                    source: Sidecar::new(Source(source.as_sexp())),
+                    source: Sidecar::new(Source(source)),
                     len,
-                    fill: Rc::new(move |x, start, dst| {
-                        if dst.len() == 1 {
-                            let read = || {
-                                assert!(start < x.len(), "vector shortened after admission");
-                                T::elt(x, isize::try_from(start).expect("index below XLENGTH"))
-                            };
-                            // As for RVector::get, a foreign provider may signal
-                            // through R. The sidecar roots x across both calls.
-                            let value = if x.is_altrep() {
-                                unsafe { crate::unwind_protect::call_r_callback(read) }
-                                    .unwrap_or_else(|e| panic!("{e}"))
-                            } else { read() };
-                            dst[0] = ($encode)(f(value));
-                            return;
-                        }
-                        let end = start + dst.len();
-                        let mut slots = dst.iter_mut();
-                        // The sidecar keeps the typed input alive for the entire read.
-                        for_each_block::<T>(x, start..end, |block| {
-                            for (&value, slot) in block.iter().zip(&mut slots) {
-                                *slot = ($encode)(f(value));
-                            }
-                            Ok(())
-                        })
-                        .unwrap_or_else(|e| panic!("{e}"));
-                    }),
+                    fill: Rc::new(fill),
                 };
                 // SAFETY: the family fixes the slot type and length never changes.
                 unsafe { RVector::from_storage(mapped.into_sexp(), len) }
