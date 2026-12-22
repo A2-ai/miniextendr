@@ -50,6 +50,7 @@ macro_rules! impl_native_deque {
             }
         }
         impl $family for VecDeque<$elem> {
+            numeric_summaries!($family, (s => s.iter().copied()));
             fn elt(&self, i: usize) -> $elem {
                 self[i]
             }

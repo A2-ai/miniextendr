@@ -687,6 +687,7 @@ where
     T::Element: AltrepElement<Family = family::Integer>,
 {
     slice_region!(i32);
+    numeric_summaries!(AltIntegerData, slice);
 
     fn elt(&self, i: usize) -> i32 {
         self.with_slice(|values| values.get(i))
@@ -703,6 +704,7 @@ where
     T::Element: AltrepElement<Family = family::Real>,
 {
     slice_region!(f64);
+    numeric_summaries!(AltRealData, slice);
 
     fn elt(&self, i: usize) -> f64 {
         self.with_slice(|values| values.get(i))

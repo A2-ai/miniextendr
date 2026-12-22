@@ -34,6 +34,8 @@
 //! they auto-implement `AltrepLen` and the matching `Alt*Data` trait, and can
 //! optionally call the low-level `impl_alt*_from_data!` helpers.
 
+#[macro_use]
+mod summary;
 mod buffer;
 mod builtins;
 mod core;

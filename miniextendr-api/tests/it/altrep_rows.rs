@@ -262,3 +262,35 @@ fn lazy_writer_preserves_transforms_and_tuple_positions() {
         assert!(y.get().vector_elt(0).real_elt(0).is_na());
     });
 }
+
+#[test]
+fn numeric_summaries_do_not_materialize_projected_columns() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let rows = Rc::new(
+            (0..2048)
+                .map(|i| (i, f64::from(i), Some(i), Some(i32::MIN)))
+                .collect::<Vec<_>>(),
+        );
+        let mut columns = NamedListBuilder::new();
+        columns.push_field("ints", &rows, |row| &row.0);
+        columns.push_field("reals", &rows, |row| &row.1);
+        columns.push_field("optional", &rows, |row| &row.2);
+        columns.push_field("wide", &rows, |row| &row.3);
+        let df = columns.into_data_frame().unwrap();
+        let env = OwnedProtect::new(RCall::new("new.env").eval_base().unwrap());
+        sys::Rf_defineVar(sys::Rf_install(c"d".as_ptr()), df.as_sexp(), env.get());
+        r_eval_str(
+            "for (x in d) stopifnot(!anyNA(x), !is.unsorted(x),
+            identical(min(x), x[[1]]), identical(max(x), x[[2048]]),
+            sum(x) == if (x[[1]] == 0) 2096128 else -2147483648 * 2048)",
+            env.get(),
+        )
+        .unwrap();
+        for name in ["ints", "optional"] {
+            assert!(sys::INTEGER_OR_NULL(df.column_raw(name).unwrap()).is_null());
+        }
+        for name in ["reals", "wide"] {
+            assert!(sys::REAL_OR_NULL(df.column_raw(name).unwrap()).is_null());
+        }
+    });
+}

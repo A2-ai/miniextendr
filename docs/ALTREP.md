@@ -534,6 +534,25 @@ R vector and roots it in data2. Subsequent element, region, length, reduction
 and serialization paths must agree with that cache. This is a framework
 contract, not an R default; see [Bridge cache contract](#bridge-cache-contract).
 
+### Numeric summaries without a full buffer
+
+Use ordinary R calls on integer and double ALTREPs. For a projected numeric
+column, `min(x)`, `max(x)`, integer `sum(x)` and the hints used by `anyNA(x)`
+and `is.unsorted(x)` can scan the column under one owner borrow. They don't
+request a flat pointer, read sibling fields, or save a result for later calls.
+The same scans work on native buffers and split deques. A direct write changes
+what the next scan sees. Once R can write to a separate cache, the bridge
+instead lets R read the current values there.
+
+These are shortcuts, not promises of constant time. R can scan again when a
+hint cannot answer the question, for example for strict ordering or when
+missing values are present. Both `NA_real_` and `NaN` count as missing.
+`min` and `max` leave empty results to R for the usual warnings. For stored
+doubles, `sum` uses R's own accumulator (which can have more precision than a
+Rust `f64`); it can read a projected column in bounded regions. A custom
+provider or arithmetic sequence can still supply a specialized `Sum` method.
+
+
 ### Containers, ownership, and views
 
 | Rust representation | Suitable R exposure | Required ownership rule |
