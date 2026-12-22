@@ -563,7 +563,7 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
         target,
         generics,
         &quote!(::miniextendr_api::factor::factor_array_from_sexp),
-        &quote!(::miniextendr_api::factor::factor_elements_into_sexp),
+        &quote!(<Self as ::miniextendr_api::factor::UnitEnumFactor>::write_factor_column),
     );
     let option_element = crate::newtype_derive::option_element_impl(
         target,

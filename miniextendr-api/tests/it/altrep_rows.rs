@@ -95,3 +95,97 @@ fn optional_integer_fields_keep_explicit_min_and_na_distinct() {
         assert_eq!(x.try_to_vec().unwrap(), [Some(i32::MIN), None]);
     });
 }
+
+#[derive(miniextendr_api::DataFrameRow)]
+enum Band {
+    Low,
+    High,
+}
+
+#[derive(miniextendr_api::DataFrameRow)]
+#[dataframe(tag = "source")]
+struct Reading {
+    #[dataframe(rename = "record.id")]
+    id: i32,
+    score: Option<i32>,
+    label: Option<String>,
+    pair: [f64; 2],
+    #[dataframe(as_factor)]
+    band: Option<Band>,
+    #[dataframe(skip)]
+    _skip: usize,
+}
+
+#[test]
+fn derive_projects_rows_and_preserves_the_eager_schema() {
+    use miniextendr_api::{IntoDataFrame, IntoR, Lazy};
+    let records = || {
+        vec![
+            Reading {
+                id: 1,
+                score: Some(i32::MIN),
+                label: None,
+                pair: [1., 2.],
+                band: Some(Band::High),
+                _skip: 99,
+            },
+            Reading {
+                id: 2,
+                score: None,
+                label: Some("β".into()),
+                pair: [3., 4.],
+                band: None,
+                _skip: 88,
+            },
+        ]
+    };
+    r_test_utils::with_r_thread(move || unsafe {
+        for empty in [true, false] {
+            let rows = || if empty { Vec::new() } else { records() };
+            let expected = rows().into_dataframe().unwrap();
+            let actual = OwnedProtect::new(Lazy::new(rows()).try_into_sexp().unwrap());
+            let x = actual.get();
+            assert!(!x.is_altrep());
+            assert_eq!(x.len(), 7);
+            for i in 1..x.xlength() {
+                assert!(x.vector_elt(i).is_altrep());
+            }
+            assert!(sys::INTEGER_OR_NULL(x.vector_elt(1)).is_null());
+            let env = OwnedProtect::new(RCall::new("new.env").eval_base().unwrap());
+            sys::Rf_defineVar(sys::Rf_install(c"x".as_ptr()), x, env.get());
+            sys::Rf_defineVar(
+                sys::Rf_install(c"y".as_ptr()),
+                expected.as_sexp(),
+                env.get(),
+            );
+            r_eval_str(
+                "stopifnot(identical(x,y), identical(unserialize(serialize(x,NULL)), y))",
+                env.get(),
+            )
+            .unwrap();
+            if !empty {
+                r_eval_str("z <- x; z$record.id[1] <- 9L; z$band[1] <- 'Low'; stopifnot(identical(x,y),z$band[1]=='Low')",env.get()).unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn lazy_writer_preserves_transforms_and_tuple_positions() {
+    use miniextendr_api::{DataFrameRow, IntoR, IsNA, Lazy};
+    #[derive(DataFrameRow)]
+    struct Pair(#[dataframe(rename = "first")] i32, bool);
+    #[derive(DataFrameRow)]
+    #[dataframe(nan_as_na)]
+    struct Nan {
+        value: f64,
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(Lazy::new(vec![Pair(3, true)]).into_sexp_unchecked());
+        assert!(x.get().vector_elt(0).is_altrep());
+        assert_eq!(x.get().vector_elt(0).integer_elt(0), 3);
+        assert_eq!(x.get().get_names().string_elt_str(0), Some("first"));
+        let y = OwnedProtect::new(Lazy::new(vec![Nan { value: f64::NAN }]).into_sexp());
+        assert!(y.get().vector_elt(0).real_elt(0).is_na());
+    });
+}

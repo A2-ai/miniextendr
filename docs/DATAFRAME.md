@@ -46,6 +46,43 @@ finish; its zero-column frame is identical to `data.frame()`.
 
 ### Lazy fields from one row allocation
 
+Return `Lazy<Vec<Row>>` to use the schema from `#[derive(DataFrameRow)]`.
+The result is an ordinary R `data.frame`, not a list subclass. Its columns
+share one row allocation. No row or field is cloned by the projection.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrameRow, Lazy, miniextendr};
+
+#[derive(DataFrameRow)]
+pub struct Reading {
+    #[dataframe(rename = "record.id")]
+    id: i32,
+    label: Option<String>,
+    value: f64,
+}
+
+#[miniextendr]
+pub fn readings(n: i32) -> Lazy<Vec<Reading>> {
+    Lazy::new((0..n).map(|id| Reading {
+        id, label: None, value: f64::from(id),
+    }).collect())
+}
+```
+
+`Lazy::new` takes ownership without reading the rows. On return, non-generic
+structs and tuples with `i32`, `f64`, `bool`, `String`, their optional forms,
+raw `u8`, `as_factor` fields or supported fixed arrays can project columns.
+Renames, skipped fields, fixed-array names and tag order follow the eager
+writer. The constant tag is an ordinary column. An `Option<i32>` projection
+still scans for the integer NA sentinel, as described below.
+
+If a field requires a transformation such as `nan_as_na`, a list column,
+flattening or dynamic expansion, the **whole frame** uses the existing eager
+writer. Generic rows and enum rows also use that writer. The schema never
+changes just because a caller requests lazy evaluation. Use `Altrep` for an
+explicit vector return and `IntoDataFrame` for an eager, rooted frame.
+
 Use `push_field` when the data already lives in a `Vec<Row>` and R might
 read only some fields. Use `Rc::new(rows)` to preserve an existing `Vec`
 allocation, or pass an existing `Rc<[Row]>` directly. The result is a normal

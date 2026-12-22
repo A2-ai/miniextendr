@@ -3,7 +3,7 @@
 //! Wrapping a value in `Altrep(value)` opts into ALTREP representation
 //! instead of eager copy when returned from a `#[miniextendr]` function.
 //!
-//! `Lazy<T>` is a type alias for `Altrep<T>` — use whichever reads better.
+//! `Lazy<T>` also handles rows: the frame is ordinary, its columns can be ALTREP.
 //!
 //! # Tradeoff
 //!
@@ -86,16 +86,71 @@ use crate::into_r::{IntoR, IntoRAltrep};
 #[repr(transparent)]
 pub struct Altrep<T: ?Sized>(pub T);
 
-/// An alternative name for [`struct@Altrep`] when a return type should emphasize
-/// that R can read the elements on demand.
+/// Defer conversion of vector elements or the fields of a data frame.
+///
+/// `Lazy::new` only takes ownership. On return to R, a vector uses its
+/// [`Altrep`] conversion. A `Vec<Row>` derived with `DataFrameRow` becomes
+/// an ordinary frame over shared rows when the schema permits projection.
+/// Otherwise it uses the normal frame writer, preserving the schema.
 ///
 /// ```
-/// use miniextendr_api::Lazy;
-///
-/// let result: Lazy<Vec<f64>> = Lazy::new(vec![2.0, 3.0]);
-/// assert_eq!(result.into_inner(), [2.0, 3.0]);
+/// use miniextendr_api::{DataFrameRow, Lazy};
+/// #[derive(DataFrameRow)]
+/// struct Reading { id: i32, label: Option<String> }
+/// let rows = Lazy::new(vec![Reading { id: 1, label: None }]);
+/// assert_eq!(rows.into_inner()[0].id, 1);
 /// ```
-pub type Lazy<T> = Altrep<T>;
+#[derive(Clone, Copy)]
+pub struct Lazy<T> {
+    value: T,
+    convert: fn(T) -> Result<crate::SEXP, crate::DataFrameError>,
+}
+
+// Rust cannot prove that a Vec of rows isn't also a registered ALTREP
+// vector. Infer the disjoint writer at construction. The returned marker
+// carries one function pointer per result, not a vtable or per-row dispatch.
+#[doc(hidden)]
+pub trait LazySource<Kind> {
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError>;
+}
+
+impl<T: IntoRAltrep> LazySource<crate::altrep_sexp::AltrepSexp> for T {
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
+        Ok(self.into_sexp_altrep())
+    }
+}
+
+impl<Row: crate::dataframe::DataFrameRowConvert> LazySource<crate::BuiltDataFrame> for Vec<Row> {
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
+        Ok(Row::rows_into_lazy_dataframe(self)?.into_sexp())
+    }
+}
+
+impl<T> Lazy<T> {
+    /// Choose the conversion without allocating an R object or reading a field.
+    pub fn new<Kind>(value: T) -> Self
+    where
+        T: LazySource<Kind>,
+    {
+        Self {
+            value,
+            convert: T::into_lazy_sexp,
+        }
+    }
+
+    /// Recover the original Rust value without conversion.
+    pub fn into_inner(self) -> T {
+        self.value
+    }
+}
+
+impl<T> IntoR for Lazy<T> {
+    type Error = crate::DataFrameError;
+
+    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+        (self.convert)(self.value)
+    }
+}
 
 impl<T> Altrep<T> {
     /// Create a new ALTREP marker wrapper.
