@@ -9,6 +9,8 @@ struct RootedViews {
     pub optional: Sidecar<Option<List>>,
     #[r_data]
     pub frame: Sidecar<DataFrame>,
+    #[r_data]
+    pub owned: DataFrame,
 }
 
 fn main() {}

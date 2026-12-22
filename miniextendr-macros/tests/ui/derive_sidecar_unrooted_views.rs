@@ -1,4 +1,4 @@
-use miniextendr_api::{DataFrame, ExternalPtr, List};
+use miniextendr_api::{ExternalPtr, List};
 
 #[derive(ExternalPtr)]
 struct Bare {
@@ -10,12 +10,6 @@ struct Bare {
 struct Optional {
     #[r_data]
     pub value: Option<List>,
-}
-
-#[derive(ExternalPtr)]
-struct Frame {
-    #[r_data]
-    pub value: DataFrame,
 }
 
 #[derive(ExternalPtr)]

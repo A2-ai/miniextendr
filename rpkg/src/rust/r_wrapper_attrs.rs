@@ -1,6 +1,6 @@
 //! Tests for `r_name`, `r_entry`, `r_post_checks`, and `r_on_exit` attributes.
 
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::dots::Dots;
 use miniextendr_api::list::NamedList;
 use miniextendr_api::{ExternalPtr, SEXP, miniextendr};
@@ -29,7 +29,7 @@ pub fn is_widget(x: i32) -> bool {
 /// @param ... Unused.
 /// @exportS3Method tibble::as_tibble
 #[miniextendr(r_name = "as_tibble.mx_delayed_rows")]
-pub fn as_tibble_mx_delayed_rows(x: NamedList, _dots: &Dots) -> BuiltDataFrame {
+pub fn as_tibble_mx_delayed_rows(x: NamedList, _dots: &Dots) -> DataFrame {
     x.as_data_frame().unwrap_or_else(|e| panic!("{e}"))
 }
 

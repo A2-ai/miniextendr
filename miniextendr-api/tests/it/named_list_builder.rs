@@ -1,13 +1,13 @@
 //! Owned list construction: growth, both finishes (the rooted `BuiltList` and
-//! `BuiltDataFrame` handles, and the data frame's editing chain), and
+//! `DataFrame` handles, and the data frame's editing chain), and
 //! GC/drop-order invariants.
 
 use crate::r_test_utils;
 
 use miniextendr_api::expression::{RCall, r_eval_str_global};
 use miniextendr_api::{
-    BuiltDataFrame, BuiltList, DataFrame, DataFrameError, IntoList, IntoR, NamedListBuilder,
-    OwnedProtect, Preserved, SEXP, SEXPTYPE, SexpExt, TryFromSexp, sys,
+    BuiltList, DataFrame, DataFrameError, IntoList, IntoR, NamedListBuilder, OwnedProtect,
+    Preserved, SEXP, SEXPTYPE, SexpExt, TryFromSexp, sys,
 };
 
 fn with_gctorture(f: impl FnOnce()) {
@@ -208,16 +208,16 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             columns.push("x_value", vec![0.5, 1.5, 2.5]);
             columns.push("x_label", vec!["a", "b", "c"]);
             columns.push("note", vec!["n1", "n2", "n3"]);
-            let frame: BuiltDataFrame = columns.into_data_frame().unwrap();
+            let frame: DataFrame = columns.into_data_frame().unwrap();
             allocation_burst();
-            assert_eq!(format!("{frame:?}"), "BuiltDataFrame { nrow: 3, ncol: 4 }");
+            assert_eq!(format!("{frame:?}"), "DataFrame { nrow: 3, ncol: 4 }");
 
             // The added columns are the caller's to keep reachable.
             let flag = Preserved::new(vec![true, false, true]);
             let row = Preserved::new(vec!["r1", "r2", "r3"]);
             // Each link allocates (new lists, names, CHARSXPs) while only the
             // previous link's handle roots its input.
-            let edited: BuiltDataFrame = frame
+            let edited: DataFrame = frame
                 .strip_prefix("x_")
                 .rename("value", "estimate")
                 .drop("label")
@@ -235,7 +235,7 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             assert_eq!(edited.column::<Vec<f64>>("value").unwrap(), None);
             assert!(!edited.contains_column("note"));
 
-            let rows: BuiltDataFrame = edited.select_rows(&[2, 0]);
+            let rows: DataFrame = edited.select_rows(&[2, 0]);
             allocation_burst();
             assert_r_identical(
                 edited.as_sexp(),
@@ -275,7 +275,7 @@ fn built_data_frame_no_op_and_empty_edits() {
 
             // Keep the original root while reading both frames after collections.
             let replacement = Preserved::new(vec![10, 20]);
-            let replaced = (*same).with_column("id", replacement.as_sexp());
+            let replaced = same.with_column("id", replacement.as_sexp());
             assert_ne!(replaced.as_sexp(), original);
             allocation_burst();
             assert_eq!(same.column::<Vec<i32>>("id").unwrap(), Some(vec![1, 2]));
@@ -306,21 +306,49 @@ fn built_data_frame_no_op_and_empty_edits() {
 }
 
 #[test]
-fn adopted_frames_are_rooted_by_their_handle() {
+fn frame_roots_survive_input_clone_and_group_drop_order() {
     r_test_utils::with_r_thread(|| {
         with_gctorture(|| {
-            // A frame R made, rooted only by the handle once adopted.
-            let adopted = unsafe {
-                BuiltDataFrame::adopt_sexp(
-                    r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap(),
-                )
-            };
+            // SAFETY: on the R thread; frame admission immediately roots the result.
+            let raw = unsafe { r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap() };
+            let frame = DataFrame::try_from_sexp(raw).unwrap();
             allocation_burst();
-            // Two handles over one frame each hold their own root.
-            let second = unsafe { BuiltDataFrame::adopt(*adopted) };
-            drop(adopted);
+            let object = miniextendr_api::RObject::from(frame);
+            let frame = object.dataframe().unwrap();
+            drop(object);
+            let second = frame.clone();
+            let groups = frame.group_by("a").unwrap();
+            drop(frame);
+            assert_eq!(second.into_sexp(), raw);
             allocation_burst();
-            assert_r_identical(second.as_sexp(), "data.frame(a = 1:2, b = c('x', 'y'))");
+            assert_eq!(groups.source().as_sexp(), raw);
+            assert_r_identical(
+                groups.source().as_sexp(),
+                "data.frame(a = 1:2, b = c('x', 'y'))",
+            );
+            let identity = groups.source().column_raw("a").unwrap();
+            let keys = groups
+                .source()
+                .column::<miniextendr_api::RVector<i32>>("a")
+                .unwrap()
+                .unwrap();
+            let reordered = groups
+                .source()
+                .prepend_column("b", keys)
+                .with_column("c", vec![3, 4]);
+            assert_eq!(reordered.names().unwrap(), ["b", "a", "c"]);
+            assert_eq!(reordered.column_raw("b"), Some(identity));
+            assert_eq!(reordered.column_raw("a"), Some(identity));
+            assert_eq!(reordered.column::<Vec<i32>>("c").unwrap(), Some(vec![3, 4]));
+            drop(reordered);
+            let column = groups
+                .source()
+                .column::<miniextendr_api::RVector<String>>("b")
+                .unwrap()
+                .unwrap();
+            drop(groups);
+            allocation_burst();
+            assert_eq!(column.get(1).unwrap(), "y");
         });
     });
 }

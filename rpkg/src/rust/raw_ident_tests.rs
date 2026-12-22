@@ -10,7 +10,7 @@
 
 use miniextendr_api::externalptr::RSidecar;
 use miniextendr_api::list::{IntoList, List};
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, miniextendr};
 
 // region: free functions
 
@@ -158,7 +158,7 @@ pub struct RawIdentRow {
 
 /// Data frame with columns `type` and `where`.
 #[miniextendr]
-pub fn raw_ident_df() -> BuiltDataFrame {
+pub fn raw_ident_df() -> DataFrame {
     vec![
         RawIdentRow {
             r#type: "a".into(),

@@ -7,7 +7,7 @@
 //! frames round-trip.
 
 use jiff::Timestamp;
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, miniextendr};
 use miniextendr_api::{jiff, time};
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ fn readings() -> Vec<Reading> {
 
 /// Two readings; the second is `None` in every optional column.
 #[miniextendr(noexport)]
-pub fn df_datetime_rows() -> BuiltDataFrame {
+pub fn df_datetime_rows() -> DataFrame {
     readings().into_dataframe().unwrap()
 }
 
@@ -63,8 +63,8 @@ pub fn df_datetime_rows() -> BuiltDataFrame {
 ///
 /// @param df A data.frame shaped like `df_datetime_rows()`.
 #[miniextendr(noexport)]
-pub fn df_datetime_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Reading>::from_dataframe(df)
+pub fn df_datetime_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Reading>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -98,7 +98,7 @@ fn shifts() -> Vec<Shift> {
 
 /// A start and a stop; only the stop has a `day`.
 #[miniextendr(noexport)]
-pub fn df_datetime_enum_rows() -> BuiltDataFrame {
+pub fn df_datetime_enum_rows() -> DataFrame {
     shifts().into_dataframe().unwrap()
 }
 
@@ -106,8 +106,8 @@ pub fn df_datetime_enum_rows() -> BuiltDataFrame {
 ///
 /// @param df A data.frame shaped like `df_datetime_enum_rows()`.
 #[miniextendr(noexport)]
-pub fn df_datetime_enum_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Shift>::from_dataframe(df)
+pub fn df_datetime_enum_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Shift>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -157,7 +157,7 @@ fn schedule() -> Vec<Schedule> {
 
 /// Exercise both writers. The input rows do not implement Clone.
 #[miniextendr(noexport)]
-pub fn df_datetime_collections(borrow: bool) -> BuiltDataFrame {
+pub fn df_datetime_collections(borrow: bool) -> DataFrame {
     let rows = schedule();
     if borrow {
         rows.as_slice().into_dataframe().unwrap()
@@ -168,8 +168,8 @@ pub fn df_datetime_collections(borrow: bool) -> BuiltDataFrame {
 
 /// Read a schedule and return the reconstructed columns.
 #[miniextendr(noexport)]
-pub fn df_datetime_collections_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Schedule>::from_dataframe(df)
+pub fn df_datetime_collections_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Schedule>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -184,7 +184,7 @@ pub enum Batch {
 }
 
 #[miniextendr(noexport)]
-pub fn df_datetime_batches() -> BuiltDataFrame {
+pub fn df_datetime_batches() -> DataFrame {
     let rows = vec![
         Batch::Empty,
         Batch::Dates { days: vec![] },
@@ -193,7 +193,7 @@ pub fn df_datetime_batches() -> BuiltDataFrame {
         },
     ];
     let df = rows.into_dataframe().unwrap();
-    Vec::<Batch>::from_dataframe(*df)
+    Vec::<Batch>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()

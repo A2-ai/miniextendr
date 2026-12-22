@@ -1,11 +1,8 @@
 # Data Frame Conversion in miniextendr
 
-miniextendr converts between Rust types and R data frames through a `DataFrame`
-view, an owned `BuiltDataFrame` handle, and two conversion verbs that mirror the
-scalar/vector surface (`IntoR` and `TryFromSexp`). One verb builds a rooted data
-frame from rows; the other reads an R-owned frame back into rows. Both verbs
-live on the data, errors are a single `DataFrameError`, and missing cells
-round-trip as nullable fields.
+Use `DataFrame` for R inputs and Rust-built frames alike. Build a frame with
+`rows.into_dataframe()?`, read its rows with `Vec::<Row>::from_dataframe(&df)?`,
+or return it unchanged. Missing cells round-trip as `Option<T>` fields.
 
 ## Owned named lists and mixed columns
 
@@ -21,7 +18,7 @@ let mut columns = NamedListBuilder::with_capacity(2);
 columns.push("id", vec![1, 2, 3]);
 columns.push("estimate", vec![0.5, 1.5, 2.5]);
 columns.rename(1, "slope"); // names_mut() also permits editing in place
-let frame = columns.into_data_frame()?; // owned BuiltDataFrame
+let frame = columns.into_data_frame()?; // owned DataFrame
 ```
 
 Use `push_sexp(name, sexp)` for an existing R value: the builder roots it,
@@ -30,7 +27,7 @@ in, but need no separate root after the push. `len()` counts entries.
 
 Return the builder directly from a `#[miniextendr]` function for a named list
 via `IntoR`. To keep working with the list before returning it, finish with
-`into_list()`: the `BuiltList` holds its own root like `BuiltDataFrame`,
+`into_list()`: the `BuiltList` holds its own root like `DataFrame`,
 dereferences to the `List` view, and its `set_class(&[..])` / `set_attr(name,
 value)` allocate while the list stays rooted, so it can be classed, passed to R
 code and read back first:
@@ -91,7 +88,7 @@ the fields need `Clone` or a data-frame derive.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{BuiltDataFrame, DataFrameError, NamedListBuilder};
+use miniextendr_api::{DataFrame, DataFrameError, NamedListBuilder};
 use std::rc::Rc;
 
 struct Measurement {
@@ -99,7 +96,7 @@ struct Measurement {
     label: Option<String>,
 }
 
-fn report(data: Vec<Measurement>) -> Result<BuiltDataFrame, DataFrameError> {
+fn report(data: Vec<Measurement>) -> Result<DataFrame, DataFrameError> {
     let rows = Rc::new(data);
     let mut columns = NamedListBuilder::with_capacity(2);
     columns.push_field("id", &rows, |r| &r.id);
@@ -131,8 +128,8 @@ and keeping the rows alongside materialized columns would cost too much.
 
 | Trait | Method | Direction | Scalar analogue |
 |---|---|---|---|
-| `IntoDataFrame` | `rows.into_dataframe()? -> BuiltDataFrame` | Rust → R | `IntoR` |
-| `FromDataFrame` | `Vec::<Row>::from_dataframe(df)? -> Vec<Row>` | R → Rust | `TryFromSexp` |
+| `IntoDataFrame` | `rows.into_dataframe()? -> DataFrame` | Rust → R | `IntoR` |
+| `FromDataFrame` | `Vec::<Row>::from_dataframe(&df)? -> Vec<Row>` | R → Rust | `TryFromSexp` |
 
 The verbs are implemented **on the data** (`Vec<Row>` / `&DataFrame`, and borrowed rows `&[Row]` / `&Vec<Row>` for `IntoDataFrame`), not on a companion type. There is one error type (`DataFrameError`) and one NA contract: a missing cell maps to `None` in an `Option<T>` field, and `None` maps back to `NA`.
 
@@ -141,12 +138,12 @@ For the full design rationale and the orphan-rule mechanics behind the blanket i
 ## Quick start
 
 `#[derive(DataFrameRow)]` is the primary path: derive it on a row struct, then
-return `BuiltDataFrame` from a `#[miniextendr]` function.
+return `DataFrame` from a `#[miniextendr]` function.
 
 <!-- docs-examples-check: quickstart -->
 ```rust
 use miniextendr_api::{
-    BuiltDataFrame, DataFrame, DataFrameRow, FromDataFrame, IntoDataFrame, miniextendr,
+    DataFrame, DataFrameRow, FromDataFrame, IntoDataFrame, miniextendr,
 };
 
 #[derive(Clone, DataFrameRow)]
@@ -157,7 +154,7 @@ struct Measurement {
 }
 
 #[miniextendr]
-fn get_measurements() -> BuiltDataFrame {
+fn get_measurements() -> DataFrame {
     let rows = vec![
         Measurement { time: 1.0, value: 10.0, sensor: "A".into() },
         Measurement { time: 2.0, value: 20.0, sensor: "B".into() },
@@ -172,17 +169,16 @@ The reverse direction reads a `DataFrame` argument back into rows:
 <!-- docs-examples-check: quickstart -->
 ```rust
 #[miniextendr]
-fn round_trip(df: DataFrame) -> BuiltDataFrame {
-    let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(df).unwrap();
+fn round_trip(df: DataFrame) -> DataFrame {
+    let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(&df).unwrap();
     rows.into_dataframe().unwrap()
 }
 ```
 
-`DataFrame` implements `TryFromSexp`, so it is the inbound view type.
-`BuiltDataFrame` implements `IntoR`, so a Rust-created frame is handed back to
-R without exposing an unrooted intermediate. For an optional frame, take
+`DataFrame` implements both `TryFromSexp` and `IntoR`.
+For an optional frame, take
 `Option<DataFrame>`: `NULL` is `None`, and a data frame is `Some` of the same
-view (its class, attributes, row names and `NA` cells untouched), refused in
+object (its class, attributes, row names and `NA` cells untouched), refused in
 the same words as a `DataFrame` parameter (`'df' must be NULL or a data frame:
 got numeric`). `Option<Either<L, DataFrame>>` (feature `either`) works the same
 way around an `Either`.
@@ -215,7 +211,7 @@ struct Store {
 
 #[miniextendr(env)]
 impl Store {
-    fn frame(&self) -> BuiltDataFrame {
+    fn frame(&self) -> DataFrame {
         self.rows.as_slice().into_dataframe().unwrap()
         // or: (&self.rows).into_dataframe().unwrap()
     }
@@ -277,7 +273,7 @@ For example, the `num-complex` crate's `Complex<f64>` exposes `re` and
 in a package that depends on `num-complex`.
 
 ```rust
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, miniextendr};
 use num_complex::Complex;
 
 #[derive(DataFrameRow)]
@@ -289,14 +285,14 @@ struct Coefficient {
 }
 
 #[miniextendr]
-pub fn coefficients() -> BuiltDataFrame {
+pub fn coefficients() -> DataFrame {
     let rows = vec![Complex::new(1.0, -2.0), Complex::new(3.0, 4.0)];
     Coefficient::from_remote(rows).unwrap()
 }
 ```
 
 Use `Coefficient::from_remote_ref(&rows)?` to keep the input.
-Both methods return `Result<BuiltDataFrame, DataFrameError>` and fill
+Both methods return `Result<DataFrame, DataFrameError>` and fill
 the columns directly, without allocating a vector of local rows. The
 borrowed method requires the same field bounds as the borrowed
 row conversions above. The resulting frame owns its R columns. A struct
@@ -317,19 +313,35 @@ prevents those moves, use the dependency's getters to construct ordinary
 local rows. The regular local row conversions remain available. A
 reader, where supported, reads the local definition.
 
-## The `DataFrame` view and `BuiltDataFrame` handle
+## Keeping a frame or column alive
 
-`DataFrame` is a validated, cheap `Copy` view over a bare SEXP. It has no GC
-root of its own and is sound only while R's `.Call` frame, a `ProtectScope`, or
-another owning handle keeps the object reachable. `BuiltDataFrame` owns a
-precious-list root and dereferences to the view. Every Rust-side constructor
-returns the handle.
+`DataFrame` holds an `RObject` root. `df.clone()` and `df.group_by("site")?`
+share that root and keep the original R object alive even if you drop `df`.
+Cloning does not copy the columns. Use these handles on R's main thread.
 
-The new-frame producers (`drop`, `select`, `select_rows`, `prepend_column`,
-`with_column`, `rename`, `strip_prefix`) also return `BuiltDataFrame`, so constructor → edit chains are
-rooted at every link and safe across R allocations (#1247). Column edits leave their input frame intact.
+`object.dataframe()?` validates metadata and reuses an existing `RObject`
+root. `RObject::from(df)` takes it back. Returning the frame unchanged
+preserves the original object, attributes and lazy columns.
 
-Both `with_column` and `prepend_column` require a vector with exactly one row
+`drop`, `select`, `select_rows`, `prepend_column`, `with_column`, `rename` and
+`strip_prefix` borrow their input and return rooted frames. No-op edits can
+share the input. Editing a frame leaves the original intact.
+
+Raw `as_sexp()`, `as_list()` and `column_raw()` results have no independent
+root. To keep a column after dropping the frame, use a typed handle:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrame, RVector, SexpError};
+
+fn labels(frame: DataFrame) -> Result<Option<RVector<Option<String>>>, SexpError> {
+    frame.column("label")
+}
+```
+
+`with_column` and `prepend_column` accept `impl IntoR`. Pass a Rust collection
+or move an `RVector` directly, without copying its R storage or extracting a SEXP.
+Both methods require a vector with exactly one row
 per frame row. They use R's `NROW` semantics, so a three-row matrix or packed
 data frame fits a three-row frame regardless of its number of columns. A
 length-one vector fits a one-row frame. A mismatch raises an error naming the
@@ -347,7 +359,7 @@ plain column its label. Base `[` drops the last one. Element names are subset
 with the values.
 
 ```rust
-let df: BuiltDataFrame = rows.into_dataframe()?;
+let df: DataFrame = rows.into_dataframe()?;
 
 df.nrow();                       // row count
 df.ncol();                       // column count
@@ -360,7 +372,7 @@ let raw: SEXP = df.column_raw("sensor").unwrap();      // untyped column SEXP
 let df = df
     .rename("value", "reading")  // return the renamed frame
     .drop("time")                // remove a column
-    .select(&["sensor", "reading"]); // keep/reorder a subset — still a rooted BuiltDataFrame
+    .select(&["sensor", "reading"]); // keep/reorder a subset — still a rooted DataFrame
 ```
 
 Use `DataFrame::from_sexp(sexp)` to validate an arbitrary SEXP, and `as_sexp()` / `as_list()` to drop down to the raw representation when you need it.
@@ -917,7 +929,7 @@ enum Event {
 }
 
 #[miniextendr]
-fn get_events() -> BuiltDataFrame {
+fn get_events() -> DataFrame {
     let rows = vec![
         Event::Click { id: 1, x: 1.5, y: 2.5 },
         Event::Impression { id: 2, slot: "top_banner".into() },
@@ -1009,10 +1021,10 @@ Alongside the aligned form (`into_dataframe()`, which produces a single data fra
 
 | Variants × rows in input | `DataFrameShape` variant | R return |
 |--------------------------|--------------------------|----------|
-| **Single-variant enum**, any number of rows | `Bare(BuiltDataFrame)` | bare `data.frame` |
-| **Multi-variant enum**, mixed rows | `PerVariantList(Vec<(String, BuiltDataFrame)>)` | named `list` of data frames, one per variant in `snake_case` |
+| **Single-variant enum**, any number of rows | `Bare(DataFrame)` | bare `data.frame` |
+| **Multi-variant enum**, mixed rows | `PerVariantList(Vec<(String, DataFrame)>)` | named `list` of data frames, one per variant in `snake_case` |
 
-Every partition is a rooted `BuiltDataFrame`, so the result can be held across R allocations (building another frame, calling back into R) before it is returned; it is not a convert-immediately view (#1750). Match on the variant to read a partition from Rust.
+Every partition is a rooted `DataFrame`, so the result can be held across R allocations (building another frame, calling back into R) before it is returned; it is not a convert-immediately view (#1750). Match on the variant to read a partition from Rust.
 
 ```rust
 use miniextendr_api::{DataFrameShape, IntoDataFrameSplit};
@@ -1127,10 +1139,10 @@ struct Row {
 
 ## Reading data frames back (`FromDataFrame`)
 
-`Vec::<Row>::from_dataframe(df)?` transposes columns back into rows:
+`Vec::<Row>::from_dataframe(&df)?` transposes columns back into rows:
 
 ```rust
-let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(df)?;
+let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(&df)?;
 for m in &rows {
     println!("time {} value {}", m.time, m.value);
 }
@@ -1156,7 +1168,7 @@ discoverable and gives NA-able keys a defined home (key on `Option<T>` —
 `None` sorts first — or a custom enum):
 
 ```rust
-let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(df)?;
+let rows: Vec<Measurement> = Vec::<Measurement>::from_dataframe(&df)?;
 let by_sensor: BTreeMap<String, Vec<Measurement>> =
     group_rows(rows, |m| m.sensor.clone());
 ```
@@ -1343,11 +1355,11 @@ exact groups, regroup in R and read them with `group_by_metadata`.
 
 ## Parallel fast paths (`feature = "rayon"`)
 
-Explicit `_par` variants produce the **same** `BuiltDataFrame` / `Vec<Row>` as the sequential verbs — parallelism is an opt-in method, not a hidden threshold:
+Explicit `_par` variants produce the **same** `DataFrame` / `Vec<Row>` as the sequential verbs — parallelism is an opt-in method, not a hidden threshold:
 
 ```rust
 let df   = rows.into_dataframe_par()?;             // parallel fill by row
-let rows = Vec::<Measurement>::from_dataframe_par(df)?; // off-main-thread row assembly
+let rows = Vec::<Measurement>::from_dataframe_par(&df)?; // off-main-thread row assembly
 ```
 
 Without the `rayon` feature, call `into_dataframe()` and `from_dataframe()`.
@@ -1368,7 +1380,7 @@ faster. Measure both with representative rows.
 
 ```rust
 #[miniextendr]
-fn big_points() -> BuiltDataFrame {
+fn big_points() -> DataFrame {
     let points: Vec<Point> = (0..100_000)
         .map(|i| Point { x: i as f64, y: (i * 2) as f64 })
         .collect();
@@ -1383,7 +1395,7 @@ borrow strings, so even many rows can be cheaper to fill sequentially.
 
 ## Heterogeneous columns without a row type
 
-When you are filling columns directly (not transposing a `Vec<Row>`), use `DataFrame::builder(nrow)`. `column::<T>` takes a native element type (`f64` / `i32` / `RLogical` / `u8` / `Rcomplex`) and a chunk-fill closure, whose chunk starts as `NA` (`0` for raw); `column_str` builds a character column from a per-row closure returning `Option<String>` (`None` → `NA_character_`). `build()` yields a rooted `BuiltDataFrame`:
+When you are filling columns directly (not transposing a `Vec<Row>`), use `DataFrame::builder(nrow)`. `column::<T>` takes a native element type (`f64` / `i32` / `RLogical` / `u8` / `Rcomplex`) and a chunk-fill closure, whose chunk starts as `NA` (`0` for raw); `column_str` builds a character column from a per-row closure returning `Option<String>` (`None` → `NA_character_`). `build()` yields a rooted `DataFrame`:
 
 ```rust
 let df = DataFrame::builder(nrow)
@@ -1416,7 +1428,7 @@ struct LogEntry {
 }
 
 #[miniextendr]
-fn get_logs() -> BuiltDataFrame {
+fn get_logs() -> DataFrame {
     let logs = vec![
         LogEntry { timestamp: 1.0, level: "INFO".into(), message: "started".into() },
         LogEntry { timestamp: 2.0, level: "ERROR".into(), message: "failed".into() },
@@ -1425,7 +1437,7 @@ fn get_logs() -> BuiltDataFrame {
 }
 
 // Reading back:
-//   let logs = SerdeRows::<LogEntry>::from_dataframe(df)?.into_inner();
+//   let logs = SerdeRows::<LogEntry>::from_dataframe(&df)?.into_inner();
 ```
 
 For scalar fields, serde infers each column type from the values the rows serialize.
@@ -1515,12 +1527,12 @@ The redundant public types below were **removed** (#781) — there is no backwar
 
 | Was | Now |
 |---|---|
-| `DataFrameView`, `convert::DataFrame<T>` | `DataFrame` view + `BuiltDataFrame` owner |
+| `DataFrameView`, `convert::DataFrame<T>` | rooted `DataFrame` |
 | `DataFrame::from_rows(rows)` (typed row buffer) | `rows.into_dataframe()?` |
 | `ToDataFrame<Companion>` wrapper + `value.to_data_frame()` | `rows.into_dataframe()?` |
 | `convert::SerializeDataFrame<T>` / `AsSerializeRow<T>` / `from_serialize()` | `serde::SerdeRows(rows).into_dataframe()?` |
-| `impl IntoDataFrame for X { fn into_data_frame(self) -> List }` | derive `DataFrameRow`, or build a `BuiltDataFrame` via `DataFrame::builder(n)` |
-| `Row::try_from_dataframe(sexp)` (bare `String` error) | `Vec::<Row>::from_dataframe(df)?` (`DataFrameError`) |
+| `impl IntoDataFrame for X { fn into_data_frame(self) -> List }` | derive `DataFrameRow`, or build a `DataFrame` via `DataFrame::builder(n)` |
+| `Row::try_from_dataframe(sexp)` (bare `String` error) | `Vec::<Row>::from_dataframe(&df)?` (`DataFrameError`) |
 | `RDataFrameBuilder::new(n)` | `DataFrame::builder(n)` |
 | four conversion error types | one `DataFrameError` |
 
@@ -1529,7 +1541,7 @@ with `to_dataframe` / `from_rows` / `from_rows_par` / `from_dataframe` and
 `IntoIterator`) still exists as the engine the façade verbs delegate to. It takes
 the row type's visibility, so a private row struct gets a private companion. The
 serde columnar path (`serde::vec_to_dataframe` and friends) produces the same
-`BuiltDataFrame` handle — there is no separate `ColumnarDataFrame` type; the
+`DataFrame` handle — there is no separate `ColumnarDataFrame` type; the
 naming convergence was completed in #783.
 
 ## Feature flags

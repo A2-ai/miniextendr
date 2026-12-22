@@ -69,12 +69,12 @@ Requires: `IntoList` (the generated `IntoR` calls `into_list`). Add
 ### Returning data frames
 
 `#[derive(DataFrameRow)]` generates a `{Row}DataFrame` companion that already
-converts to a data.frame. Return that companion, a `BuiltDataFrame`, or wrap
+converts to a data.frame. Return that companion, a `DataFrame`, or wrap
 rows in `AsDataFrame`:
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{AsDataFrame, BuiltDataFrame, DataFrameRow, IntoDataFrame, miniextendr};
+use miniextendr_api::{AsDataFrame, DataFrame, DataFrameRow, IntoDataFrame, miniextendr};
 
 #[derive(DataFrameRow)]
 pub struct Measurement {
@@ -83,7 +83,7 @@ pub struct Measurement {
 }
 
 #[miniextendr]
-pub fn measurements() -> BuiltDataFrame {
+pub fn measurements() -> DataFrame {
     vec![Measurement { time: 0.0, value: 1.5 }].into_dataframe().unwrap()
 }
 
@@ -177,7 +177,7 @@ pub fn point_as_ptr() -> Point {
 | `"auto"` | (none) | Default `IntoR` impl |
 
 There is no function-level `"dataframe"`: return `AsDataFrame<Vec<Row>>` or a
-`BuiltDataFrame` instead.
+`DataFrame` instead.
 
 The function-level `prefer` is a one-off override. The type-level derive sets the
 permanent default.

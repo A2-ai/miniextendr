@@ -11,9 +11,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use miniextendr_api::dataframe::{
-    BuiltDataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit,
-};
+use miniextendr_api::dataframe::{DataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit};
 use miniextendr_api::{DataFrameRow, ExternalPtr, IntoList, miniextendr};
 
 // region: Row types
@@ -238,22 +236,22 @@ impl BorrowedRowsStore {
     }
 
     /// The struct rows as a data frame, converted from `&[Row]`.
-    pub fn obs_slice(&self) -> BuiltDataFrame {
+    pub fn obs_slice(&self) -> DataFrame {
         self.obs.as_slice().into_dataframe().unwrap()
     }
 
     /// The struct rows as a data frame, converted from `&Vec<Row>`.
-    pub fn obs_vec(&self) -> BuiltDataFrame {
+    pub fn obs_vec(&self) -> DataFrame {
         (&self.obs).into_dataframe().unwrap()
     }
 
     /// The enum rows as a data frame, converted from `&[Row]`.
-    pub fn events_slice(&self) -> BuiltDataFrame {
+    pub fn events_slice(&self) -> DataFrame {
         self.events.as_slice().into_dataframe().unwrap()
     }
 
     /// The enum rows as a data frame, converted from `&Vec<Row>`.
-    pub fn events_vec(&self) -> BuiltDataFrame {
+    pub fn events_vec(&self) -> DataFrame {
         (&self.events).into_dataframe().unwrap()
     }
 
@@ -267,14 +265,14 @@ impl BorrowedRowsStore {
 /// The struct rows of a case as a data frame, converted as an owned `Vec<Row>`.
 /// @param case `"full"`, `"na"` or `"empty"`.
 #[miniextendr]
-pub fn df_borrowed_obs_owned(case: &str) -> BuiltDataFrame {
+pub fn df_borrowed_obs_owned(case: &str) -> DataFrame {
     sample_obs(case).into_dataframe().unwrap()
 }
 
 /// The enum rows of a case as a data frame, converted as an owned `Vec<Row>`.
 /// @param case `"full"`, `"na"` or `"empty"`.
 #[miniextendr]
-pub fn df_borrowed_events_owned(case: &str) -> BuiltDataFrame {
+pub fn df_borrowed_events_owned(case: &str) -> DataFrame {
     sample_events(case).into_dataframe().unwrap()
 }
 

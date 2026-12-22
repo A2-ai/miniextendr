@@ -121,7 +121,7 @@ impl<T: IntoRAltrep> LazySource<crate::altrep_sexp::AltrepSexp> for T {
     }
 }
 
-impl<Row: crate::dataframe::DataFrameRowConvert> LazySource<crate::BuiltDataFrame> for Vec<Row> {
+impl<Row: crate::dataframe::DataFrameRowConvert> LazySource<crate::DataFrame> for Vec<Row> {
     fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
         Ok(Row::rows_into_lazy_dataframe(self)?.into_sexp())
     }

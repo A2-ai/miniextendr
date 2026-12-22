@@ -1234,7 +1234,7 @@ pub fn as_data_frame_fit(
     #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
-) -> BuiltDataFrame { /* ... */ }
+) -> DataFrame { /* ... */ }
 
 #[miniextendr(r6)]
 impl Tally {
@@ -1779,7 +1779,7 @@ impl MyClass {
 
     // Another package's generic, attached when that package loads
     #[miniextendr(s7(generic = "generics::tidy"))]
-    pub fn tidy(&self) -> BuiltDataFrame { /* ... */ }
+    pub fn tidy(&self) -> DataFrame { /* ... */ }
 
     // Type conversion methods
     #[miniextendr(s7(convert_from = "OtherClass"))]

@@ -1,5 +1,5 @@
 use miniextendr_api::SEXP;
-use miniextendr_api::{BuiltDataFrame, IntoDataFrame};
+use miniextendr_api::{DataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, IntoList, miniextendr};
 
 #[derive(Clone, Debug, IntoList, DataFrameRow)]
@@ -14,7 +14,7 @@ pub struct ParPoint {
 /// @param n Number of rows to create.
 /// @export
 #[miniextendr]
-pub fn create_large_par_points(n: i32) -> BuiltDataFrame {
+pub fn create_large_par_points(n: i32) -> DataFrame {
     let rows: Vec<ParPoint> = (0..n)
         .map(|i| ParPoint {
             x: i as f64,
@@ -62,7 +62,7 @@ pub enum ParEvent {
 /// @param n Number of rows to create.
 /// @export
 #[miniextendr]
-pub fn create_large_par_events(n: i32) -> BuiltDataFrame {
+pub fn create_large_par_events(n: i32) -> DataFrame {
     let rows: Vec<ParEvent> = (0..n)
         .map(|i| {
             if i % 2 == 0 {
@@ -84,7 +84,7 @@ pub fn create_large_par_events(n: i32) -> BuiltDataFrame {
 // The rows of `create_large_par_events`, moved into the owned sequential or
 // parallel fill.
 #[miniextendr(noexport)]
-pub fn create_large_owned_events(n: i32, parallel: bool) -> BuiltDataFrame {
+pub fn create_large_owned_events(n: i32, parallel: bool) -> DataFrame {
     let rows: Vec<ParEvent> = (0..n)
         .map(|i| {
             if i % 2 == 0 {
@@ -110,7 +110,7 @@ pub fn create_large_owned_events(n: i32, parallel: bool) -> BuiltDataFrame {
 // BorrowedObs has a skipped Rc and must fall back. BorrowedEvent shares
 // its rows and fills all aligned columns before flattening the children.
 #[miniextendr(noexport)]
-pub fn df_borrowed_par(case: &str, events: bool) -> BuiltDataFrame {
+pub fn df_borrowed_par(case: &str, events: bool) -> DataFrame {
     use crate::dataframe_borrowed_rows_tests::{sample_events, sample_obs};
 
     if events {

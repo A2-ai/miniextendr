@@ -1,30 +1,28 @@
 # The DataFrame interface
 
-miniextendr exposes a cheap [`DataFrame`] view for reading R-owned frames and a
-rooted [`BuiltDataFrame`] handle for frames constructed on the Rust side. Two
+`DataFrame` is a rooted handle for both input and output. Its two
 conversion traits mirror the scalar/vector surface (`IntoR` / `TryFromSexp`):
 
 | Trait | Method | Direction | Analogue |
 |---|---|---|---|
-| `IntoDataFrame` | `rows.into_dataframe()? -> BuiltDataFrame` | Rust → R | `IntoR` |
-| `FromDataFrame` | `Vec::<Row>::from_dataframe(df)? -> Vec<Row>` | R → Rust | `TryFromSexp` |
+| `IntoDataFrame` | `rows.into_dataframe()? -> DataFrame` | Rust → R | `IntoR` |
+| `FromDataFrame` | `Vec::<Row>::from_dataframe(&df)? -> Vec<Row>` | R → Rust | `TryFromSexp` |
 
 Both verbs live **on the data** (`Vec<Row>` / `&DataFrame`), not on a companion
 type. Errors are a single [`DataFrameError`]. There is one NA contract: missing
 cells round-trip as `Option<T>` fields.
 
-## View versus owned handle
+## One rooted handle
 
-`DataFrame` is a cheap `Copy` view over a validated `data.frame` SEXP; it does
-not root the object. It is the right argument type for a `#[miniextendr]`
-function because R's `.Call` frame keeps arguments reachable. Every Rust-side
-constructor instead returns `BuiltDataFrame`, which roots the frame with
-`R_PreserveObject` and releases that root on drop. The handle dereferences to
-`DataFrame` for reads and edits and implements `IntoR` for handoff to R:
+A frame keeps its R object alive across allocations. Cloning the handle
+shares its root. Reads borrow the frame, and edits return rooted results
+without modifying the input. Returning the input through `IntoR` passes
+back the original object without extracting rows. Convert to rows only
+when you need owned Rust data, as here:
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, miniextendr};
 
 #[derive(Clone, DataFrameRow)]
@@ -32,21 +30,21 @@ pub struct Point { pub x: f64, pub y: f64, pub label: String }
 
 // Rust → R: build a data.frame from a row vector.
 #[miniextendr]
-fn make_points(df: DataFrame) -> BuiltDataFrame {
-    let rows: Vec<Point> = Vec::<Point>::from_dataframe(df).unwrap();   // R → Rust
+fn make_points(df: DataFrame) -> DataFrame {
+    let rows: Vec<Point> = Vec::<Point>::from_dataframe(&df).unwrap();   // R → Rust
     rows.into_dataframe().unwrap()                                       // Rust → R
 }
 ```
 
 ## Parallel fast paths (`feature = "rayon"`)
 
-Explicit `_par` variants produce the **same** rooted `BuiltDataFrame` /
+Explicit `_par` variants produce the **same** rooted `DataFrame` /
 `Vec<Row>` as the sequential verbs — parallelism is an opt-in method, not a
 hidden threshold:
 
 ```rust
 let df   = rows.into_dataframe_par()?;          // #777 flattened (column,row-range) fill
-let rows = Vec::<Point>::from_dataframe_par(df)?; // #765 off-main-thread row assembly
+let rows = Vec::<Point>::from_dataframe_par(&df)?; // #765 off-main-thread row assembly
 ```
 
 Dropping `_par` (building without the `rayon` feature) degrades cleanly to the
@@ -55,7 +53,7 @@ sequential call — the verb name is stable across feature sets.
 ## Builder for heterogeneous columns
 
 When you are filling columns directly (not transposing a `Vec<Row>`), use the
-builder, which yields a rooted `BuiltDataFrame`:
+builder, which yields a rooted `DataFrame`:
 
 ```rust
 let df = DataFrame::builder(nrow)
@@ -122,17 +120,17 @@ concrete `Vec<Row>` conversions):
 
 ```rust
 let df   = SerdeRows(rows).into_dataframe()?;
-let rows = SerdeRows::<Row>::from_dataframe(df)?.into_inner();
+let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 ```
 
 ## Migration from the legacy surface
 
 | Was | Now |
 |---|---|
-| `DataFrameView`, `convert::DataFrame<T>` (duplicate historical types) | `DataFrame` view + `BuiltDataFrame` owner |
+| `DataFrameView`, `convert::DataFrame<T>` (duplicate historical types) | rooted `DataFrame` |
 | `ToDataFrame<Companion>` return wrapper + `value.to_data_frame()` | `rows.into_dataframe()?` |
 | `convert::SerializeDataFrame<T>` / `AsSerializeRow<T>` | `serde::SerdeRows(rows).into_dataframe()?` |
-| `Row::try_from_dataframe(sexp)` (bare `String` error) | `Vec::<Row>::from_dataframe(df)?` (`DataFrameError`) |
+| `Row::try_from_dataframe(sexp)` (bare `String` error) | `Vec::<Row>::from_dataframe(&df)?` (`DataFrameError`) |
 | `RDataFrameBuilder::new(n)` | `DataFrame::builder(n)` |
 | four conversion error types | one `DataFrameError` |
 
@@ -141,7 +139,7 @@ backwards-compat shim. The legacy companion methods (`to_dataframe`, `from_rows`
 `try_from_dataframe`) remain as the internal engine the trait impls delegate to.
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
-`BuiltDataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired
+`DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired
 with `SerdeRows`). Two builders remain distinct from
 `DataFrame::builder`: `SerdeRowBuilder<T>` (serde feature) for incremental serde rows
 assembled into one rooted frame, and `NamedListBuilder` (core, in

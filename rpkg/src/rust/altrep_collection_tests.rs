@@ -179,7 +179,7 @@ pub fn altrep_suits(values: Vec<Suit>) -> Suits {
 // region: Lazy columns of a non-Clone row
 
 #[miniextendr(noexport)]
-pub fn altrep_row_frame(empty: bool) -> miniextendr_api::BuiltDataFrame {
+pub fn altrep_row_frame(empty: bool) -> miniextendr_api::DataFrame {
     struct Record {
         id: i32,
         score: Option<i32>,

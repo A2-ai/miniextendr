@@ -144,7 +144,7 @@ and reads R SEXPs through serde's visitor protocol.
 The `columnar` submodule (`miniextendr-api/src/serde/columnar.rs`) provides
 `vec_to_dataframe`, `vec_to_dataframe_split` and `SerdeRowBuilder` for
 converting `T: Serialize` rows to an R data frame in columnar layout; they
-return the rooted `BuiltDataFrame` (there is no separate columnar frame type).
+return the rooted `DataFrame` (there is no separate columnar frame type).
 `SerdeRows(rows).into_dataframe()` is the same path through the
 `IntoDataFrame` verb.
 
