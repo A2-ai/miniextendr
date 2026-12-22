@@ -62,9 +62,7 @@ fn struct_as_factor_is_one_readable_column() {
     assert!(code.contains("Self :: try_from_dataframe (sexp)"));
 }
 
-/// An `Option<T>` struct field is an NA-able factor column (#2133): it writes
-/// through `FactorOptionVec<T>` and reads through
-/// `unit_factor_option_vec_from_sexp::<T>`, and stays readable.
+/// `Option<T>` uses the nullable `UnitEnumFactor` methods in both directions (#2133).
 #[test]
 fn struct_as_factor_option_is_an_na_able_readable_column() {
     let input: DeriveInput = syn::parse_quote! {
@@ -87,14 +85,17 @@ fn struct_as_factor_option_is_an_na_able_readable_column() {
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
     assert!(
-        code.contains("FactorOptionVec :: < Direction > :: from"),
+        code.contains("UnitEnumFactor > :: write_optional_factor_column"),
         "{code}"
     );
     assert!(
-        code.contains("unit_factor_option_vec_from_sexp :: < Direction > (__col_sexp)"),
+        code.contains("UnitEnumFactor > :: read_optional_factor_column (__col_sexp)"),
         "{code}"
     );
-    assert!(!code.contains("FactorVec :: < Option"), "{code}");
+    assert!(
+        !code.contains("< Option < Direction > as :: miniextendr_api :: factor :: UnitEnumFactor"),
+        "{code}"
+    );
 }
 
 /// An enum variant field keeps refusing `Option<T>` under `as_factor`, with

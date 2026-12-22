@@ -2161,9 +2161,7 @@ fn column_sexp(
         // An `Option<T>` field writes `None` as `NA` (#2133).
         match option_payload(ty) {
             Some(level) => quote_spanned! {span=>
-                ::miniextendr_api::IntoR::into_sexp(
-                    ::miniextendr_api::factor::FactorOptionVec::<#level>::from(#access)
-                )
+                <#level as ::miniextendr_api::factor::UnitEnumFactor>::write_optional_factor_column(&#access)
             },
             None => quote_spanned! {span=>
                 <#ty as ::miniextendr_api::factor::UnitEnumFactor>::write_factor_column(&#access)
@@ -3756,7 +3754,7 @@ fn derive_struct_dataframe(
                 // An `Option<T>` field reads `NA` as `None` (#2133).
                 match option_payload(elem_ty) {
                     Some(level) => quote_spanned! {span=>
-                        ::miniextendr_api::factor::unit_factor_option_vec_from_sexp::<#level>(__col_sexp)
+                        <#level as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
                     },
                     None => quote_spanned! {span=>
                         <#elem_ty as ::miniextendr_api::factor::UnitEnumFactor>::read_factor_column(__col_sexp)
@@ -4649,7 +4647,7 @@ pub(super) struct ResolvedColumn {
     /// When true, values are converted via `ToString::to_string()` at push time.
     pub(super) string_coerced: bool,
     /// What the column holds; an `as_factor` column is emitted through
-    /// `FactorOptionVec<T>`.
+    /// `UnitEnumFactor::write_optional_factor_column`.
     pub(super) kind: ColumnKind,
 }
 
@@ -4848,8 +4846,7 @@ pub(super) struct EnumSingleFieldData {
     ///
     /// Set to `true` for fields annotated with `#[dataframe(as_factor)]`.
     /// The companion struct field type is `Vec<Option<T>>` (unchanged), but
-    /// `into_data_frame` wraps it in `FactorOptionVec<T>` to use the
-    /// `UnitEnumFactor`-based blanket `IntoR` impl.
+    /// `into_data_frame` borrows it for `UnitEnumFactor::write_optional_factor_column`.
     pub(super) is_factor: bool,
     /// Check an imported name against the datetime marker before reading it.
     pub(super) datetime: bool,

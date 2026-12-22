@@ -749,7 +749,7 @@ pub(super) fn derive_enum_dataframe(
     }
 
     // Collect factor column names (Single fields with `is_factor = true`).
-    // These are emitted via `FactorOptionVec<T>` wrapping in `into_data_frame`.
+    // Absent variants are written as NA by UnitEnumFactor.
     let mut factor_col_names: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in &variant_infos {
         for erf in &vi.fields {
@@ -902,9 +902,7 @@ pub(super) fn derive_enum_dataframe(
                 factors.push(FrameColumn::Fixed(
                     name,
                     quote_spanned! {ty.span()=>
-                        ::miniextendr_api::IntoR::into_sexp(
-                            ::miniextendr_api::factor::FactorOptionVec::<#ty>::from(#column)
-                        )
+                        <#ty as ::miniextendr_api::factor::UnitEnumFactor>::write_optional_factor_column(&#column)
                     },
                 ));
             } else if !struct_col_names.contains(&name) {
@@ -1949,13 +1947,6 @@ pub(super) fn derive_enum_dataframe(
     //   1. `impl UnitEnumFactor for Self`  — provides FACTOR_LEVELS and to_factor_index()
     //   2. `impl IntoR for Self`  — produces a single-element factor SEXP (cached levels)
     //   3. `impl IntoList for Self`  — delegates to vec![self].into_list()
-    //
-    // The `UnitEnumFactor` impl is consumed by the blanket
-    // `impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T>` in miniextendr-api,
-    // which is what `into_data_frame` calls for `as_factor` companion struct columns.
-    //
-    // NOTE: `impl IntoR for Vec<Option<Self>>` violates orphan rules (Vec is foreign),
-    // so we use the `FactorOptionVec<T>` wrapper type (local to miniextendr-api) instead.
     //
     // These impls allow `as_factor` and `as_list` to work on the inner type when it
     // appears as a field of an outer enum or struct DataFrameRow.
@@ -3166,13 +3157,12 @@ fn build_enum_reader(
         }
 
         if col.kind == ColumnKind::Factor {
-            // as_factor column: use unit_factor_option_vec_from_sexp.
             extracts.push(quote! {
                 let mut #col_var: ::std::vec::Vec<::core::option::Option<#ty>> = {
                     let __col_sexp = __view.column_raw(#col_name_str).ok_or_else(|| {
                         ::std::format!("column `{}` is missing from the data.frame", #col_name_str)
                     })?;
-                    ::miniextendr_api::factor::unit_factor_option_vec_from_sexp::<#ty>(__col_sexp)
+                    <#ty as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
                         .map_err(|e| ::std::format!(
                             "factor column `{}` could not be read: {}",
                             #col_name_str, e
