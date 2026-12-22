@@ -1,16 +1,16 @@
-//! `RVector` reads R's own element types. A wider integer has none: read it as
-//! `Option<i32>` or `f64`, or take a `Vec<i64>`.
+//! A typed R vector needs a supported element reader. `i128` has none.
+
 use miniextendr_api::{RObject, RVector, SexpError};
 use miniextendr_macros::miniextendr;
 
 #[miniextendr]
-pub fn wide(x: RVector<i64>) -> bool {
+pub fn wide(x: RVector<i128>) -> bool {
     drop(x);
     true
 }
 
 pub fn wide_child(x: &RObject) -> Result<(), SexpError> {
-    x.vector::<i64>()?;
+    x.vector::<i128>()?;
     Ok(())
 }
 

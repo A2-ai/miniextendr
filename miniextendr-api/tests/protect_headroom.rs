@@ -863,3 +863,18 @@ mod serde_paths {
 }
 
 // endregion
+
+#[test]
+fn array_dimnames_have_constant_protect_depth() {
+    with_r(|| {
+        let rows: Vec<_> = (0..5_000).map(|i| format!("row {i}")).collect();
+        let matrix: miniextendr_api::RMatrix<i32> = with_protect_headroom(1_000, || {
+            Altrep(0..5_000)
+                .with_dimnames([5_000, 1], [Some(rows.as_slice()), None])
+                .unwrap()
+        });
+        assert_eq!(matrix.get([4_999, 0]).unwrap(), 4_999);
+        let labels = unsafe { matrix.get_rownames().unwrap() };
+        assert_eq!(Vec::<String>::try_from_sexp(labels).unwrap(), rows);
+    });
+}

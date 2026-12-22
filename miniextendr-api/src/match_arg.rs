@@ -1273,8 +1273,7 @@ fn choice_labels<T: MatchArg>(
 
 // Type selection happens once, not once per label. A factor derive
 // requires its own ordered levels; a choice enum accepts factor labels.
-impl<T: MatchArg> crate::rvector::sealed::Sealed for Option<T> {}
-impl<T: MatchArg> crate::RVectorElement for Option<T> {
+unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
     fn check(x: SEXP) -> Result<(), SexpError> {
         if T::__MX_FACTOR_READER.is_some() {
             return unsafe {
@@ -1328,8 +1327,7 @@ impl<T: MatchArg> crate::RVectorElement for Option<T> {
     }
 }
 
-impl<T: MatchArg> crate::rvector::sealed::Sealed for T {}
-impl<T: MatchArg> crate::RVectorElement for T {
+unsafe impl<T: MatchArg> crate::RVectorElement for T {
     fn check(x: SEXP) -> Result<(), SexpError> {
         Option::<T>::check(x)
     }

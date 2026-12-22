@@ -169,3 +169,54 @@ test_that("a compact integer matrix gives a column without a buffer", {
   expect_identical(miniextendr:::rarray_int_matrix_column(x, 2L), 301:600)
   expect_false(has_buffer(x))
 })
+
+
+test_that("shaped outputs have ordinary R dimensions and column labels", {
+  original <- miniextendr:::rarray_lazy_grid()
+  ref <- matrix(1:6, 2L, 3L, dimnames = list(NULL, c("a", "b", "c")))
+  expect_true(is.matrix(original))
+  expect_identical(dim(original), c(2L, 3L))
+  expect_identical(dimnames(original), dimnames(ref))
+  expect_identical(original[, "b"], 3:4)
+  expect_identical(unserialize(serialize(original, NULL)), ref)
+  other <- original
+  other[1L, "b"] <- 100L
+  expect_identical(original, ref)
+  expect_identical(other[1L, "b"], c(b = 100L))
+  dim(other) <- c(3L, 2L)
+  expect_identical(dim(original), c(2L, 3L))
+  expect_identical(dim(other), c(3L, 2L))
+  expect_null(dimnames(other))
+})
+
+test_that("row selection and column reduction do not expand compact matrices", {
+  x <- miniextendr:::rarray_compact_matrix(1000L, 4L, TRUE)
+  row <- miniextendr:::rarray_row
+  total <- miniextendr:::rarray_column_sum
+  expect_identical(row(x, 2L), c(3, 1003, 2003, 3003))
+  expect_identical(total(x, 2L), sum(as.double(2001:3000)))
+  expect_error(row(x, 1000L), "out of bounds")
+  expect_error(total(x, 4L), "out of bounds")
+  expect_false(miniextendr:::rarray_matrix_has_buffer(x))
+  expect_identical(row(matrix(numeric(0), 2L, 0L), 1L), numeric(0))
+  expect_identical(total(matrix(numeric(0), 0L, 2L), 1L), 0)
+
+  y <- miniextendr:::rarray_region_matrix(TRUE)
+  expect_identical(row(y, 4L), c(4, 9))
+  expect_identical(total(y, 0L), 10)
+  expect_error(total(y, 1L), "returned 0 values")
+  expect_false(miniextendr:::rarray_matrix_has_buffer(y))
+})
+
+test_that("a lazy matrix cannot alias a writable argument", {
+  read <- miniextendr:::rarray_beside_slice
+  x <- matrix(c(1, 2, 3, 4), 2L)
+  expect_error(read(x, x), "independent vectors")
+  expect_identical(x[1L, 1L], 1)
+  expect_identical(read(x, c(0, 0)), 1)
+})
+
+test_that("lazy arrays keep their labels and selected rows rooted under GC", {
+  skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(miniextendr:::gc_stress_rarray_column()))
+})

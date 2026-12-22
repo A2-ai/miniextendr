@@ -103,7 +103,7 @@ they hold and in what they make R build.
 | `RVector<T>` | A rooted handle that reads elements when asked | Requests elements or blocks of at most 256; the provider may materialize |
 | `Vec<T>` | Its own copy, free to change and send to a thread | A native `T` (`i32`, `f64`, `u8`, `RLogical`, `Rcomplex`): R builds the whole buffer and keeps it with the vector, then it is copied. Any other `T` reads the elements |
 | `&[T]`, `&mut [T]` | A borrow of R's contiguous buffer | R builds the whole buffer and keeps it with the vector |
-| `RArray1D<T>` | A vector with a one-element `dim`, and slices of it | R builds the buffer when a slice is taken |
+| `RArray<T, N>` / `RMatrix<T>` | Rooted vector plus checked dimensions; `RArray1D<T>` also accepts a vector without `dim` | [Read cells, rows or columns](RARRAY.md) without requesting a slice of the whole input |
 | `SEXP` | The object | R builds the buffer (`ensure_materialized`) |
 | `AltrepSexp` | The object, refused if it is not ALTREP | Unchanged until a `materialize_*` call |
 

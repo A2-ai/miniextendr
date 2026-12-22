@@ -1362,7 +1362,7 @@ pub unsafe fn from_r_array<T: RNativeType>(
 //
 // For the reverse direction (ndarray -> R):
 // - Use the existing `IntoR` impl: `array.into_sexp()`
-// - Then wrap as RArray: `RArray::from_sexp(sexp)`
+// - Then wrap as RArray: `RArray::try_from_sexp(sexp)`
 //
 // # Safety
 //
@@ -1423,7 +1423,7 @@ impl<'a, T: RNativeType> From<&'a RMatrix<T>> for ArrayView2<'a, T> {
         // SAFETY: RArray is constructed from a valid, type-checked SEXP.
         // The dims and slice are consistent by R's invariants.
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView2::from_shape_ptr((dims[0], dims[1]).f(), slice.as_ptr()) }
     }
 }
@@ -1433,7 +1433,7 @@ impl<'a, T: RNativeType> From<&'a RArray3D<T>> for ArrayView3<'a, T> {
     #[inline]
     fn from(arr: &'a RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView3::from_shape_ptr((dims[0], dims[1], dims[2]).f(), slice.as_ptr()) }
     }
 }
@@ -1445,7 +1445,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
     #[inline]
     fn from(arr: &'a RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         unsafe { ArrayViewD::from_shape_ptr(shape.f(), slice.as_ptr()) }
     }
@@ -1486,7 +1486,7 @@ impl<T: RNativeType + Clone> From<&RMatrix<T>> for Array2<T> {
     #[inline]
     fn from(arr: &RMatrix<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time,
         // so dims and slice length are guaranteed to be consistent.
         unsafe { Array2::from_shape_vec_unchecked((dims[0], dims[1]).f(), slice.to_vec()) }
@@ -1498,7 +1498,7 @@ impl<T: RNativeType + Clone> From<&RArray3D<T>> for Array3<T> {
     #[inline]
     fn from(arr: &RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { Array3::from_shape_vec_unchecked((dims[0], dims[1], dims[2]).f(), slice.to_vec()) }
     }
@@ -1511,7 +1511,7 @@ impl<T: RNativeType + Clone, const NDIM: usize> From<&RArray<T, NDIM>> for Array
     #[inline]
     fn from(arr: &RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { ArrayD::from_shape_vec_unchecked(shape.f(), slice.to_vec()) }
