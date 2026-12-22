@@ -42,6 +42,7 @@ mod iter;
 /// Helper macros for implementing ALTREP data traits.
 pub mod macros;
 mod optional;
+pub(crate) use optional::OptionalIntegers;
 mod rows;
 #[doc(hidden)]
 pub use rows::RowField;

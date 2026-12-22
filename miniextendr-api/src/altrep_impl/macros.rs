@@ -278,6 +278,13 @@ macro_rules! __impl_altvec_dataptr {
                 };
 
                 if let ::core::option::Option::Some(p) = direct {
+                    if writable && <$ty as $crate::altrep_data::AltrepDataptr<$elem>>::TRACK_WRITABLE {
+                        // No release callback exists for a pointer handed to R.
+                        // Mark the exposed allocation with its own EXTPTRSXP, not
+                        // a vector: Elt/regions still read the live owner, and
+                        // materialized_altrep_data2 cannot mistake it for a cache.
+                        unsafe { x.set_altrep_data2_unchecked(x.altrep_data1_raw_unchecked()) };
+                    }
                     return p;
                 }
 

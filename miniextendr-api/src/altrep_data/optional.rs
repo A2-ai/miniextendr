@@ -6,7 +6,13 @@ use crate::sys::altrep::R_altrep_class_t;
 use crate::{IntoRAltrep, RNativeType, SEXP, TypedExternal};
 use std::ops::Index;
 
-struct OptionalIntegers<const WIDE: bool, S>(S, usize);
+pub(crate) struct OptionalIntegers<const WIDE: bool, S>(S, usize);
+
+impl<const WIDE: bool, T> AsRef<[T]> for OptionalIntegers<WIDE, Vec<T>> {
+    fn as_ref(&self) -> &[T] {
+        &self.0
+    }
+}
 
 impl<const WIDE: bool, S: 'static> TypedExternal for OptionalIntegers<WIDE, S> {
     const TYPE_NAME: &'static str = "OptionalIntegers";

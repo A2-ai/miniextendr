@@ -22,6 +22,8 @@ fn reads<T: RVectorElement + Clone + PartialEq + Debug>(x: SEXP, expected: &[T])
     reversed.reverse();
     assert_eq!(reversed, expected);
     assert_eq!(v.try_to_vec().unwrap(), expected);
+    v.try_with_slice(|values| assert_eq!(values, expected))
+        .unwrap();
     for (start, end) in [(0, 0), (n, n), (n / 3, n), (n / 3, n - n / 4)] {
         assert_eq!(v.try_copy(start..end).unwrap(), expected[start..end]);
     }
@@ -136,6 +138,142 @@ fn strings_and_lists_read_the_same_from_every_source() {
     });
 }
 
+#[test]
+fn scoped_native_reads_borrow_until_a_writer_can_outlive_the_read() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = vec![3, 7, 11];
+        let original = values.as_ptr();
+        let v = RVector::<i32>::try_from_sexp(Altrep(values).into_sexp()).unwrap();
+        let x = v.as_sexp();
+        assert_eq!(sys::DATAPTR_RO(x).cast::<i32>(), original);
+        v.try_with_slice(|s| {
+            assert_eq!(s.as_ptr(), original);
+            sys::R_gc();
+            assert_eq!(
+                v.try_with_slice(|nested| nested.as_ptr()).unwrap(),
+                original
+            );
+            assert_eq!(s, [3, 7, 11]);
+        })
+        .unwrap();
+        // Asking for a writable pointer is enough. An edit may follow much later.
+        let writer = i32::dataptr_mut(x);
+        assert_eq!(writer.cast_const(), original);
+        v.try_with_slice(|s| {
+            assert_ne!(s.as_ptr(), original);
+            *writer = 99;
+            assert_eq!(s[0], 3);
+        })
+        .unwrap();
+        assert_eq!(v.try_with_slice(|s| s[0]).unwrap(), 99);
+        assert_eq!(i32::dataptr_mut(x), writer);
+
+        let plain = RVector::<i32>::try_from_sexp(vec![1, 2].into_sexp()).unwrap();
+        plain
+            .try_with_slice(|s| {
+                plain.as_sexp().set_integer_elt(0, 12);
+                assert_eq!(s[0], 1);
+            })
+            .unwrap();
+        assert_eq!(plain.get(0).unwrap(), 12);
+    });
+}
+
+#[test]
+fn scoped_read_conflicts_are_checked_and_unwinding_releases_the_owner() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    r_test_utils::with_r_thread(|| unsafe {
+        let v = RVector::<i32>::try_from_sexp(Altrep(vec![10, 20]).into_sexp()).unwrap();
+        let x = v.as_sexp();
+        let owner = miniextendr_api::altrep_data1_as::<Vec<i32>>(x).unwrap();
+        {
+            let _write = owner.borrow_mut();
+            let error = v.try_with_slice(|_| unreachable!()).unwrap_err();
+            assert!(error.to_string().contains("borrowed mutably"));
+        }
+        v.try_with_slice(|s| {
+            // Same write request as R's trampoline, caught at the Rust boundary.
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| <Vec<i32> as AltVec>::dataptr(x, true))).is_err()
+            );
+            assert_eq!(s, [10, 20]);
+        })
+        .unwrap();
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| v.try_with_slice(|_| panic!("visitor")))).is_err()
+        );
+        owner.borrow_mut()[0] = 30;
+        assert_eq!(v.try_with_slice(|s| s[0]).unwrap(), 30);
+    });
+}
+
+#[test]
+fn typed_owners_lend_without_materializing_or_detaching() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let boxed = vec![1.25, 2.5].into_boxed_slice();
+        let ptr = boxed.as_ptr();
+        let v = RVector::<f64>::try_from_sexp(Altrep(boxed).into_sexp()).unwrap();
+        assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+        let owner = std::rc::Rc::<[i32]>::from([5, 9]);
+        let v = RVector::<i32>::try_from_sexp(Altrep(owner.clone()).into_sexp()).unwrap();
+        assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), owner.as_ptr());
+        assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+        v.as_sexp().set_integer_elt(0, 11);
+        assert_eq!(v.try_with_slice(|s| s[0]).unwrap(), 11);
+        assert_eq!(owner[0], 5);
+        let bytes = std::sync::Arc::<[u8]>::from([3, 4]);
+        let v = RVector::<u8>::try_from_sexp(Altrep(bytes.clone()).into_sexp()).unwrap();
+        assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), bytes.as_ptr());
+        assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+
+        let labels = vec![String::from("before"), String::from("other")];
+        let original = labels.as_ptr();
+        let v = RVector::<String>::try_from_sexp(Altrep(labels).into_sexp()).unwrap();
+        v.try_with_slice(|s| {
+            assert_eq!(s.as_ptr(), original);
+            assert!(v.as_sexp().altrep_data2_raw().is_nil());
+            v.as_sexp().set_string_elt(0, SEXP::charsxp("after"));
+            assert_eq!(s[0], "before");
+        })
+        .unwrap();
+        v.try_with_slice(|s| assert_eq!(s, ["after", "other"]))
+            .unwrap();
+        v.as_sexp().set_string_elt(0, SEXP::na_string());
+        assert!(v.try_with_slice(|_| unreachable!()).is_err());
+    });
+}
+
+#[test]
+fn nullable_slices_observe_r_semantics_in_both_integer_representations() {
+    r_test_utils::with_r_thread(|| {
+        for present in [42, i32::MIN] {
+            let values = vec![Some(present), None];
+            let original = values.as_ptr();
+            let v = RVector::<Option<i32>>::try_from_sexp(Altrep(values).into_sexp()).unwrap();
+            v.try_with_slice(|s| {
+                assert_eq!(s.as_ptr(), original);
+                assert_eq!(s, [Some(present), None]);
+            })
+            .unwrap();
+            if present == i32::MIN {
+                v.as_sexp().set_real_elt(0, 4.0);
+            } else {
+                v.as_sexp().set_integer_elt(0, 4);
+            }
+            v.try_with_slice(|s| assert_eq!(s, [Some(4), None]))
+                .unwrap();
+        }
+        let values = vec![Some(f64::R_NA), Some(f64::NAN), None];
+        let v = RVector::<Option<f64>>::try_from_sexp(Altrep(values).into_sexp()).unwrap();
+        v.try_with_slice(|s| {
+            assert_eq!(s[0], None);
+            assert!(s[1].unwrap().is_nan());
+            assert_eq!(s[2], None);
+        })
+        .unwrap();
+    });
+}
+
 /// R's own region accessor asks a wrapper for a buffer first, and since
 /// R 4.6.2 the wrapper then duplicates the vector it shares.
 #[test]
@@ -156,6 +294,7 @@ fn bulk_reads_leave_a_wrapped_compact_vector_compact() {
         .unwrap();
         assert_eq!(total, 5_000_050_000);
         assert_eq!(v.try_to_vec().unwrap().len(), 100_000);
+        assert_eq!(v.try_with_slice(|s| s[99_999]).unwrap(), 100_000);
         let matrix = r("structure(seq_len(100000L), dim = c(50000L, 2L))");
         let column = RMatrix::<i32>::try_from_sexp(matrix.get())
             .unwrap()
@@ -354,6 +493,9 @@ fn a_provider_that_claims_too_much_is_refused() {
             v.try_copy(0..4).unwrap_err().to_string(),
             v.try_for_each_region(|_| Ok(())).unwrap_err().to_string(),
             v.try_to_vec().unwrap_err().to_string(),
+            v.try_with_slice(|_| unreachable!())
+                .unwrap_err()
+                .to_string(),
         ] {
             assert!(message.contains("values for a request of"), "{message}");
         }

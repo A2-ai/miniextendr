@@ -174,14 +174,14 @@ pub(crate) fn clear_class_caches() {
             cell.0.store(std::ptr::null_mut(), Ordering::Release);
         }
     });
-    GENERIC_CLASSES.with_borrow_mut(HashMap::clear);
+    TYPED_CLASSES.with_borrow_mut(HashMap::clear);
     REGISTERED_CLASS_NAMES.with_borrow_mut(HashSet::clear);
 }
 
-/// Look up a generic class in this DLL without registering a new one when
+/// Look up a built-in or generic class in this DLL without registering a new one when
 /// inspecting an unrelated or foreign ALTREP.
-pub(crate) fn registered_generic_class<T: 'static>() -> Option<R_altrep_class_t> {
-    GENERIC_CLASSES.with_borrow(|classes| classes.get(&core::any::TypeId::of::<T>()).copied())
+pub(crate) fn registered_class<T: 'static>() -> Option<R_altrep_class_t> {
+    TYPED_CLASSES.with_borrow(|classes| classes.get(&core::any::TypeId::of::<T>()).copied())
 }
 
 /// The ALTREP class of one instantiation of a generic type, registered on
@@ -208,14 +208,14 @@ where
 {
     crate::with_r_thread(|| {
         let key = core::any::TypeId::of::<T>();
-        if let Some(class) = registered_generic_class::<T>() {
+        if let Some(class) = registered_class::<T>() {
             return class;
         }
         let c_name = std::ffi::CString::new(name()).expect("ALTREP class name contains no NUL");
         // Don't hold the map's borrow across R allocation or method installation.
         let class = unsafe { T::make_class(c_name.as_ptr(), crate::AltrepPkgName::as_ptr()) };
         unsafe { T::install_methods(class) };
-        GENERIC_CLASSES.with_borrow_mut(|classes| classes.insert(key, class));
+        TYPED_CLASSES.with_borrow_mut(|classes| classes.insert(key, class));
         class
     })
 }
@@ -225,7 +225,7 @@ where
 thread_local! {
     // Class registration and cache resets run on R's main thread.
     static CLASS_CELLS: RefCell<Vec<&'static ClassCell>> = const { RefCell::new(Vec::new()) };
-    static GENERIC_CLASSES: RefCell<HashMap<core::any::TypeId, R_altrep_class_t>> =
+    static TYPED_CLASSES: RefCell<HashMap<core::any::TypeId, R_altrep_class_t>> =
         RefCell::new(HashMap::new());
 
     // Per package image, reset on reload. Claim names before calling R: its

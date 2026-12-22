@@ -12,22 +12,9 @@ macro_rules! impl_register_altrep_builtin {
     ($ty:ty, $class_name:expr) => {
         impl crate::altrep::RegisterAltrep for $ty {
             fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-                use crate::altrep::ClassCell;
-                static CLASS: ClassCell = ClassCell::new();
-                CLASS.get_or_init(|| {
-                    // Class name as null-terminated C string
-                    const CLASS_NAME: &[u8] = concat!($class_name, "\0").as_bytes();
-                    let cls = unsafe {
-                        <$ty as crate::altrep_data::InferBase>::make_class(
-                            CLASS_NAME.as_ptr().cast::<std::ffi::c_char>(),
-                            crate::AltrepPkgName::as_ptr(),
-                        )
-                    };
-                    unsafe {
-                        <$ty as crate::altrep_data::InferBase>::install_methods(cls);
-                    }
-                    cls
-                })
+                // Reuse the per-load TypeId registry so scoped readers can
+                // recognize an existing owner without registering a class.
+                crate::altrep::generic_altrep_class::<Self>(|| $class_name.to_owned())
             }
         }
     };
