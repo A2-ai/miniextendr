@@ -515,7 +515,7 @@ pub fn as_data_frame_percent(
     #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<Vec<String>>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
-) -> BuiltDataFrame { /* ... */ }
+) -> DataFrame { /* ... */ }
 // → as.data.frame.percent <- function(x, row.names = NULL, optional = FALSE, ...)
 ```
 
@@ -559,7 +559,7 @@ Naming the wrapper yourself also still works, as `r_name` plus a roxygen tag:
 ```rust
 /// @exportS3Method tibble::as_tibble
 #[miniextendr(r_name = "as_tibble.my_rows")]
-pub fn as_tibble_my_rows(x: NamedList, _dots: &Dots) -> BuiltDataFrame { /* … */ }
+pub fn as_tibble_my_rows(x: NamedList, _dots: &Dots) -> DataFrame { /* … */ }
 ```
 
 ### Operator generics (`[`, `[[`, `$`, `==`, ...)

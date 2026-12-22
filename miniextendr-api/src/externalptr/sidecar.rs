@@ -107,9 +107,10 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 ///   (`Vec<i32>`, `String`) copies on every read. A conversion failure is a
 ///   panic naming the field and the type; the framework turns it into an R
 ///   error.
-/// - `Sidecar<SEXP>`, `Sidecar<List>` and `Sidecar<DataFrame>` keep an
+/// - `Sidecar<SEXP>` and `Sidecar<List>` keep an
 ///   arbitrary R object unconverted. The getter returns a view that the slot
 ///   roots only until the next write to that field; don't hold it across one.
+/// - A `DataFrame` has its own root and can be stored directly.
 /// - [`Sidecar::new`] converts its value with `IntoR` at once and roots the
 ///   R object it gives until a slot holds it (#2216). A fresh `SEXP` or list
 ///   passed to it is safe from that moment; it needs its own protection only

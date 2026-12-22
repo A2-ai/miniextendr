@@ -1714,14 +1714,12 @@ fn r_views_in_plain_fields_are_refused_recursively() {
         "List",
         "ListMut",
         "NamedList",
-        "DataFrame",
         "StrVec<'static>",
         "RCow<'static, i32>",
         "Factor<'static>",
         "FactorMut<'static>",
         "::miniextendr_api::list::List",
         "Option<List>",
-        "Vec<Option<DataFrame>>",
         "HashMap<String, Vec<List>>",
         "Result<Vec<i32>, SEXP>",
         "Box<[List]>",
@@ -1734,7 +1732,6 @@ fn r_views_in_plain_fields_are_refused_recursively() {
         "Arc<Mutex<Option<List>>>",
         "(List)",
         "Nullable<List>",
-        "Nullable<Vec<DataFrame>>",
     ] {
         let input = syn::parse_str(&format!("struct Bad {{ #[r_data] pub value: {ty} }}")).unwrap();
         let err = super::derive_external_ptr(input).unwrap_err();
@@ -1751,7 +1748,9 @@ fn owned_fields_and_sidecars_keep_their_existing_classification() {
         "HashMap<String, Vec<f64>>",
         "Preserved",
         "BuiltList",
-        "BuiltDataFrame",
+        "DataFrame",
+        "Vec<Option<DataFrame>>",
+        "Nullable<Vec<DataFrame>>",
         "ProtectedStrVec",
         "RObject",
         "RArray<i32, 2>",

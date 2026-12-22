@@ -44,7 +44,7 @@ use std::collections::HashMap;
 ///
 /// The write/read verbs are the trait surface — `rows.into_dataframe()?`
 /// (`IntoDataFrame` / `AsDataFrameExt`), `rows.into_dataframe_split()`
-/// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(df)?`
+/// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(&df)?`
 /// (`FromDataFrame`) or the one-call `Row::try_from_dataframe(sexp)` reader, and the
 /// pure-Rust `ColumnarFrame` companion verbs. The row type keeps two `#[doc(hidden)]`
 /// helpers: `to_dataframe(rows) -> companion` for the nested-companion write path
@@ -1862,15 +1862,9 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // region: enum reader (#807) — computed here so `row_methods` can embed the methods
-    //
-    // Build the enum reader methods (if this enum is reader-capable). Must happen before
-    // `row_methods` since `row_methods` embeds the reader methods inline.
-    let enum_reader_early = build_enum_reader(row_name, &variant_infos, &columns, attrs, &names);
-    // endregion
-
     // region: Generate associated methods
-    let enum_reader_methods = enum_reader_early.clone().unwrap_or_default();
+    let (enum_reader_methods, reader_override) =
+        build_enum_reader(row_name, &variant_infos, &columns, attrs, &names).unwrap_or_default();
     // The documented rows→companion verb is `ColumnarFrame::from_rows` / `Vec<Row>: Into`.
     // `to_dataframe` is retained `#[doc(hidden)]` because the struct-flatten / nested-enum
     // write paths build a nested companion via `Inner::to_dataframe(..)` without naming the
@@ -2084,10 +2078,6 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // The enum reader was already computed above as `enum_reader_early`; alias it here
-    // for the DataFrameRowConvert override logic.
-    let enum_reader = enum_reader_early;
-
     // region: DataFrameRowConvert on Row — orphan-rule bridge
     //
     // Same rationale as the struct path: `impl IntoDataFrame for Vec<Row>` is an orphan-rule
@@ -2109,45 +2099,6 @@ pub(super) fn derive_enum_dataframe(
         }
     } else {
         quote! { Self::rows_into_dataframe(rows) }
-    };
-
-    // rows_from_dataframe / rows_from_dataframe_par overrides (only when reader-capable).
-    let reader_override = if let Some(ref reader_ts) = enum_reader {
-        // Check whether the reader uses any Struct fields that would need Clone in par path.
-        let has_struct_field_any = variant_infos.iter().any(|vi| {
-            vi.fields
-                .iter()
-                .any(|f| matches!(f, EnumResolvedField::Struct(_)))
-        });
-        let par_reader_body = if has_struct_field_any {
-            quote! { Self::try_from_dataframe(__df.as_sexp()) }
-        } else {
-            quote! { Self::try_from_dataframe_par(__df.as_sexp()) }
-        };
-        let _ = reader_ts; // used below in row_methods
-        quote! {
-            fn rows_from_dataframe(
-                __df: ::miniextendr_api::dataframe::DataFrame,
-            ) -> ::core::option::Option<::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::dataframe::DataFrameError>> {
-                ::core::option::Option::Some(
-                    <#row_name #ty_generics>::try_from_dataframe(__df.as_sexp())
-                        .map_err(::miniextendr_api::dataframe::DataFrameError::Conversion)
-                )
-            }
-
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                fn rows_from_dataframe_par(
-                    __df: ::miniextendr_api::dataframe::DataFrame,
-                ) -> ::core::option::Option<::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::dataframe::DataFrameError>> {
-                    ::core::option::Option::Some(
-                        #par_reader_body
-                            .map_err(::miniextendr_api::dataframe::DataFrameError::Conversion)
-                    )
-                }
-            }
-        }
-    } else {
-        TokenStream::new()
     };
 
     let datarow_convert_impl = quote! {
@@ -2378,7 +2329,7 @@ fn split_string(data: &EnumSingleFieldData) -> bool {
 /// `DataFrameRowSplit` bridge impl that surfaces the public
 /// `rows.into_dataframe_split()` verb (`IntoDataFrameSplit`).
 ///
-/// Returns a `DataFrameShape` whose partitions are rooted `BuiltDataFrame`s
+/// Returns a `DataFrameShape` whose partitions are rooted `DataFrame`s
 /// (#1750): `Bare` for a single-variant enum, `PerVariantList` (one entry per
 /// variant, named with the snake_case variant name) otherwise. Each partition
 /// data.frame has only that variant's columns (non-optional types — no NA fill
@@ -2804,12 +2755,12 @@ fn split_body(
         }
     }
 
-    // Root every partition as an owned `BuiltDataFrame` the moment it is built:
+    // Root every partition as an owned `DataFrame` the moment it is built:
     // later partitions allocate, and an unrooted earlier one would be reaped
     // before the result owns it (#1748). The handles also keep the partitions
     // rooted after `to_dataframe_split` returns, so the caller may hold the
-    // result across allocations before converting it (#1750). Nothing allocates
-    // between a partition's construction and `adopt_sexp`'s `R_PreserveObject`.
+    // result across allocations before converting it (#1750). Each frame takes
+    // its pool slot immediately after assembly.
     let rooted_constructions: Vec<TokenStream> = df_constructions
         .iter()
         .zip(df_var_names.iter())
@@ -2819,7 +2770,7 @@ fn split_body(
                 // SAFETY: R main thread; `#var` is a freshly built data.frame
                 // and nothing allocates before it is rooted.
                 let #var = unsafe {
-                    ::miniextendr_api::dataframe::BuiltDataFrame::adopt_sexp(
+                    ::miniextendr_api::dataframe::DataFrame::from_built_sexp(
                         ::miniextendr_api::IntoR::into_sexp(#var),
                     )
                 };
@@ -3049,16 +3000,14 @@ fn enum_reader_field_value(
 ///
 /// Returns `None` if the enum is not reader-capable (tagless, has skipped fields,
 /// has `conflicts = "string"`, or has a field type that can't be read back from R).
-/// When `None`, the enum keeps the `DataFrameRowConvert` trait default (`rows_from_dataframe
-/// → None`), which surfaces as a clear `DataFrameError::Conversion` at runtime.
-#[allow(clippy::too_many_arguments)]
+/// Write-only shapes keep the trait's unsupported-reader diagnostic.
 fn build_enum_reader(
     row_name: &syn::Ident,
     variant_infos: &[VariantInfo],
     columns: &[ResolvedColumn],
     attrs: &DataFrameAttrs,
     names: &ColumnNames<'_>,
-) -> Option<TokenStream> {
+) -> Option<(TokenStream, TokenStream)> {
     // Gate 1: must have a tag column.
     let tag_col_name = attrs.tag.as_deref()?;
 
@@ -3320,31 +3269,9 @@ fn build_enum_reader(
                                     #base, __prefix
                                 ));
                             }
-                            // Each edit returns an owned, GC-rooted `BuiltDataFrame`
-                            // (#1247): `select` roots the sub-frame, `strip_prefix`
-                            // (inherent forward) carries the handle through its
-                            // CHARSXP allocations, and `select_rows` roots the
-                            // densified frame before the borrowed handle's root
-                            // releases — every intermediate frame is rooted across
-                            // the next step's allocations and the recursive read.
-                            let __sub_dense = __view
-                                .select(&__sel)
-                                #strip
-                                .select_rows(&__present_indices);
-                            let __out = match <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(*__sub_dense) {
-                                ::core::option::Option::Some(::core::result::Result::Ok(__v)) => __v,
-                                ::core::option::Option::Some(::core::result::Result::Err(__e)) => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: {}", #base, __e
-                                    ));
-                                }
-                                ::core::option::Option::None => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: nested type has no data.frame reader", #base
-                                    ));
-                                }
-                            };
-                            __out
+                            let __sub_dense = __view.select(&__sel) #strip.select_rows(&__present_indices);
+                            <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(&__sub_dense)
+                                .map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?
                         };
 
                         // Scatter dense Vec<Inner> back to Vec<Option<Inner>> of length __nrow.
@@ -3472,8 +3399,6 @@ fn build_enum_reader(
 
     // region: sequential body
     let seq_body = quote! {
-        let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-            .map_err(|e| ::std::string::ToString::to_string(&e))?;
         let __nrow = __view.nrow();
         #(#extracts)*
         let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
@@ -3497,14 +3422,12 @@ fn build_enum_reader(
     // `par_delegates`). For pure-scalar/expansion shapes, extract all columns on
     // the R thread then parallelize per-row dispatch over pre-extracted owned Vecs.
     let par_body = if par_delegates {
-        quote! { Self::try_from_dataframe(sexp) }
+        TokenStream::new()
     } else {
         // Extract all columns on the R thread, then parallelize per-row dispatch.
         quote! {
             use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
             ::miniextendr_api::optionals::parallel::ensure_pool();
-            let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                .map_err(|e| ::std::string::ToString::to_string(&e))?;
             let __nrow = __view.nrow();
             #(#extracts)*
             let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
@@ -3524,43 +3447,6 @@ fn build_enum_reader(
     };
     // endregion
 
-    Some(quote! {
-        /// Read an R `data.frame` directly into a `Vec<Self>` (sequential).
-        ///
-        /// Reads the tag column first, then per-row dispatches to the active variant's
-        /// field assemblers. Each schema column is pre-extracted (NA-aware, ALTREP-
-        /// materialising). Returns `Err` with a descriptive message if a column is
-        /// missing, mis-typed, or if an unknown tag value is encountered.
-        ///
-        /// This is the one-call `SEXP → Vec<Self>` reader; the same conversion is also
-        /// reachable via the boundary-crossing [`FromDataFrame`] trait as
-        /// `Vec::<Self>::from_dataframe(df)`.
-        ///
-        /// [`FromDataFrame`]: ::miniextendr_api::dataframe::FromDataFrame
-        pub fn try_from_dataframe(
-            sexp: ::miniextendr_api::SEXP,
-        ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
-            #seq_body
-        }
-
-        // api-side rayon gate (#1117).
-        ::miniextendr_api::__dataframe_row_when_rayon! {
-            /// Read an R `data.frame` directly into a `Vec<Self>` (parallel).
-            ///
-            /// Mirrors [`Self::try_from_dataframe`] but assembles rows off the R thread via
-            /// rayon. All SEXP access happens up front on the R main thread; the
-            /// `into_par_iter()` region touches only pre-extracted owned data. Shapes with
-            /// struct-flatten/nested-enum or factor fields delegate to the sequential
-            /// reader instead.
-            // The extracted columns are `mut` for the sequential reader, which
-            // moves cells out of them; this one only reads them.
-            #[allow(unused_mut)]
-            pub fn try_from_dataframe_par(
-                sexp: ::miniextendr_api::SEXP,
-            ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
-                #par_body
-            }
-        }
-    })
+    Some(super::row_readers(seq_body, par_body))
 }
 // endregion

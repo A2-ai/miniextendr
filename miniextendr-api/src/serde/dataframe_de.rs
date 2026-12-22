@@ -66,8 +66,8 @@
 use super::de::{i32_from_real, integer_from_real};
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
-use crate::from_r::{charsxp_to_cow_lossy, try_charsxp_to_str};
-use crate::{IsNA, OwnedProtect, SEXP, SEXPTYPE, SexpExt};
+use crate::from_r::try_charsxp_to_str;
+use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -128,14 +128,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation. A real `.Call` caller gets this from
-    // R's argument frame, but a Rust caller may hand in a freshly-built,
-    // unprotected data.frame; `deserialize_rows` allocates (→ GC under
-    // `gctorture(TRUE)`), which would otherwise reclaim the input and its `names`
-    // STRSXP and recycle the slot. See reviews/2026-05-29-serde-deserialize-fixture-gctorture-input-protect.md.
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::default())
+    deserialize_rows(&view, EnumReadConfig::default())
 }
 
 /// Pass a slice of deserialized rows to a scoped callback.
@@ -150,7 +144,7 @@ where
 /// CHARSXP cache, use the `BorrowedRows<'a, T>` RAII type from #671b (ships
 /// separately on top of [`Protected`](crate::Protected)).
 ///
-/// The input SEXP is rooted with an `OwnedProtect` for the duration of the call,
+/// The `DataFrame` roots its input for the duration of the call,
 /// so a Rust caller passing a freshly-built data.frame is safe under GC (a
 /// `.Call` caller's argument frame would also protect it).
 ///
@@ -171,10 +165,8 @@ where
         let rows: Vec<T> = Vec::new();
         return Ok(f(&rows));
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let rows: Vec<T> = deserialize_rows(view, EnumReadConfig::default())?;
+    let rows: Vec<T> = deserialize_rows(&view, EnumReadConfig::default())?;
     Ok(f(&rows))
 }
 
@@ -211,10 +203,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_top_level_tag(tag_column))
+    deserialize_rows(&view, EnumReadConfig::from_top_level_tag(tag_column))
 }
 
 /// Convert a data.frame with *flattened enum fields* into `Vec<T>`, honouring
@@ -261,10 +251,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_field_tags(tags))
+    deserialize_rows(&view, EnumReadConfig::from_field_tags(tags))
 }
 
 /// Convert a data.frame into `Vec<T>`, declaring `fields` that must always be
@@ -338,10 +326,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_struct_fields(fields))
+    deserialize_rows(&view, EnumReadConfig::from_struct_fields(fields))
 }
 
 // endregion
@@ -394,16 +380,7 @@ pub fn dataframe_to_vec_borrowed<'a, T>(sexp: SEXP) -> Result<BorrowedRows<'a, T
 where
     T: for<'b> serde::Deserialize<'b>,
 {
-    let rows: Vec<T> = if is_empty_dataframe(sexp) {
-        Vec::new()
-    } else {
-        // Root the input across deserialisation (see [`dataframe_to_vec`]); this
-        // guard drops at the end of the block, before `Protected::new` re-protects
-        // `sexp` for the returned handle (keeps the `UNPROTECT(1)` order correct).
-        let _input = unsafe { OwnedProtect::new(sexp) };
-        let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-        deserialize_rows(view, EnumReadConfig::default())?
-    };
+    let rows = dataframe_to_vec::<T>(sexp)?;
     // SAFETY:
     // - Caller is on the R main thread (entry via #[miniextendr] wrapper).
     // - `sexp` is a valid SEXP — DataFrame::from_sexp validated it for
@@ -433,7 +410,7 @@ pub struct SerdeRows<T>(pub Vec<T>);
 impl<T: serde::Serialize> crate::dataframe::IntoDataFrame for SerdeRows<T> {
     fn into_dataframe(
         self,
-    ) -> Result<crate::dataframe::BuiltDataFrame, crate::dataframe::DataFrameError> {
+    ) -> Result<crate::dataframe::DataFrame, crate::dataframe::DataFrameError> {
         crate::serde::vec_to_dataframe(&self.0).map_err(Into::into)
     }
 }
@@ -450,9 +427,9 @@ where
     T: for<'de> serde::Deserialize<'de>,
 {
     fn from_dataframe(
-        df: crate::dataframe::DataFrame,
+        df: &crate::dataframe::DataFrame,
     ) -> Result<Self, crate::dataframe::DataFrameError> {
-        Ok(SerdeRows(dataframe_to_vec(df.as_sexp())?))
+        Ok(SerdeRows(deserialize_rows(df, EnumReadConfig::default())?))
     }
 }
 
@@ -568,20 +545,8 @@ struct RowDeserializer<'sexp> {
     /// Ordered list of column names from the SEXP's `names` attribute.
     /// Shared across the top-level row and every nested `RowMapAccess` so
     /// derived prefix lookups stay deterministic.
-    column_names: std::rc::Rc<[String]>,
+    column_names: &'sexp [String],
     cfg: EnumReadConfig,
-}
-
-impl<'sexp> RowDeserializer<'sexp> {
-    fn new(view: &'sexp DataFrame, row: usize, cfg: EnumReadConfig) -> Self {
-        let column_names = ordered_column_names(*view);
-        Self {
-            view,
-            row,
-            column_names,
-            cfg,
-        }
-    }
 }
 
 impl<'de> Deserializer<'de> for RowDeserializer<'de> {
@@ -636,7 +601,7 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
                     .into(),
             ));
         };
-        let variant = read_tag_variant(*self.view, self.row, &tag_col)?;
+        let variant = read_tag_variant(self.view, self.column_names, self.row, &tag_col)?;
         visitor.visit_enum(DfEnumAccess {
             view: self.view,
             row: self.row,
@@ -654,33 +619,6 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
     }
 }
 
-/// Collect the data.frame's column names in *file* (i.e., R-side) order.
-///
-/// `DataFrame::names()` is HashMap-backed and unordered, but nested
-/// prefix matching needs deterministic enumeration that matches what
-/// `vec_to_dataframe`'s columnar serializer emits.
-fn ordered_column_names(view: DataFrame) -> std::rc::Rc<[String]> {
-    let list = view.as_list();
-    let Some(names_sexp) = list.names() else {
-        return std::rc::Rc::from(Vec::<String>::new().into_boxed_slice());
-    };
-    let n: isize = names_sexp.xlength();
-    let mut out: Vec<String> = Vec::with_capacity(n.max(0) as usize);
-    for i in 0..n {
-        let charsxp = names_sexp.string_elt(i);
-        if charsxp == SEXP::na_string() {
-            out.push(String::new());
-        } else {
-            // SAFETY: charsxp is a CHARSXP element of `names`, rooted by the
-            // enclosing call. `into_owned` copies before the borrow ends. A
-            // name that is not text (marked as bytes) reads lossily: it is
-            // only matched against field names and shown in messages.
-            out.push(unsafe { charsxp_to_cow_lossy(charsxp) }.into_owned());
-        }
-    }
-    std::rc::Rc::from(out.into_boxed_slice())
-}
-
 /// `MapAccess` that yields struct fields, optionally under a `prefix`.
 ///
 /// At the top level `prefix == ""` and emitted keys are the heads of every
@@ -695,7 +633,7 @@ fn ordered_column_names(view: DataFrame) -> std::rc::Rc<[String]> {
 struct RowMapAccess<'sexp> {
     view: &'sexp DataFrame,
     row: usize,
-    column_names: std::rc::Rc<[String]>,
+    column_names: &'sexp [String],
     cfg: EnumReadConfig,
     prefix: String,
     /// Distinct heads at this nesting level, in first-occurrence order.
@@ -708,11 +646,11 @@ impl<'sexp> RowMapAccess<'sexp> {
     fn new(
         view: &'sexp DataFrame,
         row: usize,
-        column_names: std::rc::Rc<[String]>,
+        column_names: &'sexp [String],
         cfg: EnumReadConfig,
         prefix: &str,
     ) -> Self {
-        let keys = derive_keys_at_prefix(&column_names, prefix);
+        let keys = derive_keys_at_prefix(column_names, prefix);
         Self {
             view,
             row,
@@ -768,7 +706,7 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, Self::Error> {
-        let head = self.keys[self.idx].clone();
+        let head = &self.keys[self.idx];
         self.idx += 1;
 
         // The bare column at `prefix + head` (if any).
@@ -780,7 +718,7 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
         let de = MaybeNestedDeserializer {
             view: self.view,
             row: self.row,
-            column_names: self.column_names.clone(),
+            column_names: self.column_names,
             cfg: self.cfg.clone(),
             bare_name: bare,
             bare_col,
@@ -798,7 +736,7 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
 struct MaybeNestedDeserializer<'sexp> {
     view: &'sexp DataFrame,
     row: usize,
-    column_names: std::rc::Rc<[String]>,
+    column_names: &'sexp [String],
     cfg: EnumReadConfig,
     /// Full column name (`prefix + head`) for the scalar interpretation.
     bare_name: String,
@@ -845,7 +783,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
             visitor.visit_map(RowMapAccess::new(
                 self.view,
                 self.row,
-                self.column_names.clone(),
+                self.column_names,
                 self.cfg.clone(),
                 &self.nested_prefix,
             ))
@@ -861,7 +799,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         visitor.visit_map(RowMapAccess::new(
             self.view,
             self.row,
-            self.column_names.clone(),
+            self.column_names,
             self.cfg.clone(),
             &self.nested_prefix,
         ))
@@ -871,7 +809,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         visitor.visit_map(RowMapAccess::new(
             self.view,
             self.row,
-            self.column_names.clone(),
+            self.column_names,
             self.cfg.clone(),
             &self.nested_prefix,
         ))
@@ -891,7 +829,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         let tag_col_name = self.tag_column_name();
-        let variant = read_tag_variant(*self.view, self.row, &tag_col_name)?;
+        let variant = read_tag_variant(self.view, self.column_names, self.row, &tag_col_name)?;
         visitor.visit_enum(DfEnumAccess {
             view: self.view,
             row: self.row,
@@ -1383,12 +1321,16 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
 /// serde variant name (PascalCase by default). Errors if the column is absent
 /// (naming the expected column), NA (a required enum with no variant), or not
 /// a character/factor column.
-fn read_tag_variant(view: DataFrame, row: usize, tag_col: &str) -> Result<String, RSerdeError> {
+fn read_tag_variant(
+    view: &DataFrame,
+    column_names: &[String],
+    row: usize,
+    tag_col: &str,
+) -> Result<String, RSerdeError> {
     let col = view.column_raw(tag_col).ok_or_else(|| {
         RSerdeError::Message(format!(
             "enum reader: expected variant-tag column {:?} not found in data.frame (columns: {:?})",
-            tag_col,
-            ordered_column_names(view),
+            tag_col, column_names,
         ))
     })?;
     let i = row as isize;
@@ -1449,7 +1391,7 @@ fn variant_tag_is_na(col: SEXP, row: usize) -> bool {
 struct DfEnumAccess<'sexp> {
     view: &'sexp DataFrame,
     row: usize,
-    column_names: std::rc::Rc<[String]>,
+    column_names: &'sexp [String],
     cfg: EnumReadConfig,
     /// Variant name read from the tag column.
     variant: String,
@@ -1488,7 +1430,7 @@ impl<'de> EnumAccess<'de> for DfEnumAccess<'de> {
 struct DfVariantAccess<'sexp> {
     view: &'sexp DataFrame,
     row: usize,
-    column_names: std::rc::Rc<[String]>,
+    column_names: &'sexp [String],
     cfg: EnumReadConfig,
     payload_prefix: String,
 }
@@ -1502,7 +1444,7 @@ impl<'sexp> DfVariantAccess<'sexp> {
         MaybeNestedDeserializer {
             view: self.view,
             row: self.row,
-            column_names: self.column_names.clone(),
+            column_names: self.column_names,
             cfg: self.cfg.clone(),
             bare_name: col_name,
             bare_col,
@@ -1530,7 +1472,7 @@ impl<'de> VariantAccess<'de> for DfVariantAccess<'de> {
         let de = MaybeNestedDeserializer {
             view: self.view,
             row: self.row,
-            column_names: self.column_names.clone(),
+            column_names: self.column_names,
             cfg: self.cfg.clone(),
             // `bare_name` (no trailing `_`) is only used for error messages.
             bare_name: self
@@ -1609,19 +1551,33 @@ impl<'de> SeqAccess<'de> for EnumTupleSeqAccess<'de> {
 
 /// Per-row deserialisation loop shared by all three public entry points.
 ///
-/// Lends `view` (a `Copy` handle) to each row's deserializer; the HRTB
+/// Lends the frame and its ordered names to each row's deserializer; the HRTB
 /// constraint (`T: for<'de> Deserialize<'de>`) lets each row pick `'de` as
 /// that borrow, so visitors that want `&str` see a borrow of the SEXP's data
 /// and `DeserializeOwned` visitors copy via serde's default fallback.
-fn deserialize_rows<T>(view: DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
+fn deserialize_rows<T>(view: &DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
 where
     T: for<'de> serde::Deserialize<'de>,
 {
     let nrow = view.nrow();
-    let mut rows: Vec<T> = Vec::with_capacity(nrow);
-    for i in 0..nrow {
-        let de = RowDeserializer::new(&view, i, cfg.clone());
-        rows.push(T::deserialize(de)?);
+    if nrow == 0 {
+        return Ok(Vec::new());
+    }
+    let names = view.names().map_err(RSerdeError::not_text)?;
+    let mut rows = Vec::with_capacity(nrow);
+    let read = |row| {
+        T::deserialize(RowDeserializer {
+            view,
+            row,
+            column_names: &names,
+            cfg: cfg.clone(),
+        })
+    };
+    if nrow == 1 {
+        // A scalar failure retains its structured error (e.g. Overflow).
+        rows.push(read(0)?);
+    } else {
+        split::read_rows(nrow, &mut rows, read)?;
     }
     Ok(rows)
 }

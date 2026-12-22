@@ -93,7 +93,7 @@ pub(super) fn from_vec(
             impl #impl_generics #row #ty_generics #where_clause {
                 /// Move the remote rows into an owned R data frame.
                 pub fn from_remote(rows: ::std::vec::Vec<#path>) -> ::core::result::Result<
-                    ::miniextendr_api::BuiltDataFrame, ::miniextendr_api::dataframe::DataFrameError,
+                    ::miniextendr_api::DataFrame, ::miniextendr_api::dataframe::DataFrameError,
                 > {
                     let columns: #df_name #ty_generics = { #remote_body };
                     ::miniextendr_api::dataframe::adopt_column_list(

@@ -10,14 +10,8 @@ error: a `Option<List>` sidecar field is not rooted: the GC frees its value once
 12 |     pub value: Option<List>,
    |                ^^^^^^^^^^^^
 
-error: a `DataFrame` sidecar field is not rooted: the GC frees its value once R drops its own references. Declare the field as `Sidecar<DataFrame>`, which keeps the value in the external pointer's protection list
+error: a `Vec<(i32, Option<List>)>` sidecar field is not rooted: the GC frees its value once R drops its own references. Declare the field as `Sidecar<Vec<(i32, Option<List>)>>`, which keeps the value in the external pointer's protection list
   --> tests/ui/derive_sidecar_unrooted_views.rs:18:16
    |
-18 |     pub value: DataFrame,
-   |                ^^^^^^^^^
-
-error: a `Vec<(i32, Option<List>)>` sidecar field is not rooted: the GC frees its value once R drops its own references. Declare the field as `Sidecar<Vec<(i32, Option<List>)>>`, which keeps the value in the external pointer's protection list
-  --> tests/ui/derive_sidecar_unrooted_views.rs:24:16
-   |
-24 |     pub value: Vec<(i32, Option<List>)>,
+18 |     pub value: Vec<(i32, Option<List>)>,
    |                ^^^^^^^^^^^^^^^^^^^^^^^^

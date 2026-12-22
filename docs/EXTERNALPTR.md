@@ -822,7 +822,7 @@ raise a typed error by hand inside a getter, use
 
 ```rust
 impl Engine {
-    fn frame(&self) -> Result<BuiltDataFrame, EngineError> { self.build_frame() }
+    fn frame(&self) -> Result<DataFrame, EngineError> { self.build_frame() }
     fn rows(&self) -> i32 {
         self.count_rows().unwrap_or_else(|e| RCondition::from_data(&e).raise())
     }
@@ -852,11 +852,11 @@ every write converts into Rust or fails, so no R copy can drift from it. A
 computed field is a view too, through its function.
 
 A bare R view under `#[r_data]` is a compile error: the GC does not trace
-Rust fields. Use `Sidecar<List>`, `Sidecar<Option<List>>`, `Sidecar<DataFrame>`
+Rust fields. Use `Sidecar<List>`, `Sidecar<Option<List>>`
 or `Sidecar<SEXP>` to keep the value in the pointer's protection list. The
 check also follows known standard containers, arrays and tuples, so
 `Vec<Option<List>>` needs `Sidecar<Vec<Option<List>>>` too. Owned handles such
-as `BuiltList`, `BuiltDataFrame` and `Preserved` retain their own roots.
+as `BuiltList`, `DataFrame` and `Preserved` retain their own roots.
 
 The derive checks the written type. It cannot inspect aliases or fields
 inside user-defined wrappers; those must provide their own rooting or use

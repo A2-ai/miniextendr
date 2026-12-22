@@ -18,7 +18,7 @@ fn tag_only_struct_keeps_its_row_count() {
     r_test_utils::with_r_thread(|| {
         for n in [0, 3, 5_000] {
             let rows = vec![Marker; n];
-            let check = |frame: miniextendr_api::BuiltDataFrame| {
+            let check = |frame: miniextendr_api::DataFrame| {
                 assert_eq!(frame.nrow(), n);
                 assert_eq!(frame.names().unwrap(), ["kind"]);
                 assert_eq!(
@@ -85,7 +85,7 @@ fn r_labels_do_not_capture_real_companion_fields() {
             rows.clone().into_dataframe_par().unwrap(),
         ] {
             assert_eq!(frame.names().unwrap(), labels);
-            assert_eq!(Vec::<Reading>::from_dataframe(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Reading>::from_dataframe(&frame).unwrap(), rows);
         }
     });
 }
@@ -131,9 +131,9 @@ fn enum_variants_align_on_the_final_label_and_split_in_field_order() {
                 ["row kind", "a.b_1", "a.b_2", "a_b", "_tag"]
             );
             assert_eq!(frame.column::<Vec<i32>>("a.b_2").unwrap().unwrap(), [2, 5]);
-            assert_eq!(Vec::<Measure>::from_dataframe(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Measure>::from_dataframe(&frame).unwrap(), rows);
             #[cfg(feature = "rayon")]
-            assert_eq!(Vec::<Measure>::from_dataframe_par(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Measure>::from_dataframe_par(&frame).unwrap(), rows);
         }
         let DataFrameShape::PerVariantList(parts) = rows.into_dataframe_split() else {
             panic!("expected a frame for each variant");
@@ -204,7 +204,7 @@ fn suffixed_and_nested_labels_survive_both_reader_and_split_paths() {
         ] {
             assert_eq!(frame.names().unwrap(), labels);
             assert_eq!(
-                Vec::<Cart>::from_dataframe(*frame).unwrap(),
+                Vec::<Cart>::from_dataframe(&frame).unwrap(),
                 std::slice::from_ref(&cart)
             );
         }
@@ -237,7 +237,7 @@ fn suffixed_and_nested_labels_survive_both_reader_and_split_paths() {
             #[cfg(feature = "rayon")]
             rows.clone().into_dataframe_par().unwrap(),
         ] {
-            assert_eq!(Vec::<Sale>::from_dataframe(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Sale>::from_dataframe(&frame).unwrap(), rows);
         }
         let DataFrameShape::Bare(part) = rows.into_dataframe_split() else {
             panic!("a single-variant enum splits to a bare frame");
@@ -532,13 +532,13 @@ fn raw_and_renamed_enum_fields_share_unescaped_r_columns() {
         let frame = rows.as_slice().into_dataframe().unwrap();
         assert_eq!(frame.names().unwrap(), ["kind", "gen", "type"]);
         assert_eq!(frame.column::<Vec<i32>>("gen").unwrap().unwrap(), [2, 3]);
-        assert_eq!(Vec::<KeywordColumns>::from_dataframe(*frame).unwrap(), rows);
+        assert_eq!(Vec::<KeywordColumns>::from_dataframe(&frame).unwrap(), rows);
         #[cfg(feature = "rayon")]
         {
             let frame = rows.clone().into_dataframe_par().unwrap();
             assert_eq!(frame.names().unwrap(), ["kind", "gen", "type"]);
             assert_eq!(
-                Vec::<KeywordColumns>::from_dataframe_par(*frame).unwrap(),
+                Vec::<KeywordColumns>::from_dataframe_par(&frame).unwrap(),
                 rows
             );
         }
@@ -642,7 +642,7 @@ fn expanded_conflicts_keep_each_cell_and_padding_across_row_paths() {
             },
             ExpandedConflict::Absent,
         ];
-        let check = |frame: miniextendr_api::dataframe::BuiltDataFrame| {
+        let check = |frame: miniextendr_api::dataframe::DataFrame| {
             for (name, first, second) in [
                 ("fixed_1", Some("1"), Some("1.5")),
                 ("fixed_2", Some("2"), Some("2.5")),
@@ -711,11 +711,11 @@ fn equivalent_scalar_spellings_keep_native_columns_and_roundtrip() {
                 .unwrap(),
             [Some("first".into()), Some("second".into()), None]
         );
-        assert_eq!(Vec::<Scalars>::from_dataframe(*frame).unwrap(), rows);
+        assert_eq!(Vec::<Scalars>::from_dataframe(&frame).unwrap(), rows);
         #[cfg(feature = "rayon")]
         {
             let frame = rows.clone().into_dataframe_par().unwrap();
-            assert_eq!(Vec::<Scalars>::from_dataframe_par(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Scalars>::from_dataframe_par(&frame).unwrap(), rows);
         }
     });
 }
@@ -726,11 +726,11 @@ fn macro_fragment_types_share_the_written_column() {
         let rows = vec![FromMacro::Generated { id: 1 }, FromMacro::Written { id: 2 }];
         let frame = rows.clone().into_dataframe().unwrap();
         assert_eq!(frame.column::<Vec<i32>>("id").unwrap().unwrap(), [1, 2]);
-        assert_eq!(Vec::<FromMacro>::from_dataframe(*frame).unwrap(), rows);
+        assert_eq!(Vec::<FromMacro>::from_dataframe(&frame).unwrap(), rows);
         #[cfg(feature = "rayon")]
         {
             let frame = rows.clone().into_dataframe_par().unwrap();
-            assert_eq!(Vec::<FromMacro>::from_dataframe_par(*frame).unwrap(), rows);
+            assert_eq!(Vec::<FromMacro>::from_dataframe_par(&frame).unwrap(), rows);
         }
 
         let rows = vec![
@@ -751,7 +751,7 @@ fn macro_fragment_types_share_the_written_column() {
                 .unwrap(),
             [Some(2), None]
         );
-        assert_eq!(Vec::<MacroFields>::from_dataframe(*frame).unwrap(), rows);
+        assert_eq!(Vec::<MacroFields>::from_dataframe(&frame).unwrap(), rows);
     });
 }
 

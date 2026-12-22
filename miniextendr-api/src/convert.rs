@@ -178,7 +178,7 @@ impl<T: IntoList> IntoR for AsList<T> {
 // now lives in `crate::dataframe::ColumnSource` (an internal `#[doc(hidden)]` trait that the
 // enum-flatten codegen and the new public `dataframe::IntoDataFrame` both delegate to). The
 // public verb surface is `dataframe::{IntoDataFrame, FromDataFrame}` (returning
-// `Result<BuiltDataFrame, DataFrameError>`), which mirrors `IntoR` / `TryFromSexp`.
+// `Result<DataFrame, DataFrameError>`), which mirrors `IntoR` / `TryFromSexp`.
 pub use crate::dataframe::ColumnSource;
 
 // region: Column gather/scatter helpers
@@ -525,7 +525,7 @@ impl<T: RNativeType> IntoR for AsRNative<T> {
 /// The inner `T` is typically a `Vec<Row>` where `Row` derives
 /// [`DataFrameRow`](crate::markers::DataFrameRow). To return a frame directly,
 /// return the generated `{Row}DataFrame` companion or build a
-/// [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame) with `IntoDataFrame`.
+/// [`DataFrame`](crate::dataframe::DataFrame) with `IntoDataFrame`.
 ///
 /// A failed conversion ([`DataFrameError`](crate::dataframe::DataFrameError)) surfaces in R as
 /// an error condition.

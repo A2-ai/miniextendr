@@ -29,10 +29,15 @@ use crate::{
 pub struct RObject(Rc<PoolRoot>);
 
 impl RObject {
-    fn root(x: SEXP) -> Self {
+    pub(crate) fn root(x: SEXP) -> Self {
         // SAFETY: conversion and list access run on R's thread. The pool
         // protects a fresh child before growing its backing list.
         Self(Rc::new(unsafe { PoolRoot::new(x) }))
+    }
+
+    /// The original SEXP, rooted while a handle is alive.
+    pub fn as_sexp(&self) -> SEXP {
+        self.0.get()
     }
 
     /// Check storage and semantic type without requesting a data pointer.
@@ -153,7 +158,7 @@ impl<T> RVector<T> {
 
     /// The original SEXP. Keep the handle alive while using this pointer.
     pub fn as_sexp(&self) -> SEXP {
-        self.object.0.get()
+        self.object.as_sexp()
     }
 
     /// Number of elements at admission, without visiting them.
@@ -166,7 +171,7 @@ impl<T> RVector<T> {
     }
     /// Whether R represents the object as ALTREP (not a materialization test).
     pub fn is_altrep(&self) -> bool {
-        self.object.0.get().is_altrep()
+        self.object.as_sexp().is_altrep()
     }
 }
 
@@ -179,7 +184,7 @@ impl<T: RVectorElement> RVector<T> {
                 self.len
             )));
         }
-        let x = self.object.0.get();
+        let x = self.object.as_sexp();
         // A live ALTREP provider may have shortened the vector since admission.
         let i = isize::try_from(index).expect("index below XLENGTH");
         // SAFETY: x stays rooted by self. No Rust borrow of its data survives
@@ -250,7 +255,7 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
         &self,
         visit: impl FnMut(&[T]) -> Result<(), SexpError>,
     ) -> Result<(), SexpError> {
-        for_each_block(self.object.0.get(), 0..self.len, visit)
+        for_each_block(self.object.as_sexp(), 0..self.len, visit)
     }
 }
 
@@ -262,7 +267,7 @@ impl<T: MatchArg + crate::altrep_data::AltrepElement> RVector<T> {
     /// This does not lend native R memory: enum data is never exposed through
     /// DATAPTR, and the owner is borrowed for the duration of the closure.
     pub fn try_with_slice<U>(&self, read: impl FnOnce(&[T]) -> U) -> Result<U, SexpError> {
-        let x = self.object.0.get();
+        let x = self.object.as_sexp();
         if self.is_altrep()
             && let Some(class) = crate::altrep::registered_generic_class::<Vec<T>>()
             // SAFETY: this rooted object belongs to this DLL's snapshot class
@@ -345,7 +350,7 @@ macro_rules! optional_native {
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
-                decode_blocks(v.object.0.get(), range, |x: $t| Ok($decode(x)))
+                decode_blocks(v.object.as_sexp(), range, |x: $t| Ok($decode(x)))
             }
         }
     )*};
@@ -374,7 +379,7 @@ unsafe impl RVectorElement for Option<i32> {
         narrow(x.real_elt(i))
     }
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        let x = v.object.0.get();
+        let x = v.object.as_sexp();
         if x.type_of() == SEXPTYPE::INTSXP {
             return decode_blocks(x, range, |n: i32| Ok((!n.is_na()).then_some(n)));
         }
@@ -451,7 +456,7 @@ present!(
     bool,
     LGLSXP,
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        decode_blocks(v.object.0.get(), range, |x: RLogical| {
+        decode_blocks(v.object.as_sexp(), range, |x: RLogical| {
             x.to_option_bool().ok_or_else(|| {
                 SexpNaError {
                     sexp_type: SEXPTYPE::LGLSXP,
