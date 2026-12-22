@@ -311,10 +311,9 @@ macro_rules! __impl_altvec_dataptr {
 
 /// Internal macro: impl AltVec with dataptr support for string ALTREP.
 ///
-/// String vectors (STRSXP) store CHARSXP pointers, not contiguous data. This macro
-/// materializes remaining uncached elements into the data2 STRSXP cache (which may
-/// already have some elements from prior `Elt` calls). Returns the cached STRSXP's
-/// data pointer.
+/// `Dataptr` promotes a sparse cache if present, fills missing elements,
+/// and returns the contiguous array of CHARSXP pointers. `Dataptr_or_null`
+/// only exposes an already completed buffer.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __impl_altvec_string_dataptr {

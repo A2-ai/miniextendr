@@ -253,7 +253,8 @@ pub trait AltrepDataptr<T> {
 
 /// Return the bridge's R vector cache, if materialization has started.
 ///
-/// Bridge-generated classes reserve data2 for a vector of the ALTREP's type.
+/// Only returns dense storage of the ALTREP's type. A sparse character
+/// cache is private to the bridge and does not provide contiguous storage.
 /// Once present, its values are the vector's: read them, not the Rust data.
 /// A string cache can be partial: slots not computed yet are C `NULL`, so
 /// read it through the string Elt callback, never directly.
@@ -267,6 +268,19 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 
     let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
     (!data2.is_null_ptr() && data2.type_of() == x.type_of()).then_some(data2)
+}
+
+/// Include the sparse character cache when tracking writes or duplicating.
+/// Same safety contract as `materialized_altrep_data2`.
+pub(crate) unsafe fn cached_altrep_data2(x: SEXP) -> Option<SEXP> {
+    use crate::SexpExt;
+    unsafe {
+        if x.is_character() {
+            return crate::altrep_impl::StringCache::current(x)
+                .map(crate::altrep_impl::StringCache::data2);
+        }
+        materialized_altrep_data2(x)
+    }
 }
 
 /// Whether R may have changed the vector's values since it was built.
@@ -284,9 +298,9 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 pub unsafe fn altrep_values_written(x: SEXP) -> bool {
     use crate::SexpExt;
 
-    match unsafe { materialized_altrep_data2(x) } {
+    match unsafe { cached_altrep_data2(x) } {
         None => false,
-        Some(cache) if cache.type_of() == crate::SEXPTYPE::STRSXP => unsafe {
+        Some(cache) if x.is_character() => unsafe {
             crate::altrep_impl::altstring_cache_written(cache)
         },
         Some(cache) if cache.type_of() == crate::SEXPTYPE::VECSXP => true,

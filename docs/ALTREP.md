@@ -1204,8 +1204,11 @@ existing scalar conversion.
 
 `Altrep<Vec<Box<str>>>`, `Altrep<Vec<Rc<str>>>` and `Altrep<Vec<Arc<str>>>`,
 including optional elements, retain their string owners and create CHARSXPs on
-demand. R writes materialize the authoritative STRSXP cache. The UTF-8 bytes of a
-single `str` are not exposed as a mutable R character-vector buffer.
+demand. Reading or editing a few positions in a large vector does not allocate
+one pointer per element. A full pointer request or sufficiently many distinct
+positions switch the cache to a contiguous character vector. R edits survive
+that switch. The UTF-8 bytes of a single `str` are never exposed as a mutable
+R character-vector buffer.
 
 ### Shared slices: `Rc<[T]>` and `Arc<[T]>`
 
@@ -1232,8 +1235,8 @@ buffer is different, because R may write through it:
 
 `bool` and `String` vectors keep R's values in data2 (a logical vector, or the
 string element cache). `Duplicate` copies data2's current values, NA included;
-a string cache is copied slot by slot, and the copy computes the slots not yet
-read from its own owner. All shared slices save the current values as ordinary R
+a partly read string vector keeps its own cache and computes missing slots
+from its owner. All shared slices save the current values as ordinary R
 vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or

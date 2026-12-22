@@ -433,23 +433,10 @@ pub unsafe extern "C-unwind" fn t_cplx_get_region<T: AltComplex>(
 /// # Safety
 /// `x` must be a live ALTSTRING using the bridge's cache, on R's thread.
 unsafe extern "C-unwind" fn t_str_length<T: AltString>(x: SEXP) -> R_xlen_t {
-    if let Some(cache) = unsafe { plain_string_cache(x) } {
-        return unsafe { crate::sys::Rf_xlength_unchecked(cache) };
+    if let Some(cache) = unsafe { crate::altrep_impl::StringCache::current(x) } {
+        return cache.len();
     }
     unsafe { t_length::<T>(x) }
-}
-
-/// # Safety
-/// `x` must be a live ALTSTRING on R's thread.
-#[inline]
-pub(crate) unsafe fn plain_string_cache(x: SEXP) -> Option<SEXP> {
-    unsafe {
-        let cache = x.altrep_data2_raw_unchecked();
-        (!cache.is_null_ptr()
-            && crate::sys::TYPEOF_unchecked(cache) == SEXPTYPE::STRSXP
-            && crate::sys::ALTREP_unchecked(cache) == 0)
-            .then_some(cache)
-    }
 }
 
 /// Trampoline for string Elt method (REQUIRED for ALTSTRING).
@@ -459,11 +446,11 @@ pub unsafe extern "C-unwind" fn t_str_elt<T: AltString>(x: SEXP, i: R_xlen_t) ->
     // R roots x, which roots the cache and its CHARSXPs. Only an in-bounds
     // plain read can skip the guard: no allocation or provider code runs here.
     if T::USES_STRING_CACHE
-        && let Some(cache) = unsafe { plain_string_cache(x) }
+        && let Some(cache) = unsafe { crate::altrep_impl::StringCache::current(x) }
         && i >= 0
-        && i < unsafe { crate::sys::Rf_xlength_unchecked(cache) }
+        && i < cache.len()
     {
-        let value = unsafe { crate::sys::STRING_ELT_unchecked(cache, i) };
+        let value = cache.read(i);
         if !value.is_null_ptr() {
             return value;
         }

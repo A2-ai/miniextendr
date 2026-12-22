@@ -56,7 +56,7 @@ unsafe fn duplicate_with_source(x: crate::SEXP, source: crate::SEXP) -> crate::S
     unsafe {
         let class = crate::sys::altrep::R_altrep_class_t::from_sexp(crate::sys::ALTREP_CLASS(x));
         let out = crate::OwnedProtect::new(class.new_altrep_unchecked(source, crate::SEXP::nil()));
-        if let Some(cache) = crate::altrep_data::materialized_altrep_data2(x) {
+        if let Some(cache) = crate::altrep_data::cached_altrep_data2(x) {
             out.get().set_altrep_data2(duplicate_altrep_data2(cache));
         }
         out.get()
@@ -92,32 +92,209 @@ pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
 // mark. Only Dataptr interns this symbol: Dataptr_or_null must not allocate.
 static COMPLETE: std::sync::OnceLock<crate::SEXP> = std::sync::OnceLock::new();
 
-/// Return a bridge string ALTREP's data2 element cache, allocating it on first use.
-///
-/// Slots not computed yet hold C `NULL`, as in R's own deferred string class
-/// (`altclasses.c`). `NA_character_` is therefore an ordinary cached value, so
-/// an NA that R writes through `Set_elt` or `Dataptr` stays NA. Every CHARSXP
-/// handed to R stays reachable from `x`, as R code expects of `STRING_ELT`.
-///
-/// # Safety
-///
-/// `x` must be a live ALTSTRING using the bridge's data2 convention, on R's
-/// main thread.
-unsafe fn altstring_cache<T: crate::altrep_traits::Altrep>(x: crate::SEXP) -> crate::SEXP {
-    use crate::SexpExt;
-    use crate::altrep_ext::AltrepSexpExt;
+// data2 is either an ordinary dense character vector, or a sparse pair:
+// list(raw(length, count, keys...), character(capacity)). R traces every
+// string, even across duplication. The raw words are process-local, never
+// serialized, and have R_xlen_t width and no alignment requirement.
+const INITIAL_SLOTS: usize = 16;
+const WORD: usize = std::mem::size_of::<crate::R_xlen_t>();
+type IndexWord = [u8; WORD];
+const EMPTY: IndexWord = (-1_isize).to_ne_bytes();
 
-    let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
-    if !data2.is_null_ptr() && data2.type_of() == crate::SEXPTYPE::STRSXP {
-        return data2;
+#[derive(Clone, Copy)]
+pub(crate) enum StringCache {
+    Dense(crate::SEXP),
+    Sparse(crate::SEXP),
+}
+
+impl StringCache {
+    /// # Safety
+    /// `x` uses the bridge's character cache convention on the R thread.
+    /// A sparse cache is valid only until a callback can replace it.
+    #[inline]
+    pub(crate) unsafe fn current(x: crate::SEXP) -> Option<Self> {
+        unsafe {
+            let cache = x.altrep_data2_raw_unchecked();
+            if cache.is_null_ptr() || crate::sys::ALTREP_unchecked(cache) != 0 {
+                return None;
+            }
+            match crate::sys::TYPEOF_unchecked(cache) {
+                crate::SEXPTYPE::STRSXP => Some(Self::Dense(cache)),
+                crate::SEXPTYPE::VECSXP => Some(Self::Sparse(cache)),
+                _ => None,
+            }
+        }
     }
-    unsafe {
-        // Length may itself borrow the provider or inspect data2. Only a new
-        // cache needs it; subsequent reads and writes already have the shape.
-        let cache = new_altstring_cache(T::length(x));
-        // Attaching the cache allocates nothing, so it needs no protection.
-        AltrepSexpExt::set_altrep_data2(&x, cache);
-        cache
+
+    #[inline]
+    pub(crate) fn data2(self) -> crate::SEXP {
+        match self {
+            Self::Sparse(pair) | Self::Dense(pair) => pair,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(self) -> crate::R_xlen_t {
+        use crate::SexpExt;
+        unsafe {
+            match self {
+                Self::Dense(cache) => crate::sys::Rf_xlength_unchecked(cache),
+                Self::Sparse(pair) => {
+                    let words = pair
+                        .vector_elt_unchecked(0)
+                        .as_slice_unchecked::<u8>()
+                        .as_chunks::<WORD>()
+                        .0;
+                    isize::from_ne_bytes(words[0])
+                }
+            }
+        }
+    }
+
+    // Power-of-two table with no deletions, always at least half empty.
+    // Use the high bits of a Fibonacci hash so strided reads don't cluster.
+    fn slot(keys: &[IndexWord], i: isize) -> usize {
+        #[cfg(target_pointer_width = "64")]
+        const STEP: usize = 0x9e37_79b9_7f4a_7c15;
+        #[cfg(target_pointer_width = "32")]
+        const STEP: usize = 0x9e37_79b9;
+        let hash = usize::from_ne_bytes(i.to_ne_bytes()).wrapping_mul(STEP);
+        let mut slot = hash >> (usize::BITS - keys.len().ilog2());
+        while keys[slot] != EMPTY && keys[slot] != i.to_ne_bytes() {
+            slot = (slot + 1) & (keys.len() - 1);
+        }
+        slot
+    }
+
+    /// No allocations, dispatch or provider access on a hit.
+    #[inline]
+    pub(crate) fn read(self, i: crate::R_xlen_t) -> crate::SEXP {
+        use crate::SexpExt;
+        unsafe {
+            match self {
+                Self::Dense(cache) => cache.string_elt_unchecked(i),
+                Self::Sparse(pair) => {
+                    let words = pair
+                        .vector_elt_unchecked(0)
+                        .as_slice_unchecked::<u8>()
+                        .as_chunks::<WORD>()
+                        .0;
+                    let keys = &words[2..];
+                    let slot = Self::slot(keys, i);
+                    if keys[slot] == EMPTY {
+                        return crate::SEXP::null();
+                    }
+                    pair.vector_elt_unchecked(1)
+                        .string_elt_unchecked(isize::try_from(slot).unwrap())
+                }
+            }
+        }
+    }
+
+    /// Start sparse for large vectors. A pointer request always goes straight
+    /// to dense storage, without an intermediate sparse allocation.
+    unsafe fn acquire<T: crate::altrep_traits::Altrep>(x: crate::SEXP, full: bool) -> Self {
+        unsafe {
+            match Self::current(x) {
+                Some(Self::Sparse(pair)) if full => Self::Sparse(pair).resize(x, None),
+                Some(cache) => cache,
+                None => {
+                    let n = T::length(x);
+                    let cache = if full || n < 256 {
+                        Self::Dense(new_altstring_cache(n))
+                    } else {
+                        Self::sparse(n, INITIAL_SLOTS)
+                    };
+                    x.set_altrep_data2_unchecked(cache.data2());
+                    cache
+                }
+            }
+        }
+    }
+
+    unsafe fn sparse(n: isize, capacity: usize) -> Self {
+        use crate::{OwnedProtect, SexpExt};
+        unsafe {
+            let pair = OwnedProtect::new(crate::SEXP::alloc_list(2));
+            let (raw, bytes) = crate::into_r::alloc_r_vector_unchecked::<u8>((capacity + 2) * WORD);
+            let (header, keys) = bytes.split_at_mut(2 * WORD);
+            let (length, count) = header.split_at_mut(WORD);
+            length.copy_from_slice(&n.to_ne_bytes().map(std::mem::MaybeUninit::new));
+            count.fill(std::mem::MaybeUninit::new(0));
+            keys.fill(std::mem::MaybeUninit::new(u8::MAX));
+            pair.set_vector_elt_unchecked(0, raw);
+            pair.set_vector_elt_unchecked(
+                1,
+                crate::SEXP::alloc_strsxp(isize::try_from(capacity).unwrap()),
+            );
+            Self::Sparse(pair.get())
+        }
+    }
+
+    /// Rehash, or promote to contiguous storage. Install only after copying
+    /// the live CHARSXPs and write mark; the original stays rooted through x.
+    unsafe fn resize(self, x: crate::SEXP, capacity: Option<usize>) -> Self {
+        use crate::{OwnedProtect, SexpExt};
+        unsafe {
+            let n = self.len();
+            let next = match capacity {
+                Some(size) => Self::sparse(n, size),
+                None => Self::Dense(new_altstring_cache(n)),
+            };
+            let rooted = OwnedProtect::new(next.data2());
+            let pair = self.data2();
+            let values = pair.vector_elt_unchecked(1);
+            let words = pair
+                .vector_elt_unchecked(0)
+                .as_slice_unchecked::<u8>()
+                .as_chunks::<WORD>()
+                .0;
+            for (slot, &key) in (0_isize..).zip(&words[2..]) {
+                if key != EMPTY {
+                    next.store(
+                        x,
+                        isize::from_ne_bytes(key),
+                        values.string_elt_unchecked(slot),
+                    );
+                }
+            }
+            if altstring_cache_written(pair) {
+                mark_altstring_written(rooted.get());
+            }
+            x.set_altrep_data2_unchecked(rooted.get());
+            next
+        }
+    }
+
+    /// `value` is rooted by the caller across possible growth. Never hold a
+    /// mutable borrow of R bytes over allocation, promotion or user code.
+    unsafe fn store(self, x: crate::SEXP, i: crate::R_xlen_t, value: crate::SEXP) {
+        use crate::SexpExt;
+        unsafe {
+            let pair = match self {
+                Self::Dense(cache) => return cache.set_string_elt_unchecked(i, value),
+                Self::Sparse(pair) => pair,
+            };
+            let raw = pair.vector_elt_unchecked(0);
+            let words = raw.as_mut_slice::<u8>().as_chunks_mut::<WORD>().0;
+            let count = usize::from_ne_bytes(words[1]);
+            let keys = &words[2..];
+            let slot = Self::slot(keys, i);
+            if keys[slot] == EMPTY {
+                if count == keys.len() / 2 {
+                    // Each sparse slot costs one index and one pointer. Stop
+                    // growing before the next table costs as much as dense.
+                    let size = keys.len() * 2;
+                    let n = usize::from_ne_bytes(words[0]);
+                    let next = self.resize(x, (size < n.div_ceil(2)).then_some(size));
+                    return next.store(x, i, value);
+                }
+                words[slot + 2] = i.to_ne_bytes();
+                words[1] = (count + 1).to_ne_bytes();
+            }
+            pair.vector_elt_unchecked(1)
+                .set_string_elt_unchecked(isize::try_from(slot).unwrap(), value);
+        }
     }
 }
 
@@ -146,11 +323,11 @@ unsafe fn new_altstring_cache(n: crate::R_xlen_t) -> crate::SEXP {
 
 /// Copy a bridge ALTREP's data2 for a `Duplicate` callback.
 ///
-/// A string cache can hold C `NULL` slots, which `Rf_duplicate` can't copy:
+/// A dense string cache can hold C `NULL` slots, which `Rf_duplicate` can't copy:
 /// it stores every slot with `SET_STRING_ELT`. Its copy keeps those slots
 /// empty, so the new vector computes them from its own Rust data, and keeps
-/// the written mark. Any other data2 (a materialized vector) goes through
-/// `Rf_duplicate`.
+/// the written mark. Sparse caches contain only ordinary R vectors, so
+/// `Rf_duplicate` copies both their keys and values without special handling.
 ///
 /// # Safety
 ///
@@ -220,17 +397,31 @@ where
         + crate::altrep_data::AltStringData
         + 'static,
 {
-    // Clamp before touching data2: it is a plain STRSXP, so STRING_ELT would
-    // error on a negative index instead of using the clamped one (#1190).
+    // Clamp before looking up the index in either representation (#1190).
     let i = i.max(0);
     unsafe {
-        let cache = altstring_cache::<T>(x);
-        use crate::SexpExt;
-        let value = cache.string_elt(i);
+        let cache = StringCache::acquire::<T>(x, false);
+        let value = cache.read(i);
         if !value.is_null_ptr() {
             return value;
         }
-        T::with_altrep_data(x, |data| fill_string_slot(data, cache, i))
+        if let StringCache::Dense(dense) = cache {
+            return T::with_altrep_data(x, |data| fill_string_slot(data, dense, i));
+        }
+        assert!(i < cache.len(), "character index out of bounds");
+        T::with_altrep_data(x, |data| {
+            data.with_elt(usize::try_from(i).unwrap(), |s| {
+                let value = crate::OwnedProtect::new(
+                    s.map_or_else(crate::SEXP::na_string, crate::SEXP::charsxp),
+                );
+                // The provider can reenter R, write this slot or promote data2.
+                let active = StringCache::current(x).unwrap();
+                if active.read(i).is_null_ptr() {
+                    active.store(x, i, value.get());
+                }
+            });
+        });
+        StringCache::current(x).unwrap().read(i)
     }
 }
 
@@ -254,7 +445,7 @@ where
     use crate::SexpExt;
 
     unsafe {
-        let cache = altstring_cache::<T>(x);
+        let cache = StringCache::acquire::<T>(x, true).data2();
         // Intern outside OnceLock initialization: R can exit non-locally.
         let key = match COMPLETE.get() {
             Some(&key) => key,
@@ -298,7 +489,7 @@ pub unsafe fn altstring_dataptr_or_null(x: crate::SEXP) -> *const core::ffi::c_v
 
     unsafe {
         if let Some(&key) = COMPLETE.get()
-            && let Some(cache) = crate::altrep_bridge::plain_string_cache(x)
+            && let Some(StringCache::Dense(cache)) = StringCache::current(x)
             && cache.get_attr_unchecked(key) == key
         {
             return crate::sys::DATAPTR_RO_unchecked(cache);
@@ -317,15 +508,13 @@ pub unsafe fn altstring_set_elt<T>(x: crate::SEXP, i: crate::R_xlen_t, v: crate:
 where
     T: crate::altrep_traits::Altrep,
 {
-    use crate::SexpExt;
-
     unsafe {
         // R disables GC around Set_elt, but a direct caller may not: keep `v`
         // live across the cache allocation.
         let v = crate::OwnedProtect::new(v);
-        let cache = altstring_cache::<T>(x);
-        mark_altstring_written(cache);
-        cache.set_string_elt(i, v.get());
+        let cache = StringCache::acquire::<T>(x, false);
+        mark_altstring_written(cache.data2());
+        cache.store(x, i, v.get());
     }
 }
 

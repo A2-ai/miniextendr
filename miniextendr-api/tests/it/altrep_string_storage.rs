@@ -178,6 +178,133 @@ fn a_prior_write_survives_bulk_fill_and_later_edits_use_the_same_slots() {
 }
 
 #[test]
+fn sparse_strings_preserve_identity_na_and_edits_across_promotion() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = lazy(
+            (0..4096)
+                .map(|i| (i != 4000).then(|| format!("key-{i}")))
+                .collect(),
+        );
+        let x = owner.get();
+        let last = x.string_elt(4095);
+        assert_eq!(x.string_elt(4000), SEXP::na_string());
+        assert_eq!(x.xlength(), 4096);
+        assert!(!altrep_values_written(x));
+        for _ in 0..50 {
+            x.set_string_elt(3999, SEXP::na_string());
+        }
+        x.set_string_elt(4000, SEXP::blank_string());
+        sys::R_gc();
+        assert_eq!(x.string_elt(4095), last);
+        assert_eq!(x.string_elt(4000), SEXP::blank_string());
+        assert_eq!(x.string_elt(3999), SEXP::na_string());
+        assert!(altrep_values_written(x));
+        assert!(materialized_altrep_data2(x).is_none());
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        assert_eq!(LazyStrings::with_altrep_data(x, |data| data.calls.get()), 2);
+        for i in 0..1024 {
+            let _ = x.string_elt(i);
+        }
+        assert_eq!(materialized_altrep_data2(x).unwrap().len(), 4096);
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        assert!(altrep_values_written(x));
+        assert_eq!(x.string_elt(4095), last);
+        let ptr = sys::DATAPTR_RO(x).cast::<SEXP>();
+        sys::R_gc();
+        assert_eq!(*ptr.add(4095), last);
+        assert_eq!(*ptr.add(4000), SEXP::blank_string());
+        assert_eq!(*ptr.add(3999), SEXP::na_string());
+        assert_eq!(
+            LazyStrings::with_altrep_data(x, |data| data.calls.get()),
+            4095
+        );
+    });
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn sparse_keys_and_length_preserve_long_vector_indices() {
+    #[derive(miniextendr_api::AltrepString)]
+    #[altrep(manual, class = "LongSparseCharacters")]
+    struct LongStrings;
+    impl AltrepLen for LongStrings {
+        fn altrep_len(&self) -> usize {
+            (1_usize << 32) + 7
+        }
+    }
+    impl AltStringData for LongStrings {
+        fn elt(&self, i: usize) -> Option<&str> {
+            Some(if i == 6 { "near" } else { "far" })
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = OwnedProtect::new(LongStrings.into_sexp());
+        let x = owner.get();
+        let far = (1_isize << 32) + 6;
+        assert_eq!(x.string_elt_str(far), Some("far"));
+        assert_eq!(x.xlength(), far + 1);
+        for i in 1..=1024 {
+            assert_eq!(x.string_elt_str(i * 4096), Some("far"));
+        }
+        assert_eq!(x.xlength(), far + 1);
+        assert_eq!(x.string_elt_str(6), Some("near"));
+        x.set_string_elt(6, SEXP::na_string());
+        sys::R_gc();
+        assert_eq!(x.string_elt_str(far), Some("far"));
+        assert_eq!(x.string_elt(6), SEXP::na_string());
+        assert!(materialized_altrep_data2(x).is_none());
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+    });
+}
+
+#[test]
+fn a_reentrant_write_and_growth_win_over_the_pending_conversion() {
+    #[derive(miniextendr_api::AltrepString)]
+    #[altrep(manual, class = "ReentrantStringCache")]
+    struct ReentrantStrings {
+        active: Cell<Option<SEXP>>,
+    }
+    impl AltrepLen for ReentrantStrings {
+        fn altrep_len(&self) -> usize {
+            512
+        }
+    }
+    impl AltStringData for ReentrantStrings {
+        fn elt(&self, _: usize) -> Option<&str> {
+            if let Some(x) = self.active.take() {
+                // The caller holds x rooted. Replace the requested slot,
+                // grow the table and collect the obsolete storage.
+                x.set_string_elt(511, SEXP::na_string());
+                for i in 0..24 {
+                    x.set_string_elt(i, SEXP::blank_string());
+                }
+                unsafe { sys::R_gc() };
+            }
+            Some("old")
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = OwnedProtect::new(
+            ReentrantStrings {
+                active: Cell::new(None),
+            }
+            .into_sexp(),
+        );
+        let x = owner.get();
+        ReentrantStrings::with_altrep_data(x, |provider| provider.active.set(Some(x)));
+        assert_eq!(
+            <ReentrantStrings as AltString>::elt(x, 511),
+            SEXP::na_string()
+        );
+        assert!(altrep_values_written(x));
+        assert!(materialized_altrep_data2(x).is_none());
+        assert_eq!(x.string_elt(511), SEXP::na_string());
+        assert_eq!(x.string_elt(23), SEXP::blank_string());
+        assert_eq!(x.string_elt_str(24), Some("old"));
+    });
+}
+
+#[test]
 fn a_returned_element_stays_reachable_from_the_vector() {
     r_test_utils::with_r_thread(|| {
         // A string no other R object holds.
