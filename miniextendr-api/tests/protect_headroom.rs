@@ -496,6 +496,18 @@ fn lazy_named_lists() {
             .into_iter()
             .map(|(name, value)| (name, vec![value]))
             .collect();
+        let untouched = waiting.clone();
+        let count = under_headroom(|| unsafe {
+            let list = OwnedProtect::new(Altrep(untouched).into_sexp());
+            // Materializing a list before any element read must root every child
+            // in the list itself, not consume one protection slot per child.
+            let data = sys::DATAPTR_RO(list.get()).cast::<SEXP>();
+            std::slice::from_raw_parts(data, N)
+                .iter()
+                .filter(|x| x.len() == 1)
+                .count()
+        });
+        assert_eq!(count, N);
         let read = under_headroom(|| {
             let list = unsafe { OwnedProtect::new(Altrep(waiting).into_sexp()) };
             (0..N.cast_signed())

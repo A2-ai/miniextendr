@@ -1330,6 +1330,15 @@ pub fn counts() -> Lazy<NamedVector<HashMap<String, i32>>> {
 A map **field** makes a named atomic vector, like `NamedVector`, because its
 derive picks the vector from the element type. The map on its own makes a list.
 
+Lazy names favor positional access and reading a few names. R's `x[["key"]]`
+can read every name up to the match. In a release build on macOS arm64 with R
+4.6.1, a named integer vector with one million 14-character keys took 98 ms to
+return lazily versus 181 ms eagerly. Including `names(x)[1000]` took 105 vs
+194 ms, but looking up the **last** key took 560 vs 197 ms and computing
+`nchar(names(x))` took 405 vs 202 ms (medians of seven runs, #2867). These
+are workload-specific measurements, not guarantees. Prefer an ordinary return
+if R will scan all the names. The cost of lazy string reads is tracked in #2864.
+
 A lazy named list works like this:
 
 - **One conversion.** A value converts when R first reads that child, and R
@@ -1340,7 +1349,10 @@ A lazy named list works like this:
   raise a conversion error.
 - **Errors.** If a value fails to convert, reading that child raises the
   error the ordinary list would have raised, on every read. The other
-  children still work.
+  children still work. For an unshared list, try `x[i] <- list(value)` to
+  replace a failed child without reading it. `x[[i]] <- value` can read the
+  old child first. Neither form guarantees recovery if R has to duplicate the
+  list. To save only the good children, subset by position before serializing.
 - **Values that can wait.** A child converts after the Rust call has
   returned, so the value must not need anything from that call. Types say so
   with `IntoR::OUTLIVES_CALL`. It is `true` for numbers, strings, vectors,

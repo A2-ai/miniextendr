@@ -130,6 +130,11 @@ test_that("a value that fails to convert raises its condition on every read", {
 
   # A subset that never requests the failed child can still be saved.
   expect_identical(unserialize(serialize(x[1L], NULL)), list(v1 = 3L))
+
+  # Direct [<- on an unshared list can replace a failed child without
+  # requesting its old value. [[<- or duplicating a shared list can read it.
+  x[2L] <- list(0L)
+  expect_identical(x, list(v1 = 3L, v2 = 0L))
 })
 
 test_that("a map of R objects converts during the call", {
