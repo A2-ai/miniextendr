@@ -353,3 +353,37 @@ fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
         assert_eq!(<[Rank; 0]>::try_from_sexp(empty.get()).unwrap(), []);
     });
 }
+
+#[test]
+fn factor_payload_and_levels_survive_gc_during_direct_encoding() {
+    use miniextendr_api::factor::{FactorOptionVec, FactorVec, UnitEnumFactor};
+
+    #[derive(Debug, PartialEq)]
+    struct Level(i32);
+    impl UnitEnumFactor for Level {
+        const FACTOR_LEVELS: &'static [&'static str] = &["low", "high", "unused"];
+        fn to_factor_index(&self) -> i32 {
+            unsafe { miniextendr_api::sys::R_gc() };
+            self.0
+        }
+        fn from_factor_index(code: i32) -> Option<Self> {
+            (1..=3).contains(&code).then_some(Self(code))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(FactorVec(vec![Level(2), Level(1)]).into_sexp());
+        assert_eq!(
+            FactorVec::<Level>::try_from_sexp(x.get()).unwrap().0,
+            [Level(2), Level(1)]
+        );
+        let y = OwnedProtect::new(
+            FactorOptionVec(vec![Some(Level(1)), None, Some(Level(2))]).into_sexp(),
+        );
+        assert_eq!(
+            FactorOptionVec::<Level>::try_from_sexp(y.get()).unwrap().0,
+            [Some(Level(1)), None, Some(Level(2))]
+        );
+        assert_eq!(y.get().get_levels().string_elt_str(2), Some("unused"));
+    });
+}
