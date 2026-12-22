@@ -75,7 +75,7 @@ test_that("optional factors and choices keep NA and report every invalid code", 
   colors[2L] <- NA
   expect_identical(miniextendr:::rvector_optional_colors(colors), c("Green", NA, "Red"))
   levels(colors) <- c("Blue", "Green", "Red")
-  expect_error(miniextendr:::rvector_optional_colors(colors), "levels")
+  expect_error(miniextendr:::rvector_optional_colors(colors), "level 1: expected 'Red', got 'Blue'")
 
   expect_identical(miniextendr:::rvector_optional_modes(c("Fast", NA, "De")), c("Fast", NA, "Debug"))
   modes <- miniextendr:::altrep_owned_modes()
