@@ -3,8 +3,8 @@ use crate::r_test_utils;
 
 use std::collections::VecDeque;
 
-use miniextendr_api::altrep_data::{AltrepExtract, AltrepSerialize};
-use miniextendr_api::altrep_traits::{AltComplex, AltInteger, AltRaw, AltReal, AltVec, Altrep};
+use miniextendr_api::altrep_data::AltrepExtract;
+use miniextendr_api::altrep_traits::{AltComplex, AltInteger, AltRaw, AltReal, AltVec};
 use miniextendr_api::{IntoR, OwnedProtect, Rcomplex, SexpExt, TryFromSexp};
 
 #[test]
@@ -37,14 +37,13 @@ fn native_deque_classes_read_both_segments_and_serialize_pointer_writes() {
                         assert!(owner.as_slices().1.is_empty());
                     })
                 };
-                let state = unsafe {
-                    OwnedProtect::new(<VecDeque<$elem> as Altrep>::serialized_state(x.get()))
-                };
-                let restored =
-                    <VecDeque<$elem> as AltrepSerialize>::unserialize(state.get()).unwrap();
-                drop(state);
+                let restored = crate::roundtrip(&x);
+                assert!(!restored.get().is_altrep());
                 unsafe { miniextendr_api::sys::R_gc() };
-                assert_eq!(restored.into_iter().collect::<Vec<_>>(), expected);
+                assert_eq!(
+                    Vec::<$elem>::try_from_sexp(restored.get()).unwrap(),
+                    expected
+                );
                 assert_eq!(Vec::<$elem>::try_from_sexp(x.get()).unwrap(), expected);
             }};
         }

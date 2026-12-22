@@ -1785,13 +1785,18 @@ wrappers-sync-check: _assert-no-vendor-leak
     fi
 
     # A nonempty snapshot can still lose entire archive members if the API
-    # spans multiple codegen units. Check the unconditional ALTREP modules (#1554).
-    for class in Vec_i32 Arc_i32 Buffer_i32; do
+    # spans multiple codegen units. Check all three durable range readers (#1554, #2843).
+    for class in Range_i32 Range_i64 Range_f64; do
       if ! grep -Fq "::__mx_altrep_reg_builtin_${class}," rpkg/src/rust/wasm_registry.rs; then
         echo "Missing native ALTREP registration for $class. Check miniextendr-api codegen-units." >&2
         exit 1
       fi
     done
+
+    if grep -F '::__mx_altrep_reg_builtin_' rpkg/src/rust/wasm_registry.rs | grep -vF '::__mx_altrep_reg_builtin_Range_'; then
+      echo "A built-in value class registered eagerly instead of on first use (#2843)." >&2
+      exit 1
+    fi
 
     echo "Wrappers sync check passed."
 

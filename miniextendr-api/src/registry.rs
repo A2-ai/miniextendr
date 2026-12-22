@@ -43,15 +43,11 @@ pub static MX_R_WRAPPERS: [RWrapperEntry];
 
 /// ALTREP class registration entries, called once at package init.
 ///
-/// Each ALTREP struct or trait impl emits an entry pairing the registration
-/// function pointer with its `#[no_mangle]` symbol name. The fn is declared
-/// `pub extern "C"` with `#[unsafe(no_mangle)]`, making it externally
-/// addressable from a separate compilation unit (e.g. the WASM snapshot
-/// codegen path). The fn pointer is not `unsafe` — R-thread invariants are a
-/// module-level contract, not encoded in the type (same convention as the
-/// `extern "C-unwind" fn` entries in `MX_CALL_DEFS`). The `symbol` string is
-/// consumed by the host-time WASM snapshot writer to emit
-/// `extern "C-unwind" { fn <symbol>(); }` declarations in `wasm_registry.rs`.
+/// A serialized recipe needs its reader before any constructor runs. Value
+/// classes have no entry here. Manual low-level classes may also register
+/// readers, as can the hidden raw carriers for serializable external pointers.
+/// The host wasm registry writer uses `symbol`: either an exported C symbol
+/// or a Rust path for readers supplied by the runtime.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
 pub static MX_ALTREP_REGISTRATIONS: [AltrepRegistration];
@@ -921,19 +917,11 @@ pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo)
     // the env-var name cannot drift between the two consumers.
     let wrapper_gen = crate::init::wrapper_gen_mode();
     if !wrapper_gen {
-        // All ALTREP classes — both user-defined (#[miniextendr] structs) and
-        // builtins (Vec, Box, Range, Cow, Arrow) — register via linkme
-        // MX_ALTREP_REGISTRATIONS. Each call site emits a
-        // `#[distributed_slice(MX_ALTREP_REGISTRATIONS)]` entry, so a single
-        // iteration here covers everything. No hand-enumerated builtin list needed.
+        // A fresh readRDS() can load the package before any constructor runs.
+        // Register recipe readers now. Value classes initialize on first use.
         for reg in altrep_regs().iter() {
             (reg.register)();
         }
-
-        // Verify no two ALTREP types registered the same class name.
-        // Duplicates cause silent overwrites in R — the wrong type gets
-        // reconstructed on readRDS, leading to memory corruption.
-        crate::altrep::assert_altrep_class_uniqueness();
     }
 
     // 2. Build call method defs with null sentinel

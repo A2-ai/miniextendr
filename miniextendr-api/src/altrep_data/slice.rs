@@ -659,13 +659,6 @@ crate::__impl_altstring_methods!({T} T {T: AltrepSlice, <T as AltrepSlice>::Elem
 impl<T: AltrepSlice> InferBase for T {
     const BASE: RBase = <FamilyOf<T> as AltrepFamily>::BASE;
 
-    unsafe fn make_class(
-        class_name: *const core::ffi::c_char,
-        pkg_name: *const core::ffi::c_char,
-    ) -> R_altrep_class_t {
-        unsafe { crate::altrep::make_class_by_base(class_name, pkg_name, Self::BASE) }
-    }
-
     unsafe fn install_methods(cls: R_altrep_class_t) {
         unsafe { <FamilyOf<T> as AltrepFamily>::install::<T>(cls) }
     }

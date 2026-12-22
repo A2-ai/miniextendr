@@ -3080,7 +3080,6 @@ impl AltrepDataptr<i32> for Array1<i32> {
 crate::impl_altreal_from_data!(Array1<f64>, dataptr);
 crate::impl_altinteger_from_data!(Array1<i32>, dataptr);
 
-use crate::altrep::RegisterAltrep;
 use crate::altrep_impl::builtins::impl_register_altrep_builtin;
 
 impl_register_altrep_builtin!(Array1<f64>, "ndarray_Array1_f64");

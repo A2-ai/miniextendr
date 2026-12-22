@@ -32,7 +32,11 @@ test_that("a DLL reload installs methods for new ALTREP objects", {
     derived <- make_doubling_altrep(5L)
     builtin <- iter_int_range(1L, 4L)
     saved <- unserialize(serialize(builtin, NULL))
-    stopifnot(miniextendr:::unsafe_C_altrep_sexp_is_altrep(saved))
+    recipe <- unserialize(serialize(range_int_altrep(1L, 4L), NULL))
+    stopifnot(miniextendr:::unsafe_C_altrep_sexp_is_altrep(builtin),
+              !miniextendr:::unsafe_C_altrep_sexp_is_altrep(saved),
+              miniextendr:::unsafe_C_altrep_sexp_is_altrep(recipe),
+              identical(saved, recipe))
     if ("SavedR6" %in% getNamespaceExports("miniextendr")) {
       # The serde save carrier has its own ALTREP class.
       counter <- unserialize(serialize(SavedR6$new(9L), NULL))

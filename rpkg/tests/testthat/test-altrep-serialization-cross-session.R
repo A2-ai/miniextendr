@@ -2,8 +2,7 @@
 #
 # These tests verify that ALTREP objects serialized in one R session can be
 # deserialized in a fresh session whether the caller attaches miniextendr
-# first or lets readRDS() load its namespace. Both require the installed
-# package so R can find the registered classes.
+# first or not. Only saved recipes need the installed package.
 #
 # Every ALTREP type with serialization support should have a test here.
 
@@ -42,10 +41,27 @@ test_that("Vec<i32> cross-session round-trip", {
   expect_equal(loaded, 1:5)
 })
 
-test_that("Vec<i32> cross-session without library()", {
+test_that("version 3 saves built-in values without a package dependency", {
   original <- iter_int_range(1L, 6L)
-  loaded <- cross_session_autoload(original)
-  expect_equal(loaded, 1:5)
+  attr(original, "unit") <- "items"
+  changed <- iter_int_range(1L, 4L)
+  changed[2] <- NA_integer_
+  values <- list(original, changed, miniextendr:::shared_slice_strings(),
+                 miniextendr:::altrep_buffer_ints(3:1))
+  expect_true(all(vapply(values, miniextendr:::unsafe_C_altrep_sexp_is_altrep, logical(1))))
+  tmp <- tempfile(fileext = ".rds")
+  on.exit(unlink(tmp))
+  saveRDS(values, tmp, version = 3L)
+  loaded <- callr::r(function(path) {
+    .libPaths(.Library, include.site = FALSE)
+    stopifnot(!"miniextendr" %in% loadedNamespaces())
+    result <- readRDS(path)
+    stopifnot(!"miniextendr" %in% loadedNamespaces())
+    result
+  }, args = list(path = tmp))
+  expect_identical(loaded, list(structure(1:5, unit = "items"), c(1L, NA_integer_, 3L),
+                                c("a", "b", "c"), 3:1))
+  expect_false(any(vapply(loaded, miniextendr:::unsafe_C_altrep_sexp_is_altrep, logical(1))))
 })
 
 test_that("Vec<f64> cross-session round-trip", {
@@ -220,12 +236,20 @@ test_that("Range<i32> cross-session round-trip", {
   expect_equal(loaded[5], 5L)
 })
 
-test_that("Range<i32> cross-session without library()", {
-  original <- range_int_altrep(1L, 6L)
-  loaded <- cross_session_autoload(original)
-  expect_equal(length(loaded), 5L)
-  expect_equal(loaded[1], 1L)
-  expect_equal(loaded[5], 5L)
+test_that("readRDS loads compact readers before the first constructor", {
+  tmp <- tempfile(fileext = ".rds")
+  on.exit(unlink(tmp))
+  saveRDS(range_int_altrep(1L, 1000001L), tmp, version = 3L, compress = FALSE)
+  expect_lt(file.size(tmp), 1024)
+  ends <- callr::r(function(path) {
+    stopifnot(!"miniextendr" %in% loadedNamespaces())
+    x <- readRDS(path)
+    stopifnot("miniextendr" %in% loadedNamespaces(),
+              !"package:miniextendr" %in% search(),
+              miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+    c(x[[1L]], x[[length(x)]])
+  }, args = list(path = tmp))
+  expect_identical(ends, c(1L, 1000000L))
 })
 
 test_that("Range<i64> cross-session round-trip", {

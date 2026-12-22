@@ -42,7 +42,7 @@ use quote::quote;
 /// or `#[derive(AltrepInteger)]`) and `InferBase`. `input.generics` are the
 /// ones [`shape::altrep_generics`] returns.
 ///
-/// A concrete type registers its class at package init (a linkme entry); a
+/// Concrete readers register at package init. Value types register on first use; a
 /// generic one registers a class per instantiation on first conversion,
 /// named `class_name` and the parameters (`Dice_5`), through
 /// `generic_altrep_class`.
@@ -55,6 +55,7 @@ pub(crate) fn generate_direct_altrep_registration(
     class_name: Option<&syn::LitStr>,
     slice: bool,
     snapshot: bool,
+    register_reader: bool,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let visibility = &input.vis;
@@ -80,7 +81,7 @@ pub(crate) fn generate_direct_altrep_registration(
     let mut_doc =
         format!("Access to [`{ident}`] ALTREP data through `borrow()` and `borrow_mut()`.");
 
-    // For non-generic types, emit a registration fn + a distributed_slice
+    // For persistent classes, emit a registration fn + a distributed_slice
     // entry pairing the fn pointer with its `#[no_mangle]` symbol name.
     //
     // The function is `pub extern "C-unwind"` with `#[unsafe(no_mangle)]` so that a
@@ -93,7 +94,7 @@ pub(crate) fn generate_direct_altrep_registration(
     //
     // The ident is used verbatim (no `.to_lowercase()`) to avoid case-collision footguns:
     // `MyType` vs `MYType` would both produce the same symbol name if lowercased.
-    let altrep_reg_entry = if shape::is_generic(generics) {
+    let altrep_reg_entry = if !register_reader || shape::is_generic(generics) {
         quote! {}
     } else {
         let reg_fn_name = crate::naming::altrep_reg_fn_ident(ident);
@@ -379,7 +380,13 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
                  traits yourself: use one",
             ));
         }
-        return generate_direct_altrep_registration(&input, class_name.as_ref(), false, false);
+        return generate_direct_altrep_registration(
+            &input,
+            class_name.as_ref(),
+            false,
+            false,
+            true,
+        );
     }
 
     let Some(slice) = shape::slice_field(&input, field.as_ref(), "Altrep")? else {
@@ -424,8 +431,13 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
             }
         }
     };
-    let registration =
-        generate_direct_altrep_registration(&input, class_name.as_ref(), true, slice.snapshot())?;
+    let registration = generate_direct_altrep_registration(
+        &input,
+        class_name.as_ref(),
+        true,
+        slice.snapshot(),
+        false,
+    )?;
     Ok(quote! {
         #slice_impl
         #registration

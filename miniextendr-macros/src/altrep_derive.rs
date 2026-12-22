@@ -870,6 +870,8 @@ fn derive_altrep_generic(
         attrs.class_name.as_ref(),
         false,
         slice.as_ref().is_some_and(SliceField::snapshot),
+        // A hand-written low-level impl can supply its own reader.
+        !attrs.generate_lowlevel || attrs.option("serialize").is_some(),
     )?;
 
     Ok(quote! {
@@ -1236,6 +1238,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
         attrs.class_name.as_ref(),
         false,
         false,
+        !attrs.generate_lowlevel || has_serialize,
     )?;
 
     Ok(quote! {

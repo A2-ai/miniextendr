@@ -44,7 +44,7 @@ use crate::sys::altrep::{
     R_make_altlogical_class, R_make_altraw_class, R_make_altreal_class, R_make_altstring_class,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -165,7 +165,7 @@ pub(crate) fn clear_class_caches() {
         }
     });
     GENERIC_CLASSES.with_borrow_mut(HashMap::clear);
-    REGISTERED_CLASS_NAMES.with_borrow_mut(Vec::clear);
+    REGISTERED_CLASS_NAMES.with_borrow_mut(HashSet::clear);
 }
 
 /// The ALTREP class of one instantiation of a generic type, registered on
@@ -195,18 +195,8 @@ where
         if let Some(class) = GENERIC_CLASSES.with_borrow(|classes| classes.get(&key).copied()) {
             return class;
         }
-        let name = name();
-        if REGISTERED_CLASS_NAMES.with_borrow(|names| names.contains(&name)) {
-            panic!(
-                "miniextendr: ALTREP class name \"{name}\" of `{}` is already registered \
-                 — each ALTREP type must have a unique class name within the package",
-                core::any::type_name::<T>()
-            );
-        }
-        let c_name = std::ffi::CString::new(name).expect("ALTREP class name contains no NUL");
+        let c_name = std::ffi::CString::new(name()).expect("ALTREP class name contains no NUL");
         // Don't hold the map's borrow across R allocation or method installation.
-        // `make_class` records the name (`validate_altrep_class`), so a later
-        // class is checked against this one too.
         let class = unsafe { T::make_class(c_name.as_ptr(), crate::AltrepPkgName::as_ptr()) };
         unsafe { T::install_methods(class) };
         GENERIC_CLASSES.with_borrow_mut(|classes| classes.insert(key, class));
@@ -222,81 +212,26 @@ thread_local! {
     static GENERIC_CLASSES: RefCell<HashMap<core::any::TypeId, R_altrep_class_t>> =
         RefCell::new(HashMap::new());
 
-    /// Records every ALTREP class name registered during `package_init()`.
-    ///
-    /// After all registrations complete, [`assert_altrep_class_uniqueness`]
-    /// checks for duplicates; [`generic_altrep_class`] checks a class made
-    /// later against it. Only R's main thread makes classes:
-    /// `package_init()` registers them there, and a class made on first use
-    /// is made by a conversion to R, which runs there too (generic types,
-    /// `[T; N]` arrays included, enter it through `with_r_thread`).
-    static REGISTERED_CLASS_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    // Per package image, reset on reload. Claim names before calling R: its
+    // registry would otherwise overwrite a reader with the same identity.
+    static REGISTERED_CLASS_NAMES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
-/// Validate that an ALTREP class handle was successfully created.
-///
-/// Panics with a descriptive message if the class handle is null, indicating
-/// that `R_make_alt*_class()` failed during registration.
-///
-/// Also records the class name for later duplicate detection via
-/// [`assert_altrep_class_uniqueness`].
-///
-/// # Arguments
-/// * `cls` - The class handle returned by `R_make_alt*_class()`
-/// * `class_name` - The name of the ALTREP class (for diagnostics)
-/// * `base` - The base R type (for diagnostics)
-pub fn validate_altrep_class(
-    cls: R_altrep_class_t,
-    class_name: &CStr,
-    base: RBase,
-) -> R_altrep_class_t {
-    if cls.ptr.is_null_ptr() {
-        panic!(
-            "ALTREP class registration failed: R_make_alt{base:?}_class() returned NULL \
-             for class {:?}",
-            class_name
-        );
-    }
-    // Record the name for duplicate detection at the end of package_init().
-    REGISTERED_CLASS_NAMES
-        .with_borrow_mut(|names| names.push(class_name.to_string_lossy().into_owned()));
-    cls
-}
-
-/// Assert that all registered ALTREP class names are unique.
-///
-/// Must be called after all ALTREP registrations (builtin, arrow, user-defined)
-/// have completed in `package_init()`. Panics with a clear message if any
-/// duplicate class name is found.
-pub fn assert_altrep_class_uniqueness() {
-    let duplicate = REGISTERED_CLASS_NAMES.with_borrow(|names| {
-        // Sort so that equal names are adjacent.
-        let mut sorted: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        sorted.sort_unstable();
-        sorted
-            .windows(2)
-            .find(|window| window[0] == window[1])
-            .map(|window| window[0].to_owned())
-    });
-    if let Some(name) = duplicate {
-        panic!(
-            "miniextendr: duplicate ALTREP class name \"{name}\" \
-             — each ALTREP type must have a unique class name within the package"
-        );
-    }
-}
-
-/// Create an ALTREP class handle based on the runtime base type.
-///
-/// Validates the returned handle and panics if registration fails.
+/// Create one class for this DLL load, at initialization or on first use.
 ///
 /// # Safety
-/// Must be called during R initialization (after `set_altrep_dll_info`).
+/// Call on R's main thread with valid, NUL-terminated class and package names.
 pub unsafe fn make_class_by_base(
     class_name: *const ::core::ffi::c_char,
     pkg_name: *const ::core::ffi::c_char,
     base: RBase,
 ) -> R_altrep_class_t {
+    let name = unsafe { CStr::from_ptr(class_name) }.to_string_lossy();
+    if !REGISTERED_CLASS_NAMES.with_borrow_mut(|names| names.insert(name.to_string())) {
+        panic!(
+            "miniextendr: duplicate ALTREP class name \"{name}\" — each ALTREP type must have a unique class name within the package"
+        );
+    }
     let dll = crate::altrep_dll_info();
     let cls = unsafe {
         match base {
@@ -309,8 +244,10 @@ pub unsafe fn make_class_by_base(
             RBase::Complex => R_make_altcomplex_class(class_name, pkg_name, dll),
         }
     };
-    // SAFETY: class_name was passed to R, so it's still a valid C string
-    let name_cstr = unsafe { CStr::from_ptr(class_name) };
-    validate_altrep_class(cls, name_cstr, base)
+    assert!(
+        !cls.ptr.is_null_ptr(),
+        "ALTREP class registration failed: R_make_alt{base:?}_class() returned NULL for class {name:?}"
+    );
+    cls
 }
 // endregion

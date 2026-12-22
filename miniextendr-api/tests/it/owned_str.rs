@@ -75,39 +75,16 @@ macro_rules! owned_str_tests {
                         original
                     );
 
-                    let bytes = OwnedProtect::new(
-                        RCall::new("serialize")
-                            .arg(x.get())
-                            .arg(SEXP::nil())
-                            .eval_base()
-                            .unwrap(),
-                    );
-                    let restored = OwnedProtect::new(
-                        RCall::new("unserialize")
-                            .arg(bytes.get())
-                            .eval_base()
-                            .unwrap(),
-                    );
-                    assert!(restored.get().is_altrep());
+                    let restored = crate::roundtrip(&x);
+                    assert!(!restored.get().is_altrep());
                     assert_eq!(
                         Vec::<String>::try_from_sexp(restored.get()).unwrap(),
                         ["one", "two"]
                     );
 
                     <Vec<Owner<str>> as AltString>::set_elt(x.get(), 0, SEXP::na_string());
-                    let bytes = OwnedProtect::new(
-                        RCall::new("serialize")
-                            .arg(x.get())
-                            .arg(SEXP::nil())
-                            .eval_base()
-                            .unwrap(),
-                    );
-                    let restored = OwnedProtect::new(
-                        RCall::new("unserialize")
-                            .arg(bytes.get())
-                            .eval_base()
-                            .unwrap(),
-                    );
+                    let restored = crate::roundtrip(&x);
+                    assert!(!restored.get().is_altrep());
                     assert_eq!(
                         Vec::<Option<String>>::try_from_sexp(restored.get()).unwrap(),
                         [None, Some("two".into())]

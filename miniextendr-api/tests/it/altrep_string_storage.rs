@@ -7,7 +7,7 @@ use miniextendr_api::altrep_data::{
     AltStringData, AltrepExtract, AltrepExtractSubset, AltrepLen, altrep_values_written,
     materialized_altrep_data2,
 };
-use miniextendr_api::altrep_traits::{AltString, AltVec, Altrep};
+use miniextendr_api::altrep_traits::{AltString, AltVec};
 use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp};
 
 #[derive(miniextendr_api::AltrepString)]
@@ -144,26 +144,9 @@ fn string_replacement_preserves_na_and_serializes_current_values() {
             expected
         );
         assert_eq!(<Data as AltString>::no_na(x.get()), 0);
-        assert!(<Data as Altrep>::serialized_state(x.get()).is_null_ptr());
 
-        use miniextendr_api::expression::RCall;
-        let bytes = unsafe {
-            OwnedProtect::new(
-                RCall::new("serialize")
-                    .arg(x.get())
-                    .arg(SEXP::nil())
-                    .eval_base()
-                    .unwrap(),
-            )
-        };
-        let restored = unsafe {
-            OwnedProtect::new(
-                RCall::new("unserialize")
-                    .arg(bytes.get())
-                    .eval_base()
-                    .unwrap(),
-            )
-        };
+        let restored = crate::roundtrip(&x);
+        assert!(!restored.get().is_altrep());
         assert_eq!(
             Vec::<Option<String>>::try_from_sexp(restored.get()).unwrap(),
             expected
@@ -188,13 +171,11 @@ fn reads_keep_the_rust_answers_until_a_write() {
         assert!(unsafe { materialized_altrep_data2(x.get()) }.is_some());
         assert!(!unsafe { altrep_values_written(x.get()) });
         assert_eq!(<Data as AltString>::no_na(x.get()), 1);
-        assert!(!<Data as Altrep>::serialized_state(x.get()).is_null_ptr());
 
         // A writable Dataptr hands R a pointer it may store through.
         let _ = <Data as AltVec>::dataptr(x.get(), true);
         assert!(unsafe { altrep_values_written(x.get()) });
         assert_eq!(<Data as AltString>::no_na(x.get()), 0);
-        assert!(<Data as Altrep>::serialized_state(x.get()).is_null_ptr());
     });
 }
 

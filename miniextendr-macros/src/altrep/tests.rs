@@ -42,8 +42,8 @@ fn a_borrowed_slice_has_no_mutable_view() {
             }
         }
     ));
-    // Concrete: registered at package init.
-    assert!(out.contains("MX_ALTREP_REGISTRATIONS"), "{out}");
+    // No reader: first-use registration even for a concrete slice.
+    assert!(!out.contains("MX_ALTREP_REGISTRATIONS"), "{out}");
 }
 
 #[test]

@@ -542,16 +542,18 @@ pub trait InferBase {
     /// Create the ALTREP class handle.
     ///
     /// # Safety
-    /// Must be called during R initialization.
+    /// Call on R's main thread with valid NUL-terminated names.
     unsafe fn make_class(
         class_name: *const ::core::ffi::c_char,
         pkg_name: *const ::core::ffi::c_char,
-    ) -> crate::sys::altrep::R_altrep_class_t;
+    ) -> crate::sys::altrep::R_altrep_class_t {
+        unsafe { crate::altrep::make_class_by_base(class_name, pkg_name, Self::BASE) }
+    }
 
     /// Install ALTREP methods on the class.
     ///
     /// # Safety
-    /// Must be called during R initialization with a valid class handle.
+    /// Call on R's main thread with a valid class handle for this DLL load.
     unsafe fn install_methods(cls: crate::sys::altrep::R_altrep_class_t);
 }
 // endregion

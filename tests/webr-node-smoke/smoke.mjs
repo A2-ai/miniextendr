@@ -298,23 +298,30 @@ async function main() {
       await webR.evalR(readFileSync(probe, "utf8"));
       console.log("[tier3] OK: mxsmoke guard raised the registered conversion error classes.");
 
-      // Both packages register Vec_i32. R must find the right class by
-      // package name when restoring each vector, too (#1310).
+      // Each package owns its value and recipe classes (#1310). Only the
+      // recipe needs package-specific dispatch after serialization (#2843).
       await webR.evalR(`
         local({
           x <- list(rpkg = miniextendr::vec_int_altrep(3L),
                     scaffold = mxsmoke::probe_int_altrep())
-          for (pair in list(x, unserialize(serialize(x, NULL)))) {
+          saved <- unserialize(serialize(x, NULL))
+          stopifnot(mxsmoke::is_mxsmoke_int_altrep(x$scaffold),
+                    !mxsmoke::is_mxsmoke_int_altrep(x$rpkg),
+                    !any(vapply(saved, miniextendr:::unsafe_C_altrep_sexp_is_altrep, logical(1))),
+                    identical(saved, list(rpkg = 1:3, scaffold = c(11L, 22L, 33L))))
+          ranges <- list(rpkg = miniextendr::range_int_altrep(1L, 4L),
+                         scaffold = mxsmoke::probe_range_altrep())
+          for (pair in list(ranges, unserialize(serialize(ranges, NULL)))) {
             stopifnot(
               mxsmoke::is_mxsmoke_int_altrep(pair$scaffold),
               !mxsmoke::is_mxsmoke_int_altrep(pair$rpkg),
-              identical(pair$scaffold, c(11L, 22L, 33L)),
+              identical(pair$scaffold, 11:13),
               identical(pair$rpkg, 1:3)
             )
           }
         })
       `);
-      console.log("[tier3] OK: built-in ALTREP classes stayed distinct across packages and serialization.");
+      console.log("[tier3] OK: vectors saved as values; range recipes retained package identity.");
     }
   }
 

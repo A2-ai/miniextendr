@@ -88,9 +88,13 @@ fn materialized_serialization_uses_r_fallback() {
         let x = unsafe { OwnedProtect::new(vec![true, false].into_sexp_altrep()) };
         let ptr = <Vec<bool> as AltVec>::dataptr(x.get(), true).cast::<i32>();
         unsafe { *ptr = 0 };
-        // The custom Rust serialization state is stale after R-buffer writes.
-        // A C NULL requests ordinary R serialization of the current elements.
-        assert!(<Vec<bool> as Altrep>::serialized_state(x.get()).is_null_ptr());
+        use miniextendr_api::{SexpExt, TryFromSexp};
+        let restored = crate::roundtrip(&x);
+        assert!(!restored.get().is_altrep());
+        assert_eq!(
+            Vec::<bool>::try_from_sexp(restored.get()).unwrap(),
+            [false, false]
+        );
     });
 }
 

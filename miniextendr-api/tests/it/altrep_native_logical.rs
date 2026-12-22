@@ -3,7 +3,7 @@ use crate::r_test_utils;
 
 use std::borrow::Cow;
 
-use miniextendr_api::altrep_data::{AltrepExtract, AltrepSerialize};
+use miniextendr_api::altrep_data::AltrepExtract;
 use miniextendr_api::altrep_traits::{AltLogical, AltVec, Altrep};
 use miniextendr_api::{IntoR, OwnedProtect, RLogical, SexpExt, TryFromSexp};
 
@@ -46,15 +46,14 @@ fn native_logical_containers_preserve_storage_and_serialize_writes() {
 
                 let expected = [0, 12, 1, 7].map(RLogical::from_i32);
                 assert_eq!(Vec::<RLogical>::try_from_sexp(x.get()).unwrap(), expected);
-                let state =
-                    unsafe { OwnedProtect::new(<$ty as Altrep>::serialized_state(x.get())) };
-                assert!(state.get().is_logical());
-                let restored = <$ty as AltrepSerialize>::unserialize(state.get()).unwrap();
-                drop(state);
+                let restored = crate::roundtrip(&x);
+                assert!(restored.get().is_logical());
+                assert!(!restored.get().is_altrep());
                 unsafe { miniextendr_api::sys::R_gc() };
-                let values: &[RLogical] = restored.as_ref();
-                assert_eq!(values, expected);
-                assert_ne!(values.as_ptr().cast::<i32>(), pointer.cast_const());
+                assert_eq!(
+                    Vec::<RLogical>::try_from_sexp(restored.get()).unwrap(),
+                    expected
+                );
             }};
         }
         let values = [0, i32::MIN, 1, 7].map(RLogical::from_i32);
@@ -83,13 +82,13 @@ fn borrowed_native_logicals_detach_only_for_writes_and_restore_owned() {
                 matches!(data, Cow::Borrowed(_))
             })
         });
-        // Even serialization of a borrowed source must restore owned storage.
-        let state = unsafe { OwnedProtect::new(<Data as Altrep>::serialized_state(x.get())) };
-        let restored = <Data as AltrepSerialize>::unserialize(state.get()).unwrap();
-        assert!(matches!(restored, Cow::Owned(_)));
-        drop(state);
+        let restored = crate::roundtrip(&x);
+        assert!(!restored.get().is_altrep());
         unsafe { miniextendr_api::sys::R_gc() };
-        assert_eq!(restored.as_ref(), &SOURCE);
+        assert_eq!(
+            Vec::<RLogical>::try_from_sexp(restored.get()).unwrap(),
+            SOURCE
+        );
 
         let pointer = <Data as AltVec>::dataptr(x.get(), true).cast::<i32>();
         assert_ne!(pointer.cast_const(), SOURCE.as_ptr().cast::<i32>());

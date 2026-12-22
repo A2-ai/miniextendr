@@ -152,8 +152,7 @@ test_that("ProtectedStrVec handles NA", {
 
 # region: Serialization — ALTREP objects with Rust-owned data
 
-# The data live in Rust. On readRDS(), R looks up the saved package and
-# class names, loading the namespace if needed, to find the decoder.
+# Arrow and Vec are value classes. Reading their RDS does not need the producer.
 
 test_that("ALTREP values are correct before serialization", {
   x <- c(1.0, 2.0, 3.0)
@@ -204,7 +203,7 @@ test_that("ALTREP with NAs: same-session readRDS preserves NAs", {
 # Rterm processes that hold stdout pipe handles open, hanging R CMD check.
 # Cross-session behavior is platform-independent and tested on Linux/macOS.
 
-test_that("ALTREP cross-session readRDS works (classes registered at init)", {
+test_that("Arrow cross-session readRDS works with the package attached", {
   skip_on_os("windows")
   x <- c(1.0, 2.0, 3.0)
   altrep_result <- zero_copy_arrow_f64_altrep(x)
@@ -212,7 +211,6 @@ test_that("ALTREP cross-session readRDS works (classes registered at init)", {
   on.exit(unlink(tmp), add = TRUE)
   saveRDS(altrep_result, tmp)
 
-  # Fresh R session — library(miniextendr) registers ALTREP classes at init
   loaded <- callr::r(function(path) {
     library(miniextendr)
     readRDS(path)
@@ -221,7 +219,7 @@ test_that("ALTREP cross-session readRDS works (classes registered at init)", {
   expect_equal(loaded, c(10.0, 20.0, 30.0))
 })
 
-test_that("readRDS loads the ALTREP namespace without attaching the package", {
+test_that("Arrow value restoration does not load the ALTREP namespace", {
   skip_on_os("windows")
   x <- c(1.0, 2.0, 3.0)
   altrep_result <- zero_copy_arrow_f64_altrep(x)
@@ -232,9 +230,7 @@ test_that("readRDS loads the ALTREP namespace without attaching the package", {
   loaded <- callr::r(function(path) {
     stopifnot(!"miniextendr" %in% loadedNamespaces())
     value <- readRDS(path)
-    stopifnot("miniextendr" %in% loadedNamespaces(),
-              !"package:miniextendr" %in% search(),
-              miniextendr:::unsafe_C_altrep_sexp_is_altrep(value))
+    stopifnot(!"miniextendr" %in% loadedNamespaces())
     value
   }, args = list(path = tmp))
   expect_equal(loaded, c(10.0, 20.0, 30.0))
@@ -255,7 +251,7 @@ test_that("Vec<f64> ALTREP cross-session readRDS", {
   }, args = list(path = tmp))
   expect_equal(loaded, c(0.0, 1.5, 3.0, 4.5))
 
-  # Let readRDS load the namespace.
+  # Also read it without loading the package.
   loaded2 <- callr::r(function(path) readRDS(path), args = list(path = tmp))
   expect_equal(loaded2, c(0.0, 1.5, 3.0, 4.5))
 })
