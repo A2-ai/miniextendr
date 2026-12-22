@@ -701,6 +701,9 @@ unsafe fn visit_readable(
         // The argument roots ordinary list children and each map's private
         // source sidecar. A map can read its input even with no buffer of its own.
         let x = unsafe { crate::rvector::unwrapped(x) };
+        if x.is_altrep() && !walked.insert(x.as_ptr()) {
+            continue;
+        }
         if let Some(source) = unsafe { crate::rvector::map_source(x) } {
             pending.push(source);
         } else if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {

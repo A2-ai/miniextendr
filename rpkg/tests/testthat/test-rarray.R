@@ -249,3 +249,25 @@ test_that("a generated cube survives collection during and after construction", 
   expect_identical(x, array(c(0L, 1L, 10L, 11L, 20L, 21L,
                               100L, 101L, 110L, 111L, 120L, 121L), c(2L, 3L, 2L)))
 })
+
+test_that("mapped matrices keep the left axes without expanding either input", {
+  labels <- list(rows = c("a", "b"), cols = c("X", "Y", "Z"))
+  compact <- miniextendr:::rarray_compact_matrix
+  buffer <- miniextendr:::rarray_matrix_has_buffer
+  x <- compact(2L, 3L, TRUE, labels)
+  y <- compact(2L, 3L, TRUE, list(NULL, rev(labels$cols)))
+  neg <- miniextendr:::rarray_map_negate(x)
+  z <- miniextendr:::rarray_zip_sub(neg, y)
+  expect_identical(dimnames(neg), labels)
+  expect_identical(dimnames(z), labels)
+  expect_identical(dim(z), c(2L, 3L))
+  expect_identical(z[[2L, 3L]], -12)
+  for (v in list(x, y, neg, z)) expect_false(buffer(v))
+  dimnames(z)[[1L]][1L] <- "edited"
+  expect_identical(dimnames(x), labels)
+  expect_identical(dimnames(neg), labels)
+  expect_identical(as.vector(z), -2 * (1:6))
+  expect_error(miniextendr:::rarray_zip_sub(x, t(y)), "equal dimensions")
+  empty <- matrix(numeric(), 0L, 3L)
+  expect_identical(miniextendr:::rarray_zip_sub(empty, empty), empty)
+})

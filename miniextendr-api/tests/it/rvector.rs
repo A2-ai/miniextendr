@@ -81,6 +81,8 @@ fn every_native_family_reads_the_same_from_every_source() {
                 let mapped = direct.map(std::convert::identity);
                 assert!(mapped.is_altrep());
                 native_reads::<$t>(mapped.as_sexp(), &values);
+                let paired = mapped.zip_map(&direct, |_, right| right).unwrap();
+                native_reads::<$t>(paired.as_sexp(), &values);
                 let empty = RVector::<$t>::from_fn(0, |_| unreachable!()).unwrap();
                 native_reads::<$t>(empty.map(std::convert::identity).as_sexp(), &[]);
                 native_reads::<$t>(empty.as_sexp(), &[]);
@@ -156,6 +158,136 @@ fn chained_maps_read_only_requested_elements_and_trace_their_sources() {
             sys::R_gc();
         }
         assert_eq!(Rc::strong_count(&count), 1);
+    });
+}
+
+#[test]
+fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let count = Rc::new(Cell::new((0, 0)));
+        let left = RVector::<i32>::try_from_sexp(r("1:1000000").get())
+            .unwrap()
+            .map({
+                let calls = count.clone();
+                move |v| {
+                    let (l, r) = calls.get();
+                    calls.set((l + 1, r));
+                    v
+                }
+            });
+        let right = RVector::<f64>::try_from_sexp(r("as.double(1:1000000)").get())
+            .unwrap()
+            .map({
+                let calls = count.clone();
+                move |v| {
+                    let (l, r) = calls.get();
+                    calls.set((l, r + 1));
+                    v * 0.5
+                }
+            });
+        let short = RVector::from_fn(2, |_| 1).unwrap();
+        assert!(left.zip_map(&short, |a, b| a + b).is_err());
+        let mapped = left.zip_map(&right, |a, b| f64::from(a) - b).unwrap();
+        assert_eq!(count.get(), (0, 0));
+        assert_eq!(mapped.get(999_999).unwrap(), 500_000.0);
+        assert_eq!(count.get(), (1, 1));
+        let values = mapped.try_copy(123..723).unwrap();
+        assert_eq!(
+            values,
+            (124..=723).map(|i| f64::from(i) / 2.0).collect::<Vec<_>>()
+        );
+        assert_eq!(count.get(), (601, 601));
+        for x in [left.as_sexp(), right.as_sexp(), mapped.as_sexp()] {
+            assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        }
+        drop((left, right));
+        sys::R_gc();
+        let duplicate = RVector::<f64>::try_from_sexp(sys::Rf_duplicate(mapped.as_sexp())).unwrap();
+        assert!(duplicate.is_altrep());
+        drop(mapped);
+        sys::R_gc();
+        assert_eq!(duplicate.get(1).unwrap(), 1.0);
+        assert_eq!(count.get(), (602, 602));
+        drop(duplicate);
+        for _ in 0..5 {
+            sys::R_gc();
+        }
+        assert_eq!(Rc::strong_count(&count), 1);
+    });
+}
+
+#[test]
+fn scalar_broadcast_reads_once_per_region_in_either_position() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let calls = Rc::new(Cell::new(0));
+        let scalar = RVector::from_fn(1, |_| 42).unwrap().map({
+            let calls = calls.clone();
+            move |x| {
+                calls.set(calls.get() + 1);
+                x
+            }
+        });
+        let x = RVector::<i32>::try_from_sexp(r("1:600").get()).unwrap();
+        let empty = RVector::from_fn(0, |_| 1).unwrap();
+        assert!(scalar.zip_map(&empty, |a, b| a + b).unwrap().is_empty());
+        assert!(
+            empty
+                .zip_map(&scalar, |a, b| a + b)
+                .unwrap()
+                .try_to_vec()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(empty.zip_map(&x, |a, b| a + b).is_err());
+        let left = scalar.zip_map(&x, |a, b| a - b).unwrap();
+        let right = x.zip_map(&scalar, |a, b| a - b).unwrap();
+        assert_eq!(calls.get(), 0);
+        assert_eq!(left.get(599).unwrap(), -558);
+        assert_eq!(right.get(599).unwrap(), 558);
+        assert_eq!(left.try_copy(2..7).unwrap(), [39, 38, 37, 36, 35]);
+        assert_eq!(right.try_copy(2..7).unwrap(), [-39, -38, -37, -36, -35]);
+        assert_eq!(calls.get(), 4);
+        assert_eq!(
+            scalar
+                .zip_map(&scalar, |a, b| a + b)
+                .unwrap()
+                .get(0)
+                .unwrap(),
+            84
+        );
+    });
+}
+
+#[test]
+fn array_maps_preserve_rank_and_reject_flat_length_matches_before_reads() {
+    r_test_utils::with_r_thread(|| {
+        let cube = Altrep(1..13).with_dim::<i32, 3>([2, 2, 3]).unwrap();
+        let other = Altrep(1..13)
+            .with_dim::<i32, 3>([3, 2, 2])
+            .unwrap()
+            .map(|_| -> i32 { panic!("shape mismatch must not read") });
+        assert!(cube.zip_map(&other, |a, b| a + b).is_err());
+        let scaled = cube.map(|i| f64::from(i) * 2.0);
+        let out = scaled.zip_map(&cube, |a, b| a + f64::from(b)).unwrap();
+        assert_eq!(out.dims(), [2, 2, 3]);
+        assert_eq!(out.get([0, 1, 1]).unwrap(), 21.0);
+        assert!(out.values().is_altrep());
+        let bare = RVector::<i32>::try_from_sexp(r("c(a = 1L, b = 2L)").get()).unwrap();
+        let rank_one = bare.array::<1>().unwrap().map(|i| -i);
+        assert!(rank_one.as_sexp().get_dim().is_nil());
+        assert_eq!(rank_one.as_sexp().get_names(), bare.as_sexp().get_names());
+        assert_eq!(rank_one.get([1]).unwrap(), -2);
+        let explicit =
+            RVector::<i32>::try_from_sexp(r("array(1:2, 2L, dimnames = list(c('x', 'y')))").get())
+                .unwrap()
+                .array::<1>()
+                .unwrap();
+        let paired = explicit.zip_map(&rank_one, |a, b| a + b).unwrap();
+        assert!(!paired.as_sexp().get_dim().is_nil());
+        assert_eq!(paired.as_sexp().get_names(), explicit.as_sexp().get_names());
+        assert_eq!(paired.values().try_to_vec().unwrap(), [0, 0]);
     });
 }
 

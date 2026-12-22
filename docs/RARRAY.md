@@ -99,6 +99,30 @@ The dimensions must fit R integers and their product must match the logical leng
 
 `with_dim` and `with_dimnames` take a fresh output. For an existing rooted vector, `v.array::<2>()?` **checks** its real `dim` attribute without changing it. It does not call S3 `dim()` methods. `matrix.values()` reads the flat storage order and preserves the original object, including its dimensions and names.
 
+### Transform existing arrays lazily
+
+`map` keeps the input's shape and axis labels. `zip_map` pairs cells at the
+same coordinates, requires **identical dimensions** (not just equal lengths),
+and keeps the left input's labels. Labels do not reorder the right input.
+Neither operation copies a class or other unrelated attributes. Plain rank-one
+vectors stay plain, with their names. Both inputs stay reachable through R.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn squared_residuals(x: RMatrix<f64>, y: RMatrix<f64>) -> Result<RMatrix<f64>, SexpError> {
+    let residuals = x.zip_map(&y, |a, b| a - b)?;
+    Ok(residuals.map(|r| r * r))
+}
+```
+
+To scale a matrix by one Rust scalar, use `x.map(move |v| v * scale)`.
+For flat pairing with length-one broadcasting and no shape, use
+`x.values().zip_map(y.values(), f)`. The [native vector rules](TYPE_CONVERSIONS.md)
+for missing sentinels and deterministic closures apply in both cases.
+
 ## Reading data
 
 ### Dimensions
