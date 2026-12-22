@@ -2,7 +2,7 @@
 # Shared by the rustdoc JSON generators in this directory; sourced, not run.
 #
 #   DOC_TOOLCHAIN=nightly
-#   . rust-llm-docs/rustdoc-json.sh
+#   . ./rustdoc-json.sh
 #
 # rustdoc JSON is unstable, so every build goes through `cargo +$DOC_TOOLCHAIN`
 # (an installed nightly). `-D warnings` keeps a broken intra-doc link from

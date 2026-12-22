@@ -1,9 +1,9 @@
 // miniextendr type matrix: the two tables of generated/type-matrix.json.
 //
-//   typst compile rust-llm-docs/type-matrix.typ rust-llm-docs/generated/type-matrix.pdf
-//   typst compile rust-llm-docs/type-matrix.typ 'rust-llm-docs/generated/type-matrix-{p}.svg'
+//   typst compile type-matrix.typ generated/type-matrix.pdf
+//   typst compile type-matrix.typ 'generated/type-matrix-{p}.svg'
 //
-// `just type-matrix` builds the JSON first and runs both. Another data file:
+// generate-type-matrix.sh builds the JSON first and runs both. Another data file:
 // `--input data=<path relative to this file>`.
 
 #let data = json(sys.inputs.at("data", default: "generated/type-matrix.json"))
