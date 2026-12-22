@@ -141,6 +141,7 @@ mod adapter_traits_tests;
 mod aho_corasick_adapter_tests;
 mod alias_fixtures;
 mod all_equal_tests;
+mod altrep_collection_tests;
 mod altrep_condition_tests;
 mod altrep_container_tests;
 mod altrep_manual_fixture;

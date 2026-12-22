@@ -7500,3 +7500,51 @@ pub fn gc_stress_rvector() {
     let vector = RVector::<Option<f64>>::try_from_sexp(fresh()).unwrap();
     assert_eq!(vector.try_copy(300..302).unwrap(), [Some(1.5); 2]);
 }
+
+/// Read, edit, copy and drop lazy collections with a collection between the
+/// steps: the children R has read stay alive through the list, and a child
+/// stays alive without it.
+#[miniextendr(noexport)]
+pub fn gc_stress_altrep_collections() -> SEXP {
+    use crate::altrep_collection_tests::{
+        Suit, altrep_large_list, altrep_named_counts, altrep_prices, altrep_suits,
+    };
+
+    let collect = || unsafe { miniextendr_api::sys::R_gc() };
+    let names = ["pear", "fig"].map(String::from).to_vec();
+    unsafe {
+        let list = OwnedProtect::new(altrep_large_list(12).into_sexp());
+        collect();
+        let first = list.get().vector_elt(0);
+        collect();
+        assert_eq!(list.get().vector_elt(0), first);
+        assert!(list.get().vector_elt(9).is_nil());
+        let edited = OwnedProtect::new(names.clone().into_sexp());
+        list.get().set_vector_elt(1, edited.get());
+        collect();
+        let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(list.get()));
+
+        // The child outlives the only list that has it.
+        let child = {
+            let list = OwnedProtect::new(altrep_large_list(3).into_sexp());
+            list.get().vector_elt(2)
+        };
+        let child = OwnedProtect::new(child);
+        collect();
+
+        let counts = OwnedProtect::new(altrep_named_counts(3).into_sexp());
+        let prices = OwnedProtect::new(altrep_prices(names, vec![1.5, 2.5]).into_sexp());
+        let suits = altrep_suits(vec![Suit::Spades, Suit::Clubs]).into_sexp();
+        let suits = OwnedProtect::new(suits);
+        collect();
+        miniextendr_api::List::from_raw_values(vec![
+            list.get(),
+            copy.get(),
+            child.get(),
+            counts.get(),
+            prices.get(),
+            suits.get(),
+        ])
+        .into_sexp()
+    }
+}

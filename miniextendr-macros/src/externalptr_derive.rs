@@ -2721,6 +2721,8 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 
     quote::quote! {
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #where_clause {
+            const OUTLIVES_CALL: bool = true;
+
             #[inline]
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 ::miniextendr_api::externalptr::ExternalPtr::<Self>::collect_into_r_list(values)

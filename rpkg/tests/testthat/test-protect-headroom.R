@@ -123,6 +123,17 @@ test_that("map, list-of-vectors and tuple-row returns", {
   expect_identical(rows[[n]], list(n - 1L, as.character(n - 1L)))
 })
 
+test_that("a lazy named list: making it, reading every child, and its pointer", {
+  x <- fits_headroom(function() miniextendr:::altrep_large_list(n))
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  children <- fits_headroom(function() lapply(x, identity))
+  expect_length(children, n)
+  expect_identical(children[[n - 1L]], c(n - 1L, 1L - n))
+  # rev() reads the names and the children of a list nobody has read.
+  reversed <- fits_headroom(function() rev(miniextendr:::altrep_large_list(n)))
+  expect_identical(reversed, rev(children))
+})
+
 test_that("character, match_arg and external-pointer vectors", {
   x <- as.character(seq_len(n))
   expect_identical(

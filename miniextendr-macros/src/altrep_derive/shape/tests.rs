@@ -42,17 +42,30 @@ fn a_selector_names_a_field_of_the_struct() {
 
 #[test]
 fn slice_fields_infer_the_storage_contract() {
-    use SliceStorage::{Borrowed, Owned, Snapshot};
+    use SliceStorage::{Borrowed, Deque, Heap, Map, Owned, Shared, Walked};
     for (ty, expected) in [
         (quote! { [Die; N] }, Owned),
         (quote! { Vec<Die> }, Owned),
+        (quote! { VecDeque<Die> }, Deque),
+        (quote! { std::collections::BinaryHeap<Die> }, Heap),
+        (quote! { LinkedList<Die> }, Walked),
+        (quote! { BTreeSet<Die> }, Walked),
+        (quote! { HashSet<Die> }, Walked),
+        (quote! { HashSet<Die, CustomHasher> }, Walked),
+        (quote! { BTreeMap<String, Die> }, Map),
+        (quote! { HashMap<std::string::String, Die> }, Map),
+        (
+            quote! { indexmap::IndexMap<String, Die, CustomHasher> },
+            Map,
+        ),
+        (quote! { Cow<'static, [Die]> }, Shared),
         (quote! { ::std::vec::Vec<Die> }, Owned),
         (quote! { Box<[Die]> }, Owned),
         (quote! { &'static [Die] }, Borrowed),
-        (quote! { Rc<[Die]> }, Snapshot),
-        (quote! { ::std::sync::Arc<[Die]> }, Snapshot),
-        (quote! { ::std::rc::Rc<Vec<Die>> }, Snapshot),
-        (quote! { Arc<std::vec::Vec<Die>> }, Snapshot),
+        (quote! { Rc<[Die]> }, Shared),
+        (quote! { ::std::sync::Arc<[Die]> }, Shared),
+        (quote! { ::std::rc::Rc<Vec<Die>> }, Shared),
+        (quote! { Arc<std::vec::Vec<Die>> }, Shared),
     ] {
         let ty: syn::Type = syn::parse2(ty).unwrap();
         let (elem, storage) = slice_element(&ty).expect("a slice field");
@@ -65,7 +78,10 @@ fn slice_fields_infer_the_storage_contract() {
         quote! { Box<Die> },
         quote! { Rc<RefCell<Vec<Die>>> },
         quote! { Weak<[Die]> },
-        quote! { std::collections::VecDeque<Die> },
+        quote! { Cow<'a, [Die]> },
+        quote! { Cow<'static, str> },
+        quote! { HashMap<u32, Die> },
+        quote! { BTreeMap<&'static str, Die> },
         quote! { usize },
     ] {
         let ty: syn::Type = syn::parse2(ty).unwrap();

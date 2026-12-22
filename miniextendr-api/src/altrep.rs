@@ -111,6 +111,16 @@ pub trait RegisterAltrep {
     ///    [`generic_altrep_class`] for a generic one
     fn get_or_init_class() -> R_altrep_class_t;
 
+    /// The value data1 owns: `self`, or for a field without positions the
+    /// index over it (`altrep_data::Indexed`).
+    #[doc(hidden)]
+    fn into_storage(self) -> impl crate::TypedExternal
+    where
+        Self: crate::TypedExternal + Sized,
+    {
+        self
+    }
+
     /// Attach class-specific attributes before returning a fresh vector to R.
     ///
     /// # Safety

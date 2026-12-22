@@ -126,6 +126,7 @@ impl std::ops::Deref for Preserved {
 
 impl IntoR for Preserved {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.release())

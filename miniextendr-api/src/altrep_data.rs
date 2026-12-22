@@ -48,7 +48,10 @@ mod traits;
 
 pub use slice::{AltrepElement, AltrepFamily, AltrepSlice, family};
 #[doc(hidden)]
-pub use slice::{SliceValues, native_view, native_view_mut, set_slice_altrep_attributes};
+pub use slice::{
+    Elements, Indexed, Names, SliceValues, ValueOf, Walk, native_view, native_view_mut,
+    set_map_altrep_names, set_slice_altrep_attributes,
+};
 
 pub use buffer::AltrepBuffer;
 pub use core::{

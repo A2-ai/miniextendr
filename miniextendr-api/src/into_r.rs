@@ -143,6 +143,34 @@ pub trait IntoR {
     /// foreign error converts into [`RError`](crate::condition::RError).
     type Error: crate::condition::RConditionData;
 
+    /// Whether the value can wait until after the call that made it to convert.
+    ///
+    /// `true` promises that the value owns its data and roots every R object it
+    /// refers to. An [`ExternalPtr`](struct@crate::ExternalPtr) roots its object; a
+    /// [`SEXP`](crate::SEXP), a [`List`](crate::List) and a slice borrowed from
+    /// an argument are only good during the call.
+    ///
+    /// A map returned as [`Altrep<HashMap<String, V>>`](struct@crate::Altrep)
+    /// converts a value when R first reads it if this is `true` for `V`.
+    /// Otherwise it converts them all before the call returns. Set it on your
+    /// own type when the promise holds:
+    ///
+    /// ```
+    /// use miniextendr_api::{IntoR, SEXP};
+    ///
+    /// struct Interval { low: f64, high: f64 }
+    ///
+    /// impl IntoR for Interval {
+    ///     type Error = std::convert::Infallible;
+    ///     const OUTLIVES_CALL: bool = true; // two numbers, no R object
+    ///
+    ///     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+    ///         Ok([self.low, self.high].into_sexp())
+    ///     }
+    /// }
+    /// ```
+    const OUTLIVES_CALL: bool = false;
+
     /// Try to convert this value to an R SEXP.
     ///
     /// This is the **required** method. All other methods delegate to it.
@@ -210,6 +238,7 @@ impl IntoR for crate::SEXP {
 
 impl IntoR for () {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(crate::SEXP::nil())
@@ -245,6 +274,7 @@ macro_rules! impl_scalar_into_r {
     ($ty:ty, $checked:ident, $unchecked:ident) => {
         impl IntoR for $ty {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(crate::SEXP::$checked(self))
@@ -279,7 +309,8 @@ impl_scalar_into_r!(crate::Rcomplex, scalar_complex, scalar_complex_unchecked);
 /// body is supplied, as a closure-style `|recv| expr` binding the receiver
 /// (a macro cannot reuse a `self` that arrives through a fragment, so the
 /// caller names it). The generated methods are byte-identical to the
-/// hand-written shell, so this is purely a dedup.
+/// hand-written shell, so this is purely a dedup. The type must own its data
+/// ([`IntoR::OUTLIVES_CALL`] is set).
 ///
 /// ```ignore
 /// into_r_infallible!(Uuid, |this| this.to_string().into_sexp());
@@ -290,6 +321,7 @@ macro_rules! into_r_infallible {
     ($ty:ty, |$recv:ident| $body:expr) => {
         impl $crate::into_r::IntoR for $ty {
             type Error = ::std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<$crate::SEXP, Self::Error> {
                 ::core::result::Result::Ok(self.into_sexp())
@@ -313,6 +345,7 @@ pub(crate) use into_r_infallible;
 
 impl IntoR for Option<crate::Rcomplex> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -350,6 +383,7 @@ macro_rules! impl_into_r_via_coerce {
     ($from:ty => $to:ty) => {
         impl IntoR for $from {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(crate::coerce::Coerce::<$to>::coerce(self).into_sexp())
@@ -399,6 +433,7 @@ macro_rules! impl_into_r_vec_native {
     ($t:ty) => {
         impl IntoR for Vec<$t> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(unsafe { vec_to_sexp(&self) })
@@ -478,6 +513,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = <Vec<T> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.into_vec().try_into_sexp()
@@ -579,6 +615,7 @@ macro_rules! impl_vec_coerce_into_r {
     ($from:ty => $to:ty) => {
         impl IntoR for Vec<$from> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
@@ -708,6 +745,7 @@ macro_rules! impl_vec_smart_i64_into_r {
 
         impl IntoR for Vec<$t> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
             }
@@ -737,6 +775,7 @@ impl_vec_smart_i64_into_r!(u32, |x: u32| x <= i32::MAX as u32);
 
 mod altrep;
 mod collections;
+mod lazy_list;
 #[doc(hidden)]
 pub use collections::BorrowedMap;
 mod owned_str;
@@ -781,6 +820,7 @@ where
     [T; N]: IntoR,
 {
     type Error = <[T; N] as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <[T; N] as IntoR>::OUTLIVES_CALL;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
@@ -806,61 +846,6 @@ where
 
 #[cfg(test)]
 mod tests;
-// endregion
-
-// region: VecDeque conversions
-
-use std::collections::VecDeque;
-
-/// Convert `VecDeque<T>` to R vector where T: RNativeType.
-impl<T> IntoR for VecDeque<T>
-where
-    T: crate::RNativeType,
-{
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        vec.into_sexp()
-    }
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        unsafe { vec.into_sexp_unchecked() }
-    }
-}
-// endregion
-
-// region: BinaryHeap conversions
-
-use std::collections::BinaryHeap;
-
-/// Convert `BinaryHeap<T>` to R vector where T: RNativeType + Ord.
-///
-/// The heap is drained into a vector (destroying the heap property).
-/// Elements are returned in arbitrary order, not sorted.
-impl<T> IntoR for BinaryHeap<T>
-where
-    T: crate::RNativeType + Ord,
-{
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_vec().into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        self.into_vec().into_sexp()
-    }
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe { self.into_vec().into_sexp_unchecked() }
-    }
-}
 // endregion
 
 // region: Cow conversions
@@ -952,6 +937,7 @@ macro_rules! impl_lossy_string_into_r {
         $(#[$owned_meta])*
         impl IntoR for $owned_ty {
             type Error = crate::into_r_error::IntoRError;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 self.to_string_lossy().into_owned().try_into_sexp()
@@ -994,6 +980,7 @@ macro_rules! impl_lossy_string_into_r {
         $(#[$option_meta])*
         impl IntoR for Option<$owned_ty> {
             type Error = crate::into_r_error::IntoRError;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 self.map(|v| v.to_string_lossy().into_owned()).try_into_sexp()
@@ -1018,6 +1005,7 @@ macro_rules! impl_lossy_string_into_r {
         $(#[$vec_meta])*
         impl IntoR for Vec<$owned_ty> {
             type Error = crate::into_r_error::IntoRError;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
             }
@@ -1043,6 +1031,7 @@ macro_rules! impl_lossy_string_into_r {
         $(#[$vec_option_meta])*
         impl IntoR for Vec<Option<$owned_ty>> {
             type Error = crate::into_r_error::IntoRError;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
             }
@@ -1100,47 +1089,6 @@ impl_lossy_string_into_r!(
 );
 // endregion
 
-// region: Set coercion for non-native types (i8, i16, u16 → i32)
-
-/// Macro for `HashSet<T>`/`BTreeSet<T>` where `T` coerces to i32 (R's native integer type).
-macro_rules! impl_set_coerce_into_r {
-    ($from:ty) => {
-        impl IntoR for HashSet<$from> {
-            type Error = std::convert::Infallible;
-            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
-            }
-            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                self.try_into_sexp()
-            }
-            fn into_sexp(self) -> crate::SEXP {
-                let vec: Vec<i32> = self.into_iter().map(|x| i32::from(x)).collect();
-                vec.into_sexp()
-            }
-        }
-
-        impl IntoR for BTreeSet<$from> {
-            type Error = std::convert::Infallible;
-            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
-            }
-            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                self.try_into_sexp()
-            }
-            fn into_sexp(self) -> crate::SEXP {
-                let vec: Vec<i32> = self.into_iter().map(|x| i32::from(x)).collect();
-                vec.into_sexp()
-            }
-        }
-    };
-}
-
-// Sub-i32 integer types in sets coerce to i32 (R's INTSXP)
-impl_set_coerce_into_r!(i8);
-impl_set_coerce_into_r!(i16);
-impl_set_coerce_into_r!(u16);
-// endregion
-
 // region: Option<Collection> conversions
 //
 // These return NULL (R_NilValue) for None, and the converted collection for Some.
@@ -1153,6 +1101,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = <Vec<T> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
@@ -1190,6 +1139,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = <Vec<T> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.map(<[T]>::into_vec).try_into_sexp()
@@ -1245,100 +1195,6 @@ where
     }
 }
 
-/// Convert `Option<HashSet<T>>` to R: Some(set) -> vector, None -> NULL.
-impl<T: crate::RNativeType + Eq + Hash> IntoR for Option<HashSet<T>> {
-    type Error = std::convert::Infallible;
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        match self {
-            Some(v) => v.into_sexp(),
-            None => crate::SEXP::nil(),
-        }
-    }
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        match self {
-            Some(v) => unsafe { v.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        }
-    }
-}
-
-/// Convert `Option<BTreeSet<T>>` to R: Some(set) -> vector, None -> NULL.
-impl<T: crate::RNativeType + Ord> IntoR for Option<BTreeSet<T>> {
-    type Error = std::convert::Infallible;
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        match self {
-            Some(v) => v.into_sexp(),
-            None => crate::SEXP::nil(),
-        }
-    }
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        match self {
-            Some(v) => unsafe { v.into_sexp_unchecked() },
-            None => crate::SEXP::nil(),
-        }
-    }
-}
-
-macro_rules! impl_option_collection_into_r {
-    ($(#[$meta:meta])* $ty:ty) => {
-        $(#[$meta])*
-        impl IntoR for Option<$ty> {
-            type Error = crate::into_r_error::IntoRError;
-            #[inline]
-            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
-            }
-            #[inline]
-            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
-            }
-            #[inline]
-            fn into_sexp(self) -> crate::SEXP {
-                match self {
-                    Some(v) => v.into_sexp(),
-                    None => crate::SEXP::nil(),
-                }
-            }
-            #[inline]
-            unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-                match self {
-                    Some(v) => unsafe { v.into_sexp_unchecked() },
-                    None => crate::SEXP::nil(),
-                }
-            }
-        }
-    };
-}
-
-impl_option_collection_into_r!(
-    /// Convert `Option<HashSet<String>>` to R: Some(set) -> character vector, None -> NULL.
-    HashSet<String>
-);
-impl_option_collection_into_r!(
-    /// Convert `Option<BTreeSet<String>>` to R: Some(set) -> character vector, None -> NULL.
-    BTreeSet<String>
-);
-
 /// Check the R thread once for the whole character vector.
 pub(crate) fn str_iter_to_strsxp<'a>(iter: impl ExactSizeIterator<Item = &'a str>) -> crate::SEXP {
     crate::with_r_thread(|| unsafe { str_iter_to_strsxp_unchecked(iter) })
@@ -1389,6 +1245,7 @@ pub(crate) unsafe fn opt_str_iter_to_strsxp_unchecked<'a>(
 /// Convert `Vec<String>` to R character vector (STRSXP).
 impl IntoR for Vec<String> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -1612,6 +1469,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         try_vecsxp_from_iter(self.into_iter().map(IntoR::try_into_sexp))
     }
@@ -1693,6 +1551,7 @@ macro_rules! impl_vec_option_into_r {
     ($t:ty, $convert:ident) => {
         impl IntoR for Vec<Option<$t>> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
             }
@@ -1808,6 +1667,7 @@ unsafe fn logical_iter_to_lglsxp_unchecked(
 /// Convert `Vec<bool>` to R logical vector.
 impl IntoR for Vec<bool> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -1848,6 +1708,7 @@ impl IntoR for &[bool] {
 /// Convert `Vec<Rboolean>` to R logical vector (no NA: Rboolean is TRUE/FALSE only).
 impl IntoR for Vec<crate::Rboolean> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -1890,6 +1751,7 @@ macro_rules! impl_vec_option_logical_into_r {
         $(#[$meta])*
         impl IntoR for Vec<Option<$t>> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
             }
@@ -1940,6 +1802,7 @@ impl_vec_option_logical_into_r!(
 /// `None` values become `NA_character_` in R.
 impl IntoR for Vec<Option<String>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -1964,6 +1827,7 @@ macro_rules! impl_batched_rows_into_r {
     (($($T:ident),+), $row:ty) => {
         impl<$($T: IntoR),+> IntoR for Vec<$row> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = <$row as IntoR>::OUTLIVES_CALL;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 crate::with_r_thread(|| unsafe {
@@ -1984,6 +1848,7 @@ macro_rules! impl_tuple_into_r {
     ($n:literal, $name:literal; $($T:ident $R:ident $idx:tt),+) => {
         impl<$($T: IntoR),+> IntoR for ($($T,)+) {
             type Error = crate::into_r_error::IntoRError;
+            const OUTLIVES_CALL: bool = $($T::OUTLIVES_CALL)&&+;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 unsafe {
@@ -2026,6 +1891,7 @@ macro_rules! impl_tuple_into_r {
 
         impl<$($T: IntoR),+> IntoR for Option<($($T,)+)> {
             type Error = <($($T,)+) as IntoR>::Error;
+            const OUTLIVES_CALL: bool = $($T::OUTLIVES_CALL)&&+;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 self.map_or_else(|| Ok(crate::SEXP::nil()), IntoR::try_into_sexp)
@@ -2138,6 +2004,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         try_vecsxp_from_iter(self.into_iter().map(|b| b.into_vec().try_into_sexp()))
     }
@@ -2163,6 +2030,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         try_vecsxp_from_iter(self.into_iter().map(|a| Vec::from(a).try_into_sexp()))
     }
@@ -2206,6 +2074,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         try_vecsxp_from_iter(self.into_iter().map(|item| match item {
             Some(v) => v.try_into_sexp(),
@@ -2230,6 +2099,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         try_vecsxp_from_iter(self.into_iter().map(|item| match item {
             Some(b) => b.into_vec().try_into_sexp(),
@@ -2252,6 +2122,7 @@ where
     HashSet<T>: IntoR,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -2274,6 +2145,7 @@ where
     BTreeSet<T>: IntoR,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -2325,6 +2197,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -2344,6 +2217,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

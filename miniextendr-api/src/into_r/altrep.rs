@@ -69,7 +69,14 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///   `f64`, `Rcomplex`, `String` and `i32`. Optional integers scan for
 ///   `Some(i32::MIN)` to choose doubles rather than lose that value to NA.
 /// - `Box<[i32]>`, `Box<[f64]>`, `Box<[bool]>`, `Box<[u8]>`, `Box<[String]>`
-/// - `VecDeque<i32>`, `VecDeque<f64>`, `VecDeque<u8>`, `VecDeque<Rcomplex>`
+/// - `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>` and
+///   `HashSet<T>` for the same elements, in the collection's own order
+/// - `BTreeMap`, `HashMap` and `IndexMap` with `String` keys: a named list
+///   with lazy names. A value converts when R first reads it if its type
+///   promises [`IntoR::OUTLIVES_CALL`]; **otherwise all values convert before
+///   the call returns**. A type with a handwritten `IntoR` has to set that
+///   constant.
+/// - [`NamedVector`](crate::NamedVector) of those maps: a named atomic vector
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
 /// - `[T; N]` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
 /// - `AltrepBuffer<T>` for native `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`
@@ -203,7 +210,7 @@ where
 {
     fn into_sexp_altrep(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = crate::externalptr::ExternalPtr::new(self);
+        let ext_ptr = crate::externalptr::ExternalPtr::new(self.into_storage());
         let data1 = ext_ptr.as_sexp();
         // Protect data1 across new_altrep — it may allocate and trigger GC.
         unsafe {
@@ -216,7 +223,8 @@ where
     }
     unsafe fn into_sexp_altrep_unchecked(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = unsafe { crate::externalptr::ExternalPtr::new_unchecked(self) };
+        let ext_ptr =
+            unsafe { crate::externalptr::ExternalPtr::new_unchecked(self.into_storage()) };
         let data1 = ext_ptr.as_sexp();
         unsafe {
             crate::sys::Rf_protect_unchecked(data1);

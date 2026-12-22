@@ -172,12 +172,14 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let row = syn::Ident::new("__mx_row", proc_macro2::Span::mixed_site());
     let mut names = Vec::new();
     let mut values = Vec::new();
+    let mut types = Vec::new();
     for (index, field) in struct_data.fields.iter().enumerate() {
         if field_is_ignored(field)? {
             continue;
         }
         let ty = &field.ty;
         bounds.push(parse_quote!(#ty: ::miniextendr_api::into_r::IntoR));
+        types.push(ty);
         let member = if let Some(name) = &field.ident {
             names.push(crate::naming::ident_name(name));
             quote! { #name }
@@ -202,6 +204,9 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::list::IntoList for #name #ty_generics #where_clause {
+            const OUTLIVES_CALL: bool =
+                true #(&& <#types as ::miniextendr_api::into_r::IntoR>::OUTLIVES_CALL)*;
+
             fn into_list(self) -> ::miniextendr_api::list::List {
                 #list
             }
@@ -443,6 +448,8 @@ pub fn derive_prefer_list(input: DeriveInput) -> TokenStream {
     let expand = quote! {
         impl #impl_generics ::miniextendr_api::into_r::IntoR for #name #ty_generics #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool =
+                <Self as ::miniextendr_api::list::IntoList>::OUTLIVES_CALL;
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
@@ -480,6 +487,7 @@ pub fn derive_prefer_externalptr(input: DeriveInput) -> TokenStream {
     let expand = quote! {
         impl #impl_generics ::miniextendr_api::into_r::IntoR for #name #ty_generics #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {

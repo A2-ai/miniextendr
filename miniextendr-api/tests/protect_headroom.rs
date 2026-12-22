@@ -25,7 +25,9 @@ use miniextendr_api::protect_headroom::{
 use miniextendr_api::rcall_value::RCallValue;
 use miniextendr_api::rvalue::RValue;
 use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
-use miniextendr_api::{DataFrameRow, IntoList, List, NamedListBuilder, Preserved, SEXP, sys};
+use miniextendr_api::{
+    Altrep, DataFrameRow, IntoList, List, NamedListBuilder, OwnedProtect, Preserved, SEXP, sys,
+};
 
 // region: R setup and error capture
 
@@ -482,6 +484,38 @@ fn into_r_for_collections() {
             under_headroom(|| map_of_vecs.into_sexp().xlength()),
             N as isize
         );
+    });
+}
+
+/// A list whose children wait for a read, and one that converts them before the
+/// call returns: `SEXP` makes no promise that it can wait.
+#[test]
+fn lazy_named_lists() {
+    with_r(|| {
+        let waiting: BTreeMap<String, Vec<i32>> = named_ints()
+            .into_iter()
+            .map(|(name, value)| (name, vec![value]))
+            .collect();
+        let read = under_headroom(|| {
+            let list = unsafe { OwnedProtect::new(Altrep(waiting).into_sexp()) };
+            (0..N.cast_signed())
+                .filter(|&i| list.get().vector_elt(i).len() == 1)
+                .count()
+        });
+        assert_eq!(read, N);
+
+        let object = unsafe { OwnedProtect::new(ints().into_sexp()) };
+        let converted: BTreeMap<String, SEXP> = named_ints()
+            .into_iter()
+            .map(|(name, _)| (name, object.get()))
+            .collect();
+        let children = under_headroom(|| {
+            let list = unsafe { OwnedProtect::new(Altrep(converted).into_sexp()) };
+            (0..N.cast_signed())
+                .filter(|&i| list.get().vector_elt(i) == object.get())
+                .count()
+        });
+        assert_eq!(children, N);
     });
 }
 

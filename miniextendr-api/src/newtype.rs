@@ -270,6 +270,9 @@ pub trait ArrayElement: Sized + 'static {
 /// hook the bridge calls, #2365). See the module docs for why this cannot be two
 /// competing blankets.
 pub trait IntoRVecElement: Sized {
+    /// [`IntoR::OUTLIVES_CALL`] of `Vec<Self>`.
+    const OUTLIVES_CALL: bool = false;
+
     /// Convert all elements into one R vector SEXP.
     fn elements_into_sexp(values: Vec<Self>) -> SEXP;
 }
@@ -505,6 +508,7 @@ where
 /// it.
 impl<T: IntoRVecElement> IntoR for Vec<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -699,6 +703,7 @@ where
     T::Repr: IntoR,
 {
     type Error = <T::Repr as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <T::Repr as IntoR>::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -726,6 +731,7 @@ where
     T::Repr: IntoR,
 {
     type Error = <T::Repr as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <T::Repr as IntoR>::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {

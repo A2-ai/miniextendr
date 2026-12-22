@@ -49,6 +49,7 @@ use crate::into_r::IntoR;
 /// ```
 impl IntoR for i64 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -84,6 +85,7 @@ impl IntoR for i64 {
 /// fall back to R doubles (which may lose precision above 2^53).
 impl IntoR for u64 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -116,6 +118,7 @@ impl IntoR for u64 {
 /// On 32-bit platforms, `isize` fits in i32 so conversion is always exact.
 impl IntoR for isize {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok((self as i64).into_sexp())
@@ -140,6 +143,7 @@ impl IntoR for isize {
 /// fall back to R doubles.
 impl IntoR for usize {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok((self as u64).into_sexp())
@@ -163,6 +167,7 @@ macro_rules! impl_logical_into_r {
     ($ty:ty, $to_i32:expr) => {
         impl IntoR for $ty {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(crate::SEXP::scalar_logical_raw($to_i32(self)))
@@ -191,6 +196,7 @@ impl_logical_into_r!(crate::RLogical, crate::RLogical::to_i32);
 /// exact R double, while bare `i32` represents native R integer storage.
 impl IntoR for Option<i32> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -217,6 +223,7 @@ impl IntoR for Option<i32> {
 
 impl IntoR for Option<f64> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -243,6 +250,7 @@ impl IntoR for Option<f64> {
 
 impl IntoR for Option<crate::Rboolean> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -270,6 +278,7 @@ impl IntoR for Option<crate::Rboolean> {
 
 impl IntoR for Option<crate::RLogical> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -296,6 +305,7 @@ impl IntoR for Option<crate::RLogical> {
 
 impl IntoR for Option<bool> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -327,6 +337,7 @@ macro_rules! impl_option_smart_i64_into_r {
     ($t:ty, $fits_i32:expr) => {
         impl IntoR for Option<$t> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.into_sexp())
@@ -358,6 +369,7 @@ macro_rules! impl_option_coerce_into_r {
     ($from:ty => $to:ty) => {
         impl IntoR for Option<$from> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(self.map(|x| x as $to).into_sexp())
@@ -382,6 +394,7 @@ impl_option_coerce_into_r!(f32 => f64);
 
 impl<T: crate::externalptr::TypedExternal> IntoR for crate::externalptr::ExternalPtr<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.as_sexp())
@@ -400,6 +413,7 @@ impl<T: crate::externalptr::TypedExternal> IntoR for crate::externalptr::Externa
 /// `None` → NULL, as a `Vec<Option<ExternalPtr<T>>>` element converts.
 impl<T: crate::externalptr::TypedExternal> IntoR for Option<crate::externalptr::ExternalPtr<T>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -426,6 +440,7 @@ impl<T: crate::externalptr::TypedExternal> IntoR for Option<crate::externalptr::
 /// [`vec_externalptr_to_list`].
 impl<T: crate::externalptr::TypedExternal> IntoR for Vec<crate::externalptr::ExternalPtr<T>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -514,6 +529,7 @@ fn vec_option_externalptr_to_list<T: crate::externalptr::TypedExternal>(
 /// `MyType` directly from `#[miniextendr]` functions instead of `ExternalPtr<MyType>`.
 impl<T: crate::externalptr::IntoExternalPtr> IntoR for T {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -561,6 +577,7 @@ pub(crate) unsafe fn str_to_charsxp_unchecked(s: &str) -> crate::SEXP {
 
 impl IntoR for String {
     type Error = crate::into_r_error::IntoRError;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.as_str().try_into_sexp()
@@ -581,6 +598,7 @@ impl IntoR for String {
 
 impl IntoR for Box<str> {
     type Error = crate::into_r_error::IntoRError;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         // `String::from(Box<str>)` is O(1) (reuses the allocation); the produced
@@ -603,6 +621,7 @@ impl IntoR for Box<str> {
 
 impl IntoR for char {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -695,6 +714,7 @@ impl IntoR for Option<&str> {
 
 impl IntoR for Option<String> {
     type Error = crate::into_r_error::IntoRError;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.as_deref().try_into_sexp()

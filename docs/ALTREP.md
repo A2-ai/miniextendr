@@ -140,8 +140,8 @@ The rest of the rules:
   Without `manual`, such a struct gets a "conflicting implementations" error
   for `AltrepLen` that names `AltrepSlice` if it has a slice field, or "has
   none" if it doesn't; `manual` is the fix for both.
-- **Other collections.** `VecDeque`, `BinaryHeap`, sets, `LinkedList` and
-  maps are not slice fields yet (#2368).
+- **Other fields.** Deques, heaps, lists, sets and maps work too: see
+  [Collection fields](#collection-fields).
 
 ### Shared snapshots
 
@@ -193,6 +193,54 @@ changing a generation other snapshots still own.
   still reverse three elements, not overwrite the input while reading it.
 - **Serialization:** by default R saves the current vector values, not the
   live Rust producer or its sharing relationships.
+
+### Collection fields
+
+The same derives read a standard collection. The struct keeps the collection
+as it is, and R sees the elements in the collection's own order.
+
+| Field | Order in R | An element read |
+|---|---|---|
+| `VecDeque<T>` | front to back | reads the ring |
+| `BinaryHeap<T>` | the heap's backing order, not sorted | reads the heap's slice |
+| `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>` | iteration order | reads an index |
+| `BTreeMap<String, V>`, `HashMap<String, V>`, `IndexMap<String, V>` | iteration order; the keys are the names | reads an index |
+| `Cow<'static, [T]>` | slice order | reads the slice |
+
+<!-- docs-examples-check -->
+```rust
+use std::collections::{BTreeMap, BTreeSet};
+use miniextendr_api::{Altrep, AltrepReal};
+
+/// A character vector, in tree order.
+#[derive(Altrep)]
+pub struct Tags(BTreeSet<String>);
+
+/// A named double vector.
+#[derive(AltrepReal)]
+#[altrep(field = "prices")]
+pub struct Prices {
+    pub currency: String,
+    pub prices: BTreeMap<String, f64>,
+}
+```
+
+- **The index.** A list, set or map has no element `i`. Its first element read
+  walks the collection once and keeps the R value of each element in Rust. The
+  length never needs the walk, and duplicates share the index. A `HashMap` or
+  `HashSet` has a different order in every run: use the tree, or an
+  `IndexMap`, when the order matters.
+- **Names.** A map's names are a lazy character vector of their own. No key is
+  copied until R reads a name.
+- **Writes.** All of these are snapshots, like the shared slices above: R
+  writes to its own copy. `TagsRef` reads the Rust struct, and there is no
+  `TagsMut`.
+- **Options.** A list, set or map field takes `class`, `field` and `dataptr`.
+  The other options need the struct's own ALTREP methods and are refused.
+- **Key types.** R names are strings, so only maps with `String` keys count.
+
+To return a collection you no longer need in Rust, no struct is needed: see
+[Standard collections](#standard-collections).
 
 ### Projected slices
 
@@ -491,7 +539,7 @@ contract, not an R default; see [Bridge cache contract](#bridge-cache-contract).
 | Owned `Vec<T>` / `Box<[T]>`, native element layout | Explicit ALTREP can retain the allocation; ordinary `IntoR` copies. | Once a pointer escapes, keep its allocation valid and preserve R aliasing semantics. |
 | `Cow<[T]>` | Borrow for reads, own on writes through `to_mut()`. | Borrowed storage must remain rooted/alive. Deserialization must own its decoded data unless it explicitly retains the serialized state. |
 | Iterator | A concrete registered ALTREP wrapper over an iterator state, with a declared length and access/cache policy. | R requests random element/region access; define replay, prefix caching or skipping, and serialization behavior. A data-trait implementation alone is not a registered class. |
-| `HashMap<K, V>` | A named list or indexed ALTREP view, with an explicit order snapshot. | Hash buckets are not a contiguous native R buffer. Root R values held by any cached index or sidecar. |
+| `HashMap<String, V>` | A named list ([`Altrep<HashMap<..>>`](#standard-collections)) or a named vector ([a map field](#collection-fields)). | Hash buckets have no element `i`: names and values come from one walk, so they line up. |
 | `Read` / `Write` / `Seek` | A connection for stream semantics. | Preserve EOF, failure and position semantics; a stream is not inherently a random-access R vector. |
 
 A `Vec` can grow before exposing its buffer, and a later callback can retrieve
@@ -1242,6 +1290,64 @@ downgrade it through unsafe extraction (`with_altrep_data` /
 writes, and `Duplicate`, finding a shared owner, would give the new R vector
 the same buffer, so a write to one vector changes the other. An `Arc` doesn't
 make writing to that buffer from another thread safe either.
+
+### Standard collections
+
+`Altrep(collection)` moves a collection into the R vector. Without `Altrep`,
+the same collection converts at once to the same R value.
+
+<!-- docs-examples-check -->
+```rust
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use miniextendr_api::{Lazy, NamedVector, miniextendr};
+
+#[miniextendr]
+pub fn recent() -> Lazy<VecDeque<f64>> {
+    Lazy::new(VecDeque::from([1.5, 2.5]))
+}
+
+/// A named list. Each vector converts when R first reads it.
+#[miniextendr]
+pub fn groups() -> Lazy<BTreeMap<String, Vec<i32>>> {
+    Lazy::new(BTreeMap::from([("a".to_string(), vec![1, 2])]))
+}
+
+/// A named integer vector.
+#[miniextendr]
+pub fn counts() -> Lazy<NamedVector<HashMap<String, i32>>> {
+    Lazy::new(NamedVector(HashMap::from([("a".to_string(), 1)])))
+}
+```
+
+| Rust value | R value | What moves |
+|---|---|---|
+| `VecDeque<T>` | the vector `Vec<T>` makes | the ring as it is |
+| `BinaryHeap<T>` | the same, in backing order | the heap's allocation |
+| `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>` | the same, in iteration order | the elements, once, into a `Vec` |
+| `BTreeMap`, `HashMap`, `IndexMap` with `String` keys | a named **list** | the keys and values, into two `Vec`s |
+| `NamedVector<map>` | a named **atomic** vector | the keys and values, into two `Vec`s |
+
+A map **field** makes a named atomic vector, like `NamedVector`, because its
+derive picks the vector from the element type. The map on its own makes a list.
+
+A lazy named list works like this:
+
+- **One conversion.** A value converts when R first reads that child, and R
+  keeps the result. `NULL` children too.
+- **Edits.** Setting one child converts none of the others. `names(x) <- ` and
+  other edits of a list with two names copy it first, as R does for every
+  list, and that copy reads every child.
+- **Errors.** If a value fails to convert, reading that child raises the
+  error the ordinary list would have raised, on every read. The other
+  children still work.
+- **Values that can wait.** A child converts after the Rust call has
+  returned, so the value must not need anything from that call. Types say so
+  with `IntoR::OUTLIVES_CALL`. It is `true` for numbers, strings, vectors,
+  collections and structs made of them, and for `ExternalPtr`. It is `false`
+  for `SEXP`, `List`, borrowed slices and **your own type with a handwritten
+  `IntoR`**: a map of those converts all its values before the call returns,
+  and only its names stay lazy. Add `const OUTLIVES_CALL: bool = true;` to
+  your `IntoR` impl when the type owns its data.
 
 ### `[T; N]` (Owned Fixed-Size Array)
 

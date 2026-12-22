@@ -94,7 +94,7 @@ use syn::spanned::Spanned;
 
 pub(crate) mod shape;
 
-use shape::{Selector, SliceField};
+use shape::{Selector, SliceField, SliceStorage};
 
 /// The family-specific part of the slice path: what element `i` is, and
 /// whether R can read the field in place.
@@ -150,18 +150,64 @@ impl SliceFamily {
         }
     }
 
+    /// For a field that is walked, not indexed: the element type standing for
+    /// the family's R vector, and the R value of the element `value`, a `&T`.
+    fn walked_element(self, slice: &SliceField) -> (TokenStream, TokenStream) {
+        let elem = &slice.elem;
+        // `value` is our local: it must not take the element's span, which a
+        // `macro_rules!` struct can bring from another scope.
+        let value = quote! { value };
+        let copy = quote! { ::core::clone::Clone::clone(#value) };
+        let coerce = |target: TokenStream| {
+            quote_spanned! {elem.span()=>
+                <#elem as ::miniextendr_api::Coerce<#target>>::coerce(#copy)
+            }
+        };
+        match self {
+            Self::String => (
+                quote! { ::std::string::String },
+                quote_spanned! {elem.span()=>
+                    ::core::option::Option::Some(<#elem as ::core::convert::AsRef<str>>::as_ref(#value))
+                },
+            ),
+            Self::Logical => {
+                let value = coerce(quote! { ::miniextendr_api::Rboolean });
+                (
+                    quote! { ::miniextendr_api::RLogical },
+                    quote! {
+                        <::miniextendr_api::altrep_data::Logical as ::core::convert::From<
+                            ::miniextendr_api::Rboolean,
+                        >>::from(#value)
+                    },
+                )
+            }
+            Self::Integer => (quote! { i32 }, coerce(quote! { i32 })),
+            Self::Real => (quote! { f64 }, coerce(quote! { f64 })),
+            Self::Raw => (quote! { u8 }, coerce(quote! { u8 })),
+            Self::Complex => {
+                let complex = quote! { ::miniextendr_api::Rcomplex };
+                (complex.clone(), coerce(complex))
+            }
+        }
+    }
+
     /// The data trait's `elt` (and zero-copy `as_slice`) over the field.
     fn data_methods(self, slice: &SliceField) -> TokenStream {
         let elem = &slice.elem;
         let values = slice.values();
         let span = elem.span();
-        let element = quote! { ::core::clone::Clone::clone(&#values[i]) };
+        let item = quote! { &#values[i] };
+        let element = quote! { ::core::clone::Clone::clone(#item) };
         let coerce = |target: TokenStream| {
             quote_spanned! {span=>
                 <#elem as ::miniextendr_api::Coerce<#target>>::coerce(#element)
             }
         };
         let as_slice = |storage: TokenStream| {
+            // Two segments make no slice; the default `None` is right.
+            if slice.storage == SliceStorage::Deque {
+                return quote! {};
+            }
             quote! {
                 fn as_slice(&self) -> ::core::option::Option<&[#storage]> {
                     ::miniextendr_api::altrep_data::native_view::<#elem, #storage>(#values)
@@ -213,7 +259,7 @@ impl SliceFamily {
             }
             Self::String => {
                 let value = quote_spanned! {span=>
-                    ::core::convert::AsRef::<str>::as_ref(&#values[i])
+                    ::core::convert::AsRef::<str>::as_ref(#item)
                 };
                 quote! {
                     fn elt(&self, i: usize) -> ::core::option::Option<&str> {
@@ -453,7 +499,64 @@ impl AltrepAttrs {
         }
     }
 
-    /// The slice field the derive reads, if it takes the slice path.
+    /// Refuse the options that need the struct's own low-level traits: a
+    /// field that is walked is read through the api's index over the struct.
+    fn check_walked(&self, slice: &SliceField) -> syn::Result<()> {
+        let refuse = |span: proc_macro2::Span, option: &str, instead: &str| {
+            Err(syn::Error::new(
+                span,
+                format!(
+                    "`{option}` is not available on a {} field, which has no element `i` and is \
+                     read through an index miniextendr builds; {instead}",
+                    if slice.storage == SliceStorage::Map {
+                        "map"
+                    } else {
+                        "list or set"
+                    },
+                ),
+            ))
+        };
+        if let Some(option) = self.option("serialize") {
+            return refuse(
+                option.span(),
+                "serialize",
+                "R already saves the plain vector",
+            );
+        }
+        if let Some(option) = self.option("subset") {
+            return refuse(
+                option.span(),
+                "subset",
+                "R already subsets through the index",
+            );
+        }
+        if let Some(policy) = &self.duplicate {
+            return refuse(
+                policy.span(),
+                "duplicate",
+                "R duplicates already stay ALTREP and share the index",
+            );
+        }
+        match &self.guard {
+            Some(guard) if *guard != "RUnwind" => refuse(
+                guard.span(),
+                if *guard == "Unsafe" {
+                    "unsafe"
+                } else {
+                    "rust_unwind"
+                },
+                "its callbacks always run under `r_unwind`",
+            ),
+            _ if !self.generate_lowlevel => refuse(
+                slice.member.span(),
+                "no_lowlevel",
+                "use `manual` to write every ALTREP trait yourself",
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// The field the derive reads its elements from, if it takes that path.
     fn slice_field(
         &self,
         input: &syn::DeriveInput,
@@ -524,8 +627,8 @@ impl AltrepAttrs {
                     input.ident.span(),
                     format!(
                         "no length field found; specify with #[altrep(len = \"field_name\")], or \
-                         give the struct a slice field ({}) to read the length and elements from",
-                        shape::SLICE_KINDS
+                         give the struct a field to read the length and elements from: {}",
+                        shape::FIELD_KINDS
                     ),
                 )
             })
@@ -829,16 +932,27 @@ fn derive_altrep_generic(
     let generics = &input.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
+    if let Some(slice) = slice.as_ref().filter(|slice| slice.walked()) {
+        attrs.check_walked(slice)?;
+        let (element, value) = family.slice.walked_element(slice);
+        return crate::altrep::generate_walked(
+            &input,
+            attrs.class_name.as_ref(),
+            slice,
+            &element,
+            &value,
+        );
+    }
+
     let data_traits = if attrs.manual {
         quote! {}
     } else if let Some(slice) = &slice {
-        let elem = &slice.elem;
-        let values = slice.values();
+        let len = slice.len();
         let methods = family.slice.data_methods(slice);
         quote! {
             impl #impl_generics ::miniextendr_api::altrep_data::AltrepLen for #name #ty_generics #where_clause {
                 fn altrep_len(&self) -> usize {
-                    <[#elem]>::len(#values)
+                    #len
                 }
             }
             impl #impl_generics #data_trait_path for #name #ty_generics #where_clause {
@@ -868,8 +982,8 @@ fn derive_altrep_generic(
     let registration_impl = crate::altrep::generate_direct_altrep_registration(
         &input,
         attrs.class_name.as_ref(),
+        slice.as_ref(),
         false,
-        slice.as_ref().is_some_and(SliceField::snapshot),
         // A hand-written low-level impl can supply its own reader.
         !attrs.generate_lowlevel || attrs.option("serialize").is_some(),
     )?;
@@ -1236,7 +1350,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
     let registration_impl = crate::altrep::generate_direct_altrep_registration(
         &input,
         attrs.class_name.as_ref(),
-        false,
+        None,
         false,
         !attrs.generate_lowlevel || has_serialize,
     )?;

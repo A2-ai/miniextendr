@@ -12,12 +12,6 @@ use super::{
 };
 use crate::{IntoR, Rcomplex, SEXP, TryFromSexp};
 
-impl<T> AltrepLen for VecDeque<T> {
-    fn altrep_len(&self) -> usize {
-        VecDeque::len(self)
-    }
-}
-
 /// Borrow the complete logical sequence only when it occupies one segment.
 fn contiguous_slice<T>(values: &VecDeque<T>) -> Option<&[T]> {
     let (front, back) = values.as_slices();
@@ -50,6 +44,11 @@ fn copy_region<T: Copy>(values: &VecDeque<T>, start: usize, len: usize, out: &mu
 
 macro_rules! impl_native_deque {
     ($elem:ty, $family:ident) => {
+        impl AltrepLen for VecDeque<$elem> {
+            fn altrep_len(&self) -> usize {
+                self.len()
+            }
+        }
         impl $family for VecDeque<$elem> {
             fn elt(&self, i: usize) -> $elem {
                 self[i]

@@ -46,6 +46,7 @@ pub mod altrep_arrays;
 pub mod altrep_assignment;
 pub mod altrep_buffer;
 pub mod altrep_clamp;
+pub mod altrep_collections;
 pub mod altrep_cow_ownership;
 pub mod altrep_deque;
 pub mod altrep_extract;

@@ -1244,6 +1244,8 @@ pub fn match_arg_elements_into_sexp<T: MatchArg>(values: &[T]) -> SEXP {
 /// *second* `impl<T: …> IntoR for Vec<T>` blanket would conflict directly; this
 /// indirection is what avoids that.
 impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
+    const OUTLIVES_CALL: bool = true;
+
     fn elements_into_sexp(values: Vec<Self>) -> SEXP {
         T::__mx_vec_into_sexp(values)
     }

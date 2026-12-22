@@ -574,6 +574,7 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
     quote! {
         impl #impl_generics ::miniextendr_api::IntoR for #target #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
 
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
                 ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))

@@ -2009,6 +2009,7 @@ pub(super) fn derive_enum_dataframe(
                     // Used when a unit-only enum value is returned directly from a #[miniextendr] fn.
                     impl ::miniextendr_api::IntoR for #row_name {
                         type Error = ::std::convert::Infallible;
+                        const OUTLIVES_CALL: bool = true;
                         fn try_into_sexp(self) -> ::std::result::Result<::miniextendr_api::SEXP, ::std::convert::Infallible> {
                             use ::std::sync::OnceLock;
                             const LEVELS: &[&str] = &[#(#variant_strs_lit),*];

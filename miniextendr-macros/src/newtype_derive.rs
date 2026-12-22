@@ -444,6 +444,7 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #into_where {
             type Error = <#inner as ::miniextendr_api::IntoR>::Error;
+            const OUTLIVES_CALL: bool = <#inner as ::miniextendr_api::IntoR>::OUTLIVES_CALL;
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, <#inner as ::miniextendr_api::IntoR>::Error> {
                 <#inner as ::miniextendr_api::IntoR>::try_into_sexp(#unwrap_self)
@@ -475,6 +476,9 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
 
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #vec_elem_where {
+            const OUTLIVES_CALL: bool =
+                <::std::vec::Vec<#inner> as ::miniextendr_api::IntoR>::OUTLIVES_CALL;
+
             #[inline]
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 <::std::vec::Vec<#inner> as ::miniextendr_api::IntoR>::into_sexp(
