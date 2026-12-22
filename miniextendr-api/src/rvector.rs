@@ -74,6 +74,8 @@ impl TryFromSexp for RObject {
 
 impl IntoR for RObject {
     type Error = std::convert::Infallible;
+    // The pool root belongs to this handle, not to the current R call.
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.0.get())
     }
@@ -132,6 +134,7 @@ impl<T: RVectorElement> TryFromSexp for Option<RVector<T>> {
 
 impl<T> IntoR for RVector<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = RObject::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.object.try_into_sexp()
     }

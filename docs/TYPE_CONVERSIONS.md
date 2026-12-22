@@ -100,7 +100,7 @@ they hold and in what they make R build.
 
 | Rust type | What the function gets | An ALTREP input |
 |-----------|------------------------|-----------------|
-| `RVector<T>` | A rooted handle that reads elements when asked | Stays lazy: single elements, or blocks of at most 256 |
+| `RVector<T>` | A rooted handle that reads elements when asked | Requests elements or blocks of at most 256; the provider may materialize |
 | `Vec<T>` | Its own copy, free to change and send to a thread | A native `T` (`i32`, `f64`, `u8`, `RLogical`, `Rcomplex`): R builds the whole buffer and keeps it with the vector, then it is copied. Any other `T` reads the elements |
 | `&[T]`, `&mut [T]` | A borrow of R's contiguous buffer | R builds the whole buffer and keeps it with the vector |
 | `RArray1D<T>` | A vector with a one-element `dim`, and slices of it | R builds the buffer when a slice is taken |
@@ -112,7 +112,7 @@ they hold and in what they make R build.
 Take `RVector<T>` when a function reads part of a vector, stops early, hands
 the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
 `&[T]` for the fastest pass over a whole vector. `x.try_to_vec()` on an
-`RVector<T>` also makes an owned copy, and leaves R without a buffer. It is
+`RVector<T>` also makes an owned copy, without requiring an R buffer. It can be
 slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
 integers of `1:n`), so choose it to save memory.
 
@@ -184,7 +184,7 @@ The handle roots the original object, so returning it gives R back the same
 vector with its attributes. A list element read as `RObject` has its own root
 and outlives the list. Both stay on R's main thread (`!Send + !Sync`).
 
-Nothing here asks an ALTREP vector for its buffer, but the vector's class
+A range read probes for an existing buffer but never demands one. The class
 decides how it answers. It may allocate for each read, or build its data and
 keep it. The vectors R wraps when it sets an attribute (`structure(1:n, a = 1)`)
 would do that for a block read from R 4.6.2 on, so `RVector` reads the vector

@@ -6,11 +6,15 @@
 //! long as the vector and no child needs a root of its own.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+
+#[cfg(feature = "indexmap")]
+use indexmap::IndexMap;
 
 use crate::altrep_data::AltrepExtract;
 use crate::condition::{ConditionKind, RCondition};
 use crate::into_r_error::{ElementFailures, IntoRError, r_length};
-use crate::{Altrep, IntoR, OwnedProtect, R_xlen_t, SEXP, SexpExt, sys};
+use crate::{Altrep, IntoR, IntoRAltrep, OwnedProtect, R_xlen_t, SEXP, SexpExt, sys};
 
 /// The values of a named list, by position. Only values that outlive the call
 /// ([`IntoR::OUTLIVES_CALL`]) wait here after it.
@@ -29,25 +33,52 @@ enum Child<V> {
     Failed(Box<RCondition>),
 }
 
-/// Make the list, with `names` as its lazy names. Values that need the
-/// current call convert before it returns.
-pub(super) fn named_list<V: IntoR + 'static>(names: Vec<String>, values: Vec<V>) -> SEXP {
-    // The names conversion checks no length: a list this long has no R index.
-    if let Err(error) = r_length(values.len()) {
-        std::panic::panic_any(condition(&error));
-    }
-    let children = values.into_iter().map(Child::Waiting).collect();
-    // SAFETY: `into_sexp` runs on R's main thread; both objects are protected.
-    unsafe {
-        let list = OwnedProtect::new(Altrep(LazyList(RefCell::new(children))).into_sexp());
-        let names = OwnedProtect::new(Altrep(names).into_sexp());
-        list.get().set_names(names.get());
-        if !V::OUTLIVES_CALL {
-            LazyList::<V>::convert_all(list.get());
+// Keep each key beside its value until it reaches its final position. A hash
+// map has no stable traversal order across maps, and no second walk is needed.
+macro_rules! impl_map_into_r_altrep {
+    ($map:ident $(, $hasher:ident)?) => {
+        impl<V: IntoR + 'static $(, $hasher)?> IntoRAltrep for $map<String, V $(, $hasher)?> {
+            fn into_sexp_altrep(self) -> SEXP {
+                let n = r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(condition(&e)));
+                // SAFETY: conversion runs on R's thread. Root the list across
+                // all child conversions and allocation of the names vector.
+                let (list, names) = if V::OUTLIVES_CALL {
+                    let (names, children): (Vec<_>, Vec<_>) = self.into_iter()
+                        .map(|(key, value)| (key, Child::Waiting(value)))
+                        .unzip();
+                    let list = Altrep(LazyList(RefCell::new(children))).into_sexp();
+                    (unsafe { OwnedProtect::new(list) }, names)
+                } else {
+                    // A borrowed child must be in R before return. Don't park
+                    // unrooted SEXPs in a Rust owner or allocate a slot cache.
+                    let mut names = Vec::with_capacity(self.len());
+                    let list = unsafe { OwnedProtect::new(SEXP::alloc_list(n)) };
+                    let mut failed = ElementFailures::default();
+                    for (i, (pos, (key, value))) in (0..n).zip(self).enumerate() {
+                        match value.try_into_sexp() {
+                            Ok(child) => {
+                                list.get().set_vector_elt(pos, child);
+                                names.push(key);
+                            }
+                            Err(error) => failed.push_entry(i, Some(key), &error),
+                        }
+                    }
+                    if !failed.is_empty() {
+                        std::panic::panic_any(condition(&failed.into_error()));
+                    }
+                    (list, names)
+                };
+                let names = unsafe { OwnedProtect::new(Altrep(names).into_sexp()) };
+                list.get().set_names(names.get());
+                list.get()
+            }
         }
-        list.get()
-    }
+    };
 }
+impl_map_into_r_altrep!(HashMap, S);
+impl_map_into_r_altrep!(BTreeMap);
+#[cfg(feature = "indexmap")]
+impl_map_into_r_altrep!(IndexMap, S);
 
 /// The condition a returned value raises when it fails to convert.
 fn condition(error: &IntoRError) -> RCondition {
@@ -113,66 +144,24 @@ impl<V: IntoR + 'static> LazyList<V> {
                     ..Default::default()
                 }),
             };
-            Self::convert(x, i, value).unwrap_or_else(|error| {
-                // The error an eager list raises, with this one element.
+            // Make the R list first: conversion returns an unrooted child.
+            let children = Self::in_r(x);
+            let child = value.try_into_sexp().unwrap_or_else(|error| {
                 let mut failed = ElementFailures::default();
-                failed.push_entry(index, Self::name(x, i), &error);
+                let names = x.get_names();
+                let key = (names.type_of() == crate::SEXPTYPE::STRSXP)
+                    .then(|| names.string_elt_str(i).map(str::to_owned))
+                    .flatten();
+                failed.push_entry(index, key, &error);
                 let error = condition(&failed.into_error());
                 let failed = Child::Failed(Box::new(error.clone()));
                 Self::with_altrep_data(x, |list| list.set(index, failed));
                 std::panic::panic_any(error)
-            })
-        }
-    }
-
-    /// Convert `value`, taken from child `i`, and give it to R.
-    ///
-    /// # Safety
-    /// As [`read`](Self::read).
-    unsafe fn convert(x: SEXP, i: R_xlen_t, value: V) -> Result<SEXP, V::Error> {
-        let index = usize::try_from(i).expect("R list position");
-        unsafe {
-            // First: making the R list allocates, and `child` has no root yet.
-            let children = Self::in_r(x);
-            let child = value.try_into_sexp()?;
+            });
             children.set_vector_elt(i, child);
             Self::with_altrep_data(x, |list| list.set(index, Child::InR));
-            Ok(child)
+            child
         }
-    }
-
-    /// Convert every child of a new list, or raise one error for all that fail.
-    ///
-    /// # Safety
-    /// As [`in_r`](Self::in_r).
-    unsafe fn convert_all(x: SEXP) {
-        let mut failed = ElementFailures::default();
-        unsafe {
-            for i in 0..<Self as crate::altrep_traits::Altrep>::length(x) {
-                let index = usize::try_from(i).expect("R list position");
-                let Child::Waiting(value) = Self::with_altrep_data(x, |list| list.take(index))
-                else {
-                    unreachable!("nobody has read a new list")
-                };
-                if let Err(error) = Self::convert(x, i, value) {
-                    failed.push_entry(index, Self::name(x, i), &error);
-                }
-            }
-        }
-        if !failed.is_empty() {
-            std::panic::panic_any(condition(&failed.into_error()));
-        }
-    }
-
-    /// The name R has for child `i` now.
-    ///
-    /// # Safety
-    /// As [`read`](Self::read).
-    unsafe fn name(x: SEXP, i: R_xlen_t) -> Option<String> {
-        let names = x.get_names();
-        (names.type_of() == crate::SEXPTYPE::STRSXP)
-            .then(|| names.string_elt_str(i).map(str::to_owned))
-            .flatten()
     }
 }
 

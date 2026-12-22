@@ -16,10 +16,12 @@ test_that("each collection keeps its own order", {
   words <- c("b", NA, "a", "b")
   expect_identical(miniextendr:::altrep_linked_list(words), words)
 
-  suits <- miniextendr:::altrep_tree_set(c("Spades", "Clubs", "Spades"))
-  expected <- factor(c("Clubs", "Spades"), levels = c("Clubs", "Hearts", "Spades"))
+  levels <- c("Clubs", "Hearts", "Spades")
+  input <- factor(c("Spades", "Clubs", "Spades"), levels = levels)
+  suits <- miniextendr:::altrep_tree_set(input)
+  expected <- factor(c("Clubs", "Spades"), levels = levels)
   expect_identical(suits, expected)
-  expect_identical(miniextendr:::altrep_suits(c("Spades", "Clubs")), expected)
+  expect_identical(miniextendr:::altrep_suits(input[1:2]), expected)
 
   expect_setequal(miniextendr:::altrep_hash_set(c("x", "y", "x")), c("x", "y"))
 })
@@ -126,14 +128,14 @@ test_that("a value that fails to convert raises its condition on every read", {
   expect_match(conditionMessage(first), "the value is negative", fixed = TRUE)
   expect_identical(x[["v1"]], 3L)
 
-  # Replacing the failed child leaves a good list.
-  x[[2]] <- 0L
-  expect_identical(x, list(v1 = 3L, v2 = 0L))
+  # A subset that never requests the failed child can still be saved.
+  expect_identical(unserialize(serialize(x[1L], NULL)), list(v1 = 3L))
 })
 
 test_that("a map of R objects converts during the call", {
   x <- miniextendr:::altrep_borrowed_list(as.list(1:3))
   gc()
+  expect_false(is_altrep(x))
   expect_true(is_altrep(names(x)))
   expect_identical(x, list(copy = as.list(1:3), x = as.list(1:3)))
 })

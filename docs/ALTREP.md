@@ -1334,16 +1334,19 @@ A lazy named list works like this:
 
 - **One conversion.** A value converts when R first reads that child, and R
   keeps the result. `NULL` children too.
-- **Edits.** Setting one child converts none of the others. `names(x) <- ` and
-  other edits of a list with two names copy it first, as R does for every
-  list, and that copy reads every child.
+- **Edits.** The ALTREP setter replaces one slot without converting its old
+  value. R can read that value before calling the setter (for example during
+  `[[<-`), or copy the entire list when aliases exist. Those reads can still
+  raise a conversion error.
 - **Errors.** If a value fails to convert, reading that child raises the
   error the ordinary list would have raised, on every read. The other
   children still work.
 - **Values that can wait.** A child converts after the Rust call has
   returned, so the value must not need anything from that call. Types say so
   with `IntoR::OUTLIVES_CALL`. It is `true` for numbers, strings, vectors,
-  collections and structs made of them, and for `ExternalPtr`. It is `false`
+  collections and structs made of them, and for rooted `RVector<T>`, `RObject`
+  and `ExternalPtr` handles. A map can forward the original rooted child,
+  including its attributes, without copying its elements. It is `false`
   for `SEXP`, `List`, borrowed slices and **your own type with a handwritten
   `IntoR`**: a map of those converts all its values before the call returns,
   and only its names stay lazy. Add `const OUTLIVES_CALL: bool = true;` to

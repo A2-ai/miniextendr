@@ -4,8 +4,8 @@
 use crate::r_test_utils;
 use miniextendr_api::expression::{RCall, r_eval_str};
 use miniextendr_api::{
-    Altrep, IntoR, IntoRAltrep, List, MatchArg, NamedVector, OwnedProtect, RFactor, SEXP, SexpExt,
-    TryFromSexp, sys,
+    Altrep, IntoR, IntoRAltrep, List, MatchArg, NamedVector, OwnedProtect, RFactor, RObject,
+    RVector, SEXP, SexpExt, TryFromSexp, sys,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
@@ -87,6 +87,60 @@ fn lazy_names_and_values_keep_the_same_order() {
         compare(map, true);
         compare(BTreeMap::<String, String>::new(), true);
         compare(NamedVector(HashMap::<String, i32>::new()), true);
+    });
+}
+
+#[test]
+fn rooted_inputs_stay_lazy_in_maps_and_survive_parent_collection() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let selected = {
+            let source = Altrep(VecDeque::from([Some(i32::MIN), None, Some(3)])).into_sexp();
+            let input = RVector::<Option<i32>>::try_from_sexp(source).unwrap();
+            let map = BTreeMap::from([("numbers".to_owned(), input)]);
+            let list = OwnedProtect::new(Altrep(map).into_sexp());
+            sys::R_gc();
+            assert!(list.get().altrep_data2_raw().is_nil());
+            assert_names_unread(list.get());
+            let parent = RVector::<RObject>::try_from_sexp(list.get()).unwrap();
+            let child = parent.get(0).unwrap();
+            assert_eq!(child.clone().into_sexp(), source);
+            let selected = child.vector::<Option<i32>>().unwrap();
+            assert_eq!(selected.get(0).unwrap(), Some(i32::MIN));
+            // Replacing a child must not invalidate an earlier selection.
+            list.get().set_vector_elt(0, SEXP::nil());
+            assert!(parent.get(0).unwrap().is_null());
+            selected
+        };
+        sys::R_gc();
+        assert_eq!(
+            selected.try_to_vec().unwrap(),
+            [Some(i32::MIN), None, Some(3)]
+        );
+    });
+}
+
+#[test]
+fn a_rooted_list_round_trip_preserves_r_edits_and_lazy_names() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let child = RObject::try_from_sexp(Altrep(vec![1_i32, 2]).into_sexp()).unwrap();
+        let null = RObject::try_from_sexp(SEXP::nil()).unwrap();
+        let map = BTreeMap::from([("a".to_owned(), child), ("b".to_owned(), null)]);
+        let list = OwnedProtect::new(Altrep(map).into_sexp());
+        sys::R_gc();
+        assert!(list.get().altrep_data2_raw().is_nil());
+        let parent = RVector::<RObject>::try_from_sexp(list.get()).unwrap();
+        assert!(parent.get(1).unwrap().is_null());
+        assert_names_unread(list.get());
+        let child = parent.get(0).unwrap().vector::<i32>().unwrap();
+        list.get().vector_elt(0).set_integer_elt(1, 42);
+        assert_eq!(child.get(1).unwrap(), 42);
+        check_in_r(
+            parent.into_sexp(),
+            "stopifnot(identical(x, list(a = c(1L,42L), b = NULL)))
+            alias <- x; x[[1]][1] <- 99L; names(x)[2] <- 'changed'
+            gc(); stopifnot(identical(alias, list(a = c(1L,42L), b = NULL)),
+                identical(unserialize(serialize(x, NULL)), list(a = c(99L,42L), changed = NULL)))",
+        );
     });
 }
 
@@ -272,6 +326,7 @@ fn values_that_need_the_call_convert_when_returned() {
         let map: BTreeMap<_, _> = map.into_iter().map(|(k, v)| (k, Unmarked(v))).collect();
         let x = OwnedProtect::new(Altrep(map).into_sexp());
         assert_eq!(conversions.get(), 8);
+        assert!(!x.get().is_altrep());
         assert_names_unread(x.get());
 
         // The list, not the map, keeps an R object alive from here on.
@@ -333,6 +388,14 @@ fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
                identical(first$errors[[1]]$key, 'bad'),
                identical(x[[2]], 7L)
              )",
+        );
+        // Unlike R's `[[<-`, the direct setter never reads the old child.
+        let replacement = OwnedProtect::new(0_i32.into_sexp());
+        x.get().set_vector_elt(0, replacement.get());
+        sys::R_gc();
+        check_in_r(
+            x.get(),
+            "stopifnot(identical(x[[1]], 0L), identical(x[[2]], 7L))",
         );
     });
 }

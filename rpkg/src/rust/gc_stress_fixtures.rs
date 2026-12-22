@@ -7478,6 +7478,20 @@ pub fn gc_stress_rvector() {
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(last.try_to_vec().unwrap(), [31, 32]);
 
+    // Forward a rooted input through a lazy map. Neither the original call
+    // nor the map keeps the selected child alive after the last read.
+    let selected = {
+        let map = std::collections::BTreeMap::from([(String::from("child"), last)]);
+        let parent = RVector::<RObject>::try_from_sexp(Altrep(map).into_sexp()).unwrap();
+        unsafe { miniextendr_api::sys::R_gc() };
+        parent.get(0).unwrap()
+    };
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(
+        selected.vector::<i32>().unwrap().try_to_vec().unwrap(),
+        [31, 32]
+    );
+
     // A provider that keeps none of the elements it hands out.
     let lazy = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp()).unwrap();
     let children = lazy.try_to_vec().unwrap();

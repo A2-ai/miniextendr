@@ -240,19 +240,3 @@ where
         values.get()
     }
 }
-
-// Names and values come from the same traversal, as in `NamedVector`.
-macro_rules! impl_map_into_r_altrep {
-    ($map:ident $(, $hasher:ident)?) => {
-        impl<V: IntoR + 'static $(, $hasher)?> IntoRAltrep for $map<String, V $(, $hasher)?> {
-            fn into_sexp_altrep(self) -> SEXP {
-                let (names, values) = self.into_iter().unzip();
-                super::lazy_list::named_list(names, values)
-            }
-        }
-    };
-}
-impl_map_into_r_altrep!(HashMap, S);
-impl_map_into_r_altrep!(BTreeMap);
-#[cfg(feature = "indexmap")]
-impl_map_into_r_altrep!(IndexMap, S);
