@@ -1526,8 +1526,10 @@ unsafe fn optional_doubles_to_sexp_unchecked<T: Copy + Into<f64>>(
 }
 
 // Both eager and lazy vectors must choose one R type for the entire input.
-pub(crate) fn optional_integers_need_real(values: &[Option<i32>]) -> bool {
-    values.contains(&Some(NA_INTEGER))
+pub(crate) fn optional_integers_need_real<'a>(
+    values: impl IntoIterator<Item = &'a Option<i32>>,
+) -> bool {
+    values.into_iter().any(|&v| v == Some(NA_INTEGER))
 }
 
 /// An explicit `Some(i32::MIN)` requires a double vector to distinguish it

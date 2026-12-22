@@ -44,6 +44,52 @@ lengths against the first, reports every mismatch in one error, and sets
 compact row names. An empty builder produces `names = character(0)` for every
 finish; its zero-column frame is identical to `data.frame()`.
 
+### Lazy fields from one row allocation
+
+Use `push_field` when the data already lives in a `Vec<Row>` and R might
+read only some fields. Use `Rc::new(rows)` to preserve an existing `Vec`
+allocation, or pass an existing `Rc<[Row]>` directly. The result is a normal
+`data.frame` with ordinary R column names and row names. Neither the rows nor
+the fields need `Clone` or a data-frame derive.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{BuiltDataFrame, DataFrameError, NamedListBuilder};
+use std::rc::Rc;
+
+struct Measurement {
+    id: i32,
+    label: Option<String>,
+}
+
+fn report(data: Vec<Measurement>) -> Result<BuiltDataFrame, DataFrameError> {
+    let rows = Rc::new(data);
+    let mut columns = NamedListBuilder::with_capacity(2);
+    columns.push_field("id", &rows, |r| &r.id);
+    columns.push_field("label", &rows, |r| &r.label);
+    columns.into_data_frame()
+}
+```
+
+A selector is a non-capturing `fn(&Row) -> &Field`. Always select the same
+immutable field; do not make it depend on changing state. You can mix
+`push_field` with ordinary `push` calls. Fixed-type fields require no scan at
+construction. `Option<i32>` is the exception: the column must be inspected for
+`Some(i32::MIN)` before choosing R integer or double storage. Factors keep
+their declared levels even on a zero-row frame.
+
+Reading one cell projects just that field. Requesting a contiguous pointer
+materializes that column privately, never the struct layout. R edits do not
+write into the rows. Saving the frame writes the current column values rather
+than an external pointer or a recipe for reopening the producer.
+
+**Retention:** each extracted column keeps *all* rows alive, even after the
+frame is collected. If a small numeric column should live independently,
+copy just that column (e.g. `id <- frame$id[]` is not guaranteed to detach;
+use `id <- integer(nrow(frame)); id[] <- frame$id` for an unclassed integer
+column). Prefer eager `IntoDataFrame` if most columns will be fully consumed
+and keeping the rows alongside materialized columns would cost too much.
+
 ## The two verbs
 
 | Trait | Method | Direction | Scalar analogue |

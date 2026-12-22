@@ -175,3 +175,48 @@ pub fn altrep_suits(values: Vec<Suit>) -> Suits {
 }
 
 // endregion
+
+// region: Lazy columns of a non-Clone row
+
+#[miniextendr(noexport)]
+pub fn altrep_row_frame(empty: bool) -> miniextendr_api::BuiltDataFrame {
+    struct Record {
+        id: i32,
+        score: Option<i32>,
+        label: Option<String>,
+        suit: Option<Suit>,
+    }
+    let rows = std::rc::Rc::new(if empty {
+        Vec::new()
+    } else {
+        vec![
+            Record {
+                id: 1,
+                score: Some(i32::MIN),
+                label: Some("first".into()),
+                suit: Some(Suit::Hearts),
+            },
+            Record {
+                id: 2,
+                score: None,
+                label: None,
+                suit: None,
+            },
+            Record {
+                id: 3,
+                score: Some(5),
+                label: Some("last".into()),
+                suit: Some(Suit::Clubs),
+            },
+        ]
+    });
+    let mut columns = miniextendr_api::NamedListBuilder::new();
+    columns.push_field("id", &rows, |r| &r.id);
+    columns.push_field("score", &rows, |r| &r.score);
+    columns.push_field("label", &rows, |r| &r.label);
+    columns.push_field("suit", &rows, |r| &r.suit);
+    columns.push("known", vec![true; rows.len()]);
+    columns.into_data_frame().unwrap()
+}
+
+// endregion
