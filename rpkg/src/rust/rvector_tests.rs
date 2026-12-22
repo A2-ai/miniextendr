@@ -21,6 +21,14 @@ pub fn rvector_owned(x: RVector<f64>) -> Result<Vec<f64>, SexpError> {
 }
 
 #[miniextendr(noexport)]
+pub fn rvector_squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::try_from_fn(x.len(), |i| {
+        let value = x.get(i)?;
+        Ok(value * value)
+    })
+}
+
+#[miniextendr(noexport)]
 pub fn rvector_return(x: RVector<i32>) -> RVector<i32> {
     x
 }

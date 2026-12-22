@@ -294,6 +294,77 @@ impl<T: RVectorElement> RVector<T> {
 }
 
 impl<T: RNativeType + RVectorElement> RVector<T> {
+    /// Generate an ordinary R vector directly in its final storage.
+    ///
+    /// `generate` receives each zero-based index in order, once. The result is
+    /// rooted before the first call. No intermediate Rust vector is allocated.
+    /// Allocation and length checks are fallible even for an infallible generator.
+    /// For a generator that can fail, use [`Self::try_from_fn`].
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// # fn example() -> Result<(), SexpError> {
+    /// let mut next = 0.0;
+    /// let v = RVector::from_fn(3, |_| { next += 0.5; next })?;
+    /// assert_eq!(v.get(2)?, 1.5);
+    /// # Ok(()) }
+    /// ```
+    pub fn from_fn(len: usize, mut generate: impl FnMut(usize) -> T) -> Result<Self, SexpError> {
+        // SAFETY: initialize each native slot exactly once. The generator
+        // never sees the pointer or a reference to uninitialized storage.
+        unsafe {
+            Self::init_native(len, |dst| {
+                for i in 0..len {
+                    dst.add(i).write(generate(i));
+                }
+                Ok(())
+            })
+        }
+    }
+
+    /// Like [`Self::from_fn`], but collect all generator errors and discard
+    /// the result if any slot failed. [`SexpError::Elements`] records every
+    /// failing position, numbered from one as in R.
+    pub fn try_from_fn(
+        len: usize,
+        mut generate: impl FnMut(usize) -> Result<T, SexpError>,
+    ) -> Result<Self, SexpError> {
+        let mut errors = ElementErrors::default();
+        let out = Self::from_fn(len, |i| match generate(i) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(i, error);
+                T::R_NA
+            }
+        })?;
+        errors.into_result(out, "element")
+    }
+
+    /// Allocate and root an unpublished vector before a scalar or bulk fill.
+    ///
+    /// # Safety
+    /// `fill` must initialize all `len` slots on success and must not retain
+    /// the pointer. It is not called for an empty vector.
+    pub(crate) unsafe fn init_native(
+        len: usize,
+        fill: impl FnOnce(*mut T) -> Result<(), SexpError>,
+    ) -> Result<Self, SexpError> {
+        let count = crate::into_r_error::r_length(len)?;
+        std::alloc::Layout::array::<T>(len)
+            .map_err(|_| crate::into_r_error::IntoRError::LengthOverflow { len })?;
+        // A fresh atomic vector contains no child SEXPs for GC to traverse.
+        // Only the allocation needs an R boundary. Keep Rust-owned state
+        // outside it and never lend a slice across a generator call.
+        let x = crate::with_r_thread(|| unsafe {
+            call_r_callback(|| sys::Rf_allocVector(T::SEXP_TYPE, count))
+        })?;
+        let out = unsafe { Self::from_storage(x, len) };
+        if len != 0 {
+            fill(unsafe { T::dataptr_mut(x) })?;
+        }
+        Ok(out)
+    }
+
     /// Native storage copy used by `#[derive(RNativeType)]` and the primitives.
     ///
     /// # Safety

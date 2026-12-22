@@ -1,6 +1,46 @@
 use super::{ExternalSlice, drop_catching_panic};
 
 #[test]
+fn direct_vector_fill_holds_one_pool_slot_until_failure_or_last_drop() {
+    use crate::{RVector, SexpError};
+    crate::tests::with_r_thread(|| {
+        let live =
+            || super::EXTPTR_ROOTS.with_borrow(|slot| slot.as_ref().map_or(0, |pool| pool.len()));
+        let before = live();
+        let values = RVector::from_fn(4, |_| {
+            assert_eq!(live(), before + 1);
+            42_i32
+        })
+        .unwrap();
+        let clone = values.clone();
+        assert_eq!(live(), before + 1);
+        drop(values);
+        assert_eq!(clone.get(3).unwrap(), 42);
+        drop(clone);
+        assert_eq!(live(), before);
+
+        let result = RVector::try_from_fn(4, |i| {
+            assert_eq!(live(), before + 1);
+            if i == 2 {
+                Err(SexpError::from("bad cell"))
+            } else {
+                Ok(42_i32)
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(live(), before);
+        let outcome = std::panic::catch_unwind(|| {
+            RVector::from_fn(4, |i| {
+                assert_ne!(i, 2, "generator panic");
+                42_i32
+            })
+        });
+        assert!(outcome.is_err());
+        assert_eq!(live(), before);
+    });
+}
+
+#[test]
 fn external_slice_preserves_vec_allocation_and_drops_elements_once() {
     use std::rc::Rc;
 
