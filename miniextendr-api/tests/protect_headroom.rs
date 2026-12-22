@@ -293,6 +293,17 @@ fn direct_native_generation_uses_constant_protect_headroom() {
 }
 
 #[test]
+fn detached_native_range_uses_constant_protect_headroom() {
+    with_r(|| {
+        let input =
+            miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
+        let copy = under_headroom(|| input.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.len(), N);
+        assert_eq!(copy.get(N - 1).unwrap(), input.get(N - 1).unwrap());
+    });
+}
+
+#[test]
 fn generated_matrix_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {

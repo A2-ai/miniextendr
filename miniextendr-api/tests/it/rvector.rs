@@ -335,6 +335,8 @@ fn bulk_reads_leave_a_wrapped_compact_vector_compact() {
         let v = RVector::<i32>::try_from_sexp(x).unwrap();
         assert_eq!(v.get(99_999).unwrap(), 100_000);
         assert_eq!(v.try_copy(50_000..50_002).unwrap(), [50_001, 50_002]);
+        let small = v.try_copy_to_r(50_000..=50_001).unwrap();
+        assert_eq!(small.try_to_vec().unwrap(), [50_001, 50_002]);
         let mut total = 0_i64;
         v.try_for_each_region(|block| {
             total += block.iter().copied().map(i64::from).sum::<i64>();
@@ -388,6 +390,33 @@ fn a_missing_element_a_nan_and_null_are_three_things() {
         let list = RVector::<RObject>::try_from_sexp(r("list(NULL, NA)").get()).unwrap();
         assert!(list.get(0).unwrap().is_null());
         assert!(!list.get(1).unwrap().is_null());
+    });
+}
+
+#[test]
+fn range_destinations_share_bounds_but_not_storage_or_attributes() {
+    use std::ops::Bound::{Excluded, Unbounded};
+    r_test_utils::with_r_thread(|| {
+        let x = r("structure(c(1L, 2L, 3L, NA_integer_), dim=c(2L,2L), tag='source')");
+        let v = RVector::<i32>::try_from_sexp(x.get()).unwrap();
+        let all = v.try_copy_to_r(..).unwrap();
+        assert!(all.as_sexp().get_dim().is_nil());
+        assert_ne!(all.as_sexp(), v.as_sexp());
+        assert_eq!(all.try_copy(..).unwrap(), [1, 2, 3, i32::MIN]);
+        assert_eq!(v.try_copy(..=1).unwrap(), [1, 2]);
+        assert_eq!(v.try_copy((Excluded(1), Unbounded)).unwrap(), [3, i32::MIN]);
+        assert_eq!(
+            v.try_copy_to_r(2..).unwrap().try_to_vec().unwrap(),
+            [3, i32::MIN]
+        );
+        assert!(v.try_copy_to_r(4..).unwrap().is_empty());
+        assert!(v.try_copy_to_r(..=usize::MAX).is_err());
+        assert!(v.try_copy((Excluded(usize::MAX), Unbounded)).is_err());
+        assert!(v.try_copy_to_r(..5).is_err());
+        assert!(v.try_copy_to_r(v.len()..1).is_err());
+        let decoded = RVector::<i8>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(decoded.try_copy(..3).unwrap(), [1, 2, 3]);
+        assert!(decoded.try_copy(..).is_err());
     });
 }
 
@@ -540,6 +569,7 @@ fn a_provider_that_claims_too_much_is_refused() {
         for message in [
             optional.try_to_vec().unwrap_err().to_string(),
             v.try_copy(0..4).unwrap_err().to_string(),
+            v.try_copy_to_r(..4).err().unwrap().to_string(),
             v.try_for_each_region(|_| Ok(())).unwrap_err().to_string(),
             v.try_to_vec().unwrap_err().to_string(),
             v.try_with_slice(|_| unreachable!())

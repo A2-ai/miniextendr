@@ -7631,12 +7631,23 @@ pub fn gc_stress_altrep_row_frame() -> SEXP {
 /// @noRd
 #[miniextendr(noexport)]
 pub fn gc_stress_lazy_readings() -> SEXP {
-    let quality = {
-        let frame =
-            unsafe { OwnedProtect::new(crate::lazy_tests::test_lazy_readings(2).into_sexp()) };
-        miniextendr_api::Preserved::new(frame.get().vector_elt(5))
+    let (quality, snapshot) = {
+        let frame = miniextendr_api::DataFrame::from_sexp(
+            crate::lazy_tests::test_lazy_readings(2).into_sexp(),
+        )
+        .unwrap();
+        let values = frame
+            .column::<miniextendr_api::RVector<f64>>("pair_1")
+            .unwrap()
+            .unwrap();
+        let snapshot = values.try_copy_to_r(..).unwrap();
+        (
+            miniextendr_api::Preserved::new(frame.column_raw("quality").unwrap()),
+            snapshot,
+        )
     };
     unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(snapshot.get(1).unwrap(), 1.0);
     quality.as_sexp()
 }
 

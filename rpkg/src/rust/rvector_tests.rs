@@ -11,8 +11,8 @@ pub fn rvector_read(x: Doubles, index: usize) -> Result<f64, SexpError> {
 }
 
 #[miniextendr(noexport)]
-pub fn rvector_copy(x: RVector<f64>, start: usize, end: usize) -> Result<Vec<f64>, SexpError> {
-    x.try_copy(start..end)
+pub fn rvector_copy(x: RVector<f64>, start: usize, end: usize) -> Result<RVector<f64>, SexpError> {
+    x.try_copy_to_r(start..end)
 }
 
 #[miniextendr(noexport)]
