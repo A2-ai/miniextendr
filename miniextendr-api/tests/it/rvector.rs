@@ -454,7 +454,7 @@ fn named_outputs_are_arrays_without_copying_storage() {
         assert!(sys::INTEGER_OR_NULL(m.as_sexp()).is_null());
         let shape = RMatrix::<i32>::try_from_sexp(m.as_sexp()).unwrap();
         assert_eq!(shape.values().as_sexp(), m.as_sexp());
-        let cube: RArray3D<i32> = Altrep(0..24).with_dim([2, 3, 4]).unwrap();
+        let cube: RArray3D<i32> = Lazy::new(0..24).with_dim([2, 3, 4]).unwrap();
         assert_eq!(cube.get([1, 2, 2]).unwrap(), 17);
         assert!(cube.get([1, 3, 2]).is_err());
         let empty: RMatrix<i32> = Altrep(Vec::<i32>::new()).with_dim([0, 5]).unwrap();
