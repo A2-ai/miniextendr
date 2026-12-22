@@ -46,6 +46,32 @@ fn lazy(values: Vec<Option<String>>) -> OwnedProtect {
 }
 
 #[test]
+fn registered_string_reads_use_partial_cache_across_gc_and_writes() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = lazy(vec![Some("first".into()), None, Some("last".into())]);
+        let x = owner.get();
+        assert_eq!(x.xlength(), 3);
+        assert!(materialized_altrep_data2(x).is_none());
+
+        // Exercise R's registered Length and Elt trampolines, not the trait
+        // methods directly. Only the middle slot is filled at this point.
+        assert_eq!(x.string_elt(1), SEXP::na_string());
+        miniextendr_api::sys::R_gc();
+        assert_eq!(x.xlength(), 3);
+        assert_eq!(x.string_elt(1), SEXP::na_string());
+        assert_eq!(x.string_elt_str(2), Some("last"));
+        x.set_string_elt(2, SEXP::na_string());
+        let replacement = OwnedProtect::new(SEXP::charsxp("changed"));
+        x.set_string_elt(0, replacement.get());
+        drop(replacement);
+        miniextendr_api::sys::R_gc();
+        assert_eq!(x.string_elt(2), SEXP::na_string());
+        assert_eq!(x.string_elt_str(0), Some("changed"));
+        assert_eq!(LazyStrings::with_altrep_data(x, |data| data.calls.get()), 2);
+    });
+}
+
+#[test]
 fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
     r_test_utils::with_r_thread(|| {
         let x = lazy(vec![

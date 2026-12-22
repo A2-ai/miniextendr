@@ -99,7 +99,7 @@ pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
 ///
 /// `x` must be a live ALTSTRING using the bridge's data2 convention, on R's
 /// main thread.
-unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
+unsafe fn altstring_cache<T: crate::altrep_traits::Altrep>(x: crate::SEXP) -> crate::SEXP {
     use crate::SexpExt;
     use crate::altrep_ext::AltrepSexpExt;
 
@@ -108,7 +108,9 @@ unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
         return data2;
     }
     unsafe {
-        let cache = new_altstring_cache(n);
+        // Length may itself borrow the provider or inspect data2. Only a new
+        // cache needs it; subsequent reads and writes already have the shape.
+        let cache = new_altstring_cache(T::length(x));
         // Attaching the cache allocates nothing, so it needs no protection.
         AltrepSexpExt::set_altrep_data2(&x, cache);
         cache
@@ -222,7 +224,7 @@ where
     // error on a negative index instead of using the clamped one (#1190).
     let i = i.max(0);
     unsafe {
-        let cache = altstring_cache(x, T::length(x));
+        let cache = altstring_cache::<T>(x);
         altstring_cached_elt::<T>(x, cache, i)
     }
 }
@@ -245,8 +247,8 @@ where
         + 'static,
 {
     unsafe {
-        let n = T::length(x);
-        let cache = altstring_cache(x, n);
+        let cache = altstring_cache::<T>(x);
+        let n = crate::sys::Rf_xlength_unchecked(cache);
         for i in 0..n {
             altstring_cached_elt::<T>(x, cache, i);
         }
@@ -273,7 +275,7 @@ where
         // R disables GC around Set_elt, but a direct caller may not: keep `v`
         // live across the cache allocation.
         let v = crate::OwnedProtect::new(v);
-        let cache = altstring_cache(x, T::length(x));
+        let cache = altstring_cache::<T>(x);
         mark_altstring_written(cache);
         cache.set_string_elt(i, v.get());
     }

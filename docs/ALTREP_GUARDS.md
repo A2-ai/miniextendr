@@ -15,13 +15,19 @@ through C frames (undefined behavior). Guard modes wrap callbacks in protection:
 
 The mode applies to the callbacks that read the Rust data: `Length`, numeric
 `Elt` and `Get_region`, `Dataptr_or_null`, sortedness and NA hints, and
-`Inspect`. Every other callback always runs under `RUnwind`, whatever the
+`Inspect`. Every other provider callback runs under `RUnwind`, whatever the
 mode, because the bridge itself allocates R objects there: those returning a
 SEXP (string and list `Elt`, `Sum` / `Min` / `Max`, `Duplicate`,
 serialization, `Coerce`, `Extract_subset`), `Dataptr` (which may fill an R
 vector in data2) and the string and list `Set_elt`. Choosing `rust_unwind` or
 `unsafe` keeps the default materializing `Dataptr`, so R operations that need
 a data pointer (`x + 1L`, `sort(x)`) still work.
+
+For bridge-backed character vectors, R can read the length and any populated
+slot directly from the ordinary character cache. These reads call no provider
+and allocate nothing. `NA_character_` is a cached value; only an empty slot
+(C `NULL`) requires a guarded conversion. Low-level `AltString` implementations
+own their `data2` and do not opt into this shortcut by default.
 
 ## Syntax
 
