@@ -90,3 +90,19 @@ test_that("selected columns survive collection of the source frame", {
   with_gc_torture(miniextendr:::gc_stress_row_selection())
   succeed()
 })
+
+test_that("a dense filter can seek past empty pages and across array axes", {
+  i <- seq_len(2053L)
+  keep <- i %% 3L != 0L & (i <= 512L | i > 1536L)
+  df <- data.frame(score = ifelse(keep, 1, -1), label = paste0("x", i),
+                   row.names = paste0("r", i))
+  df$items <- I(as.list(i))
+  df$m <- I(matrix(as.double(seq_len(3L * length(i))), ncol = 3L,
+                   dimnames = list(rownames(df), letters[1:3])))
+  out <- miniextendr:::dataframe_positive(df)
+  expect_identical(rownames(out), rownames(df)[keep])
+  expect_identical(out$label, df$label[keep])
+  expect_identical(out$items[[sum(keep)]], i[[length(i)]])
+  expect_identical(out$m, df$m[keep, , drop = FALSE])
+  expect_identical(out$items, df$items[keep])
+})

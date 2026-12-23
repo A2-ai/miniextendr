@@ -1,5 +1,5 @@
 //! One immutable row selection, shared by the selected columns and their copies.
-use super::map::{Family, Source};
+use super::map::{Family, Fill, Source};
 use super::{BLOCK, ElementErrors, MapInput, RVector, RVectorElement};
 use crate::altrep_data::AltrepExtract;
 use crate::altrep_traits::{AltList, AltString, AltVec, Altrep};
@@ -49,6 +49,55 @@ impl<T: MapInput> RVector<T> {
 pub(crate) enum Rows {
     Run(Range<usize>),
     Indexed(Rc<[usize]>),
+    Bitmap(Rc<Bitmap>),
+}
+
+// A cumulative count per 512 input rows lets a region seek once, then
+// enumerate set bits. Empty pages simply repeat the preceding count.
+#[derive(Clone, Default)]
+struct Page {
+    words: [u64; 8],
+    end: usize,
+}
+
+pub(crate) struct Bitmap {
+    pages: Box<[Page]>,
+}
+
+impl Bitmap {
+    fn positions(&self, rank: usize) -> impl Iterator<Item = usize> + '_ {
+        let page = self.pages.partition_point(|p| p.end <= rank);
+        let mut skip = rank
+            - if page == 0 {
+                0
+            } else {
+                self.pages[page - 1].end
+            };
+        let mut words = self.pages[page..].iter().flat_map(|p| &p.words).enumerate();
+        let mut base = 0;
+        let mut bits = 0u64;
+        std::iter::from_fn(move || {
+            while bits == 0 {
+                let (i, &word) = words.next()?;
+                if skip != 0 {
+                    let count = usize::try_from(word.count_ones()).unwrap();
+                    if skip >= count {
+                        skip -= count;
+                        continue;
+                    }
+                }
+                base = page * 512 + i * 64;
+                bits = word;
+                while skip != 0 {
+                    bits &= bits - 1;
+                    skip -= 1;
+                }
+            }
+            let row = base + usize::try_from(bits.trailing_zeros()).unwrap();
+            bits &= bits - 1;
+            Some(row)
+        })
+    }
 }
 
 impl Rows {
@@ -79,7 +128,10 @@ impl Rows {
         mut keep: impl FnMut(&T) -> bool,
     ) -> Result<Self, SexpError> {
         let mut range = 0..0;
-        let mut indices: Option<Vec<usize>> = None;
+        let mut indices = Vec::new();
+        let mut pages: Box<[Page]> = Box::default();
+        let page_count = v.len().div_ceil(512);
+        let cutoff = page_count * size_of::<Page>() / size_of::<usize>();
         let mut errors = ElementErrors::default();
         let mut block = [T::Raw::R_NA; BLOCK];
         for start in (0..v.len()).step_by(BLOCK) {
@@ -88,50 +140,83 @@ impl Rows {
             unsafe { T::fill(v.as_sexp(), start, slots)? };
             for (i, &slot) in slots.iter().enumerate() {
                 let row = start + i;
-                match T::decode(slot) {
-                    Err(e) => errors.push(row, e),
-                    Ok(value) if keep(&value) => {
-                        if let Some(idx) = &mut indices {
-                            idx.push(row);
-                        } else if range.is_empty() {
-                            range = row..row + 1;
-                        } else if range.end == row {
-                            range.end += 1;
-                        } else {
-                            indices = Some(range.clone().chain(std::iter::once(row)).collect());
-                        }
+                let value = match T::decode(slot) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        errors.push(row, e);
+                        continue;
                     }
-                    Ok(_) => {}
+                };
+                if !keep(&value) {
+                    continue;
                 }
+                // Keep a contiguous prefix as a range even when it is very
+                // long. A late gap must not expand it into individual indices.
+                if pages.is_empty() {
+                    if range.is_empty() {
+                        range = row..row + 1;
+                        continue;
+                    }
+                    if range.end == row {
+                        range.end += 1;
+                        continue;
+                    }
+                    if range.len() + indices.len() < cutoff {
+                        indices.push(row);
+                        continue;
+                    }
+                    // The final bitmap, including its rank index, is now
+                    // smaller. No predicate replay or source-sized index list.
+                    pages = vec![Page::default(); page_count].into_boxed_slice();
+                    for prev in range.clone().chain(std::mem::take(&mut indices)) {
+                        pages[prev / 512].words[prev / 64 % 8] |= 1 << (prev % 64);
+                    }
+                }
+                pages[row / 512].words[row / 64 % 8] |= 1 << (row % 64);
             }
         }
         errors.into_result((), "element")?;
-        Ok(match indices {
-            None => Self::Run(range),
-            Some(idx) => Self::Indexed(Rc::from(idx)),
-        })
+        if pages.is_empty() {
+            return Ok(if indices.is_empty() {
+                Self::Run(range)
+            } else {
+                Self::Indexed(range.chain(indices).collect())
+            });
+        }
+        let mut count = 0;
+        for page in &mut pages {
+            count +=
+                usize::try_from(page.words.iter().map(|w| w.count_ones()).sum::<u32>()).unwrap();
+            page.end = count;
+        }
+        Ok(Self::Bitmap(Rc::new(Bitmap { pages })))
     }
 
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Run(range) => range.len(),
             Self::Indexed(idx) => idx.len(),
+            Self::Bitmap(bits) => bits.pages.last().unwrap().end,
         }
     }
 
-    fn at(&self, i: usize) -> usize {
-        match self {
+    fn positions(&self, start: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut bitmap = match self {
+            Self::Bitmap(bits) => Some(bits.positions(start)),
+            _ => None,
+        };
+        (start..self.len()).map(move |i| match self {
             Self::Run(range) => range.start + i,
             Self::Indexed(idx) => idx[i],
-        }
+            Self::Bitmap(_) => bitmap.as_mut().unwrap().next().unwrap(),
+        })
     }
 
     // Names are metadata: R needs them immediately for lookup and row-name repair.
     pub(crate) fn names(&self, names: SEXP) -> OwnedProtect {
         let n = R_xlen_t::try_from(self.len()).unwrap();
         let out = unsafe { OwnedProtect::new(SEXP::alloc_strsxp(n)) };
-        for i in 0..n {
-            let index = self.at(i.unsigned_abs());
+        for (i, index) in (0..n).zip(self.positions(0)) {
             out.set_string_elt(i, names.string_elt(R_xlen_t::try_from(index).unwrap()));
         }
         out
@@ -247,55 +332,86 @@ struct Gather {
 }
 
 impl Gather {
-    fn index(&self, i: usize) -> usize {
-        if self.stride == 0 {
-            return self.rows.at(i);
-        }
-        let n = self.rows.len();
-        (i / n) * self.stride + self.rows.at(i % n)
-    }
-
     fn fill<T: RNativeType + MapInput<Raw = T>>(
         &self,
         src: SEXP,
         mut start: usize,
         mut dst: &mut [T],
     ) {
-        // Ordinary R slots are already contiguous. No allocation, R dispatch
-        // or user callback between acquiring their pointer and the final read.
-        if !src.is_altrep() && matches!(self.rows, Rows::Indexed(_)) {
-            let len = src.len();
-            // SAFETY: gather checked the native family. src is rooted and
-            // the destination is a private block, never part of src.
-            let ptr = unsafe { T::dataptr_or_null(src) };
-            for (i, slot) in dst.iter_mut().enumerate() {
-                let index = self.index(start + i);
-                assert!(index < len, "column shortened after selection");
-                *slot = unsafe { *ptr.add(index) };
-            }
-            return;
-        }
-        let source = Source(src);
         let rows = self.rows.len();
+        let source = Source(src);
+        // Split only at axis boundaries. No division or rank search per row.
         while !dst.is_empty() {
-            let pos = start % rows;
-            let offset = self.index(start);
-            let limit = dst.len().min(rows - pos).min(BLOCK);
-            let mut n = limit;
-            if let Rows::Indexed(indices) = &self.rows {
-                n = 1;
-                while n < limit && indices[pos + n] == indices[pos] + n {
-                    n += 1;
-                }
-            }
-            // Never fetch skipped rows, even across an array-axis boundary.
-            if n == 1 {
-                dst[0] = source.one(offset);
+            let (base, pos) = if self.stride == 0 {
+                (0, start)
             } else {
-                source.read_block::<T>(offset, &mut dst[..n]);
+                (start / rows * self.stride, start % rows)
+            };
+            let (out, rest) = dst.split_at_mut(dst.len().min(rows - pos));
+            start += out.len();
+            dst = rest;
+            if !src.is_altrep() {
+                let len = src.len();
+                // SAFETY: the source is ordinary and rooted, and the private
+                // destination is disjoint. No R calls while using the pointer.
+                let ptr = unsafe { T::dataptr_or_null(src) };
+                if let Rows::Run(range) = &self.rows {
+                    let offset = base + range.start + pos;
+                    assert!(
+                        offset + out.len() <= len,
+                        "column shortened after selection"
+                    );
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(ptr.add(offset), out.as_mut_ptr(), out.len())
+                    };
+                } else {
+                    for (slot, row) in out.iter_mut().zip(self.rows.positions(pos)) {
+                        let index = base + row;
+                        assert!(index < len, "column shortened after selection");
+                        *slot = unsafe { *ptr.add(index) };
+                    }
+                }
+                continue;
             }
-            dst = &mut dst[n..];
-            start += n;
+            if let Rows::Run(range) = &self.rows {
+                let offset = base + range.start + pos;
+                if out.len() == 1 {
+                    out[0] = source.one(offset);
+                } else {
+                    for (i, block) in out.chunks_mut(BLOCK).enumerate() {
+                        source.read_block::<T>(offset + i * BLOCK, block);
+                    }
+                }
+                continue;
+            }
+            // Resolve a mapped producer once per region, not once per run.
+            // Never fetch skipped values: even one can raise an R condition.
+            let mut gather = |producer: Option<(SEXP, &Fill<T>)>| {
+                let mut selected = self.rows.positions(pos).take(out.len()).peekable();
+                let mut offset = 0;
+                while let Some(row) = selected.next() {
+                    let mut n = 1;
+                    while n < BLOCK && selected.next_if_eq(&(row + n)).is_some() {
+                        n += 1;
+                    }
+                    let chunk = &mut out[offset..offset + n];
+                    // A previous run could have re-entered R and published a
+                    // buffer. From then on the R values take precedence.
+                    if let Some((input, fill)) = producer
+                        && unsafe { src.altrep_data2_raw() }.is_nil()
+                    {
+                        fill(input, base + row, chunk);
+                    } else if n == 1 {
+                        chunk[0] = source.one(base + row);
+                    } else {
+                        source.read_block::<T>(base + row, chunk);
+                    }
+                    offset += n;
+                }
+            };
+            if !source.with_fill(|input, fill| gather(Some((input, fill)))) {
+                gather(None);
+            }
         }
     }
 }
@@ -361,7 +477,12 @@ macro_rules! selected_pointer {
                     }
                     let (src, index) = {
                         let owner = crate::altrep_data1_as::<Self>(x).unwrap();
-                        let index = owner.borrow().selection.index(usize::try_from(i).unwrap());
+                        let borrowed = owner.borrow();
+                        let selection = &borrowed.selection;
+                        let rows = selection.rows.len();
+                        let i = usize::try_from(i).unwrap();
+                        let index = i / rows * selection.stride
+                            + selection.rows.positions(i % rows).next().unwrap();
                         (Self::source(&owner).0, R_xlen_t::try_from(index).unwrap())
                     };
                     assert!(index < src.xlength(), "column shortened after selection");

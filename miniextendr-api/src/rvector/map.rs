@@ -201,7 +201,7 @@ impl Source {
     // Resolve the producer on each read. A writable pointer obtained even
     // *after* composition makes that layer's R buffer authoritative. Never
     // assume matching SEXPTYPE implies a compatible Rust slot (newtypes).
-    fn fill_map<S: RNativeType>(&self, start: usize, dst: &mut [S]) -> bool {
+    pub(super) fn with_fill<S: RNativeType>(&self, visit: impl FnOnce(SEXP, &Fill<S>)) -> bool {
         // SAFETY: the enclosing reader roots the intermediate and the call
         // stays inside its checked borrow, including reentrant callbacks.
         unsafe {
@@ -209,7 +209,7 @@ impl Source {
                 let Some(fill) = producer.downcast_ref::<Rc<Fill<S>>>() else {
                     return false;
                 };
-                fill(source, start, dst);
+                visit(source, fill.as_ref());
                 true
             })
         }
@@ -217,7 +217,7 @@ impl Source {
     }
 
     pub(super) fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
-        if !self.fill_map(start, dst) {
+        if !self.with_fill(|input, fill| fill(input, start, dst)) {
             // SAFETY: the owner roots and types the source. Read only the
             // requested range and never borrow R storage across user code.
             unsafe { T::fill(self.0, start, dst) }.unwrap_or_else(|e| panic!("{e}"));
@@ -239,7 +239,7 @@ impl Source {
             Ok(v) => *slot = U::encode(f(v)),
             Err(e) => errors.push(start + i, e),
         };
-        if same && self.fill_map(start, dst) {
+        if same && self.with_fill(|input, fill| fill(input, start, dst)) {
             for (i, slot) in dst.iter_mut().enumerate() {
                 // Monomorphization folds the exact-type check. No bit casts
                 // between same-sized but differently interpreted R types.
@@ -288,7 +288,7 @@ impl crate::TryFromSexp for Source {
     }
 }
 
-type Fill<U> = dyn Fn(SEXP, usize, &mut [U]);
+pub(super) type Fill<U> = dyn Fn(SEXP, usize, &mut [U]);
 
 macro_rules! mapped {
     ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty, $($result:ty => $encode:expr),+;)+) => {
