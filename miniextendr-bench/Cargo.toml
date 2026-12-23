@@ -25,6 +25,7 @@ blas-lapack = ["miniextendr-api/blas-lapack"]
 either = ["miniextendr-api/either"]
 
 [dev-dependencies]
+rustversion = "1.0"
 divan = "0.1.21"
 
 # A dependent of miniextendr-api calling R's BLAS/LAPACK from a plain cargo

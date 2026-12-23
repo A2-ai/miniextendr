@@ -28,3 +28,33 @@ fn by_size(bencher: divan::Bencher, n: usize) {
         .with_inputs(|| vec![1.0_f64; n])
         .bench_local_values(|x| x.__mx_return(131_072).unwrap());
 }
+
+/// Generate the payload inside the measured operation, unlike the handoff above.
+#[rustversion::since(1.100)]
+#[divan::bench(args = SIZES)]
+fn generate_push(n: usize) {
+    let result = miniextendr_api::RVector::<f64>::from_push(n, |v| {
+        for i in 0..n {
+            v.push(f64::from(u32::try_from(i).unwrap()));
+        }
+    })
+    .unwrap();
+    divan::black_box(result);
+}
+
+#[divan::bench(args = SIZES)]
+fn generate_fn(n: usize) {
+    divan::black_box(
+        miniextendr_api::RVector::<f64>::from_fn(n, |i| f64::from(u32::try_from(i).unwrap()))
+            .unwrap(),
+    );
+}
+
+#[divan::bench(args = SIZES)]
+fn generate_eager(n: usize) {
+    let mut v = Vec::with_capacity(n);
+    for i in 0..n {
+        v.push(f64::from(u32::try_from(i).unwrap()));
+    }
+    divan::black_box(v.into_sexp());
+}

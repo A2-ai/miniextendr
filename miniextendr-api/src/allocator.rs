@@ -1,4 +1,6 @@
-//! R-backed global allocator for Rust.
+//! R-backed allocation for Rust. On Rust 1.100+, prefer `RAllocator::scope`
+//! for scratch collections or `RVector::from_push` for native output.
+//! The following layout describes only the low-level `GlobalAlloc` path.
 //!
 //! Allocations are backed by R RAWSXP objects and protected from GC via
 //! `R_PreserveObject`/`R_ReleaseObject` (R's precious list).
@@ -30,12 +32,9 @@
 //! - Resource leaks (files, locks, etc.)
 //! - Corrupted state if allocation happens mid-operation
 //!
-//! This allocator is best suited for:
-//! - Short-lived operations within a single R API call
-//! - Contexts where `R_UnwindProtect` is active (e.g., inside a `#[miniextendr]` body)
-//!
-//! For long-lived allocations or critical cleanup requirements, consider using
-//! Rust's standard allocator instead.
+//! Do not install this as a process allocator. An outer R boundary does not
+//! run destructors in skipped Rust frames. The scoped collection allocator
+//! instead acquires its R storage before the first allocator method runs.
 
 use crate::sys::{R_PreserveObject_unchecked, R_ReleaseObject_unchecked};
 use crate::{SEXP, SEXPTYPE, SexpExt, with_r_thread};
@@ -43,6 +42,11 @@ use core::{
     alloc::{GlobalAlloc, Layout},
     mem, ptr,
 };
+
+#[rustversion::since(1.100)]
+mod scoped;
+#[rustversion::since(1.100)]
+pub use scoped::RWorkspace;
 
 // region: Header and constants
 
@@ -66,10 +70,9 @@ const HEADER_ALIGN: usize = mem::align_of::<Header>();
 /// garbage collection. The allocator stores metadata before the returned
 /// pointer to enable proper deallocation.
 ///
-/// **Note:** This should NOT be used as `#[global_allocator]` in R package
-/// library crates, as it would be invoked during compilation/build time when
-/// R isn't available. Instead, use it explicitly in standalone binaries that
-/// embed R, or use arena-style allocation APIs.
+/// Do not use this as `#[global_allocator]`: the process allocates outside
+/// the R session and on threads that cannot call R. For Rust 1.100+ use
+/// `RAllocator::scope` to lend storage to individual collections.
 ///
 /// # Thread Safety
 ///
@@ -156,8 +159,7 @@ unsafe fn alloc_main_thread(layout: Layout) -> *mut u8 {
     };
 
     // NOTE: Rf_allocVector can longjmp on failure instead of returning NULL.
-    // Inside a `#[miniextendr]` body, R_UnwindProtect catches it. Outside of
-    // that context, Rust destructors may be skipped.
+    // Even an outer R_UnwindProtect cannot run skipped Rust destructors.
     // Use _unchecked since `with_r_thread` checked for R's main thread.
     // RAWSXP literal is the source of truth (#882): this is an opaque R-managed
     // byte arena used as a `*mut u8` allocation, not a typed vector — there is no

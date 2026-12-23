@@ -7786,3 +7786,68 @@ pub fn gc_stress_row_selection() {
 pub fn gc_stress_native_return() -> Option<Vec<i32>> {
     Some((0..32_768).collect())
 }
+
+/// The scratch Vec, Box and final output all span R allocations.
+///
+/// The Rust version is checked inside the function, not on it. webR links the
+/// wasm build against a registry written by the native build, whose compiler
+/// can be newer, so an exported function has to exist under both.
+#[miniextendr(noexport)]
+pub fn gc_stress_r_workspace() -> Result<miniextendr_api::RVector<i32>, miniextendr_api::SexpError>
+{
+    use miniextendr_api::{RVector, SexpError};
+
+    #[rustversion::since(1.100)]
+    fn fill() -> Result<RVector<i32>, SexpError> {
+        miniextendr_api::RAllocator::scope(1024, |a| {
+            let mut v = Vec::new_in(a);
+            for i in 1..=64 {
+                v.push(i);
+            }
+            let bias = Box::new_in(3, a);
+            RVector::from_push(v.len(), |out| {
+                for i in v {
+                    out.push(i + *bias);
+                    let _guard = unsafe { OwnedProtect::new(i.into_sexp()) };
+                }
+            })
+        })?
+    }
+
+    #[rustversion::before(1.100)]
+    fn fill() -> Result<RVector<i32>, SexpError> {
+        let mut value = 3;
+        RVector::from_fn(64, |_| {
+            value += 1;
+            value
+        })
+    }
+
+    fill()
+}
+
+/// Same input and arithmetic as stem_scale; build the result with pushes
+/// (from its index before Rust 1.100, see `gc_stress_r_workspace`).
+#[miniextendr(noexport)]
+pub fn workspace_scale(
+    values: Vec<f64>,
+    factor: f64,
+) -> Result<miniextendr_api::RVector<f64>, miniextendr_api::SexpError> {
+    use miniextendr_api::{RVector, SexpError};
+
+    #[rustversion::since(1.100)]
+    fn scale(values: Vec<f64>, factor: f64) -> Result<RVector<f64>, SexpError> {
+        RVector::from_push(values.len(), |out| {
+            for value in values {
+                out.push(value * factor);
+            }
+        })
+    }
+
+    #[rustversion::before(1.100)]
+    fn scale(values: Vec<f64>, factor: f64) -> Result<RVector<f64>, SexpError> {
+        RVector::from_fn(values.len(), |i| values[i] * factor)
+    }
+
+    scale(values, factor)
+}

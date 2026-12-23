@@ -351,6 +351,15 @@ for both builds. The header identifies the generator format. Two framework
 revisions can share a format number even when they register different
 functions.
 
+Every `#[miniextendr]` item in the snapshot must also exist in the wasm build.
+The two builds can use different compilers (the image's nightly is often older
+than the host's stable), and only one of them targets wasm32. An export behind
+`#[rustversion::since(..)]` or `#[cfg(not(target_arch = "wasm32"))]` is then
+listed in the snapshot but missing from the module. The link succeeds, and
+`library()` fails with "could not load dynamic lib" and
+`TypeError: Cannot read properties of undefined (reading 'value')`. Keep the
+exported function unconditional and put the condition inside its body.
+
 `Makevars.in` branches the `$(WRAPPERS_R)` recipe on `IS_WASM_INSTALL`: the
 native branch `dyn.load`s the freshly-built shared object and calls back into it
 to emit the wrappers, while the wasm32 branch is a no-op that reuses the

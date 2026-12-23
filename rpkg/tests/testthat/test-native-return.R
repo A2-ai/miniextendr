@@ -33,3 +33,15 @@ test_that("an optional native return transfers its owner under forced collection
   expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
   expect_identical(x[[32768L]], 32767L)
 })
+
+test_that("allocator-aware collections survive forced GC and return ordinary storage", {
+  skip_gc_stress_if_disabled()
+  x <- with_gc_torture(miniextendr:::gc_stress_r_workspace())
+  gc()
+  expect_identical(x, 4:67)
+  expect_false(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  y <- x
+  y[1] <- 99L
+  expect_identical(x[[1]], 4L)
+  expect_identical(unserialize(serialize(y, NULL)), y)
+})
