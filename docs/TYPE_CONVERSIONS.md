@@ -202,7 +202,10 @@ a fractional or out-of-range double is an error when that position is read.
 
 `x.select(&[4, 0, 4])?` selects positions in the given order without reading
 other values. `x.filter(|v| *v > 0.0)?` scans a native or nullable vector in
-bounded blocks first, because R needs the length. The predicate is not stored.
+bounded blocks first, because R needs the length. Only membership is stored
+(a range, sparse positions or an indexed bitmap), never the predicate.
+Reading a region walks just the matching positions, so a mapped source need
+not evaluate the skipped values again.
 Both return a view that preserves storage type, selected names and attributes
 such as factor levels. Indices are zero-based; on an array these operations
 return a flat vector in column-major order. For example:

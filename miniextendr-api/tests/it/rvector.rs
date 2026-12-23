@@ -1244,4 +1244,72 @@ fn filtering_a_frame_scans_only_the_key_and_retains_only_selected_sources() {
         assert_eq!(other.get(), 4);
     });
 }
+
+#[test]
+fn filter_seeks_across_words_empty_pages_and_a_partial_last_page() {
+    r_test_utils::with_r_thread(|| {
+        let n = 4099;
+        let v = RVector::from_fn(n, |i| i32::try_from(i).unwrap()).unwrap();
+        let predicates: [fn(i32) -> bool; 5] = [
+            |i| i % 2 == 0,
+            |i| (512..1024).contains(&i) || (i >= 3072 && i % 3 != 1),
+            |i| i != 4050,
+            |i| i % 1024 == 0,
+            |i| (64..2048).contains(&i),
+        ];
+        for keep in predicates {
+            let mut calls = 0;
+            let result = v
+                .filter(|&i| {
+                    calls += 1;
+                    keep(i)
+                })
+                .unwrap();
+            assert_eq!(calls, n);
+            let expected: Vec<_> = (0..4099).filter(|&i| keep(i)).collect();
+            assert_eq!(result.len(), expected.len());
+            assert_eq!(result.try_copy(..).unwrap(), expected);
+            for i in [0, 1, 31, 32, 63, 64, 255, 256, 511, 512, expected.len() - 1] {
+                if i < expected.len() {
+                    assert_eq!(result.get(i).unwrap(), expected[i]);
+                    let end = (i + 601).min(expected.len());
+                    assert_eq!(result.try_copy(i..end).unwrap(), &expected[i..end]);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn selected_map_reads_only_kept_values_and_observes_late_materialization() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let visits = Rc::new(Cell::new(0));
+        let src = RVector::<i32>::try_from_sexp(r("1:4099").get())
+            .unwrap()
+            .map({
+                let visits = visits.clone();
+                move |v| {
+                    visits.set(visits.get() + 1);
+                    v
+                }
+            });
+        let selected = src.filter(|v| v % 3 != 0).unwrap().map(|v| v * 2);
+        assert_eq!(visits.replace(0), 4099);
+        let expected: Vec<_> = (1..=4099)
+            .filter(|v| v % 3 != 0)
+            .skip(321)
+            .take(1000)
+            .map(|v| v * 2)
+            .collect();
+        assert_eq!(selected.try_copy(321..1321).unwrap(), expected);
+        assert_eq!(visits.get(), 1000);
+        // Force and edit a kept slot after constructing the selection. The
+        // predicate must not run again, even if the new value fails it.
+        unsafe { *i32::dataptr_mut(src.as_sexp()) = 6 };
+        visits.set(0);
+        assert_eq!(selected.try_copy(..4).unwrap(), [12, 4, 8, 10]);
+        assert_eq!(visits.get(), 0);
+    });
+}
 // endregion

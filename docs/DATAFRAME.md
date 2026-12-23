@@ -383,8 +383,12 @@ fn above(df: &DataFrame, cutoff: f64) -> Result<DataFrame, SexpError> {
 Both row operations fix the output order and length up front. Nonempty
 columns are ALTREP views, not detached copies. Each keeps its source column
 alive, which for a projected field can retain the underlying Rust rows.
-A contiguous selection stores a range. Otherwise columns share one vector of
-positions, including nested frames and every slice of an array column. Row
+A contiguous selection stores a range. A filter stores sparse matches as
+positions and switches to a bitmap when the positions would take more space
+than the bits and their lookup table. A cumulative count per 512 input rows
+lets a read seek to the requested output position without rescanning the key.
+Explicit indices keep their order and duplicates. Nested frames and all slices
+of an array column share the same selection. Row
 names and axis labels are selected immediately. Reading a value later can
 run its provider again, including on the key column. To release the source
 of a native column, take an independent `try_copy_to_r(..)` instead.
