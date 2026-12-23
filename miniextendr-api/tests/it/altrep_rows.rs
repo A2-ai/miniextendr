@@ -174,18 +174,27 @@ fn derive_projects_rows_and_preserves_the_eager_schema() {
 fn lazy_writer_preserves_transforms_and_tuple_positions() {
     use miniextendr_api::{DataFrameRow, IntoR, IsNA, Lazy};
     #[derive(DataFrameRow)]
-    struct Pair(#[dataframe(rename = "first")] i32, bool);
+    struct Pair(#[dataframe(rename = "first")] i32, Option<f64>);
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(Lazy::new(vec![Pair(3, None)]).into_sexp_unchecked());
+        assert!(x.get().vector_elt(0).is_altrep());
+        assert_eq!(x.get().vector_elt(0).integer_elt(0), 3);
+        assert_eq!(x.get().get_names().string_elt_str(0), Some("first"));
+        assert!(x.get().vector_elt(1).is_altrep());
+        assert!(x.get().vector_elt(1).real_elt(0).is_na());
+    });
+}
+
+#[test]
+fn the_explicit_eager_writer_applies_nan_as_na() {
+    use miniextendr_api::{DataFrameRow, IntoDataFrame, IsNA};
     #[derive(DataFrameRow)]
     #[dataframe(nan_as_na)]
     struct Nan {
         value: f64,
     }
-    r_test_utils::with_r_thread(|| unsafe {
-        let x = OwnedProtect::new(Lazy::new(vec![Pair(3, true)]).into_sexp_unchecked());
-        assert!(x.get().vector_elt(0).is_altrep());
-        assert_eq!(x.get().vector_elt(0).integer_elt(0), 3);
-        assert_eq!(x.get().get_names().string_elt_str(0), Some("first"));
-        let y = OwnedProtect::new(Lazy::new(vec![Nan { value: f64::NAN }]).into_sexp());
-        assert!(y.get().vector_elt(0).real_elt(0).is_na());
+    r_test_utils::with_r_thread(|| {
+        let y = vec![Nan { value: f64::NAN }].into_dataframe().unwrap();
+        assert!(y.as_sexp().vector_elt(0).real_elt(0).is_na());
     });
 }

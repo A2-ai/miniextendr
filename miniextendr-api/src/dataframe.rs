@@ -1859,12 +1859,6 @@ pub trait DataFrameRowConvert: Sized {
     /// Build a [`DataFrame`] from a row vector (sequential).
     fn rows_into_dataframe(rows: Vec<Self>) -> Result<DataFrame, DataFrameError>;
 
-    /// Project eligible fields for `Lazy<Vec<Row>>`. Only the derive knows
-    /// the schema; for transformations use the ordinary owned writer.
-    fn rows_into_lazy_dataframe(rows: Vec<Self>) -> Result<BuiltDataFrame, DataFrameError> {
-        rows.into_dataframe()
-    }
-
     /// Build a [`DataFrame`] from a row vector (parallel; defaults to sequential).
     #[cfg(feature = "rayon")]
     fn rows_into_dataframe_par(rows: Vec<Self>) -> Result<DataFrame, DataFrameError> {

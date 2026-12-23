@@ -91,7 +91,8 @@ pub struct Altrep<T: ?Sized>(pub T);
 /// `Lazy::new` only takes ownership. On return to R, a vector uses its
 /// [`Altrep`] conversion. A `Vec<Row>` derived with `DataFrameRow` becomes
 /// an ordinary frame over shared rows when the schema permits projection.
-/// Otherwise it uses the normal frame writer, preserving the schema.
+/// Unsupported schemas are rejected at compile time. Use [`crate::IntoDataFrame`]
+/// for eager conversion or [`crate::NamedListBuilder`] to mix ready and projected columns.
 ///
 /// ```
 /// use miniextendr_api::{DataFrameRow, Lazy};
@@ -109,20 +110,19 @@ pub struct Lazy<T> {
 // Rust cannot prove that a Vec of rows isn't also a registered ALTREP
 // vector. Infer the disjoint writer at construction. The returned marker
 // carries one function pointer per result, not a vtable or per-row dispatch.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no lazy R conversion",
+    note = "use an ALTREP vector or a DataFrameRow with projectable fields; use IntoDataFrame for eager rows or NamedListBuilder for mixed columns"
+)]
 #[doc(hidden)]
 pub trait LazySource<Kind> {
     fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError>;
 }
 
+#[diagnostic::do_not_recommend]
 impl<T: IntoRAltrep> LazySource<crate::altrep_sexp::AltrepSexp> for T {
     fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
         Ok(self.into_sexp_altrep())
-    }
-}
-
-impl<Row: crate::dataframe::DataFrameRowConvert> LazySource<crate::BuiltDataFrame> for Vec<Row> {
-    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
-        Ok(Row::rows_into_lazy_dataframe(self)?.into_sexp())
     }
 }
 
