@@ -645,3 +645,29 @@ fn node_fields_index_once_on_first_access_not_length() {
         assert_eq!(count.get(), 1000);
     });
 }
+
+#[test]
+fn an_edit_made_while_a_child_converts_is_kept() {
+    /// Its conversion edits the slot it is read from.
+    struct Edits(Rc<Cell<Option<SEXP>>>);
+    impl IntoR for Edits {
+        type Error = std::convert::Infallible;
+        const OUTLIVES_CALL: bool = true;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            if let Some(list) = self.0.take() {
+                let edited = unsafe { OwnedProtect::new("edited".into_sexp()) };
+                list.set_vector_elt(0, edited.get());
+            }
+            Ok("converted".into_sexp())
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let list = Rc::new(Cell::new(None));
+        let map = BTreeMap::from([("a".to_string(), Edits(list.clone()))]);
+        let x = OwnedProtect::new(Altrep(map).into_sexp());
+        list.set(Some(x.get()));
+        let child = x.get().vector_elt(0);
+        assert_eq!(String::try_from_sexp(child).unwrap(), "edited");
+        assert_eq!(x.get().vector_elt(0), child);
+    });
+}

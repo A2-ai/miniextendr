@@ -144,9 +144,8 @@ impl<V: IntoR + 'static> LazyList<V> {
                     ..Default::default()
                 }),
             };
-            // Make the R list first: conversion returns an unrooted child.
             let children = Self::in_r(x);
-            let child = value.try_into_sexp().unwrap_or_else(|error| {
+            let child = OwnedProtect::new(value.try_into_sexp().unwrap_or_else(|error| {
                 let mut failed = ElementFailures::default();
                 let names = x.get_names();
                 let key = (names.type_of() == crate::SEXPTYPE::STRSXP)
@@ -157,10 +156,15 @@ impl<V: IntoR + 'static> LazyList<V> {
                 let failed = Child::Failed(Box::new(error.clone()));
                 Self::with_altrep_data(x, |list| list.set(index, failed));
                 std::panic::panic_any(error)
-            });
-            children.set_vector_elt(i, child);
-            Self::with_altrep_data(x, |list| list.set(index, Child::InR));
-            child
+            }));
+            // The conversion may have set this child itself: that edit stays.
+            if !matches!(
+                Self::with_altrep_data(x, |list| list.set(index, Child::InR)),
+                Child::InR
+            ) {
+                children.set_vector_elt(i, child.get());
+            }
+            children.vector_elt(i)
         }
     }
 }
