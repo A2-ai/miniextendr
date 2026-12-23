@@ -311,40 +311,6 @@ fn a_child_outlives_its_list_and_unread_values_drop_with_it() {
     });
 }
 
-#[test]
-fn values_that_need_the_call_convert_when_returned() {
-    // No promise that it can wait.
-    struct Unmarked(Counted);
-    impl IntoR for Unmarked {
-        type Error = std::convert::Infallible;
-        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-            self.0.try_into_sexp()
-        }
-    }
-    r_test_utils::with_r_thread(|| unsafe {
-        let (map, conversions) = counted(8);
-        let map: BTreeMap<_, _> = map.into_iter().map(|(k, v)| (k, Unmarked(v))).collect();
-        let x = OwnedProtect::new(Altrep(map).into_sexp());
-        assert_eq!(conversions.get(), 8);
-        assert!(!x.get().is_altrep());
-        assert_names_unread(x.get());
-
-        // The list, not the map, keeps an R object alive from here on.
-        let x = {
-            let object = OwnedProtect::new(vec![4_i32, 2].into_sexp());
-            let map = BTreeMap::from([("raw".to_string(), object.get())]);
-            let map = BTreeMap::from([("nested".to_string(), map)]);
-            Altrep(map).into_sexp()
-        };
-        let x = OwnedProtect::new(x);
-        sys::R_gc();
-        check_in_r(
-            x.get(),
-            "stopifnot(identical(x, list(nested = list(raw = c(4L, 2L)))))",
-        );
-    });
-}
-
 const _: () = {
     assert!(!<Vec<List> as IntoR>::OUTLIVES_CALL);
     assert!(!<Option<(i32, SEXP)> as IntoR>::OUTLIVES_CALL);
@@ -397,32 +363,6 @@ fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
             x.get(),
             "stopifnot(identical(x[[1]], 0L), identical(x[[2]], 7L))",
         );
-    });
-}
-
-#[test]
-fn values_that_need_the_call_report_every_failure_at_once() {
-    use miniextendr_api::condition::{RCondition, RError};
-    #[derive(Clone)]
-    struct Fails(i32);
-    impl IntoR for Fails {
-        type Error = RError;
-        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-            match self.0 {
-                0 => Ok(SEXP::nil()),
-                i => Err(RError::new(format!("bad {i}")).class("pkg_error_level")),
-            }
-        }
-    }
-    r_test_utils::with_r_thread(|| {
-        let map: BTreeMap<_, _> = [2, 0, 4].map(|i| (format!("k{i}"), Fails(i))).into();
-        let expected = map.clone().try_into_sexp().unwrap_err().to_string();
-        assert!(expected.contains("bad 2") && expected.contains("bad 4"));
-        let raise = std::panic::AssertUnwindSafe(|| Altrep(map).into_sexp());
-        let raised = std::panic::catch_unwind(raise).unwrap_err();
-        let raised = raised.downcast::<RCondition>().unwrap();
-        assert_eq!(raised.message, expected);
-        assert_eq!(raised.class, ["pkg_error_level"]);
     });
 }
 
@@ -643,6 +583,19 @@ fn node_fields_index_once_on_first_access_not_length() {
         y.get().set_integer_elt(112, 0);
         assert_eq!(x.get().integer_elt(112), 112);
         assert_eq!(count.get(), 1000);
+    });
+}
+
+#[test]
+fn a_lazy_vector_waits_in_a_lazy_list() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let map = BTreeMap::from([("a".to_string(), Altrep(vec![1.5, 2.5]))]);
+        let x = OwnedProtect::new(Altrep(map).into_sexp());
+        assert!(x.get().is_altrep());
+        sys::R_gc();
+        let child = x.get().vector_elt(0);
+        assert!(child.is_altrep());
+        assert_eq!(Vec::<f64>::try_from_sexp(child).unwrap(), [1.5, 2.5]);
     });
 }
 

@@ -72,10 +72,9 @@ use crate::into_r::{IntoR, IntoRAltrep};
 /// - `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>` and
 ///   `HashSet<T>` for the same elements, in the collection's own order
 /// - `BTreeMap`, `HashMap` and `IndexMap` with `String` keys: a named list
-///   with lazy names. A value converts when R first reads it if its type
-///   promises [`IntoR::OUTLIVES_CALL`]; **otherwise all values convert before
-///   the call returns**. A type with a handwritten `IntoR` has to set that
-///   constant.
+///   with lazy names. A value converts when R first reads it, so its type has
+///   to promise [`IntoR::OUTLIVES_CALL`]; **otherwise it does not compile**. A
+///   type with a handwritten `IntoR` has to set that constant.
 /// - [`NamedVector`](crate::NamedVector) of those maps: a named atomic vector
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
 /// - `[T; N]` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
@@ -149,6 +148,7 @@ where
     Box<T>: IntoRAltrep,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = <Altrep<Box<T>> as IntoR>::OUTLIVES_CALL;
 
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Altrep(self.into_boxed_inner()).try_into_sexp()
@@ -188,6 +188,8 @@ impl<T: ?Sized> std::ops::DerefMut for Altrep<T> {
 /// provided to R on-demand through ALTREP callbacks.
 impl<T: IntoRAltrep> IntoR for Altrep<T> {
     type Error = std::convert::Infallible;
+    // R reads the owner after the call in any case.
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

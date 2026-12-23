@@ -487,8 +487,7 @@ fn into_r_for_collections() {
     });
 }
 
-/// A list whose children wait for a read, and one that converts them before the
-/// call returns: `SEXP` makes no promise that it can wait.
+/// A list whose children wait for a read.
 #[test]
 fn lazy_named_lists() {
     with_r(|| {
@@ -515,19 +514,6 @@ fn lazy_named_lists() {
                 .count()
         });
         assert_eq!(read, N);
-
-        let object = unsafe { OwnedProtect::new(ints().into_sexp()) };
-        let converted: BTreeMap<String, SEXP> = named_ints()
-            .into_iter()
-            .map(|(name, _)| (name, object.get()))
-            .collect();
-        let children = under_headroom(|| {
-            let list = unsafe { OwnedProtect::new(Altrep(converted).into_sexp()) };
-            (0..N.cast_signed())
-                .filter(|&i| list.get().vector_elt(i) == object.get())
-                .count()
-        });
-        assert_eq!(children, N);
     });
 }
 

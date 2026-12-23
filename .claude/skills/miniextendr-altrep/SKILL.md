@@ -65,7 +65,7 @@ A struct with one `[T; N]`, `Vec<T>`, `Box<[T]>` or `&'static [T]` field (a tupl
 - Generic structs (const and type params, every derive): one class per instantiation (`Dice_5`), registered lazily by `generic_altrep_class` (TypeId-keyed); `serialize` refused (#2364); lifetime params refused (`ExternalPtr` needs `'static`).
 - Registration only (what a bare `#[derive(Altrep)]` used to mean): `#[derive(Altrep)] #[altrep(manual)]`.
 - Collection fields work the same way (bare and family derives). `Rc`/`Arc`/`Cow<'static>` slices, `VecDeque` and `BinaryHeap` implement `AltrepSlice` as snapshots. `LinkedList`, the sets and maps with `String` keys have no element `i`: the derive emits `Walk<Elements>` (and `Walk<Names>` for a map), data1 holds `Indexed<Self>`, and the first element read walks the field once. Those take only `class`, `field`, `dataptr`.
-- A map field is a named *atomic* vector; `Altrep(map)` is a named *list* (`into_r/lazy_list.rs`): data1 owns the unread values, data2 is the R list of the read ones. A value may wait only if `IntoR::OUTLIVES_CALL` is `true`; otherwise all children convert before the call returns.
+- A map field is a named *atomic* vector; `Altrep(map)` is a named *list* (`into_r/lazy_list.rs`): data1 owns the unread values, data2 is the R list of the read ones. `IntoR::OUTLIVES_CALL` has to be `true` for the value type; otherwise it is a compile error (a `const` assertion, so `cargo check` misses it).
 
 ### `#[altrep(...)]` attribute keys
 

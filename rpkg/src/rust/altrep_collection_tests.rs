@@ -109,34 +109,6 @@ pub fn altrep_checked_list(values: Vec<i32>) -> Lazy<BTreeMap<String, Checked>> 
     Lazy::new((1..).zip(values).map(named).collect())
 }
 
-/// Reads an R list that only the current call keeps alive.
-pub enum FromCall {
-    /// The object itself.
-    Same(SEXP),
-    /// A new list with the same children.
-    Copy(SEXP),
-}
-
-impl IntoR for FromCall {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(match self {
-            Self::Same(x) => x,
-            Self::Copy(x) => unsafe { miniextendr_api::sys::Rf_shallow_duplicate(x) },
-        })
-    }
-}
-
-/// A map whose values depend on the argument `x`: they convert during the call.
-#[miniextendr(noexport)]
-pub fn altrep_borrowed_list(x: SEXP) -> Lazy<BTreeMap<String, FromCall>> {
-    Lazy::new(BTreeMap::from([
-        ("copy".to_string(), FromCall::Copy(x)),
-        ("x".to_string(), FromCall::Same(x)),
-    ]))
-}
-
 // endregion
 
 // region: Collections in a derived struct

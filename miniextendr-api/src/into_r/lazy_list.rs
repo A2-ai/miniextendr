@@ -16,8 +16,8 @@ use crate::condition::{ConditionKind, RCondition};
 use crate::into_r_error::{ElementFailures, IntoRError, r_length};
 use crate::{Altrep, IntoR, IntoRAltrep, OwnedProtect, R_xlen_t, SEXP, SexpExt, sys};
 
-/// The values of a named list, by position. Only values that outlive the call
-/// ([`IntoR::OUTLIVES_CALL`]) wait here after it.
+/// The values of a named list, by position. They wait here after the call, so
+/// their type has to promise [`IntoR::OUTLIVES_CALL`].
 struct LazyList<V>(RefCell<Vec<Child<V>>>);
 
 enum Child<V> {
@@ -39,35 +39,24 @@ macro_rules! impl_map_into_r_altrep {
     ($map:ident $(, $hasher:ident)?) => {
         impl<V: IntoR + 'static $(, $hasher)?> IntoRAltrep for $map<String, V $(, $hasher)?> {
             fn into_sexp_altrep(self) -> SEXP {
-                let n = r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(condition(&e)));
-                // SAFETY: conversion runs on R's thread. Root the list across
-                // all child conversions and allocation of the names vector.
-                let (list, names) = if V::OUTLIVES_CALL {
-                    let (names, children): (Vec<_>, Vec<_>) = self.into_iter()
-                        .map(|(key, value)| (key, Child::Waiting(value)))
-                        .unzip();
-                    let list = Altrep(LazyList(RefCell::new(children))).into_sexp();
-                    (unsafe { OwnedProtect::new(list) }, names)
-                } else {
-                    // A borrowed child must be in R before return. Don't park
-                    // unrooted SEXPs in a Rust owner or allocate a slot cache.
-                    let mut names = Vec::with_capacity(self.len());
-                    let list = unsafe { OwnedProtect::new(SEXP::alloc_list(n)) };
-                    let mut failed = ElementFailures::default();
-                    for (i, (pos, (key, value))) in (0..n).zip(self).enumerate() {
-                        match value.try_into_sexp() {
-                            Ok(child) => {
-                                list.get().set_vector_elt(pos, child);
-                                names.push(key);
-                            }
-                            Err(error) => failed.push_entry(i, Some(key), &error),
-                        }
-                    }
-                    if !failed.is_empty() {
-                        std::panic::panic_any(condition(&failed.into_error()));
-                    }
-                    (list, names)
+                const {
+                    assert!(
+                        V::OUTLIVES_CALL,
+                        "`Altrep` of a map converts a value when R first reads it, after the call \
+                         returned, and this value type does not say that it can wait. Return the \
+                         map without `Altrep`. If the type owns its data, you can instead add \
+                         `const OUTLIVES_CALL: bool = true;` to its `IntoR` impl"
+                    )
                 };
+                r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(condition(&e)));
+                let (names, children): (Vec<_>, Vec<_>) = self
+                    .into_iter()
+                    .map(|(key, value)| (key, Child::Waiting(value)))
+                    .unzip();
+                // SAFETY: conversion runs on R's thread. Root the list across
+                // the allocation of the names vector.
+                let list = Altrep(LazyList(RefCell::new(children))).into_sexp();
+                let list = unsafe { OwnedProtect::new(list) };
                 let names = unsafe { OwnedProtect::new(Altrep(names).into_sexp()) };
                 list.get().set_names(names.get());
                 list.get()

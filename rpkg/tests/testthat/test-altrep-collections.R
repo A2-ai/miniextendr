@@ -137,14 +137,6 @@ test_that("a value that fails to convert raises its condition on every read", {
   expect_identical(x, list(v1 = 3L, v2 = 0L))
 })
 
-test_that("a map of R objects converts during the call", {
-  x <- miniextendr:::altrep_borrowed_list(as.list(1:3))
-  gc()
-  expect_false(is_altrep(x))
-  expect_true(is_altrep(names(x)))
-  expect_identical(x, list(copy = as.list(1:3), x = as.list(1:3)))
-})
-
 # endregion
 
 # region: Garbage collection
@@ -175,9 +167,6 @@ test_that("lazy collections survive gctorture", {
     x
   })
   expect_identical(x, list(first = 1:2, beta = 1L, gamma = 1L))
-  values <- list(1:3, "b")
-  borrowed <- with_gc_torture(miniextendr:::altrep_borrowed_list(values))
-  expect_identical(borrowed, list(copy = list(1:3, "b"), x = values))
   failed <- with_gc_torture({
     x <- miniextendr:::altrep_checked_list(c(3L, -1L))
     tryCatch(x[[2]], error = identity)

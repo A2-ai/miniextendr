@@ -151,9 +151,8 @@ pub trait IntoR {
     /// an argument are only good during the call.
     ///
     /// A map returned as [`Altrep<HashMap<String, V>>`](struct@crate::Altrep)
-    /// converts a value when R first reads it if this is `true` for `V`.
-    /// Otherwise it converts them all before the call returns. Set it on your
-    /// own type when the promise holds:
+    /// converts a value when R first reads it, so this has to be `true` for `V`.
+    /// Set it on your own type when the promise holds:
     ///
     /// ```
     /// use miniextendr_api::{IntoR, SEXP};
@@ -168,6 +167,19 @@ pub trait IntoR {
     ///         Ok([self.low, self.high].into_sexp())
     ///     }
     /// }
+    /// ```
+    ///
+    /// Without the promise, build the map into R during the call: return it
+    /// without `Altrep`. The lazy form does not compile:
+    ///
+    /// ```compile_fail,E0080
+    /// use miniextendr_api::{Altrep, IntoR, SEXP};
+    /// use std::collections::HashMap;
+    ///
+    /// fn arguments(x: SEXP) -> SEXP {
+    ///     Altrep(HashMap::from([("x".to_string(), x)])).into_sexp()
+    /// }
+    /// # arguments(SEXP::nil());
     /// ```
     const OUTLIVES_CALL: bool = false;
 

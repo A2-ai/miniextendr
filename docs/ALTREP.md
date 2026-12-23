@@ -1360,9 +1360,11 @@ A lazy named list works like this:
   and `ExternalPtr` handles. A map can forward the original rooted child,
   including its attributes, without copying its elements. It is `false`
   for `SEXP`, `List`, borrowed slices and **your own type with a handwritten
-  `IntoR`**: a map of those converts all its values before the call returns,
-  and only its names stay lazy. Add `const OUTLIVES_CALL: bool = true;` to
-  your `IntoR` impl when the type owns its data.
+  `IntoR`**: `Altrep` of a map of those is a compile error. Return the map
+  without `Altrep` to convert its values during the call, or add
+  `const OUTLIVES_CALL: bool = true;` to your `IntoR` impl when the type owns
+  its data. The error comes from code generation, so `cargo build` shows it
+  and `cargo check` does not.
 
 ### `[T; N]` (Owned Fixed-Size Array)
 
