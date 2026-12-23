@@ -9,14 +9,15 @@ unsafe extern "C-unwind" fn method(_: *mut c_void, _: i32, _: *const SEXP) -> SE
 unsafe extern "C-unwind" fn owner_method(_: *mut c_void, _: SEXP, _: i32, _: *const SEXP) -> SEXP {
     unreachable!()
 }
-const _: mx_meth = method;
-const _: mx_owner_meth = owner_method;
 
 /// Ensure ABI types have expected sizes and alignments.
 ///
 /// These tests catch accidental ABI breakage.
 #[test]
 fn test_abi_layout() {
+    let _: mx_meth = method;
+    let _: mx_owner_meth = owner_method;
+
     // mx_tag: 16 bytes (2 × u64), 8-byte aligned
     assert_eq!(size_of::<mx_tag>(), 16);
     assert_eq!(align_of::<mx_tag>(), 8);
