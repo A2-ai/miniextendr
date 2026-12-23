@@ -256,7 +256,7 @@ unsafe fn test_default_stack_threads_sequential() {
 
 #[rustversion::since(1.100)]
 #[test]
-fn workspace_growth_failure_and_reuse() {
+fn workspace_growth_overflow_and_reuse() {
     use miniextendr_api::sys;
     use std::alloc::Allocator;
     use std::cell::Cell;
@@ -287,8 +287,6 @@ fn workspace_growth_failure_and_reuse() {
                 v.push(i);
             }
             assert_eq!(v.as_ptr(), first);
-            assert!(v.try_reserve_exact(8192).is_err());
-            assert_eq!(v.as_ptr(), first);
             unsafe { sys::R_gc() };
             assert_eq!(boxed.0, 42);
             assert!(v.iter().copied().eq(0..512));
@@ -309,10 +307,36 @@ fn workspace_growth_failure_and_reuse() {
         assert_eq!(count.get(), 65);
         RAllocator::scope(0, |a| {
             let mut v = Vec::<u32, _>::new_in(a);
-            assert!(v.try_reserve(1).is_err());
+            v.extend(0..100);
+            assert!(v.iter().copied().eq(0..100));
             let _zst = Box::new_in((), a);
         })
         .unwrap();
+        // A Vec that outgrows the buffer moves to system memory. The other
+        // blocks stay in place, and the freed space is lent again.
+        count.set(0);
+        RAllocator::scope(64, |a| {
+            let kept = Box::new_in(7u64, a);
+            let mut v = Vec::with_capacity_in(6, a);
+            v.extend(0..6u64);
+            let first = v.as_ptr();
+            v.extend(6..1000);
+            assert_ne!(v.as_ptr(), first);
+            unsafe { sys::R_gc() };
+            assert!(v.iter().copied().eq(0..1000));
+            assert_eq!(*kept, 7);
+            let again = Box::new_in(9u64, a);
+            assert_eq!(&raw const *again, first);
+            let mut drops = Vec::new_in(a);
+            for _ in 0..64 {
+                drops.push(CountDrop(&count));
+            }
+            v.truncate(2);
+            v.shrink_to_fit();
+            assert_eq!(*v, [0, 1]);
+        })
+        .unwrap();
+        assert_eq!(count.get(), 64);
         assert!(RAllocator::scope(usize::MAX, |_| unreachable!()).is_err());
     });
 }
@@ -359,7 +383,7 @@ fn push_into_the_published_r_allocation() {
 
 #[rustversion::since(1.100)]
 #[test]
-fn shrinking_needs_no_free_space() {
+fn shrinking_keeps_the_block() {
     use miniextendr_api::{RAllocator, RVector};
     use std::alloc::{Allocator, Layout};
 
@@ -369,10 +393,12 @@ fn shrinking_needs_no_free_space() {
             let small = Layout::from_size_align(3, 1).unwrap();
             let p = a.allocate(full).unwrap().cast::<u8>();
             // SAFETY: a live block of this allocator and its own layout.
-            let q = unsafe { a.shrink(p, full, small) }.expect("full workspace");
+            let q = unsafe { a.shrink(p, full, small) }.unwrap();
             assert_eq!(q.cast::<u8>(), p);
             // The tail is free again.
-            assert!(a.allocate(Layout::from_size_align(61, 1).unwrap()).is_ok());
+            let tail = Layout::from_size_align(61, 1).unwrap();
+            let t = a.allocate(tail).unwrap().cast::<u8>();
+            assert_eq!(t.addr().get(), p.addr().get() + 3);
         })
         .unwrap();
         // Shrinking the output keeps it in the R vector.

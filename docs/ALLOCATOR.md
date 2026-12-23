@@ -1,6 +1,6 @@
 # R-backed collections and native output
 
-On Rust 1.100 and later, `RAllocator::scope` lends a bounded R allocation to
+On Rust 1.100 and later, `RAllocator::scope` lends an R allocation to
 standard Rust collections. `RVector::from_push` fills an ordinary R vector
 using `Vec` methods. Neither replaces your program's global allocator.
 
@@ -13,8 +13,8 @@ using `Vec` methods. Neither replaces your program's global allocator.
 - Know the output length but have a push-based algorithm? Use
   `RVector::from_push`. It writes into the final R slots.
 - Need temporary `Vec` or `Box` storage charged to R during a computation?
-  Use `RAllocator::scope` if you can bound the number of bytes, including
-  alignment padding. For unbounded workloads use standard Rust collections.
+  Use `RAllocator::scope` if you can estimate the number of bytes, including
+  alignment padding. Without an estimate use standard Rust collections.
 
 ## Push into final storage
 
@@ -41,7 +41,6 @@ such as `f64`, `i32`, `RLogical`, `Rcomplex` or `u8`.
 A short or long result returns `SexpError::Length`. If the writer outgrows
 its initial capacity, `Vec` can temporarily use system memory. A writer that
 then truncates to the requested length copies the initialized values back.
-This prevents an ordinary off-by-one push from exhausting a fixed allocator.
 
 ## Scoped scratch space
 
@@ -65,10 +64,10 @@ the replacement while the original still exists. Freeing the last block
 rewinds the cursor to its start. Gaps and alignment padding may remain
 until the scope ends. Zero-sized allocations consume no space.
 
-**A workspace has a hard byte limit.** If the input can exceed it, use
-`try_reserve` or `try_reserve_exact` before writing. Failed growth leaves
-the original collection intact. Infallible operations such as `push` at
-capacity and `Box::new_in` can abort the process on allocation failure.
+**The size is a starting size, not a limit.** An R vector cannot grow, so a
+request that does not fit uses system memory instead. A `Vec` that outgrows
+the workspace is copied there once and keeps growing there; other blocks do
+not move. R does not count that memory, and it is freed as usual on drop.
 R can collect the backing vector after the scope, not after each drop.
 Rust runs the element destructors as usual. The workspace is not an R root
 for pointers stored in its bytes: use rooted handles for R objects.

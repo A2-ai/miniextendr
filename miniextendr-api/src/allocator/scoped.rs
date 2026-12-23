@@ -36,19 +36,20 @@ pub struct RWorkspace {
     base: NonNull<u8>,
     bytes: usize,
     used: Cell<usize>,
-    // An output writer can accidentally push too many values. Allow it to
-    // finish, then report the actual length instead of aborting on OOM.
-    spill: bool,
+    // Whether freed space at the end is lent again. `RVector::from_push` must
+    // keep its first block: it copies a Vec that outgrew the output back.
+    reuse: bool,
 }
 
 #[rustversion::since(1.100)]
 impl RAllocator {
     /// Run `use_buffer` with `bytes` of R-accounted scratch space (Rust 1.100+).
     ///
-    /// The budget includes alignment padding. The newest allocation can grow
+    /// `bytes` is a starting size, not a limit. The R buffer never moves or
+    /// grows: a request that does not fit, alignment padding included, uses
+    /// system memory, which R does not count. The newest allocation can grow
     /// in place. Earlier holes and padding are reclaimed at scope exit, not
-    /// searched for reuse. Use `try_reserve` for variable-sized input: like
-    /// any allocator, an infallible request exceeding capacity can abort.
+    /// searched for reuse.
     /// R traces the buffer, **not** any R pointers stored inside it.
     ///
     /// ```no_run
@@ -78,7 +79,7 @@ impl RAllocator {
                 base,
                 bytes,
                 used: Cell::new(0),
-                spill: false,
+                reuse: true,
             }))
         })
     }
@@ -100,11 +101,7 @@ unsafe impl Allocator for RWorkspace {
         let next = unsafe { self.base.add(used) };
         let pad = next.as_ptr().align_offset(layout.align());
         if pad > self.bytes - used || layout.size() > self.bytes - used - pad {
-            return if self.spill {
-                System.allocate(layout)
-            } else {
-                Err(AllocError)
-            };
+            return System.allocate(layout);
         }
         self.used.set(used + pad + layout.size());
         Ok(NonNull::slice_from_raw_parts(
@@ -119,9 +116,9 @@ unsafe impl Allocator for RWorkspace {
         }
         let offset = ptr.addr().get().wrapping_sub(self.base.addr().get());
         if offset >= self.bytes {
-            // SAFETY: only System spill allocations are outside the buffer.
+            // SAFETY: only System allocations are outside the buffer.
             unsafe { System.deallocate(ptr, layout) };
-        } else if !self.spill && offset + layout.size() == self.used.get() {
+        } else if self.reuse && offset + layout.size() == self.used.get() {
             self.used.set(offset);
         }
     }
@@ -154,7 +151,7 @@ unsafe impl Allocator for RWorkspace {
     }
 
     // The provided method allocates first, so shrinking in a full workspace
-    // would fail, and `Vec::shrink_to_fit` abort R.
+    // would move the block to system memory.
     unsafe fn shrink(
         &self,
         ptr: NonNull<u8>,
@@ -163,7 +160,7 @@ unsafe impl Allocator for RWorkspace {
     ) -> Result<NonNull<[u8]>, AllocError> {
         let offset = ptr.addr().get().wrapping_sub(self.base.addr().get());
         if new.size() != 0 && offset < self.bytes && ptr.addr().get().is_multiple_of(new.align()) {
-            if !self.spill && offset + old.size() == self.used.get() {
+            if self.reuse && offset + old.size() == self.used.get() {
                 self.used.set(offset + new.size());
             }
             return Ok(NonNull::slice_from_raw_parts(ptr, new.size()));
@@ -209,7 +206,7 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
                     base: NonNull::new_unchecked(dst.cast()),
                     bytes: len * size_of::<T>(),
                     used: Cell::new(0),
-                    spill: true,
+                    reuse: false,
                 };
                 let mut values = Vec::with_capacity_in(len, &arena);
                 write(&mut values);
