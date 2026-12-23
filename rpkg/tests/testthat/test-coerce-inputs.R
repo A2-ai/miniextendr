@@ -145,6 +145,25 @@ test_that("coerced Option<i32> widens and reads NULL and every NA as None", {
   expect_error(raw_fun(NaN))
 })
 
+test_that("coerced optional integers round-trip a present minimum separately from NA", {
+  minimum <- -2^31
+  scalar <- coerce_input_fixture("optional", "i32")
+  vector <- coerce_input_fixture("optional_vector", "i32")
+  expect_identical(scalar(minimum), minimum)
+  expect_identical(miniextendr:::coerce_input_no_preconditions_optional_scalar_i32(minimum), minimum)
+  expect_error(coerce_input_fixture("scalar", "i32")(minimum))
+  expect_error(coerce_input_fixture("vector", "i32")(minimum))
+  x <- c(minimum, NA_real_, 0, 2^31 - 1)
+  expect_identical(vector(x), x)
+  expect_identical(vector(miniextendr:::rvector_nullable_id(x)), x)
+  expect_identical(vector(unserialize(serialize(x, NULL))), x)
+  expect_error(vector(factor("1")))
+  bad <- rep(minimum, 600L)
+  bad[c(256, 257, 514)] <- c(minimum - 1, NaN, 2^31)
+  err <- expect_error(vector(bad))
+  expect_match(conditionMessage(err), "value out of range (elements 256, 514); NaN cannot be converted (element 257)", fixed = TRUE)
+})
+
 test_that("coerced Option<f64> widens and reads NULL and every NA as None", {
   fun <- coerce_input_fixture("optional", "f64")
   for (x in list(2L, 2, as.raw(2))) expect_identical(fun(x), 2, info = typeof(x))

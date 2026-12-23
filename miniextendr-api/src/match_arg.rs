@@ -1294,13 +1294,7 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
     }
     unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
         if let Some(decode) = T::__MX_FACTOR_READER {
-            let code = x.integer_elt(i);
-            if code == i32::MIN {
-                return Ok(None);
-            }
-            return decode(code).map(Some).ok_or_else(|| {
-                SexpError::InvalidValue(format!("code {code} is not a level of the factor"))
-            });
+            return crate::factor::decode_code(x.integer_elt(i), decode);
         }
         let ch = if x.type_of() == SEXPTYPE::STRSXP {
             x.string_elt(i)
@@ -1325,6 +1319,18 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
             .map(Some)
             .map_err(Into::into)
     }
+    unsafe fn copy(
+        v: &crate::RVector<Self>,
+        range: std::ops::Range<usize>,
+    ) -> Result<Vec<Self>, SexpError> {
+        let Some(decode) = T::__MX_FACTOR_READER else {
+            // A plain MatchArg matches labels, not physical codes.
+            return v.copy_elements(range);
+        };
+        crate::rvector::decode_blocks(v.as_sexp(), range, |code| {
+            crate::factor::decode_code(code, decode)
+        })
+    }
 }
 
 unsafe impl<T: MatchArg> crate::RVectorElement for T {
@@ -1340,6 +1346,18 @@ unsafe impl<T: MatchArg> crate::RVectorElement for T {
             .into()),
             None => match_na::<T>().map_err(Into::into),
         }
+    }
+    unsafe fn copy(
+        v: &crate::RVector<Self>,
+        range: std::ops::Range<usize>,
+    ) -> Result<Vec<Self>, SexpError> {
+        let Some(decode) = T::__MX_FACTOR_READER else {
+            // A plain MatchArg matches labels, not physical codes.
+            return v.copy_elements(range);
+        };
+        crate::rvector::decode_blocks(v.as_sexp(), range, |code| {
+            crate::factor::required_code(code, decode)
+        })
     }
 }
 
