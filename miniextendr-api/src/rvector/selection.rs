@@ -142,7 +142,6 @@ impl Rows {
     pub(crate) unsafe fn column(&self, x: SEXP) -> OwnedProtect {
         // No trailing axes: no stride and no length callback needed.
         let out = unsafe { self.gather(x, 0, 1) };
-        out.copy_most_attrib(x);
         let names = x.get_names();
         if !names.is_nil() {
             out.set_names(self.names(names).get());
@@ -150,6 +149,9 @@ impl Rows {
         out
     }
 
+    /// The selected elements with the attributes of `x`, except its names and
+    /// dimensions. As with R's `[`, a time series becomes a plain vector: its
+    /// `tsp` describes all rows.
     /// SAFETY: `x` is a rooted column and the indices fit its first axis.
     pub(crate) unsafe fn gather(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
         let len = self
@@ -158,10 +160,6 @@ impl Rows {
             .expect("selection too large");
         let n = crate::into_r_error::r_length(len).expect("selection exceeds R vector limit");
         let kind = x.type_of();
-        // Empty outputs don't keep even a single source column alive.
-        if len == 0 {
-            return unsafe { OwnedProtect::new(sys::Rf_allocVector(kind, n)) };
-        }
         let selection = Gather {
             rows: self.clone(),
             stride,
@@ -180,6 +178,8 @@ impl Rows {
             }};
         }
         let result = match kind {
+            // Empty outputs don't keep even a single source column alive.
+            _ if len == 0 => unsafe { sys::Rf_allocVector(kind, n) },
             SEXPTYPE::INTSXP => native!(i32),
             SEXPTYPE::REALSXP => native!(f64),
             SEXPTYPE::LGLSXP => native!(RLogical),
@@ -197,8 +197,47 @@ impl Rows {
             .into_sexp(),
             _ => panic!("unsupported column storage: {kind:?}"),
         };
-        unsafe { OwnedProtect::new(result) }
+        let out = unsafe { OwnedProtect::new(result) };
+        out.copy_most_attrib(x);
+        let tsp = SEXP::tsp_symbol();
+        if !x.get_attr(tsp).is_nil() {
+            out.set_attr(tsp, SEXP::nil());
+            // `ts()` gives a matrix the class c("mts", "ts", "matrix", "array").
+            let class = x.get_class();
+            let kept: Vec<&str> = (0..class.xlength())
+                .filter_map(|i| crate::list::text_name(class.string_elt(i)))
+                .filter(|name| !matches!(*name, "mts" | "ts" | "matrix" | "array"))
+                .collect();
+            let class = unsafe { OwnedProtect::new(kept.into_sexp()) };
+            out.set_class(if class.xlength() == 0 {
+                SEXP::nil()
+            } else {
+                class.get()
+            });
+        }
+        out
     }
+}
+
+/// The list that a selected list column reads: its source, or its own values
+/// once it has them. `None` for any other vector. The source can hold elements
+/// that are not selected.
+/// SAFETY: `x` is rooted, on R's thread.
+pub(crate) unsafe fn selected_list(x: SEXP) -> Option<SEXP> {
+    if x.type_of() != SEXPTYPE::VECSXP
+        || !x.is_altrep()
+        || !unsafe {
+            <SelectedList as crate::altrep::RegisterAltrep>::get_or_init_class().inherits(x)
+        }
+    {
+        return None;
+    }
+    let values = unsafe { x.altrep_data2_raw() };
+    if !values.is_nil() {
+        return Some(values);
+    }
+    let owner = unsafe { crate::altrep_data1_as::<SelectedList>(x) }.unwrap();
+    Some(SelectedList::source(&owner).0)
 }
 
 struct Gather {

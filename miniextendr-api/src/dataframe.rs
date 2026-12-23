@@ -959,7 +959,6 @@ unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
                 .unwrap_or_else(|| crate::error!("cannot select rows from an array with no rows"))
         };
         let out = idx.gather(col, nrow, trailing);
-        out.copy_most_attrib(col);
 
         {
             let (new_dim, dim_vals) = crate::into_r::alloc_r_vector::<i32>(dims.len());

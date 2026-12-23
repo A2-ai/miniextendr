@@ -1,10 +1,10 @@
 //! The same consumer reads ordinary vectors and lazy sources (#2391).
 use crate::r_test_utils;
 use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep as AltrepLength};
-use miniextendr_api::expression::{RCall, r_eval_str_global};
+use miniextendr_api::expression::{RCall, r_eval_str, r_eval_str_global};
 use miniextendr_api::{
-    Altrep, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject, RVector,
-    RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
+    Altrep, DataFrame, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject,
+    RVector, RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
 };
 use std::fmt::Debug;
 
@@ -1205,6 +1205,42 @@ fn selection_visits_requested_positions_and_keeps_native_storage() {
             RVector::<Option<i32>>::try_from_sexp(r("c(1.5, rep(0, 300), 2.5)").get()).unwrap();
         let err = invalid.filter(|_| true).err().unwrap().to_string();
         assert!(err.contains("302") && err.contains('1'), "{err}");
+    });
+}
+
+#[test]
+fn selecting_from_a_time_series_gives_a_plain_vector() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(r_eval_str_global("ts(c(-1, 2, 3, -4))").unwrap());
+        let v = RVector::<f64>::try_from_sexp(x.get()).unwrap();
+        for y in [v.filter(|v| *v > 0.0).unwrap(), v.select(&[1, 2]).unwrap()] {
+            assert_eq!(y.try_to_vec().unwrap(), [2.0, 3.0]);
+            assert!(!y.as_sexp().has_attributes());
+        }
+        assert!(!v.select(&[]).unwrap().as_sexp().has_attributes());
+
+        // Other classes stay, and so does a matrix column's shape.
+        let df = OwnedProtect::new(
+            r_eval_str_global(
+                "local({ df <- data.frame(id = 1:4)
+                   df$own <- structure(ts(1:4), class = c('own', 'ts'))
+                   df$mat <- ts(matrix(1:8, 4)); df })",
+            )
+            .unwrap(),
+        );
+        let df = DataFrame::from_sexp(df.get()).unwrap().select_rows(&[1, 2]);
+        let env = OwnedProtect::new(r_eval_str_global("new.env()").unwrap());
+        sys::Rf_defineVar(sys::Rf_install(c"df".as_ptr()), df.as_sexp(), env.get());
+        let same = OwnedProtect::new(
+            r_eval_str(
+                "identical(df$own, structure(2:3, class = 'own')) &&
+                   identical(unname(df$mat), matrix(c(2:3, 6:7), 2)) &&
+                   !inherits(df$mat, 'ts') && is.null(attr(df$mat, 'tsp'))",
+                env.get(),
+            )
+            .unwrap(),
+        );
+        assert!(bool::try_from_sexp(same.get()).unwrap());
     });
 }
 

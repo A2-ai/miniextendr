@@ -387,8 +387,10 @@ alive, which for a projected field can retain the underlying Rust rows.
 A contiguous selection stores a range. Otherwise columns share one vector of
 positions, including nested frames and every slice of an array column. Row
 names and axis labels are selected immediately. Reading a value later can
-run its provider again, including on the key column. To release the source
-of a native column, take an independent `try_copy_to_r(..)` instead.
+run its provider again, including on the key column. R assignments copy the
+source first, but a later Rust write through `&mut [T]` changes the source in
+place and shows in the selected rows. To release the source of a native
+column, take an independent `try_copy_to_r(..)` instead.
 
 `select_rows(&[usize])` (0-based row indices, in output order; also what
 `group_by` sub-frames are cut with) takes a row of every column, as
