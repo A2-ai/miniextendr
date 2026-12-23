@@ -364,6 +364,31 @@ data frame fits a three-row frame regardless of its number of columns. A
 length-one vector fits a one-row frame. A mismatch raises an error naming the
 column and reporting both row counts.
 
+### Selecting and filtering rows
+
+`filter_rows` scans a native or nullable key column once to determine which
+rows to keep. The closure can borrow local data. It runs during the call, not
+when R reads the result. Missing values go to the closure, not automatically
+into or out of the result.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrame, SexpError};
+
+fn above(df: &DataFrame, cutoff: f64) -> Result<DataFrame, SexpError> {
+    df.filter_rows("score", |v: &Option<f64>| v.is_some_and(|x| x > cutoff))
+}
+```
+
+Both row operations fix the output order and length up front. Nonempty
+columns are ALTREP views, not detached copies. Each keeps its source column
+alive, which for a projected field can retain the underlying Rust rows.
+A contiguous selection stores a range. Otherwise columns share one vector of
+positions, including nested frames and every slice of an array column. Row
+names and axis labels are selected immediately. Reading a value later can
+run its provider again, including on the key column. To release the source
+of a native column, take an independent `try_copy_to_r(..)` instead.
+
 `select_rows(&[usize])` (0-based row indices, in output order; also what
 `group_by` sub-frames are cut with) takes a row of every column, as
 `df[idx, , drop = FALSE]` does. A matrix column (`I(matrix(...))`) is subset

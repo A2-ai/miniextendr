@@ -242,3 +242,11 @@ test_that("independent RVector list children use pooled rather than stack roots"
   x <- as.list(seq_len(5000L))
   expect_equal(fits_headroom(function() miniextendr:::rvector_children(x)), length(x))
 })
+
+test_that("selecting thousands of columns uses bounded protect headroom", {
+  df <- structure(rep(list(c(1, 2, 3)), 5000L), names = paste0("x", 1:5000),
+                  class = "data.frame", row.names = c(NA_integer_, -3L))
+  idx <- c(3L, 1L, 3L)
+  out <- fits_headroom(function() miniextendr:::dataframe_select_rows(df, idx))
+  expect_identical(out[[5000]], c(3, 1, 3))
+})
