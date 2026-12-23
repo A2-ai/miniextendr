@@ -190,6 +190,23 @@ test_that("lazy maps preserve source conditions on scalar and region reads", {
   }
 })
 
+test_that("a failing provider in a fused nullable chain keeps its condition and releases the readers", {
+  for (read in list(function(x) miniextendr:::rvector_read(x, 7L),
+                    function(x) miniextendr:::rvector_copy(x, 5L, 10L))) {
+    source <- miniextendr:::rarray_region_matrix(FALSE, TRUE)
+    scaled <- miniextendr:::rvector_map(source, 2)
+    paired <- miniextendr:::rvector_nullable_sum(rep(1, 10), scaled)
+    result <- miniextendr:::rvector_nullable_sqrt(paired)
+    err <- tryCatch(read(result), error = identity)
+    expect_s3_class(err, "matrix_provider_error")
+    expect_identical(err$offset, 7L)
+    gc()
+    expect_identical(miniextendr:::rvector_copy(result, 5L, 10L), sqrt(1 + 2 * (5:9)))
+    expect_identical(scaled[[8L]], 14)
+    expect_identical(paired[[8L]], 15)
+  }
+})
+
 test_that("mutable slices cannot alias a still-lazy map's source", {
   source <- c(1, 2)
   first <- miniextendr:::rvector_map(source, 3)

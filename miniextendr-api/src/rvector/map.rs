@@ -1,6 +1,6 @@
 //! One ALTREP class per output family. The function is erased once at construction,
 //! not per element, and never holds the input root: R traces the source sidecar.
-use super::{BLOCK, RVector, RVectorElement, copy_range};
+use super::{BLOCK, ElementErrors, RVector, RVectorElement, copy_range};
 use crate::altrep::RegisterAltrep;
 use crate::altrep_data::AltrepRead;
 use crate::altrep_data::{
@@ -8,6 +8,7 @@ use crate::altrep_data::{
 };
 use crate::externalptr::Sidecar;
 use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
+use std::any::{Any, TypeId};
 use std::rc::Rc;
 
 impl<T: MapInput> RVector<T> {
@@ -26,6 +27,8 @@ impl<T: MapInput> RVector<T> {
     /// }
     /// ```
     ///
+    /// Consecutive maps can run in a single ALTREP read. Intermediate
+    /// handles remain valid; materializing one makes its buffer authoritative.
     /// Keep captures to owned Rust data: R cannot trace a captured Rust root.
     /// Serialization writes the values, not the closure.
     ///
@@ -40,12 +43,7 @@ impl<T: MapInput> RVector<T> {
         // private callback reads it, through the R-traced sidecar.
         unsafe {
             U::mapped(self.as_sexp(), self.len(), move |x, start, dst| {
-                let mut slots = dst.iter_mut();
-                Source(x).visit::<T>(start, slots.len(), |_, block| {
-                    for (&value, slot) in block.iter().zip(&mut slots) {
-                        *slot = U::encode(f(value));
-                    }
-                });
+                Source(x).apply::<T, U>(start, dst, &f);
             })
         }
     }
@@ -96,29 +94,32 @@ impl<T: MapInput> RVector<T> {
                 ));
             } else if left_scalar {
                 let a = x.one(0);
-                y.visit::<V>(start, dst.len(), |offset, block| {
-                    for (&b, slot) in block.iter().zip(&mut dst[offset..]) {
-                        *slot = U::encode(f(a, b));
-                    }
-                });
+                y.apply::<V, U>(start, dst, |b| f(a, b));
             } else if right_scalar {
                 let b = y.one(0);
-                x.visit::<T>(start, dst.len(), |offset, block| {
-                    for (&a, slot) in block.iter().zip(&mut dst[offset..]) {
-                        *slot = U::encode(f(a, b));
-                    }
-                });
+                x.apply::<T, U>(start, dst, |a| f(a, b));
             } else {
-                let mut rhs = [V::EMPTY; BLOCK];
-                x.visit::<T>(start, dst.len(), |offset, block| {
-                    // SAFETY: both sources have the admitted length. The
-                    // first visit bounds each chunk by BLOCK; rhs is private.
-                    unsafe { V::fill(y.0, start + offset, &mut rhs[..block.len()]) }
-                        .unwrap_or_else(|e| panic!("{e}"));
-                    for ((&a, &b), slot) in block.iter().zip(&rhs).zip(&mut dst[offset..]) {
-                        *slot = U::encode(f(a, b));
+                let mut lhs = [T::Raw::R_NA; BLOCK];
+                let mut rhs = [V::Raw::R_NA; BLOCK];
+                for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
+                    let offset = start + chunk * BLOCK;
+                    x.read_block::<T>(offset, &mut lhs[..out.len()]);
+                    y.read_block::<V>(offset, &mut rhs[..out.len()]);
+                    let mut errors = ElementErrors::default();
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        match (T::decode(lhs[i]), V::decode(rhs[i])) {
+                            (Ok(a), Ok(b)) => *slot = U::encode(f(a, b)),
+                            (a, b) => {
+                                for e in [a.err(), b.err()].into_iter().flatten() {
+                                    errors.push(offset + i, e);
+                                }
+                            }
+                        }
                     }
-                });
+                    errors
+                        .into_result((), "element")
+                        .unwrap_or_else(|e| panic!("{e}"));
+                }
             }
         };
         // SAFETY: pair stays rooted until the sidecar adopts it; the private
@@ -135,17 +136,22 @@ impl<T: RVectorElement + Input> MapInput for T {}
 
 // A reader interprets slots, never an R buffer as an array of Rust Options.
 pub trait Input: Copy {
-    const EMPTY: Self;
+    type Raw: RNativeType;
+    fn decode(slot: Self::Raw) -> Result<Self, SexpError>;
+
     /// # Safety
     /// The source is rooted, checked for Self and the range was admitted.
     /// The private destination holds at most BLOCK elements.
-    unsafe fn fill(source: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError>;
+    unsafe fn fill(source: SEXP, start: usize, dst: &mut [Self::Raw]) -> Result<(), SexpError> {
+        unsafe { copy_range(source, start, dst.as_mut_ptr(), dst.len()) }
+    }
 }
 
 impl<T: RNativeType> Input for T {
-    const EMPTY: Self = T::R_NA;
-    unsafe fn fill(source: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError> {
-        unsafe { copy_range(source, start, dst.as_mut_ptr(), dst.len()) }
+    type Raw = T;
+    #[inline]
+    fn decode(slot: T) -> Result<Self, SexpError> {
+        Ok(slot)
     }
 }
 
@@ -192,19 +198,78 @@ impl Source {
         .unwrap_or_else(|e| panic!("element {}: {e}", i + 1))
     }
 
-    fn visit<T: MapInput>(&self, start: usize, n: usize, mut visit: impl FnMut(usize, &[T])) {
-        if n == 1 {
-            visit(0, &[self.one(start)]);
-            return;
+    // Resolve the producer on each read. A writable pointer obtained even
+    // *after* composition makes that layer's R buffer authoritative. Never
+    // assume matching SEXPTYPE implies a compatible Rust slot (newtypes).
+    fn fill_map<S: RNativeType>(&self, start: usize, dst: &mut [S]) -> bool {
+        // SAFETY: the enclosing reader roots the intermediate and the call
+        // stays inside its checked borrow, including reentrant callbacks.
+        unsafe {
+            with_map(self.0, |source, producer| {
+                let Some(fill) = producer.downcast_ref::<Rc<Fill<S>>>() else {
+                    return false;
+                };
+                fill(source, start, dst);
+                true
+            })
         }
-        let mut slots = [T::EMPTY; BLOCK];
-        for offset in (0..n).step_by(BLOCK) {
-            let block = &mut slots[..BLOCK.min(n - offset)];
-            // SAFETY: the owner roots and types the source. Only read the
-            // requested range and never hold a pointer to R storage across f.
-            unsafe { T::fill(self.0, start + offset, block) }.unwrap_or_else(|e| panic!("{e}"));
-            visit(offset, block);
+        .unwrap_or(false)
+    }
+
+    fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
+        if !self.fill_map(start, dst) {
+            // SAFETY: the owner roots and types the source. Read only the
+            // requested range and never borrow R storage across user code.
+            unsafe { T::fill(self.0, start, dst) }.unwrap_or_else(|e| panic!("{e}"));
         }
+    }
+
+    fn apply<T: MapInput, U: MapOutput>(
+        &self,
+        start: usize,
+        dst: &mut [U::Slot],
+        f: impl Fn(T) -> U,
+    ) {
+        // A matching producer writes the exact intermediate R slots straight
+        // into our destination. Decode them in place: a native NA, e.g., must
+        // become None when the next map reads it as an optional element.
+        let same = TypeId::of::<T::Raw>() == TypeId::of::<U::Slot>();
+        let mut errors = ElementErrors::default();
+        let mut transform = |i, raw, slot: &mut U::Slot| match T::decode(raw) {
+            Ok(v) => *slot = U::encode(f(v)),
+            Err(e) => errors.push(start + i, e),
+        };
+        if same && self.fill_map(start, dst) {
+            for (i, slot) in dst.iter_mut().enumerate() {
+                // Monomorphization folds the exact-type check. No bit casts
+                // between same-sized but differently interpreted R types.
+                let raw = *(&*slot as &dyn Any).downcast_ref::<T::Raw>().unwrap();
+                transform(i, raw, slot);
+            }
+        } else if dst.len() == 1 {
+            dst[0] = U::encode(f(self.one(start)));
+        } else {
+            let mut raw = [T::Raw::R_NA; BLOCK];
+            for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
+                let offset = chunk * BLOCK;
+                let input = &mut raw[..out.len()];
+                // Matching slots already tried the producer above. A type
+                // change can still fill a bounded input block directly.
+                if same {
+                    // SAFETY: rooted, admitted source; private bounded block.
+                    unsafe { T::fill(self.0, start + offset, input) }
+                        .unwrap_or_else(|e| panic!("{e}"));
+                } else {
+                    self.read_block::<T>(start + offset, input);
+                }
+                for (i, (&value, slot)) in input.iter().zip(out).enumerate() {
+                    transform(offset + i, value, slot);
+                }
+            }
+        }
+        errors
+            .into_result((), "element")
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -227,18 +292,23 @@ type Fill<U> = dyn Fn(SEXP, usize, &mut [U]);
 
 macro_rules! mapped {
     ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty, $($result:ty => $encode:expr),+;)+) => {
-        /// The dependency of an unmaterialized map for mutable-slice preflight.
-        /// The caller roots `x` and must keep it rooted through the walk.
-        pub(crate) unsafe fn map_source(x: SEXP) -> Option<SEXP> {
+        // A map reads its source only until it has a cache. Borrow preflight
+        // and fused evaluation must follow exactly the same edges.
+        // SAFETY: the caller roots x throughout the visit and while using
+        // any returned sidecar. Never retain a reference to the producer.
+        pub(crate) unsafe fn with_map<R>(x: SEXP, visit: impl FnOnce(SEXP, &dyn Any) -> R) -> Option<R> {
             if !x.is_altrep() { return None; }
             $(
-                // Check the class before interpreting either private slot. A
-                // materialized map reads only its own buffer, already checked.
                 if x.type_of() == <$out as RNativeType>::SEXP_TYPE
                     && unsafe { $class::get_or_init_class().inherits(x) }
                     && unsafe { x.altrep_data2_raw_unchecked() }.is_nil()
                 {
-                    return Some(unsafe { $class::with_reader(x, |view| $class::source(&view.owner).0) });
+                    // SAFETY: class identity establishes the private owner
+                    // type. Rooting it can run finalizers; recheck the cache.
+                    return unsafe { $class::with_reader(x, |view| {
+                        if !x.altrep_data2_raw_unchecked().is_nil() { return None; }
+                        Some(visit($class::source(&view.owner).0, &view.owner.fill))
+                    }) };
                 }
             )+
             None
@@ -250,7 +320,7 @@ macro_rules! mapped {
             #[r_data(ref)]
             source: Sidecar<Source>,
             len: usize,
-            fill: Rc<Fill<$slot>>,
+            fill: Rc<Fill<$out>>,
         }
 
         impl AltrepLen for $reader<'_> {
@@ -261,14 +331,18 @@ macro_rules! mapped {
 
         impl $data for $reader<'_> {
             fn elt(&self, i: usize) -> $elt {
-                let mut value = [<$slot as RNativeType>::R_NA];
+                let mut value = [<$out as RNativeType>::R_NA];
                 (self.owner.fill)($class::source(&self.owner).0, i, &mut value);
                 <$elt>::from(value[0])
             }
             fn get_region(&self, start: usize, len: usize, buf: &mut [$slot]) -> usize {
                 let n = len.min(buf.len()).min(self.owner.len.saturating_sub(start));
                 if n != 0 {
-                    (self.owner.fill)($class::source(&self.owner).0, start, &mut buf[..n]);
+                    // The logical ABI takes i32, while map slots use its
+                    // repr(transparent) RLogical wrapper (all bits valid).
+                    // All other families use identical types on both sides.
+                    let slots = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<$out>(), n) };
+                    (self.owner.fill)($class::source(&self.owner).0, start, slots);
                 }
                 n
             }
@@ -277,9 +351,9 @@ macro_rules! mapped {
         $(
         impl MapOutput for $result {}
         impl Family for $result {
-            type Slot = $slot;
-            fn encode(value: Self) -> $slot { ($encode)(value) }
-            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fn(SEXP, usize, &mut [$slot]) + 'static) -> RVector<Self> {
+            type Slot = $out;
+            fn encode(value: Self) -> $out { ($encode)(value) }
+            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fn(SEXP, usize, &mut [$out]) + 'static) -> RVector<Self> {
                 let mapped = $class {
                     source: Sidecar::new(Source(source)),
                     len,
@@ -309,7 +383,7 @@ mapped! {
         Rcomplex => std::convert::identity,
         Option<Rcomplex> => |v: Option<Rcomplex>| v.unwrap_or(Rcomplex::R_NA);
     MappedLogical, LogicalReader, AltrepLogical, AltLogicalData, RLogical, Logical, i32,
-        RLogical => RLogical::to_i32,
-        Option<RLogical> => |v: Option<RLogical>| v.unwrap_or(RLogical::NA).to_i32(),
-        Option<bool> => |v: Option<bool>| v.map_or(RLogical::NA, RLogical::from).to_i32();
+        RLogical => std::convert::identity,
+        Option<RLogical> => |v: Option<RLogical>| v.unwrap_or(RLogical::NA),
+        Option<bool> => |v: Option<bool>| v.map_or(RLogical::NA, RLogical::from);
 }
