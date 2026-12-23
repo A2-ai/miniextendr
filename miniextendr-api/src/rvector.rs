@@ -3,7 +3,7 @@
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
 mod map;
-pub(crate) use map::map_source;
+pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
 
 use std::{
@@ -511,16 +511,9 @@ macro_rules! optional_native {
     ($($t:ty => $some:ty, $decode:expr $(, $check:expr)?;)*) => {$(
 
         impl map::Input for Option<$some> {
-            const EMPTY: Self = None;
-            unsafe fn fill(x: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError> {
-                // The destination is bounded to one native read block.
-                for_each_block::<$t>(x, start..start + dst.len(), |slots| {
-                    for (value, &slot) in dst.iter_mut().zip(slots) {
-                        *value = ($decode)(slot);
-                    }
-                    Ok(())
-                })
-            }
+            type Raw = $t;
+            #[inline]
+            fn decode(slot: $t) -> Result<Self, SexpError> { Ok(($decode)(slot)) }
         }
         unsafe impl RVectorElement for Option<$some> {
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
@@ -541,27 +534,23 @@ optional_native!(
 );
 
 impl map::Input for Option<i32> {
-    const EMPTY: Self = None;
-    unsafe fn fill(x: SEXP, start: usize, dst: &mut [Self]) -> Result<(), SexpError> {
-        let range = start..start + dst.len();
+    type Raw = f64;
+    fn decode(slot: f64) -> Result<Self, SexpError> {
+        narrow(slot)
+    }
+
+    unsafe fn fill(x: SEXP, start: usize, dst: &mut [f64]) -> Result<(), SexpError> {
+        // Unlike the other inputs there are two possible R storage types.
+        // Normalize integer NA before widening. Never read an INTSXP as f64.
         if x.type_of() == SEXPTYPE::INTSXP {
-            return for_each_block::<i32>(x, range, |slots| {
+            return for_each_block::<i32>(x, start..start + dst.len(), |slots| {
                 for (value, &n) in dst.iter_mut().zip(slots) {
-                    *value = (!n.is_na()).then_some(n);
+                    *value = if n.is_na() { f64::R_NA } else { f64::from(n) };
                 }
                 Ok(())
             });
         }
-        for_each_block::<f64>(x, range, |slots| {
-            let mut errors = ElementErrors::default();
-            for (index, (value, &n)) in dst.iter_mut().zip(slots).enumerate() {
-                match narrow(n) {
-                    Ok(v) => *value = v,
-                    Err(e) => errors.push(start + index, e),
-                }
-            }
-            errors.into_result((), "element")
-        })
+        unsafe { copy_range(x, start, dst.as_mut_ptr(), dst.len()) }
     }
 }
 
