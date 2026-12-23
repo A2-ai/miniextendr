@@ -3,8 +3,10 @@
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
 mod map;
+mod selection;
 pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
+pub(crate) use selection::Rows;
 
 use std::{
     marker::PhantomData,

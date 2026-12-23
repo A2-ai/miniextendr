@@ -178,10 +178,10 @@ pub trait Family: Sized {
 // ALTREP buffer, whereas this internal slot is already typed by the map's
 // constructor and rooted by the reader. Never return it to package code.
 #[derive(Clone)]
-struct Source(SEXP);
+pub(super) struct Source(pub(super) SEXP);
 
 impl Source {
-    fn one<T: MapInput>(&self, i: usize) -> T {
+    pub(super) fn one<T: MapInput>(&self, i: usize) -> T {
         let x = self.0;
         let read = || {
             assert!(i < x.len(), "vector shortened after admission");
@@ -216,7 +216,7 @@ impl Source {
         .unwrap_or(false)
     }
 
-    fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
+    pub(super) fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
         if !self.fill_map(start, dst) {
             // SAFETY: the owner roots and types the source. Read only the
             // requested range and never borrow R storage across user code.

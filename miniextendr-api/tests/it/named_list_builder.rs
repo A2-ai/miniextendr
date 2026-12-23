@@ -547,3 +547,44 @@ fn serde_dispatch_result_can_be_held_before_into_r() {
         });
     });
 }
+
+#[test]
+fn selected_transient_pointers_survive_gc_and_private_materialization() {
+    use miniextendr_api::{RObject, RVector};
+    r_test_utils::with_r_thread(|| {
+        with_gctorture(|| unsafe {
+            let strings = RVector::<String>::try_from_sexp(
+                crate::rooted_strings::TransientStrings.into_sexp(),
+            )
+            .unwrap()
+            .select(&[0, 0])
+            .unwrap();
+            let list =
+                RVector::<RObject>::try_from_sexp(crate::rooted_lists::TransientList.into_sexp())
+                    .unwrap()
+                    .select(&[0, 0])
+                    .unwrap();
+            let child = list.get(0).unwrap();
+            assert!(strings.get(0).unwrap().starts_with("borrowed-"));
+            let _ = sys::DATAPTR_RO(strings.as_sexp());
+            let _ = sys::DATAPTR_RO(list.as_sexp());
+            let cached = strings.as_sexp().string_elt(1);
+            allocation_burst();
+            assert_eq!(strings.as_sexp().string_elt(1), cached);
+            assert_eq!(
+                list.get(1)
+                    .unwrap()
+                    .vector::<i32>()
+                    .unwrap()
+                    .try_to_vec()
+                    .unwrap(),
+                [0, 10]
+            );
+            drop(list);
+            assert_eq!(
+                child.vector::<i32>().unwrap().try_to_vec().unwrap(),
+                [0, 10]
+            );
+        });
+    });
+}

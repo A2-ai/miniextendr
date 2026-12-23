@@ -200,8 +200,8 @@ pub use crate::dataframe::ColumnSource;
 /// - anything else → VECSXP (R_NilValue fill)
 ///
 /// Contiguous primitive columns (real/integer/logical/raw/complex) scatter as a
-/// flat slice write via `scatter_native` — the NA-filled inverse of
-/// `gather_native`. String and list columns stay element-by-element because
+/// flat slice write via `scatter_native`.
+/// String and list columns stay element-by-element because
 /// they are write-barriered arrays of `SEXP` pointers, not flat buffers.
 ///
 /// When the output type mirrors the input, the column keeps every attribute
@@ -268,7 +268,7 @@ pub unsafe fn scatter_column(
 /// `j`-th source value at row `present_idx[j]` and the per-type NA sentinel
 /// ([`RNativeType::R_NA`]) at every absent row.
 ///
-/// The sparse-placing inverse of [`gather_native`]. Generic over the R element
+/// Place dense values in a sparse column. Generic over the R element
 /// type: `f64`/`i32`/`RLogical`/`u8`/`Rcomplex` each resolve to the correct
 /// storage via their `RNativeType` impl, so the whole copy is a flat slice write
 /// with no per-element FFI call. Raw (`u8`) has no R NA, so absent positions
@@ -303,100 +303,6 @@ unsafe fn scatter_native<T: RNativeType + Copy>(
     }
 }
 
-/// Gather the rows at `idx` (0-based, in order) from a contiguous primitive
-/// column into a fresh dense vector, where `out[j] = src[idx[j]]`.
-///
-/// Generic over the R element type: `f64`/`i32`/`RLogical`/`u8`/`Rcomplex` each
-/// resolve to the correct `REAL`/`INTEGER`/`LOGICAL`/`RAW`/`COMPLEX` storage via
-/// their `RNativeType` impl, so the copy is a plain slice gather with no
-/// per-element FFI call.
-///
-/// # Safety
-///
-/// R main thread; `src` must be a `T::SEXP_TYPE` vector and every index in `idx`
-/// must be `< xlength(src)`. The returned SEXP is unprotected (see
-/// [`gather_column`]). No allocation occurs between allocating `out` and filling
-/// it, so `out` cannot be reaped mid-gather.
-#[inline]
-unsafe fn gather_native<T: RNativeType + Copy>(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
-    unsafe {
-        use crate::SexpExt as _;
-        let src_vals: &[T] = src.as_slice::<T>();
-        let (out, slots) = crate::into_r::alloc_r_vector::<T>(idx.len());
-        for (slot, &row_i) in slots.iter_mut().zip(idx) {
-            slot.write(src_vals[row_i]);
-        }
-        out
-    }
-}
-
-/// Gather the elements at `idx` (0-based, in order) out of a typed vector SEXP
-/// into a new dense SEXP of length `idx.len()`, where `out[j] = src[idx[j]]`.
-///
-/// The selecting inverse of [`scatter_column`]: where `scatter_column` places a
-/// dense column's values at sparse positions, `gather_column` pulls a dense
-/// subset out of a vector by element index. An element is a row only for a
-/// plain vector or list column: `DataFrame::select_rows` expands a row index to
-/// the element indices of every matrix column and recurses into data.frame
-/// columns before calling this.
-///
-/// Contiguous primitive columns (real/integer/logical/raw/complex) are copied as
-/// a slice gather via `gather_native`; string and list columns are copied
-/// element-by-element because they are write-barriered arrays of `SEXP` pointers,
-/// not flat buffers. The output type mirrors the input; any other type falls back
-/// to a logical `NA` column (normal `data.frame` columns never reach it).
-///
-/// Column attributes (`class`, `levels`, `tzone`, element `names`, …) are **not**
-/// copied — the caller restores them after rooting the gathered column
-/// (`DataFrame::select_rows` uses [`SexpExt::copy_most_attrib`](crate::SexpExt::copy_most_attrib)
-/// plus a names gather).
-///
-/// # Safety
-///
-/// Must be called on the R main thread. `src` must be a valid SEXP and every
-/// index in `idx` must be `< xlength(src)`. The returned SEXP is unprotected;
-/// the caller must root it (e.g. via `SET_VECTOR_ELT` into a protected list)
-/// before performing any allocation.
-pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
-    // SAFETY: caller guarantees R main thread, a valid `src`, and in-range indices.
-    #[allow(unused_unsafe)]
-    unsafe {
-        use crate::{RLogical, Rcomplex, SEXPTYPE, SexpExt as _};
-
-        match src.type_of() {
-            SEXPTYPE::REALSXP => gather_native::<f64>(src, idx),
-            SEXPTYPE::INTSXP => gather_native::<i32>(src, idx),
-            SEXPTYPE::LGLSXP => gather_native::<RLogical>(src, idx),
-            SEXPTYPE::RAWSXP => gather_native::<u8>(src, idx),
-            SEXPTYPE::CPLXSXP => gather_native::<Rcomplex>(src, idx),
-            ty @ (SEXPTYPE::STRSXP | SEXPTYPE::VECSXP) => {
-                // Both ALTSTRING and ALTLIST can allocate on every read.
-                // A slice of usize takes at least one byte per element, so
-                // its length fits in isize. Source indices fit by contract.
-                let len = isize::try_from(idx.len()).expect("slice length fits isize");
-                let out = crate::OwnedProtect::new(crate::sys::Rf_allocVector(ty, len));
-                if ty == SEXPTYPE::STRSXP {
-                    for (j, &row_i) in (0..len).zip(idx) {
-                        out.set_string_elt(j, src.string_elt(row_i as isize));
-                    }
-                } else {
-                    for (j, &row_i) in (0..len).zip(idx) {
-                        out.set_vector_elt(j, src.vector_elt(row_i as isize));
-                    }
-                }
-                *out
-            }
-            _ => {
-                // Unknown SEXPTYPE: fall back to a logical NA column of the right length.
-                let (out, slots) = crate::into_r::alloc_r_vector::<RLogical>(idx.len());
-                for slot in slots.iter_mut() {
-                    slot.write(RLogical::NA);
-                }
-                out
-            }
-        }
-    }
-}
 // endregion
 
 /// Wrap a value and convert it to an R external pointer when returned from Rust.

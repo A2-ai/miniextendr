@@ -7743,3 +7743,40 @@ pub fn gc_stress_nullable_map() {
     assert_eq!(result.get(0).unwrap(), Some(i32::MIN));
     assert_eq!(result.try_to_vec().unwrap(), [Some(i32::MIN), None, None]);
 }
+
+/// Filter once, then read selected columns after dropping the original frame.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn gc_stress_row_selection() {
+    use miniextendr_api::{NamedListBuilder, RObject, RVector};
+    let mut columns = NamedListBuilder::new();
+    columns.push("id", (0..8).collect::<Vec<i32>>());
+    columns.push(
+        "label",
+        miniextendr_api::Altrep((0..8).map(|i| format!("row{i}")).collect::<Vec<_>>()),
+    );
+    columns.push("items", GcTransientBorrowList);
+    let frame = columns.into_data_frame().unwrap();
+    let selected = frame.filter_rows("id", |v: &i32| v % 2 == 1).unwrap();
+    drop(frame);
+    let ids: RVector<i32> = selected.column("id").unwrap().unwrap();
+    let labels: RVector<String> = selected.column("label").unwrap().unwrap();
+    let items: RVector<RObject> = selected.column("items").unwrap().unwrap();
+    drop(selected);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(ids.try_to_vec().unwrap(), [1, 3, 5, 7]);
+    assert_eq!(
+        labels.try_to_vec().unwrap(),
+        ["row1", "row3", "row5", "row7"]
+    );
+    assert_eq!(
+        items
+            .get(2)
+            .unwrap()
+            .vector::<i32>()
+            .unwrap()
+            .try_to_vec()
+            .unwrap(),
+        [5; 3]
+    );
+}

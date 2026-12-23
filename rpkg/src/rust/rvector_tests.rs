@@ -189,3 +189,17 @@ pub fn robject_beside_slice(y: &mut [f64], x: RObject) -> Result<usize, SexpErro
     }
     Ok(x.vector::<RObject>()?.len())
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_positive(x: RVector<Option<f64>>) -> Result<RVector<Option<f64>>, SexpError> {
+    x.filter(|v| v.is_some_and(|value| value > 0.0))
+}
+
+#[miniextendr(noexport)]
+pub fn dataframe_positive(
+    df: miniextendr_api::DataFrame,
+) -> Result<miniextendr_api::DataFrame, SexpError> {
+    df.filter_rows("score", |v: &Option<f64>| {
+        v.is_some_and(|value| value > 0.0)
+    })
+}
