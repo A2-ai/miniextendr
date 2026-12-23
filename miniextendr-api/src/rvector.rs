@@ -327,6 +327,7 @@ impl<T: RVectorElement> RVector<T> {
                 };
             }
             owner!(Vec<T>);
+            owner!(crate::altrep_data::BudgetedVec<T>);
             owner!(Box<[T]>);
             owner!(Rc<[T]>);
             owner!(Arc<[T]>);

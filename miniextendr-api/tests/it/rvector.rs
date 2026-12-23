@@ -1458,13 +1458,22 @@ fn native_return_policy_transfers_the_original_allocation_only_at_the_boundary()
             ($value:expr) => {{
                 let values = vec![$value; 8];
                 let bytes = std::mem::size_of_val(values.as_slice());
-                assert!(!values.clone().__mx_return(bytes + 1).unwrap().is_altrep());
+                assert!(
+                    !values
+                        .clone()
+                        .__mx_return(bytes + 1, None)
+                        .unwrap()
+                        .is_altrep()
+                );
                 assert!(!values.clone().into_sexp().is_altrep());
-                let original = values.as_ptr();
-                let result = OwnedProtect::new(values.__mx_return(bytes).unwrap());
-                assert!(result.get().is_altrep());
-                sys::R_gc();
-                assert_eq!(sys::DATAPTR_RO(result.get()), original.cast());
+                for budget in [None, Some(1024)] {
+                    let values = values.clone();
+                    let original = values.as_ptr();
+                    let result = OwnedProtect::new(values.__mx_return(bytes, budget).unwrap());
+                    assert!(result.get().is_altrep());
+                    sys::R_gc();
+                    assert_eq!(sys::DATAPTR_RO(result.get()), original.cast());
+                }
             }};
         }
         transfer!(i32::MIN);
@@ -1475,17 +1484,73 @@ fn native_return_policy_transfers_the_original_allocation_only_at_the_boundary()
 
         let mut workspace = Vec::with_capacity(65);
         workspace.resize(32, 7_i32);
-        assert!(!workspace.__mx_return(128).unwrap().is_altrep());
-        assert!(!vec![true; 12].__mx_return(1).unwrap().is_altrep());
-        assert!(![1_i32, 2].as_slice().__mx_return(1).unwrap().is_altrep());
-        assert!(!vec![Some(i32::MIN)].__mx_return(1).unwrap().is_altrep());
-        assert!(None::<Vec<i32>>.__mx_return(1).unwrap().is_nil());
+        assert!(!workspace.__mx_return(128, None).unwrap().is_altrep());
+        assert!(!vec![true; 12].__mx_return(1, None).unwrap().is_altrep());
+        assert!(
+            ![1_i32, 2]
+                .as_slice()
+                .__mx_return(1, None)
+                .unwrap()
+                .is_altrep()
+        );
+        assert!(
+            !vec![Some(i32::MIN)]
+                .__mx_return(1, None)
+                .unwrap()
+                .is_altrep()
+        );
+        assert!(None::<Vec<i32>>.__mx_return(1, None).unwrap().is_nil());
         let values = vec![3.0_f64; 16].into_boxed_slice();
         let ptr = values.as_ptr();
         let wrapped = Ok::<_, String>(miniextendr_api::Nullable(Some(values)));
-        let result = OwnedProtect::new(wrapped.__mx_return(128).unwrap());
+        let result = OwnedProtect::new(wrapped.__mx_return(128, None).unwrap());
         assert!(result.get().is_altrep());
         let v = RVector::<f64>::try_from_sexp(result.get()).unwrap();
         assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+    });
+}
+
+#[test]
+fn native_return_policy_charges_capacity_until_the_last_owner_is_collected() {
+    r_test_utils::with_r_thread(|| unsafe {
+        sys::R_gc();
+        let mut values = Vec::with_capacity(16);
+        values.resize(10, 4_i32);
+        let address = values.as_ptr();
+        let budget = Some(64);
+        let v = RVector::<i32>::try_from_sexp(values.__mx_return(40, budget).unwrap()).unwrap();
+        assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), address);
+        let alias = v.clone();
+        drop(v);
+        sys::R_gc();
+        // 40 live bytes, but 64 reserved; even one other byte must copy.
+        for _ in 0..2 {
+            let x = vec![42_u8].__mx_return(1, budget).unwrap();
+            assert!(!x.is_altrep());
+            assert_eq!(u8::elt(x, 0), 42);
+        }
+        assert!(Altrep(vec![0_i32; 32]).into_sexp().is_altrep());
+        let copied = OwnedProtect::new(sys::Rf_duplicate(alias.as_sexp()));
+        *i32::dataptr_mut(alias.as_sexp()) = 8;
+        assert_eq!(
+            alias
+                .try_with_slice(|s| {
+                    assert_ne!(s.as_ptr(), address);
+                    s[0]
+                })
+                .unwrap(),
+            8
+        );
+        assert_eq!(i32::elt(copied.get(), 0), 4);
+        drop(alias);
+        sys::R_gc();
+        // The independent R copy still lives. It doesn't retain the original.
+        let wrapped = Ok::<_, String>(miniextendr_api::Nullable(Some(
+            vec![2.0_f64; 8].into_boxed_slice(),
+        )));
+        let second = OwnedProtect::new(wrapped.__mx_return(64, budget).unwrap());
+        assert!(second.get().is_altrep());
+        assert!(!vec![0_i32; 1].__mx_return(1, budget).unwrap().is_altrep());
+        assert_eq!(f64::elt(second.get(), 7), 2.0);
     });
 }

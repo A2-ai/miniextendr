@@ -2,6 +2,7 @@
 //! Compact ranges need a reader even in a session that never constructs one.
 
 use crate::altrep::RegisterAltrep;
+use crate::altrep_data::BudgetedVec;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -30,16 +31,21 @@ macro_rules! builtin {
     };
 }
 
-builtin!(Vec<i32>, "Vec_i32", impl_altinteger_from_data, dataptr);
-builtin!(Vec<f64>, "Vec_f64", impl_altreal_from_data, dataptr);
-builtin!(
-    Vec<crate::RLogical>,
-    "Vec_RLogical",
-    impl_altlogical_from_data,
-    dataptr
-);
+// Each native family has identical vector callbacks, but a separate data1
+// type for owners which give the capacity reservation back on drop.
+macro_rules! native_vec {
+    ($elem:ty, $name:literal, $family:ident) => {
+        builtin!(Vec<$elem>, $name, $family, dataptr);
+        crate::$family!(BudgetedVec<$elem>, dataptr);
+        impl_register_altrep_builtin!(BudgetedVec<$elem>, concat!("Budgeted", $name));
+    };
+}
+native_vec!(i32, "Vec_i32", impl_altinteger_from_data);
+native_vec!(f64, "Vec_f64", impl_altreal_from_data);
+native_vec!(crate::RLogical, "Vec_RLogical", impl_altlogical_from_data);
+native_vec!(crate::Rcomplex, "Vec_Rcomplex", impl_altcomplex_from_data);
+native_vec!(u8, "Vec_u8", impl_altraw_from_data);
 builtin!(Vec<bool>, "Vec_bool", impl_altlogical_from_data);
-builtin!(Vec<u8>, "Vec_u8", impl_altraw_from_data, dataptr);
 builtin!(Vec<String>, "Vec_String", impl_altstring_from_data);
 builtin!(
     Vec<Option<String>>,
@@ -55,12 +61,6 @@ builtin!(
     Vec<Option<Cow<'static, str>>>,
     "Vec_Option_Cow_str",
     impl_altstring_from_data
-);
-builtin!(
-    Vec<crate::Rcomplex>,
-    "Vec_Rcomplex",
-    impl_altcomplex_from_data,
-    dataptr
 );
 builtin!(Box<[i32]>, "Box_i32", impl_altinteger_from_data, dataptr);
 builtin!(Box<[f64]>, "Box_f64", impl_altreal_from_data, dataptr);

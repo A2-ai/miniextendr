@@ -33,3 +33,25 @@ test_that("an optional native return transfers its owner under forced collection
   expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
   expect_identical(x[[32768L]], 32767L)
 })
+
+test_that("the transfer budget follows owners, not R bindings or element types", {
+  alt <- miniextendr:::unsafe_C_altrep_sexp_is_altrep
+  scale <- miniextendr:::stem_scale
+  gc()
+  # Four 8 MiB allocations fill this package's 32 MiB budget exactly.
+  source <- rep(1.5, 1048576L)
+  held <- lapply(1:4, function(i) scale(source, as.double(i)))
+  expect_true(all(vapply(held, alt, logical(1))))
+  alias <- held[[4L]]
+  held[[4L]] <- NULL
+  gc()
+  ints <- rep(42L, 32768L)
+  fallback <- box_slice_i32_roundtrip(ints)
+  expect_false(alt(fallback))
+  expect_identical(fallback, ints)
+  expect_identical(alias[[1L]], 6)
+  alias <- NULL
+  gc()
+  expect_true(alt(box_slice_i32_roundtrip(ints)))
+  expect_identical(held[[2L]][[1L]], 3)
+})

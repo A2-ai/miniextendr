@@ -358,3 +358,22 @@ fn native_return_threshold_is_an_opt_in_byte_count() {
             .contains("more than once")
     );
 }
+
+#[test]
+fn native_return_budget_requires_a_reachable_threshold() {
+    let read = |keys: &str| parse_crate_config(&format!("[package.metadata.miniextendr]\n{keys}"));
+    assert_eq!(
+        read("altrep_budget_bytes = 1_024\naltrep_min_bytes = 1024")
+            .unwrap()
+            .altrep_budget_bytes,
+        Some(1024)
+    );
+    for invalid in [
+        "altrep_budget_bytes = 4",
+        "altrep_min_bytes = 5\naltrep_budget_bytes = 4",
+        "altrep_min_bytes = 1\naltrep_budget_bytes = 0",
+        "altrep_min_bytes = 1\naltrep_budget_bytes = 8\naltrep_budget_bytes = 8",
+    ] {
+        assert!(read(invalid).unwrap_err().contains("altrep_budget_bytes"));
+    }
+}

@@ -39,7 +39,8 @@ or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
 On **return**, a plain native `Vec<T>` or `Box<[T]>` copies into R by default.
 The exporting crate can [transfer large native buffers by size](ALTREP.md#native-vector-returns-by-size)
-with `altrep_min_bytes`. This setting does not affect input conversion.
+with `altrep_min_bytes` and limit their combined retained capacity with
+`altrep_budget_bytes`. Neither setting affects input conversion.
 
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
 an intermediate Rust allocation. This includes native values, smart integers

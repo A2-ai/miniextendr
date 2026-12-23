@@ -181,7 +181,11 @@ pub trait IntoR {
     /// element validation independent of the exporting crate's policy.
     #[doc(hidden)]
     #[inline]
-    fn __mx_return(self, _altrep_min_bytes: usize) -> Result<crate::SEXP, Self::Error>
+    fn __mx_return(
+        self,
+        _min_bytes: usize,
+        _budget: Option<usize>,
+    ) -> Result<crate::SEXP, Self::Error>
     where
         Self: Sized,
     {
@@ -447,16 +451,25 @@ macro_rules! impl_into_r_vec_native {
             type Error = std::convert::Infallible;
             const OUTLIVES_CALL: bool = true;
             #[inline]
-            fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+            fn __mx_return(
+                self,
+                min_bytes: usize,
+                budget: Option<usize>,
+            ) -> Result<crate::SEXP, Self::Error> {
                 // A truncated workspace can be much larger than its result.
                 // Don't retain more spare capacity than live payload in R.
                 if std::mem::size_of_val(self.as_slice()) >= min_bytes
                     && self.capacity() - self.len() <= self.len()
                 {
-                    Ok(self.into_sexp_altrep())
-                } else {
-                    self.try_into_sexp()
+                    if let Some(limit) = budget {
+                        return match crate::altrep_data::BudgetedVec::reserve(self, limit) {
+                            Ok(owner) => Ok(owner.into_sexp_altrep()),
+                            Err(values) => values.try_into_sexp(),
+                        };
+                    }
+                    return Ok(self.into_sexp_altrep());
                 }
+                self.try_into_sexp()
             }
             #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -539,8 +552,12 @@ where
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
-    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
-        self.into_vec().__mx_return(min_bytes)
+    fn __mx_return(
+        self,
+        min_bytes: usize,
+        budget: Option<usize>,
+    ) -> Result<crate::SEXP, Self::Error> {
+        self.into_vec().__mx_return(min_bytes, budget)
     }
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -1131,8 +1148,12 @@ where
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
-    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
-        crate::Nullable(self).__mx_return(min_bytes)
+    fn __mx_return(
+        self,
+        min_bytes: usize,
+        budget: Option<usize>,
+    ) -> Result<crate::SEXP, Self::Error> {
+        crate::Nullable(self).__mx_return(min_bytes, budget)
     }
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -1173,8 +1194,12 @@ where
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
-    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
-        self.map(<[T]>::into_vec).__mx_return(min_bytes)
+    fn __mx_return(
+        self,
+        min_bytes: usize,
+        budget: Option<usize>,
+    ) -> Result<crate::SEXP, Self::Error> {
+        self.map(<[T]>::into_vec).__mx_return(min_bytes, budget)
     }
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {

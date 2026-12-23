@@ -8,6 +8,7 @@ publish = false
 [package.metadata.miniextendr]
 roxygen_prose_links = "strip"
 altrep_min_bytes = 131_072
+altrep_budget_bytes = 33_554_432
 
 # Make this a standalone workspace (prevents inheriting from parent).
 # `satellite/` is a path dependency with its own sealed workspace — exclude it

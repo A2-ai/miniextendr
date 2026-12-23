@@ -56,9 +56,9 @@ impl<T: IntoR> IntoR for Nullable<T> {
     type Error = T::Error;
     const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
     #[inline]
-    fn __mx_return(self, min_bytes: usize) -> Result<SEXP, Self::Error> {
+    fn __mx_return(self, min_bytes: usize, budget: Option<usize>) -> Result<SEXP, Self::Error> {
         match self.0 {
-            Some(v) => v.__mx_return(min_bytes),
+            Some(v) => v.__mx_return(min_bytes, budget),
             None => Ok(SEXP::nil()),
         }
     }

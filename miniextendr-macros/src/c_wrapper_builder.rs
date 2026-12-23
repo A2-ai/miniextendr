@@ -218,7 +218,11 @@ pub(crate) fn return_conversion_at(
     let conversion = match crate::crate_config::crate_config() {
         Ok(config) => match config.altrep_min_bytes {
             Some(bytes) => {
-                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::__mx_return(#value, #bytes))
+                let budget = match config.altrep_budget_bytes {
+                    Some(limit) => quote::quote!(::core::option::Option::Some(#limit)),
+                    None => quote::quote!(::core::option::Option::None),
+                };
+                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::__mx_return(#value, #bytes, #budget))
             }
             None => {
                 quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::try_into_sexp(#value))

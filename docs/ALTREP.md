@@ -27,7 +27,8 @@ set a positive decimal byte count in the exporting crate's `Cargo.toml`:
 
 ```toml
 [package.metadata.miniextendr]
-altrep_min_bytes = 131_072  # 128 KiB, an example, not a framework default
+altrep_min_bytes = 131_072     # 128 KiB, an example, not a framework default
+altrep_budget_bytes = 33_554_432  # optional: 32 MiB across outstanding transfers
 ```
 
 <!-- docs-examples-check: native-return-policy -->
@@ -59,15 +60,31 @@ returns forward the choice. Absent containers and errors are unchanged.
 Only `i32`, `f64`, `u8`, `RLogical` and `Rcomplex` have this automatic path.
 Borrowed slices, `Vec<bool>`, strings, optional **elements**, nested conversions
 and explicit `IntoR` calls keep their existing behavior. Use `Altrep(values)`
-for an explicit ALTREP result at any size. A transfer uses the same native
-class, copy-on-write and value serialization as that explicit return.
+for an explicit ALTREP result at any size. Budgeted owners use a separate
+internal class with the same native callbacks, copy-on-write and portable
+value serialization as explicit returns.
+
+`altrep_budget_bytes` limits the **combined reserved capacity** of automatic
+transfers made with a budget in this DLL. It requires `altrep_min_bytes` and
+must be at least that large. With the settings above, four vectors with 8 MiB
+capacity each can transfer. A fifth result copies into ordinary R storage,
+which R counts towards its normal GC threshold. No forced collection is
+needed. R aliases and readers share the original charge. Space becomes
+available again when R finalizes the owner, not immediately on `rm()`.
+Unreachable buffers awaiting collection still count.
+
+This limits retained Rust buffers on this return path, **not** total memory.
+It excludes explicit `Altrep` and `Lazy` providers, temporary workspaces,
+other Rust allocations, and R's own storage. R still cannot report the
+transferred bytes in `gc()` or `Rprofmem()`. Omitting the budget leaves
+size-based transfers uncapped.
 
 Choose the cutoff for the package's workload. Transferring avoids a second
 payload allocation but retains Rust heap memory that R's GC does not count.
 Many large, short-lived results can therefore increase peak memory. Operations
 that repeatedly enter an ALTREP callback can cost more than an eager copy.
 Do not explicitly [unload the DLL](THREADS.md#unload) with live ALTREP objects.
-Omit the key to keep ordinary native returns independent of the DLL.
+Omit both keys to keep ordinary native returns independent of the DLL.
 
 ## Quick Start
 

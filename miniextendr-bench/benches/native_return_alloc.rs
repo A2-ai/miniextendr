@@ -9,7 +9,12 @@ static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
 fn main() {
     miniextendr_bench::init();
     // Register the class outside the measured operation.
-    assert!(vec![1.0_f64].__mx_return(1).unwrap().is_altrep());
+    assert!(
+        vec![1.0_f64]
+            .__mx_return(1, Some(usize::MAX))
+            .unwrap()
+            .is_altrep()
+    );
     divan::main();
 }
 
@@ -26,5 +31,5 @@ fn eager(bencher: divan::Bencher, n: usize) {
 fn by_size(bencher: divan::Bencher, n: usize) {
     bencher
         .with_inputs(|| vec![1.0_f64; n])
-        .bench_local_values(|x| x.__mx_return(131_072).unwrap());
+        .bench_local_values(|x| x.__mx_return(131_072, Some(usize::MAX)).unwrap());
 }

@@ -38,6 +38,7 @@
 mod summary;
 mod buffer;
 mod builtins;
+pub(crate) use builtins::BudgetedVec;
 mod core;
 mod deque;
 mod iter;

@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::sexp_types::R_XLEN_T_MAX;
 use crate::{IsNA, RLogical, Rcomplex, SEXP};
@@ -336,6 +337,76 @@ impl_serialize!(Box<[bool]>);
 impl_serialize!(Box<[RLogical]>);
 impl_serialize!(Box<[String]>);
 impl_serialize!(Box<[Rcomplex]>);
+// endregion
+
+// region: Budgeted native returns
+
+// Shared across the native families linked into this DLL. Never hold a
+// reservation lock across R calls: allocation can run finalizers or re-enter.
+static RETAINED: AtomicUsize = AtomicUsize::new(0);
+
+/// The reservation travels with data1, not with each R alias or reader.
+/// The Vec is private and can only be edited as a slice: capacity is fixed.
+pub(crate) struct BudgetedVec<T>(Vec<T>);
+
+impl<T> BudgetedVec<T> {
+    pub(crate) fn reserve(values: Vec<T>, limit: usize) -> Result<Self, Vec<T>> {
+        let bytes = values.capacity() * size_of::<T>();
+        // Each live reservation is backed by a distinct real allocation.
+        let used = RETAINED.fetch_add(bytes, Ordering::Relaxed);
+        if bytes <= limit.saturating_sub(used) {
+            Ok(Self(values))
+        } else {
+            RETAINED.fetch_sub(bytes, Ordering::Relaxed);
+            Err(values)
+        }
+    }
+}
+
+impl<T> Drop for BudgetedVec<T> {
+    fn drop(&mut self) {
+        RETAINED.fetch_sub(self.0.capacity() * size_of::<T>(), Ordering::Relaxed);
+    }
+}
+
+impl<T> std::ops::Deref for BudgetedVec<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+impl<T: 'static> crate::TypedExternal for BudgetedVec<T> {
+    const TYPE_NAME: &'static str = "BudgetedVec";
+    const TYPE_NAME_CSTR: &'static [u8] = b"BudgetedVec\0";
+    const TYPE_ID_CSTR: &'static [u8] = b"miniextendr_api::BudgetedVec\0";
+}
+
+// Keep Vec's pointer provenance and writable-exposure policy. In particular,
+// don't create a fresh &mut [T] over a pointer previously handed to R.
+impl<T, S> AltrepDataptr<S> for BudgetedVec<T>
+where
+    Vec<T>: AltrepDataptr<S>,
+{
+    const TRACK_WRITABLE: bool = <Vec<T> as AltrepDataptr<S>>::TRACK_WRITABLE;
+    fn dataptr(&mut self, writable: bool) -> Option<*mut S> {
+        self.0.dataptr(writable)
+    }
+    fn dataptr_or_null(&self) -> Option<*const S> {
+        self.0.dataptr_or_null()
+    }
+}
+
+impl<T> AltrepLen for BudgetedVec<T> {
+    fn altrep_len(&self) -> usize {
+        self.len()
+    }
+}
+
+impl_altinteger_slice!(BudgetedVec<i32>);
+impl_altreal_slice!(BudgetedVec<f64>);
+impl_altraw_slice!(BudgetedVec<u8>);
+impl_altlogical_native_slice!(BudgetedVec<RLogical>);
+impl_altcomplex_slice!(BudgetedVec<Rcomplex>);
 // endregion
 
 // region: Built-in implementations for Vec<T>

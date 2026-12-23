@@ -80,6 +80,8 @@ pub(crate) struct CrateConfig {
     pub(crate) conversion_error_class: Vec<String>,
     /// Transfer sufficiently large native vector returns instead of copying.
     pub(crate) altrep_min_bytes: Option<usize>,
+    /// Maximum combined capacity of budgeted native return buffers.
+    pub(crate) altrep_budget_bytes: Option<usize>,
     /// `preconditions = true | false`: whether the generated R wrappers of
     /// the crate keep their type-derived argument checks (#1566). Below every
     /// item-level and per-parameter spelling, above the
@@ -292,9 +294,17 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
             config.roxygen_prose_links = Some(links);
             continue;
         }
-        if full == "package.metadata.miniextendr.altrep_min_bytes" {
-            if config.altrep_min_bytes.is_some() {
-                return Err("`altrep_min_bytes` is set more than once".to_string());
+        if let Some((key, slot)) = match full.as_str() {
+            "package.metadata.miniextendr.altrep_min_bytes" => {
+                Some(("altrep_min_bytes", &mut config.altrep_min_bytes))
+            }
+            "package.metadata.miniextendr.altrep_budget_bytes" => {
+                Some(("altrep_budget_bytes", &mut config.altrep_budget_bytes))
+            }
+            _ => None,
+        } {
+            if slot.is_some() {
+                return Err(format!("`{key}` is set more than once"));
             }
             let digits = value.split('#').next().unwrap().trim();
             let bytes = digits
@@ -304,10 +314,10 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
                 .filter(|&n| n > 0);
             let Some(bytes) = bytes else {
                 return Err(format!(
-                    "`altrep_min_bytes` must be a positive decimal integer, found `{digits}`"
+                    "`{key}` must be a positive decimal integer, found `{digits}`"
                 ));
             };
-            config.altrep_min_bytes = Some(bytes);
+            *slot = Some(bytes);
             continue;
         }
         if full == PRECONDITIONS_KEY {
@@ -351,6 +361,14 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
         config.noexport_postfix = Some(value);
     }
 
+    if let Some(limit) = config.altrep_budget_bytes {
+        let Some(min) = config.altrep_min_bytes else {
+            return Err("`altrep_budget_bytes` requires `altrep_min_bytes`".into());
+        };
+        if limit < min {
+            return Err("`altrep_budget_bytes` must be at least `altrep_min_bytes`".into());
+        }
+    }
     Ok(config)
 }
 
