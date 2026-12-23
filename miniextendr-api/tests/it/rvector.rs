@@ -223,6 +223,112 @@ fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
 }
 
 #[test]
+fn non_native_integer_reads_do_not_widen_a_missing_slot_to_a_number() {
+    r_test_utils::with_r_thread(|| {
+        let x = r("c(1L, NA_integer_, 3L, NA_integer_)");
+        let wide = RVector::<i64>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(wide.get(0).unwrap(), 1);
+        assert!(matches!(wide.get(1), Err(SexpError::Na(_))));
+        let eager = Vec::<i64>::try_from_sexp(x.get()).unwrap_err();
+        assert_eq!(
+            wide.try_to_vec().unwrap_err().r_reason(false),
+            eager.r_reason(false)
+        );
+        assert_eq!(
+            wide.try_copy(2..).unwrap_err().r_reason(false),
+            "NA is not allowed (element 4)"
+        );
+        assert_eq!(
+            Vec::<Option<i64>>::try_from_sexp(x.get()).unwrap(),
+            [Some(1), None, Some(3), None]
+        );
+        assert_eq!(
+            RVector::<i32>::try_from_sexp(x.get())
+                .unwrap()
+                .get(1)
+                .unwrap(),
+            i32::R_NA
+        );
+        assert_eq!(
+            i64::try_from_sexp(r("-2147483648").get()).unwrap(),
+            -2147483648
+        );
+    });
+}
+
+#[test]
+fn numeric_inputs_decode_mapped_storage_without_requesting_a_pointer() {
+    use miniextendr_api::from_r::TryFromSexpCoerced;
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = RVector::<i32>::try_from_sexp(r("1:600").get()).unwrap();
+        let ints = source.map(|i| match i {
+            256 | 514 => i32::R_NA,
+            257 => -1,
+            _ => i,
+        });
+        let x = ints.as_sexp();
+        let eager = Vec::<u32>::try_from_sexp(x).unwrap_err().r_reason(false);
+        assert!(eager.contains("elements 256, 514"), "{eager}");
+        assert!(eager.contains("element 257"), "{eager}");
+        let rooted = RVector::<u32>::try_from_sexp(x).unwrap();
+        assert_eq!(rooted.try_to_vec().unwrap_err().r_reason(false), eager);
+        assert_eq!(
+            Vec::<Option<i64>>::try_from_sexp(x).unwrap()[255..258],
+            [None, Some(-1), Some(258)]
+        );
+        let real = source.map(|i| if i == 257 { f64::R_NA } else { f64::from(i) });
+        assert_eq!(
+            Vec::<Option<i16>>::try_from_sexp(real.as_sexp()).unwrap()[255..258],
+            [Some(256), None, Some(258)]
+        );
+        assert_eq!(
+            Vec::<i32>::try_from_sexp_coerced(real.as_sexp()).unwrap()[256],
+            i32::R_NA
+        );
+        let raw = source.map(|i| i.to_le_bytes()[0]);
+        assert_eq!(
+            Vec::<u16>::try_from_sexp(raw.as_sexp()).unwrap()[255..258],
+            [0, 1, 2]
+        );
+        assert_eq!(
+            Vec::<Option<u8>>::try_from_sexp(raw.as_sexp()).unwrap()[255],
+            Some(0)
+        );
+        let logical = source.map(|i| (i != 257).then_some(i % 2 == 0));
+        let x = logical.as_sexp();
+        assert_eq!(
+            Vec::<Option<bool>>::try_from_sexp(x).unwrap()[255..258],
+            [Some(true), None, Some(true)]
+        );
+        assert_eq!(Vec::<Option<i16>>::try_from_sexp(x).unwrap()[256], None);
+        assert_eq!(
+            Vec::<bool>::try_from_sexp(x).unwrap_err().r_reason(false),
+            "NA is not allowed (element 257)"
+        );
+        let flags = source.map(|i| if i == 257 { 2 } else { i % 2 });
+        assert!(
+            Vec::<bool>::try_from_sexp_coerced(flags.as_sexp())
+                .unwrap_err()
+                .r_reason(false)
+                .contains("element 257")
+        );
+        for v in [
+            ints.as_sexp(),
+            real.as_sexp(),
+            raw.as_sexp(),
+            logical.as_sexp(),
+            flags.as_sexp(),
+            source.as_sexp(),
+        ] {
+            assert!(sys::DATAPTR_OR_NULL(v).is_null());
+        }
+        let f = r("factor('a')");
+        assert!(Vec::<i64>::try_from_sexp(f.get()).is_err());
+        assert!(Option::<i64>::try_from_sexp(f.get()).is_err());
+    });
+}
+
+#[test]
 fn eager_nullable_inputs_keep_their_type_contract_without_forcing_a_mapped_buffer() {
     use miniextendr_api::from_r::TryFromSexpCoerced;
     r_test_utils::with_r_thread(|| unsafe {

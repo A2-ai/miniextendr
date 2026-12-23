@@ -105,7 +105,9 @@ impl IntoR for RObject {
 /// `i32`, `f64`, `RLogical`, `Rcomplex` and `u8` read exact native slots
 /// (including missing sentinels). `bool` and `String` reject missing elements;
 /// use `Option<bool>` or `Option<String>` to keep them. A factor needs its
-/// matching `RFactor` enum, not `i32`. `RVector<RObject>` reads a list.
+/// matching `RFactor` enum, not `i32`. A non-native integer such as `i64`
+/// reads integer storage but rejects missing slots instead of widening the
+/// sentinel into a number. `RVector<RObject>` reads a list.
 ///
 /// A root gives reachability, not an exclusive borrow. No accessor hands out
 /// a reference to R storage. Do not change the vector's shape or semantic
@@ -669,22 +671,22 @@ pub(crate) const BLOCK: usize = 256;
 // A narrow interpretation validates only requested slots. A bulk copy
 // still collects every invalid position, including for strided selections.
 macro_rules! coerced {
-    ($source:ty => $($t:ty),+) => {$(
+    ($source:ty, $decode:ident => $($t:ty),+) => {$(
 
         unsafe impl RVectorElement for $t {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-                crate::from_r::coerce_value(<$source>::elt(x,i))
+                crate::from_r::$decode(<$source>::elt(x, i))
             }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-                decode_blocks(v.as_sexp(),range, |slot: $source| crate::from_r::coerce_value(slot))
+                decode_blocks(v.as_sexp(), range, crate::from_r::$decode)
             }
         }
     )+};
 }
-coerced!(i32 => i8,i16,i64,isize,u16,u32,u64,usize);
-coerced!(f64 => f32);
+coerced!(i32, coerce_integer_value => i8, i16, i64, isize, u16, u32, u64, usize);
+coerced!(f64, coerce_real_value => f32);
 
 /// Visit `range` of a vector of `T` slots in initialized blocks of Rust
 /// storage. The caller checked the storage type, the range against the length

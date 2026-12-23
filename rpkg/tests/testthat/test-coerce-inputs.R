@@ -410,3 +410,16 @@ test_that("wide integer vectors keep R methods for classed input", {
   err <- expect_error(f(c(1.5, 2, 3.5)))
   expect_identical(err$index, c(1L, 3L))
 })
+
+test_that("coerced mapped values report source positions across regions", {
+  convert <- coerce_input_fixture("vector", "i16")
+  x <- as.double(seq_len(600L))
+  expect_equal(convert(miniextendr:::rvector_map(x, 1)), x)
+  x[c(256, 514)] <- NA_real_
+  x[257] <- 1.5
+  reason <- function(v) tryCatch(convert(v), error = conditionMessage)
+  message <- reason(miniextendr:::rvector_map(x, 1))
+  expect_identical(message, reason(x))
+  expect_match(message, "elements 256, 514")
+  expect_match(message, "element 257")
+})
