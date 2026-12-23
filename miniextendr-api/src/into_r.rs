@@ -188,6 +188,18 @@ pub trait IntoR {
     /// This is the **required** method. All other methods delegate to it.
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error>;
 
+    /// Package-selected representation at the generated return boundary only.
+    /// Keep nested conversions, explicit `into_sexp()` calls and fallible
+    /// element validation independent of the exporting crate's policy.
+    #[doc(hidden)]
+    #[inline]
+    fn __mx_return(self, _altrep_min_bytes: usize) -> Result<crate::SEXP, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.try_into_sexp()
+    }
+
     /// Try to convert to SEXP without thread safety checks.
     ///
     /// # Safety
@@ -447,6 +459,18 @@ macro_rules! impl_into_r_vec_native {
             type Error = std::convert::Infallible;
             const OUTLIVES_CALL: bool = true;
             #[inline]
+            fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+                // A truncated workspace can be much larger than its result.
+                // Don't retain more spare capacity than live payload in R.
+                if std::mem::size_of_val(self.as_slice()) >= min_bytes
+                    && self.capacity() - self.len() <= self.len()
+                {
+                    Ok(self.into_sexp_altrep())
+                } else {
+                    self.try_into_sexp()
+                }
+            }
+            #[inline]
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 Ok(unsafe { vec_to_sexp(&self) })
             }
@@ -526,6 +550,10 @@ where
 {
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
+    #[inline]
+    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+        self.into_vec().__mx_return(min_bytes)
+    }
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.into_vec().try_into_sexp()
@@ -1115,6 +1143,10 @@ where
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
     #[inline]
+    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+        crate::Nullable(self).__mx_return(min_bytes)
+    }
+    #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
             Some(v) => v.try_into_sexp(),
@@ -1152,6 +1184,10 @@ where
 {
     type Error = <Vec<T> as IntoR>::Error;
     const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
+    #[inline]
+    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+        self.map(<[T]>::into_vec).__mx_return(min_bytes)
+    }
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         self.map(<[T]>::into_vec).try_into_sexp()

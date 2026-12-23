@@ -7,8 +7,9 @@
 //!
 //! # Tradeoff
 //!
-//! The bare `Vec<T>` impl in [`crate::into_r`] (eager copy) is the default —
-//! ALTREP is opt-in via this wrapper. Reach for `Altrep<Vec<T>>` when the
+//! Bare vector returns copy by default. A package can set `altrep_min_bytes`
+//! under `[package.metadata.miniextendr]` to transfer large native buffers
+//! automatically. Reach for `Altrep<Vec<T>>` regardless of that setting when the
 //! vector is large and most callers index into a small slice; stay on the
 //! eager path for short vectors and anything R will scan end-to-end anyway
 //! (the ALTREP dispatch per element is not free). Failure mode of wrapping
@@ -33,8 +34,9 @@ use crate::into_r::{IntoR, IntoRAltrep};
 /// 1. **Eager copy** (default): copies all data to R immediately
 /// 2. **ALTREP**: keeps data in Rust, provides it on-demand to R
 ///
-/// The default `IntoR` for `Vec<i32>` does eager copy. To get ALTREP behavior,
-/// wrap your value in `Altrep<T>`.
+/// `Vec<i32>::into_sexp()` always copies. A generated return can instead
+/// transfer large native vectors when the package sets `altrep_min_bytes`.
+/// Wrap in `Altrep<T>` to transfer independently of the threshold.
 ///
 /// # Example
 ///
@@ -47,7 +49,7 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///     Altrep((0..1_000_000).collect())
 /// }
 ///
-/// // Returns a regular R vector (data copied to R)
+/// // With default package settings, copies into a regular R vector.
 /// #[miniextendr]
 /// fn regular_vec() -> Vec<i32> {
 ///     (0..1_000_000).collect()

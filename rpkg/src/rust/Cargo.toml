@@ -7,6 +7,7 @@ publish = false
 # Leading prose links target Rust items. Put R links in explicit roxygen tags.
 [package.metadata.miniextendr]
 roxygen_prose_links = "strip"
+altrep_min_bytes = 131_072
 
 # Make this a standalone workspace (prevents inheriting from parent).
 # `satellite/` is a path dependency with its own sealed workspace — exclude it
