@@ -618,6 +618,14 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
 }
 
 impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
+    /// Detach from all aliases and edit the column-major slots. Preserves
+    /// dimensions and labels. See [`RVector::make_mut`].
+    pub fn make_mut(&mut self) -> Result<&mut [T], SexpError> {
+        self.values.make_mut()
+    }
+}
+
+impl<T: RVectorElement, const N: usize> RArray<T, N> {
     /// Generate a rooted, ordinary R array directly in column-major order.
     /// The first zero-based coordinate varies fastest. A zero axis means no
     /// calls. Invalid dimensions are rejected before the generator runs.

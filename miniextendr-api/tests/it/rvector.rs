@@ -612,6 +612,11 @@ fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
             unsafe { sys::R_gc() };
             assert_eq!(v.try_to_vec().unwrap(), [1, i32::MIN, 3]);
         }
+        for hint in [0, 1, 3, 7] {
+            let strings = [Some(String::from("é")), None, Some(String::new())];
+            let v: RVector<_> = Hinted(strings.clone().into_iter(), hint).collect();
+            assert_eq!(v.try_to_vec().unwrap(), strings);
+        }
         let empty: RVector<i32> = std::iter::empty().collect();
         assert!(empty.is_empty());
         assert!((0..10).filter(|_| false).collect::<RVector<_>>().is_empty());
@@ -1589,5 +1594,130 @@ fn native_return_policy_transfers_the_original_allocation_only_at_the_boundary()
         assert!(result.get().is_altrep());
         let v = RVector::<f64>::try_from_sexp(result.get()).unwrap();
         assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+    });
+}
+
+#[test]
+fn native_edits_detach_from_rust_and_r_aliases_including_dependent_maps() {
+    r_test_utils::with_r_thread(|| {
+        let source = r("structure(c(1L, 2L, 3L), names=c('x','y','z'), class='tagged', unit='g')");
+        let original = source.get();
+        let mut x = RVector::<i32>::try_from_sexp(original).unwrap();
+        // There is no other Rust handle, but R still sees the input.
+        for value in x.make_mut().unwrap().iter_mut() {
+            *value *= 2;
+        }
+        assert_ne!(original, x.as_sexp());
+        assert_eq!(original.integer_elt(1), 2);
+        assert_eq!(x.as_sexp().get_names().string_elt(1), SEXP::charsxp("y"));
+        assert!(x.as_sexp().is_object());
+        assert_eq!(
+            x.as_sexp().get_class().string_elt(0),
+            SEXP::charsxp("tagged")
+        );
+        let before = x.clone();
+        let mapped = x.map(|n| n + 1);
+        let mut edited = mapped.clone();
+        let downstream = edited.map(|n| n * 10);
+        edited.make_mut().unwrap().reverse();
+        x.make_mut().unwrap()[0] = 77;
+        unsafe { sys::R_gc() };
+        assert!(unsafe { sys::DATAPTR_OR_NULL(mapped.as_sexp()).is_null() });
+        assert!(!edited.is_altrep());
+        assert_eq!(edited.try_to_vec().unwrap(), [7, 5, 3]);
+        assert_eq!(before.try_to_vec().unwrap(), [2, 4, 6]);
+        assert_eq!(downstream.try_to_vec().unwrap(), [30, 50, 70]);
+        assert_eq!(x.try_to_vec().unwrap(), [77, 4, 6]);
+        assert!(
+            RVector::<u8>::try_from_iter([])
+                .unwrap()
+                .make_mut()
+                .unwrap()
+                .is_empty()
+        );
+        let m = r("matrix(1:6, 2, dimnames=list(c('a','b'),NULL))");
+        let mut matrix = RMatrix::<i32>::try_from_sexp(m.get()).unwrap();
+        matrix.make_mut().unwrap()[3] = 17;
+        assert_eq!(matrix.get([1, 1]).unwrap(), 17);
+        assert_eq!(m.get().integer_elt(3), 4);
+        assert_eq!(matrix.as_sexp().get_dim().integer_elt(0), 2);
+        assert_eq!(
+            matrix.as_sexp().get_dimnames().vector_elt(0).string_elt(1),
+            SEXP::charsxp("b")
+        );
+    });
+}
+
+#[test]
+fn typed_collection_preserves_missingness_factor_levels_and_children() {
+    #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
+    enum Shade {
+        Light,
+        Dark,
+        Unused,
+    }
+    #[derive(Debug, PartialEq, miniextendr_api::MatchArg)]
+    enum Mode {
+        First,
+        Last,
+    }
+    r_test_utils::with_r_thread(|| {
+        let b: RVector<_> = [true, false].into_iter().collect();
+        assert_eq!(b.try_to_vec().unwrap(), [true, false]);
+        let nullable = RMatrix::from_fn([2, 1], |[i, _]| (i == 0).then_some(true)).unwrap();
+        assert_eq!(nullable.get([1, 0]).unwrap(), None);
+        let ints = RVector::try_from_iter([None, Some(i32::MIN), Some(i32::MAX)]).unwrap();
+        assert_eq!(
+            ints.try_to_vec().unwrap(),
+            [None, Some(i32::MIN), Some(i32::MAX)]
+        );
+        let real: RVector<_> = [None, Some(f64::NAN), Some(-0.0)]
+            .into_iter()
+            .filter(|_| true)
+            .collect();
+        assert_eq!(real.get(0).unwrap(), None);
+        assert!(real.get(1).unwrap().unwrap().is_nan());
+        assert!(real.get(2).unwrap().unwrap().is_sign_negative());
+        let factor: RVector<_> = [Some(Shade::Dark), None].into_iter().collect();
+        assert!(factor.as_sexp().is_factor());
+        assert_eq!(factor.as_sexp().get_levels().len(), 3);
+        assert_eq!(factor.try_to_vec().unwrap(), [Some(Shade::Dark), None]);
+        let empty = RVector::<Shade>::try_from_iter([]).unwrap();
+        assert_eq!(empty.as_sexp().get_levels().len(), 3);
+        let choices: RVector<_> = [Mode::First, Mode::Last].into_iter().collect();
+        assert!(!choices.as_sexp().is_factor());
+        assert_eq!(choices.try_to_vec().unwrap(), [Mode::First, Mode::Last]);
+        let list: RVector<_> = (0..21)
+            .filter(|_| true)
+            .map(|i| {
+                let item = RVector::from_fn(1, |_| i).unwrap();
+                RObject::try_from_sexp(item.as_sexp()).unwrap()
+            })
+            .collect();
+        let child = list.get(20).unwrap();
+        drop(list);
+        unsafe { sys::R_gc() };
+        assert_eq!(child.vector::<i32>().unwrap().get(0).unwrap(), 20);
+    });
+}
+
+#[test]
+fn typed_collection_batches_generator_and_encoding_errors_in_output_order() {
+    r_test_utils::with_r_thread(|| {
+        let result = RVector::from_results((0..600).map(|i| match i {
+            0 | 256 => Ok(String::from("a\0b")),
+            255 | 599 => Err(SexpError::from("unavailable")),
+            _ => Ok(format!("row {i}")),
+        }));
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected text errors")
+        };
+        assert_eq!(index, [1, 256, 257, 600]);
+        let Err(SexpError::Elements { index, .. }) =
+            RVector::try_from_iter([i64::MAX, 0, i64::from(i32::MIN)])
+        else {
+            panic!("expected integer errors")
+        };
+        assert_eq!(index, [1, 3]);
     });
 }

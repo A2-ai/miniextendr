@@ -2768,6 +2768,9 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
         // SAFETY: transparent over an already checked native element, with
         // the same representation, scalar reads, and region ABI.
         unsafe impl #impl_generics ::miniextendr_api::RVectorElement for #name #ty_generics #reader_where_clause {
+            fn collect_vector(items: impl ::core::iter::Iterator<Item = ::core::result::Result<Self, ::miniextendr_api::SexpError>>) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                ::miniextendr_api::RVector::collect_native(items)
+            }
             const MAY_CALL_R: bool = <#inner_ty as ::miniextendr_api::RVectorElement>::MAY_CALL_R;
             fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {
                 <#inner_ty as ::miniextendr_api::RVectorElement>::check(x)

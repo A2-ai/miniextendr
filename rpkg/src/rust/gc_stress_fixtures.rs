@@ -7873,3 +7873,54 @@ pub fn collect_scale(
 ) -> Result<miniextendr_api::RVector<f64>, miniextendr_api::SexpError> {
     miniextendr_api::RVector::try_from_iter(values.into_iter().map(|value| value * factor))
 }
+
+/// Detach the payload before scaling; R aliases retain the original value.
+#[miniextendr(noexport)]
+pub fn detached_scale(
+    mut values: miniextendr_api::RVector<f64>,
+    factor: f64,
+) -> Result<miniextendr_api::RVector<f64>, miniextendr_api::SexpError> {
+    for value in values.make_mut()?.iter_mut() {
+        *value *= factor;
+    }
+    Ok(values)
+}
+
+/// The same boxed input as box_slice_option_f64_roundtrip, writing directly to R.
+#[miniextendr(noexport)]
+pub fn collect_optional_doubles(x: Box<[Option<f64>]>) -> miniextendr_api::RVector<Option<f64>> {
+    x.into_vec().into_iter().collect()
+}
+
+/// Keep character and list children alive while the collector grows.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_children()
+-> Result<miniextendr_api::RVector<miniextendr_api::RObject>, miniextendr_api::SexpError> {
+    use crate::factor_tests::Color;
+    use miniextendr_api::{RObject, RVector, TryFromSexp};
+    let strings: RVector<_> = (0..20)
+        .filter(|i| i % 2 == 0)
+        .map(|i| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            (i != 8).then(|| format!("é{i}"))
+        })
+        .collect();
+    let factor: RVector<_> = [Some(Color::Green), None, Some(Color::Red)]
+        .into_iter()
+        .collect();
+    let ints: RVector<_> = [None, Some(i32::MIN), Some(3)].into_iter().collect();
+    let flags: RVector<_> = [Some(false), None, Some(true)].into_iter().collect();
+    RVector::from_results(
+        [
+            strings.as_sexp(),
+            factor.as_sexp(),
+            ints.as_sexp(),
+            flags.as_sexp(),
+        ]
+        .into_iter()
+        .map(|x| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            RObject::try_from_sexp(x)
+        }),
+    )
+}

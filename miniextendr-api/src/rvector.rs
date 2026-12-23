@@ -98,7 +98,7 @@ impl IntoR for RObject {
     }
 }
 
-/// A read-only R vector, ordinary or ALTREP. Cloning and returning the
+/// A rooted R vector, ordinary or ALTREP. Cloning and returning the
 /// handle preserve the original object, attributes and storage. Indices are
 /// zero-based; an array is read in its underlying column-major order.
 ///
@@ -110,8 +110,8 @@ impl IntoR for RObject {
 /// sentinel into a number. `RVector<RObject>` reads a list.
 ///
 /// A root gives reachability, not an exclusive borrow. No accessor hands out
-/// a reference to R storage. Do not change the vector's shape or semantic
-/// class behind a live handle.
+/// a reference to shared R storage. [`Self::make_mut`] detaches first. Do not
+/// change the vector's shape or semantic class behind a live handle.
 pub struct RVector<T> {
     object: RObject,
     len: usize,
@@ -376,30 +376,20 @@ impl<T: RNativeType> RVector<T> {
     }
 }
 
-/// Collect native slots into an ordinary R vector. Like other infallible
-/// conversions, this panics on a construction error. Use
-/// [`RVector::try_from_iter`] to return the error instead.
-impl<T: RNativeType + RVectorElement> FromIterator<T> for RVector<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self::try_from_iter(iter).unwrap_or_else(|e| panic!("{e}"))
-    }
-}
-
 impl<T: RNativeType + RVectorElement> RVector<T> {
-    /// Collect native values once, on R's thread. Equal bounds in the
-    /// iterator's size hint let us write directly into rooted R storage.
-    /// A filter or other variable-length source grows a Rust vector first,
-    /// then copies it into an ordinary R vector of the observed length.
-    ///
-    /// ```no_run
-    /// # use miniextendr_api::{RVector, SexpError};
-    /// let squares: RVector<_> = (0..10).map(|i| i * i).collect();
-    /// let odds = RVector::try_from_iter((0..10).filter(|i| i % 2 == 1))?;
-    /// assert_eq!(odds.len(), 5);
-    /// # Ok::<(), SexpError>(())
-    /// ```
-    pub fn try_from_iter(values: impl IntoIterator<Item = T>) -> Result<Self, SexpError> {
-        let mut iter = values.into_iter();
+    /// Collector shared with the native newtype derive.
+    #[doc(hidden)]
+    pub fn collect_native(
+        values: impl Iterator<Item = Result<T, SexpError>>,
+    ) -> Result<Self, SexpError> {
+        let mut errors = ElementErrors::default();
+        let mut iter = values.enumerate().map(|(i, value)| {
+            value.unwrap_or_else(|error| {
+                errors.push(i, error);
+                T::R_NA
+            })
+        });
+
         let (lower, upper) = iter.size_hint();
         let mut staged = Vec::new();
         if upper == Some(lower) {
@@ -410,17 +400,18 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
                 let Some(value) = iter.next() else {
                     // A short iterator may resume after None. Stop now and
                     // copy only the initialized prefix while out roots it.
-                    return unsafe {
+                    let prefix = unsafe {
                         Self::init_native(i, |target| {
                             target.copy_from_nonoverlapping(dst, i);
                             Ok(())
                         })
-                    };
+                    }?;
+                    return errors.into_result(prefix, "element");
                 };
                 unsafe { dst.add(i).write(value) };
             }
             let Some(extra) = iter.next() else {
-                return Ok(out);
+                return errors.into_result(out, "element");
             };
             // The hint was too small. Keep the prefix and the extra value;
             // never restart the iterator or write beyond the R allocation.
@@ -440,12 +431,40 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
         }
         // SAFETY: the two allocations are disjoint, and the staging vector
         // holds exactly this many initialized native slots.
-        unsafe {
+        let out = unsafe {
             Self::init_native(staged.len(), |dst| {
                 dst.copy_from_nonoverlapping(staged.as_ptr(), staged.len());
                 Ok(())
             })
-        }
+        }?;
+        errors.into_result(out, "element")
+    }
+}
+
+/// Collect typed values into an ordinary R vector. Like other infallible
+/// conversions, this panics on a construction error. Use
+/// [`RVector::try_from_iter`] to return the error instead.
+impl<T: RVectorElement> FromIterator<T> for RVector<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self::try_from_iter(iter).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+impl<T: RVectorElement> RVector<T> {
+    /// Collect values once, on R's thread. Equal bounds in the
+    /// iterator's size hint let us write directly into rooted R storage.
+    /// When length is unknown, atomic slots grow in Rust and character or
+    /// list slots grow in R so the garbage collector can trace their children.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// let squares: RVector<_> = (0..10).map(|i| i * i).collect();
+    /// let odds = RVector::try_from_iter((0..10).filter(|i| i % 2 == 1))?;
+    /// assert_eq!(odds.len(), 5);
+    /// # Ok::<(), SexpError>(())
+    /// ```
+    pub fn try_from_iter(values: impl IntoIterator<Item = T>) -> Result<Self, SexpError> {
+        Self::from_results(values.into_iter().map(Ok))
     }
 
     /// Collect every returned error, unlike Rust's short-circuiting
@@ -460,14 +479,7 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     pub fn from_results(
         values: impl IntoIterator<Item = Result<T, SexpError>>,
     ) -> Result<Self, SexpError> {
-        let mut errors = ElementErrors::default();
-        let out = Self::try_from_iter(values.into_iter().enumerate().map(|(i, value)| {
-            value.unwrap_or_else(|error| {
-                errors.push(i, error);
-                T::R_NA
-            })
-        }))?;
-        errors.into_result(out, "element")
+        T::collect_vector(values.into_iter())
     }
 
     /// Generate an ordinary R vector directly in its final storage.
@@ -485,17 +497,8 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     /// assert_eq!(v.get(2)?, 1.5);
     /// # Ok(()) }
     /// ```
-    pub fn from_fn(len: usize, mut generate: impl FnMut(usize) -> T) -> Result<Self, SexpError> {
-        // SAFETY: initialize each native slot exactly once. The generator
-        // never sees the pointer or a reference to uninitialized storage.
-        unsafe {
-            Self::init_native(len, |dst| {
-                for i in 0..len {
-                    dst.add(i).write(generate(i));
-                }
-                Ok(())
-            })
-        }
+    pub fn from_fn(len: usize, generate: impl FnMut(usize) -> T) -> Result<Self, SexpError> {
+        Self::try_from_iter((0..len).map(generate))
     }
 
     /// Like [`Self::from_fn`], but collect all generator errors and discard
@@ -506,6 +509,117 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
         generate: impl FnMut(usize) -> Result<T, SexpError>,
     ) -> Result<Self, SexpError> {
         Self::from_results((0..len).map(generate))
+    }
+
+    // Numeric encoders produce their physical slots before collection. Move
+    // the same root into the logical handle without re-reading the payload.
+    fn encoded<S: RNativeType + RVectorElement>(
+        items: impl Iterator<Item = Result<S, SexpError>>,
+    ) -> Result<Self, SexpError> {
+        let slots = RVector::<S>::collect_native(items)?;
+        Ok(Self {
+            object: slots.object,
+            len: slots.len,
+            marker: PhantomData,
+        })
+    }
+
+    // Unlike native slots, references to R children must never be staged
+    // in a Rust Vec. R initializes pointer vectors to GC-safe values.
+    fn children<V>(
+        kind: SEXPTYPE,
+        items: impl Iterator<Item = Result<V, SexpError>>,
+        write: impl Fn(SEXP, isize, V) -> Result<(), SexpError>,
+    ) -> Result<Self, SexpError> {
+        let (lo, hi) = items.size_hint();
+        let mut capacity = if hi == Some(lo) { lo } else { 0 };
+        let n = crate::into_r_error::r_length(capacity)?;
+        let mut object = RObject::root(crate::with_r_thread(|| unsafe {
+            call_r_callback(|| sys::Rf_allocVector(kind, n))
+        })?);
+        let mut errors = ElementErrors::default();
+        let mut len = 0;
+        for item in items {
+            if len == capacity {
+                capacity = capacity.saturating_mul(2).max(8);
+                let n = crate::into_r_error::r_length(capacity)?;
+                let x = object.as_sexp();
+                object = RObject::root(unsafe { call_r_callback(|| sys::Rf_xlengthgets(x, n))? });
+            }
+            if let Err(e) =
+                item.and_then(|value| write(object.as_sexp(), isize::try_from(len).unwrap(), value))
+            {
+                errors.push(len, e);
+            }
+            len += 1;
+        }
+        errors.into_result((), "element")?;
+        if len != capacity {
+            let n = crate::into_r_error::r_length(len)?;
+            let x = object.as_sexp();
+            object = RObject::root(unsafe { call_r_callback(|| sys::Rf_xlengthgets(x, n))? });
+        }
+        Ok(Self {
+            object,
+            len,
+            marker: PhantomData,
+        })
+    }
+
+    fn characters<S: AsRef<str>>(
+        items: impl Iterator<Item = Result<Option<S>, SexpError>>,
+    ) -> Result<Self, SexpError> {
+        Self::children(SEXPTYPE::STRSXP, items, |x, i, value| {
+            let text = value.as_ref().map(AsRef::as_ref);
+            if let Some(s) = text {
+                if s.as_bytes().contains(&0) {
+                    return Err("embedded NUL in string".into());
+                }
+                if i32::try_from(s.len()).is_err() {
+                    return Err("string exceeds i32::MAX bytes".into());
+                }
+            }
+            // Keep the String outside the unwind boundary. Install the new
+            // CHARSXP in the rooted destination before another allocation.
+            unsafe {
+                call_r_callback(|| {
+                    x.set_string_elt(i, text.map_or_else(SEXP::na_string, SEXP::charsxp))
+                })?
+            };
+            Ok(())
+        })
+    }
+
+    pub(crate) fn choices<E: crate::match_arg::MatchArg>(
+        items: impl Iterator<Item = Result<Option<E>, SexpError>>,
+    ) -> Result<Self, SexpError> {
+        if let Some((code, _)) = E::__MX_FACTOR {
+            let out = Self::encoded(items.map(|v| v.map(|v| v.as_ref().map_or(i32::MIN, code))))?;
+            let x = out.as_sexp();
+            let levels = RVector::<String>::characters(E::CHOICES.iter().map(|&s| Ok(Some(s))))?;
+            x.set_levels(levels.as_sexp());
+            x.set_class(crate::factor::factor_class_sexp());
+            Ok(out)
+        } else {
+            Self::characters(items.map(|v| v.map(|v| v.as_ref().map(E::to_choice))))
+        }
+    }
+}
+
+impl<T: RNativeType + RVectorElement> RVector<T> {
+    /// Detach before writing. Unlike `Rc::make_mut`, every call makes a fresh
+    /// ordinary R vector: even a unique Rust handle may have R aliases, or
+    /// have exposed a pointer. Attributes are copied, not the ALTREP provider.
+    /// Use one borrow for all edits, e.g. `x.make_mut()?.iter_mut()`.
+    pub fn make_mut(&mut self) -> Result<&mut [T], SexpError> {
+        let detached = self.try_copy_to_r(..)?;
+        let src = self.as_sexp();
+        let dst = detached.as_sexp();
+        // Both handles root their payloads. Nothing has seen dst; even a
+        // retained source pointer cannot alias the new native allocation.
+        unsafe { call_r_callback(|| sys::SHALLOW_DUPLICATE_ATTRIB(dst, src))? };
+        *self = detached;
+        Ok(unsafe { std::slice::from_raw_parts_mut(T::dataptr_mut(dst), self.len) })
     }
 
     /// Copy native values into an independent, ordinary R vector. Use `..` for
@@ -562,7 +676,10 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
 /// `check` must reject incompatible storage before a safe read can reach
 /// `read` or `copy`. Never retain a pointer into the vector across R calls.
 /// Set `MAY_CALL_R` to false only if ordinary-vector reads cannot signal R
-/// errors. Prefer the derives to implementing this contract manually.
+/// errors. `collect_vector` must only publish fully initialized storage
+/// matching `Self`. When also implementing `RNativeType`, its pointer and
+/// layout must match every admitted native slot. Prefer the derives to
+/// implementing this contract manually.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an element type of `RVector`",
     note = "an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, \
@@ -570,6 +687,11 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
             `Option` to accept `NA`"
 )]
 pub unsafe trait RVectorElement: Sized + 'static {
+    /// Build fresh ordinary storage matching `check`, consuming each item once.
+    #[doc(hidden)]
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError>;
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
     const MAY_CALL_R: bool = true;
@@ -597,6 +719,9 @@ macro_rules! native {
     ($($t:ty),*) => {$(
 
         unsafe impl RVectorElement for $t {
+            fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
+                RVector::collect_native(items)
+            }
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
@@ -617,6 +742,9 @@ macro_rules! optional_native {
             fn decode(slot: $t) -> Result<Self, SexpError> { Ok(($decode)(slot)) }
         }
         unsafe impl RVectorElement for Option<$some> {
+            fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
+                RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
+            }
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
@@ -656,6 +784,11 @@ impl map::Input for Option<i32> {
 }
 
 unsafe impl RVectorElement for Option<i32> {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
+    }
     const MAY_CALL_R: bool = false;
     fn check(x: SEXP) -> Result<(), SexpError> {
         if x.type_of() == SEXPTYPE::REALSXP {
@@ -689,6 +822,14 @@ fn expect(x: SEXP, expected: SEXPTYPE) -> Result<(), SexpError> {
 }
 
 unsafe impl RVectorElement for RObject {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::children(SEXPTYPE::VECSXP, items, |x, i, child| {
+            x.set_vector_elt(i, child.as_sexp());
+            Ok(())
+        })
+    }
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::VECSXP)
     }
@@ -698,6 +839,11 @@ unsafe impl RVectorElement for RObject {
 }
 
 unsafe impl RVectorElement for Option<String> {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::characters(items)
+    }
     fn can_lend(values: &[Self]) -> bool {
         values.iter().flatten().all(|s| !s.as_bytes().contains(&0))
     }
@@ -716,9 +862,10 @@ unsafe impl RVectorElement for Option<String> {
 }
 
 macro_rules! present {
-    ($t:ty, $kind:ident $(, $copy:item)?) => {
+    ($t:ty, $kind:ident, $items:ident => $writer:expr $(, $copy:item)?) => {
 
         unsafe impl RVectorElement for $t {
+            fn collect_vector($items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> { $writer }
             const MAY_CALL_R: bool = Option::<Self>::MAY_CALL_R;
             fn check(x: SEXP) -> Result<(), SexpError> {
                 Option::<Self>::check(x)
@@ -737,14 +884,14 @@ macro_rules! present {
 }
 present!(
     String,
-    STRSXP,
+    STRSXP, items => RVector::characters(items.map(|v| v.map(Some))),
     fn can_lend(values: &[Self]) -> bool {
         values.iter().all(|s| !s.as_bytes().contains(&0))
     }
 );
 present!(
     bool,
-    LGLSXP,
+    LGLSXP, items => RVector::encoded(items.map(|v| v.map(RLogical::from))),
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
         decode_blocks(v.object.as_sexp(), range, |x: RLogical| {
             x.to_option_bool().ok_or_else(|| {
@@ -762,10 +909,13 @@ pub(crate) const BLOCK: usize = 256;
 // A narrow interpretation validates only requested slots. A bulk copy
 // still collects every invalid position, including for strided selections.
 macro_rules! coerced {
-    ($source:ty, $decode:ident => $($t:ty),+) => {$(
+    ($source:ty, $decode:ident, $encode:expr => $($t:ty),+) => {$(
 
         unsafe impl RVectorElement for $t {
             const MAY_CALL_R: bool = false;
+            fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
+                RVector::encoded(items.map(|v| v.and_then($encode)))
+            }
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
                 crate::from_r::$decode(<$source>::elt(x, i))
@@ -776,8 +926,10 @@ macro_rules! coerced {
         }
     )+};
 }
-coerced!(i32, coerce_integer_value => i8, i16, i64, isize, u16, u32, u64, usize);
-coerced!(f64, coerce_real_value => f32);
+coerced!(i32, coerce_integer_value, |v| Ok(i32::from(v)) => i8, i16, u16);
+coerced!(i32, coerce_integer_value, |v| i32::try_from(v).ok().filter(|n| !n.is_na())
+    .ok_or_else(|| SexpError::InvalidValue(format!("{v} is not representable as a non-missing R integer"))) => i64, isize, u32, u64, usize);
+coerced!(f64, coerce_real_value, |v| Ok(f64::from(v)) => f32);
 
 /// Visit `range` of a vector of `T` slots in initialized blocks of Rust
 /// storage. The caller checked the storage type, the range against the length

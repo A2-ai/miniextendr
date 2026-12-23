@@ -613,6 +613,9 @@ unsafe extern "C-unwind" {
     #[doc(alias = "NO_ATTRIB")]
     pub fn ANY_ATTRIB(x: SEXP) -> ::std::os::raw::c_int;
 
+    /// Copy the attribute pairlist and object bits, sharing attribute values.
+    pub fn SHALLOW_DUPLICATE_ATTRIB(to: SEXP, from: SEXP);
+
     // Non-API attribute / header-bit accessors. `R CMD check` (R >= 4.6)
     // reports each as a non-API entry point, so they need the `nonapi`
     // feature. The API routes are `SexpExt::has_attributes`,

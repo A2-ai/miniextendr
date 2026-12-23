@@ -76,3 +76,15 @@ fn generate_filtered(stride: usize) {
         .collect::<miniextendr_api::RVector<_>>();
     divan::black_box(x);
 }
+
+#[divan::bench(args = SIZES)]
+fn collect_nullable(n: usize) {
+    let values = (0..n).map(|i| (i % 10 != 0).then(|| f64::from(u32::try_from(i).unwrap())));
+    divan::black_box(values.collect::<miniextendr_api::RVector<_>>());
+}
+
+#[divan::bench(args = SIZES)]
+fn generate_nullable_eager(n: usize) {
+    let values = (0..n).map(|i| (i % 10 != 0).then(|| f64::from(u32::try_from(i).unwrap())));
+    divan::black_box(values.collect::<Vec<_>>().into_sexp());
+}

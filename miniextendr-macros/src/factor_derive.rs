@@ -500,8 +500,11 @@ fn derive_interaction_factor(
 /// type's levels, as the scalar is (#2365).
 fn vec_into_sexp_override() -> TokenStream {
     quote! {
-        const __MX_FACTOR_READER: ::core::option::Option<fn(i32) -> ::core::option::Option<Self>> =
-            ::core::option::Option::Some(<Self as ::miniextendr_api::RFactor>::from_level_index);
+        const __MX_FACTOR: ::core::option::Option<::miniextendr_api::match_arg::FactorCodec<Self>> =
+            ::core::option::Option::Some((
+                <Self as ::miniextendr_api::RFactor>::to_level_index,
+                <Self as ::miniextendr_api::RFactor>::from_level_index,
+            ));
 
         fn __mx_vec_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
             ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::FactorVec(values))
