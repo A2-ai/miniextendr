@@ -296,6 +296,19 @@ transfer their storage. If R already owns them, return the handle unchanged.
 | A `MatchArg` enum, or `Option` of one | character, or a factor of its choices | An error unless `NA` is a choice, or `None` |
 | `RObject` | A list | A `NULL` element is an object (`is_null()`) |
 
+R reserves the lowest integer code for `NA_integer_`. To return a present
+`Some(i32::MIN)`, miniextendr writes the exact double `-2147483648` and
+uses `NA_real_` for `None`. To read that result back, use `RVector<Option<i32>>`
+or opt into `coerce` on `Option<i32>` or `Vec<Option<i32>>`. Without `coerce`,
+those two eager types still require integer storage for non-`NULL` values.
+Ordinary `NaN`, fractional doubles and values outside the `i32` range are
+errors even with `coerce`.
+
+A derived `RFactor` checks the ordered levels once when the vector is
+opened. A range copy checks codes only in that range and reports positions
+in the original vector. A `MatchArg` without `RFactor` matches labels instead,
+so changing the order of the factor levels does not change their meaning.
+
 A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
 reads and returns `NULL` as `None`. An empty vector is still `Some`.
 

@@ -2607,14 +2607,29 @@ impl TryFromSexpCoerced for Option<bool> {
     }
 }
 
+/// #2722: an optional integer vector widens when a *present* value equals R's
+/// integer sentinel. Preserve NA and reject fractional data.
+pub(crate) fn optional_i32_from_real(n: f64) -> Result<Option<i32>, SexpError> {
+    if n.is_na() {
+        Ok(None)
+    } else if n == f64::from(i32::MIN) {
+        Ok(Some(i32::MIN))
+    } else {
+        coerce_value(n).map(Some)
+    }
+}
+
 /// Convert a `coerce` `Option<i32>` parameter.
 ///
-/// `NULL` and an integer, double, or logical `NA` read `None`. Any other input
-/// converts as the `i32` conversion does: whole-valued doubles,
+/// `NULL` and an integer, double, or logical `NA` read `None`. A double
+/// `-2147483648` reads `Some(i32::MIN)`. Otherwise whole-valued doubles,
 /// logicals, and raws widen, while `NaN`, `3.5`, and out-of-range values are
 /// errors.
 impl TryFromSexpCoerced for Option<i32> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::REALSXP {
+            return optional_i32_from_real(f64::try_from_sexp(sexp)?);
+        }
         coerced_option(sexp, <i32 as TryFromSexpCoerced>::try_from_sexp_coerced)
     }
 }
@@ -2660,24 +2675,25 @@ impl TryFromSexpCoerced for Vec<Option<bool>> {
 /// Convert a `coerce` `Vec<Option<i32>>` parameter.
 ///
 /// An integer vector takes the bare conversion (`NA_integer_` reads `None`).
-/// Whole-valued doubles, logicals, and raws widen element-wise; `NA_real_` and
+/// Whole-valued doubles (including `-2147483648`), logicals, and raws
+/// convert element-wise; `NA_real_` and
 /// a logical `NA` read `None`, and every `NaN`, fractional, or out-of-range
 /// double is reported in one batched diagnostic.
 impl TryFromSexpCoerced for Vec<Option<i32>> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
-        if sexp.type_of() == SEXPTYPE::INTSXP {
-            return Vec::<Option<i32>>::try_from_sexp(sexp);
+        match sexp.type_of() {
+            SEXPTYPE::INTSXP => return Self::try_from_sexp(sexp),
+            // A lazy nullable integer result uses double storage even if
+            // this particular result contains no sentinel collision.
+            SEXPTYPE::REALSXP if sexp.is_altrep() => {
+                return crate::RVector::<Option<i32>>::try_from_sexp(sexp)?.try_to_vec();
+            }
+            _ => {}
         }
         from_numeric_vec_with(
             sexp,
             |v: i32| Ok(if v.is_na() { None } else { Some(v) }),
-            |v: f64| {
-                if v.is_na() {
-                    Ok(None)
-                } else {
-                    coerced_scalars::coerce_value(v).map(Some)
-                }
-            },
+            optional_i32_from_real,
             |v: u8| Ok(Some(i32::from(v))),
             |v: RLogical| Ok(if v.is_na() { None } else { Some(v.to_i32()) }),
         )

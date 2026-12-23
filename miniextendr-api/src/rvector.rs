@@ -15,7 +15,9 @@ use std::{
 };
 
 use crate::externalptr::PoolRoot;
-use crate::from_r::{ElementErrors, NativeBorrow, native_slice_type, try_charsxp_to_cow};
+use crate::from_r::{
+    ElementErrors, NativeBorrow, native_slice_type, optional_i32_from_real, try_charsxp_to_cow,
+};
 use crate::unwind_protect::call_r_callback;
 use crate::{
     IntoR, IsNA, OwnedProtect, R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE,
@@ -259,6 +261,18 @@ impl<T: RVectorElement> RVector<T> {
         unsafe { T::copy(self, range) }
     }
 
+    pub(crate) fn copy_elements(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
+        let mut values = Vec::with_capacity(range.len());
+        let mut errors = ElementErrors::default();
+        for i in range {
+            match self.get(i) {
+                Ok(value) => values.push(value),
+                Err(error) => errors.push(i, error),
+            }
+        }
+        errors.into_result(values, "element")
+    }
+
     /// Run `read` once with the vector's current values in contiguous storage.
     ///
     /// A matching Rust-owned ALTREP can lend its original allocation under a
@@ -482,15 +496,7 @@ pub unsafe trait RVectorElement: Sized + 'static {
     /// `range` is ordered and within the length checked at admission.
     #[doc(hidden)]
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        let mut values = Vec::with_capacity(range.len());
-        let mut errors = ElementErrors::default();
-        for i in range {
-            match v.get(i) {
-                Ok(value) => values.push(value),
-                Err(error) => errors.push(i, error),
-            }
-        }
-        errors.into_result(values, "element")
+        v.copy_elements(range)
     }
 }
 
@@ -538,7 +544,7 @@ optional_native!(
 impl map::Input for Option<i32> {
     type Raw = f64;
     fn decode(slot: f64) -> Result<Self, SexpError> {
-        narrow(slot)
+        optional_i32_from_real(slot)
     }
 
     unsafe fn fill(x: SEXP, start: usize, dst: &mut [f64]) -> Result<(), SexpError> {
@@ -570,26 +576,14 @@ unsafe impl RVectorElement for Option<i32> {
             let n = x.integer_elt(i);
             return Ok((!n.is_na()).then_some(n));
         }
-        narrow(x.real_elt(i))
+        optional_i32_from_real(x.real_elt(i))
     }
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
         let x = v.object.as_sexp();
         if x.type_of() == SEXPTYPE::INTSXP {
             return decode_blocks(x, range, |n: i32| Ok((!n.is_na()).then_some(n)));
         }
-        decode_blocks(x, range, narrow)
-    }
-}
-
-/// #2722: an optional integer vector widens when a *present* value equals R's
-/// integer sentinel. Preserve NA and reject fractional data.
-fn narrow(n: f64) -> Result<Option<i32>, SexpError> {
-    if n.is_na() {
-        Ok(None)
-    } else if n == f64::from(i32::MIN) {
-        Ok(Some(i32::MIN))
-    } else {
-        crate::from_r::coerce_value(n).map(Some)
+        decode_blocks(x, range, optional_i32_from_real)
     }
 }
 
@@ -712,7 +706,7 @@ pub(crate) fn for_each_block<T: RNativeType>(
 
 /// Decode `range` of a vector of `S` slots block by block, with one error for
 /// every position that fails. The contract is [`for_each_block`]'s.
-fn decode_blocks<S: RNativeType, T>(
+pub(crate) fn decode_blocks<S: RNativeType, T>(
     x: SEXP,
     range: Range<usize>,
     decode: impl Fn(S) -> Result<T, SexpError>,

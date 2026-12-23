@@ -223,6 +223,37 @@ fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
 }
 
 #[test]
+fn eager_nullable_inputs_keep_their_type_contract_without_forcing_a_mapped_buffer() {
+    use miniextendr_api::from_r::TryFromSexpCoerced;
+    r_test_utils::with_r_thread(|| unsafe {
+        let input = RVector::<i32>::try_from_sexp(r("1:600").get()).unwrap();
+        let ints = input.map(|v| if v == 257 { i32::R_NA } else { v });
+        let wide = input.map(|v| match v {
+            256 => Some(i32::MIN),
+            257 => None,
+            _ => Some(v),
+        });
+        let x = wide.as_sexp();
+        assert!(Vec::<Option<i32>>::try_from_sexp(x).is_err());
+        assert!(Vec::<Option<i32>>::try_from_sexp(r("c(1,2)").get()).is_err());
+        assert_eq!(
+            Vec::<Option<i32>>::try_from_sexp(ints.as_sexp()).unwrap()[255..258],
+            [Some(256), None, Some(258)]
+        );
+        assert_eq!(
+            Vec::<Option<f64>>::try_from_sexp(x).unwrap()[255..258],
+            [Some(f64::from(i32::MIN)), None, Some(258.0)]
+        );
+        let coerced = Vec::<Option<i32>>::try_from_sexp_coerced(x).unwrap();
+        assert_eq!(coerced[255..258], [Some(i32::MIN), None, Some(258)]);
+        assert_eq!(coerced, wide.try_to_vec().unwrap());
+        for source in [x, ints.as_sexp(), input.as_sexp()] {
+            assert!(sys::DATAPTR_OR_NULL(source).is_null());
+        }
+    });
+}
+
+#[test]
 fn nullable_maps_do_not_scan_to_choose_storage_or_decode_unrequested_slots() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {

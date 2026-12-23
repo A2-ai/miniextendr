@@ -59,6 +59,54 @@ enum Color {
     Blue,
 }
 
+#[test]
+fn factor_regions_keep_source_positions_and_skip_unrequested_invalid_codes() {
+    use miniextendr_api::{RVector, sys};
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut codes = [1; 600];
+        codes[0] = 9;
+        codes[255] = 0;
+        codes[256] = i32::R_NA;
+        codes[513] = 0;
+        let factor = OwnedProtect::new(build_factor_with_levels(&codes, &["Red", "Green", "Blue"]));
+        let x = factor.get();
+        let required = RVector::<Color>::try_from_sexp(x).unwrap();
+        let optional = RVector::<Option<Color>>::try_from_sexp(x).unwrap();
+        assert_eq!(
+            optional.try_copy(256..258).unwrap(),
+            [None, Some(Color::Red)]
+        );
+        let errors = required.try_copy(1..).unwrap_err().r_reason(false);
+        assert_eq!(
+            errors,
+            "code 0 is not a level of the factor (elements 256, 514); NA is not allowed (element 257)"
+        );
+        assert_eq!(
+            optional.try_copy(1..).unwrap_err().r_reason(false),
+            "code 0 is not a level of the factor (elements 256, 514)"
+        );
+        for (eager, reader) in [
+            (
+                Vec::<Color>::try_from_sexp(x).unwrap_err(),
+                required.try_to_vec().unwrap_err(),
+            ),
+            (
+                Vec::<Option<Color>>::try_from_sexp(x).unwrap_err(),
+                optional.try_to_vec().unwrap_err(),
+            ),
+        ] {
+            assert_eq!(eager.r_reason(false), reader.r_reason(false));
+        }
+        let compact =
+            OwnedProtect::new(miniextendr_api::expression::r_eval_str_global("1:600").unwrap());
+        assert_eq!(
+            FactorCodes::try_from_sexp(compact.get()).unwrap().0[599],
+            Some(600)
+        );
+        assert!(sys::DATAPTR_OR_NULL(compact.get()).is_null());
+    });
+}
+
 /// Interaction factor: levels `Small.Red`, `Small.Green`, ... (outer slowest).
 #[derive(Copy, Clone, Debug, PartialEq, RFactor)]
 #[r_factor(interaction = ["Red", "Green", "Blue"])]
