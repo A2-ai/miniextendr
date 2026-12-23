@@ -68,6 +68,13 @@ fn every_native_family_reads_the_same_from_every_source() {
         macro_rules! check {
             ($t:ty, $element:expr) => {{
                 let values: Vec<$t> = (0..600).map($element).collect();
+                let exact: RVector<_> = values.iter().copied().collect();
+                let filtered =
+                    RVector::try_from_iter(values.iter().copied().filter(|_| true)).unwrap();
+                for collected in [&exact, &filtered] {
+                    assert!(!collected.is_altrep());
+                    native_reads::<$t>(collected.as_sexp(), &values);
+                }
                 let mut calls = 0;
                 let direct = RVector::<$t>::from_fn(values.len(), |i| {
                     assert_eq!(i, calls);
@@ -581,6 +588,65 @@ fn mapped_writable_buffer_is_private_and_authoritative() {
         assert_eq!(duplicate.map(|x| x - 1).try_to_vec().unwrap(), [1, 76, 3]);
         assert_eq!(first.try_to_vec().unwrap(), [2, 3, 4]);
         assert_eq!(source.try_to_vec().unwrap(), [1, 2, 3]);
+    });
+}
+
+#[test]
+fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
+    struct Hinted<I>(I, usize);
+    impl<I: Iterator> Iterator for Hinted<I> {
+        type Item = I::Item;
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.1, Some(self.1))
+        }
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next()
+        }
+    }
+    r_test_utils::with_r_thread(|| {
+        for hint in [0, 1, 3, 5] {
+            let mut input = [Some(1), Some(i32::MIN), Some(3), None, Some(99)].into_iter();
+            let iter = std::iter::from_fn(|| input.next().flatten());
+            let v: RVector<i32> = Hinted(iter, hint).collect();
+            assert_eq!(input.next(), Some(Some(99)));
+            unsafe { sys::R_gc() };
+            assert_eq!(v.try_to_vec().unwrap(), [1, i32::MIN, 3]);
+        }
+        let empty: RVector<i32> = std::iter::empty().collect();
+        assert!(empty.is_empty());
+        assert!((0..10).filter(|_| false).collect::<RVector<_>>().is_empty());
+        let bits = [f64::R_NA, f64::NAN, -0.0, f64::INFINITY];
+        for hint in [1, 4, 10] {
+            let v = RVector::try_from_iter(Hinted(bits.into_iter(), hint)).unwrap();
+            for (i, slot) in bits.iter().enumerate() {
+                assert_eq!(v.get(i).unwrap().to_bits(), slot.to_bits());
+            }
+        }
+    });
+}
+
+#[test]
+fn collecting_results_reports_every_output_position_without_replaying() {
+    r_test_utils::with_r_thread(|| {
+        let mut calls = 0;
+        let selected = (0..1200).filter(|i| i % 2 == 0).map(|i| {
+            calls += 1;
+            match i {
+                0 | 510 | 512 | 1198 => Err(SexpError::from("invalid slot")),
+                _ => Ok(i),
+            }
+        });
+        let Err(SexpError::Elements { index, .. }) = RVector::from_results(selected) else {
+            panic!("expected a batched error, not a partial vector")
+        };
+        assert_eq!(calls, 600);
+        assert_eq!(index, [1, 256, 257, 600]);
+        let x: RVector<i32> = (0..32).collect();
+        let mapped = x.map(|i| i * 2);
+        let y = RVector::from_results(mapped.iter().rev()).unwrap();
+        assert!(unsafe { sys::DATAPTR_OR_NULL(mapped.as_sexp()) }.is_null());
+        assert_eq!(y.get(0).unwrap(), 62);
+        assert_eq!(y.get(31).unwrap(), 0);
     });
 }
 

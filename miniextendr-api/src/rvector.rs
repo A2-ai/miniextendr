@@ -353,6 +353,15 @@ impl<T: RNativeType> RVector<T> {
         len: usize,
         fill: impl FnOnce(*mut T) -> Result<(), SexpError>,
     ) -> Result<Self, SexpError> {
+        let (out, dst) = unsafe { Self::allocate_native(len)? };
+        fill(dst)?;
+        Ok(out)
+    }
+
+    /// # Safety
+    /// Use only with the matching native layout. Keep the handle private
+    /// until every slot is initialized, or drop it without publishing it.
+    unsafe fn allocate_native(len: usize) -> Result<(Self, *mut T), SexpError> {
         let count = crate::into_r_error::r_length(len)?;
         std::alloc::Layout::array::<T>(len)
             .map_err(|_| crate::into_r_error::IntoRError::LengthOverflow { len })?;
@@ -363,12 +372,104 @@ impl<T: RNativeType> RVector<T> {
             call_r_callback(|| sys::Rf_allocVector(T::SEXP_TYPE, count))
         })?;
         let out = unsafe { Self::from_storage(x, len) };
-        fill(unsafe { T::dataptr_mut(x) })?;
-        Ok(out)
+        Ok((out, unsafe { T::dataptr_mut(x) }))
+    }
+}
+
+/// Collect native slots into an ordinary R vector. Like other infallible
+/// conversions, this panics on a construction error. Use
+/// [`RVector::try_from_iter`] to return the error instead.
+impl<T: RNativeType + RVectorElement> FromIterator<T> for RVector<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self::try_from_iter(iter).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
 impl<T: RNativeType + RVectorElement> RVector<T> {
+    /// Collect native values once, on R's thread. Equal bounds in the
+    /// iterator's size hint let us write directly into rooted R storage.
+    /// A filter or other variable-length source grows a Rust vector first,
+    /// then copies it into an ordinary R vector of the observed length.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// let squares: RVector<_> = (0..10).map(|i| i * i).collect();
+    /// let odds = RVector::try_from_iter((0..10).filter(|i| i % 2 == 1))?;
+    /// assert_eq!(odds.len(), 5);
+    /// # Ok::<(), SexpError>(())
+    /// ```
+    pub fn try_from_iter(values: impl IntoIterator<Item = T>) -> Result<Self, SexpError> {
+        let mut iter = values.into_iter();
+        let (lower, upper) = iter.size_hint();
+        let mut staged = Vec::new();
+        if upper == Some(lower) {
+            // SAFETY: size_hint is not a TrustedLen guarantee. Bound every
+            // write and only return the rooted allocation after checking EOF.
+            let (out, dst) = unsafe { Self::allocate_native(lower)? };
+            for i in 0..lower {
+                let Some(value) = iter.next() else {
+                    // A short iterator may resume after None. Stop now and
+                    // copy only the initialized prefix while out roots it.
+                    return unsafe {
+                        Self::init_native(i, |target| {
+                            target.copy_from_nonoverlapping(dst, i);
+                            Ok(())
+                        })
+                    };
+                };
+                unsafe { dst.add(i).write(value) };
+            }
+            let Some(extra) = iter.next() else {
+                return Ok(out);
+            };
+            // The hint was too small. Keep the prefix and the extra value;
+            // never restart the iterator or write beyond the R allocation.
+            staged
+                .try_reserve_exact(lower + 1)
+                .map_err(|e| SexpError::InvalidValue(e.to_string()))?;
+            // SAFETY: all lower slots are initialized. No R calls are
+            // needed to append them, and out still owns the storage.
+            staged.extend_from_slice(unsafe { std::slice::from_raw_parts(dst, lower) });
+            staged.push(extra);
+        }
+        for value in iter {
+            staged
+                .try_reserve(1)
+                .map_err(|e| SexpError::InvalidValue(e.to_string()))?;
+            staged.push(value);
+        }
+        // SAFETY: the two allocations are disjoint, and the staging vector
+        // holds exactly this many initialized native slots.
+        unsafe {
+            Self::init_native(staged.len(), |dst| {
+                dst.copy_from_nonoverlapping(staged.as_ptr(), staged.len());
+                Ok(())
+            })
+        }
+    }
+
+    /// Collect every returned error, unlike Rust's short-circuiting
+    /// `collect::<Result<_, _>>()`. Positions start at one, as in R.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// # fn reverse(x: &RVector<i32>) -> Result<RVector<i32>, SexpError> {
+    /// RVector::from_results(x.iter().rev())
+    /// # }
+    /// ```
+    pub fn from_results(
+        values: impl IntoIterator<Item = Result<T, SexpError>>,
+    ) -> Result<Self, SexpError> {
+        let mut errors = ElementErrors::default();
+        let out = Self::try_from_iter(values.into_iter().enumerate().map(|(i, value)| {
+            value.unwrap_or_else(|error| {
+                errors.push(i, error);
+                T::R_NA
+            })
+        }))?;
+        errors.into_result(out, "element")
+    }
+
     /// Generate an ordinary R vector directly in its final storage.
     ///
     /// `generate` receives each zero-based index in order, once. The result is
@@ -402,17 +503,9 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     /// failing position, numbered from one as in R.
     pub fn try_from_fn(
         len: usize,
-        mut generate: impl FnMut(usize) -> Result<T, SexpError>,
+        generate: impl FnMut(usize) -> Result<T, SexpError>,
     ) -> Result<Self, SexpError> {
-        let mut errors = ElementErrors::default();
-        let out = Self::from_fn(len, |i| match generate(i) {
-            Ok(value) => value,
-            Err(error) => {
-                errors.push(i, error);
-                T::R_NA
-            }
-        })?;
-        errors.into_result(out, "element")
+        Self::from_results((0..len).map(generate))
     }
 
     /// Copy native values into an independent, ordinary R vector. Use `..` for

@@ -250,3 +250,10 @@ test_that("selecting thousands of columns uses bounded protect headroom", {
   out <- fits_headroom(function() miniextendr:::dataframe_select_rows(df, idx))
   expect_identical(out[[5000]], c(3, 1, 3))
 })
+
+
+test_that("collecting an iterator does not protect one entry per value", {
+  input <- as.double(seq_len(5000L))
+  out <- fits_headroom(function() miniextendr:::collect_scale(input, 2))
+  expect_identical(out, input * 2)
+})

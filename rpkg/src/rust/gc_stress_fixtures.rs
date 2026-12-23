@@ -7851,3 +7851,25 @@ pub fn workspace_scale(
 
     scale(values, factor)
 }
+
+/// Each iterator step can allocate and collect, even during a direct fill.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_collect()
+-> Result<miniextendr_api::RVector<i32>, miniextendr_api::SexpError> {
+    use miniextendr_api::RVector;
+    let x = RVector::from_results((0..16).map(|i| {
+        let slot: RVector<_> = std::iter::once(i).collect();
+        unsafe { miniextendr_api::sys::R_gc() };
+        slot.get(0)
+    }))?;
+    RVector::from_results(x.iter().filter(|v| !matches!(v, Ok(i) if i % 2 != 0)))
+}
+
+/// Same input and arithmetic as stem_scale; collect the mapped iterator.
+#[miniextendr(noexport)]
+pub fn collect_scale(
+    values: Vec<f64>,
+    factor: f64,
+) -> Result<miniextendr_api::RVector<f64>, miniextendr_api::SexpError> {
+    miniextendr_api::RVector::try_from_iter(values.into_iter().map(|value| value * factor))
+}
