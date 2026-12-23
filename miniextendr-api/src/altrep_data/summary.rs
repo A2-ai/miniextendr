@@ -66,11 +66,19 @@ pub(super) fn integer_sum(values: impl Iterator<Item = i32>, na_rm: bool) -> Opt
 // Match rmin/rmax: NA wins over any NaN, otherwise keep the first tie
 // (including the sign of zero). No value left? Let R issue its usual warning.
 pub(super) fn extreme<T: Numeric>(
-    values: impl Iterator<Item = T>,
+    mut values: impl Iterator<Item = T>,
     na_rm: bool,
     pick: Ordering,
 ) -> Option<T> {
-    let mut best = None;
+    // Keep a plain T in the scan. Empty or entirely removed input falls back to R.
+    let mut best = if na_rm {
+        values.find(|x| !x.missing())?
+    } else {
+        values.next()?
+    };
+    if !na_rm && best.is_na() {
+        return Some(best);
+    }
     for value in values {
         if value.missing() {
             if na_rm {
@@ -79,12 +87,15 @@ pub(super) fn extreme<T: Numeric>(
             if value.is_na() {
                 return Some(value);
             }
-            best = Some(value);
-        } else if best.is_none_or(|current| value.partial_cmp(&current) == Some(pick)) {
-            best = Some(value);
+            best = value;
+        } else if match pick {
+            Ordering::Less => value < best,
+            _ => value > best,
+        } {
+            best = value;
         }
     }
-    best
+    Some(best)
 }
 
 // Keep the iterator inside a single owner borrow even for a projected field.

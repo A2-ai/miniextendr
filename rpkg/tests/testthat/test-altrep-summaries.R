@@ -3,6 +3,7 @@ test_that("numeric ALTREP summaries agree with ordinary R vectors", {
     integer(), NA_integer_, c(NA_integer_, NA_integer_), c(3L, 1L, 2L),
     c(-2147483647L, -1L), c(2147483647L, 1L), c(2L, NA_integer_, -5L),
     c(2L, 2L, 1L), c(1L, 1L, 3L), c(3L, 3L, 3L),
+    c(NA_integer_, 7L, -2L), c(NA_real_, NaN, -0, 0), c(NaN, NA_real_, 0, -0),
     numeric(), NaN, c(NA_real_, NaN), c(NaN, 1, NA_real_ * 1),
     c(-Inf, Inf), c(-0, 0), c(0, -0), c(1e16, 1, -1e16),
     c(.Machine$double.xmax, .Machine$double.xmax, -.Machine$double.xmax)
