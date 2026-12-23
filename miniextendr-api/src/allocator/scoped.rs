@@ -152,6 +152,31 @@ unsafe impl Allocator for RWorkspace {
         }
         Ok(block)
     }
+
+    // The provided method allocates first, so shrinking in a full workspace
+    // would fail, and `Vec::shrink_to_fit` abort R.
+    unsafe fn shrink(
+        &self,
+        ptr: NonNull<u8>,
+        old: Layout,
+        new: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        let offset = ptr.addr().get().wrapping_sub(self.base.addr().get());
+        if new.size() != 0 && offset < self.bytes && ptr.addr().get().is_multiple_of(new.align()) {
+            if !self.spill && offset + old.size() == self.used.get() {
+                self.used.set(offset + new.size());
+            }
+            return Ok(NonNull::slice_from_raw_parts(ptr, new.size()));
+        }
+        let block = self.allocate(new)?;
+        // SAFETY: disjoint new block of new.size() bytes, at most old.size().
+        unsafe {
+            ptr.as_ptr()
+                .copy_to_nonoverlapping(block.cast().as_ptr(), new.size());
+            self.deallocate(ptr, old);
+        }
+        Ok(block)
+    }
 }
 
 #[rustversion::since(1.100)]

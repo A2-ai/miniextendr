@@ -356,3 +356,32 @@ fn push_into_the_published_r_allocation() {
         assert_eq!(spilled.try_to_vec().unwrap(), [3, 5]);
     });
 }
+
+#[rustversion::since(1.100)]
+#[test]
+fn shrinking_needs_no_free_space() {
+    use miniextendr_api::{RAllocator, RVector};
+    use std::alloc::{Allocator, Layout};
+
+    r_test_utils::with_r_thread(|| {
+        RAllocator::scope(64, |a| {
+            let full = Layout::from_size_align(64, 1).unwrap();
+            let small = Layout::from_size_align(3, 1).unwrap();
+            let p = a.allocate(full).unwrap().cast::<u8>();
+            // SAFETY: a live block of this allocator and its own layout.
+            let q = unsafe { a.shrink(p, full, small) }.expect("full workspace");
+            assert_eq!(q.cast::<u8>(), p);
+            // The tail is free again.
+            assert!(a.allocate(Layout::from_size_align(61, 1).unwrap()).is_ok());
+        })
+        .unwrap();
+        // Shrinking the output keeps it in the R vector.
+        let values = RVector::from_push(4, |out| {
+            out.extend([1, 2]);
+            out.shrink_to_fit();
+            out.extend([3, 4]);
+        })
+        .unwrap();
+        assert!(values.iter().map(Result::unwrap).eq(1..=4));
+    });
+}
