@@ -18,13 +18,14 @@
 //! source_tags = true
 //! call_attribution = "caller"
 //! conversion_error_class = ["pkg_error_argument", "pkg_error"]
+//! altrep_min_bytes = 131_072
 //! preconditions = false
 //! roxygen_prose_links = "keep"
 //! ```
 //!
 //! The reader is a deliberately small line-based scanner rather than a TOML
 //! dependency: the macro crate ships in every downstream build, and the only
-//! values it needs are strings, booleans and a single-line string array
+//! values it needs are strings, integers, booleans and a single-line string array
 //! under one well-known table.
 
 use std::cell::RefCell;
@@ -77,6 +78,8 @@ pub(crate) struct CrateConfig {
     /// `RConditionData` classes (duplicates skipped) and before the
     /// `rust_error` layering. Empty when unset.
     pub(crate) conversion_error_class: Vec<String>,
+    /// Transfer sufficiently large native vector returns instead of copying.
+    pub(crate) altrep_min_bytes: Option<usize>,
     /// `preconditions = true | false`: whether the generated R wrappers of
     /// the crate keep their type-derived argument checks (#1566). Below every
     /// item-level and per-parameter spelling, above the
@@ -287,6 +290,24 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
                     )
                 })?;
             config.roxygen_prose_links = Some(links);
+            continue;
+        }
+        if full == "package.metadata.miniextendr.altrep_min_bytes" {
+            if config.altrep_min_bytes.is_some() {
+                return Err("`altrep_min_bytes` is set more than once".to_string());
+            }
+            let digits = value.split('#').next().unwrap().trim();
+            let bytes = digits
+                .replace('_', "")
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0);
+            let Some(bytes) = bytes else {
+                return Err(format!(
+                    "`altrep_min_bytes` must be a positive decimal integer, found `{digits}`"
+                ));
+            };
+            config.altrep_min_bytes = Some(bytes);
             continue;
         }
         if full == PRECONDITIONS_KEY {

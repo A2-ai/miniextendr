@@ -1450,3 +1450,42 @@ fn selected_map_reads_only_kept_values_and_observes_late_materialization() {
     });
 }
 // endregion
+
+#[test]
+fn native_return_policy_transfers_the_original_allocation_only_at_the_boundary() {
+    r_test_utils::with_r_thread(|| unsafe {
+        macro_rules! transfer {
+            ($value:expr) => {{
+                let values = vec![$value; 8];
+                let bytes = std::mem::size_of_val(values.as_slice());
+                assert!(!values.clone().__mx_return(bytes + 1).unwrap().is_altrep());
+                assert!(!values.clone().into_sexp().is_altrep());
+                let original = values.as_ptr();
+                let result = OwnedProtect::new(values.__mx_return(bytes).unwrap());
+                assert!(result.get().is_altrep());
+                sys::R_gc();
+                assert_eq!(sys::DATAPTR_RO(result.get()), original.cast());
+            }};
+        }
+        transfer!(i32::MIN);
+        transfer!(f64::NAN);
+        transfer!(RLogical::NA);
+        transfer!(Rcomplex { r: -0.0, i: 1.0 });
+        transfer!(0xff_u8);
+
+        let mut workspace = Vec::with_capacity(65);
+        workspace.resize(32, 7_i32);
+        assert!(!workspace.__mx_return(128).unwrap().is_altrep());
+        assert!(!vec![true; 12].__mx_return(1).unwrap().is_altrep());
+        assert!(![1_i32, 2].as_slice().__mx_return(1).unwrap().is_altrep());
+        assert!(!vec![Some(i32::MIN)].__mx_return(1).unwrap().is_altrep());
+        assert!(None::<Vec<i32>>.__mx_return(1).unwrap().is_nil());
+        let values = vec![3.0_f64; 16].into_boxed_slice();
+        let ptr = values.as_ptr();
+        let wrapped = Ok::<_, String>(miniextendr_api::Nullable(Some(values)));
+        let result = OwnedProtect::new(wrapped.__mx_return(128).unwrap());
+        assert!(result.get().is_altrep());
+        let v = RVector::<f64>::try_from_sexp(result.get()).unwrap();
+        assert_eq!(v.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+    });
+}

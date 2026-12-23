@@ -85,6 +85,12 @@ where
 {
     /// `T`'s error: an `Ok` value that fails to convert raises its own condition.
     type Error = T::Error;
+    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+        match self {
+            Ok(value) => value.__mx_return(min_bytes),
+            Err(_) => self.try_into_sexp(),
+        }
+    }
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
             Ok(value) => value.try_into_sexp(),
@@ -137,6 +143,12 @@ pub struct NullOnErr;
 impl<T: IntoR> IntoR for Result<T, NullOnErr> {
     /// `T`'s error: an `Ok` value that fails to convert raises its own condition.
     type Error = T::Error;
+    fn __mx_return(self, min_bytes: usize) -> Result<crate::SEXP, Self::Error> {
+        match self {
+            Ok(value) => value.__mx_return(min_bytes),
+            Err(_) => self.try_into_sexp(),
+        }
+    }
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         match self {
             Ok(value) => value.try_into_sexp(),

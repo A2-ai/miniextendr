@@ -176,3 +176,7 @@ workspace = true
 [[bench]]
 name = "filter_alloc"
 harness = false
+
+[[bench]]
+name = "native_return_alloc"
+harness = false

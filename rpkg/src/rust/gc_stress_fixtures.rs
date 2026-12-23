@@ -7780,3 +7780,9 @@ pub fn gc_stress_row_selection() {
         [5; 3]
     );
 }
+
+/// The package threshold applies to the actual return type under Option.
+#[miniextendr(noexport)]
+pub fn gc_stress_native_return() -> Option<Vec<i32>> {
+    Some((0..32_768).collect())
+}

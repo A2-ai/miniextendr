@@ -37,6 +37,10 @@ direct `.Call`). Take the codes with `as.integer(f)` in R, or a numeric label
 such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
+On **return**, a plain native `Vec<T>` or `Box<[T]>` copies into R by default.
+The exporting crate can [transfer large native buffers by size](ALTREP.md#native-vector-returns-by-size)
+with `altrep_min_bytes`. This setting does not affect input conversion.
+
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
 an intermediate Rust allocation. This includes native values, smart integers
 (`i64`, `u64`, `isize`, `usize`, `u32`), coerced numbers, `String`, `&str`,
