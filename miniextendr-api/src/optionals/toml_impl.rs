@@ -322,24 +322,13 @@ impl IntoR for Vec<Option<TomlValue>> {
 
 fn toml_value_to_sexp(v: &TomlValue) -> SEXP {
     match v {
-        TomlValue::String(s) => string_to_sexp(s),
+        TomlValue::String(s) => s.as_str().into_sexp(),
         TomlValue::Integer(i) => int_to_sexp(*i),
         TomlValue::Float(f) => float_to_sexp(*f),
         TomlValue::Boolean(b) => bool_to_sexp(*b),
         TomlValue::Array(arr) => array_to_sexp(arr),
         TomlValue::Table(table) => table_to_sexp(table),
-        TomlValue::Datetime(dt) => string_to_sexp(&dt.to_string()),
-    }
-}
-
-fn string_to_sexp(s: &str) -> SEXP {
-    unsafe {
-        // Protect sexp before checked_mkchar which can trigger GC
-        let sexp = OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, 1));
-        let charsxp = crate::altrep_impl::checked_mkchar(s);
-        sexp.get().set_string_elt(0, charsxp);
-        // Return the SEXP - guard drops and unprotects
-        sexp.get()
+        TomlValue::Datetime(dt) => dt.to_string().into_sexp(),
     }
 }
 
@@ -403,34 +392,15 @@ fn array_to_sexp(arr: &[TomlValue]) -> SEXP {
     }
 
     // Check if all elements are the same type for potential vector conversion
-    let first_type = discriminant(&arr[0]);
-    let all_same = arr.iter().all(|v| discriminant(v) == first_type);
-
-    if all_same {
+    let kind = std::mem::discriminant(&arr[0]);
+    if arr[1..].iter().all(|v| std::mem::discriminant(v) == kind) {
         // Try to create a homogeneous vector
         match &arr[0] {
             TomlValue::String(_) => {
-                // Protect sexp before Rf_mkCharLenCE calls which can trigger GC
-                let sexp = unsafe {
-                    OwnedProtect::new(Rf_allocVector(
-                        SEXPTYPE::STRSXP,
-                        isize::try_from(arr.len()).expect("length exceeds R_xlen_t"),
-                    ))
-                };
-                for (i, v) in arr.iter().enumerate() {
-                    if let TomlValue::String(s) = v {
-                        unsafe {
-                            let charsxp = crate::altrep_impl::checked_mkchar(s);
-
-                            sexp.get().set_string_elt(
-                                isize::try_from(i).expect("index overflow"),
-                                charsxp,
-                            );
-                        }
-                    }
-                }
-                // Return the SEXP - guard drops and unprotects
-                return sexp.get();
+                return crate::into_r::str_iter_to_strsxp(
+                    arr.iter()
+                        .map(|value| value.as_str().expect("homogeneous string array")),
+                );
             }
             TomlValue::Integer(_) => {
                 // Check if ALL elements fit in R integer range
@@ -526,18 +496,9 @@ fn table_to_sexp(table: &toml::map::Map<String, TomlValue>) -> SEXP {
     };
 
     for (i, (key, value)) in table.iter().enumerate() {
-        unsafe {
-            let charsxp = crate::altrep_impl::checked_mkchar(key);
-
-            names
-                .get()
-                .set_string_elt(isize::try_from(i).expect("index overflow"), charsxp);
-
-            sexp.get().set_vector_elt(
-                isize::try_from(i).expect("index overflow"),
-                toml_value_to_sexp(value),
-            );
-        }
+        let i = isize::try_from(i).expect("index overflow");
+        names.get().set_string_elt(i, SEXP::charsxp(key));
+        sexp.get().set_vector_elt(i, toml_value_to_sexp(value));
     }
 
     sexp.get().set_names(names.get());
@@ -545,18 +506,6 @@ fn table_to_sexp(table: &toml::map::Map<String, TomlValue>) -> SEXP {
     sexp.get()
 }
 
-// Helper to get a discriminant for type comparison
-fn discriminant(v: &TomlValue) -> u8 {
-    match v {
-        TomlValue::String(_) => 0,
-        TomlValue::Integer(_) => 1,
-        TomlValue::Float(_) => 2,
-        TomlValue::Boolean(_) => 3,
-        TomlValue::Datetime(_) => 4,
-        TomlValue::Array(_) => 5,
-        TomlValue::Table(_) => 6,
-    }
-}
 // endregion
 
 // region: Adapter trait
