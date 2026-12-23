@@ -1,9 +1,13 @@
-use std::alloc::{AllocError, Allocator, Layout, System};
-use std::cell::Cell;
-use std::ptr::NonNull;
-
-use super::RAllocator;
-use crate::{RNativeType, RVector, RVectorElement, SexpError, SexpLengthError};
+#[rustversion::since(1.100)]
+use {
+    super::RAllocator,
+    crate::{RNativeType, RVector, RVectorElement, SexpError, SexpLengthError},
+    std::{
+        alloc::{AllocError, Allocator, Layout, System},
+        cell::Cell,
+        ptr::NonNull,
+    },
+};
 
 /// One private, rooted R buffer, borrowed by allocator-aware collections.
 /// Created by `RAllocator::scope` or `RVector::from_push` on Rust 1.100+.
@@ -27,6 +31,7 @@ use crate::{RNativeType, RVector, RVectorElement, SexpError, SexpLengthError};
 ///     s.spawn(move || drop(b));
 /// }));
 /// ```
+#[rustversion::since(1.100)]
 pub struct RWorkspace {
     base: NonNull<u8>,
     bytes: usize,
@@ -36,6 +41,7 @@ pub struct RWorkspace {
     spill: bool,
 }
 
+#[rustversion::since(1.100)]
 impl RAllocator {
     /// Run `use_buffer` with `bytes` of R-accounted scratch space (Rust 1.100+).
     ///
@@ -82,6 +88,7 @@ impl RAllocator {
 // the unique backing store's root. Cell serializes cursor updates (no R
 // calls or callbacks), NonNull keeps this !Send + !Sync. Positive allocations
 // occupy disjoint, aligned prefixes; zero-sized ones consume no storage.
+#[rustversion::since(1.100)]
 unsafe impl Allocator for RWorkspace {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         if layout.size() == 0 {
@@ -147,6 +154,7 @@ unsafe impl Allocator for RWorkspace {
     }
 }
 
+#[rustversion::since(1.100)]
 impl<T: RNativeType + RVectorElement> RVector<T> {
     /// Fill a native R vector with `Vec::push` or `extend` (Rust 1.100+).
     /// The writer receives an empty Vec with capacity `len`. Its initial

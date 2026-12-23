@@ -43,7 +43,7 @@ use core::{
     mem, ptr,
 };
 
-#[rustversion::since(1.100)]
+// Rust 1.88 cannot apply a procedural attribute to an out-of-line mod.
 mod scoped;
 #[rustversion::since(1.100)]
 pub use scoped::RWorkspace;
