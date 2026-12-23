@@ -16,9 +16,9 @@
 use crate::coerce::{Coerce, TryCoerce};
 use crate::from_r::{
     SexpError, SexpNaError, TryFromSexp, coerce_value, from_numeric_vec_with, map_strsxp_with,
-    numeric_slots, try_charsxp_to_str,
+    native_slice_type, numeric_slots, r_slice, try_charsxp_to_str,
 };
-use crate::{IsNA, RLogical, Rboolean, SEXP, SEXPTYPE};
+use crate::{IsNA, RLogical, RNativeType, Rboolean, SEXP, SEXPTYPE, SexpExt};
 
 // Bare inputs always require their declared storage type. Only explicit
 // coercion and RVector<Option<i32>> accept widened double storage.
@@ -31,32 +31,47 @@ macro_rules! slot_vec {
             crate::owned_sexp!();
 
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                numeric_slots::<$source, _>(sexp, $decode)
+                let decode: fn($source) -> $target = $decode;
+                if sexp.is_altrep() {
+                    return numeric_slots(sexp, |v| Ok(decode(v)));
+                }
+                native_slice_type::<$source>(sexp)?;
+                // No slot can fail. An exact-length iterator fills the Vec
+                // directly without the error batch or a capacity check per push.
+                // SAFETY: checked ordinary storage, consumed before returning.
+                let slots = unsafe { r_slice(<$source>::dataptr_or_null(sexp), sexp.len()) };
+                Ok(slots.iter().copied().map(decode).collect())
             }
         }
     };
 }
 
-slot_vec!(Option<i32>, i32, |v| Ok((!v.is_na()).then_some(v)));
-slot_vec!(Option<f64>, f64, |v| Ok((!v.is_na()).then_some(v)));
-slot_vec!(Option<u8>, u8, |v| Ok(Some(v)));
-slot_vec!(
-    Option<RLogical>,
-    RLogical,
-    |v| Ok((!v.is_na()).then_some(v))
-);
-slot_vec!(Option<bool>, RLogical, |v| Ok(v.to_option_bool()));
-slot_vec!(crate::altrep_data::Logical, RLogical, |v| Ok(v.into()));
-slot_vec!(Option<Rboolean>, RLogical, |v| Ok(v
+slot_vec!(Option<i32>, i32, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<f64>, f64, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<u8>, u8, Some);
+slot_vec!(Option<RLogical>, RLogical, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<bool>, RLogical, RLogical::to_option_bool);
+slot_vec!(crate::altrep_data::Logical, RLogical, Into::into);
+slot_vec!(Option<Rboolean>, RLogical, |v| v
     .to_option_bool()
-    .map(Coerce::coerce)));
-slot_vec!(Rboolean, RLogical, |v| v
-    .to_option_bool()
-    .map(Coerce::coerce)
-    .ok_or_else(|| SexpNaError {
-        sexp_type: SEXPTYPE::LGLSXP
+    .map(Coerce::coerce));
+
+impl TryFromSexp for Vec<Rboolean> {
+    const R_EXPECTATION: Option<&'static str> = Some("logical");
+    type Error = SexpError;
+    crate::owned_sexp!();
+
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        numeric_slots(sexp, |v: RLogical| {
+            v.to_option_bool().map(Coerce::coerce).ok_or_else(|| {
+                SexpNaError {
+                    sexp_type: SEXPTYPE::LGLSXP,
+                }
+                .into()
+            })
+        })
     }
-    .into()));
+}
 
 /// Convert R character vector (STRSXP) to `Vec<Option<String>>` with NA support.
 ///
