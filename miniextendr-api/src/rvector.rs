@@ -482,6 +482,80 @@ impl<T: RVectorElement> RVector<T> {
         T::collect_vector(values.into_iter())
     }
 
+    /// Replace the decoded values in order, preserving aliases of the original.
+    /// Unlike [`Self::map`], this is eager and accepts a stateful, borrowing
+    /// closure. Unlike [`Self::make_mut`], it works for non-native elements too.
+    /// See [`Self::try_update`] for the attribute and error rules.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// # fn roots(x: &mut RVector<Option<f64>>) -> Result<(), SexpError> {
+    /// x.update(|value| value.map(f64::sqrt))
+    /// # }
+    /// ```
+    pub fn update(&mut self, mut edit: impl FnMut(T) -> T) -> Result<(), SexpError> {
+        self.try_update(|value| Ok(edit(value)))
+    }
+
+    /// Edit into fresh ordinary R storage, replacing this handle only on success.
+    /// Calls `edit` once per readable value. Read, edit and encoding errors are
+    /// collected together by one-based position. This does not undo closure
+    /// side effects or deep-copy list children.
+    ///
+    /// Equal storage types keep all attributes (shallow copy). When collection
+    /// changes storage (`Option<i32>` widens integers, `MatchArg` converts a
+    /// factor to labels), only names, dimensions and dimension labels carry
+    /// over. Use the class-specific interface for data frames and S4 objects.
+    pub fn try_update(
+        &mut self,
+        mut edit: impl FnMut(T) -> Result<T, SexpError>,
+    ) -> Result<(), SexpError> {
+        let src = self.as_sexp();
+        // A list of replacement columns need not have the same row count.
+        if src.is_s4()
+            || (src.type_of() == SEXPTYPE::VECSXP
+                && unsafe { call_r_callback(|| src.is_data_frame())? })
+        {
+            return Err("update requires a vector, not a data frame or S4 object".into());
+        }
+        let replacement = if src.is_altrep() {
+            // Preserve per-element provider errors and do not read ahead on
+            // a live ALTREP source. Each callback may replace its storage.
+            Self::from_results(self.iter().map(|value| value.and_then(&mut edit)))?
+        } else {
+            T::edit_ordinary(self, edit)?
+        };
+        let dst = replacement.as_sexp();
+        // Both handles stay rooted until the last attribute succeeds. A
+        // factor's integer codes and class must never decorate character data.
+        unsafe {
+            call_r_callback(|| {
+                if src.type_of() == dst.type_of() {
+                    sys::SHALLOW_DUPLICATE_ATTRIB(dst, src);
+                } else {
+                    let dim = src.get_dim();
+                    if !dim.is_nil() {
+                        sys::Rf_dimgets(dst, dim);
+                        let labels = src.get_dimnames();
+                        if !labels.is_nil() {
+                            sys::Rf_dimnamesgets(dst, labels);
+                        }
+                    }
+                    // For a rank-one array, names are already dimnames[[1]].
+                    // Reinstalling them would erase the title of that axis.
+                    if dim.is_nil() || dim.len() != 1 {
+                        let names = src.get_names();
+                        if !names.is_nil() {
+                            sys::Rf_namesgets(dst, names);
+                        }
+                    }
+                }
+            })?;
+        }
+        *self = replacement;
+        Ok(())
+    }
+
     /// Generate an ordinary R vector directly in its final storage.
     ///
     /// `generate` receives each zero-based index in order, once. The result is
@@ -676,8 +750,9 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
 /// `check` must reject incompatible storage before a safe read can reach
 /// `read` or `copy`. Never retain a pointer into the vector across R calls.
 /// Set `MAY_CALL_R` to false only if ordinary-vector reads cannot signal R
-/// errors. `collect_vector` must only publish fully initialized storage
-/// matching `Self`. When also implementing `RNativeType`, its pointer and
+/// errors. `collect_vector` and `edit_ordinary` must return fresh, fully
+/// initialized storage matching `Self` and the input length. When also
+/// implementing `RNativeType`, its pointer and
 /// layout must match every admitted native slot. Prefer the derives to
 /// implementing this contract manually.
 #[diagnostic::on_unimplemented(
@@ -692,6 +767,14 @@ pub unsafe trait RVectorElement: Sized + 'static {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError>;
+    /// Rebuild an ordinary vector, decoding and editing each readable value.
+    #[doc(hidden)]
+    fn edit_ordinary(
+        source: &RVector<Self>,
+        mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::from_results(source.iter().map(|value| value.and_then(&mut edit)))
+    }
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
     const MAY_CALL_R: bool = true;
@@ -715,10 +798,37 @@ pub unsafe trait RVectorElement: Sized + 'static {
     }
 }
 
+// Use the same physical readers and NA rules as lazy maps. Only a block
+// of copied slots, never an R pointer or slice, lives across user code.
+macro_rules! edit_slots {
+    () => {
+        fn edit_ordinary(
+            source: &RVector<Self>,
+            mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+        ) -> Result<RVector<Self>, SexpError> {
+            let mut block = [<Self as map::Input>::Raw::R_NA; BLOCK];
+            let mut offset = BLOCK;
+            RVector::try_from_fn(source.len(), |i| {
+                if offset == BLOCK {
+                    let n = BLOCK.min(source.len() - i);
+                    // SAFETY: the source roots the checked slots. Only publish
+                    // the filled range after the bounded copy succeeds.
+                    unsafe { <Self as map::Input>::fill(source.as_sexp(), i, &mut block[..n])? };
+                    offset = 0;
+                }
+                let slot = block[offset];
+                offset += 1;
+                <Self as map::Input>::decode(slot).and_then(&mut edit)
+            })
+        }
+    };
+}
+
 macro_rules! native {
     ($($t:ty),*) => {$(
 
         unsafe impl RVectorElement for $t {
+            edit_slots!();
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
                 RVector::collect_native(items)
             }
@@ -742,6 +852,7 @@ macro_rules! optional_native {
             fn decode(slot: $t) -> Result<Self, SexpError> { Ok(($decode)(slot)) }
         }
         unsafe impl RVectorElement for Option<$some> {
+            edit_slots!();
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
                 RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
             }
@@ -784,6 +895,7 @@ impl map::Input for Option<i32> {
 }
 
 unsafe impl RVectorElement for Option<i32> {
+    edit_slots!();
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError> {

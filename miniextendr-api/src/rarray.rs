@@ -626,6 +626,21 @@ impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
 }
 
 impl<T: RVectorElement, const N: usize> RArray<T, N> {
+    /// Replace decoded values in column-major order, preserving shape and
+    /// labels. See [`RVector::update`].
+    pub fn update(&mut self, edit: impl FnMut(T) -> T) -> Result<(), SexpError> {
+        self.values.update(edit)
+    }
+
+    /// Like [`Self::update`], but batch errors by one-based linear position.
+    /// See [`RVector::try_update`] for the commit and attribute rules.
+    pub fn try_update(
+        &mut self,
+        edit: impl FnMut(T) -> Result<T, SexpError>,
+    ) -> Result<(), SexpError> {
+        self.values.try_update(edit)
+    }
+
     /// Generate a rooted, ordinary R array directly in column-major order.
     /// The first zero-based coordinate varies fastest. A zero axis means no
     /// calls. Invalid dimensions are rejected before the generator runs.

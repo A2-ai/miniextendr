@@ -1721,3 +1721,168 @@ fn typed_collection_batches_generator_and_encoding_errors_in_output_order() {
         assert_eq!(index, [1, 3]);
     });
 }
+
+#[test]
+fn updates_batch_read_edit_and_encoding_errors_before_replacing_the_handle() {
+    r_test_utils::with_r_thread(|| {
+        let input = r("c('ok', NA_character_, 'reject', 'nul', 'last')");
+        let mut words = RVector::<String>::try_from_sexp(input.get()).unwrap();
+        let mut seen = Vec::new();
+        let result = words.try_update(|word| {
+            seen.push(word.clone());
+            match word.as_str() {
+                "reject" => Err("rejected".into()),
+                "nul" => Ok("bad\0text".into()),
+                _ => Ok(word.to_uppercase()),
+            }
+        });
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected a single diagnostic")
+        };
+        assert_eq!(index, [2, 3, 4]);
+        assert_eq!(seen, ["ok", "reject", "nul", "last"]);
+        assert_eq!(words.as_sexp(), input.get());
+        assert_eq!(words.get(0).unwrap(), "ok");
+        assert_eq!(words.get(4).unwrap(), "last");
+
+        let mut numbers = RVector::try_from_iter([1_i64, 2, 3]).unwrap();
+        let original = numbers.clone();
+        assert!(
+            numbers
+                .update(|n| if n == 3 { i64::MAX } else { n + 1 })
+                .is_err()
+        );
+        assert_eq!(numbers.as_sexp(), original.as_sexp());
+        assert_eq!(numbers.try_to_vec().unwrap(), [1, 2, 3]);
+    });
+}
+
+#[test]
+fn update_detaches_lazy_values_and_keeps_column_major_order_when_widening() {
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::try_from_iter([Some(true), None, Some(false)]).unwrap();
+        let mut flags = source.map(std::convert::identity);
+        let original = flags.clone();
+        let dependent = flags.map(std::convert::identity);
+        flags.update(|v| v.map(|b| !b)).unwrap();
+        assert!(!flags.is_altrep());
+        assert_eq!(flags.try_to_vec().unwrap(), [Some(false), None, Some(true)]);
+        assert_eq!(
+            dependent.try_to_vec().unwrap(),
+            [Some(true), None, Some(false)]
+        );
+        assert!(unsafe { sys::DATAPTR_OR_NULL(original.as_sexp()).is_null() });
+
+        let input =
+            r("matrix(c(1L, NA_integer_, 3L, 4L), 2, dimnames=list(c('a','b'),c('x','y')))");
+        let mut m = RMatrix::<Option<i32>>::try_from_sexp(input.get()).unwrap();
+        let mut seen = Vec::new();
+        m.try_update(|v| {
+            seen.push(v);
+            Ok(v.map(|n| if n == 3 { i32::MIN } else { n }))
+        })
+        .unwrap();
+        assert_eq!(seen, [Some(1), None, Some(3), Some(4)]);
+        assert_eq!(m.get([1, 0]).unwrap(), None);
+        assert_eq!(m.get([0, 1]).unwrap(), Some(i32::MIN));
+        assert_eq!(m.as_sexp().get_dim().integer_elt(1), 2);
+        assert_eq!(
+            m.as_sexp().get_dimnames().vector_elt(1).string_elt(0),
+            SEXP::charsxp("x")
+        );
+        assert_eq!(input.get().integer_elt(2), 3);
+        let axis = r("array(1:2, 2, dimnames=list(day=c('Mon','Tue')))");
+        let mut widened = RVector::<Option<i32>>::try_from_sexp(axis.get()).unwrap();
+        widened.update(std::convert::identity).unwrap();
+        let labels = widened.as_sexp().get_dimnames();
+        assert_eq!(labels.get_names().string_elt(0), SEXP::charsxp("day"));
+        assert_eq!(labels.vector_elt(0).string_elt(1), SEXP::charsxp("Tue"));
+        let mut empty = RMatrix::<String>::from_fn([2, 0], |_| unreachable!()).unwrap();
+        empty.update(|_| unreachable!()).unwrap();
+        assert_eq!(empty.as_sexp().get_dim().integer_elt(1), 0);
+    });
+}
+
+#[test]
+fn updates_keep_declared_factor_levels_but_never_tag_character_labels_as_factors() {
+    #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
+    enum Shade {
+        Light,
+        Dark,
+        Unused,
+    }
+    #[derive(Debug, PartialEq, miniextendr_api::MatchArg)]
+    enum Choice {
+        Light,
+        Dark,
+    }
+    r_test_utils::with_r_thread(|| {
+        let input = r(
+            "structure(ordered(c('Light', NA), levels=c('Light','Dark','Unused')), names=c('a','b'))",
+        );
+        let mut shades = RVector::<Option<Shade>>::try_from_sexp(input.get()).unwrap();
+        shades.update(|v| v.map(|_| Shade::Dark)).unwrap();
+        assert!(shades.as_sexp().inherits_class(c"ordered"));
+        assert_eq!(shades.as_sexp().get_levels().len(), 3);
+        assert_eq!(shades.try_to_vec().unwrap(), [Some(Shade::Dark), None]);
+        let mut choices = RVector::<Option<Choice>>::try_from_sexp(input.get()).unwrap();
+        choices.update(|v| v.map(|_| Choice::Dark)).unwrap();
+        let out = choices.as_sexp();
+        assert!(out.get_class().is_nil());
+        assert!(out.get_levels().is_nil());
+        assert_eq!(out.get_names().string_elt(0), SEXP::charsxp("a"));
+        assert_eq!(out.string_elt(0), SEXP::charsxp("Dark"));
+        assert!(out.string_elt(1).is_na_string());
+        assert_eq!(input.get().integer_elt(0), 1);
+    });
+}
+
+#[test]
+fn update_does_not_replace_data_frame_columns_as_unchecked_list_elements() {
+    r_test_utils::with_r_thread(|| {
+        let input = r("data.frame(x = 1:3)");
+        let mut columns = RVector::<RObject>::try_from_sexp(input.get()).unwrap();
+        assert!(columns.update(|_| unreachable!()).is_err());
+        assert_eq!(columns.as_sexp(), input.get());
+    });
+}
+
+#[test]
+fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::<f64>::from_fn(514, |i| match i {
+            255 | 512 => 0.5,
+            _ => f64::from(i32::try_from(i).unwrap()),
+        })
+        .unwrap();
+        let mut values = RVector::<Option<i32>>::try_from_sexp(source.as_sexp()).unwrap();
+        let mut visits = 0;
+        let result = values.try_update(|v| {
+            visits += 1;
+            match v {
+                Some(256 | 513) => Err("unavailable".into()),
+                _ => Ok(None),
+            }
+        });
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected errors across blocks")
+        };
+        assert_eq!(index, [256, 257, 513, 514]);
+        assert_eq!(visits, 512);
+        assert_eq!(values.as_sexp(), source.as_sexp());
+        assert_eq!(values.get(511).unwrap(), Some(511));
+        let mut ordinary =
+            RVector::<Option<f64>>::from_fn(514, |i| Some(f64::from(i32::try_from(i).unwrap())))
+                .unwrap();
+        ordinary
+            .update(|v| {
+                if v == Some(255.0) {
+                    unsafe { sys::R_gc() };
+                }
+                v.map(|n| n + 1.0)
+            })
+            .unwrap();
+        assert_eq!(ordinary.get(256).unwrap(), Some(257.0));
+        assert_eq!(ordinary.get(513).unwrap(), Some(514.0));
+    });
+}

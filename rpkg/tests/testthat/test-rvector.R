@@ -410,3 +410,30 @@ test_that("typed collectors keep children rooted and preserve unused levels", {
   skip_gc_stress_if_disabled()
   with_gc_torture(run())
 })
+
+test_that("decoded updates detach without losing attributes or forcing a compact source", {
+  x <- structure(c(NA_real_, NaN, 4, Inf), names = letters[1:4], unit = "ms")
+  alias <- x
+  out <- miniextendr:::rvector_update_sqrt(x)
+  expect_identical(out, sqrt(x))
+  expect_identical(unname(as.vector(alias)), c(NA_real_, NaN, 4, Inf))
+  m <- miniextendr:::rarray_compact_matrix(3L, 5L, TRUE)
+  updated <- miniextendr:::rvector_update_sqrt(m)
+  expect_false(miniextendr:::rarray_matrix_has_buffer(m))
+  expect_identical(updated, sqrt(m))
+  words <- c(first = "héllo", second = "world")
+  expect_identical(miniextendr:::rvector_update_upper(words), c(first = "HÉLLO", second = "WORLD"))
+  expect_identical(words[[1]], "héllo")
+  expect_error(miniextendr:::rvector_update_upper(c(NA_character_, "ok", NA_character_)), "NA")
+})
+
+test_that("nested list and text updates survive GC between elements", {
+  run <- function() {
+    out <- miniextendr:::gc_stress_rvector_update()
+    gc()
+    expect_identical(out, lapply(0:3, function(i) c(paste0("É", i), NA_character_)))
+  }
+  run()
+  skip_gc_stress_if_disabled()
+  with_gc_torture(run())
+})

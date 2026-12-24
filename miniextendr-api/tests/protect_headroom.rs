@@ -965,3 +965,19 @@ fn array_dimnames_have_constant_protect_depth() {
         assert_eq!(Vec::<String>::try_from_sexp(labels).unwrap(), rows);
     });
 }
+
+#[test]
+fn updating_character_values_uses_constant_protect_headroom() {
+    with_r(|| {
+        let mut input = miniextendr_api::RVector::from_fn(N, |i| i.to_string()).unwrap();
+        under_headroom(|| {
+            input
+                .update(|mut s| {
+                    s.push('!');
+                    s
+                })
+                .unwrap()
+        });
+        assert_eq!(input.get(N - 1).unwrap(), "4999!");
+    });
+}
