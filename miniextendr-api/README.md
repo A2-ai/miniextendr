@@ -273,7 +273,7 @@ Default features:
 | `tabled` | `table_to_string` | Table formatting helpers. |
 | `raw_conversions` | `Raw<T>`, `RawSlice<T>` | POD <-> raw vectors via bytemuck. |
 | `sha2` | Hash helpers | SHA-256 / SHA-512 helpers. |
-| `blake3` | Hash helpers | BLAKE3 hex and raw digests. |
+| `blake3` | Hash helpers | BLAKE3 hex and raw digests, keyed hashing, key derivation. |
 | `md5` | Hash helpers | MD5 hex and raw digests for legacy checksums/interoperability. |
 | `globset` | `GlobSet`, helpers | Compiled shell-style glob matching. |
 | `zstd` | Compression helpers | Buffer and stream compression with output limits for decompression. |

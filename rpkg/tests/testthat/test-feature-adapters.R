@@ -1793,6 +1793,66 @@ test_that("blake3_hex on raw equals blake3_str on the same content", {
   expect_identical(blake3_hex(charToRaw("hello")), blake3_str("hello"))
 })
 
+test_that("blake3 keyed and derive-key modes match the official test vectors", {
+  skip_if_missing_feature("blake3")
+  # test_vectors/test_vectors.json in the BLAKE3-team/BLAKE3 repository, first
+  # 32 bytes of each digest. The input repeats the bytes 0 to 250.
+  key <- charToRaw("whats the Elvish word for friend")
+  lengths <- c(0L, 1L, 1023L, 1024L, 1025L)
+  keyed <- c(
+    "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26",
+    "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b",
+    "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e",
+    "75c46f6f3d9eb4f55ecaaee480db732e6c2105546f1e675003687c31719c7ba4",
+    "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"
+  )
+  derived <- c(
+    "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d",
+    "b3e2e340a117a499c6cf2398a19ee0d29cca2bb7404c73063382693bf66cb06c",
+    "74a16c1c3d44368a86e1ca6df64be6a2f64cce8f09220787450722d85725dea5",
+    "7356cd7720d5b66b6d0697eb3177d9f8d73a4a5c5e968896eb6a689684302706",
+    "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb"
+  )
+  for (i in seq_along(lengths)) {
+    input <- as.raw(rep_len(0:250, lengths[[i]]))
+    digest <- blake3_keyed_bytes(key, input)
+    expect_type(digest, "raw")
+    expect_identical(paste(as.character(digest), collapse = ""), keyed[[i]])
+    expect_identical(blake3_keyed_hex(key, input), keyed[[i]])
+    derived_key <- blake3_derive_key(input)
+    expect_type(derived_key, "raw")
+    expect_identical(paste(as.character(derived_key), collapse = ""), derived[[i]])
+  }
+  expect_identical(blake3_keyed_str(key, ""), keyed[[1L]])
+  expect_identical(
+    blake3_keyed_str(key, "hello"),
+    blake3_keyed_hex(key, charToRaw("hello"))
+  )
+})
+
+test_that("blake3 keyed hashing refuses a key that is not 32 bytes", {
+  skip_if_missing_feature("blake3")
+  data <- charToRaw("abc")
+  for (n in c(0L, 31L, 33L)) {
+    key <- raw(n)
+    message <- paste0("BLAKE3 key must be exactly 32 bytes, got ", n)
+    expect_error(blake3_keyed_str(key, "abc"), message, fixed = TRUE)
+    expect_error(blake3_keyed_bytes(key, data), message, fixed = TRUE)
+    expect_error(blake3_keyed_hex(key, data), message, fixed = TRUE)
+  }
+})
+
+test_that("blake3 plain, keyed and derived digests of one input differ", {
+  skip_if_missing_feature("blake3")
+  data <- charToRaw("abc")
+  digests <- list(
+    blake3_bytes(data),
+    blake3_keyed_bytes(raw(32L), data),
+    blake3_derive_key(data)
+  )
+  expect_identical(anyDuplicated(digests), 0L)
+})
+
 # =============================================================================
 # MD5 feature tests
 # =============================================================================
