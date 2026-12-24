@@ -855,7 +855,7 @@ pub struct MethodAttrs {
     /// `#[miniextendr(match_arg_several_ok(p))]`,
     /// `#[miniextendr(choices(p = "a, b"))]`,
     /// `#[miniextendr(no_default(p))]` and
-    /// `#[miniextendr(formal(p = "p.name"))]` (#1842) on the method attribute.
+    /// `#[miniextendr(r_name(p = "p.name"))]` (#1842) on the method attribute.
     ///
     /// Uses the shared [`ParamAttrs`](crate::miniextendr_fn::ParamAttrs)
     /// struct. Method defaults are collected separately.
@@ -2048,9 +2048,9 @@ impl ParsedMethod {
                         &meta,
                         &mut method_attrs.per_param,
                     )?;
-                } else if meta.path.is_ident("formal") {
-                    // `formal(conf_int = "conf.int", ...)` — the R formal of each
-                    // named parameter (#1842).
+                } else if meta.path.is_ident("r_name") && meta.input.peek(syn::token::Paren) {
+                    // `r_name(conf_int = "conf.int", ...)` — the R formal of each
+                    // named parameter (#1842). `r_name = "..."` names the method.
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     crate::miniextendr_fn::parse_method_formal(&meta, &mut method_attrs.per_param)?;
                 } else if meta.path.is_ident("choices") {
@@ -2322,7 +2322,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2806,7 +2806,7 @@ impl ParsedMethod {
     }
 
     /// The R formal of each parameter (#1842), from the method's
-    /// `formal(p = "...")`.
+    /// `r_name(p = "...")`.
     pub fn formals(&self) -> crate::r_wrapper_builder::Formals {
         crate::r_wrapper_builder::Formals::from_param_attrs(&self.method_attrs.per_param)
     }
@@ -5020,7 +5020,7 @@ fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 ///   returns `self` from a chaining method.
 ///
 /// Static methods and the other constructors are plain functions and reserve
-/// nothing; S7 property accessors have fixed formals, so a `formal(...)` on
+/// nothing; S7 property accessors have fixed formals, so an `r_name(...)` on
 /// one is refused (#1842); vctrs impls take no instance methods (MXL120).
 fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
     let receiver = |name: &str, method: &str| {
@@ -5059,7 +5059,7 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
         {
             return Err(syn::Error::new(
                 lit.span(),
-                "`formal(...)` on an S7 property getter, setter or validator: S7 calls it with \
+                "`r_name(...)` on an S7 property getter, setter or validator: S7 calls it with \
                  fixed arguments (`self`, `value`), so a declared formal would name nothing",
             ));
         }

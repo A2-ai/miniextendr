@@ -95,7 +95,7 @@ pub fn test_as_dense_numeric_unchecked(x: AsDenseNumericVec) -> AsDenseNumericVe
 
 #[miniextendr(noexport)]
 pub fn test_as_dense_numeric_opt(
-    #[miniextendr(default = "NULL", formal = "dose", no_na(message = "missing dose"))] x: Option<
+    #[miniextendr(default = "NULL", r_name = "dose", no_na(message = "missing dose"))] x: Option<
         AsDenseNumericVec,
     >,
 ) -> Option<AsDenseNumericVec> {

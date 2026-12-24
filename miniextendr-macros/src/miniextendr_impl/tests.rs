@@ -12053,18 +12053,18 @@ fn assert_no_rust_names(wrapper: &str) {
 }
 
 /// The impl every class system's test renders: a constructor and an instance
-/// method whose parameters declare dotted formals with `formal(...)`, next to
+/// method whose parameters declare dotted formals with `r_name(...)`, next to
 /// a default, a `no_na` and a `match_arg`.
 fn formal_impl(type_name: &str, method_attrs: proc_macro2::TokenStream) -> syn::ItemImpl {
     let ty = syn::Ident::new(type_name, proc_macro2::Span::call_site());
     syn::parse_quote! {
         impl #ty {
-            #[miniextendr(formal(fml_start = "start.value"))]
+            #[miniextendr(r_name(fml_start = "start.value"))]
             pub fn new(fml_start: f64) -> Self { unimplemented!() }
             #[miniextendr(
                 #method_attrs
-                formal(fml_na_rm = "na.rm", fml_conf_level = "conf.level"),
-                formal(fml_trim_mode = "trim.mode"),
+                r_name(fml_na_rm = "na.rm", fml_conf_level = "conf.level"),
+                r_name(fml_trim_mode = "trim.mode"),
                 defaults(fml_na_rm = "FALSE"),
                 no_na(fml_conf_level),
                 match_arg(fml_trim_mode)
@@ -12081,7 +12081,7 @@ fn formal_impl(type_name: &str, method_attrs: proc_macro2::TokenStream) -> syn::
     }
 }
 
-/// `defaults(..)` on a `Missing<T>` parameter (#2161) whose `formal(..)` is
+/// `defaults(..)` on a `Missing<T>` parameter (#2161) whose `r_name(..)` is
 /// declared, in every class system: the formal shows the default under the
 /// declared name, the `.Call()` argument tests `missing()` of it, and the
 /// omission note documents it.
@@ -12099,7 +12099,7 @@ fn method_formal_missing_default_in_each_class_system() {
         let code = if system == ClassSystem::Vctrs {
             syn::parse_quote! {
                 impl FmlFitter {
-                    #[miniextendr(formal(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
+                    #[miniextendr(r_name(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
                     pub fn fit(fml_tol: Missing<f64>) -> f64 {
                         unimplemented!()
                     }
@@ -12108,7 +12108,7 @@ fn method_formal_missing_default_in_each_class_system() {
         } else {
             syn::parse_quote! {
                 impl FmlFitter {
-                    #[miniextendr(formal(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
+                    #[miniextendr(r_name(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
                     pub fn fit(&self, fml_tol: Missing<f64>) -> f64 {
                         unimplemented!()
                     }
@@ -12262,7 +12262,7 @@ fn vctrs_static_formals_are_declared_names() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl FmlVctrs {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            #[miniextendr(formal(fml_scale_by = "scale.by"), defaults(fml_scale_by = "1"))]
+            #[miniextendr(r_name(fml_scale_by = "scale.by"), defaults(fml_scale_by = "1"))]
             pub fn scale(amounts: Vec<f64>, fml_scale_by: f64) -> Vec<f64> { unimplemented!() }
         }
     };
@@ -12297,7 +12297,7 @@ fn s3_receiver_method_takes_dotted_formals() {
                 pub fn new() -> Self { unimplemented!() }
                 #[miniextendr(
                     s3(generic = "summary", receiver = "object"),
-                    formal(fml_conf_int = "conf.int", fml_conf_level = "conf.level"),
+                    r_name(fml_conf_int = "conf.int", fml_conf_level = "conf.level"),
                     defaults(fml_conf_int = "FALSE", fml_conf_level = "0.95")
                 )]
                 pub fn summary(&self, fml_conf_int: bool, fml_conf_level: f64) -> Vec<f64> {
@@ -12330,7 +12330,7 @@ fn as_coercion_formals_are_declared_names() {
             pub fn new() -> Self { unimplemented!() }
             #[miniextendr(
                 as = "data.frame",
-                formal(fml_row_names = "row.names", fml_optional = "optional"),
+                r_name(fml_row_names = "row.names", fml_optional = "optional"),
                 defaults(fml_row_names = "NULL", fml_optional = "FALSE")
             )]
             pub fn as_data_frame(&self, fml_row_names: Option<Vec<String>>, fml_optional: bool) -> List {
@@ -12359,7 +12359,7 @@ fn r6_setter_formal_names_the_method_not_the_binding() {
             pub fn new() -> Self { unimplemented!() }
             #[miniextendr(r6(active))]
             pub fn celsius(&self) -> f64 { unimplemented!() }
-            #[miniextendr(r6(setter, prop = "celsius"), formal(fml_temp = "new.celsius"))]
+            #[miniextendr(r6(setter, prop = "celsius"), r_name(fml_temp = "new.celsius"))]
             pub fn set_celsius(&mut self, fml_temp: f64) { unimplemented!() }
         }
     };
@@ -12382,7 +12382,31 @@ fn r6_setter_formal_names_the_method_not_the_binding() {
     assert_no_rust_names(&wrapper);
 }
 
-/// The method-level refusals: an unknown parameter, `formal` twice, a value
+/// `r_name = ".."` names the method and `r_name(p = "..")` its parameters, in
+/// either order.
+#[test]
+fn method_and_parameter_r_names_combine() {
+    for attr in [
+        quote::quote!(#[miniextendr(r_name = "add.all", r_name(fml_by = "by.value"))]),
+        quote::quote!(#[miniextendr(r_name(fml_by = "by.value"), r_name = "add.all")]),
+    ] {
+        let parsed = parse_impl(
+            ClassSystem::S3,
+            syn::parse_quote! {
+                impl FmlBoth {
+                    pub fn new() -> Self { unimplemented!() }
+                    #attr
+                    pub fn add(&self, fml_by: i32) {}
+                }
+            },
+        );
+        let add = parsed.methods.iter().find(|m| m.ident == "add").unwrap();
+        assert_eq!(add.method_attrs.r_name.as_deref(), Some("add.all"));
+        assert_eq!(add.formals().of("fml_by"), "by.value");
+    }
+}
+
+/// The method-level refusals: an unknown parameter, `r_name` twice, a value
 /// that is no string, the dots, and an S7 property accessor; and the
 /// signature checks (a declared formal shadowing the receiver).
 #[test]
@@ -12392,37 +12416,37 @@ fn method_formal_refusals() {
     };
     let err = parse(syn::parse_quote! {
         impl FmlBad {
-            #[miniextendr(formal(fml_nope = "a.b"))]
+            #[miniextendr(r_name(fml_nope = "a.b"))]
             pub fn f(&self, fml_x: i32) {}
         }
     })
     .expect_err("unknown parameter");
     assert_eq!(
         err.to_string(),
-        "`formal(fml_nope = \"a.b\")` names a parameter this method doesn't have: there is no \
+        "`r_name(fml_nope = \"a.b\")` names a parameter this method doesn't have: there is no \
          `fml_nope`"
     );
     for (code, message) in [
         (
             quote::quote! {
-                #[miniextendr(formal(fml_x = "a.b"), formal(fml_x = "c.d"))]
+                #[miniextendr(r_name(fml_x = "a.b"), r_name(fml_x = "c.d"))]
                 pub fn f(&self, fml_x: i32) {}
             },
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote! {
-                #[miniextendr(formal(fml_x = 1))]
+                #[miniextendr(r_name(fml_x = 1))]
                 pub fn f(&self, fml_x: i32) {}
             },
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote! {
-                #[miniextendr(formal(rest = "rest"))]
+                #[miniextendr(r_name(rest = "rest"))]
                 pub fn f(&self, rest: &Dots) {}
             },
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
     ] {
         let err = parse(syn::parse_quote! { impl FmlBad { #code } }).expect_err(message);
@@ -12434,7 +12458,7 @@ fn method_formal_refusals() {
         syn::parse_quote! {
             impl FmlS7Prop {
                 pub fn new() -> Self { unimplemented!() }
-                #[miniextendr(s7(setter, prop = "level"), formal(fml_v = "new.level"))]
+                #[miniextendr(s7(setter, prop = "level"), r_name(fml_v = "new.level"))]
                 pub fn set_level(&mut self, fml_v: f64) { unimplemented!() }
             }
         },
@@ -12442,7 +12466,7 @@ fn method_formal_refusals() {
     let err = check_method_formals(&s7).expect_err("S7 accessor");
     assert!(
         err.to_string()
-            .starts_with("`formal(...)` on an S7 property getter, setter or validator"),
+            .starts_with("`r_name(...)` on an S7 property getter, setter or validator"),
         "{err}"
     );
 
@@ -12451,7 +12475,7 @@ fn method_formal_refusals() {
         syn::parse_quote! {
             impl FmlRecv {
                 pub fn new() -> Self { unimplemented!() }
-                #[miniextendr(formal(fml_x = "x"))]
+                #[miniextendr(r_name(fml_x = "x"))]
                 pub fn f(&self, fml_x: i32) {}
             }
         },

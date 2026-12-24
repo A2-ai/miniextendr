@@ -1256,6 +1256,9 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
             } else if meta.path.is_ident("no_shortcut") {
                 no_shortcut = true;
             } else if meta.path.is_ident("r_name") {
+                if meta.input.peek(syn::token::Paren) {
+                    return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
+                }
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
             } else if meta.path.is_ident("strict") {
@@ -1454,8 +1457,6 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 // R-side `inherits(p, c(...))` checks; `not_inherits(...)` the
                 // same shape, `!inherits(p, c(...))`.
                 crate::miniextendr_fn::parse_method_class_check(&meta, &mut per_param, check)?;
-            } else if meta.path.is_ident("formal") {
-                return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
             } else {
                 return Err(meta.error(
                     "unknown #[miniextendr] option on trait impl method; expected one of: \

@@ -60,7 +60,7 @@ impl Methods for Probe {
 
 #[miniextendr(env)]
 impl Methods for Probe {
-    fn read(&self, #[miniextendr(formal = "other")] actual: i32) {}
+    fn read(&self, #[miniextendr(r_name = "other")] actual: i32) {}
 }
 
 #[miniextendr(env)]

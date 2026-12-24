@@ -21,7 +21,7 @@ fn plain_wrapper_passes_its_frame() {
     let (wrapper, tokens) = expansion(
         quote!(),
         quote! {
-            pub fn scale(#[miniextendr(formal = "conf.level")] level: f64, r#type: i32) -> f64 {
+            pub fn scale(#[miniextendr(r_name = "conf.level")] level: f64, r#type: i32) -> f64 {
                 unimplemented!()
             }
         },

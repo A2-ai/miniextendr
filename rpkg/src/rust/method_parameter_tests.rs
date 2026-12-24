@@ -38,7 +38,7 @@ impl InlineParams {
     pub fn label(
         &self,
         #[miniextendr(choices("low", "high"), no_default)]
-        #[miniextendr(formal = "label.value")]
+        #[miniextendr(r_name = "label.value")]
         label: Missing<String>,
     ) -> String {
         label.unwrap_or_else(|| "absent".to_owned())
@@ -48,7 +48,7 @@ impl InlineParams {
     #[miniextendr(no_preconditions, coerce(step))]
     pub fn adjusted(
         &self,
-        #[miniextendr(strict, preconditions, formal = "wide.value")] value: i64,
+        #[miniextendr(strict, preconditions, r_name = "wide.value")] value: i64,
         step: i32,
     ) -> Strict<i64> {
         Strict(value + i64::from(self.base) + i64::from(step))

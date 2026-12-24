@@ -52,10 +52,10 @@ error: trait impl methods support literal `choices("a", "b")`. Enum `match_arg` 
 68 |     fn read(&self, #[miniextendr(match_arg)] actual: i32) {}
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `formal(...)` is not supported on trait methods: a trait method's R formals are the trait declaration's parameter names, which every implementing type shares. Declare the dotted name on a standalone function or an inherent impl method instead
+error: `r_name` cannot rename a trait method's parameter: a trait method's R formals are the trait declaration's parameter names, which every implementing type shares. Declare the dotted name on a standalone function or an inherent impl method instead
   --> tests/ui/method_parameter_attributes.rs:63:43
    |
-63 |     fn read(&self, #[miniextendr(formal = "other")] actual: i32) {}
+63 |     fn read(&self, #[miniextendr(r_name = "other")] actual: i32) {}
    |                                           ^^^^^^^
 
 error: parameter `n` is configured both here and on the method. Put its options in one place

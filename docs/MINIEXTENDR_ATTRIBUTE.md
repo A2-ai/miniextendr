@@ -811,7 +811,7 @@ and `Strict<Option<T>>` for individual values.
 for example `#[miniextendr(strict)] x: i64`. A method can also name
 parameters in a list, for example `#[miniextendr(strict(x), coerce(y))]`.
 For values, use `key = "..."` on the parameter or `key(param = "...")`
-on the method. Use the Rust parameter names, even with `formal`. On a trait, put
+on the method. Use the Rust parameter names, even with `r_name`. On a trait, put
 conversion policies on the impl method. The trait's View passes R values
 to the implementation.
 
@@ -872,7 +872,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `no_na(message = "...")` | The same check, failing with your message |
 | `NonNa<T>` (a type, not an attribute) | `no_na` written in the parameter type: the body receives a `NonNa<T>`, which holds no `NA` (see [Refusing NA in the type](#refusing-na-in-the-type-nonna)) |
 | `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R checks, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
-| `formal = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals-formal)) |
+| `r_name = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals)) |
 
 ```rust
 #[miniextendr]
@@ -1087,8 +1087,8 @@ impl Fit {
 On a trait declaration only `convert` applies to a parameter. Each impl
 inherits that conversion. Put R checks, defaults and other wrapper options
 on the impl. The R argument name still comes from the declaration.
-Trait impls accept literal `choices`. Use `match_arg` and `formal` on
-functions or inherent methods.
+Trait impls accept literal `choices`. Use `match_arg` and a parameter's
+`r_name` on functions or inherent methods.
 
 The method-level spellings include `strict(p)`, `no_strict(p)`,
 `coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
@@ -1215,12 +1215,13 @@ class in both is a compile error.
 matched, so `NULL` gets your message instead of becoming the first choice; see
 [Refusing an Explicit `NULL`](ENUMS_AND_FACTORS.md#refusing-an-explicit-null).
 
-#### Declared R formals (`formal`)
+#### Declared R formals
 
 A parameter's R formal is its Rust name without leading underscores, so it
 can't be an R name with a `.` (`row.names`, `na.rm`, `conf.level`, `.data`).
-`formal = "..."` gives the parameter that name. It combines with the other
-parameter attributes. An inherent method also accepts `formal(p = "...")`.
+`r_name = "..."` gives the parameter that name. It combines with the other
+parameter attributes. An inherent method also accepts `r_name(p = "...")`,
+next to the `r_name = "..."` that names the method itself.
 
 ```rust
 /// @param x A `fit`.
@@ -1231,7 +1232,7 @@ parameter attributes. An inherent method also accepts `formal(p = "...")`.
 #[miniextendr(s3(generic = "as.data.frame", class = "fit"))]
 pub fn as_data_frame_fit(
     x: List,
-    #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>,
+    #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
 ) -> BuiltDataFrame { /* ... */ }
@@ -1240,7 +1241,7 @@ pub fn as_data_frame_fit(
 impl Tally {
     /// @param by.value The amount.
     /// @param na.rm Whether an `NA` amount is skipped.
-    #[miniextendr(formal(by = "by.value", na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
+    #[miniextendr(r_name(by = "by.value", na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
     pub fn add(&mut self, by: f64, na_rm: bool) -> f64 { /* ... */ }
 }
 ```
@@ -1260,7 +1261,7 @@ R-facing uses the formal: the usage line, the `.Call()` arguments, a
 argument checks and their errors (`e$param` is `"row.names"`, also for a
 conversion that fails in Rust), and the generated `@param` lines. Your own
 `@param` line names the formal (`@param row.names`). The Rust name stays the
-key of the method-level attributes (`formal(row_names = "row.names")`,
+key of the method-level attributes (`r_name(row_names = "row.names")`,
 `defaults(row_names = "NULL")`).
 
 The formal is checked when the function compiles; each error points at the
@@ -1269,17 +1270,17 @@ string:
 - It must be a syntactic R name: letters, digits, `.` and `_`, starting with a
   letter or with a `.` not followed by a digit, and not a reserved word (`if`,
   `TRUE`, `NA_real_`, ...). `...`, `..1` are refused: the dots parameter is
-  always `...` and takes no `formal`.
+  always `...` and takes no `r_name`.
 - It must not be a name the generated wrapper uses itself: `.call`, `.val`,
   `.ptr`, the S3 dispatch variables (`.Generic`, `.Class`, `.Method`,
   `.Group`, `.GenericCallEnv`, `.GenericDefEnv`), and names starting `.mx_`,
   `.miniextendr_`, `.rdata_` or `.__MX_`; nor a method's receiver (`x`, or
   R6's `self` and `private`).
 - It must differ from the other formals, declared or not.
-- `formal` is given once per parameter, as a string.
+- `r_name` is given once per parameter, as a string.
 
 An `NArgs` parameter (no formal) and the parameters of trait methods take no
-`formal`: a trait method's R formals are its declaration's parameter names,
+`r_name`: a trait method's R formals are its declaration's parameter names,
 shared by every implementing type. Nor does an S7 property getter, setter or
 validator, whose arguments S7 fixes. An R6 setter's `set_*` method takes the
 declared formal; its active binding's formal stays `value`.
@@ -1288,7 +1289,7 @@ declared formal; its active binding's formal stays `value`.
 
 A parameter may share its name with a base function that generated wrappers
 call, such as `length`, `c`, `list`, `missing`, `attr` or `inherits`, or,
-declared with `formal`, `is.null`, `sys.call` or `.Call`. The
+declared with `r_name`, `is.null`, `sys.call` or `.Call`. The
 wrapper then writes each call to that function as `base::length(...)`, so
 omitting the argument, or passing a function there, affects only that argument:
 
@@ -1687,7 +1688,7 @@ impl Person {
 | `preconditions` / `no_preconditions` | Keep or drop the type-derived R checks of this method's parameters, over the impl block's (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `call = none` | Omit the call on this method, including on S3 dispatch. Omit the option on both method and impl for [normal attribution](CALL_ATTRIBUTION.md#omitting-calls-on-class-and-trait-methods). |
 | `preconditions(p, q)` / `no_preconditions(p)` | The same for the named parameters only, over the method's own |
-| `formal(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals-formal)); not on trait methods or S7 property accessors |
+| `r_name(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals)); not on trait methods or S7 property accessors |
 
 An S4 instance method uses `s4_<R method name>` as its default generic:
 `r#type` becomes `s4_type`, `r_name = "kind"` gives `s4_kind`, and

@@ -586,18 +586,18 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `no_na` | `no_na(x)` | Refuse missing values. |
 /// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type-derived R checks for this argument. |
 ///
-/// ## Declared R formals (`formal`)
+/// ## Declared R formals (`r_name`)
 ///
 /// A parameter's R formal is its name without leading underscores. For an R
 /// name that is no Rust identifier (`row.names`, `na.rm`, `.data`), declare it
-/// with `formal` on a function or inherent method parameter. You can also use
-/// `formal(p = "..")` on the inherent method. It combines with other options.
+/// with `r_name` on a function or inherent method parameter. You can also use
+/// `r_name(p = "..")` on the inherent method. It combines with other options.
 ///
 /// ```ignore
 /// #[miniextendr(s3(generic = "as.data.frame", class = "fit"))]
 /// pub fn as_data_frame_fit(
 ///     x: List,
-///     #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>,
+///     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
 ///     #[miniextendr(default = "FALSE")] optional: bool,
 ///     _dots: ...
 /// ) -> BuiltDataFrame { /* ... */ }
@@ -605,7 +605,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// #[miniextendr(r6)]
 /// impl Tally {
-///     #[miniextendr(formal(na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
+///     #[miniextendr(r_name(na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
 ///     pub fn add(&mut self, by: f64, na_rm: bool) -> f64 { /* ... */ }
 /// }
 /// ```
@@ -618,7 +618,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// uses itself (`.call`, `.val`, `.ptr`, the S3 dispatch variables, names
 /// starting `.mx_`, `.miniextendr_`, `.rdata_` or `.__MX_`, a method's
 /// receiver), and distinct from the other formals. The dots, an `NArgs`
-/// parameter, S7 property accessors and trait methods take no `formal`.
+/// parameter, S7 property accessors and trait method parameters take no
+/// `r_name`. On the method itself, `r_name = ".."` names the method.
 ///
 /// # Impl blocks (class systems)
 ///
@@ -1071,7 +1072,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 pt,
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `default`, \
-                     `several_ok`, `formal`) do not apply to a `{marker}` parameter: it is \
+                     `several_ok`, `r_name`) do not apply to a `{marker}` parameter: it is \
                      bound from the call slot, not from an R argument"
                 ),
             )

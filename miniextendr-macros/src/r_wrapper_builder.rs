@@ -46,7 +46,7 @@
 /// Note: We strip underscores rather than prefixing "unused" because R callers
 /// (like vctrs) may use named arguments that must match the original name.
 ///
-/// This is the R formal of a parameter without a declared `formal = ".."`
+/// This is the R formal of a parameter without a declared `r_name = ".."`
 /// only: R-facing names come from [`Formals::of`], which applies it.
 pub fn normalize_r_arg_string(name: &str) -> String {
     let normalized = name.trim_start_matches('_');
@@ -59,8 +59,8 @@ pub fn normalize_r_arg_string(name: &str) -> String {
 
 /// The R formal of each parameter of one signature (#1842).
 ///
-/// A parameter declared with `formal = "conf.int"` (a standalone function's
-/// per-parameter option, a method's `formal(conf_int = "conf.int")`) has that
+/// A parameter declared with `r_name = "conf.int"` (a standalone function's
+/// per-parameter option, a method's `r_name(conf_int = "conf.int")`) has that
 /// formal; every other one has [`normalize_r_arg_string`] of its Rust name.
 /// [`Formals::of`] is the one place that rule lives: every site that writes a
 /// parameter's name into R text (the formals, the `.Call()` arguments, the
@@ -209,7 +209,7 @@ pub(crate) fn declared_formal_problem(formal: &str) -> Option<String> {
 /// Check the R formals a signature produces, before any wrapper is generated.
 ///
 /// Each parameter becomes its formal ([`Formals::of`]: the declared
-/// `formal = ".."`, else [`normalize_r_arg_string`] of its name); the `&Dots`
+/// `r_name = ".."`, else [`normalize_r_arg_string`] of its name); the `&Dots`
 /// parameter becomes `...`, wherever it sits, and is skipped. A formal must be
 /// an R name (not a reserved word such as `if` or `in`, not starting with a
 /// digit; a declared one must pass [`declared_formal_problem`]), distinct
@@ -295,7 +295,7 @@ pub(crate) fn check_r_formals(
                     .declared(&crate::naming::ident_name(first))
                     .is_some()
             {
-                "a declared `formal` names the R argument"
+                "a declared `r_name` names the R argument"
             } else {
                 "the R name drops leading underscores"
             };
@@ -362,7 +362,7 @@ pub(crate) fn split_choice_list(raw: &str) -> Vec<String> {
 /// Builder for R function formal parameters and call arguments.
 ///
 /// Handles:
-/// - R formals: the declared `formal = ".."` (#1842), else the Rust name
+/// - R formals: the declared `r_name = ".."` (#1842), else the Rust name
 ///   without leading underscores (`_x` → `x`)
 /// - Unit type defaults (`()` → `= NULL`)
 /// - Dots: the `&Dots` parameter is `...` in the formals and `list(...)` in
@@ -426,7 +426,7 @@ impl<'a> RArgumentBuilder<'a> {
     }
 
     /// Name each parameter by its R formal (#1842): the declared
-    /// `formal = ".."`, else the normalized Rust name (the default). The
+    /// `r_name = ".."`, else the normalized Rust name (the default). The
     /// keys of [`Self::with_defaults`] and [`Self::with_absent_formals`] are
     /// these formals.
     pub fn with_formals(mut self, formals: Formals) -> Self {

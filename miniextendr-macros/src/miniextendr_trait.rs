@@ -1557,13 +1557,14 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             if meta.path.is_ident("skip") {
                 skip = true;
             } else if meta.path.is_ident("r_name") {
+                if meta.input.peek(syn::token::Paren) {
+                    return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
+                }
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
             } else if meta.path.is_ident("convert") {
                 convert_span.get_or_insert(syn::spanned::Spanned::span(&meta.path));
                 crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
-            } else if meta.path.is_ident("formal") {
-                return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
             } else {
                 return Err(meta.error(
                     "unknown #[miniextendr] option on trait method; expected `skip`, `r_name` \

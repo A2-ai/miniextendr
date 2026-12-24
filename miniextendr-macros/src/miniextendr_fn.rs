@@ -532,7 +532,7 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
 ///   and, with no `MatchArg` entry to resolve it, dangle in the R formals)
 /// - `no_default` on a parameter that is neither `match_arg` nor `choices`,
 ///   or together with `default` (#1828)
-/// - `default` or `formal` on a `&Dots` parameter
+/// - `default` or `r_name` on a `&Dots` parameter
 ///
 /// The type-dependent checks of a choice parameter live in
 /// [`classify_choice_param`], shared with the method paths.
@@ -696,12 +696,12 @@ pub(crate) fn no_default_conflict(
     None
 }
 
-/// The error of a `formal` on the dots parameter (#1842), at the literal.
+/// The error of an `r_name` on the dots parameter (#1842), at the literal.
 pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::Error {
     syn::Error::new(
         formal.span(),
         format!(
-            "`formal` on the variadic (...) parameter `{param_name}`: its R formal is always \
+            "`r_name` on the variadic (...) parameter `{param_name}`: its R formal is always \
              `...`. Declare a named parameter for an argument with a dotted name"
         ),
     )
@@ -711,21 +711,21 @@ pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::
 
 // region: Per-parameter attribute parsing
 
-/// The error of a `formal(...)` on a trait method (#1842), declared or
+/// The error of an `r_name` for a parameter of a trait method (#1842), declared or
 /// implemented. A trait method's R formals are its declaration's parameter
 /// names, shared by every implementing type and the trait ABI's metadata;
 /// declared formals cover standalone functions and inherent impl methods.
-pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`formal(...)` is not supported on trait \
-     methods: a trait method's R formals are the trait declaration's parameter names, which \
+pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`r_name` cannot rename a trait \
+     method's parameter: a trait method's R formals are the trait declaration's parameter names, which \
      every implementing type shares. Declare the dotted name on a standalone function or an \
      inherent impl method instead";
 
-/// The error of a `formal` whose value is no string literal (#1842).
+/// The error of an `r_name` whose value is no string literal (#1842).
 const FORMAL_NOT_STRING: &str =
-    "`formal` takes the R argument name as a string, e.g. `formal = \"conf.int\"`";
+    "`r_name` takes the R argument name as a string, e.g. `r_name = \"conf.int\"`";
 
-/// The error of a second `formal` on one parameter (#1842).
-const FORMAL_TWICE: &str = "`formal` is given twice on this parameter; a parameter has one R \
+/// The error of a second `r_name` on one parameter (#1842).
+const FORMAL_TWICE: &str = "`r_name` is given twice on this parameter; a parameter has one R \
                             formal, so keep one of them";
 
 const OPTION_TWICE: &str = "a choice parameter can read only one R option";
@@ -784,7 +784,7 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// `Some(true)` keeps its type-derived R-side checks, `Some(false)` drops
     /// them. The last one written wins.
     pub preconditions: Option<bool>,
-    /// `formal = "conf.int"`: the parameter's R formal (#1842), checked by
+    /// `r_name = "conf.int"`: the parameter's R formal (#1842), checked by
     /// [`crate::r_wrapper_builder::check_r_formals`].
     pub formal: Option<syn::LitStr>,
 }
@@ -793,7 +793,7 @@ impl PerParamMiniextendrAttr {
     /// Merge the options of another attribute on the same parameter: flags
     /// add up, the first `default` / `choices(...)` wins, the last
     /// `preconditions` / `no_preconditions` wins, and the checks merge (one
-    /// `message` per check; the error says which). A second `formal` is an
+    /// `message` per check; the error says which). A second `r_name` is an
     /// error.
     pub(crate) fn merge(&mut self, other: PerParamMiniextendrAttr) -> Result<(), String> {
         if let Some(option) = other.option
@@ -1043,8 +1043,8 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                     }) = &nv.value
                 {
                     result.default_value = Some((lit_str.value(), attr.span()));
-                } else if nv.path.is_ident("formal") {
-                    // formal = "conf.int" (#1842): the parameter's R formal.
+                } else if nv.path.is_ident("r_name") {
+                    // r_name = "conf.int" (#1842): the parameter's R formal.
                     let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
                         ..
@@ -1624,9 +1624,9 @@ pub(crate) fn parse_method_no_default(
     })
 }
 
-/// Parse a method-level `formal(conf_int = "conf.int", ...)` (#1842): the R
+/// Parse a method-level `r_name(conf_int = "conf.int", ...)` (#1842): the R
 /// formal of each named parameter, the method form of a standalone function's
-/// per-parameter `formal = ".."`. Shared by the inherent-impl parser only:
+/// per-parameter `r_name = ".."`. Shared by the inherent-impl parser only:
 /// trait methods take their formals from the trait declaration, and the
 /// trait parsers refuse it. A parameter named twice is an error;
 /// [`finalize_method_param_attrs`] refuses a name that is no parameter, and
@@ -1970,7 +1970,7 @@ pub(crate) struct ParamAttrs {
     /// `None` defers to the function, impl and crate defaults.
     pub preconditions: Option<bool>,
     /// The declared R formal (#1842): a standalone function's
-    /// `formal = "conf.int"` or a method's `formal(conf_int = "conf.int")`,
+    /// `r_name = "conf.int"` or a method's `r_name(conf_int = "conf.int")`,
     /// with the literal that declared it. Read through
     /// [`crate::r_wrapper_builder::Formals`], never directly.
     pub formal: Option<syn::LitStr>,
@@ -1988,7 +1988,7 @@ fn choice_doc_literal(text: &str) -> String {
 
 impl ParamAttrs {
     /// Whether this parameter's options leave its argument unforced, as a
-    /// `Quoted` / `Quosure` parameter needs (#1835): none but `formal`, which
+    /// `Quoted` / `Quosure` parameter needs (#1835): none but `r_name`, which
     /// only names it (#1842), and `default` when `default_ok` (a
     /// `Missing<Quoted>` / `Missing<Quosure>` parameter, whose default only
     /// writes the formal).
@@ -2391,7 +2391,7 @@ pub(crate) const MISSING_DEFAULT_PARAM_DOC: &str =
 /// of `inputs` that has a formal default in `defaults` (keyed by Rust name,
 /// as the per-parameter options are) and is no choice parameter of
 /// `per_param`, whose own line names the choices. The key is the formal
-/// `formals` gives the parameter, a declared `formal` included (#1842).
+/// `formals` gives the parameter, a declared `r_name` included (#1842).
 /// `Missing<Quoted>` / `Missing<Quosure>` count too: their default is never
 /// evaluated either.
 pub(crate) fn missing_default_param_docs(
@@ -2504,7 +2504,7 @@ pub(crate) fn check_unevaluated_param(
         return Ok(false);
     };
     let marker = param.kind.name();
-    // `formal` only names the argument (#1842), so it applies.
+    // `r_name` only names the argument (#1842), so it applies.
     if (method_default && !param.optional)
         || attrs.is_some_and(|attrs| !attrs.leaves_argument_unforced(param.optional))
     {
@@ -2522,7 +2522,7 @@ pub(crate) fn check_unevaluated_param(
                 "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                  `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not \
                  apply to a `{marker}` parameter: the wrapper passes the argument \
-                 unevaluated, and each of them would force it (`formal`, which only \
+                 unevaluated, and each of them would force it (`r_name`, which only \
                  names it, does apply). {hint}"
             ),
         ));
@@ -2534,8 +2534,8 @@ pub(crate) fn check_unevaluated_param(
 /// signature, now that it is known. Every parameter a method-level
 /// `match_arg(...)` / `choices(...)` / `no_default(...)` / `inherits(...)` /
 /// `not_inherits(...)` / `no_na(...)` / `preconditions(...)` /
-/// `no_preconditions(...)` / `formal(...)` names must exist (a typo would
-/// otherwise drop the option without a word); then a `formal` is refused on
+/// `no_preconditions(...)` / `r_name(...)` names must exist (a typo would
+/// otherwise drop the option without a word); then an `r_name` is refused on
 /// the `&Dots` parameter, whose formal is `...`, a `no_default(p)` on a parameter
 /// that is no choice or has a default ([`no_default_conflict`]), the
 /// choice parameters are classified (see [`classify_choice_param`]), a class
@@ -2626,7 +2626,7 @@ pub(crate) fn finalize_method_param_attrs(
         return Err(syn::Error::new(
             formal.span(),
             format!(
-                "`formal({name} = {:?})` names a parameter this method doesn't have: there is \
+                "`r_name({name} = {:?})` names a parameter this method doesn't have: there is \
                  no `{name}`",
                 formal.value()
             ),
@@ -3064,7 +3064,7 @@ impl MiniextendrFunctionParsed {
     }
 
     /// The R formal of each parameter (#1842), from the declared
-    /// `formal = ".."` options.
+    /// `r_name = ".."` options.
     pub(crate) fn formals(&self) -> crate::r_wrapper_builder::Formals {
         crate::r_wrapper_builder::Formals::from_param_attrs(&self.per_param)
     }
@@ -4037,7 +4037,7 @@ pub(crate) fn check_nargs_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `NArgs` parameter \
+                     `preconditions`, `r_name`) do not apply to the `NArgs` parameter \
                      `{ident}`: it is no R argument, the generated wrapper fills it with \
                      `nargs()`"
                 ),
@@ -4089,7 +4089,7 @@ pub(crate) fn check_lazy_dots_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `LazyDots` parameter \
+                     `preconditions`, `r_name`) do not apply to the `LazyDots` parameter \
                      `{ident}`: it is R's `...`, which the wrapper passes unforced"
                 ),
             ));
@@ -4227,7 +4227,7 @@ fn parse_rng_seed(list: &syn::MetaList) -> syn::Result<syn::Ident> {
 ///   (`unit_return`) is `NULL`, which has none.
 ///
 /// The R name comes from the formal list (`r_formal_names` with `formals`),
-/// so the prelude names the formal the wrapper has, a declared `formal`
+/// so the prelude names the formal the wrapper has, a declared `r_name`
 /// included (#1842).
 pub(crate) fn check_rng_seed(
     seed: &syn::Ident,
@@ -4358,7 +4358,7 @@ pub(crate) fn typed_list_on_lazy_dots(
 /// function, registered S3 methods included, to be `value`. The last
 /// non-receiver parameter of `inputs` that is an R formal (an `NArgs`
 /// parameter is none, #1860) must therefore become the R formal `value`
-/// (`_value` does too, as does a declared `formal = "value"`, `formals`); a
+/// (`_value` does too, as does a declared `r_name = "value"`, `formals`); a
 /// trailing `&Dots` is `...`, so it can't be last. Any
 /// other generic passes. `fallback` spans the error when there is no
 /// parameter to point at.

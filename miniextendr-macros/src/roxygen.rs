@@ -1700,7 +1700,7 @@ pub(crate) fn push_fn_param_tags(
             continue;
         }
         let rust_name = crate::naming::ident_name(&pat_ident.ident);
-        // The R formal, a declared `formal` included (#1842): the author's own
+        // The R formal, a declared `r_name` included (#1842): the author's own
         // `@param conf.int` documents `conf_int: f64` declared as `conf.int`.
         let r_name = formals.of(&rust_name);
         if param_documented(tags, &r_name) {

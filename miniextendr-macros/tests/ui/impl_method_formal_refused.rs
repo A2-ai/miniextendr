@@ -1,4 +1,4 @@
-//! Test: the method-level `formal(p = "..")` (#1842) must name a parameter of
+//! Test: the method-level `r_name(p = "..")` (#1842) must name a parameter of
 //! the method, must not take the receiver's name, and is refused on an S7
 //! property accessor, whose arguments S7 fixes.
 
@@ -13,7 +13,7 @@ impl Fit {
         Fit
     }
 
-    #[miniextendr(formal(conf_levl = "conf.level"))]
+    #[miniextendr(r_name(conf_levl = "conf.level"))]
     pub fn interval(&self, conf_level: f64) -> f64 {
         conf_level
     }
@@ -28,7 +28,7 @@ impl Model {
         Model
     }
 
-    #[miniextendr(formal(data = "x"))]
+    #[miniextendr(r_name(data = "x"))]
     pub fn predict(&self, data: f64) -> f64 {
         data
     }
@@ -48,7 +48,7 @@ impl Level {
         0.0
     }
 
-    #[miniextendr(s7(setter, prop = "level"), formal(value = "new.level"))]
+    #[miniextendr(s7(setter, prop = "level"), r_name(value = "new.level"))]
     pub fn set_level(&mut self, value: f64) {
         let _ = value;
     }

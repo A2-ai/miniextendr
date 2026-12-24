@@ -24,7 +24,7 @@ macro_rules! quoted_class {
                 Self
             }
 
-            #[miniextendr(formal(expr = "cond"), defaults(tidy = "stop('forced')"))]
+            #[miniextendr(r_name(expr = "cond"), defaults(tidy = "stop('forced')"))]
             pub fn $method(&self, expr: Quoted, tidy: Missing<Quosure>) -> NamedListBuilder {
                 capture(expr, tidy)
             }

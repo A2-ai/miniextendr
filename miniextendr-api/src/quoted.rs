@@ -33,7 +33,7 @@
 //! Free functions, class methods and trait methods capture without
 //! forcing the argument. `Quoted` skips extra S4 and S7 dispatch frames
 //! to reach the caller. A trait View forwards the capture as is.
-//! Use `formal` to rename the parameter where supported, or `default`
+//! Use `r_name` to rename the parameter where supported, or `default`
 //! to write an optional `Missing<..>` formal. Options that would force
 //! the argument, such as `coerce` and `match_arg`, are compile errors.
 //! The Rust body runs on R's main thread.
