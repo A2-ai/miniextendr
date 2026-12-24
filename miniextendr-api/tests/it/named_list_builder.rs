@@ -448,12 +448,12 @@ fn fifty_thousand_pushes_do_not_consume_the_protect_stack() {
 struct Named<T> {
     id: i32,
     value: T,
-    #[into_list(ignore)]
-    ignored: (),
+    #[list(skip)]
+    skipped: (),
 }
 
 #[derive(IntoList)]
-struct Tuple(i32, String, #[into_list(ignore)] ());
+struct Tuple(i32, String, #[list(skip)] ());
 
 #[derive(IntoList)]
 struct Unit;
@@ -468,9 +468,9 @@ fn into_list_derive_preserves_named_tuple_and_unit_shapes() {
             let named = Named {
                 id: 1,
                 value: "hello".to_string(),
-                ignored: (),
+                skipped: (),
             };
-            let () = named.ignored;
+            let () = named.skipped;
             let list = Preserved::new(named.into_list());
             assert_r_identical(list.as_sexp(), "list(id = 1L, value = 'hello')");
             let list = Preserved::new(Tuple(2, "tuple".into(), ()).into_list());

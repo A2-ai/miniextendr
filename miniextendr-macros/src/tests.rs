@@ -3146,11 +3146,11 @@ fn normalize_tokens(ts: proc_macro2::TokenStream) -> String {
 }
 
 #[test]
-fn derive_into_list_skips_ignored_named_fields() {
+fn derive_into_list_omits_skipped_named_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
             a: i32,
-            #[into_list(ignore)]
+            #[list(skip)]
             b: i32,
         }
     })
@@ -3164,11 +3164,11 @@ fn derive_into_list_skips_ignored_named_fields() {
 }
 
 #[test]
-fn derive_try_from_list_defaults_ignored_named_fields() {
+fn derive_try_from_list_defaults_skipped_named_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
             a: i32,
-            #[into_list(ignore)]
+            #[list(skip)]
             b: i32,
         }
     })
@@ -3177,7 +3177,7 @@ fn derive_try_from_list_defaults_ignored_named_fields() {
     let expanded = crate::list_derive::derive_try_from_list(input).unwrap();
     let s = normalize_tokens(expanded);
 
-    // Only the read field is looked up; the ignored one is never named, so a
+    // Only the read field is looked up; the skipped one is never named, so a
     // repeated `b` in the list is ignored like any other unknown name.
     assert!(s.contains("__mx_field_positions([\"a\"])"));
     assert!(!s.contains("\"b\""));
@@ -3234,9 +3234,9 @@ fn derive_try_from_list_does_not_pin_error_type() {
 }
 
 #[test]
-fn derive_into_list_skips_ignored_tuple_fields() {
+fn derive_into_list_omits_skipped_tuple_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
-        struct Foo(i32, #[into_list(ignore)] i32, i32);
+        struct Foo(i32, #[list(skip)] i32, i32);
     })
     .unwrap();
 
@@ -3250,9 +3250,9 @@ fn derive_into_list_skips_ignored_tuple_fields() {
 }
 
 #[test]
-fn derive_try_from_list_defaults_ignored_tuple_fields() {
+fn derive_try_from_list_defaults_skipped_tuple_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
-        struct Foo(i32, #[into_list(ignore)] i32, i32);
+        struct Foo(i32, #[list(skip)] i32, i32);
     })
     .unwrap();
 
@@ -3270,14 +3270,87 @@ fn derive_try_from_list_defaults_ignored_tuple_fields() {
 fn list_attrs_error_on_unknown_options() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
-            #[into_list(typo)]
+            #[list(typo)]
             a: i32,
         }
     })
     .unwrap();
 
     let err = crate::list_derive::derive_into_list(input).unwrap_err();
-    assert!(err.to_string().contains("unknown #[into_list(...)] option"));
+    assert!(
+        err.to_string()
+            .contains("supported: skip, skip_read, skip_write")
+    );
+}
+
+#[test]
+fn list_skip_directions_are_independent() {
+    let input: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo(A, #[list(skip_read)] B, #[list(skip_write)] C, #[list(skip)] D, E);
+    })
+    .unwrap();
+
+    // Written: A, B, E. Only those need `IntoR`.
+    let s = normalize_tokens(crate::list_derive::derive_into_list(input.clone()).unwrap());
+    for (field, ty, written) in [
+        (0, "A", true),
+        (1, "B", true),
+        (2, "C", false),
+        (3, "D", false),
+        (4, "E", true),
+    ] {
+        assert_eq!(s.contains(&format!("__mx_row.{field}")), written, "{s}");
+        assert_eq!(
+            s.contains(&format!("{ty}:::miniextendr_api::into_r::IntoR")),
+            written,
+            "{s}"
+        );
+    }
+
+    // Read: A, C, E, at positions 0, 1, 2. Only B and D need `Default`.
+    let s = normalize_tokens(crate::list_derive::derive_try_from_list(input).unwrap());
+    assert!(s.contains("expected:3"));
+    for (field, ty, position) in [(0, "A", 0), (2, "C", 1), (4, "E", 2)] {
+        assert!(
+            s.contains(&format!(
+                "let_field{field}:{ty}={{let__elem=__mx_list.get({position}isize)"
+            )),
+            "{s}"
+        );
+        assert!(
+            !s.contains(&format!("{ty}:::core::default::Default")),
+            "{s}"
+        );
+    }
+    for ty in ["B", "D"] {
+        assert!(s.contains(&format!("{ty}:::core::default::Default")), "{s}");
+        assert!(
+            !s.contains(&format!("{ty}:::miniextendr_api::from_r::TryFromSexp")),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn list_skip_read_with_skip_write_is_skip() {
+    let both: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo { a: i32, #[list(skip_read, skip_write)] b: B }
+    })
+    .unwrap();
+    let skip: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo { a: i32, #[list(skip)] b: B }
+    })
+    .unwrap();
+
+    for derive in [
+        crate::list_derive::derive_into_list,
+        crate::list_derive::derive_try_from_list,
+    ] {
+        assert_eq!(
+            derive(both.clone()).unwrap().to_string(),
+            derive(skip.clone()).unwrap().to_string()
+        );
+    }
 }
 
 // region: ALTREP derive macro tests

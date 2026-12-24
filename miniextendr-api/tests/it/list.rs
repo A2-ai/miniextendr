@@ -131,19 +131,19 @@ fn generated_attributes_are_independent_even_when_mutated_in_place() {
 }
 
 #[test]
-fn generated_lists_preserve_empty_names_and_ignored_field_semantics() {
+fn generated_lists_preserve_empty_names_and_skipped_field_semantics() {
     #[derive(miniextendr_api::IntoList)]
     struct Empty {
-        #[into_list(ignore)]
-        _ignored: (),
+        #[list(skip)]
+        _skipped: (),
     }
     #[derive(miniextendr_api::IntoList)]
-    struct Tuple(#[into_list(ignore)] (), i32);
+    struct Tuple(#[list(skip)] (), i32);
     #[derive(miniextendr_api::IntoList)]
     struct Unit;
 
     r_test_utils::with_r_thread(|| {
-        let names = Empty { _ignored: () }.into_list().as_sexp().get_names();
+        let names = Empty { _skipped: () }.into_list().as_sexp().get_names();
         assert!(names.is_character());
         assert_eq!(names.xlength(), 0);
         let tuple = Tuple((), 42).into_list();
@@ -344,7 +344,7 @@ fn r_list(code: &str) -> (OwnedProtect, List) {
 struct Picked {
     x: f64,
     y: Option<f64>,
-    #[into_list(ignore)]
+    #[list(skip)]
     skipped: i32,
 }
 
@@ -555,7 +555,7 @@ fn derive_try_from_list_ignores_other_repeated_names() {
         let (_g, list) = r_list("list(x = 1, y = NULL, extra = 2, extra = 3)");
         assert_eq!(Picked::try_from_list(list).unwrap(), expected);
 
-        // A repeated name that matches an ignored field is not read either.
+        // A repeated name that matches a skipped field is not read either.
         let (_g, list) = r_list("list(skipped = 5, x = 1, y = NULL, skipped = 6)");
         assert_eq!(Picked::try_from_list(list).unwrap(), expected);
 
@@ -619,6 +619,45 @@ fn derive_try_from_list_missing_and_wrong_type() {
 
 // endregion
 
+// region: Skipped fields (`#[list(skip)]`, `skip_read`, `skip_write`)
+
+/// `(written, read, neither, both)`, positions counted per direction.
+#[derive(Debug, PartialEq, miniextendr_api::IntoList, miniextendr_api::TryFromList)]
+struct TupleDirections(
+    #[list(skip_read)] bool,
+    #[list(skip_write)] String,
+    #[list(skip)] i32,
+    f64,
+);
+
+#[test]
+fn tuple_positions_count_the_fields_of_each_direction() {
+    r_test_utils::with_r_thread(|| {
+        let written = TupleDirections(true, "in".into(), 7, 2.5).into_list();
+        let written = unsafe { OwnedProtect::new(written.as_sexp()) };
+        let written = List::try_from_sexp(written.get()).unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(written.get_index::<bool>(0), Some(true));
+        assert_eq!(written.get_index::<f64>(1), Some(2.5));
+
+        let (_g, list) = r_list(r#"list("in", 2.5)"#);
+        assert_eq!(
+            TupleDirections::try_from_list(list).unwrap(),
+            TupleDirections(false, "in".into(), 0, 2.5)
+        );
+
+        let (_g, list) = r_list(r#"list("in")"#);
+        match TupleDirections::try_from_list(list) {
+            Err(SexpError::Length(SexpLengthError { expected, actual })) => {
+                assert_eq!((expected, actual), (2, 1))
+            }
+            other => panic!("expected a length error, got {other:?}"),
+        }
+    });
+}
+
+// endregion
+
 // region: Struct classes (`#[into_list(class = ...)]`)
 
 /// The strings of a character vector (`NA` reads as `""`).
@@ -632,7 +671,7 @@ fn strings(sexp: miniextendr_api::SEXP) -> Vec<String> {
 #[into_list(class = ["mx_fit", "mx_result"])]
 struct Fit {
     estimate: f64,
-    #[into_list(ignore)]
+    #[list(skip)]
     scratch: i32,
 }
 

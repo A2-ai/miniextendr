@@ -1797,6 +1797,57 @@ pub fn conv_classed_pair() -> miniextendr_api::convert::AsList<ClassedPair> {
 }
 // endregion
 
+// region: Skipped list fields (`#[list(skip)]`, `skip_read`, `skip_write`, #2832)
+
+/// A list-mode struct with one field per `#[list(...)]` option.
+#[miniextendr(list)]
+pub struct SkipFit {
+    coefficients: Vec<f64>,
+    #[list(skip)]
+    temporary: Vec<f64>,
+    #[list(skip_read)]
+    converged: bool,
+    #[list(skip_write)]
+    starting_values: Vec<f64>,
+}
+
+/// Every field of a `SkipFit`, the ones its own list omits included.
+#[derive(miniextendr_api::IntoList, miniextendr_api::PreferList)]
+pub struct SkipFitFields {
+    coefficients: Vec<f64>,
+    temporary: Vec<f64>,
+    converged: bool,
+    starting_values: Vec<f64>,
+}
+
+/// Test writing with `#[list(...)]` skip options: every field of the struct is
+/// set, and the list holds `coefficients` and `converged`.
+#[miniextendr]
+pub fn conv_list_skip_write() -> SkipFit {
+    SkipFit {
+        coefficients: vec![1.0, 2.0],
+        temporary: vec![3.0],
+        converged: true,
+        starting_values: vec![4.0],
+    }
+}
+
+/// Test reading with `#[list(...)]` skip options: reads `coefficients` and
+/// `starting_values` from `input` and reports all four fields.
+/// @param input A list with `coefficients` and `starting_values`.
+#[miniextendr]
+pub fn conv_list_skip_read(input: miniextendr_api::list::List) -> Result<SkipFitFields, String> {
+    use miniextendr_api::list::TryFromList;
+    let fit = SkipFit::try_from_list(input).map_err(|e| e.to_string())?;
+    Ok(SkipFitFields {
+        coefficients: fit.coefficients,
+        temporary: fit.temporary,
+        converged: fit.converged,
+        starting_values: fit.starting_values,
+    })
+}
+// endregion
+
 // region: Tuple arguments (TryFromSexp for tuples, #976)
 
 /// Test 1-tuple argument round-trip: reads a 1-element unnamed list as `(i32,)` and returns it.

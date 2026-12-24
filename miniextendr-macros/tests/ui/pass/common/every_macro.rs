@@ -1006,6 +1006,12 @@ pub struct PreferredPtr {
 pub struct ListMode {
     pub value: i32,
     pub name: ::std::string::String,
+    #[list(skip)]
+    pub skipped: i32,
+    #[list(skip_read)]
+    pub written: bool,
+    #[list(skip_write)]
+    pub read: ::std::vec::Vec<f64>,
 }
 
 #[miniextendr(dataframe)]

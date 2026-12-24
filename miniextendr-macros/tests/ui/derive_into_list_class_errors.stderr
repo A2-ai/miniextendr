@@ -1,8 +1,8 @@
-error: unknown #[into_list(...)] option on a struct; supported: class (`ignore` goes on a field)
+error: unknown #[into_list(...)] option on a struct; supported: class
  --> tests/ui/derive_into_list_class_errors.rs:6:13
   |
-6 | #[into_list(ignore)]
-  |             ^^^^^^
+6 | #[into_list(typo)]
+  |             ^^^^
 
 error: `class` is a struct option: put #[into_list(class = ...)] on the struct
   --> tests/ui/derive_into_list_class_errors.rs:13:17

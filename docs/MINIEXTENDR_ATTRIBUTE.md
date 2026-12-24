@@ -1959,8 +1959,8 @@ pub fn make_record() -> Record {
 | Tuple (`struct R(A, B)`)    | unnamed list — `list(…, …)` (positional) |
 | Unit (`struct R`)           | empty list — `list()` |
 
-**Field type requirements.** Each non-ignored field's type must implement
-`IntoR` (for `IntoList`) and `TryFromSexp` (for `TryFromList`). Heterogeneous
+**Field type requirements.** Each field's type must implement `IntoR` where the
+field is written (`IntoList`) and `TryFromSexp` where it is read (`TryFromList`). Heterogeneous
 fields are fine — the list holds each element at its natural R type. This
 includes scalars (`i32`, `f64`, `String`, `bool`), vectors (`Vec<f64>`,
 `Vec<i32>`, `Vec<String>`), and `Option<T>` (`None` → `NA` for a scalar `T`,
@@ -1979,23 +1979,43 @@ its own names and class vectors. Editing the attributes in place leaves other
 results and future calls unchanged. Literal labels are cached as UTF-8 once
 per expansion, including repeated or empty names in `list!`.
 
-**Skipping fields.** `#[into_list(ignore)]` drops a field from the list. On the
-way back (`TryFromList`) an ignored field is filled with `Default::default()`,
-so its type must implement `Default`. The helper works with both
-`#[miniextendr(list)]` and the equivalent three derives:
+**Skipping fields.** `#[list(...)]` on a field omits it. Reading is R to Rust
+(`TryFromList`), writing is Rust to R (`IntoList`):
+
+| Field option | Reading an R list | Writing an R list | The field's type needs |
+|---|---|---|---|
+| none | read | written | `TryFromSexp`, `IntoR` |
+| `#[list(skip)]` | `Default::default()` | left out | `Default` |
+| `#[list(skip_read)]` | `Default::default()` | written | `Default`, `IntoR` |
+| `#[list(skip_write)]` | read | left out | `TryFromSexp` |
+
+`skip_read` and `skip_write` together mean the same as `skip`. The options work
+with `#[miniextendr(list)]` and with `#[derive(IntoList)]` and
+`#[derive(TryFromList)]`, alone or together; a derive on its own asks only for
+the traits of its direction. An element of the R list named like a field that is
+not read is ignored, as any other unknown name is.
 
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::miniextendr;
-use std::cell::RefCell;
 
 #[miniextendr(list)]
-pub struct Cfg {
-    pub label: String,
-    #[into_list(ignore)]
-    cache: RefCell<Option<Vec<u8>>>,  // not in the R list; Default on the way back
+pub struct Fit {
+    pub coefficients: Vec<f64>,
+    #[list(skip)]
+    temporary: Vec<f64>,           // never in the list; empty after reading
+    #[list(skip_read)]
+    pub converged: bool,           // in the list; `false` after reading
+    #[list(skip_write)]
+    pub starting_values: Vec<f64>, // read from the list, not written back
 }
+// Reads:  list(coefficients = ..., starting_values = ...)
+// Writes: list(coefficients = ..., converged = ...)
 ```
+
+In a tuple struct, each direction counts only its own fields. `struct
+P(#[list(skip_read)] bool, i32)` writes `list(TRUE, 1L)` and reads `list(1L)`,
+so it does not read back the list it writes.
 
 **Classing the list.** `#[into_list(class = "...")]` on the struct sets the
 list's `class` attribute, with one name or a bracketed list of them. The list
@@ -2201,7 +2221,7 @@ These are separate from `#[miniextendr]` but complementary:
 
 The `#[miniextendr]` attribute on structs/enums is a convenience that calls the
 appropriate derives internally. List and dataframe modes expand to normal
-`#[derive(...)]` invocations, so `#[into_list(...)]` in list mode and
+`#[derive(...)]` invocations, so `#[into_list(...)]` and `#[list(...)]` in list mode and
 `#[dataframe(...)]` in dataframe mode work alongside other derives on the struct.
 
 ## See Also

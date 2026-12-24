@@ -1,7 +1,7 @@
 //! Compile-pass test: the list, `ExternalPtr` and preference derives ask of a
 //! field type only the conversion that field needs. `Opaque` implements
-//! nothing; `DefaultOnly` implements only the `Default` an ignored
-//! `TryFromList` field is filled with.
+//! nothing; `DefaultOnly` implements only the `Default` a
+//! `TryFromList` field that is not read is filled with.
 
 #![allow(dead_code)]
 
@@ -24,7 +24,7 @@ struct DefaultOnly(Rc<i32>);
 struct Out {
     a: i32,
     c: Col,
-    #[into_list(ignore)]
+    #[list(skip)]
     skipped: Opaque,
 }
 
@@ -32,8 +32,62 @@ struct Out {
 struct In {
     a: i32,
     c: Col,
-    #[into_list(ignore)]
+    #[list(skip)]
     skipped: DefaultOnly,
+}
+
+/// Writes and does nothing else, apart from the `Default` a field that is not
+/// read is filled with.
+#[derive(Default, IntoR)]
+struct WriteOnly(f64);
+
+/// Reads and does nothing else: no `Default`, no `IntoR`.
+#[derive(TryFromSexp)]
+struct ReadOnly(f64);
+
+#[derive(IntoList, TryFromList)]
+struct Directions {
+    #[list(skip)]
+    neither: DefaultOnly,
+    #[list(skip_read)]
+    written: WriteOnly,
+    #[list(skip_write)]
+    read: ReadOnly,
+}
+
+#[derive(IntoList, TryFromList)]
+struct TupleDirections(
+    #[list(skip_read, skip_write)] DefaultOnly,
+    #[list(skip_read)] WriteOnly,
+    #[list(skip_write)] ReadOnly,
+);
+
+/// A type parameter gets only the bounds its directions need.
+#[derive(IntoList, TryFromList)]
+struct Generic<N, W> {
+    #[list(skip)]
+    neither: N,
+    #[list(skip_read)]
+    written: W,
+    #[list(skip_write)]
+    read: ReadOnly,
+}
+
+/// One derive on its own takes the option of the other direction too.
+#[derive(IntoList)]
+struct WriterOnly {
+    #[list(skip_read)]
+    written: Col,
+    #[list(skip_write)]
+    read: Opaque,
+}
+
+#[derive(TryFromList)]
+struct ReaderOnly {
+    #[list(skip_read)]
+    written: DefaultOnly,
+    #[list(skip_write)]
+    read: ReadOnly,
 }
 
 /// Neither `Send`, `Clone` nor `Debug`.
@@ -49,4 +103,10 @@ struct Handle {
     name: String,
 }
 
-fn main() {}
+fn both_ways<T: miniextendr_api::list::IntoList + miniextendr_api::list::TryFromList>() {}
+
+fn main() {
+    both_ways::<Directions>();
+    both_ways::<TupleDirections>();
+    both_ways::<Generic<DefaultOnly, WriteOnly>>();
+}
