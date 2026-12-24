@@ -64,14 +64,17 @@ struct TupleDirections(
 
 /// A type parameter gets only the bounds its directions need.
 #[derive(IntoList, TryFromList)]
-struct Generic<N, W> {
+struct Generic<N, W, R> {
     #[list(skip)]
     neither: N,
     #[list(skip_read)]
     written: W,
     #[list(skip_write)]
-    read: ReadOnly,
+    read: R,
 }
+
+#[derive(IntoList, TryFromList)]
+struct GenericTuple<T>(T, Vec<i32>);
 
 /// One derive on its own takes the option of the other direction too.
 #[derive(IntoList)]
@@ -108,5 +111,6 @@ fn both_ways<T: miniextendr_api::list::IntoList + miniextendr_api::list::TryFrom
 fn main() {
     both_ways::<Directions>();
     both_ways::<TupleDirections>();
-    both_ways::<Generic<DefaultOnly, WriteOnly>>();
+    both_ways::<Generic<DefaultOnly, WriteOnly, ReadOnly>>();
+    both_ways::<GenericTuple<f64>>();
 }

@@ -312,7 +312,10 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 // (the trait's error). Pinning `Error = SexpError` rejected any
                 // field whose error is `SexpTypeError` etc. — e.g. `Vec<f64>`
                 // (#861). The `?`/`map_err` below performs the conversion.
+                // `try_from_sexp` also asks that the result holds no reference
+                // into the list, which a type parameter doesn't say by itself.
                 bounds.push(parse_quote!(#ty: ::miniextendr_api::from_r::TryFromSexp));
+                bounds.push(parse_quote!(<#ty as ::miniextendr_api::from_r::TryFromSexp>::Access: ::miniextendr_api::from_r::access::RawReadable));
                 bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::from_r::TryFromSexp>::Error>));
 
                 let name_str = crate::naming::ident_name(&ident);
@@ -388,6 +391,7 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 // convertibility bound into `SexpError`, not `Error = SexpError`
                 // (#861).
                 bounds.push(parse_quote!(#ty: ::miniextendr_api::from_r::TryFromSexp));
+                bounds.push(parse_quote!(<#ty as ::miniextendr_api::from_r::TryFromSexp>::Access: ::miniextendr_api::from_r::access::RawReadable));
                 bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::from_r::TryFromSexp>::Error>));
 
                 let idx_isize = input_idx as isize;
