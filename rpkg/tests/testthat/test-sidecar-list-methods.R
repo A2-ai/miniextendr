@@ -1,0 +1,215 @@
+# `s3(r_data_accessors, lookup = "list", list_methods)` (#2896): `length`,
+# `[`, `c`, `unlist` and `with` give for a pointer what they give for
+# `as.list(x)`.
+#
+# Fixtures: `ListRecord` (`list_record`) and `ListPoint` (`list_point`) in
+# `src/rust/rdata_list_methods_tests.rs`; `SidecarS3Get` has the list lookup
+# without the option.
+
+caught <- function(expr) tryCatch(expr, error = identity)
+
+record <- function(level = 1L, child = c(u = "a", v = "b")) {
+  new_list_record(level, child)
+}
+
+test_that("length() counts the elements of as.list()", {
+  x <- record()
+  expect_identical(length(x), 4L)
+  expect_identical(length(x), length(as.list(x)))
+  expect_identical(length(x), length(names(x)))
+  expect_identical(length(new_list_point(1)), 1L)
+  expect_identical(seq_along(x), 1:4)
+})
+
+test_that("`[` takes the indices a list takes and returns a plain list", {
+  x <- record()
+  l <- as.list(x)
+  expect_null(l$label)
+  expect_identical(x[2:3], l[2:3])
+  expect_identical(x[-1], l[-1])
+  expect_identical(x[c(TRUE, FALSE)], l[c(TRUE, FALSE)])
+  expect_identical(x[], l)
+  expect_identical(x[integer()], l[integer()])
+  expect_identical(x[NULL], l[NULL])
+  expect_identical(x[0], l[0])
+  expect_identical(x[NA], l[NA])
+  expect_identical(x[9], l[9])
+  expect_identical(x[c("child", "level")], l[c("child", "level")])
+  # An unknown name, and a name only the fallback answers, as `as.list()`
+  # has it.
+  expect_identical(x$extra, 99L)
+  expect_identical(x[c("level", "nope", "extra")], l[c("level", "nope", "extra")])
+  expect_identical(class(x[1]), "list")
+  expect_error(x[list(1)], "invalid subscript type 'list'")
+  e <- caught(x[1, 2])
+  expect_s3_class(e, "miniextendr_error_unused_argument")
+  expect_equal(conditionCall(e), quote(x[1, 2]))
+})
+
+test_that("rev(), head(), tail(), Map() and Filter() work as on the list", {
+  x <- record()
+  l <- as.list(x)
+  expect_identical(rev(x), rev(l))
+  expect_identical(head(x, 2), head(l, 2))
+  expect_identical(head(x, -1), head(l, -1))
+  expect_identical(tail(x, 2), tail(l, 2))
+  expect_identical(Map(list, x, 1:4), Map(list, l, 1:4))
+  expect_identical(Map(identity, x), Map(identity, l))
+  expect_identical(Filter(is.integer, x), Filter(is.integer, l))
+  expect_identical(lapply(x, class), lapply(l, class))
+})
+
+test_that("c() combines as the list does, with later pointers of such a class", {
+  x <- record()
+  l <- as.list(x)
+  p <- new_list_point(2)
+  expect_identical(c(x), l)
+  expect_identical(c(x, 1, z = 2, NULL), c(l, 1, z = 2, NULL))
+  expect_identical(c(k = x, 1), c(k = l, 1))
+  expect_identical(c(x, p), c(l, as.list(p)))
+  expect_identical(c(a = x, b = p), c(a = l, b = as.list(p)))
+  expect_identical(c(x, x), c(l, l))
+  expect_identical(c(x, list(p)), c(l, list(p)))
+  expect_identical(c(x, mean), c(l, mean))
+  expect_identical(c(x, p, use.names = FALSE), c(l, as.list(p), use.names = FALSE))
+  expect_identical(c(x, p, recursive = TRUE), c(l, as.list(p), recursive = TRUE))
+  # A pointer of a class without the methods stays one element.
+  s <- new_sidecars3get(1L)
+  expect_identical(c(x, s = s), c(l, s = s))
+  # A language object among the fields is not evaluated.
+  q <- record(child = quote(undefined_name + 1))
+  expect_identical(c(q, 1), c(as.list(q), 1))
+})
+
+test_that("unlist() flattens as the list does and keeps a nested pointer whole", {
+  x <- record()
+  l <- as.list(x)
+  expect_identical(unlist(x), unlist(l))
+  expect_identical(unlist(x), c(level = "1", double = "2", child.u = "a", child.v = "b"))
+  expect_identical(unlist(x, use.names = FALSE), unlist(l, use.names = FALSE))
+  deep <- record(child = list(a = list(1, 2)))
+  expect_identical(unlist(deep, recursive = FALSE), unlist(as.list(deep), recursive = FALSE))
+
+  outer <- record(2L, child = x)
+  flat <- unlist(outer)
+  expect_identical(flat, unlist(as.list(outer)))
+  expect_type(flat, "list")
+  expect_identical(names(flat), c("level", "double", "child"))
+  expect_identical(flat$child, x)
+})
+
+test_that("a nested pointer is one element of `[`, c() and as.list()", {
+  x <- record()
+  outer <- record(2L, child = x)
+  l <- as.list(outer)
+  expect_identical(outer["child"], list(child = x))
+  expect_identical(c(outer, 1), c(l, 1))
+  expect_identical(length(outer), 4L)
+  expect_identical(with(outer, child$level), 1L)
+})
+
+test_that("with() sees the fields first, then the caller's variables", {
+  x <- record(3L)
+  f <- function() {
+    level <- 100L
+    other <- 10L
+    with(x, level + other)
+  }
+  expect_identical(f(), 13L)
+  expect_identical(f(), {
+    other <- 10L
+    with(as.list(x), level + other)
+  })
+  g <- function(data, k) with(data, k)
+  expect_identical(g(x, 5), 5)
+  # An assignment stays in the evaluation, as for a list.
+  expect_identical(with(x, {
+    level <- 7L
+    level
+  }), 7L)
+  expect_identical(x$level, 3L)
+  expect_error(with(x, no_such_variable), "no_such_variable")
+})
+
+test_that("the object still prints, compares and passes to Rust", {
+  x <- record(5L)
+  expect_output(print(x), "pointer")
+  expect_output(str(x), "list_record")
+  expect_true(identical(x, x))
+  expect_false(is.null(x) || length(x) == 0)
+  expect_identical(miniextendr:::list_record_level(x), 5L)
+  expect_identical(miniextendr:::list_record_identity(x), x)
+  p <- new_list_point(1)
+  expect_error(miniextendr:::list_record_level(p), "list_record|ListRecord")
+  x$level <- 6L
+  expect_identical(x[["level"]], 6L)
+  expect_identical(x["level"], list(level = 6L))
+})
+
+test_that("`x[i] <- value` is refused by R and changes nothing", {
+  x <- record()
+  before <- as.list(x)
+  expect_error(x["level"] <- list(2L), "not subsettable")
+  expect_error(x[1] <- 2L, "not subsettable")
+  expect_identical(as.list(x), before)
+})
+
+test_that("a list or environment carrying the pointer keeps R's own methods", {
+  l <- list(.ptr = record(), own = 1)
+  x <- structure(l, class = "list_record")
+  expect_identical(length(x), 2L)
+  expect_identical(x["own"], list(own = 1))
+  expect_identical(c(x, z = 2), c(l, z = 2))
+  expect_identical(unlist(x), unlist(l))
+  k <- 2
+  expect_identical(with(x, own + k), 3)
+
+  e <- list2env(l, envir = new.env())
+  class(e) <- "list_record"
+  expect_identical(length(e), 2L)
+  expect_identical(with(e, own + k), 3)
+})
+
+test_that("a restored pointer refused on every read is refused here too", {
+  p <- unserialize(serialize(new_list_point(1), NULL))
+  for (read in alist(length(p), p[1], c(p, 1), unlist(p), with(p, px))) {
+    expect_s3_class(caught(eval(read)), "list_point_saved")
+  }
+  l <- structure(list(px = 1), class = "list_point")
+  for (read in alist(length(l), l[1], c(l, 1), unlist(l), with(l, px))) {
+    expect_s3_class(caught(eval(read)), "list_point_saved")
+  }
+})
+
+test_that("a class without the option behaves as before", {
+  x <- new_sidecars3get(1L)
+  expect_identical(length(x), 1L)
+  expect_error(x[1], "not subsettable")
+  expect_error(rev(x), "not subsettable")
+  expect_identical(c(x, 1), list(x, 1))
+  expect_identical(unlist(x), x)
+  expect_error(with(x, level), "envir")
+  for (generic in c("length", "[", "c", "unlist", "with")) {
+    expect_null(utils::getS3method(generic, "SidecarS3Get", optional = TRUE))
+    expect_type(utils::getS3method(generic, "list_record", optional = TRUE), "closure")
+  }
+})
+
+test_that("setting an attribute changes the caller's pointer", {
+  # R never copies an external pointer (docs/CLASS_SYSTEMS.md).
+  relabel <- function(o) {
+    attr(o, "note") <- "set"
+    invisible()
+  }
+  x <- record()
+  relabel(x)
+  expect_identical(attr(x, "note"), "set")
+  y <- structure(x, tag = 1)
+  expect_identical(attr(x, "tag"), 1)
+  reclass <- function(o) {
+    class(o) <- "other"
+    invisible()
+  }
+  reclass(x)
+  expect_identical(class(x), "other")
+})

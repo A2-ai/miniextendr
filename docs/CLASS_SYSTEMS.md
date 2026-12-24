@@ -1949,7 +1949,8 @@ conversion raises the setter's argument error with the call as written
 - **A write changes the object in place.** The field lives in the Rust value
   or the pointer's protection list, and every copy of the R object shares the
   pointer, so `y <- x; y$score <- 2` also changes `x$score`. That is the
-  semantics of an R6 or env object, not of a list. A class that needs a
+  semantics of an R6 or env object, not of a list. An attribute is shared the
+  same way ([below](#attributes-of-a-pointer-are-shared)). A class that needs a
   copy-on-modify `$<-` takes `r_data_accessors = "get"` and writes its own
   `$<-` method that returns a new object. Wrapper generation reports both
   Rust declarations if separate expansions supply the same field method.
@@ -2046,7 +2047,8 @@ pending values and copies the public slots into a new list. If any exposed
 field needs conversion or a computed getter, the method reads the fields
 individually in declaration order. Both paths keep `NULL` elements and omit
 private fields. `lapply(x, f)` and `vapply(x, f, ...)` iterate these values
-(`length(x)` stays a pointer's `1`). On a list or environment receiver
+(`length(x)` stays a pointer's `1` unless the class has
+[`list_methods`](#the-other-list-operations)). On a list or environment receiver
 both are R's own, so `names(x)` agrees with `length(x)` and `x[[i]]` there
 (`.DollarNames()` still lists both); an environment gets
 `as.list.environment()` by name, since its class attribute would otherwise
@@ -2070,7 +2072,8 @@ same S3 method.
 The class can't define these methods itself next to the option: the impl
 block is refused at compile time when one of its methods is a method the
 option generates (`$`, `[[`, `names`, `as.list`, `.DollarNames`, `$<-` and
-`[[<-` on S3, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
+`[[<-` on S3, plus `length`, `[`, `c`, `unlist` and `with` under
+`list_methods`, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
 that writes its own `$<-` or `[[<-` takes `r_data_accessors = "get"`, which
 generates the readers only. The impl block needs no constructor. A package that builds its
 objects itself (`structure(make_engine(), class = "engine")`) writes
@@ -2087,6 +2090,77 @@ impl with statics or consts on such a class therefore binds `engine`, and the
 package's own `engine()` must take another name. The readers are documented
 on the class's topic (or the impl's `@rdname`) under
 `#[miniextendr(internal)]` too, which only drops the exports (#1918).
+
+#### The other list operations
+
+With `lookup = "list"` a pointer answers `$`, `[[`, `names()` and `as.list()`
+like a list, but `length(x)` is 1, and `x[1]`, `rev(x)`, `head(x)` and
+`with(x, ...)` fail. A class that takes the place of a classed list adds
+`list_methods` (#2896):
+
+```rust
+#[miniextendr(s3(r_data_accessors, lookup = "list", list_methods))]
+impl Record { /* ... */ }
+```
+
+It generates five more S3 methods. Each gives for the pointer what the
+operation gives for `as.list(x)`, so a private field and a name only the
+class's `fallback` answers are not there, and a computed field is:
+
+| Operation | Without `list_methods` | With it |
+|---|---|---|
+| `length(x)` | `1` | `length(as.list(x))`, without reading a field's value |
+| `x[i]` | error | `as.list(x)[i]`, a plain list, for every index a list takes |
+| `rev(x)`, `head(x)`, `tail(x)` | error | as on the list |
+| `Map(f, x)` | one call, on the first field | one call per field |
+| `c(x, ...)` | a list holding the pointer | the fields and the other arguments in one plain list |
+| `unlist(x)` | the pointer | `unlist(as.list(x))` |
+| `with(x, expr)` | error | the fields first, then the caller's variables |
+
+- `c()` converts a later pointer of a class with these methods too. A pointer
+  of any other class stays one element. R picks the method by the first
+  argument, so `c(list(1), x)` holds the pointer: write
+  `c(list(1), as.list(x))`. As in every S3 method for `c()`, R evaluates a
+  bare language object passed next to `x` again; pass `list(quote(a + b))`.
+- `unlist()` keeps a pointer held in a field as one element, whatever its
+  class, because `unlist(as.list(x))` does. The result is then a list, as it
+  is for any list with an element that is not a vector.
+- `x[i]` refuses a second index or any other argument, as `x[[i]]` does.
+- `x[i] <- value` has no method: R refuses it (`object of type 'externalptr'
+  is not subsettable`) and the object keeps its fields. Write one field at a
+  time, with `x$name <- value` or `x[["name"]] <- value`.
+- On a list or an environment carrying the pointer in `.ptr` all five are R's
+  own, as `names()` and `as.list()` are.
+- A restored pointer of a type with `restored(refuse = "every_read")` is
+  refused by all five, `length()` included.
+
+The object is still a pointer. These call no method, or ask for a real list,
+so they need `as.list(x)`: `for (e in x)`, `is.list(x)` (`FALSE`),
+`unclass(x)` (an error), `modifyList(x, ...)` and `lengths(x)`.
+
+`length(x) == 1` no longer tells the object from a vector. Test the class
+(`inherits(x, "Record")`) instead. The object passes to a `#[miniextendr]`
+function as before.
+
+#### Attributes of a pointer are shared
+
+R never copies an external pointer, so setting an attribute changes the
+caller's object, where a list would be copied first. This holds for every
+bare pointer, with or without field syntax:
+
+```r
+relabel <- function(o) {
+  class(o) <- "other"
+  invisible()
+}
+relabel(x)
+class(x)                      # "other": the caller's object changed
+y <- structure(x, note = "a") # x has the attribute `note` too
+```
+
+`class(x) <- value`, `attr(x, "a") <- value` and `structure(x, ...)` all do
+this. To change a copy, take `as.list(x)` and set the attribute on that, or
+construct a new object.
 
 #### A fallback for names no field has
 

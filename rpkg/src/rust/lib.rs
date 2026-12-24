@@ -357,6 +357,7 @@ mod raw_ident_tests;
 #[cfg(feature = "rayon")]
 mod rayon_tests;
 mod rdata_fallback_tests;
+mod rdata_list_methods_tests;
 mod rdata_null_if_none_tests;
 mod rdata_read_only_tests;
 mod rdata_sidecar_tests;

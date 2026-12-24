@@ -72,10 +72,12 @@ pub(crate) const BASE_CALLEES: &[&str] = &[
     // `restored(refuse = "every_read")` (#1901).
     "character",
     "class",
+    "do.call",
     "double",
     "emptyenv",
     "environment",
     "environmentName",
+    "eval",
     "exists",
     "get",
     "get0",
@@ -136,6 +138,7 @@ pub(crate) const BASE_CALLEES: &[&str] = &[
     "typeof",
     "unclass",
     "unique",
+    "unlist",
     "vector",
     "warning",
 ];

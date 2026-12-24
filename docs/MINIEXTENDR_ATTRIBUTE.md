@@ -1595,6 +1595,7 @@ is described in [Field syntax on S3, S4 and env classes](CLASS_SYSTEMS.md#field-
 | Option alongside `r_data_accessors` | Where | Effect |
 |---|---|---|
 | `lookup = "strict"` (default) or `lookup = "list"` | `s3(...)` | Strict lookup reports an unknown field name. List lookup returns `NULL` for an unknown name. Both match names exactly. |
+| `list_methods` | `s3(...)`, alongside `lookup = "list"` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. See [The other list operations](CLASS_SYSTEMS.md#the-other-list-operations). |
 | `fallback = "Self::column"` | `s3(...)`, `s4(...)`, `env(...)` | Call `fn(&Self, &str) -> Option<T>` for a name the fields do not supply. `Some(value)` supplies the result. |
 | `fallback_names = "Self::column_names"` | Alongside `fallback` | Call `fn(&Self) -> Vec<String>` to include the dynamic names in completion. See [A fallback for names no field has](CLASS_SYSTEMS.md#a-fallback-for-names-no-field-has). |
 

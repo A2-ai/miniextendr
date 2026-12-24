@@ -641,6 +641,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s7(parent = "pkg::Base", parent_args = "label = 'child'")` | Supply the parent constructor's complete R argument list. The external pointer is available as `.ptr`. |
 /// | `s3(r_data_accessors)` | Expose public `#[r_data]` fields through `$` and `[[`. S4 and env use the same syntax. R6 and S7 also accept `r_data_accessors`. |
 /// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
+/// | `s3(r_data_accessors, lookup = "list", list_methods)` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. |
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
 /// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
 ///
