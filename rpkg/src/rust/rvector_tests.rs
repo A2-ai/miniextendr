@@ -268,3 +268,18 @@ pub fn rvector_trim_scoped(
     x.try_update_with(|s| Ok(s.map(|s| s.trim().into())))?;
     Ok(x)
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_squares(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::lazy((0..n).map(|i| f64::from(i).powi(2)))
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_prefix(n: usize) -> Result<RVector<Option<i32>>, SexpError> {
+    RVector::lazy_prefix([Some(i32::MIN), None, Some(7)].into_iter().cycle(), n)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_short() -> Result<RVector<f64>, SexpError> {
+    RVector::lazy_prefix([1.0, 2.0].into_iter(), 4)
+}

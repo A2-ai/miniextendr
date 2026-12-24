@@ -1047,3 +1047,15 @@ fn scoped_edits_use_bounded_headroom_for_both_pointer_vectors() {
         assert!(items.get(N - 1).unwrap().is_null());
     });
 }
+
+#[test]
+fn one_pass_iterator_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let x =
+                miniextendr_api::RVector::lazy((0..N).map(|i| i32::try_from(i).unwrap())).unwrap();
+            x.map(|i| i + 1).try_to_vec().unwrap()[N - 1]
+        });
+        assert_eq!(last, 5000);
+    });
+}

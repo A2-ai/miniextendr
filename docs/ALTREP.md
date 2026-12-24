@@ -609,7 +609,7 @@ provider or arithmetic sequence can still supply a specialized `Sum` method.
 |---|---|---|
 | Owned `Vec<T>` / `Box<[T]>`, native element layout | Explicit ALTREP can retain the allocation; ordinary `IntoR` copies. | Once a pointer escapes, keep its allocation valid and preserve R aliasing semantics. |
 | `Cow<[T]>` | Borrow for reads, own on writes through `to_mut()`. | Borrowed storage must remain rooted/alive. Deserialization must own its decoded data unless it explicitly retains the serialized state. |
-| Iterator | A concrete registered ALTREP wrapper over an iterator state, with a declared length and access/cache policy. | R requests random element/region access; define replay, prefix caching or skipping, and serialization behavior. A data-trait implementation alone is not a registered class. |
+| Iterator | `RVector::lazy(iter)` or `RVector::lazy_prefix(iter, n)` for atomic map outputs. | Shares a stable prefix and serializes values. Use a custom class for a different replay or skipping policy. |
 | `HashMap<String, V>` | A named list ([`Altrep<HashMap<..>>`](#standard-collections)) or a named vector ([a map field](#collection-fields)). | Hash buckets have no element `i`: names and values come from one walk, so they line up. |
 | `Read` / `Write` / `Seek` | A connection for stream semantics. | Preserve EOF, failure and position semantics; a stream is not inherently a random-access R vector. |
 
@@ -2458,7 +2458,46 @@ arbitrary growth or ring rearrangement.
 
 ## Iterator-Backed ALTREP
 
-miniextendr provides two iterator-backed ALTREP variants.
+Use `RVector::lazy` to give an owned `ExactSizeIterator` to R. It reads the
+remaining length, not the elements. `RVector::lazy_prefix(iter, n)` takes any
+owned iterator, even an infinite one, and exposes exactly `n` slots. Both
+constructors check the R length limit and return a registered ALTREP vector.
+No wrapper struct, class registration or `Clone` implementation is needed.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn descending_squares(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::lazy((0..n).rev().map(|i| f64::from(i).powi(2)))
+}
+
+#[miniextendr]
+pub fn alternating(n: usize) -> Result<RVector<Option<bool>>, SexpError> {
+    RVector::lazy_prefix([Some(true), None, Some(false)].into_iter().cycle(), n)
+}
+```
+
+The item types are the outputs of `RVector::map`: `i32`, `f64`, `u8`,
+`Rcomplex`, `RLogical`, `bool`, and nullable forms except `Option<u8>`.
+`Option<i32>` always uses doubles so `Some(i32::MIN)` and `None` remain
+distinct. The iterator must be `'static`: move owned Rust data into it,
+not borrowed slices or R roots invisible to the garbage collector.
+
+R can read out of order. Asking for `x[[100]]` generates the first 100
+items once. Reading `x[[1]]` afterwards reuses that prefix. R duplicates
+share the producer and its cache, but a writable R buffer belongs only to
+its copy. Serialization saves the values, not the iterator. A source that
+ends early raises an error at the first missing slot; its valid prefix
+stays readable. A panicking source cannot resume.
+
+A last-element read costs a full traversal and a full Rust cache. Prefer
+`Altrep(values)` for an existing native buffer, `x.map(f)` for indexed
+reads of an R vector, or `RVector::try_from_iter` when the final length of
+a finite filter is unknown. A size hint alone is not a length contract.
+
+### Custom classes and data adaptors
 
 The `*Data` types below are **data adaptors**: they implement only the
 data-level traits (`AltrepLen` + the matching `Alt*Data` trait) and cannot back
@@ -2501,6 +2540,7 @@ Coverage follows capabilities rather than a list of iterator type names:
 | Tuples, chunks, results and custom items | Map to a supported item, supply an item data-family implementation, or consume via `RIterator for RefCell<I>` |
 
 `take(n)` alone does not make every source implement `ExactSizeIterator`.
+Even `1..=4i32` lacks this trait; use `1..5i32` or `RVector::lazy_prefix(1..=4i32, 4)`.
 `DoubleEndedIterator` does not imply cheap random access, and `Clone` does
 not promise an independently replayable source. Construction does not infer
 either property. The standard full-cache adapter treats the first `None` as

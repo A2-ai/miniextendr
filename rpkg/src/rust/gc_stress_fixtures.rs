@@ -8003,3 +8003,15 @@ pub fn gc_stress_scoped_edits()
     })?;
     Ok(list)
 }
+
+/// The iterator survives GC inside next(), then only a fused consumer roots it.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_lazy() {
+    use miniextendr_api::RVector;
+    let x = RVector::lazy((1..5).inspect(|_| unsafe { miniextendr_api::sys::R_gc() })).unwrap();
+    let y = x.map(|i| i * 2);
+    assert_eq!(x.get(1).unwrap(), 2);
+    drop(x);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(y.try_copy(1..4).unwrap(), [4, 6, 8]);
+}

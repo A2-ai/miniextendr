@@ -3,7 +3,11 @@
 //! Provides lazy backing data for ALTREP vectors from Rust iterators. Elements
 //! are generated on-demand and cached for repeat access.
 //!
-//! ## Data adaptors, not R-facing vectors
+//! For a live R vector of atomic values use [`crate::RVector::lazy`] or
+//! [`crate::RVector::lazy_prefix`]. They use the registered map families
+//! and share one prefix cache across R duplicates.
+//!
+//! ## Data adaptors for custom classes
 //!
 //! The `*Data` types in these submodules implement only the data-level traits
 //! ([`AltrepLen`](crate::altrep_data::AltrepLen) + the matching `Alt*Data`
