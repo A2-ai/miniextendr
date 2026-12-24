@@ -36,6 +36,19 @@ test_that("DataFrameRow datetime columns read back", {
   expect_equal(miniextendr:::df_datetime_roundtrip(df), df)
 })
 
+test_that("DataFrameRow difftime columns are read in their units", {
+  df <- miniextendr:::df_datetime_rows()
+  mins <- df
+  units(mins$lag) <- "mins"
+  expect_equal(as.numeric(mins$lag), c(1.5, NA))
+  expect_identical(miniextendr:::df_datetime_roundtrip(mins), df)
+
+  df <- miniextendr:::df_datetime_collections(FALSE)
+  hours <- df
+  units(hours$offsets_2) <- "hours"
+  expect_identical(miniextendr:::df_datetime_collections_roundtrip(hours), df)
+})
+
 test_that("enum variants spelling one datetime type two ways share a column", {
   df <- miniextendr:::df_datetime_enum_rows()
   expect_equal(names(df), c("kind", "at", "day"))

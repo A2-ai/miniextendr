@@ -909,7 +909,7 @@ is required.
 | `Timestamp` | `POSIXct` (UTC) | Nanosecond-precision Unix timestamp |
 | `Zoned` | `POSIXct` + `tzone` attr | Preserves IANA timezone identity |
 | `civil::Date` | `Date` | Calendar date (no timezone) |
-| `SignedDuration` | `difftime` (secs) | Signed nanosecond-precision duration |
+| `SignedDuration` | `difftime` | Signed nanosecond-precision duration, read in its `units` and returned in seconds |
 
 **Adapter traits** (for `ExternalPtr` wrapping):
 `RTimestamp`, `RDate`, `RZoned`, `RSignedDuration`, `RSpan`, `RDateTime`, `RTime`

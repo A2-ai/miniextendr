@@ -12,7 +12,7 @@
 //! | `POSIXct` (UTC) | `jiff::Timestamp` | Seconds since epoch, ns precision |
 //! | `POSIXct` (+ `tzone`) | `jiff::Zoned` | IANA timezone round-tripped |
 //! | `Date` | `jiff::civil::Date` | Days since 1970-01-01 |
-//! | `difftime` | `jiff::SignedDuration` | Seconds (f64) |
+//! | `difftime` | `jiff::SignedDuration` | Scaled by its `units`; returned in seconds |
 //! | — | `jiff::Span` | ExternalPtr + `RSpan` adapter trait |
 //! | — | `jiff::civil::DateTime` | ExternalPtr + `RDateTime` adapter trait |
 //! | — | `jiff::civil::Time` | ExternalPtr + `RTime` adapter trait |
@@ -470,8 +470,39 @@ impl IntoR for Vec<Option<Zoned>> {
 // endregion
 
 // region: SignedDuration <-> difftime
-//
-// Accept difftime as seconds regardless of "units" attr (v1 policy).
+
+/// The number of seconds in the unit a `difftime` counts: its `units`
+/// attribute, or seconds when it has none.
+fn difftime_unit_seconds(sexp: SEXP) -> Result<f64, SexpError> {
+    let units = sexp.get_attr(crate::cached_class::units_symbol());
+    if units.is_nil() {
+        return Ok(1.0);
+    }
+    let got = if units.type_of() == SEXPTYPE::STRSXP && units.len() == 1 {
+        let unit = units.string_elt(0);
+        match (!unit.is_na_string())
+            .then(|| unsafe { crate::from_r::charsxp_to_cow_lossy(unit) })
+            .as_deref()
+        {
+            Some("secs") => return Ok(1.0),
+            Some("mins") => return Ok(60.0),
+            Some("hours") => return Ok(3_600.0),
+            Some("days") => return Ok(86_400.0),
+            Some("weeks") => return Ok(604_800.0),
+            Some(other) => format!("{other:?}"),
+            None => "NA".to_string(),
+        }
+    } else {
+        format!(
+            "of type {} and length {}",
+            crate::typed_list::sexptype_name(units.type_of()),
+            units.len()
+        )
+    };
+    Err(SexpError::InvalidValue(format!(
+        "difftime has units {got}, expected \"secs\", \"mins\", \"hours\", \"days\" or \"weeks\""
+    )))
+}
 
 fn set_difftime_secs_class(sexp: SEXP) {
     unsafe {
@@ -498,7 +529,8 @@ fn set_difftime_secs_class(sexp: SEXP) {
 impl_realsxp_datetime!(
     SignedDuration,
     "difftime",
-    |secs: f64| {
+    |value: f64| {
+        let secs = value * seconds_per_unit;
         // i64::MAX rounds up to 2^63 as an f64. Only the lower bound is inclusive.
         const LIMIT: f64 = 9_223_372_036_854_775_808.0;
         if !(-LIMIT..LIMIT).contains(&secs) {
@@ -508,12 +540,15 @@ impl_realsxp_datetime!(
         }
         #[allow(clippy::cast_possible_truncation)]
         let whole = secs.trunc() as i64;
+        // Rounded, because 1.9 s has a fraction just below 900_000_000 ns. A
+        // fraction that rounds up to a whole second is carried by `new`.
         #[allow(clippy::cast_possible_truncation)]
-        let frac_nanos = ((secs - secs.trunc()) * 1_000_000_000.0) as i32;
+        let frac_nanos = ((secs - secs.trunc()) * 1_000_000_000.0).round() as i32;
         Ok::<SignedDuration, SexpError>(SignedDuration::new(whole, frac_nanos))
     },
     |d: SignedDuration| d.as_secs_f64(),
-    |sexp: SEXP| set_difftime_secs_class(sexp)
+    |sexp: SEXP| set_difftime_secs_class(sexp),
+    seconds_per_unit = difftime_unit_seconds
 );
 
 // endregion

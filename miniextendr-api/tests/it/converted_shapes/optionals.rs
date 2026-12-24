@@ -401,6 +401,73 @@ mod jiff {
                 "as.difftime(c(0, NA), units = 'secs')",
             );
             c.both::<Vec<Option<SignedDuration>>>("as.difftime(double(), units = 'secs')", vec![]);
+
+            for (unit, seconds) in [
+                ("secs", 1),
+                ("mins", 60),
+                ("hours", 3_600),
+                ("days", 86_400),
+                ("weeks", 604_800),
+            ] {
+                let half = of(1500 * seconds);
+                let scalar = format!("as.difftime(1.5, units = '{unit}')");
+                c.reads(&scalar, &half);
+                c.reads(&scalar, &Some(half));
+                c.reads(
+                    &format!("as.difftime(c(-1.5, 0), units = '{unit}')"),
+                    &vec![-half, of(0)],
+                );
+                let missing = format!("as.difftime(c(1.5, NA), units = '{unit}')");
+                c.reads(&missing, &vec![Some(half), None]);
+                c.refuses::<Vec<SignedDuration>>(
+                    &missing,
+                    "invalid value: NA is not allowed (element 2)",
+                );
+                let missing = format!("as.difftime(NA_real_, units = '{unit}')");
+                c.reads(&missing, &None::<SignedDuration>);
+                c.refuses::<SignedDuration>(&missing, "unexpected NA value in REALSXP");
+            }
+
+            // Products that are not whole nanoseconds in binary.
+            c.reads("as.difftime(1.9, units = 'secs')", &of(1900));
+            c.reads("as.difftime(0.29, units = 'mins')", &of(17_400));
+            c.reads("as.difftime(0.1, units = 'hours')", &of(360_000));
+            c.reads("as.difftime(-0.07, units = 'days')", &of(-6_048_000));
+
+            c.reads("1.5", &of(1500));
+            c.reads("1.5", &Some(of(1500)));
+            c.reads("c(1.5, 2)", &vec![of(1500), of(2000)]);
+            c.reads("c(1.5, NA)", &vec![Some(of(1500)), None]);
+
+            for (units, got) in [
+                ("'fortnights'", "\"fortnights\""),
+                ("'min'", "\"min\""),
+                ("NA_character_", "NA"),
+                ("60L", "of type integer and length 1"),
+                ("c('secs', 'mins')", "of type character and length 2"),
+                ("character()", "of type character and length 0"),
+            ] {
+                let message = format!(
+                    "invalid value: difftime has units {got}, \
+                     expected \"secs\", \"mins\", \"hours\", \"days\" or \"weeks\""
+                );
+                let src = format!("structure(5, class = 'difftime', units = {units})");
+                c.refuses::<SignedDuration>(&src, &message);
+                c.refuses::<Option<SignedDuration>>(&src, &message);
+                c.refuses::<Vec<SignedDuration>>(&src, &message);
+                c.refuses::<Vec<Option<SignedDuration>>>(&src, &message);
+            }
+
+            // In range as seconds, out of range as weeks.
+            let src = "as.difftime(2^50, units = 'weeks')";
+            let reason = "difftime is outside the range of jiff::SignedDuration: \
+                          680944263658419000000 seconds";
+            let message = format!("invalid value: {reason}");
+            c.refuses::<SignedDuration>(src, &message);
+            c.refuses::<Option<SignedDuration>>(src, &message);
+            let message = format!("{message} (element 1)");
+            c.refuses::<Vec<SignedDuration>>(src, &message);
+            c.refuses::<Vec<Option<SignedDuration>>>(src, &message);
         });
     }
 }

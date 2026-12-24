@@ -7,7 +7,7 @@
 jiff_roundtrip_duration(dur)
 }
 \arguments{
-\item{dur}{difftime scalar from R (secs).}
+\item{dur}{difftime scalar from R, in any unit.}
 }
 \description{
 Roundtrip a difftime through SignedDuration.

@@ -205,6 +205,24 @@ test_that("jiff: jiff_duration_secs extracts seconds correctly", {
   expect_equal(secs, 42.75, tolerance = 1e-9)
 })
 
+test_that("jiff: SignedDuration reads a difftime in its units", {
+  expect_identical(
+    jiff_roundtrip_duration(as.difftime(5, units = "mins")),
+    as.difftime(300, units = "secs")
+  )
+  expect_identical(jiff_duration_secs(as.difftime(2, units = "weeks")), 1209600)
+  # R picks the unit of a difference between two times.
+  noon <- as.POSIXct("2024-02-29 12:00:00", tz = "UTC")
+  expect_identical(jiff_duration_secs(noon - (noon - 7200)), 7200)
+  # Without the attribute, seconds.
+  expect_identical(jiff_duration_secs(5), 5)
+  expect_error(
+    jiff_duration_secs(structure(5, class = "difftime", units = "fortnights")),
+    'difftime has units "fortnights", expected "secs", "mins", "hours", "days" or "weeks"',
+    fixed = TRUE
+  )
+})
+
 # endregion
 
 # region: ALTREP (JiffTimestampVec)
