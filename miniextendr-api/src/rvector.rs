@@ -518,7 +518,13 @@ impl<T: RVectorElement> RVector<T> {
         {
             return Err("update requires a vector, not a data frame or S4 object".into());
         }
-        let replacement = Self::from_results(self.iter().map(|value| value.and_then(&mut edit)))?;
+        let replacement = if src.is_altrep() {
+            // Preserve per-element provider errors and do not read ahead on
+            // a live ALTREP source. Each callback may replace its storage.
+            Self::from_results(self.iter().map(|value| value.and_then(&mut edit)))?
+        } else {
+            T::edit_ordinary(self, edit)?
+        };
         let dst = replacement.as_sexp();
         // Both handles stay rooted until the last attribute succeeds. A
         // factor's integer codes and class must never decorate character data.
@@ -744,8 +750,9 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
 /// `check` must reject incompatible storage before a safe read can reach
 /// `read` or `copy`. Never retain a pointer into the vector across R calls.
 /// Set `MAY_CALL_R` to false only if ordinary-vector reads cannot signal R
-/// errors. `collect_vector` must only publish fully initialized storage
-/// matching `Self`. When also implementing `RNativeType`, its pointer and
+/// errors. `collect_vector` and `edit_ordinary` must return fresh, fully
+/// initialized storage matching `Self` and the input length. When also
+/// implementing `RNativeType`, its pointer and
 /// layout must match every admitted native slot. Prefer the derives to
 /// implementing this contract manually.
 #[diagnostic::on_unimplemented(
@@ -760,6 +767,14 @@ pub unsafe trait RVectorElement: Sized + 'static {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError>;
+    /// Rebuild an ordinary vector, decoding and editing each readable value.
+    #[doc(hidden)]
+    fn edit_ordinary(
+        source: &RVector<Self>,
+        mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::from_results(source.iter().map(|value| value.and_then(&mut edit)))
+    }
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
     const MAY_CALL_R: bool = true;
@@ -783,10 +798,37 @@ pub unsafe trait RVectorElement: Sized + 'static {
     }
 }
 
+// Use the same physical readers and NA rules as lazy maps. Only a block
+// of copied slots, never an R pointer or slice, lives across user code.
+macro_rules! edit_slots {
+    () => {
+        fn edit_ordinary(
+            source: &RVector<Self>,
+            mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+        ) -> Result<RVector<Self>, SexpError> {
+            let mut block = [<Self as map::Input>::Raw::R_NA; BLOCK];
+            let mut offset = BLOCK;
+            RVector::try_from_fn(source.len(), |i| {
+                if offset == BLOCK {
+                    let n = BLOCK.min(source.len() - i);
+                    // SAFETY: the source roots the checked slots. Only publish
+                    // the filled range after the bounded copy succeeds.
+                    unsafe { <Self as map::Input>::fill(source.as_sexp(), i, &mut block[..n])? };
+                    offset = 0;
+                }
+                let slot = block[offset];
+                offset += 1;
+                <Self as map::Input>::decode(slot).and_then(&mut edit)
+            })
+        }
+    };
+}
+
 macro_rules! native {
     ($($t:ty),*) => {$(
 
         unsafe impl RVectorElement for $t {
+            edit_slots!();
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
                 RVector::collect_native(items)
             }
@@ -810,6 +852,7 @@ macro_rules! optional_native {
             fn decode(slot: $t) -> Result<Self, SexpError> { Ok(($decode)(slot)) }
         }
         unsafe impl RVectorElement for Option<$some> {
+            edit_slots!();
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
                 RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
             }
@@ -852,6 +895,7 @@ impl map::Input for Option<i32> {
 }
 
 unsafe impl RVectorElement for Option<i32> {
+    edit_slots!();
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError> {

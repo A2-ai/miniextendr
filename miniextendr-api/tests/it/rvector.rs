@@ -1846,3 +1846,43 @@ fn update_does_not_replace_data_frame_columns_as_unchecked_list_elements() {
         assert_eq!(columns.as_sexp(), input.get());
     });
 }
+
+#[test]
+fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::<f64>::from_fn(514, |i| match i {
+            255 | 512 => 0.5,
+            _ => f64::from(i32::try_from(i).unwrap()),
+        })
+        .unwrap();
+        let mut values = RVector::<Option<i32>>::try_from_sexp(source.as_sexp()).unwrap();
+        let mut visits = 0;
+        let result = values.try_update(|v| {
+            visits += 1;
+            match v {
+                Some(256 | 513) => Err("unavailable".into()),
+                _ => Ok(None),
+            }
+        });
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected errors across blocks")
+        };
+        assert_eq!(index, [256, 257, 513, 514]);
+        assert_eq!(visits, 512);
+        assert_eq!(values.as_sexp(), source.as_sexp());
+        assert_eq!(values.get(511).unwrap(), Some(511));
+        let mut ordinary =
+            RVector::<Option<f64>>::from_fn(514, |i| Some(f64::from(i32::try_from(i).unwrap())))
+                .unwrap();
+        ordinary
+            .update(|v| {
+                if v == Some(255.0) {
+                    unsafe { sys::R_gc() };
+                }
+                v.map(|n| n + 1.0)
+            })
+            .unwrap();
+        assert_eq!(ordinary.get(256).unwrap(), Some(257.0));
+        assert_eq!(ordinary.get(513).unwrap(), Some(514.0));
+    });
+}
