@@ -6973,7 +6973,7 @@ pub fn gc_stress_sidecar_pending() {
 
 // region: explicit borrowed conversions (#2110)
 
-/// Drive `#[miniextendr(convert)]` parameters through their generated C entry
+/// Drive `#[miniextendr(coerce)]` parameters through their generated C entry
 /// points: shared references rooted for the call (across a collection in
 /// `converted_refs_strings`), a mutable one updated in place, and the alias
 /// check refusing one vector passed as both.

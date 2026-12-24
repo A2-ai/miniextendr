@@ -18,7 +18,7 @@ impl Probe {
 
 #[miniextendr(env)]
 impl Probe {
-    fn receiver(#[miniextendr(convert)] &self) {}
+    fn receiver(#[miniextendr(coerce)] &self) {}
 }
 
 #[miniextendr(env)]
@@ -43,8 +43,8 @@ trait NoWrapper {
 
 #[miniextendr]
 trait Duplicate {
-    #[miniextendr(convert(values))]
-    fn read(&self, #[miniextendr(convert)] values: &[i32]);
+    #[miniextendr(coerce(values))]
+    fn read(&self, #[miniextendr(coerce)] values: &[i32]);
 }
 
 #[miniextendr]
@@ -60,7 +60,7 @@ impl Methods for Probe {
 
 #[miniextendr(env)]
 impl Methods for Probe {
-    fn read(&self, #[miniextendr(formal = "other")] actual: i32) {}
+    fn read(&self, #[miniextendr(r_name = "other")] actual: i32) {}
 }
 
 #[miniextendr(env)]

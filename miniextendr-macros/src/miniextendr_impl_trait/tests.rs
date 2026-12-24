@@ -3292,12 +3292,12 @@ fn trait_method_preconditions_override_the_impl() {
 }
 
 /// A trait method's R formals are the trait declaration's parameter names:
-/// `formal(...)` on a trait impl method is refused (#1842).
+/// `r_name(...)` on a trait impl method is refused (#1842).
 #[test]
 fn trait_impl_method_refuses_formal() {
     let impl_item: syn::ItemImpl = syn::parse_quote! {
         impl Scale for Meter {
-            #[miniextendr(formal(k = "k.factor"))]
+            #[miniextendr(r_name(k = "k.factor"))]
             fn scaled(&self, k: f64) -> f64 { unimplemented!() }
         }
     };

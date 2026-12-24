@@ -610,7 +610,7 @@ impl RustConversionBuilder {
         let binding_span = proc_macro2::Span::mixed_site();
         let ty = pat_type.ty.as_ref();
         // The R formal's name (`_x` → `x`, `r#type` → `type`, a declared
-        // `formal`, #1842): what a conversion condition names in its message
+        // `r_name`, #1842): what a conversion condition names in its message
         // and in `e$param`.
         let r_name = self.formals.of_ident(ident);
         // What a conversion failure of this argument says (#1591): the R-facing
@@ -743,7 +743,7 @@ impl RustConversionBuilder {
                                 const _: () = ::core::assert!(
                                     <#binding_ty as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW
                                         .is_some(),
-                                    "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to \
+                                    "`coerce` on a `&mut` parameter needs its `TryFromSexp` impl to \
                                      declare `NATIVE_BORROW`: the wrapper's alias check reads it \
                                      before any reference exists"
                                 );

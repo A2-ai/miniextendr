@@ -1,5 +1,5 @@
-//! Declared R formals (#1842): `#[miniextendr(formal = "row.names")]` on a
-//! parameter, or `formal(p = "row.names")` on an impl method, gives it an R
+//! Declared R formals (#1842): `#[miniextendr(r_name = "row.names")]` on a
+//! parameter, or `r_name(p = "row.names")` on an impl method, gives it an R
 //! name that is no Rust identifier. R then matches the argument by name,
 //! partial name or position, like any formal.
 //!
@@ -32,8 +32,8 @@ pub struct MxFormalRow {
 #[miniextendr(s3(generic = "as.data.frame", class = "mx_formal_fit"))]
 pub fn as_data_frame_mx_formal_fit(
     x: List,
-    #[miniextendr(formal = "row.names", default = "NULL")] fml_row_names: Option<String>,
-    #[miniextendr(formal = "optional", default = "FALSE")] fml_optional: bool,
+    #[miniextendr(r_name = "row.names", default = "NULL")] fml_row_names: Option<String>,
+    #[miniextendr(r_name = "optional", default = "FALSE")] fml_optional: bool,
     _dots: ...
 ) -> BuiltDataFrame {
     let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
@@ -56,8 +56,8 @@ pub fn as_data_frame_mx_formal_fit(
 #[miniextendr(s3(generic = "summary", class = "mx_formal_fit"))]
 pub fn summary_mx_formal_fit(
     object: List,
-    #[miniextendr(formal = "conf.int", default = "FALSE")] fml_conf_int: bool,
-    #[miniextendr(formal = "conf.level", default = "0.95", no_na)] fml_conf_level: f64,
+    #[miniextendr(r_name = "conf.int", default = "FALSE")] fml_conf_int: bool,
+    #[miniextendr(r_name = "conf.level", default = "0.95", no_na)] fml_conf_level: f64,
     _dots: ...
 ) -> Vec<f64> {
     let estimate: f64 = object.get_named("estimate").unwrap_or(f64::NAN);
@@ -85,7 +85,7 @@ pub fn summary_mx_formal_fit(
 #[miniextendr(internal)]
 pub fn mx_formal_mean(
     x: Vec<f64>,
-    #[miniextendr(formal = "na.rm", default = "FALSE", no_na)] fml_na_rm: bool,
+    #[miniextendr(r_name = "na.rm", default = "FALSE", no_na)] fml_na_rm: bool,
 ) -> f64 {
     let (sum, n) = x
         .into_iter()
@@ -103,7 +103,7 @@ pub fn mx_formal_mean(
 #[miniextendr(internal)]
 pub fn mx_formal_cap(
     x: Vec<f64>,
-    #[miniextendr(formal = "cap.at", default = "Inf")] fml_cap_at: Missing<f64>,
+    #[miniextendr(r_name = "cap.at", default = "Inf")] fml_cap_at: Missing<f64>,
 ) -> Vec<f64> {
     match fml_cap_at.into_option() {
         Some(cap) => x.into_iter().map(|v| v.min(cap)).collect(),
@@ -125,8 +125,8 @@ pub enum MxFormalCiMethod {
 /// @param out.type What to return.
 #[miniextendr(internal)]
 pub fn mx_formal_choice(
-    #[miniextendr(formal = "ci.method", match_arg)] fml_ci_method: MxFormalCiMethod,
-    #[miniextendr(formal = "out.type", choices("vector", "list"))] fml_out_type: String,
+    #[miniextendr(r_name = "ci.method", match_arg)] fml_ci_method: MxFormalCiMethod,
+    #[miniextendr(r_name = "out.type", choices("vector", "list"))] fml_out_type: String,
 ) -> String {
     format!("{fml_ci_method:?}/{fml_out_type}")
 }
@@ -137,7 +137,7 @@ pub fn mx_formal_choice(
 /// @param n.boot A count.
 #[miniextendr(internal)]
 pub fn mx_formal_unchecked(
-    #[miniextendr(formal = "n.boot", no_preconditions)] fml_n_boot: i32,
+    #[miniextendr(r_name = "n.boot", no_preconditions)] fml_n_boot: i32,
 ) -> i32 {
     fml_n_boot.saturating_mul(2)
 }
@@ -155,7 +155,7 @@ pub struct MxFormalTally {
 #[miniextendr(r6)]
 impl MxFormalTally {
     /// @param start.value The initial total.
-    #[miniextendr(formal(fml_start = "start.value"), defaults(fml_start = "0"))]
+    #[miniextendr(r_name(fml_start = "start.value"), defaults(fml_start = "0"))]
     pub fn new(fml_start: f64) -> Self {
         MxFormalTally { total: fml_start }
     }
@@ -164,7 +164,7 @@ impl MxFormalTally {
     /// @param by.value The amount.
     /// @param na.rm Whether an `NA` amount is skipped.
     #[miniextendr(
-        formal(fml_by = "by.value", fml_na_rm = "na.rm"),
+        r_name(fml_by = "by.value", fml_na_rm = "na.rm"),
         defaults(fml_na_rm = "FALSE")
     )]
     pub fn add(&mut self, fml_by: f64, fml_na_rm: bool) -> f64 {
@@ -186,7 +186,7 @@ pub struct MxFormalEstimate {
 impl MxFormalEstimate {
     /// @param estimate The estimate.
     /// @param std.error Its standard error.
-    #[miniextendr(formal(fml_se = "std.error"))]
+    #[miniextendr(r_name(fml_se = "std.error"))]
     pub fn new(estimate: f64, fml_se: f64) -> Self {
         MxFormalEstimate {
             estimate,
@@ -197,7 +197,7 @@ impl MxFormalEstimate {
     /// The interval at `conf.level`.
     /// @param conf.level The level, 0.95 or 0.99.
     #[miniextendr(
-        formal(fml_conf_level = "conf.level"),
+        r_name(fml_conf_level = "conf.level"),
         defaults(fml_conf_level = "0.95")
     )]
     pub fn formal_interval(&self, fml_conf_level: f64) -> Vec<f64> {

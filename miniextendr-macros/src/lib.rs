@@ -504,9 +504,11 @@ pub(crate) fn build_dots_validation_stmt(
 ///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`, each also
 ///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
 ///   error
-/// - `#[miniextendr(convert)]` on a reference parameter — use its own conversion.
-///   Methods also accept `#[miniextendr(convert(param))]`. Trait implementations
-///   inherit the declaration's choice.
+/// - `#[miniextendr(coerce)]` on a custom reference parameter (`&T` / `&mut T`, or an
+///   `Option` / `Nullable` of either) — read it through its own `TryFromSexp` instead of
+///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
+///   trait implementations inherit the declaration's choice. A function, impl or crate-wide
+///   `coerce` never changes how a reference is read
 /// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
 ///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
@@ -574,7 +576,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// `#[miniextendr(default = "FALSE")] na_rm: bool` gives R the formal
 /// `na_rm = FALSE`. A method also accepts `#[miniextendr(defaults(na_rm = "FALSE"))]`.
 /// Keep each parameter's options together in one place. Trait declarations
-/// accept `convert`. On a trait impl use literal `choices` for choice arguments.
+/// accept `coerce` on a custom reference. On a trait impl use literal `choices` for choice arguments.
 ///
 /// | On the parameter | On the inherent method | Effect |
 /// |---|---|---|
@@ -586,18 +588,18 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `no_na` | `no_na(x)` | Refuse missing values. |
 /// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type-derived R checks for this argument. |
 ///
-/// ## Declared R formals (`formal`)
+/// ## Declared R formals (`r_name`)
 ///
 /// A parameter's R formal is its name without leading underscores. For an R
 /// name that is no Rust identifier (`row.names`, `na.rm`, `.data`), declare it
-/// with `formal` on a function or inherent method parameter. You can also use
-/// `formal(p = "..")` on the inherent method. It combines with other options.
+/// with `r_name` on a function or inherent method parameter. You can also use
+/// `r_name(p = "..")` on the inherent method. It combines with other options.
 ///
 /// ```ignore
 /// #[miniextendr(s3(generic = "as.data.frame", class = "fit"))]
 /// pub fn as_data_frame_fit(
 ///     x: List,
-///     #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>,
+///     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
 ///     #[miniextendr(default = "FALSE")] optional: bool,
 ///     _dots: ...
 /// ) -> BuiltDataFrame { /* ... */ }
@@ -605,7 +607,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// #[miniextendr(r6)]
 /// impl Tally {
-///     #[miniextendr(formal(na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
+///     #[miniextendr(r_name(na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
 ///     pub fn add(&mut self, by: f64, na_rm: bool) -> f64 { /* ... */ }
 /// }
 /// ```
@@ -618,7 +620,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// uses itself (`.call`, `.val`, `.ptr`, the S3 dispatch variables, names
 /// starting `.mx_`, `.miniextendr_`, `.rdata_` or `.__MX_`, a method's
 /// receiver), and distinct from the other formals. The dots, an `NArgs`
-/// parameter, S7 property accessors and trait methods take no `formal`.
+/// parameter, S7 property accessors and trait method parameters take no
+/// `r_name`. On the method itself, `r_name = ".."` names the method.
 ///
 /// # Impl blocks (class systems)
 ///
@@ -825,8 +828,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// `#[miniextendr] impl Trait for Type`. If a blanket implementation already
 /// covers the type, `#[miniextendr(blanket)]` generates wrappers using the
 /// supplied signatures and dispatches to that implementation. On a trait method, `skip` leaves the
-/// method out of the ABI, `r_name = "..."` sets its R name, and `convert(p)`
-/// selects the reference conversion for parameter `p` in every implementation.
+/// method out of the ABI, `r_name = "..."` sets its R name, and `coerce(p)`
+/// selects the own conversion of the reference parameter `p` in every implementation.
 ///
 /// # Structs and enums
 ///
@@ -1071,7 +1074,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 pt,
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `default`, \
-                     `several_ok`, `formal`) do not apply to a `{marker}` parameter: it is \
+                     `several_ok`, `r_name`) do not apply to a `{marker}` parameter: it is \
                      bound from the call slot, not from an R argument"
                 ),
             )
@@ -1373,7 +1376,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 // cannot widen is an error rather than a silent no-op (#2274);
                 // the function-wide and feature-default forms skip such types.
                 // Checked here, after the marker parameters' own refusals.
-                if miniextendr_fn::CoercionMapping::from_type(&pt.ty).is_none() {
+                if !crate::externalptr_args::coerce_selects_converter(&pt.ty)
+                    && miniextendr_fn::CoercionMapping::from_type(&pt.ty).is_none()
+                {
                     return miniextendr_fn::unmapped_coerce_error(pt, &param_name)
                         .into_compile_error()
                         .into();

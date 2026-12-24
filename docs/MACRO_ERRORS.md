@@ -315,15 +315,15 @@ A `&T` parameter borrows an external value for the call (`EXTERNALPTR.md`,
 (`&str`, `&[T]`, `&i32`, `&f64`, `&RLogical`, ...) mean something else; for
 any other `T`, derive `ExternalPtr` or take the argument by value. If the
 reference already implements `TryFromSexp` (including a type alias such as
-`type Text = str`), use `#[miniextendr(convert)]` on the parameter instead.
-On an inherent or trait impl method, use `#[miniextendr(convert(param))]`
+`type Text = str`), use `#[miniextendr(coerce)]` on the parameter instead.
+On an inherent or trait impl method, use `#[miniextendr(coerce(param))]`
 on the method; on a trait declaration's method, use it there, and every impl
 takes it from the declaration (#2134). See
 [explicit reference conversions](EXTERNALPTR.md#arguments).
 
-### "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to declare `NATIVE_BORROW`"
+### "`coerce` on a `&mut` parameter needs its `TryFromSexp` impl to declare `NATIVE_BORROW`"
 
-A `#[miniextendr(convert)]` parameter of type `&mut T` (or `Option<&mut T>`)
+A `#[miniextendr(coerce)]` parameter of type `&mut T` (or `Option<&mut T>`)
 converts through that reference's own `TryFromSexp` impl, and the wrapper
 refuses aliased arguments before any reference exists using the impl's
 `NATIVE_BORROW`. The constant defaults to `None`, which the check skips, so
@@ -482,16 +482,16 @@ it rejects the names R cannot use:
   generic) or of an S7 one (its first dispatch argument, `x` by default), and
   R6's `self` and `private` inside the class (`initialize` and every method).
 
-Rename the Rust parameter, or give it another R name with `formal = "..."`
+Rename the Rust parameter, or give it another R name with `r_name = "..."`
 (see below). Env methods, Env and R6 trait methods and S7 fast-path shortcuts
 take their receiver as `.mx_self`, which no Rust parameter can spell and no
-`formal` may take, so they reserve nothing; neither do static methods and
+`r_name` may take, so they reserve nothing; neither do static methods and
 constructors outside R6, which are plain functions.
 
 ### "parameter `conf_int` is declared as the R argument `conf int`, which ..."
 
-`formal = "..."` (an impl method's `formal(p = "...")`) names the parameter's R
-formal ([Declared R formals](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals-formal)).
+`r_name = "..."` (an impl method's `r_name(p = "...")`) names the parameter's R
+formal ([Declared R formals](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals)).
 The error points at the string, and names what is wrong with it:
 
 - it is not a syntactic R name (letters, digits, `.` and `_`, starting with a
@@ -502,38 +502,38 @@ The error points at the string, and names what is wrong with it:
   `.miniextendr_`, `.rdata_` or `.__MX_`, or a method's receiver.
 
 A declared formal equal to another formal is the "both become the R argument"
-error above, with "(a declared `formal` names the R argument)". Every problem
+error above, with "(a declared `r_name` names the R argument)". Every problem
 of a signature is reported at once. Declare another name.
 
-### "`formal` is given twice on this parameter"
+### "`r_name` is given twice on this parameter"
 
-A parameter has one R formal: keep one `formal = "..."` (or one
-`formal(p = "...")` entry for `p` on a method).
+A parameter has one R formal: keep one `r_name = "..."` (or one
+`r_name(p = "...")` entry for `p` on a method).
 
-### "`formal` takes the R argument name as a string, e.g. `formal = "conf.int"`"
+### "`r_name` takes the R argument name as a string, e.g. `r_name = "conf.int"`"
 
-Quote the name: `formal = "na.rm"`, not `formal = na.rm`.
+Quote the name: `r_name = "na.rm"`, not `r_name = na.rm`.
 
-### "`formal` on the variadic (...) parameter `rest`: its R formal is always `...`"
+### "`r_name` on the variadic (...) parameter `rest`: its R formal is always `...`"
 
 The dots parameter (`...`, `&Dots`, `LazyDots`) is R's `...`. An argument with
-a dotted name is a parameter of its own, with `formal`.
+a dotted name is a parameter of its own, with `r_name`.
 
-### "`formal(conf_levl = "conf.level")` names a parameter this method doesn't have"
+### "`r_name(conf_levl = "conf.level")` names a parameter this method doesn't have"
 
-The key of a method-level `formal(...)` entry is the Rust parameter's name, as
+The key of a method-level `r_name(...)` entry is the Rust parameter's name, as
 in `defaults(...)`. Fix the spelling.
 
-### "`formal(...)` on an S7 property getter, setter or validator"
+### "`r_name(...)` on an S7 property getter, setter or validator"
 
 S7 calls a property's getter, setter and validator with fixed arguments
 (`self`, `value`), so a declared formal would name nothing. Drop it.
 
-### "`formal(...)` is not supported on trait methods"
+### "`r_name` cannot rename a trait method's parameter"
 
 A trait method's R formals are its declaration's parameter names, which every
 implementing type shares and the trait ABI's metadata records; neither the
-`#[miniextendr]` trait nor a trait impl takes `formal`. Declare the dotted name
+`#[miniextendr]` trait nor a trait impl takes `r_name`. Declare the dotted name
 on a standalone function or an inherent impl method.
 
 ### "`postfix` and `r_name` both set the R wrapper name"

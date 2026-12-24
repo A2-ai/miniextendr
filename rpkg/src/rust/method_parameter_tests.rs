@@ -38,7 +38,7 @@ impl InlineParams {
     pub fn label(
         &self,
         #[miniextendr(choices("low", "high"), no_default)]
-        #[miniextendr(formal = "label.value")]
+        #[miniextendr(r_name = "label.value")]
         label: Missing<String>,
     ) -> String {
         label.unwrap_or_else(|| "absent".to_owned())
@@ -48,13 +48,13 @@ impl InlineParams {
     #[miniextendr(no_preconditions, coerce(step))]
     pub fn adjusted(
         &self,
-        #[miniextendr(strict, preconditions, formal = "wide.value")] value: i64,
+        #[miniextendr(strict, preconditions, r_name = "wide.value")] value: i64,
         step: i32,
     ) -> Strict<i64> {
         Strict(value + i64::from(self.base) + i64::from(step))
     }
 
-    pub fn total(&self, #[miniextendr(convert)] values: &Integers) -> i32 {
+    pub fn total(&self, #[miniextendr(coerce)] values: &Integers) -> i32 {
         self.base + values.iter().sum::<i32>()
     }
 }
@@ -64,8 +64,8 @@ pub trait InlineOptions {
     fn choose(&self, levels: Vec<String>) -> Vec<String>;
     fn check(&self, data: Vec<i32>) -> i32;
     fn add(&self, count: i64, step: i32) -> String;
-    fn sum(&self, #[miniextendr(convert)] values: &Integers) -> i32;
-    fn first(&self, #[miniextendr(convert)] values: &Integers) -> i32 {
+    fn sum(&self, #[miniextendr(coerce)] values: &Integers) -> i32;
+    fn first(&self, #[miniextendr(coerce)] values: &Integers) -> i32 {
         values.first().copied().unwrap_or_default()
     }
 }
@@ -100,7 +100,7 @@ impl InlineOptions for InlineParams {
         (n + i64::from(delta)).to_string()
     }
 
-    fn sum(&self, #[miniextendr(convert)] numbers: &Integers) -> i32 {
+    fn sum(&self, #[miniextendr(coerce)] numbers: &Integers) -> i32 {
         numbers.iter().sum()
     }
 }

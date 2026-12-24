@@ -11,7 +11,7 @@ pub fn match_arg_option_shade(
         match_arg,
         option = "miniextendr.test.shade",
         default = "\"blue\"",
-        formal = "line.color"
+        r_name = "line.color"
     )]
     line_color: Shade,
 ) -> String {

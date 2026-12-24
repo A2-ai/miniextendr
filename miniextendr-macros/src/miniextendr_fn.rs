@@ -156,6 +156,9 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             " A borrowed slice reads R's storage as it is and cannot hold a converted \
              copy; take `Vec<T>`."
         }
+        syn::Type::Reference(_) if !is_dots_type(&pat_type.ty) => {
+            " This reference already converts through its own `TryFromSexp`."
+        }
         _ => "",
     };
     syn::Error::new_spanned(
@@ -164,7 +167,8 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             "`coerce` on parameter `{param_name}` has no conversion for `{}`: it widens \
              `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, \
              `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or \
-             `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove \
+             `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`, and reads a \
+             custom reference through its own `TryFromSexp`. Remove \
              `coerce` from this parameter.{slice_hint}",
             crate::type_inspect::type_display(&pat_type.ty)
         ),
@@ -532,7 +536,7 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
 ///   and, with no `MatchArg` entry to resolve it, dangle in the R formals)
 /// - `no_default` on a parameter that is neither `match_arg` nor `choices`,
 ///   or together with `default` (#1828)
-/// - `default` or `formal` on a `&Dots` parameter
+/// - `default` or `r_name` on a `&Dots` parameter
 ///
 /// The type-dependent checks of a choice parameter live in
 /// [`classify_choice_param`], shared with the method paths.
@@ -545,15 +549,6 @@ pub(crate) fn validate_per_param_attr_conflicts(
 ) -> syn::Result<()> {
     attr.conversion
         .validate_strict(ty, attr.has_match_arg || attr.choices.is_some())?;
-    if attr.has_convert {
-        validate_convert_param(
-            ty,
-            attr.conversion.explicit_coerce()
-                || attr.conversion.explicit_strict()
-                || attr.has_match_arg
-                || attr.choices.is_some(),
-        )?;
-    }
     if attr.has_no_default
         && let Some(msg) = no_default_conflict(
             param_name,
@@ -696,12 +691,12 @@ pub(crate) fn no_default_conflict(
     None
 }
 
-/// The error of a `formal` on the dots parameter (#1842), at the literal.
+/// The error of an `r_name` on the dots parameter (#1842), at the literal.
 pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::Error {
     syn::Error::new(
         formal.span(),
         format!(
-            "`formal` on the variadic (...) parameter `{param_name}`: its R formal is always \
+            "`r_name` on the variadic (...) parameter `{param_name}`: its R formal is always \
              `...`. Declare a named parameter for an argument with a dotted name"
         ),
     )
@@ -711,22 +706,29 @@ pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::
 
 // region: Per-parameter attribute parsing
 
-/// The error of a `formal(...)` on a trait method (#1842), declared or
+/// The error of an `r_name` for a parameter of a trait method (#1842), declared or
 /// implemented. A trait method's R formals are its declaration's parameter
 /// names, shared by every implementing type and the trait ABI's metadata;
 /// declared formals cover standalone functions and inherent impl methods.
-pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`formal(...)` is not supported on trait \
-     methods: a trait method's R formals are the trait declaration's parameter names, which \
+pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`r_name` cannot rename a trait \
+     method's parameter: a trait method's R formals are the trait declaration's parameter names, which \
      every implementing type shares. Declare the dotted name on a standalone function or an \
      inherent impl method instead";
 
-/// The error of a `formal` whose value is no string literal (#1842).
+/// The error of an `r_name` whose value is no string literal (#1842).
 const FORMAL_NOT_STRING: &str =
-    "`formal` takes the R argument name as a string, e.g. `formal = \"conf.int\"`";
+    "`r_name` takes the R argument name as a string, e.g. `r_name = \"conf.int\"`";
 
-/// The error of a second `formal` on one parameter (#1842).
-const FORMAL_TWICE: &str = "`formal` is given twice on this parameter; a parameter has one R \
+/// The error of a second `r_name` on one parameter (#1842).
+const FORMAL_TWICE: &str = "`r_name` is given twice on this parameter; a parameter has one R \
                             formal, so keep one of them";
+
+/// The error of a parameter option on a trait declaration other than the
+/// `coerce` of a reference, the one that changes how the argument crosses the
+/// ABI (#2134).
+pub(crate) const TRAIT_DECLARATION_OPTION: &str = "only `coerce` on a custom reference (`&T`, \
+     `&mut T`, or an `Option` or `Nullable` of either) applies to a trait declaration parameter. \
+     Put R wrapper options on the impl method";
 
 const OPTION_TWICE: &str = "a choice parameter can read only one R option";
 const OPTION_SYNTAX: &str = "expected `option = \"pkg.name\"` on a choice parameter";
@@ -754,8 +756,6 @@ fn set_choice_option(slot: &mut Option<String>, literal: &syn::LitStr) -> syn::R
 pub(crate) struct PerParamMiniextendrAttr {
     /// One parameter's strict / coercing conversion overrides.
     pub conversion: Conversion,
-    /// Use the reference type's conversion instead of borrowing an ExternalPtr.
-    pub has_convert: bool,
     /// Whether `match_arg` was present, generating R `match.arg()` validation for
     /// string parameters against a set of allowed values.
     pub has_match_arg: bool,
@@ -784,7 +784,7 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// `Some(true)` keeps its type-derived R-side checks, `Some(false)` drops
     /// them. The last one written wins.
     pub preconditions: Option<bool>,
-    /// `formal = "conf.int"`: the parameter's R formal (#1842), checked by
+    /// `r_name = "conf.int"`: the parameter's R formal (#1842), checked by
     /// [`crate::r_wrapper_builder::check_r_formals`].
     pub formal: Option<syn::LitStr>,
 }
@@ -793,7 +793,7 @@ impl PerParamMiniextendrAttr {
     /// Merge the options of another attribute on the same parameter: flags
     /// add up, the first `default` / `choices(...)` wins, the last
     /// `preconditions` / `no_preconditions` wins, and the checks merge (one
-    /// `message` per check; the error says which). A second `formal` is an
+    /// `message` per check; the error says which). A second `r_name` is an
     /// error.
     pub(crate) fn merge(&mut self, other: PerParamMiniextendrAttr) -> Result<(), String> {
         if let Some(option) = other.option
@@ -811,7 +811,6 @@ impl PerParamMiniextendrAttr {
             self.preconditions = other.preconditions;
         }
         self.conversion.merge(other.conversion)?;
-        self.has_convert |= other.has_convert;
         self.has_match_arg |= other.has_match_arg;
         self.has_several_ok |= other.has_several_ok;
         self.has_no_default |= other.has_no_default;
@@ -825,8 +824,9 @@ impl PerParamMiniextendrAttr {
         self.checks.merge(other.checks)
     }
 
-    /// The declaration's ABI only carries `convert`. All other options
-    /// control the generated R wrapper of an implementation.
+    /// Whether any option is set. On a trait declaration only a reference's
+    /// `coerce` belongs to the ABI; the others control the generated R wrapper
+    /// of an implementation.
     fn has_wrapper_options(&self) -> bool {
         self.conversion.is_set()
             || self.has_match_arg
@@ -844,7 +844,6 @@ impl PerParamMiniextendrAttr {
     fn into_param_attrs(self) -> ParamAttrs {
         ParamAttrs {
             conversion: self.conversion,
-            convert: self.has_convert,
             match_arg: self.has_match_arg,
             several_ok: self.has_several_ok,
             no_default: self.has_no_default,
@@ -931,17 +930,18 @@ pub(crate) fn method_parameter_options(
                 ),
             ));
         }
-        let options = parameter_options(&pt.attrs)?;
+        let mut options = parameter_options(&pt.attrs)?;
         if kind != MethodKind::Inherent
             && let Some(formal) = &options.formal
         {
             return Err(syn::Error::new_spanned(formal, TRAIT_FORMAL_UNSUPPORTED));
         }
-        if kind == MethodKind::TraitDeclaration && options.has_wrapper_options() {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "only `convert` applies to a trait declaration parameter. Put R wrapper options on the impl method",
-            ));
+        if kind == MethodKind::TraitDeclaration {
+            let conversion = std::mem::take(&mut options.conversion);
+            if conversion != Conversion::COERCE || options.has_wrapper_options() {
+                return Err(syn::Error::new_spanned(attr, TRAIT_DECLARATION_OPTION));
+            }
+            options.conversion = conversion;
         }
         if kind == MethodKind::TraitImpl && options.has_match_arg {
             return Err(syn::Error::new_spanned(
@@ -1017,8 +1017,6 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                         .conversion
                         .merge(policy)
                         .map_err(|msg| syn::Error::new_spanned(path, msg))?;
-                } else if path.is_ident("convert") {
-                    result.has_convert = true;
                 } else if path.is_ident("match_arg") {
                     result.has_match_arg = true;
                 } else if path.is_ident("several_ok") {
@@ -1043,8 +1041,8 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                     }) = &nv.value
                 {
                     result.default_value = Some((lit_str.value(), attr.span()));
-                } else if nv.path.is_ident("formal") {
-                    // formal = "conf.int" (#1842): the parameter's R formal.
+                } else if nv.path.is_ident("r_name") {
+                    // r_name = "conf.int" (#1842): the parameter's R formal.
                     let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
                         ..
@@ -1624,9 +1622,9 @@ pub(crate) fn parse_method_no_default(
     })
 }
 
-/// Parse a method-level `formal(conf_int = "conf.int", ...)` (#1842): the R
+/// Parse a method-level `r_name(conf_int = "conf.int", ...)` (#1842): the R
 /// formal of each named parameter, the method form of a standalone function's
-/// per-parameter `formal = ".."`. Shared by the inherent-impl parser only:
+/// per-parameter `r_name = ".."`. Shared by the inherent-impl parser only:
 /// trait methods take their formals from the trait declaration, and the
 /// trait parsers refuse it. A parameter named twice is an error;
 /// [`finalize_method_param_attrs`] refuses a name that is no parameter, and
@@ -1918,6 +1916,11 @@ pub(crate) struct MiniextendrFunctionParsed {
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ParamAttrs {
     pub conversion: Conversion,
+    /// Read this reference through its own converter instead of borrowing an
+    /// external value (#2110). Set by the parameter's own `coerce` on a type
+    /// [`coerce_selects_converter`](crate::externalptr_args::coerce_selects_converter)
+    /// accepts, or inherited from the trait declaration's (#2134). Never by a
+    /// function, impl or crate-wide `coerce`.
     pub convert: bool,
     pub match_arg: bool,
     pub several_ok: bool,
@@ -1970,7 +1973,7 @@ pub(crate) struct ParamAttrs {
     /// `None` defers to the function, impl and crate defaults.
     pub preconditions: Option<bool>,
     /// The declared R formal (#1842): a standalone function's
-    /// `formal = "conf.int"` or a method's `formal(conf_int = "conf.int")`,
+    /// `r_name = "conf.int"` or a method's `r_name(conf_int = "conf.int")`,
     /// with the literal that declared it. Read through
     /// [`crate::r_wrapper_builder::Formals`], never directly.
     pub formal: Option<syn::LitStr>,
@@ -1988,7 +1991,7 @@ fn choice_doc_literal(text: &str) -> String {
 
 impl ParamAttrs {
     /// Whether this parameter's options leave its argument unforced, as a
-    /// `Quoted` / `Quosure` parameter needs (#1835): none but `formal`, which
+    /// `Quoted` / `Quosure` parameter needs (#1835): none but `r_name`, which
     /// only names it (#1842), and `default` when `default_ok` (a
     /// `Missing<Quoted>` / `Missing<Quosure>` parameter, whose default only
     /// writes the formal).
@@ -2391,7 +2394,7 @@ pub(crate) const MISSING_DEFAULT_PARAM_DOC: &str =
 /// of `inputs` that has a formal default in `defaults` (keyed by Rust name,
 /// as the per-parameter options are) and is no choice parameter of
 /// `per_param`, whose own line names the choices. The key is the formal
-/// `formals` gives the parameter, a declared `formal` included (#1842).
+/// `formals` gives the parameter, a declared `r_name` included (#1842).
 /// `Missing<Quoted>` / `Missing<Quosure>` count too: their default is never
 /// evaluated either.
 pub(crate) fn missing_default_param_docs(
@@ -2440,45 +2443,35 @@ pub(crate) fn absent_formals_by_r_name(
         .collect()
 }
 
-/// Parse the method-level spelling of a parameter's `convert` option.
-pub(crate) fn parse_method_convert(
-    meta: &syn::meta::ParseNestedMeta<'_>,
-    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
-) -> syn::Result<()> {
-    meta.parse_nested_meta(|inner| {
-        let name = method_check_param(&inner)?;
-        per_param.entry(name).or_default().convert = true;
-        Ok(())
-    })
-}
-
-/// An explicit conversion applies to references, optionally wrapped in Option.
-/// Receivers and `Self` parameters retain the trait ABI's external-owner protocol.
+/// Check a reference that converts through its own converter
+/// ([`ParamAttrs::convert`]). Receivers and `Self` parameters retain the trait
+/// ABI's external-owner protocol. `conflicting` is a choice list or `strict`
+/// on an impl whose trait declaration selected the converter.
 fn validate_convert_param(ty: &syn::Type, conflicting: bool) -> syn::Result<()> {
     let reference = crate::externalptr_args::conversion_reference(ty).ok_or_else(|| {
         syn::Error::new_spanned(
             ty,
-            "`convert` requires `&T`, `&mut T`, or an Option or Nullable of either",
+            "`coerce` on the trait declaration's parameter requires `&T`, `&mut T`, or an \
+             Option or Nullable of either",
         )
     })?;
-    if is_dots_type(crate::type_inspect::optional_inner_type(ty).unwrap_or(ty))
-        || matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self"))
-    {
+    if matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self")) {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot override Self or dots arguments",
+            "`coerce` cannot override how a `Self` argument is borrowed",
         ));
     }
     if let Some(lifetime) = crate::type_inspect::static_lifetime(ty) {
         return Err(syn::Error::new_spanned(
             lifetime,
-            "`convert` borrows only for the call; remove the `'static` lifetime",
+            "`coerce` on a reference borrows only for the call; remove the `'static` lifetime",
         ));
     }
     if conflicting {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot be combined with coerce, match_arg, or choices on the same parameter",
+            "`coerce` on a reference cannot be combined with strict, match_arg, or choices on \
+             the same parameter",
         ));
     }
     Ok(())
@@ -2504,7 +2497,7 @@ pub(crate) fn check_unevaluated_param(
         return Ok(false);
     };
     let marker = param.kind.name();
-    // `formal` only names the argument (#1842), so it applies.
+    // `r_name` only names the argument (#1842), so it applies.
     if (method_default && !param.optional)
         || attrs.is_some_and(|attrs| !attrs.leaves_argument_unforced(param.optional))
     {
@@ -2522,7 +2515,7 @@ pub(crate) fn check_unevaluated_param(
                 "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                  `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not \
                  apply to a `{marker}` parameter: the wrapper passes the argument \
-                 unevaluated, and each of them would force it (`formal`, which only \
+                 unevaluated, and each of them would force it (`r_name`, which only \
                  names it, does apply). {hint}"
             ),
         ));
@@ -2534,8 +2527,8 @@ pub(crate) fn check_unevaluated_param(
 /// signature, now that it is known. Every parameter a method-level
 /// `match_arg(...)` / `choices(...)` / `no_default(...)` / `inherits(...)` /
 /// `not_inherits(...)` / `no_na(...)` / `preconditions(...)` /
-/// `no_preconditions(...)` / `formal(...)` names must exist (a typo would
-/// otherwise drop the option without a word); then a `formal` is refused on
+/// `no_preconditions(...)` / `r_name(...)` names must exist (a typo would
+/// otherwise drop the option without a word); then an `r_name` is refused on
 /// the `&Dots` parameter, whose formal is `...`, a `no_default(p)` on a parameter
 /// that is no choice or has a default ([`no_default_conflict`]), the
 /// choice parameters are classified (see [`classify_choice_param`]), a class
@@ -2569,8 +2562,7 @@ pub(crate) fn finalize_method_param_attrs(
     let mut unknown: Vec<&String> = per_param
         .iter()
         .filter(|(name, a)| {
-            (a.convert
-                || a.conversion.is_set()
+            (a.conversion.is_set()
                 || a.match_arg
                 || a.choices.is_some()
                 || a.no_default
@@ -2602,12 +2594,6 @@ pub(crate) fn finalize_method_param_attrs(
                 format!("option references non-existent parameter `{first}`"),
             ));
         }
-        if per_param[*first].convert {
-            return Err(syn::Error::new(
-                span,
-                format!("convert references non-existent parameter `{first}`"),
-            ));
-        }
         return Err(syn::Error::new(
             span,
             format!(
@@ -2626,7 +2612,7 @@ pub(crate) fn finalize_method_param_attrs(
         return Err(syn::Error::new(
             formal.span(),
             format!(
-                "`formal({name} = {:?})` names a parameter this method doesn't have: there is \
+                "`r_name({name} = {:?})` names a parameter this method doesn't have: there is \
                  no `{name}`",
                 formal.value()
             ),
@@ -2668,15 +2654,14 @@ pub(crate) fn finalize_method_param_attrs(
                     "cannot combine `coerce` with `match_arg` or `choices` on one parameter",
                 ));
             }
-            if CoercionMapping::from_type(&pt.ty).is_none() {
+            if crate::externalptr_args::coerce_selects_converter(&pt.ty) {
+                attrs.convert = true;
+            } else if CoercionMapping::from_type(&pt.ty).is_none() {
                 return Err(unmapped_coerce_error(pt, &name));
             }
         }
         if attrs.convert {
-            validate_convert_param(
-                &pt.ty,
-                policy.explicit_coerce() || policy.explicit_strict() || attrs.is_choice(),
-            )?;
+            validate_convert_param(&pt.ty, policy.explicit_strict() || attrs.is_choice())?;
         }
         let has_default = attrs.default.is_some() || defaults.contains_key(&name);
         if attrs.no_default
@@ -2801,13 +2786,6 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                     "`option` requires a generated R wrapper",
                 ));
             }
-            if is_extern && options.has_convert {
-                return Err(syn::Error::new_spanned(
-                    &pat_type.ty,
-                    "`convert` requires a generated wrapper; remove `extern \"C-unwind\"`",
-                ));
-            }
-
             // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566): the
             // parameter converts as the inner type, which every check below
             // and every R-side consumer sees; the item keeps the marker, and
@@ -2824,6 +2802,15 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                          the inner type",
                         marker.name()
                     ),
+                ));
+            }
+            let convert = options.conversion.explicit_coerce()
+                && crate::externalptr_args::coerce_selects_converter(&inner_ty);
+            if is_extern && convert {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`coerce` on a reference requires a generated wrapper; remove \
+                     `extern \"C-unwind\"`",
                 ));
             }
             // `NArgs` (#1860) is filled by the generated R wrapper, which an
@@ -2902,11 +2889,15 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 pat_type.ty.span(),
             )?;
 
-            if options.has_convert || options.has_wrapper_options() {
+            if options.has_wrapper_options() {
                 if let Some((_, span)) = &options.default_value {
                     per_param_default_spans.insert(param_name.clone(), *span);
                 }
                 let mut entry = options.into_param_attrs();
+                if convert {
+                    entry.convert = true;
+                    validate_convert_param(&inner_ty, false)?;
+                }
                 let has_default = entry.default.is_some();
                 classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
                 check_param_preconditions(&entry, &markers, &param_name, &inner_ty, false)?;
@@ -3064,7 +3055,7 @@ impl MiniextendrFunctionParsed {
     }
 
     /// The R formal of each parameter (#1842), from the declared
-    /// `formal = ".."` options.
+    /// `r_name = ".."` options.
     pub(crate) fn formals(&self) -> crate::r_wrapper_builder::Formals {
         crate::r_wrapper_builder::Formals::from_param_attrs(&self.per_param)
     }
@@ -4037,7 +4028,7 @@ pub(crate) fn check_nargs_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `NArgs` parameter \
+                     `preconditions`, `r_name`) do not apply to the `NArgs` parameter \
                      `{ident}`: it is no R argument, the generated wrapper fills it with \
                      `nargs()`"
                 ),
@@ -4089,7 +4080,7 @@ pub(crate) fn check_lazy_dots_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `LazyDots` parameter \
+                     `preconditions`, `r_name`) do not apply to the `LazyDots` parameter \
                      `{ident}`: it is R's `...`, which the wrapper passes unforced"
                 ),
             ));
@@ -4227,7 +4218,7 @@ fn parse_rng_seed(list: &syn::MetaList) -> syn::Result<syn::Ident> {
 ///   (`unit_return`) is `NULL`, which has none.
 ///
 /// The R name comes from the formal list (`r_formal_names` with `formals`),
-/// so the prelude names the formal the wrapper has, a declared `formal`
+/// so the prelude names the formal the wrapper has, a declared `r_name`
 /// included (#1842).
 pub(crate) fn check_rng_seed(
     seed: &syn::Ident,
@@ -4358,7 +4349,7 @@ pub(crate) fn typed_list_on_lazy_dots(
 /// function, registered S3 methods included, to be `value`. The last
 /// non-receiver parameter of `inputs` that is an R formal (an `NArgs`
 /// parameter is none, #1860) must therefore become the R formal `value`
-/// (`_value` does too, as does a declared `formal = "value"`, `formals`); a
+/// (`_value` does too, as does a declared `r_name = "value"`, `formals`); a
 /// trailing `&Dots` is `...`, so it can't be last. Any
 /// other generic passes. `fallback` spans the error when there is no
 /// parameter to point at.

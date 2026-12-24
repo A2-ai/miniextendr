@@ -829,7 +829,7 @@ pub unsafe fn rewrite_saved_slot_name_for_tests(sexp: SEXP, from: &str, to: &str
     message = "`{Self}` is not a type an `ExternalPtr` stores",
     label = "`{Self}` does not implement `TypedExternal`",
     note = "`#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `{Self}` through an external pointer, as the object of a `#[miniextendr]` impl or a `&{Self}` / `&mut {Self}` parameter",
-    note = "a parameter whose `&{Self}` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl or trait method)"
+    note = "a parameter whose `&{Self}` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(coerce)]` (`#[miniextendr(coerce(param))]` on an impl or trait method)"
 )]
 pub trait TypedExternal: 'static {
     /// The type name as a static string (for debugging and display)

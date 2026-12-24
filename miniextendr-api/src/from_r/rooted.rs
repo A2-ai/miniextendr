@@ -19,7 +19,7 @@ use std::borrow::Cow;
 /// Nested shared-reference `Vec` inputs retain every list element in the root's
 /// protection scope, even when an ALTREP accessor does not cache that element.
 /// Reference aliases and custom reference converters select this path with
-/// `#[miniextendr(convert)]` on the parameter, or `#[miniextendr(convert(param))]`
+/// `#[miniextendr(coerce)]` on the parameter, or `#[miniextendr(coerce(param))]`
 /// on an inherent or trait impl method. Other aliases can use this trait
 /// explicitly in the function body.
 ///

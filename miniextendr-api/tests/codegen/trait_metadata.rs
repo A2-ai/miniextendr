@@ -13,10 +13,13 @@ mod declarations {
         fn rust_only(&self, action: std::sync::Mutex<()>);
     }
 
+    /// An alias, which the macro can't tell from an external value.
+    pub type Values = [i32];
+
     #[miniextendr_api::miniextendr]
     pub trait Measure {
-        #[miniextendr(r_name = "sum.values", convert(arg0))]
-        fn total(&self, _: i32, arg0: &[i32]) -> i32;
+        #[miniextendr(r_name = "sum.values", coerce(arg0))]
+        fn total(&self, _: i32, arg0: &Values) -> i32;
     }
 
     #[miniextendr_api::miniextendr]
@@ -73,7 +76,7 @@ impl declarations::Measure for Bag {}
 
 #[miniextendr(env, noexport)]
 impl declarations::Measure for Override {
-    // The impl's arg0 is the first parameter. convert(arg0) on the
+    // The impl's arg0 is the first parameter. coerce(arg0) on the
     // declaration must still apply to the second.
     fn total(&self, arg0: i32, _: &[i32]) -> i32 {
         arg0

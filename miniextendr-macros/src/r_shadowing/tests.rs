@@ -302,8 +302,8 @@ fn declared_formals_are_the_names_that_shadow() {
     let inputs = parse_inputs("fml_is_null: i32, fml_length: i32, x: i32");
     let parsed: crate::miniextendr_fn::MiniextendrFunctionParsed = syn::parse2(quote::quote! {
         fn f(
-            #[miniextendr(formal = "is.null")] fml_is_null: i32,
-            #[miniextendr(formal = "length")] fml_length: i32,
+            #[miniextendr(r_name = "is.null")] fml_is_null: i32,
+            #[miniextendr(r_name = "length")] fml_length: i32,
             x: i32,
         ) {}
     })
@@ -318,7 +318,7 @@ fn declared_formals_are_the_names_that_shadow() {
 
 /// An undeclared formal comes from a Rust identifier through
 /// `normalize_r_arg_string`, which never produces a `.`; only a declared
-/// `formal` (#1842) has one.
+/// `r_name` (#1842) has one.
 #[test]
 fn normalized_formals_never_contain_a_dot() {
     for rust in ["_x", "__x", "_", "x_y", "__"] {

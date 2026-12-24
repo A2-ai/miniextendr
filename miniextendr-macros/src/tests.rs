@@ -551,7 +551,7 @@ fn integer_vector_scan_stays_before_other_work() {
     );
     let shadowed = fn_r_wrapper(
         quote!(preconditions, coerce),
-        quote! { pub fn f(#[miniextendr(formal = "is.object")] x: Vec<i32>) {} },
+        quote! { pub fn f(#[miniextendr(r_name = "is.object")] x: Vec<i32>) {} },
     );
     assert!(
         shadowed.contains("!base::is.object(is.object)"),
@@ -2106,7 +2106,7 @@ fn parsed_fn_absent_formals() {
             #[miniextendr(match_arg)] opt: Missing<Option<Mode>>,
             #[miniextendr(match_arg)] either: Missing<Either<Mode, DataFrame>>,
             #[miniextendr(choices("red", "green"))] color: Missing<String>,
-            #[miniextendr(choices("only"), formal = "one.choice")] one: Missing<String>,
+            #[miniextendr(choices("only"), r_name = "one.choice")] one: Missing<String>,
             #[miniextendr(match_arg, several_ok)] modes: Missing<Vec<Mode>>,
             #[miniextendr(match_arg, no_default)] bare: Missing<Mode>,
             #[miniextendr(match_arg)] plain: Mode,
@@ -2333,7 +2333,7 @@ fn literal_aliases_require_choices_and_exact_unambiguous_spellings() {
 fn option_names_follow_the_formal_and_signature_order() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
-            #[miniextendr(match_arg, formal = "z.name", option = "pkg.z")] z: Mode,
+            #[miniextendr(match_arg, r_name = "z.name", option = "pkg.z")] z: Mode,
             #[miniextendr(choices("low", "high"), several_ok)]
             #[miniextendr(option = "pkg.a")] a: Vec<String>,
             #[miniextendr(match_arg)] other: Mode,
@@ -4433,7 +4433,7 @@ fn parse_errors(tokens: proc_macro2::TokenStream) -> Vec<String> {
         .collect()
 }
 
-/// `formal = ".."` names the parameter's R formal and combines with the other
+/// `r_name = ".."` names the parameter's R formal and combines with the other
 /// per-parameter options, in one attribute or in several. Defaults stay keyed
 /// by Rust name; the builders take them keyed by formal, which also keeps the
 /// default of a `_count` parameter (formal `count`).
@@ -4442,11 +4442,11 @@ fn parsed_fn_formal_spellings() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
             x: f64,
-            #[miniextendr(formal = "conf.int", default = "FALSE")] fml_conf_int: bool,
+            #[miniextendr(r_name = "conf.int", default = "FALSE")] fml_conf_int: bool,
             #[miniextendr(default = "0.95")]
-            #[miniextendr(formal = "conf.level")]
+            #[miniextendr(r_name = "conf.level")]
             fml_conf_level: f64,
-            #[miniextendr(formal = ".data")] _fml_data: SEXP,
+            #[miniextendr(r_name = ".data")] _fml_data: SEXP,
             plain_name: i32,
             #[miniextendr(default = "1L")] _count: i32,
         ) {}
@@ -4484,7 +4484,7 @@ fn parsed_fn_formal_spellings() {
 fn parsed_fn_formal_missing_default() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
-            #[miniextendr(formal = "conf.level", default = "0.95")] fml_conf_level: Missing<f64>,
+            #[miniextendr(r_name = "conf.level", default = "0.95")] fml_conf_level: Missing<f64>,
             #[miniextendr(default = "1L")] _count: Missing<i32>,
         ) {}
     });
@@ -4517,7 +4517,7 @@ fn rng_seed_reads_the_declared_formal() {
         quote::quote! {
             pub fn seeded_draws(
                 n: i32,
-                #[miniextendr(formal = "seed.value", default = "NULL")] fml_seed: Option<i64>,
+                #[miniextendr(r_name = "seed.value", default = "NULL")] fml_seed: Option<i64>,
                 rng: &RngGuard,
             ) -> Vec<f64> {
                 unimplemented!()
@@ -4582,7 +4582,7 @@ fn parsed_fn_formal_refusals() {
     ] {
         let lit = syn::LitStr::new(formal, proc_macro2::Span::call_site());
         let errors = parse_errors(quote::quote! {
-            fn f(#[miniextendr(formal = #lit)] fml_arg: i32) {}
+            fn f(#[miniextendr(r_name = #lit)] fml_arg: i32) {}
         });
         assert_eq!(errors.len(), 1, "{formal:?}: {errors:?}");
         assert!(
@@ -4599,19 +4599,19 @@ fn parsed_fn_formal_refusals() {
 #[test]
 fn parsed_fn_formal_collisions_are_batched() {
     let errors = parse_errors(quote::quote! {
-        fn f(x: i32, #[miniextendr(formal = "x")] fml_x: i32) {}
+        fn f(x: i32, #[miniextendr(r_name = "x")] fml_x: i32) {}
     });
     assert_eq!(
         errors,
         [
-            "parameters `x` and `fml_x` both become the R argument `x` (a declared `formal` \
+            "parameters `x` and `fml_x` both become the R argument `x` (a declared `r_name` \
           names the R argument), and R rejects a repeated argument name. Rename one of them."
         ]
     );
     let errors = parse_errors(quote::quote! {
         fn f(
-            #[miniextendr(formal = "a.b")] fml_a: i32,
-            #[miniextendr(formal = "a.b")] fml_b: i32,
+            #[miniextendr(r_name = "a.b")] fml_a: i32,
+            #[miniextendr(r_name = "a.b")] fml_b: i32,
         ) {}
     });
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -4621,8 +4621,8 @@ fn parsed_fn_formal_collisions_are_batched() {
 
     let errors = parse_errors(quote::quote! {
         fn f(
-            #[miniextendr(formal = "if")] fml_a: i32,
-            #[miniextendr(formal = ".val")] fml_b: i32,
+            #[miniextendr(r_name = "if")] fml_a: i32,
+            #[miniextendr(r_name = ".val")] fml_b: i32,
             _if: i32,
         ) {}
     });
@@ -4632,7 +4632,7 @@ fn parsed_fn_formal_collisions_are_batched() {
     assert!(errors[2].contains("`_if` becomes the R argument `if`"));
 }
 
-/// `formal` given twice, a value that is no string, a formal on the dots
+/// `r_name` given twice, a value that is no string, a formal on the dots
 /// (`&Dots` or `LazyDots`, always `...`) and on an `NArgs` parameter, which is
 /// no formal (refused when the function expands), are refused.
 #[test]
@@ -4640,44 +4640,44 @@ fn parsed_fn_formal_misuse() {
     for (tokens, message) in [
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = "a.b", formal = "c.d")] x: i32) {}
+                fn f(#[miniextendr(r_name = "a.b", r_name = "c.d")] x: i32) {}
             ),
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote!(
                 fn f(
-                    #[miniextendr(formal = "a.b")]
-                    #[miniextendr(formal = "c.d")]
+                    #[miniextendr(r_name = "a.b")]
+                    #[miniextendr(r_name = "c.d")]
                     x: i32,
                 ) {
                 }
             ),
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = 1)] x: i32) {}
+                fn f(#[miniextendr(r_name = 1)] x: i32) {}
             ),
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = conf.int)] x: i32) {}
+                fn f(#[miniextendr(r_name = conf.int)] x: i32) {}
             ),
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote!(
-                fn f(x: i32, #[miniextendr(formal = "rest")] rest: &Dots) {}
+                fn f(x: i32, #[miniextendr(r_name = "rest")] rest: &Dots) {}
             ),
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = "lazy.dots")] rest: LazyDots) {}
+                fn f(#[miniextendr(r_name = "lazy.dots")] rest: LazyDots) {}
             ),
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
     ] {
         let errors = parse_errors(tokens);
@@ -4689,13 +4689,13 @@ fn parsed_fn_formal_misuse() {
 
     // The expansion checks these two against every per-parameter option.
     let parsed = parsed_fn(quote::quote! {
-        fn f(x: i32, #[miniextendr(formal = "n.args")] n: NArgs) {}
+        fn f(x: i32, #[miniextendr(r_name = "n.args")] n: NArgs) {}
     });
     let err = crate::miniextendr_fn::check_nargs_params(parsed.inputs(), |name| {
         parsed.has_param_attrs(name)
     })
     .expect_err("NArgs takes no formal");
-    assert!(err.to_string().contains("`formal`"), "{err}");
+    assert!(err.to_string().contains("`r_name`"), "{err}");
 }
 
 /// Every R-facing name of a standalone wrapper is the declared formal: the
@@ -4709,10 +4709,10 @@ fn parsed_fn_formal_reaches_every_r_name() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
             x: Vec<f64>,
-            #[miniextendr(formal = "na.rm", default = "FALSE")] fml_na_rm: bool,
-            #[miniextendr(formal = "conf.level", no_na)] fml_conf_level: f64,
-            #[miniextendr(formal = "trim.mode", match_arg)] fml_trim_mode: Mode,
-            #[miniextendr(formal = "row.names")] fml_row_names: Missing<SEXP>,
+            #[miniextendr(r_name = "na.rm", default = "FALSE")] fml_na_rm: bool,
+            #[miniextendr(r_name = "conf.level", no_na)] fml_conf_level: f64,
+            #[miniextendr(r_name = "trim.mode", match_arg)] fml_trim_mode: Mode,
+            #[miniextendr(r_name = "row.names")] fml_row_names: Missing<SEXP>,
         ) {}
     });
     let formals = parsed.formals();
@@ -4803,8 +4803,8 @@ fn parsed_fn_formal_reaches_every_r_name() {
 #[test]
 fn convert_params_are_consumed_and_validate_the_reference_shape() {
     let parsed: MiniextendrFunctionParsed = syn::parse2(quote::quote! {
-        fn read(#[miniextendr(convert)] text: &Name,
-                #[miniextendr(convert)] values: Option<&mut Values>) {}
+        fn read(#[miniextendr(coerce)] text: &Name,
+                #[miniextendr(coerce)] values: Option<&mut Values>) {}
     })
     .unwrap();
     assert!(parsed.param_attrs("text").unwrap().convert);
@@ -4815,23 +4815,23 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
     }
     for (input, expected) in [
         (
-            quote::quote! { fn f(#[miniextendr(convert)] x: Name) {} },
-            "requires `&T`",
-        ),
-        (
-            quote::quote! { fn f(#[miniextendr(convert)] x: &'static Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &'static Name) {} },
             "remove the `'static`",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, coerce)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &Self) {} },
+            "`Self` argument",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, match_arg)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(strict, coerce)] x: &Name) {} },
+            "cannot combine `strict` and `coerce`",
         ),
         (
-            quote::quote! { extern "C-unwind" fn f(#[miniextendr(convert)] x: &Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce, match_arg)] x: &Name) {} },
+            "cannot combine coerce and match_arg",
+        ),
+        (
+            quote::quote! { extern "C-unwind" fn f(#[miniextendr(coerce)] x: &Name) {} },
             "requires a generated wrapper",
         ),
     ] {
@@ -4840,6 +4840,46 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
             .expect("must reject");
         assert!(err.to_string().contains(expected), "{err}");
     }
+}
+
+/// The parameter's type decides what its own `coerce` does (#2832): a custom
+/// reference reads through its converter, a scalar or vector widens, and no
+/// type does both.
+#[test]
+fn parameter_coerce_follows_the_type() {
+    use crate::externalptr_args::coerce_selects_converter;
+    use crate::miniextendr_fn::CoercionMapping;
+    for (ty, converter, widens) in [
+        ("&Name", true, false),
+        ("&mut Name", true, false),
+        ("Option<&Name>", true, false),
+        ("Nullable<&mut Name>", true, false),
+        ("i32", false, true),
+        ("Vec<Option<f64>>", false, true),
+        ("Missing<Option<u16>>", false, true),
+        ("Name", false, false),
+        ("&[f64]", false, false),
+        ("&str", false, false),
+        ("&i32", false, false),
+        ("&Dots", false, false),
+        ("ExternalPtr<Name>", false, false),
+        ("ExternalPtrRef<'_, Name>", false, false),
+        ("Missing<&Name>", false, false),
+    ] {
+        let parsed: syn::Type = syn::parse_str(ty).unwrap();
+        assert_eq!(coerce_selects_converter(&parsed), converter, "{ty}");
+        assert_eq!(
+            CoercionMapping::from_type(&parsed).is_some(),
+            widens,
+            "{ty}"
+        );
+    }
+    let parsed: MiniextendrFunctionParsed = syn::parse_quote! {
+        #[miniextendr(coerce)]
+        fn f(#[miniextendr(coerce)] n: i32, #[miniextendr(no_na)] x: &Name) {}
+    };
+    assert!(!parsed.param_attrs("n").unwrap().convert);
+    assert!(!parsed.param_attrs("x").unwrap().convert);
 }
 
 #[test]

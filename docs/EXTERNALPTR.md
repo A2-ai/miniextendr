@@ -457,23 +457,26 @@ trait implementations while choosing between native and external borrows:
 type Text = str;
 
 #[miniextendr]
-pub fn text_length(#[miniextendr(convert)] text: &Text) -> usize {
+pub fn text_length(#[miniextendr(coerce)] text: &Text) -> usize {
     text.len()
 }
 
 #[miniextendr(env)]
 impl MyType {
-    #[miniextendr(convert(text))]
+    #[miniextendr(coerce(text))]
     pub fn text_length(&self, text: &Text) -> usize {
         text.len()
     }
 }
 ```
 
-Both `#[miniextendr(convert)]` on a parameter and `convert(text, other)`
+Both `#[miniextendr(coerce)]` on a parameter and `coerce(text, other)`
 on a method work on trait declarations. Every impl inherits that choice
 (`TRAIT_ABI.md`, "Argument types").
-The option accepts `&T`, `&mut T`, and `Option` of either. Shared references
+The option accepts `&T`, `&mut T`, and `Option` or `Nullable` of either, for
+a `T` the wrapper would otherwise borrow as an external value; on `&str` or
+`&[T]`, which already read from R, it is a compile error. The converter
+decides what it accepts, and can require exact storage. Shared references
 use `TryFromRoot`, whose blanket implementation delegates to
 `TryFromSexp for &'static T` (or `Option<&'static T>`) and shortens the result
 to the call's root lifetime. Mutable references use the converter's scoped
@@ -487,8 +490,10 @@ skips) is a compile error.
 The option preserves the converter's NULL, NA, and error semantics; an
 optional custom reference therefore needs its own corresponding conversion.
 It does not apply to receivers or `Self` arguments, and cannot be combined
-with a parameter's `coerce`, `match_arg`, or `choices` option. It overrides
-function-wide coercion for that parameter.
+with a parameter's `strict`, `match_arg`, or `choices` option. Only the option
+written for the parameter selects the converter: a `coerce` on the function,
+the method or the impl, or the `coerce-default` feature, leaves every external
+handle as it is.
 
 An `ExternalPtr<T>` parameter is a handle: the wrapper takes no borrow, and
 the body reads the value with `borrow()` / `borrow_mut()`, keeps the handle,

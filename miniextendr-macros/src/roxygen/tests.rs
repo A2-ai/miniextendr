@@ -1928,7 +1928,7 @@ fn dots_document_their_r_formal_and_preserve_inherited_docs() {
     let (tags, _) = generated_fn_param_tags(quote::quote! {
         /// @param sources A regular argument.
         /// @param ... Additional arguments.
-        fn collect(#[miniextendr(formal = "sources")] x: i32, sources: ...) {}
+        fn collect(#[miniextendr(r_name = "sources")] x: i32, sources: ...) {}
     });
     assert_eq!(
         param_lines(&tags),
