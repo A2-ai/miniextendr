@@ -58,7 +58,8 @@ In R, `describe(list(label = "items", limit = NA_integer_))` returns
 
 Use `from_r::<T>(sexp)` when the function needs to handle an `RSerdeError`
 itself, or `T::from_r(sexp)` from `RDeserializeNative` for a string error.
-All three paths decode values. For a live resource, pass a typed
+All three paths decode values. An argument that must come back exactly as
+Rust returned it takes [`Exact<T>`](#exact-round-trips) instead. For a live resource, pass a typed
 `ExternalPtr<T>` or borrow `&T` instead. Keep its R owner rooted across
 allocations, including when exposing handles through a lazy ALTREP list.
 Deserializing a value cannot recover the original handle's identity.
@@ -134,7 +135,7 @@ use `serialize`.
 | `i8/i16/i32`, `u8/u16` | `integer(1)` or `numeric(1)` | `i32::MIN` becomes the exact double `-2147483648` |
 | `u32/i64/u64` | `integer(1)` or `numeric(1)` | `integer(1)` when an R integer holds the value, otherwise an exact double or an overflow error |
 | `f32/f64` | `numeric(1)` | `f32` converted to f64 |
-| `i128/u128` | none | An error naming the type, on reading too. The [snapshot encoding](EXTERNALPTR.md#the-snapshot-encoding) keeps them |
+| `i128/u128` | none | An error naming the type, on reading too. [`Exact<T>`](#exact-round-trips) keeps them |
 | `String/&str` | `character(1)` | UTF-8 preserved |
 | `Option<T>::Some(v)` | T | Transparent |
 | `Option<T>::None` | `NULL` | The type's `NA` in a [typed field](#typed-fields-as-character-co) |
@@ -505,7 +506,7 @@ would in every function returning the type, and
 `#[miniextendr(serde_error(as_character("nearest")))]` does it for one
 function. See [CONDITIONS.md](CONDITIONS.md#field-types-and-shared-shapes).
 
-### Round trips: the general mapping and the snapshot encoding
+### Round trips with the general mapping
 
 The mapping above is made for reading in R, and `from_r` does not always
 give back what `to_r` wrote. A one-element `Vec<String>` is `character(1)`,
@@ -520,13 +521,78 @@ For example, `vec![1, i32::MIN]` gives `list(1L, -2147483648)` under the
 usual mixed-type sequence rule. A data-frame column widens as a whole,
 so `Some(i32::MIN)` and `None` become `-2147483648` and `NA_real_`.
 The `as_integer` helper refuses the out-of-range value. The separate
-snapshot encoding below preserves the raw integer bits.
+exact encoding below preserves the raw integer bits.
 
 An [`ExternalPtr`](EXTERNALPTR.md) to a serde type is saved by `saveRDS()`
 with an exact mode of this path instead, which reads every value back
 unchanged (#2256). It marks the ambiguous cases with an attribute, so it is
 not what `to_r` returns; the encoding and its rules are in
 [EXTERNALPTR.md](EXTERNALPTR.md#the-snapshot-encoding).
+
+### Exact round trips
+
+`Exact<T>` uses that encoding for an ordinary argument or return value
+(#2848). It keeps what the general mapping refuses, such as 128-bit integers
+and maps whose keys are not strings, and gives back every value it reads as
+it was written. The same marker converts both ways: a return needs
+`T: Serialize`, an argument `T: DeserializeOwned`.
+
+```rust
+use std::collections::BTreeMap;
+use miniextendr_api::{miniextendr, serde::Exact};
+
+type Counts = BTreeMap<(u8, u8), u128>;
+
+fn sample() -> Counts {
+    BTreeMap::from([((3, 5), u128::MAX)])
+}
+
+#[miniextendr]
+pub fn counts() -> Exact<Counts> { Exact(sample()) }
+
+#[miniextendr]
+pub fn check_counts(x: Exact<Counts>) -> bool { x.0 == sample() }
+```
+
+```r
+x <- counts()
+check_counts(x)
+#> [1] TRUE
+str(x)
+#> List of 2
+#>  $ keys  :List of 1
+#>   ..$ :List of 2
+#>   .. ..$ : int 3
+#>   .. ..$ : int 5
+#>  $ values: chr "340282366920938463463374607431768211455"
+#>   ..- attr(*, "serde")= chr "ints"
+#>  - attr(*, "serde")= chr "map"
+```
+
+`Exact<T>` is not [`Strict<T>`](STRICT_MODE.md). `Strict<T>` keeps ordinary R
+numbers and checks them: an argument must be a whole number that fits `T`, and
+a returned value must fit an R integer. `Exact<T>` carries any serde value in
+its own encoding, for a value R only stores and hands back. Returning
+3000000000 as a `Strict<i64>` is an error. As an `Exact<i64>` it is the string
+`"3000000000"` with `serde = "int"`, which reads back as the same number.
+
+- **R code must keep the `serde` attributes.** They tell the reader what each
+  value is. Assignment, `saveRDS()` and storing the value in a list keep them.
+  `[`, `c()` and `as.vector()` drop them, and the value then no longer reads
+  back as it was.
+- **An argument takes only this encoding.** A plain `c(1, 2)` is refused for a
+  `Vec<f64>`, because the encoding writes `structure(c(1, 2), serde = "seq")`.
+  Take values that R code writes by hand as `AsDeserialize<T>`.
+- **A value that is not the encoding of a `T` is refused** with the class
+  `miniextendr_serde_error`: a string with `serde = "int"` that is not an
+  integer, a map whose `keys` and `values` differ in length, an integer out of
+  the target type's range.
+- **128-bit integers don't read back from a buffered value.** serde buffers
+  the content of an untagged or internally tagged enum and of a
+  `#[serde(flatten)]` struct, and its buffer reads no `i128` or `u128`. Writing
+  one there works; reading it back is an error (#2257, serde-rs/serde#1682).
+- `AsSerialize<T>`, `AsDeserialize<T>`, `to_r` and `from_r` keep the general
+  mapping and its refusals.
 
 ### R objects inside a serde value
 
@@ -569,12 +635,14 @@ impl Fit {
   ([EXTERNALPTR.md](EXTERNALPTR.md#the-snapshot-encoding)). R's own sharing
   rules apply: an environment or external pointer held in two places comes
   back as one object, anything else as a copy per place.
+- **`Exact<T>`** carries the object in the same contexts as a snapshot, and
+  gives back the same object, as `from_r` does.
 - **The columnar `data.frame` builders** (`vec_to_dataframe` & co.) put it
   in a list column, the object itself in each cell. The parallel builders
   refuse list columns, this one too.
 - **Other serializers refuse it.** `serde_json`, `RValue::from_serde` and any
   other format fail with ``serde::RObject` holds an R object, which only
-  `serde::to_r` and an `ExternalPtr` snapshot can write``. No pointer or
+  `serde::to_r`, `serde::Exact` and an `ExternalPtr` snapshot can write``. No pointer or
   address is ever written as a number.
 - **Not as an internally tagged newtype variant's payload**
   (`#[serde(tag = "kind")] enum E { Data(RObject) }`): serde allows only a

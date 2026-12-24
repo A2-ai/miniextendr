@@ -225,4 +225,16 @@ test_that("serde sequences of integers and of structs", {
   expect_length(fits_headroom(function() serde_r_as_serialize_vec(n)), n)
 })
 
+test_that("Exact maps with n keys", {
+  skip_if_missing_feature("serde")
+  x <- structure(
+    list(
+      keys = lapply(seq_len(n), function(i) list(i %/% 256L, i %% 256L)),
+      values = structure(seq_len(n), serde = "seq")
+    ),
+    serde = "map"
+  )
+  expect_identical(fits_headroom(function() serde_exact_echo_counts(x)), x)
+})
+
 # endregion

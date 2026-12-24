@@ -755,7 +755,7 @@ fn dataframe_builder_columns() {
 #[cfg(feature = "serde")]
 mod serde_paths {
     use super::*;
-    use miniextendr_api::serde::{RSerializer, vec_to_dataframe};
+    use miniextendr_api::serde::{Exact, RSerializer, vec_to_dataframe};
     use serde::Serialize;
 
     #[derive(Serialize)]
@@ -817,6 +817,24 @@ mod serde_paths {
             let map: BTreeMap<String, i32> = named_ints().into_iter().collect();
             let len = under_headroom(|| RSerializer::to_sexp(&map).unwrap().xlength());
             assert_eq!(len, N as isize);
+        });
+    }
+
+    #[test]
+    fn serde_exact_map() {
+        with_r(|| {
+            let map: BTreeMap<(i32, i32), i128> = ints()
+                .into_iter()
+                .map(|i| ((i, i), i128::MAX - i128::from(i)))
+                .collect();
+            let encoded = Preserved::new(under_headroom(|| {
+                Exact(&map).try_into_sexp().expect("encodes")
+            }));
+            let back = under_headroom(|| {
+                Exact::<BTreeMap<(i32, i32), i128>>::try_from_sexp(encoded.as_sexp())
+                    .expect("decodes")
+            });
+            assert_eq!(back.0, map);
         });
     }
 

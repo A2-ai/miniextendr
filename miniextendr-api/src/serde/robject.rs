@@ -48,12 +48,12 @@ pub(crate) const MARKER: &str = "$miniextendr::RObject";
 ///   (`Kind(RObject)`): serde allows only a struct or map there. Put it in a
 ///   struct variant's field.
 /// - Inside an untagged or internally tagged enum, or a flattened struct,
-///   serde buffers the value before it knows the target type. A snapshot
-///   carries the object through that buffer; `from_r` can't, and refuses
+///   serde buffers the value before it knows the target type. A snapshot or
+///   [`Exact`](super::Exact) carries the object through that buffer; `from_r` can't, and refuses
 ///   with an error.
 /// - In `to_r` / `from_r` the general mapping applies around the object: an
 ///   `Option<RObject>` holding `NULL` or a length-1 `NA` reads back as
-///   `None`. A snapshot keeps it.
+///   `None`. A snapshot and [`Exact`](super::Exact) keep it.
 /// - Make, clone and drop it on R's main thread, as a [`Preserved`]. A type
 ///   holding one is `!Send`, so a `#[miniextendr]` function takes it as `&T`
 ///   or `&mut T`, not as an `ExternalPtr<T>`.
@@ -219,8 +219,8 @@ struct Refusal;
 impl ser::Serialize for Refusal {
     fn serialize<S: ser::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
         Err(ser::Error::custom(
-            "`serde::RObject` holds an R object, which only `serde::to_r` and an \
-             `ExternalPtr` snapshot can write",
+            "`serde::RObject` holds an R object, which only `serde::to_r`, \
+             `serde::Exact` and an `ExternalPtr` snapshot can write",
         ))
     }
 }
@@ -254,9 +254,9 @@ impl<'de> de::Visitor<'de> for RObjectVisitor {
             .map(RObject::new)
             .ok_or_else(|| {
                 de::Error::custom(
-                    "no R object for `serde::RObject` here: only `serde::from_r` and an \
-                     `ExternalPtr` snapshot give one, and inside an untagged or internally \
-                     tagged enum or a flattened struct only a snapshot does",
+                    "no R object for `serde::RObject` here: only `serde::from_r`, \
+                     `serde::Exact` and an `ExternalPtr` snapshot give one, and inside an \
+                     untagged or internally tagged enum or a flattened struct `from_r` can't",
                 )
             })
     }

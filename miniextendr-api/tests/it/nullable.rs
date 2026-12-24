@@ -122,7 +122,7 @@ fn nullable_round_trips_through_r() {
 #[cfg(feature = "serde")]
 mod serde_impls {
     use super::*;
-    use miniextendr_api::serde::{__from_r_exact, __to_r_exact, from_r, to_r};
+    use miniextendr_api::serde::{Exact, from_r, to_r};
     use serde::{Deserialize, Serialize};
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -201,9 +201,9 @@ mod serde_impls {
     fn nullable_round_trips_through_the_exact_encoding() {
         r_test_utils::with_r_thread(|| {
             for (record, _) in records() {
-                let sexp = rooted(__to_r_exact(&record).expect("encodes"));
-                let back: Record = __from_r_exact(sexp.get()).expect("decodes");
-                assert_eq!(back, record);
+                let sexp = rooted(Exact(&record).try_into_sexp().expect("encodes"));
+                let back = Exact::<Record>::try_from_sexp(sexp.get()).expect("decodes");
+                assert_eq!(back.into_inner(), record);
             }
         });
     }

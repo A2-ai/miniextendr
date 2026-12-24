@@ -5,6 +5,7 @@
 
 use super::de::RDeserializer;
 use super::error::RSerdeError;
+use super::exact::{from_r_exact, to_r_exact};
 use super::ser::RSerializer;
 use crate::SEXP;
 
@@ -293,6 +294,129 @@ impl<T: serde::Serialize> IntoR for AsSerialize<T> {
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         to_r(&self.0)
+    }
+}
+// endregion
+
+// region: Exact wrapper for IntoR and TryFromSexp
+
+/// A serde value that goes to R and comes back unchanged.
+///
+/// [`AsSerialize`] and [`AsDeserialize`] use a mapping made for reading in R,
+/// which refuses 128-bit integers and maps whose keys are not strings. `Exact`
+/// uses the encoding an [`ExternalPtr`](struct@crate::ExternalPtr) to a serde
+/// type is saved with. The same marker is the return type (`T: Serialize`) and
+/// the argument type (`T: DeserializeOwned`):
+///
+/// ```no_run
+/// use miniextendr_api::{miniextendr, serde::Exact};
+/// use std::collections::BTreeMap;
+/// # miniextendr_api::miniextendr_init!(serde_exact);
+///
+/// type Counts = BTreeMap<(u8, u8), u128>;
+///
+/// #[miniextendr]
+/// fn counts() -> Exact<Counts> {
+///     Exact(BTreeMap::from([((3, 5), u128::MAX)]))
+/// }
+///
+/// #[miniextendr]
+/// fn total(counts: Exact<Counts>) -> Exact<u128> {
+///     Exact(counts.0.values().sum())
+/// }
+/// ```
+///
+/// # The R value
+///
+/// It is an R list or vector. Where R's own types would be ambiguous, the
+/// attribute `serde` (one string) names the kind of value:
+///
+/// | Rust value | R value |
+/// |---|---|
+/// | an integer that fits `i32` | `integer(1)` |
+/// | any other integer | its decimal digits as `character(1)`, `serde = "int"` |
+/// | a sequence of integers, at least one outside `i32` | `character`, `serde = "ints"` |
+/// | any other sequence of scalars of one kind, of any length but zero | that atomic vector, `serde = "seq"` |
+/// | a map whose keys are not all strings | `list(keys = , values = )`, `serde = "map"` |
+/// | a struct, or a map whose keys are all strings | named list |
+///
+/// **R code must keep these attributes** for the value to come back.
+/// Assignment, `saveRDS()` and storing the value in a list keep them; `[`,
+/// `c()` and `as.vector()` drop them. The reader takes only this
+/// encoding: a plain `c(1, 2)` is refused for a `Vec<f64>`. Use
+/// [`AsDeserialize`] for an argument R code writes by hand.
+///
+/// # Not `Strict`
+///
+/// [`Strict<T>`](struct@crate::Strict) keeps ordinary R numbers and checks them: an
+/// argument must be a whole number that fits `T`, and a returned value must
+/// fit an R integer. `Exact<T>` carries any serde value in its own encoding,
+/// for a value R only stores and hands back. Returning 3000000000 as a
+/// `Strict<i64>` is an error; as an `Exact<i64>` it is the string
+/// `"3000000000"` with `serde = "int"`, which reads back as the same number.
+///
+/// # Limits
+///
+/// serde buffers the value of an untagged or internally tagged enum and of a
+/// `#[serde(flatten)]` struct, and its buffer reads no 128-bit integer. An
+/// `i128` or `u128` inside one of those is written, but reading it back is an
+/// error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Exact<T>(pub T);
+
+impl<T> Exact<T> {
+    /// Create a new `Exact` wrapper.
+    #[inline]
+    pub fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    /// Extract the inner value.
+    #[inline]
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> AsRef<T> for Exact<T> {
+    #[inline]
+    fn as_ref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> AsMut<T> for Exact<T> {
+    #[inline]
+    fn as_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T> From<T> for Exact<T> {
+    #[inline]
+    fn from(value: T) -> Self {
+        Self(value)
+    }
+}
+
+/// A value its own `Serialize` impl refuses is an `Err`, raised in R as for
+/// [`AsSerialize`].
+impl<T: serde::Serialize> IntoR for Exact<T> {
+    type Error = RSerdeError;
+
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        to_r_exact(&self.0)
+    }
+}
+
+/// An R value that is not the encoding of a `T` is an [`RSerdeError`],
+/// reported as an argument error.
+impl<T: serde::de::DeserializeOwned> crate::TryFromSexp for Exact<T> {
+    type Error = RSerdeError;
+
+    crate::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        from_r_exact(sexp).map(Self)
     }
 }
 // endregion

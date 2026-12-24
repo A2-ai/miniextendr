@@ -27,7 +27,7 @@
 //! | `i8/i16/i32`, `u8/u16` | `integer(1)` except `i32::MIN`, which is `numeric(1)` |
 //! | `u32/i64/u64` | `integer(1)` when an R integer holds the value, else `numeric(1)` |
 //! | `f32/f64` | `numeric(1)` |
-//! | `i128/u128` | none: an error |
+//! | `i128/u128` | none: an error ([`Exact`] keeps them) |
 //! | `String/&str` | `character(1)` |
 //! | `Option<T>::None` | `NULL` (the type's `NA` in a field under an `as_*` helper, below) |
 //! | `Vec<primitive>` | atomic vector (smart dispatch) |
@@ -95,6 +95,12 @@
 //! let v: Option<i32> = from_r(na_integer_sexp)?;
 //! assert!(v.is_none());
 //! ```
+//!
+//! # Exact Roundtrip
+//!
+//! The mapping above is made for reading in R. [`Exact`]
+//! marks an argument or return value that must come back unchanged, 128-bit
+//! integers and maps with keys that are not strings included.
 //!
 //! # Example
 //!
@@ -314,9 +320,6 @@ pub use dataframe_de::{
 };
 pub use de::RDeserializer;
 pub use error::{RSerdeError, SERDE_ERROR_CLASS};
-// The snapshot encoding, for tests that need R (`tests/codegen/serde_exact.rs`).
-#[doc(hidden)]
-pub use exact::{from_r_exact as __from_r_exact, to_r_exact as __to_r_exact};
 #[cfg(feature = "serde_json")]
 pub use json_string::{AsJson, AsJsonPretty, AsJsonVec, FromJson};
 pub use robject::RObject;
@@ -324,4 +327,6 @@ pub use rvalue_ser::{
     RValueSerializer, as_character, as_double, as_integer, as_logical, to_rvalue,
 };
 pub use ser::RSerializer;
-pub use traits::{AsDeserialize, AsSerialize, RDeserializeNative, RSerializeNative, from_r, to_r};
+pub use traits::{
+    AsDeserialize, AsSerialize, Exact, RDeserializeNative, RSerializeNative, from_r, to_r,
+};
