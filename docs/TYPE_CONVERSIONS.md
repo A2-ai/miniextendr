@@ -407,6 +407,33 @@ integer input, and `MatchArg` writes character labels even for a factor.
 Use `map` instead for a lazy, replayable computation on supported types,
 or `RVector::from_results` to build a new vector without source attributes.
 
+### Reusing R strings
+
+Use `RString` when a character element must survive its source vector or
+when most labels can be returned unchanged. A handle roots one immutable
+R string, even when a lazy provider does not cache it. It borrows UTF-8
+text directly and owns a UTF-8 translation if needed. Returning the handle
+reuses the original element, including its encoding mark, rather than
+interning the translation. A vector edit still allocates a new character
+vector for the result.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RString, RVector, SexpError};
+
+fn trim(labels: &mut RVector<RString>) -> Result<(), SexpError> {
+    labels.try_update(|s| {
+        let trimmed = s.trim();
+        if trimmed.len() == s.len() { Ok(s) } else { RString::new(trimmed) }
+    })
+}
+```
+
+`RString` rejects missing or byte-marked text. Use `Option<RString>` for
+`NA_character_`, including in scalar arguments and returns. Each live handle
+uses a root pool slot on R's thread. Prefer `&str` for a call-scoped borrow
+and `String` for owned Rust text that can travel to another thread.
+
 ### Reading a typed vector
 
 `T` decides how an element reads:
@@ -414,7 +441,7 @@ or `RVector::from_results` to build a new vector without source attributes.
 | `T` | R vector | `NA` |
 |-----|----------|------|
 | `i32`, `f64`, `RLogical`, `Rcomplex`, `u8` | The same storage type | Read as R stores it |
-| `bool`, `String` | logical, character | An error at that element |
+| `bool`, `String`, `RString` | logical or character | An error at that element |
 | `Option<f64>`, `Option<bool>`, `Option<String>`, ... | As without `Option` | `None`. A `NaN` that is not `NA` stays `Some` |
 | `Option<i32>` | integer, or double holding whole numbers | `None`. The double `-2147483648` is `Some(i32::MIN)` |
 | An `RFactor` enum, or `Option` of one | A factor with exactly that enum's levels | An error, or `None` |

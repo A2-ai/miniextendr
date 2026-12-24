@@ -437,3 +437,36 @@ test_that("nested list and text updates survive GC between elements", {
   skip_gc_stress_if_disabled()
   with_gc_torture(run())
 })
+
+test_that("rooted character edits reuse unchanged encodings and preserve shape", {
+  latin <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+  Encoding(latin) <- "latin1"
+  x <- matrix(c(latin, "  café  ", "", NA_character_), 2L,
+              dimnames = list(c("a", "b"), c("x", "y")))
+  y <- miniextendr:::rvector_trim(x)
+  expect_identical(dimnames(y), dimnames(x))
+  expect_identical(Encoding(y[[1L]]), "latin1")
+  expect_identical(charToRaw(y[[1L]]), charToRaw(latin))
+  expect_identical(as.vector(y), c(latin, "café", "", NA_character_))
+  expect_identical(x[[2L]], "  café  ")
+  expect_identical(miniextendr:::rvector_trim(as.character(1:500)), as.character(1:500))
+  expect_identical(miniextendr:::rvector_trim(character()), character())
+  expect_identical(Encoding(miniextendr:::rstring_required(latin)), "latin1")
+  expect_identical(miniextendr:::rstring_echo(""), "")
+  for (missing in list(NA, NA_character_, NULL)) {
+    expect_identical(miniextendr:::rstring_echo(missing), NA_character_)
+  }
+  expect_error(miniextendr:::rstring_required(NA_character_), "NA")
+  expect_error(miniextendr:::rstring_required(c("a", "b")))
+  Encoding(latin) <- "bytes"
+  expect_error(miniextendr:::rvector_trim(c(latin, "ok", latin)), "1, 3")
+})
+
+test_that("retained character elements survive GC without the source vector", {
+  run <- function() {
+    expect_identical(miniextendr:::gc_stress_rstring(), paste0("é", 31:0))
+  }
+  run()
+  skip_gc_stress_if_disabled()
+  with_gc_torture(run())
+})

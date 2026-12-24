@@ -1886,3 +1886,69 @@ fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
         assert_eq!(ordinary.get(513).unwrap(), Some(514.0));
     });
 }
+
+#[test]
+fn rooted_text_compares_by_text_but_returns_the_original_encoding() {
+    use miniextendr_api::RString;
+    r_test_utils::with_r_thread(|| {
+        let input = r("iconv('caf\\u00e9', from='UTF-8', to='latin1', mark=TRUE)");
+        let ch = input.get().string_elt(0);
+        let latin = RString::try_from_sexp(input.get()).unwrap();
+        assert_eq!(latin.as_charsxp(), ch);
+        assert_eq!(latin, RString::new("café").unwrap());
+        let held = latin.clone();
+        drop(input);
+        drop(latin);
+        unsafe { sys::R_gc() };
+        assert_eq!(&*held, "café");
+        let out = unsafe { OwnedProtect::new(held.into_sexp()) };
+        assert_eq!(out.get().string_elt(0), ch);
+        let missing = r("c('a', NA_character_, '')");
+        reads(
+            missing.get(),
+            &[
+                Some(RString::new("a").unwrap()),
+                None,
+                Some(RString::new("").unwrap()),
+            ],
+        );
+        let v = RVector::<RString>::try_from_sexp(missing.get()).unwrap();
+        assert!(v.get(1).is_err());
+        assert!(RString::new("a\0b").is_err());
+    });
+}
+
+#[test]
+fn rooted_text_update_reuses_unchanged_slots_and_rolls_back_bad_edits() {
+    use miniextendr_api::RString;
+    r_test_utils::with_r_thread(|| {
+        let original = r("c('one', ' two ', 'three')");
+        let mut v = RVector::<RString>::try_from_sexp(original.get()).unwrap();
+        let alias = v.clone();
+        let err = v
+            .try_update(|s| {
+                if s.starts_with(' ') {
+                    Ok(s)
+                } else {
+                    RString::new("\0")
+                }
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("1, 3"), "{err}");
+        assert_eq!(v.as_sexp(), alias.as_sexp());
+        v.try_update(|s| {
+            if s.starts_with(' ') {
+                RString::new(s.trim())
+            } else {
+                Ok(s)
+            }
+        })
+        .unwrap();
+        assert_ne!(v.as_sexp(), alias.as_sexp());
+        for i in [0, 2] {
+            assert_eq!(v.as_sexp().string_elt(i), alias.as_sexp().string_elt(i));
+        }
+        assert_eq!(&*v.get(1).unwrap(), "two");
+        assert_eq!(&*alias.get(1).unwrap(), " two ");
+    });
+}

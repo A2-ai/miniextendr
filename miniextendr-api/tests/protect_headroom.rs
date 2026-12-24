@@ -981,3 +981,21 @@ fn updating_character_values_uses_constant_protect_headroom() {
         assert_eq!(input.get(N - 1).unwrap(), "4999!");
     });
 }
+
+#[test]
+fn rooted_strings_grow_the_pool_not_the_protect_stack() {
+    use miniextendr_api::{RString, RVector};
+    with_r(|| {
+        let input = RVector::from_fn(N, |i| i.to_string()).unwrap();
+        let source = RVector::<RString>::try_from_sexp(input.as_sexp()).unwrap();
+        drop(input);
+        let out = under_headroom(move || {
+            let values = source.try_to_vec().unwrap();
+            drop(source);
+            unsafe { sys::R_gc() };
+            RVector::try_from_iter(values.into_iter().rev()).unwrap()
+        });
+        assert_eq!(&*out.get(0).unwrap(), "4999");
+        assert_eq!(&*out.get(N - 1).unwrap(), "0");
+    });
+}

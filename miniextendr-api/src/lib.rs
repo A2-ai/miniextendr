@@ -1251,7 +1251,7 @@ pub use optionals::datafusion_impl;
 pub mod rarray;
 pub mod rvector;
 pub use rarray::{RArray, RArray1D, RArray3D, RMatrix};
-pub use rvector::{RObject, RVector, RVectorElement};
+pub use rvector::{RObject, RString, RVector, RVectorElement};
 
 /// Direct R serialization via serde (no JSON intermediate).
 ///

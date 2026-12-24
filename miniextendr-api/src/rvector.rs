@@ -4,9 +4,11 @@
 //! including edits made after a Rust producer handed off its storage.
 mod map;
 mod selection;
+mod string;
 pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
 pub(crate) use selection::{Rows, selected_list};
+pub use string::RString;
 
 use std::{
     marker::PhantomData,
@@ -103,8 +105,8 @@ impl IntoR for RObject {
 /// zero-based; an array is read in its underlying column-major order.
 ///
 /// `i32`, `f64`, `RLogical`, `Rcomplex` and `u8` read exact native slots
-/// (including missing sentinels). `bool` and `String` reject missing elements;
-/// use `Option<bool>` or `Option<String>` to keep them. A factor needs its
+/// (including missing sentinels). `bool`, `String` and [`RString`] reject missing elements;
+/// wrap the type in `Option` to keep them. A factor needs its
 /// matching `RFactor` enum, not `i32`. A non-native integer such as `i64`
 /// reads integer storage but rejects missing slots instead of widening the
 /// sentinel into a number. `RVector<RObject>` reads a list.
@@ -645,22 +647,18 @@ impl<T: RVectorElement> RVector<T> {
     ) -> Result<Self, SexpError> {
         Self::children(SEXPTYPE::STRSXP, items, |x, i, value| {
             let text = value.as_ref().map(AsRef::as_ref);
-            if let Some(s) = text {
-                if s.as_bytes().contains(&0) {
-                    return Err("embedded NUL in string".into());
-                }
-                if i32::try_from(s.len()).is_err() {
-                    return Err("string exceeds i32::MAX bytes".into());
-                }
-            }
             // Keep the String outside the unwind boundary. Install the new
             // CHARSXP in the rooted destination before another allocation.
             unsafe {
                 call_r_callback(|| {
-                    x.set_string_elt(i, text.map_or_else(SEXP::na_string, SEXP::charsxp))
+                    let ch = text
+                        .map(RString::intern)
+                        .transpose()?
+                        .unwrap_or_else(SEXP::na_string);
+                    x.set_string_elt(i, ch);
+                    Ok(())
                 })?
-            };
-            Ok(())
+            }
         })
     }
 
@@ -757,7 +755,7 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
 /// implementing this contract manually.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an element type of `RVector`",
-    note = "an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, \
+    note = "an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RString`, \
             `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in \
             `Option` to accept `NA`"
 )]
@@ -950,6 +948,33 @@ unsafe impl RVectorElement for RObject {
     }
 }
 
+unsafe impl RVectorElement for Option<RString> {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        RVector::children(SEXPTYPE::STRSXP, items, |x, i, value| {
+            x.set_string_elt(
+                i,
+                value
+                    .as_ref()
+                    .map_or_else(SEXP::na_string, RString::as_charsxp),
+            );
+            Ok(())
+        })
+    }
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        expect(x, SEXPTYPE::STRSXP)
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        let ch = x.string_elt(i);
+        if ch.is_na_string() {
+            Ok(None)
+        } else {
+            unsafe { RString::retain(ch) }.map(Some)
+        }
+    }
+}
+
 unsafe impl RVectorElement for Option<String> {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
@@ -994,6 +1019,13 @@ macro_rules! present {
         }
     };
 }
+present!(
+    RString,
+    STRSXP, items => RVector::children(SEXPTYPE::STRSXP, items, |x, i, value| {
+        x.set_string_elt(i, value.as_charsxp());
+        Ok(())
+    })
+);
 present!(
     String,
     STRSXP, items => RVector::characters(items.map(|v| v.map(Some))),

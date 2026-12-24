@@ -1,7 +1,7 @@
 //! Rooted, type-directed access to R vectors (#2391).
 use crate::factor_tests::Color;
 use crate::match_arg_tests::Mode;
-use miniextendr_api::{MatchArg, RMatrix, RObject, RVector, SexpError, miniextendr};
+use miniextendr_api::{MatchArg, RMatrix, RObject, RString, RVector, SexpError, miniextendr};
 
 type Doubles = RVector<f64>;
 
@@ -214,4 +214,30 @@ pub fn rvector_update_sqrt(mut x: RVector<Option<f64>>) -> Result<RVector<Option
 pub fn rvector_update_upper(mut x: RVector<String>) -> Result<RVector<String>, SexpError> {
     x.update(|word| word.to_uppercase())?;
     Ok(x)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_trim(
+    mut x: RVector<Option<RString>>,
+) -> Result<RVector<Option<RString>>, SexpError> {
+    x.try_update(|value| {
+        let Some(s) = value else { return Ok(None) };
+        let trimmed = s.trim();
+        if trimmed.len() == s.len() {
+            Ok(Some(s))
+        } else {
+            RString::new(trimmed).map(Some)
+        }
+    })?;
+    Ok(x)
+}
+
+#[miniextendr(noexport)]
+pub fn rstring_echo(x: Option<RString>) -> Option<RString> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rstring_required(x: RString) -> RString {
+    x
 }
