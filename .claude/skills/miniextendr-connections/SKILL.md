@@ -52,7 +52,7 @@ Implement this trait for your connection type:
 ```rust
 trait RConnectionImpl {
     fn open(&mut self) -> bool;
-    fn close(&mut self);
+    fn close(&mut self) -> std::io::Result<()>;
     fn read(&mut self, buf: &mut [u8]) -> usize;      // optional: 0 = no bytes available
     fn write(&mut self, buf: &[u8]) -> usize;          // optional: 0 = write failed
     fn seek(&mut self, offset: i64, origin: i32) -> i64; // optional: -1 = not supported
@@ -82,7 +82,7 @@ let conn = RCustomConnection::new()
 No callback lets a panic unwind into R's C frames. The callbacks fall into two groups, both guarded through `miniextendr-api/src/ffi_guard.rs`:
 
 - `read`, `write`, `fgetc`, `seek`, `truncate` and `flush` run in `connection_callback`, which is `guarded_ffi_call` with `GuardMode::RUnwind`. A panic or an `error!` condition becomes an R error after Rust destructors run. It does not become EOF or a short write.
-- `open`, `close` and `destroy` run in `catch_connection_panic`, which is `guarded_ffi_call_with_fallback`. A panic there returns a fallback instead of raising: `FALSE` from `open` (the builder then tears the connection down), and a status of `-1` from `close`, which R reports with its own warning, "Problem closing connection". `close` and `destroy` can run during garbage collection, so they raise nothing themselves.
+- `open`, `close` and `destroy` run in `catch_connection_panic`, which is `guarded_ffi_call_with_fallback`. A panic there returns a fallback instead of raising: `FALSE` from `open` (the builder then tears the connection down), and a status of `-1` from `close`, which R reports with its own warning, "Problem closing connection". When `close` returns an `Err` with an OS error number, the trampoline also sets the C `errno`, and R appends its text ("No space left on device"). `close` and `destroy` can run during garbage collection, so they raise nothing themselves.
 
 `PanicSource::Connection` telemetry fires in both groups.
 
@@ -111,7 +111,7 @@ The connection's Rust state is heap-allocated and stored in `Rconn`'s private da
 
 - In `read`, `write`, `fgetc`, `seek`, `truncate` or `flush`: an R error at the R call that used the connection (`readLines(con)`, `writeBin(x, con)`, ...), raised after Rust destructors run. To fail an operation, panic or use `error!`; the `std::io` adapters raise a failed `io::Result` as the classed condition `miniextendr_connection_io_error`.
 - In `open`: the callback returns `FALSE` and the builder tears the connection down.
-- In `close`: `close(con)` warns "Problem closing connection" and returns `-1L`.
+- In `close`: `close(con)` warns "Problem closing connection" and returns `-1L`. Return an I/O error instead of panicking to have R name the OS error.
 - In `destroy`: caught, and the Rust state is still dropped.
 
 Panic telemetry (`PanicSource::Connection`) fires in every case.
