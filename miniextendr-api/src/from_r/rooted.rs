@@ -55,6 +55,13 @@ use std::borrow::Cow;
 /// ```
 /// ```compile_fail
 /// use miniextendr_api::{Root, TryFromRoot};
+/// use std::borrow::Cow;
+/// fn escape<'a>(root: Root<'a>) -> Option<Cow<'static, str>> {
+///     <Option<Cow<'_, str>>>::try_from_root(root).unwrap()
+/// }
+/// ```
+/// ```compile_fail
+/// use miniextendr_api::{Root, TryFromRoot};
 /// fn escape<'a>(root: Root<'a>) -> Vec<Vec<&'static [i32]>> {
 ///     Vec::try_from_root(root).unwrap()
 /// }
@@ -239,6 +246,15 @@ impl<'a> TryFromRoot<'a> for Cow<'a, str> {
 
     fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
         <&str>::try_from_root(root).map(Cow::Borrowed)
+    }
+}
+
+/// `NULL`, `NA_character_` and a plain `NA` are `None`, as for `Option<&str>`.
+impl<'a> TryFromRoot<'a> for Option<Cow<'a, str>> {
+    type Error = SexpError;
+
+    fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
+        Option::<&str>::try_from_root(root).map(|value| value.map(Cow::Borrowed))
     }
 }
 

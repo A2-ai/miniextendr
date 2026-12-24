@@ -35,3 +35,22 @@ note: requirement that the value outlives `'a` introduced here
 19 | pub fn keep_text<'a: 'static>(text: Cow<'a, str>) {
    |                      ^^^^^^^
    = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/rooted_reference_outlives_static.rs:23:1
+   |
+23 | #[miniextendr]
+   | ^^^^^^^^^^^^^-
+   | |            |
+   | |            temporary value is freed at the end of this statement
+   | creates a temporary value which is freed while still in use
+   | argument requires that borrow lasts for `'a`
+24 | pub fn keep_optional_text<'a: 'static>(text: Option<Cow<'a, str>>) {
+   |                           -- lifetime `'a` defined here
+   |
+note: requirement that the value outlives `'a` introduced here
+  --> tests/ui/rooted_reference_outlives_static.rs:24:31
+   |
+24 | pub fn keep_optional_text<'a: 'static>(text: Option<Cow<'a, str>>) {
+   |                               ^^^^^^^
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -304,6 +304,14 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
     if let Some(inner) = nullable_result_inner(ty) {
         return is_rooted_view(inner);
     }
+    // Of the `Cow`s, only `Cow<str>` converts under `Option` / `Nullable`.
+    if let Some(syn::Type::Path(inner)) = optional_inner_type(ty) {
+        return inner.qself.is_none()
+            && inner.path.segments.last().is_some_and(|s| {
+                s.ident == "Cow"
+                    && first_type_argument(s).is_some_and(crate::r_preconditions::is_str)
+            });
+    }
     seg.ident == "Vec"
         && first_type_argument(seg).is_some_and(|elem| {
             let elem = option_inner_type(elem).unwrap_or(elem);

@@ -44,10 +44,14 @@ fn scalar_reference_optional_and_cow_survive_gc() {
         let optional_expected = optional.to_owned();
         let cow = Cow::<str>::try_from_root(root).unwrap();
         let cow_expected = cow.to_string();
+        let optional_cow = Option::<Cow<str>>::try_from_root(root).unwrap().unwrap();
+        assert!(matches!(optional_cow, Cow::Borrowed(_)));
+        let optional_cow_expected = optional_cow.to_string();
         churn();
         assert_eq!(plain, plain_expected);
         assert_eq!(optional, optional_expected);
         assert_eq!(cow, cow_expected);
+        assert_eq!(optional_cow, optional_cow_expected);
     });
 }
 

@@ -919,6 +919,28 @@ impl IntoR for Cow<'_, str> {
         unsafe { self.as_ref().into_sexp_unchecked() }
     }
 }
+
+/// Convert `Option<Cow<'_, str>>` to R: `Some(s)` is a character scalar and
+/// `None` is `NA_character_`, as for `Option<&str>`.
+impl IntoR for Option<Cow<'_, str>> {
+    type Error = crate::into_r_error::IntoRError;
+    #[inline]
+    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+        self.as_deref().try_into_sexp()
+    }
+    #[inline]
+    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
+        Ok(unsafe { self.into_sexp_unchecked() })
+    }
+    #[inline]
+    fn into_sexp(self) -> crate::SEXP {
+        self.as_deref().into_sexp()
+    }
+    #[inline]
+    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
+        unsafe { self.as_deref().into_sexp_unchecked() }
+    }
+}
 // endregion
 
 // region: Box conversions (skipped - conflicts with IntoExternalPtr blanket impl)

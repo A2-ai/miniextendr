@@ -28,6 +28,21 @@ test_that("free functions read borrowed Cow and shared-reference parameters", {
   expect_error(describe(1L, 0.5, "lbl", "txt", 1L))
 })
 
+test_that("an optional Cow keeps missing and empty strings apart", {
+  echo <- miniextendr:::rooted_optional_cow
+  for (upper in c(FALSE, TRUE)) {
+    expect_identical(echo(NULL, upper), NA_character_)
+    expect_identical(echo(NA_character_, upper), NA_character_)
+    expect_identical(echo(NA, upper), NA_character_)
+    expect_identical(echo("", upper), "")
+  }
+  expect_identical(echo("caf\u00e9", FALSE), "caf\u00e9")
+  expect_identical(echo("caf\u00e9", TRUE), "CAF\u00c9")
+  expect_error(echo(c("a", "b"), FALSE), "must be NULL or have length 1")
+  expect_error(echo(character(), FALSE), "must be NULL or have length 1")
+  expect_error(echo(1L, FALSE), "must be NULL or character")
+})
+
 test_that("inherent methods bind borrowed views to their call", {
   host <- RootedViewHost$new()
   expect_identical(host$first(c("method", "later")), "method")
@@ -72,7 +87,7 @@ test_that("optional rooted views distinguish omission, NULL and supplied values"
 
 test_that("uncached ALTSTRING elements survive generated argument conversion", {
   x <- miniextendr:::rooted_uncached_strings()
-  expect_true(miniextendr:::rooted_uncached_strings_check(x, x, x, x, x))
+  expect_true(miniextendr:::rooted_uncached_strings_check(x, x, x, x, x, x))
   expect_null(miniextendr:::gc_stress_uncached_string_borrows())
 })
 
@@ -81,7 +96,7 @@ test_that("uncached ALTSTRING borrows survive GC torture", {
   for (i in seq_len(3L)) {
     with_gc_torture({
       x <- miniextendr:::rooted_uncached_strings()
-      valid <- miniextendr:::rooted_uncached_strings_check(x, x, x, x, x)
+      valid <- miniextendr:::rooted_uncached_strings_check(x, x, x, x, x, x)
       result <- miniextendr:::gc_stress_uncached_string_borrows()
     })
     expect_true(valid)

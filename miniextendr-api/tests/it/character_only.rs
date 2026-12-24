@@ -68,6 +68,11 @@ fn character_only_table() {
             character_only::<Cow<'static, str>>(),
             true,
         ),
+        (
+            "Option<Cow<'static, str>>",
+            character_only::<Option<Cow<'static, str>>>(),
+            true,
+        ),
         ("ProtectedStrVec", character_only::<ProtectedStrVec>(), true),
         ("AsFromStr<i32>", character_only::<AsFromStr<i32>>(), true),
         (

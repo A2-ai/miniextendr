@@ -1,7 +1,7 @@
 //! Cow, PathBuf, OsString, and string collection conversions.
 //!
 //! - `Cow<'_, [T]>` — owned copy of R native vectors
-//! - `Cow<'_, str>` — owned copy of R character scalars
+//! - `Cow<'_, str>` / `Option<Cow<'_, str>>` — owned copy of R character scalars
 //! - `PathBuf` / `OsString` — from STRSXP via `String` intermediary
 //! - `HashSet<String>` / `BTreeSet<String>` — string set conversions
 //!
@@ -57,6 +57,26 @@ impl TryFromSexp for Cow<'_, str> {
 
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
         unsafe { String::try_from_sexp_unchecked(sexp) }.map(Cow::Owned)
+    }
+}
+
+/// Convert an R character scalar to an owned optional `Cow`.
+///
+/// The same semantics as `Option<String>`: `NULL`, `NA_character_` and a plain
+/// `NA` are `None`, and `""` is `Some("")`. Generated wrappers borrow instead
+/// through [`super::TryFromRoot`].
+impl TryFromSexp for Option<Cow<'_, str>> {
+    type Error = SexpError;
+    const CHARACTER_ONLY: bool = true;
+
+    crate::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        Option::<String>::try_from_sexp(sexp).map(|value| value.map(Cow::Owned))
+    }
+
+    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
+        unsafe { Option::<String>::try_from_sexp_unchecked(sexp) }
+            .map(|value| value.map(Cow::Owned))
     }
 }
 
