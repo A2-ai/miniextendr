@@ -339,7 +339,7 @@ pub use borsh;
 
 // --- raw_conversions ---
 #[cfg(feature = "raw_conversions")]
-pub use crate::{Pod, Raw, RawSlice, Zeroable};
+pub use crate::{Pod, Raw, RawVec, Zeroable};
 #[cfg(feature = "raw_conversions")]
 pub use bytemuck;
 

@@ -204,7 +204,7 @@
 //!
 //! | Feature | Types | Description |
 //! |---------|-------|-------------|
-//! | `raw_conversions` | `Raw<T>`, `RawSlice<T>` | POD types ↔ raw vectors via bytemuck |
+//! | `raw_conversions` | `Raw<T>`, `RawVec<T>` | POD types ↔ raw vectors via bytemuck |
 //!
 //! ### Project-wide Defaults (mutually exclusive where noted)
 //!
@@ -1276,14 +1276,14 @@ pub use ::serde as serde_crate;
 /// Provides explicit, safe conversions between Rust POD (Plain Old Data) types
 /// and R raw vectors:
 /// - `Raw<T>` - Single POD value (headerless, native layout)
-/// - `RawSlice<T>` - Sequence of POD values (headerless)
-/// - `RawTagged<T>` / `RawSliceTagged<T>` - With header metadata
+/// - `RawVec<T>` - Sequence of POD values (headerless)
+/// - `RawTagged<T>` / `RawVecTagged<T>` - With header metadata
 ///
 /// Enable with `features = ["raw_conversions"]`.
 ///
 /// ```ignore
 /// use bytemuck::{Pod, Zeroable};
-/// use miniextendr_api::raw_conversions::{Raw, RawSlice};
+/// use miniextendr_api::raw_conversions::{Raw, RawVec};
 ///
 /// #[derive(Copy, Clone, Pod, Zeroable)]
 /// #[repr(C)]
@@ -1298,7 +1298,7 @@ pub use ::serde as serde_crate;
 pub mod raw_conversions;
 #[cfg(feature = "raw_conversions")]
 pub use raw_conversions::{
-    Pod, Raw, RawError, RawHeader, RawSlice, RawSliceTagged, RawTagged, Zeroable, raw_from_bytes,
+    Pod, Raw, RawError, RawHeader, RawTagged, RawVec, RawVecTagged, Zeroable, raw_from_bytes,
     raw_slice_from_bytes, raw_slice_to_bytes, raw_to_bytes,
 };
 

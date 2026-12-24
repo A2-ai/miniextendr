@@ -17,9 +17,9 @@
 //! This module provides wrapper types for converting POD types to/from R raw vectors:
 //!
 //! - [`Raw<T>`] - Single POD value (headerless, native layout)
-//! - [`RawSlice<T>`] - Sequence of POD values (headerless, native layout)
+//! - [`RawVec<T>`] - Sequence of POD values (headerless, native layout)
 //! - [`RawTagged<T>`] - Single POD value with header metadata
-//! - [`RawSliceTagged<T>`] - Sequence of POD values with header metadata
+//! - [`RawVecTagged<T>`] - Sequence of POD values with header metadata
 //!
 //! # Safety Model
 //!
@@ -32,7 +32,7 @@
 //!
 //! ```ignore
 //! use bytemuck::{Pod, Zeroable};
-//! use miniextendr_api::raw_conversions::{Raw, RawSlice};
+//! use miniextendr_api::raw_conversions::{Raw, RawVec};
 //!
 //! #[derive(Copy, Clone, Pod, Zeroable)]
 //! #[repr(C)]
@@ -217,13 +217,13 @@ impl<T: Pod> Raw<T> {
     }
 }
 
-/// Wrapper for a slice of POD values (headerless, native layout).
+/// Wrapper for a vector of POD values (headerless, native layout).
 ///
-/// Use [`RawSliceTagged`] to retain the count of a nonempty slice of zero-sized elements.
+/// Use [`RawVecTagged`] to retain the count of a nonempty vector of zero-sized elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawSlice<T: Pod>(pub Vec<T>);
+pub struct RawVec<T: Pod>(pub Vec<T>);
 
-impl<T: Pod> RawSlice<T> {
+impl<T: Pod> RawVec<T> {
     /// Unwrap the inner vector.
     pub fn into_inner(self) -> Vec<T> {
         self.0
@@ -265,14 +265,14 @@ impl<T: Pod> RawTagged<T> {
     }
 }
 
-/// Wrapper for a slice of POD values with header metadata.
+/// Wrapper for a vector of POD values with header metadata.
 ///
 /// The tagged format includes a header with magic bytes, version, and size info
 /// for safer decoding across sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawSliceTagged<T: Pod>(pub Vec<T>);
+pub struct RawVecTagged<T: Pod>(pub Vec<T>);
 
-impl<T: Pod> RawSliceTagged<T> {
+impl<T: Pod> RawVecTagged<T> {
     /// Unwrap the inner vector.
     pub fn into_inner(self) -> Vec<T> {
         self.0
@@ -431,12 +431,12 @@ impl<T: Pod> IntoR for Raw<T> {
     }
 }
 
-impl<T: Pod> IntoR for RawSlice<T> {
+impl<T: Pod> IntoR for RawVec<T> {
     type Error = RError;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         if mem::size_of::<T>() == 0 && !self.0.is_empty() {
             return Err(RError::new(
-                "use RawSliceTagged to encode nonempty slices of zero-sized elements",
+                "use RawVecTagged to encode nonempty vectors of zero-sized elements",
             ));
         }
         let bytes = bytemuck::cast_slice::<T, u8>(&self.0);
@@ -496,11 +496,11 @@ impl<T: Pod> IntoR for RawTagged<T> {
     }
 }
 
-impl<T: Pod> IntoR for RawSliceTagged<T> {
+impl<T: Pod> IntoR for RawVecTagged<T> {
     type Error = RError;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let count = u32::try_from(self.0.len())
-            .map_err(|_| RError::new("RawSliceTagged element count exceeds u32::MAX"))?;
+            .map_err(|_| RError::new("RawVecTagged element count exceeds u32::MAX"))?;
         Ok(tagged_raw_sexp::<T>(
             RawHeader::new_slice::<T>(count),
             bytemuck::cast_slice::<T, u8>(&self.0),
@@ -523,15 +523,15 @@ impl<T: Pod> TryFromSexp for Raw<T> {
     }
 }
 
-impl<T: Pod> TryFromSexp for RawSlice<T> {
+impl<T: Pod> TryFromSexp for RawVec<T> {
     type Error = SexpError;
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let bytes = get_raw_bytes(sexp)?;
         let values = align_slice::<T>(bytes, 0)
-            .map_err(|e| SexpError::InvalidValue(format!("RawSlice<T>: {}", e)))?;
-        Ok(RawSlice(values))
+            .map_err(|e| SexpError::InvalidValue(format!("RawVec<T>: {}", e)))?;
+        Ok(RawVec(values))
     }
 }
 
@@ -572,7 +572,7 @@ impl<T: Pod> TryFromSexp for RawTagged<T> {
     }
 }
 
-impl<T: Pod> TryFromSexp for RawSliceTagged<T> {
+impl<T: Pod> TryFromSexp for RawVecTagged<T> {
     type Error = SexpError;
 
     crate::owned_sexp!();
@@ -585,7 +585,7 @@ impl<T: Pod> TryFromSexp for RawSliceTagged<T> {
         // Check minimum length
         if bytes.len() < RawHeader::SIZE {
             return Err(SexpError::InvalidValue(format!(
-                "RawSliceTagged<T>: expected at least {} bytes for header, got {}",
+                "RawVecTagged<T>: expected at least {} bytes for header, got {}",
                 RawHeader::SIZE,
                 bytes.len()
             )));
@@ -593,28 +593,28 @@ impl<T: Pod> TryFromSexp for RawSliceTagged<T> {
 
         // Parse header
         let header = align_bytes::<RawHeader>(&bytes[..RawHeader::SIZE])
-            .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T> header: {}", e)))?;
+            .map_err(|e| SexpError::InvalidValue(format!("RawVecTagged<T> header: {}", e)))?;
 
         // Validate the type before decoding the payload.
         header
             .validate::<T>(None)
-            .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T>: {}", e)))?;
+            .map_err(|e| SexpError::InvalidValue(format!("RawVecTagged<T>: {}", e)))?;
 
         // Parse values
         let value_bytes = &bytes[RawHeader::SIZE..];
         let values = align_slice::<T>(value_bytes, header.elem_count as usize)
-            .map_err(|e| SexpError::InvalidValue(format!("RawSliceTagged<T> values: {}", e)))?;
+            .map_err(|e| SexpError::InvalidValue(format!("RawVecTagged<T> values: {}", e)))?;
 
         // Verify count matches header
         if values.len() != header.elem_count as usize {
             return Err(SexpError::InvalidValue(format!(
-                "RawSliceTagged<T>: element count mismatch: header says {}, got {}",
+                "RawVecTagged<T>: element count mismatch: header says {}, got {}",
                 header.elem_count,
                 values.len()
             )));
         }
 
-        Ok(RawSliceTagged(values))
+        Ok(RawVecTagged(values))
     }
 }
 // endregion
