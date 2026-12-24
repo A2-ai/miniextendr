@@ -5390,6 +5390,47 @@ pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> 
     }
 }
 
+/// Keep the inline values of bound `RCall` arguments alive until each
+/// evaluation binds them in its own environment. Returns `match.call()`
+/// deparsed, the pasted values, and an R error's call and message.
+#[miniextendr(noexport)]
+pub fn gc_stress_bound_args() -> Result<Vec<String>, miniextendr_api::REvalError> {
+    use miniextendr_api::expression::{RCall, r_eval_str};
+
+    unsafe {
+        let env = OwnedProtect::new(r_eval_str(
+            r#"local({
+                show <- function(a, b, sep) c(deparse(match.call()), paste(a, b, sep = sep))
+                fail <- function(a, b) stop("held")
+                environment()
+            }, new.env(parent = baseenv()))"#,
+            miniextendr_api::sys::R_BaseEnv,
+        )?);
+        let call = RCall::new("show")
+            .bound_arg("x", SEXP::scalar_string_from_str("alpha"))
+            .bound_arg("y", SEXP::scalar_string_from_str("beta"))
+            .named_bound_arg("sep", "s", SEXP::scalar_string_from_str("-"));
+        let mut out: Vec<String> = call.eval_as(env.get())?;
+        // A second evaluation binds the same values again.
+        let again = OwnedProtect::new(call.eval_with_handlers(env.get()));
+        out.push(again.get().string_elt_str(1).unwrap_or_default().to_owned());
+
+        let error = RCall::new("fail")
+            .bound_arg("x", SEXP::scalar_string_from_str("alpha"))
+            .bound_arg("y", SEXP::scalar_string_from_str("beta"))
+            .try_eval_with_handlers(env.get())
+            .expect_err("fail() raises");
+        let error_call = error.call().expect("the error has a call");
+        out.push(
+            RCall::new("deparse")
+                .quoted_arg(error_call)
+                .eval_base_as::<String>()?,
+        );
+        out.push(error.message().to_owned());
+        Ok(out)
+    }
+}
+
 /// Exercise lookups and all call evaluation modes with a fresh environment.
 #[miniextendr(noexport)]
 pub fn gc_stress_fresh_eval_inputs() -> Result<(), miniextendr_api::REvalError> {

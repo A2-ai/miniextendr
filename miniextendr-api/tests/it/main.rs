@@ -123,6 +123,7 @@ pub mod protected_strvec;
 pub mod r_eval;
 pub mod raw_conversions;
 pub mod rayon;
+pub mod rcall_bound_args;
 pub mod refcount_protect;
 pub mod regex;
 pub mod renv_bindings;
