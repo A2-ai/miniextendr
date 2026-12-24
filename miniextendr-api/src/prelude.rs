@@ -149,7 +149,7 @@ pub use crate::{r, r_str};
 // "C-unwind"` symbols and the ALTREP method type aliases only. The prelude
 // is for the abstraction surface, not the raw R C API.
 pub use crate::{
-    PairListExt, RArray, RArray1D, RArray3D, RMatrix, RObject, RVector, SEXP, SexpExt,
+    PairListExt, RArray, RArray1D, RArray3D, RMatrix, RObject, RString, RVector, SEXP, SexpExt,
 };
 // endregion
 

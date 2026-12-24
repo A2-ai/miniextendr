@@ -111,3 +111,28 @@ fn scalar_rooted_strings_keep_na_null_and_validation_semantics() {
         }
     });
 }
+
+#[test]
+fn rstring_owns_each_transient_element_independently() {
+    use miniextendr_api::{OwnedProtect, RString, RVector, SexpExt, TryFromSexp};
+    r_test_utils::with_r_thread(|| unsafe {
+        let (first, second) = {
+            let x = OwnedProtect::new(TransientStrings.into_sexp());
+            let v = RVector::<RString>::try_from_sexp(x.get()).unwrap();
+            let first = v.get(0).unwrap();
+            let second = RString::try_from_sexp(x.get()).unwrap();
+            assert_ne!(first, second);
+            (first.clone(), second)
+        };
+        let expected = first.to_string();
+        let borrowed: &str = &first;
+        assert_eq!(borrowed.as_ptr(), first.as_charsxp().r_char().cast::<u8>());
+        churn();
+        assert_eq!(borrowed, expected);
+        assert!(second.starts_with("borrowed-"));
+        let ch = first.as_charsxp();
+        let out: RVector<_> = [second, first].into_iter().filter(|_| true).collect();
+        assert_eq!(out.as_sexp().string_elt(1), ch);
+        assert_eq!(&*out.get(1).unwrap(), expected);
+    });
+}

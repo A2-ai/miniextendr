@@ -7944,3 +7944,15 @@ pub fn gc_stress_rvector_update()
     })?;
     Ok(list)
 }
+
+/// Retain character elements after dropping their source, then collect them in reverse.
+#[miniextendr(noexport)]
+pub fn gc_stress_rstring()
+-> Result<miniextendr_api::RVector<miniextendr_api::RString>, miniextendr_api::SexpError> {
+    use miniextendr_api::{RString, RVector};
+    let source = RVector::try_from_fn(32, |i| RString::new(format!("é{i}")))?;
+    let strings = source.try_to_vec()?;
+    drop(source);
+    unsafe { miniextendr_api::sys::R_gc() };
+    RVector::try_from_iter(strings.into_iter().rev())
+}
