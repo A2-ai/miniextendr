@@ -2075,10 +2075,10 @@ fn s4_generic_collisions_allow_distinct_generics() {
             #[miniextendr(s4(generic = "kind"))]
             pub fn category(&self) -> i32 { 0 }
         },
-        // Ignored and static methods emit no `setMethod()`.
+        // Skipped and static methods emit no `setMethod()`.
         quote::quote! {
             pub fn kind(&self) -> i32 { 0 }
-            #[miniextendr(s4(ignore, generic = "s4_kind"))]
+            #[miniextendr(skip, s4(generic = "s4_kind"))]
             pub fn hidden(&self) -> i32 { 0 }
             #[miniextendr(r_name = "kind")]
             pub fn make() -> i32 { 0 }
@@ -8926,7 +8926,7 @@ fn r6_initialize_collision_does_not_reserve_unrelated_rust_names() {
             }
         ),
         quote::quote!(
-            #[miniextendr(r6(ignore))]
+            #[miniextendr(skip)]
             pub fn initialize(&self) {}
         ),
         quote::quote!(
@@ -9067,7 +9067,7 @@ fn r6_lifecycle_names_remain_available_outside_hook_positions() {
         ),
         (
             quote::quote!(
-                #[miniextendr(r6(ignore))]
+                #[miniextendr(skip)]
                 fn finalize(&self) {}
             ),
             true,
@@ -9180,7 +9180,7 @@ fn r6_static_collisions_leave_constructors_and_members_alone() {
             pub fn classname(&self) -> i32 { 0 }
         },
         quote::quote! {
-            #[miniextendr(r6(ignore))]
+            #[miniextendr(skip)]
             pub fn new() -> i32 { 0 }
             #[miniextendr(r_name = "configure")]
             pub fn set() -> i32 { 0 }
@@ -9286,17 +9286,17 @@ fn env_member_collisions_only_reserve_members_that_are_emitted() {
         quote::quote! {
             pub fn new() -> i32 { 0 }
         },
-        // An ignored constructor defines no `Class$new`.
+        // A skipped constructor defines no `Class$new`.
         quote::quote! {
-            #[miniextendr(env(ignore))]
+            #[miniextendr(skip)]
             pub fn new() -> Self { unimplemented!() }
             #[miniextendr(r_name = "new")]
             pub fn initial() -> i32 { 0 }
         },
-        // An ignored method defines nothing.
+        // A skipped method defines nothing.
         quote::quote! {
             pub fn new() -> Self { unimplemented!() }
-            #[miniextendr(env(ignore, r_name = "new"))]
+            #[miniextendr(skip, r_name = "new")]
             pub fn reset(&self) {}
         },
         // A renamed static `new` next to a constructor of another name.
@@ -12494,26 +12494,79 @@ fn unsafe_methods_need_ignore_in_every_class_system() {
             "{system:?}: {message}"
         );
         assert!(
-            message.contains("an `impl` block without `#[miniextendr]`"),
+            message.contains("mark it `#[miniextendr(skip)]`"),
             "{system:?}: {message}"
         );
 
-        // vctrs has no `vctrs(ignore)` (that names a protocol); its
-        // methods take the S3 spelling.
-        let class = match system {
-            ClassSystem::Vctrs => quote::format_ident!("s3"),
-            _ => system.to_ident(),
-        };
         let parsed = parse_impl(
             system,
             syn::parse_quote! {
                 impl Host {
-                    #[miniextendr(#class(ignore))]
+                    #[miniextendr(skip)]
                     pub unsafe fn unchecked() -> i32 { 1 }
                 }
             },
         );
         assert_eq!(parsed.included_methods().count(), 0, "{system:?}");
+    }
+}
+
+/// A skipped method has no wrapper, so none of the rules for an exposed
+/// signature apply, whether the class system is the impl's or the default.
+#[test]
+fn skipped_methods_keep_any_rust_signature() {
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S7,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::Vctrs,
+    ] {
+        let parsed = parse_impl(
+            system,
+            syn::parse_quote! {
+                impl Host {
+                    #[miniextendr(skip)]
+                    pub fn new() -> Self { Host }
+                    #[miniextendr(skip)]
+                    pub fn borrow(&self) -> i32 { 1 }
+                    #[miniextendr(skip)]
+                    pub fn boxed(self: Box<Self>) -> i32 { 1 }
+                    #[miniextendr(skip)]
+                    pub async fn wait<T>(self, value: T) -> T { value }
+                    #[miniextendr(skip)]
+                    pub fn guard(rng: &mut RngGuard, a: &Dots, b: &Dots) {}
+                    #[miniextendr(skip)]
+                    pub fn markers(x: Invisible<i32>, y: Checked<Checked<i32>>) -> Visible<Visible<i32>> { todo!() }
+                }
+            },
+        );
+        assert_eq!(parsed.included_methods().count(), 0, "{system:?}");
+        assert!(parsed.constructor().is_none(), "{system:?}");
+        assert_eq!(parsed.original_impl.items.len(), 6, "{system:?}");
+    }
+}
+
+#[test]
+fn class_systems_have_no_skip_spelling_of_their_own() {
+    for system in ["env", "r6", "s3", "s4", "s7"] {
+        let class = quote::format_ident!("{system}");
+        let error = ParsedImpl::parse(
+            default_impl_attrs(ClassSystem::Env),
+            syn::parse_quote! {
+                impl Host {
+                    #[miniextendr(#class(ignore))]
+                    pub fn helper() -> i32 { 1 }
+                }
+            },
+        )
+        .expect_err("the class-specific spelling is gone")
+        .to_string();
+        assert!(
+            error.contains("`#[miniextendr(skip)]`"),
+            "{system}: {error}"
+        );
     }
 }
 

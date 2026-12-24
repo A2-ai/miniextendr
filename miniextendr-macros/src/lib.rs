@@ -628,7 +628,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// class. Each block repeats the class settings. If the class has a constructor,
 /// one block supplies it.
 /// On a method, `#[miniextendr(r6(constructor))]` selects it explicitly and
-/// `#[miniextendr(r6(ignore))]` leaves a helper callable only from Rust.
+/// `#[miniextendr(skip)]` leaves a helper callable only from Rust.
 ///
 /// | Impl option | Effect |
 /// |---|---|

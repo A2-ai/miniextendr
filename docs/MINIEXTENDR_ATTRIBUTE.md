@@ -256,9 +256,8 @@ pub fn nth(xs: &[i32], i: i32) -> i32 {
 ```
 
 Methods follow the same rule: an `unsafe fn` may stay in a `#[miniextendr]`
-impl block or trait only when it gets no wrapper, as an
-[ignored](#shared-method-attributes-all-class-systems) inherent method or a
-`#[miniextendr(skip)]` trait method. An `unsafe trait` is accepted:
+impl block or trait only when it gets no wrapper, marked
+[`#[miniextendr(skip)]`](#shared-method-attributes-all-class-systems). An `unsafe trait` is accepted:
 implementing it is the author's promise, and calling its methods is safe. A
 raw `extern "C-unwind"` function is separate: R's `.Call()` reaches it
 directly through `unsafe_<name>()`, with the `SEXP` arguments as they are,
@@ -1637,8 +1636,8 @@ impl Person {
     #[miniextendr(as = "data.frame")]
     pub fn as_df(&self) -> List { /* ... */ }
 
-    // Skip this method
-    #[miniextendr(s3(ignore))]
+    // Rust-only: no R wrapper
+    #[miniextendr(skip)]
     pub fn internal_helper(&self) { /* ... */ }
 
     // Parameter defaults
@@ -1651,7 +1650,7 @@ impl Person {
 
 | Attribute | Effect |
 |-----------|--------|
-| `ignore` | Don't generate an R wrapper for this method, spelled `<system>(ignore)` (`r6(ignore)`; `s3(ignore)` in a vctrs block). The method stays Rust-only and may be `unsafe` |
+| `skip` | Don't generate an R wrapper for this method, in any class system and on trait methods alike. The method stays Rust-only, so its signature is free: it may be `unsafe`, `async` or generic, and take or return types R can't convert |
 | `constructor` | Mark as the constructor, spelled `<system>(constructor)` (`r6(constructor)`). Without a mark, a receiver-less `new` returning `Self` or `ExternalPtr<Self>` is the constructor, else the type's one receiver-less method returning `Self`. A constructor not named `new` is also a static method under its own name (see [Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)) |
 | `generic = "..."` | Override S3/S4/S7 generic name |
 | `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for a generic whose first argument is not `x` (`summary(object, ...)`); see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |

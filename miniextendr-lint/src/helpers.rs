@@ -68,7 +68,9 @@ pub struct MiniextendrImplAttrs {
     pub noexport: bool,
     /// Has `strict` flag
     pub strict: bool,
-    /// The wrapper omits this method or supplies `doc = ...` in place of its docs.
+    /// Has `skip`: the method stays Rust-only and gets no R wrapper
+    pub skip: bool,
+    /// Supplies `doc = ...` in place of the doc comment.
     pub omit_doc_comment: bool,
 }
 
@@ -109,10 +111,11 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                     result.internal = true;
                 } else if part == "noexport" {
                     result.noexport = true;
-                } else if part == "skip"
-                    || part
-                        .split_once('=')
-                        .is_some_and(|(key, _)| key.trim() == "doc")
+                } else if part == "skip" {
+                    result.skip = true;
+                } else if part
+                    .split_once('=')
+                    .is_some_and(|(key, _)| key.trim() == "doc")
                 {
                     result.omit_doc_comment = true;
                 } else if part == "strict" {
@@ -129,12 +132,6 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                         .unwrap_or(part);
                     if CLASS_SYSTEMS.contains(&base) {
                         result.class_system = Some(base.to_string());
-                        if let Some((_, opts)) =
-                            part.strip_suffix(')').and_then(|s| s.split_once('('))
-                            && split_top_level_commas(opts).any(|opt| opt.trim() == "ignore")
-                        {
-                            result.omit_doc_comment = true;
-                        }
                     }
                 }
             }

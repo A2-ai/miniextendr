@@ -781,6 +781,42 @@ fn mxl120_vctrs_constructor_tag_on_non_new() {
     );
 }
 
+/// A skipped method has no wrapper: MXL110 and MXL120 leave it alone, and it
+/// is no factory for MXL121.
+#[test]
+fn skipped_methods_are_not_linted_as_wrappers() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("src");
+    fs::create_dir(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("lib.rs"),
+        r#"
+        #[miniextendr(vctrs(vctr))]
+        impl MyVec {
+            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
+            #[miniextendr(skip)]
+            pub fn first(&self, next: i32) -> f64 { self.values[0] }
+        }
+        "#,
+    )
+    .unwrap();
+    let report = run(dir.path()).expect("lint should succeed");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+
+    let diags = mxl121(&[(
+        "lib.rs",
+        r#"
+        #[miniextendr(env)]
+        impl Widget {
+            #[miniextendr(skip)]
+            pub fn new(id: i32) -> Self { Widget { id } }
+            pub fn id(&self) -> i32 { self.id }
+        }
+        "#,
+    )]);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+}
+
 #[test]
 fn mxl120_no_false_positive_for_consuming_self_on_vctrs() {
     let dir = tempfile::tempdir().unwrap();
@@ -3131,7 +3167,7 @@ impl Widget {
     /// See [in_method()].
     pub fn method(&self) {}
     /// [ignored()]
-    #[miniextendr(r6(ignore))]
+    #[miniextendr(skip)]
     pub fn ignored(&self) {}
     /// [no_rd()]
     /// @noRd
