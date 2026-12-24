@@ -163,7 +163,7 @@ url-default = ["url", "url/default"]
 sha2 = ["dep:sha2"]
 sha2-std = ["sha2", "sha2/std"]
 sha2-default = ["sha2", "sha2/default"]
-## Enable blake3 integration. Provides BLAKE3 hashing helpers (hex + raw digest).
+## Enable blake3 integration. Provides BLAKE3 hashing helpers (hex + raw digest), keyed hashing and key derivation.
 blake3 = ["dep:blake3"]
 blake3-std = ["blake3", "blake3/std"]
 blake3-default = ["blake3", "blake3/default"]

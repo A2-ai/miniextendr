@@ -30,7 +30,7 @@
 //! | `num-complex` | `num_complex_impl` | Complex number support |
 //! | `url` | `url_impl` | URL parsing and validation |
 //! | `sha2` | `sha2_impl` | Cryptographic hashing |
-//! | `blake3` | `blake3_impl` | BLAKE3 hashing |
+//! | `blake3` | `blake3_impl` | BLAKE3 hashing, keyed hashing and key derivation |
 //! | `md5` | `md5_impl` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `globset_impl` | Shell-style glob matching |
 //! | `zstd` | `zstd_impl` | zstd compression |
@@ -467,13 +467,17 @@ pub use sha2_impl::{sha256_bytes, sha256_str, sha512_bytes, sha512_str};
 
 /// Integration with the `blake3` crate for fast cryptographic hashing.
 ///
-/// Provides BLAKE3 hashing helpers (hex + raw 32-byte digest).
+/// Provides BLAKE3 hashing helpers (hex + raw 32-byte digest), keyed hashing
+/// and key derivation.
 ///
 /// Enable with `features = ["blake3"]`.
 #[cfg(feature = "blake3")]
 pub mod blake3_impl;
 #[cfg(feature = "blake3")]
-pub use blake3_impl::{blake3_bytes, blake3_hex, blake3_str};
+pub use blake3_impl::{
+    blake3_bytes, blake3_derive_key, blake3_hex, blake3_keyed_bytes, blake3_keyed_hex,
+    blake3_keyed_str, blake3_str,
+};
 
 /// Integration with the `md5` crate for legacy hashing.
 ///

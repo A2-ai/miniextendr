@@ -180,7 +180,7 @@
 //! | `toml` | `TomlValue`, `toml_from_str` | TOML parsing and serialization |
 //! | `tabled` | `table_to_string` | ASCII/Unicode table formatting |
 //! | `sha2` | `sha256_str`, `sha512_bytes` | Cryptographic hashing |
-//! | `blake3` | `blake3_str`, `blake3_bytes` | BLAKE3 hashing (fast, 32-byte digests) |
+//! | `blake3` | `blake3_str`, `blake3_keyed_str`, `blake3_derive_key` | BLAKE3 hashing (fast, 32-byte digests), keyed hashing and key derivation |
 //! | `md5` | `md5_str`, `md5_bytes` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `GlobSet`, `build_globset` | Shell-style glob matching (path-aware) |
 //! | `zstd` | `zstd_compress`, `zstd_decompress`, `zstd_decompress_bounded`, `zstd_compress_stream`, `zstd_decompress_stream` | Buffer and stream compression with optional output limits on decompression |
@@ -1175,7 +1175,10 @@ pub use optionals::{sha256_bytes, sha256_str, sha512_bytes, sha512_str};
 #[cfg(feature = "blake3")]
 pub use optionals::blake3_impl;
 #[cfg(feature = "blake3")]
-pub use optionals::{blake3_bytes, blake3_hex, blake3_str};
+pub use optionals::{
+    blake3_bytes, blake3_derive_key, blake3_hex, blake3_keyed_bytes, blake3_keyed_hex,
+    blake3_keyed_str, blake3_str,
+};
 
 #[cfg(feature = "md5")]
 pub use optionals::md5_impl;

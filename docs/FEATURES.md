@@ -60,7 +60,7 @@ Only `default` features are enabled automatically.
 | **Binary Data** | | |
 | `raw_conversions` | POD types via bytemuck (`Raw<T>`, `RawSlice<T>`) | bytemuck (with `derive`) |
 | `sha2` | SHA-256/SHA-512 hashing helpers | sha2 |
-| `blake3` | BLAKE3 hashing helpers (hex + 32-byte digest) | blake3 (default-features off) |
+| `blake3` | BLAKE3 hashing (hex + 32-byte digest), keyed hashing, key derivation | blake3 (default-features off) |
 | `md5` | MD5 hashing helpers (interop only — broken crypto) | md5 |
 | `zstd` | Buffer and stream compression, bounded decompression | zstd (bundled C via zstd-sys) |
 | **Temporary storage** | | |
@@ -1110,11 +1110,23 @@ Fast cryptographic hashing (SIMD-accelerated, 32-byte digests).
 - `blake3_str(s) -> String` -- BLAKE3 of a string, as 64-char hex
 - `blake3_hex(data) -> String` -- BLAKE3 of bytes, as 64-char hex
 - `blake3_bytes(data) -> Vec<u8>` -- BLAKE3 of bytes, raw 32-byte digest
+- `blake3_keyed_str(key, s) -> Result<String, String>` -- keyed hash (MAC) of a string, as 64-char hex
+- `blake3_keyed_hex(key, data) -> Result<String, String>` -- keyed hash of bytes, as 64-char hex
+- `blake3_keyed_bytes(key, data) -> Result<Vec<u8>, String>` -- keyed hash of bytes, raw 32-byte digest
+- `blake3_derive_key(context, key_material) -> Vec<u8>` -- 32-byte key derived from key material
+
+The key of a keyed hash must be exactly 32 bytes; any other length is an `Err`
+that names the length. It must be secret and random (or derived), not a password.
+
+BLAKE3 requires the `context` of `blake3_derive_key` to be a hard-coded, globally
+unique, application-specific string. Write it as a literal in the Rust source, for
+example `"mypackage 2026-01-15 cache authentication key"`, and never take it from an
+R argument. Data that varies goes in `key_material`.
 
 #### Example
 
 ```rust
-use miniextendr_api::blake3_impl::{blake3_str, blake3_bytes};
+use miniextendr_api::blake3_impl::{blake3_bytes, blake3_keyed_str, blake3_str};
 
 #[miniextendr]
 fn hash_string(s: String) -> String {
@@ -1124,6 +1136,11 @@ fn hash_string(s: String) -> String {
 #[miniextendr]
 fn hash_raw(data: Vec<u8>) -> Vec<u8> {
     blake3_bytes(&data)
+}
+
+#[miniextendr]
+fn sign(key: Vec<u8>, message: String) -> Result<String, String> {
+    blake3_keyed_str(&key, &message)
 }
 ```
 
