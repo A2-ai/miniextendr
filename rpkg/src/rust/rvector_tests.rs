@@ -241,3 +241,22 @@ pub fn rstring_echo(x: Option<RString>) -> Option<RString> {
 pub fn rstring_required(x: RString) -> RString {
     x
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_scan_text(x: RVector<Option<RString>>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    x.try_for_each(|s| {
+        count += usize::from(s.is_some_and(|s| s.starts_with('h')));
+        Ok(())
+    })?;
+    Ok(count)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_scan_retained(x: RVector<Option<RString>>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    for value in x.iter() {
+        count += usize::from(value?.is_some_and(|s| s.starts_with('h')));
+    }
+    Ok(count)
+}

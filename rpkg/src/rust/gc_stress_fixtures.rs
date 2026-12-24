@@ -7956,3 +7956,24 @@ pub fn gc_stress_rstring()
     unsafe { miniextendr_api::sys::R_gc() };
     RVector::try_from_iter(strings.into_iter().rev())
 }
+
+/// Nested list and text scans must survive R allocation and GC in the visitor.
+#[miniextendr(noexport)]
+pub fn gc_stress_scoped_reads() -> Result<usize, miniextendr_api::SexpError> {
+    use miniextendr_api::{RObject, RString, RVector, TryFromSexp};
+    let list = RVector::try_from_fn(3, |i| {
+        let names = RVector::try_from_iter([Some(format!("hé{i}")), None])?;
+        RObject::try_from_sexp(names.as_sexp())
+    })?;
+    let mut count = 0;
+    list.try_for_each(|child| {
+        unsafe { miniextendr_api::sys::R_gc() };
+        let names = RVector::<Option<RString>>::try_from_sexp(child.get())?;
+        names.try_for_each(|s| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            count += usize::from(s.is_some_and(|s| s.starts_with("hé")));
+            Ok(())
+        })
+    })?;
+    Ok(count)
+}

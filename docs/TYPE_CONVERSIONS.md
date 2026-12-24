@@ -434,6 +434,42 @@ fn trim(labels: &mut RVector<RString>) -> Result<(), SexpError> {
 uses a root pool slot on R's thread. Prefer `&str` for a call-scoped borrow
 and `String` for owned Rust text that can travel to another thread.
 
+### Inspecting strings and list children without retaining them
+
+For a scan, `try_for_each` lends `&str` for `String` and `RString`, and
+`Option<&str>` for their optional forms. An `RVector<RObject>` lends a
+`Root` for each list child. On arrays, scan `array.values()` in column-major
+order. The visitor can call R. The first read or visitor error stops the
+scan; it does not batch failures like a transactional `try_update`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RString, RVector, SexpError, TryFromRoot};
+
+fn prefix_count(labels: &RVector<Option<RString>>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    labels.try_for_each(|s| {
+        count += usize::from(s.is_some_and(|s| s.starts_with('h')));
+        Ok(())
+    })?;
+    Ok(count)
+}
+
+fn count_integers(children: &RVector<RObject>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    children.try_for_each(|child| {
+        count += <&[i32]>::try_from_root(child)?.len();
+        Ok(())
+    })?;
+    Ok(count)
+}
+```
+
+The scan reuses one protection slot, including for uncached ALTREP elements.
+A UTF-8 translation, if needed, lives only through the callback. Neither the
+text nor the child's root can escape. To retain an element independently,
+use `get()` or `iter()` with `RString` or `RObject` instead.
+
 ### Reading a typed vector
 
 `T` decides how an element reads:

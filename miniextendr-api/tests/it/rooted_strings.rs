@@ -136,3 +136,32 @@ fn rstring_owns_each_transient_element_independently() {
         assert_eq!(&*out.get(1).unwrap(), expected);
     });
 }
+
+#[test]
+fn scoped_reads_keep_the_original_bytes_across_gc_and_replacement() {
+    use miniextendr_api::{RString, RVector, SexpExt, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::<RString>::try_from_sexp(TransientStrings.into_sexp()).unwrap();
+        source
+            .try_for_each(|s| {
+                let expected = s.to_owned();
+                churn();
+                assert_eq!(s, expected);
+                Ok(())
+            })
+            .unwrap();
+        let words = RVector::from_fn(1, |_| format!("inspect-{}", "z".repeat(300))).unwrap();
+        let x = words.as_sexp();
+        let ptr = x.string_elt(0).r_char();
+        words
+            .try_for_each(|s| {
+                assert_eq!(s.as_ptr(), ptr.cast::<u8>());
+                x.set_string_elt(0, SEXP::charsxp("replaced"));
+                churn();
+                assert_eq!(s, format!("inspect-{}", "z".repeat(300)));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(words.get(0).unwrap(), "replaced");
+    });
+}
