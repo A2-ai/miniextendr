@@ -20,7 +20,7 @@ error[E0277]: `i128` is not an element type of `RVector`
 7 | pub fn wide(x: RVector<i128>) -> bool {
   |                ^^^^^^^ the trait `miniextendr_api::MatchArg` is not implemented for `i128`
   |
-  = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
+  = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RString`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
 help: the trait `TryFromSexp` is conditionally implemented for `RVector<T>`
  --> $WORKSPACE/miniextendr-api/src/rvector.rs
   |
@@ -39,7 +39,7 @@ error[E0277]: `i128` is not an element type of `RVector`
    |       |
    |       required by a bound introduced by this call
    |
-   = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
+   = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RString`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
    = help: the following other types implement trait `RVectorElement`:
              f32
              f64
