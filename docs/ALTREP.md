@@ -609,7 +609,7 @@ provider or arithmetic sequence can still supply a specialized `Sum` method.
 |---|---|---|
 | Owned `Vec<T>` / `Box<[T]>`, native element layout | Explicit ALTREP can retain the allocation; ordinary `IntoR` copies. | Once a pointer escapes, keep its allocation valid and preserve R aliasing semantics. |
 | `Cow<[T]>` | Borrow for reads, own on writes through `to_mut()`. | Borrowed storage must remain rooted/alive. Deserialization must own its decoded data unless it explicitly retains the serialized state. |
-| Iterator | `RVector::lazy(iter)` or `RVector::lazy_prefix(iter, n)` for atomic map outputs. | Shares a stable prefix and serializes values. Use a custom class for a different replay or skipping policy. |
+| Iterator | `RVector::lazy(iter)` or `RVector::lazy_prefix(iter, n)` for atomic values, text or list children. | Shares a stable prefix and serializes values. Use a custom class for a different replay or skipping policy. |
 | `HashMap<String, V>` | A named list ([`Altrep<HashMap<..>>`](#standard-collections)) or a named vector ([a map field](#collection-fields)). | Hash buckets have no element `i`: names and values come from one walk, so they line up. |
 | `Read` / `Write` / `Seek` | A connection for stream semantics. | Preserve EOF, failure and position semantics; a stream is not inherently a random-access R vector. |
 
@@ -2479,10 +2479,38 @@ pub fn alternating(n: usize) -> Result<RVector<Option<bool>>, SexpError> {
 }
 ```
 
-The item types are the outputs of `RVector::map`: `i32`, `f64`, `u8`,
+The atomic item types are the outputs of `RVector::map`: `i32`, `f64`, `u8`,
 `Rcomplex`, `RLogical`, `bool`, and nullable forms except `Option<u8>`.
 `Option<i32>` always uses doubles so `Some(i32::MIN)` and `None` remain
-distinct. The iterator must be `'static`: move owned Rust data into it,
+distinct. Character outputs accept `String`, `RString`, and their optional
+forms. `RObject` yields a list. A generated child enters a growing R cache
+before the next item can allocate. `None` for text is `NA_character_`; a
+list child can be R `NULL` without ending the iterator.
+
+`try_lazy` and `try_lazy_prefix` accept `Result<T, E>` items with displayable
+errors. An error occupies one output position. Requesting the position again
+reports the same error; requesting a later good position still works. A region
+read reports the failures in that region. Use `RVector::from_results` for
+eager validation instead. Unlike a returned `Err`, a panic stops the producer.
+
+`RArray::lazy` and `RArray::try_lazy` use the checked dimension product as
+the prefix length. The first index varies fastest. Owned and borrowed array
+iteration use the same flat cursor as `RVector`, without copying elements.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector, SexpError};
+
+fn labels() -> Result<RMatrix<String>, SexpError> {
+    RMatrix::lazy([2, 3], (1..).map(|i| format!("sample_{i}")))
+}
+
+fn readings() -> Result<RVector<f64>, SexpError> {
+    RVector::try_lazy(["2", "bad", "4"].into_iter().map(str::parse::<f64>))
+}
+```
+
+The iterator must be `'static`: move owned Rust data into it,
 not borrowed slices or R roots invisible to the garbage collector.
 
 R can read out of order. Asking for `x[[100]]` generates the first 100
@@ -2492,7 +2520,7 @@ its copy. Serialization saves the values, not the iterator. A source that
 ends early raises an error at the first missing slot; its valid prefix
 stays readable. A panicking source cannot resume.
 
-A last-element read costs a full traversal and a full Rust cache. Prefer
+A last-element read costs a full traversal and a full prefix cache. Prefer
 `Altrep(values)` for an existing native buffer, `x.map(f)` for indexed
 reads of an R vector, or `RVector::try_from_iter` when the final length of
 a finite filter is unknown. A size hint alone is not a length contract.
@@ -2637,7 +2665,7 @@ let first = data.elt(0);  // Returns NA_INTEGER
 - `IterRealData<I>` - Real (f64) vectors
 - `IterLogicalData<I>` - Logical (bool) vectors
 - `IterRawData<I>` - Raw (u8) vectors
-- `IterStringData<I>` - Character vectors (forces full materialization)
+- `IterStringData<I>` - Character vectors (stable, incrementally allocated string pages)
 - `IterComplexData<I>` - Complex number vectors
 - `IterListData<I>` - List vectors (SEXP elements)
 - `IterIntCoerceData<I, T>` - Integer with coercion from other types

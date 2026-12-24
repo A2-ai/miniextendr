@@ -283,3 +283,29 @@ pub fn rvector_lazy_prefix(n: usize) -> Result<RVector<Option<i32>>, SexpError> 
 pub fn rvector_lazy_short() -> Result<RVector<f64>, SexpError> {
     RVector::lazy_prefix([1.0, 2.0].into_iter(), 4)
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_labels() -> Result<RMatrix<Option<String>>, SexpError> {
+    RMatrix::lazy([2, 10], (0..).map(|i| (i != 1).then(|| format!("α{i}"))))
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_children() -> Result<RVector<RObject>, SexpError> {
+    use miniextendr_api::{IntoR, SEXP, TryFromSexp};
+    RVector::try_lazy(
+        (0..20).map(|i| RObject::try_from_sexp(if i == 1 { SEXP::nil() } else { i.into_sexp() })),
+    )
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_lazy_errors() -> Result<RVector<f64>, SexpError> {
+    RVector::try_lazy(
+        [
+            Ok(1.0),
+            Err("invalid second"),
+            Ok(3.0),
+            Err("invalid fourth"),
+        ]
+        .into_iter(),
+    )
+}

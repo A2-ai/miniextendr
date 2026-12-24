@@ -9,71 +9,7 @@ use crate::altrep_data::{
 use crate::externalptr::Sidecar;
 use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
 use std::any::{Any, TypeId};
-use std::cell::Cell;
 use std::rc::Rc;
-
-impl<T: MapOutput> RVector<T> {
-    /// Give an owned, exact-size iterator to R without advancing it.
-    ///
-    /// R reads a stable prefix shared by duplicates, even for a stateful,
-    /// non-`Clone` iterator. Asking for the last element generates and caches
-    /// all preceding values. Prefer indexed [`RVector::map`] for sparse reads
-    /// of an existing vector and [`crate::Altrep`] for an owned native buffer.
-    /// Keep captures to owned Rust data, not R roots invisible to R's GC.
-    ///
-    /// ```no_run
-    /// # use miniextendr_api::{RVector, SexpError};
-    /// let squares = RVector::lazy((0..100).rev().map(|i| i * i))?;
-    /// assert_eq!(squares.get(0)?, 9801);
-    /// # Ok::<(), SexpError>(())
-    /// ```
-    pub fn lazy(iter: impl ExactSizeIterator<Item = T> + 'static) -> Result<Self, SexpError> {
-        let len = iter.len();
-        Self::lazy_prefix(iter, len)
-    }
-
-    /// Expose exactly the first `len` items, including from an infinite source.
-    ///
-    /// Never probes past the prefix. A short source raises an R error on a
-    /// read of a missing slot, not a fabricated NA. Already produced slots
-    /// remain readable. A panicking source cannot safely resume. For an
-    /// unknown finite count use [`Self::try_from_iter`] to discover it eagerly.
-    /// The iterator must own its data just as in [`Self::lazy`].
-    ///
-    /// ```no_run
-    /// # use miniextendr_api::{RVector, SexpError};
-    /// let odds = RVector::lazy_prefix((0..).filter(|i| i % 2 == 1), 50)?;
-    /// assert_eq!(odds.get(4)?, 9);
-    /// # Ok::<(), SexpError>(())
-    /// ```
-    pub fn lazy_prefix(
-        iter: impl Iterator<Item = T> + 'static,
-        len: usize,
-    ) -> Result<Self, SexpError> {
-        crate::into_r_error::r_length(len)?;
-        let state = crate::altrep_data::IterState::new(iter.map(T::encode), len);
-        // If next() unwinds, its effects may already have occurred. Never
-        // retry it at the same index or allow a recursive read to advance it.
-        let reading = Cell::new(false);
-        let fill = move |_: SEXP, start, dst: &mut [T::Slot]| {
-            assert!(
-                !reading.replace(true),
-                "recursive read or previously panicked ALTREP iterator"
-            );
-            let result = state.copy_region(start, dst);
-            reading.set(false);
-            if let Err(n) = result {
-                panic!(
-                    "ALTREP iterator ended before element {} of its declared length {len}",
-                    n + 1
-                );
-            }
-        };
-        // SAFETY: R's NULL is permanently rooted. Unlike an indexed map this
-        // producer reads no sidecar; its cache contains only T's physical slots.
-        Ok(unsafe { T::mapped(SEXP::nil(), len, fill) })
-    }
-}
 
 impl<T: MapInput> RVector<T> {
     /// Lazily transform native or nullable elements. No input values are read here.

@@ -8015,3 +8015,23 @@ pub fn gc_stress_rvector_lazy() {
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(y.try_copy(1..4).unwrap(), [4, 6, 8]);
 }
+
+/// Grow the caches under collection, and retain old children only through R.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_lazy_children() {
+    use miniextendr_api::{RObject, RVector, TryFromSexp};
+    let strings = RVector::lazy((0..20).map(|i| format!("label{i}"))).unwrap();
+    let objects = RVector::try_lazy((0..20).map(|i| {
+        unsafe { miniextendr_api::sys::R_gc() };
+        RObject::try_from_sexp(i.into_sexp())
+    }))
+    .unwrap();
+    for i in [0, 8, 18, 1] {
+        assert_eq!(strings.get(i).unwrap(), format!("label{i}"));
+        let child = objects.get(i).unwrap();
+        assert_eq!(
+            child.vector::<i32>().unwrap().get(0).unwrap(),
+            i32::try_from(i).unwrap()
+        );
+    }
+}

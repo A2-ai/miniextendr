@@ -2,10 +2,12 @@
 //!
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
+mod lazy;
 mod map;
 mod scoped;
 mod selection;
 mod string;
+pub use lazy::LazyElement;
 pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;

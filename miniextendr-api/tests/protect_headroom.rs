@@ -1059,3 +1059,24 @@ fn one_pass_iterator_uses_constant_protect_headroom() {
         assert_eq!(last, 5000);
     });
 }
+
+#[test]
+fn lazy_pipeline_pointer_caches_use_constant_headroom() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        under_headroom(|| {
+            let s = RVector::lazy((0..N).map(|i| i.to_string())).unwrap();
+            let v = RVector::try_lazy(
+                (0..N).map(|i| RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp())),
+            )
+            .unwrap();
+            for i in [0, 8, 17, N - 1, 1] {
+                assert_eq!(s.get(i).unwrap(), i.to_string());
+                assert_eq!(
+                    v.get(i).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+                    i32::try_from(i).unwrap()
+                );
+            }
+        })
+    });
+}
