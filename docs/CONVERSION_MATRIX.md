@@ -168,6 +168,11 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<u8>` / `&[u8]` | RAWSXP only | Direct memcpy |
 | `Vec<bool>` | LGLSXP only | Each logical->bool; NA causes error |
 | `Vec<String>` | STRSXP only | Each CHARSXP->String; NA becomes `""` (lossy) |
+| `Vec<Box<str>>` / `Vec<Rc<str>>` / `Vec<Arc<str>>` / `Vec<PathBuf>` / `Vec<OsString>` | STRSXP only | As `Vec<String>`: NA becomes `""` |
+| `Vec<Option<Box<str>>>` / `Vec<Option<Rc<str>>>` / `Vec<Option<Arc<str>>>` / `Vec<Option<PathBuf>>` / `Vec<Option<OsString>>` | STRSXP only | NA_character_ -> None |
+| `Vec<HashMap<String, V>>` / `Vec<BTreeMap<String, V>>` | VECSXP only | Each element is a named list; a duplicate name is refused |
+| `Vec<&T>` / `Vec<Option<&mut T>>` (`T` a native type) | VECSXP only | Each element is a length-one vector of `T`'s own type, borrowed in place; under `Option` a NULL element -> None. Two mutable elements may not share storage |
+| `Vec<Option<&mut [T]>>` (`T` a native type) | VECSXP only | Each element is a vector of `T`'s own type, borrowed in place; a NULL element -> None |
 | `Vec<Option<i32>>` | INTSXP only | NA_integer_ -> None |
 | `Vec<Option<f64>>` | REALSXP only | NA_real_ -> None |
 | `Vec<Option<bool>>` | LGLSXP only | NA_logical -> None |
@@ -327,7 +332,8 @@ each field name once, from the first refusal that has it.
 | `String` / `&str` | STRSXP | UTF-8 encoding via `Rf_mkCharLenCE` |
 | `char` | STRSXP | Single UTF-8 character as string |
 | `()` | NILSXP | Returns R NULL |
-| `PathBuf` / `OsString` | STRSXP | Lossy UTF-8 conversion (`to_string_lossy`) |
+| `PathBuf` / `OsString` / `&Path` / `&OsStr` | STRSXP | Lossy UTF-8 conversion (`to_string_lossy`). The two references are return-only |
+| `Box<str>` / `Rc<str>` / `Arc<str>` | STRSXP | As `String` |
 
 ### Widening Scalar Types
 
@@ -389,6 +395,7 @@ the moment it sees `NULL` instead.
 | `Option<i32>` / `Option<f64>` / `Option<bool>` / `Option<Rboolean>` / `Option<RLogical>` / `Option<Rcomplex>` / `Option<String>` / coerced scalars (`i8`, `i16`, `u16`, `u32`, `f32`, `i64`, `u64`, `isize`, `usize`) | `NA_<type>_` | `is.na(x)` | Owned scalar — R has a native NA sentinel for each of these types |
 | `Option<T>` with `#[derive(RFactor)]` or `#[as_factor]` | Length-one factor with an NA code | `is.na(x)` | Retains all levels |
 | `Option<T>` with `#[derive(MatchArg)]` | `NA_character_` | `is.na(x)` | Each choice is a string |
+| `Option<Box<str>>` / `Option<Rc<str>>` / `Option<Arc<str>>` | `NA_character_` | `is.na(x)` | As `Option<String>` |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
 | `Option<&str>` | `NA_character_` | `is.na(x)` | **Exception** to the `Option<&T>` row below: `str` is unsized, so it cannot use the generic `Copy`-bounded blanket impl. It has a hand-written impl instead that deliberately mirrors `Option<String>`. |
@@ -438,6 +445,8 @@ vector rather than a `list(NULL, NULL, ...)`.
 | `Vec<u8>` / `&[u8]` | RAWSXP | Bulk memcpy |
 | `Vec<bool>` / `&[bool]` | LGLSXP | Element-wise `bool as i32` |
 | `Vec<String>` | STRSXP | Element-wise CHARSXP creation |
+| `&[String]` / `[String; N]` | STRSXP | As `Vec<String>`; return-only |
+| `Vec<Box<str>>` / `Vec<Rc<str>>` / `Vec<Arc<str>>` / `Vec<PathBuf>` / `Vec<OsString>` | STRSXP | As `Vec<String>`; with `Option` elements, None -> NA_character_ |
 | `Vec<Option<i32>>` | INTSXP or REALSXP | Any `Some(i32::MIN)` widens the whole vector. `None` gives the NA of the resulting type |
 | `Vec<Option<f64>>` | REALSXP | None -> NA_real_ |
 | `Vec<Option<bool>>` | LGLSXP | None -> NA_logical |
@@ -489,6 +498,8 @@ stay integer, and an empty row is `integer(0)`.
 | `Vec<(A, B, ...)>` / `Vec<Option<(A, B, ...)>>` | List of positional lists; missing optional rows are NULL |
 | `Option<List>` / `Option<ListMut>` | `Some(list)` → the list (VECSXP), `None` → NULL; the inverse of their `TryFromSexp` impls |
 | `Vec<List>` / `Vec<Option<List>>` | List of the lists (VECSXP), `None` → NULL; the lists must be rooted by the caller (arguments are), since the result is allocated first. A `#[derive(IntoR)]` newtype over `List` returns its `Vec` / `Vec<Option>` the same way |
+| `Vec<HashMap<String, V>>` / `Vec<BTreeMap<String, V>>` | List of named lists; round-trips via `TryFromSexp` |
+| `Vec<HashSet<T>>` / `Vec<BTreeSet<T>>` | List of vectors (return-only) |
 
 Tuple `try_into_sexp` conversions return `IntoRError::Elements` when fields
 fail, with all failing field positions collected in one diagnostic and each
@@ -633,7 +644,7 @@ Enabled with `features = ["jiff"]`. Bundles IANA timezone database (`tzdb-bundle
 | `Timestamp` | `POSIXct` (UTC) | Nanosecond precision; floor-based fractional-second split for correctness on negative timestamps |
 | `Zoned` | `POSIXct` + `tzone` attr | IANA timezone name preserved; unknown tz on input → error (no UTC fallback) |
 | `civil::Date` | `Date` | Days since 1970-01-01 via `Span::try_days` |
-| `SignedDuration` | `difftime` (secs) | Nanosecond-precision duration stored as f64 seconds |
+| `SignedDuration` | `difftime` (secs) | Nanosecond-precision duration stored as f64 seconds. Input is read as seconds without looking at the `units` attribute |
 | `Vec<Timestamp>` (ALTREP) | `POSIXct` | `JiffTimestampVec`; elements materialized on access from its `Vec<Timestamp>` |
 | `Vec<Zoned>` (ALTREP, single-tz strict) | `POSIXct` + `tzone` attr | `JiffZonedVec`; construction-time check rejects heterogeneous timezones |
 
@@ -679,6 +690,20 @@ convert in both directions. Read-only views (`ArrayView1`, `ArrayView2`,
 `ArrayView3`, `ArrayViewD`) and shared arrays (`ArcArray1`, `ArcArray2`)
 convert Rust-to-R only. String conversions read each element directly from
 the source, including strided views. No owned copy of the Rust strings is needed.
+
+| Shape | R to Rust | Rust to R |
+|-------|-----------|-----------|
+| `Array0<T>` | A vector of length 1, otherwise a length error | A length-one vector without `dim` |
+| `Array1<T>` | A vector | A vector without `dim` |
+| `Array2<T>` | A matrix, or a plain vector as one column | A matrix |
+| `Array3<T>`, `Array4<T>`, `Array5<T>`, `Array6<T>` | An array with exactly that many dimensions, otherwise a length error (`expected 3, got 2`) | An array with that many dimensions |
+| `ArrayD<T>` | An array of any number of dimensions | An array with the same dimensions |
+| `ArrayView1<T>`, `ArrayView2<T>`, `ArrayView3<T>`, `ArrayViewD<T>` | None (return-only) | As the owned array of the same shape, whatever the view's strides |
+| `ArcArray1<T>`, `ArcArray2<T>` | None (return-only) | As `Array1<T>` and `Array2<T>` |
+
+Every shape takes the native element types, `String` and `Option<String>`, for
+example `Array4<Option<String>>`. An axis of length 0 is kept in both
+directions.
 
 ---
 

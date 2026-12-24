@@ -222,6 +222,18 @@ pub fn arrow_filter_positive(x: Int32Array) -> Int32Array {
 }
 ```
 
+### Which array each R type gives
+
+| Rust type | R type | Missing values and limits |
+|-----------|--------|---------------------------|
+| `Float64Array`, `Int32Array` | double, integer | NA is a null slot in both directions |
+| `UInt8Array` | raw | Raw has no NA, so a null slot returns as `00` |
+| `BooleanArray`, `StringArray` | logical, character | NA is a null slot in both directions |
+| `Date32Array` | `Date` | NA is a null slot in both directions. Fractional days are dropped, and a number without the class is refused |
+| `TimestampSecondArray` | `POSIXct` (return-only) | A null slot returns as NA; the array's time zone becomes `tzone`. To read a `POSIXct`, call `posixct_to_timestamp()`, which drops fractional seconds |
+| `ArrayRef` | double, integer, logical, character or raw | Picks the array from the R type and refuses any other, `NULL` included |
+| `RecordBatch` | data frame, or a named list of equal-length columns | Each column follows the rows above, and a factor column becomes a dictionary array, a `POSIXct` column a timestamp array; a field is nullable when its column holds an NA. Returns as a data frame |
+
 ### Arrow → R (automatic SEXP recovery)
 
 When an Arrow array's data buffer came from R (via `sexp_to_arrow_buffer`),
