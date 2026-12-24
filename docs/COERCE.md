@@ -710,12 +710,9 @@ fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
 | Target Type | Accepts | Behavior |
 |-------------|---------|----------|
 | `Date` | R Date (numeric with class) | Days since 1970-01-01 |
-| `OffsetDateTime` | R POSIXct (numeric with class) | Seconds since epoch + timezone |
-| `PrimitiveDateTime` | R POSIXlt list | Components: year, month, day, etc. |
-| `Time` | R character (`STRSXP`) | Parses time string |
-| `Duration` | R numeric (`REALSXP`) | Seconds as f64 |
+| `OffsetDateTime` | R POSIXct (numeric with class) | Seconds since epoch, in UTC |
 
-**Note:** R Date/POSIXct are stored as numeric internally. The conversion respects R's epoch (1970-01-01) and timezone handling.
+**Note:** R Date/POSIXct are stored as numeric internally. The conversion uses R's epoch (1970-01-01) and does not look at `tzone`.
 
 ### Summary Table: Input Type by Feature
 
@@ -725,7 +722,7 @@ fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
 | `rust-decimal` | numeric | character | String for exact values |
 | `num-bigint` | character | - | String only (precision) |
 | `uuid` | character | - | UUID string formats |
-| `time` | Date/POSIXct/numeric | character | Depends on target type |
+| `time` | Date/POSIXct/numeric | - | Depends on target type |
 | `tinyvec` | Any via `Coerced` | Direct | Flexible with wrapper |
 | `nalgebra` | Any via `Coerced` | Direct | Flexible with wrapper |
 
