@@ -255,13 +255,13 @@ impl miniextendr_api::TryFromSexp for Hyperparams {
 
     ::miniextendr_api::owned_sexp!();
     fn try_from_sexp(sexp: miniextendr_api::SEXP) -> Result<Self, Self::Error> {
-        use miniextendr_api::named_vector::NamedVector;
-        let NamedVector(map) =
-            NamedVector::<std::collections::BTreeMap<String, f64>>::try_from_sexp(sexp).map_err(
-                |e| HyperparamError::NotNamedNumeric {
-                    reason: e.to_string(),
-                },
-            )?;
+        use miniextendr_api::named_map::NamedMap;
+        let NamedMap(map) = NamedMap::<std::collections::BTreeMap<String, f64>>::try_from_sexp(
+            sexp,
+        )
+        .map_err(|e| HyperparamError::NotNamedNumeric {
+            reason: e.to_string(),
+        })?;
         if let Some((param, value)) = map.iter().find(|(_, value)| **value < 0.0) {
             return Err(HyperparamError::Negative {
                 param: param.clone(),

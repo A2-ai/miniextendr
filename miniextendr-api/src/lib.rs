@@ -823,7 +823,7 @@ pub mod wrap_as;
 pub use wrap_as::{
     ConvertFrom, ConvertTo, WrapAsEnv, WrapAsR6, WrapAsS3, WrapAsS4, WrapAsS7, WrapAsVctrs,
 };
-pub mod named_vector;
+pub mod named_map;
 pub mod rcall_value;
 pub use rcall_value::{RCallPart, RCallValue};
 pub mod rcow;
@@ -846,7 +846,7 @@ pub use list::{
     TryFromList,
 };
 pub use missing::{Missing, is_missing_arg};
-pub use named_vector::{AtomicElement, NamedVec, NamedVector};
+pub use named_map::{AtomicElement, NamedMap, NamedVec};
 pub use rcow::{RBorrow, RCow};
 pub use strvec::{
     ProtectedStrVec, ProtectedStrVecCowIter, ProtectedStrVecIter, StrVec, StrVecBuilder,

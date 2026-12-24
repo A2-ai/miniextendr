@@ -1029,7 +1029,7 @@ own argument types in its condition family:
 
 ```rust
 use miniextendr_api::RCondition;
-use miniextendr_api::named_vector::NamedVector;
+use miniextendr_api::named_map::NamedMap;
 use miniextendr_api::{SEXP, TryFromSexp};
 use std::collections::BTreeMap;
 
@@ -1049,7 +1049,7 @@ impl TryFromSexp for Hyperparams {
     type Error = HyperparamError;
 
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let NamedVector(map) = NamedVector::<BTreeMap<String, f64>>::try_from_sexp(sexp)
+        let NamedMap(map) = NamedMap::<BTreeMap<String, f64>>::try_from_sexp(sexp)
             .map_err(|e| HyperparamError::NotNamedNumeric { reason: e.to_string() })?;
         if let Some((param, value)) = map.iter().find(|(_, v)| **v < 0.0) {
             return Err(HyperparamError::Negative { param: param.clone(), value: *value });
@@ -1071,7 +1071,7 @@ class(e)
 e$kind       # "conversion"
 e$param      # "hyper"
 e$rust_type  # "Hyperparams"
-e$reason     # "invalid value: NamedVector requires a names attribute on the input vector"
+e$reason     # "invalid value: NamedMap requires a names attribute on the input vector"
 conditionMessage(e)
 # invalid 'hyper' argument: expected a named numeric vector (invalid value: ...)
 

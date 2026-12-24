@@ -700,7 +700,7 @@ pub fn settings_count(settings: List) -> i32 {
 
 `first_duplicate_name` skips `NA` and empty names. The conversions that would
 have to drop a value refuse a repeated name themselves: `HashMap` / `BTreeMap`
-(from a list or via `TryFromList`), `NamedVector`, `typed_list!` specs, and a
+(from a list or via `TryFromList`), `NamedMap`, `typed_list!` specs, and a
 `#[derive(TryFromList)]` struct whose field name appears twice. `NamedVec<T>`
 keeps every value and its name, repeated or not.
 
@@ -1030,7 +1030,7 @@ pub fn scaled(x: NamedVec<f64>, by: f64) -> NamedVec<f64> {
   with the names set. `sexp()` is the argument it was read from, valid for
   the call only.
 
-`NamedVector<M>` (below) reads into a map instead, which needs unique names
+`NamedMap<M>` (below) reads into a map instead, which needs unique names
 and forgets their order.
 
 ### Returning name/value pairs (`AsNamedList`, `AsNamedVector`)
@@ -1077,7 +1077,7 @@ pub fn bands() -> AsNamedList<Vec<(String, Vec<f64>)>> {
 method position, at the end of an iterator chain:
 `counts.into_iter().collect::<Vec<_>>().wrap_named_vector()`.
 
-They differ from `NamedVector<M>`, which converts a `HashMap<String, V>` or
+They differ from `NamedMap<M>`, which converts a `HashMap<String, V>` or
 `BTreeMap<String, V>` to and from a named atomic vector: a map has one value
 per name, in its own order (sorted for a `BTreeMap`, unspecified for a
 `HashMap`), and reading a vector with a repeated name into one is an error.
