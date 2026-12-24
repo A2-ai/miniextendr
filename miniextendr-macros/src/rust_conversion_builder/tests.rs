@@ -1336,6 +1336,9 @@ fn borrowed_vector_views_take_a_root_from_the_live_argument_slot() {
         "x: miniextendr_api::RCow<'a, i32>",
         "x: std::borrow::Cow<'a, [f64]>",
         "x: Cow<'a, str>",
+        "x: Option<Cow<'a, str>>",
+        "x: Nullable<std::borrow::Cow<'a, str>>",
+        "x: Missing<Option<Cow<'a, str>>>",
         "x: Vec<Cow<'a, str>>",
         "x: Vec<Option<Cow<'a, str>>>",
     ] {
@@ -1361,6 +1364,7 @@ fn static_borrowed_parameters_are_refused_at_their_lifetime() {
         "x: StrVec<'static>",
         "x: miniextendr_api::RCow<'static, f64>",
         "x: Cow<'static, str>",
+        "x: Option<Cow<'static, str>>",
         "x: Vec<Option<Cow<'static, str>>>",
         "x: &'static [i32]",
         "x: Option<&'static str>",
@@ -1372,7 +1376,12 @@ fn static_borrowed_parameters_are_refused_at_their_lifetime() {
         assert!(code.contains("cannot be `'static`"), "{code}");
         assert!(!code.contains("try_from_root"), "{code}");
     }
-    for src in ["x: Cow<'_, str>", "x: &'a [i32]", "x: Option<&str>"] {
+    for src in [
+        "x: Cow<'_, str>",
+        "x: Option<Cow<'_, str>>",
+        "x: &'a [i32]",
+        "x: Option<&str>",
+    ] {
         let code = conversion_text(&builder, src);
         assert!(!code.contains("compile_error"), "{code}");
     }

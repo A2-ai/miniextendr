@@ -70,6 +70,7 @@ These types require an exact R type match. Length must be 1.
 | `Option<bool>` | LGLSXP | `None` | `None` (it is the logical NA) | `None` |
 | `Option<Rboolean>` | LGLSXP | `None` | `None` (it is the logical NA) | `None` |
 | `Option<String>` | STRSXP | `None` | `None` | `None` |
+| `Option<Cow<str>>` | STRSXP | `None` | `None` | `None` |
 
 A plain `NA` is R's untyped missing value: a logical vector of length one
 holding `NA`, which `c(NA, 1L)` turns into `NA_integer_`. R users write `f(NA)`
@@ -391,6 +392,7 @@ the moment it sees `NULL` instead.
 | `Option<T>` with `#[derive(MatchArg)]` | `NA_character_` | `is.na(x)` | Each choice is a string |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
+| `Option<Cow<str>>` | `NA_character_` | `is.na(x)` | Borrowed or owned, it follows `Option<String>` |
 | `Option<&str>` | `NA_character_` | `is.na(x)` | **Exception** to the `Option<&T>` row below: `str` is unsized, so it cannot use the generic `Copy`-bounded blanket impl. It has a hand-written impl instead that deliberately mirrors `Option<String>`. |
 | `Option<&T>` where `T: Copy` (e.g. `Option<&i32>`, `Option<&f64>`, `Option<&bool>`) | `NULL` | `is.null(x)` | A borrowed reference has nothing to copy on `None` — there is no NA representation for "no reference" |
 | `Option<Vec<T>>` / `Option<Box<[T]>>` (any `T` with `Vec<T>: IntoR`) / `Option<[T; N]>` (any `T` with `&[T]: IntoR`) / `Option<HashMap<String, V>>` / `Option<BTreeMap<String, V>>` / `Option<HashSet<T>>` / `Option<BTreeSet<T>>` | `NULL` | `is.null(x)` | No container type has a native R NA sentinel |

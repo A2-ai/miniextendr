@@ -49,6 +49,9 @@ pub fn greet(name: Cow<'_, str>) -> String {
 }
 ```
 
+`Option<Cow<'_, str>>` borrows the same way and reads `NULL` and `NA` as `None`.
+As a return value, `None` is `NA_character_`.
+
 ### `Vec<Cow<'_, str>>`: vector, zero-copy per element
 
 ```rust
@@ -153,7 +156,7 @@ let dangling: &str;
 `TryFromSexp` conversion is unavailable for `StrVec` and `RCow`: use
 `try_from_root(root)` with a `ProtectScope` root. Generated wrappers bind their
 view to the live argument slot. `TryFromRoot` also supplies zero-copy `Cow`
-inputs, including `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>`.
+inputs, including `Option<Cow<'_, str>>`, `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>`.
 Raw `TryFromSexp` for those Cow types returns owned data, so it may safely
 outlive the source. Main-thread wrappers bind shared `&[T]` and `&str`
 parameters to the argument slot the same way. Generated wrappers also

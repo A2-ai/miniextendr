@@ -66,6 +66,21 @@ pub fn rooted_refs_describe(
     format!("{}:{scale}:{words}", describe(values, label, &text))
 }
 
+/// An optional `Cow` parameter and return: `NULL` and `NA` come back as `NA`.
+/// The borrowed argument is returned as it is, or uppercased into an owned one.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn rooted_optional_cow(text: Option<Cow<'_, str>>, upper: bool) -> Option<Cow<'_, str>> {
+    assert!(!matches!(text, Some(Cow::Owned(_))), "the wrapper borrows");
+    text.map(|text| {
+        if upper {
+            Cow::Owned(text.to_uppercase())
+        } else {
+            text
+        }
+    })
+}
+
 /// Env class whose inherent and trait methods take borrowed views.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct RootedViewHost;
@@ -194,12 +209,21 @@ pub fn rooted_uncached_strings_check(
     text: &str,
     optional: Option<&str>,
     cow: Cow<'_, str>,
+    optional_cow: Option<Cow<'_, str>>,
     strings: StrVec<'_>,
     owned: miniextendr_api::ProtectedStrVec,
 ) -> bool {
     let from_view = strings.iter().next().unwrap().unwrap();
     let from_owner = owned.as_strvec().get_str(0).unwrap();
-    let actual = [text, optional.unwrap(), &cow, from_view, from_owner];
+    let optional_cow = optional_cow.unwrap();
+    let actual = [
+        text,
+        optional.unwrap(),
+        &cow,
+        &optional_cow,
+        from_view,
+        from_owner,
+    ];
     let expected = actual.map(str::to_owned);
     unsafe { miniextendr_api::sys::R_gc() };
     for i in 0..128 {

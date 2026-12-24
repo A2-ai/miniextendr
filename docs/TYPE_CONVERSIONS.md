@@ -77,6 +77,7 @@ Use `Option<T>` to handle NA safely on both input and output.
 | `logical` | `Option<bool>` | `None` | `None` | `NA` (logical) |
 | `character` | `Option<String>` | `None` | `None` | `NA_character_` |
 | `character` | `Option<&str>` | `None` | `None` | `NA_character_` |
+| `character` | `Option<Cow<str>>` | `None` | `None` | `NA_character_` |
 
 Note: `i32` rejects `NA_integer_` (= `i32::MIN`) on input; you must use `Option<i32>` to receive integer NA.
 Note: `bool` rejects logical NA on input; use `Option<bool>` to receive logical NA.
@@ -1236,7 +1237,7 @@ a reference to R storage, including an optional value or a nested
 container.
 
 A `#[miniextendr]` parameter of one of these types (bare or path-qualified;
-`Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>` too) is bound to the C
+`Option<Cow<'_, str>>`, `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>` too) is bound to the C
 wrapper's argument slot through a `ProtectScope` that lasts until the result
 is converted, so it and every string or slice read from it cannot outlive the
 call. Functions with a view or `Cow` parameter run on R's main thread. Shared

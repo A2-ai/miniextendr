@@ -713,7 +713,7 @@ and trait shims create one scope per borrowed parameter and keep it through the
 return conversion. A native list conversion reports every invalid element
 together.
 
-A scalar `&str`, `Option<&str>` or `Cow<str>` and the `StrVec` accessors still
+A scalar `&str`, `Option<&str>`, `Cow<str>` or `Option<Cow<str>>` and the `StrVec` accessors still
 read a CHARSXP that only the ALTREP class keeps (#2086). R's deferred strings
 and miniextendr's string ALTREP classes cache their elements, so they are safe.
 

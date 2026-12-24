@@ -6770,6 +6770,7 @@ pub fn gc_stress_uncached_string_borrows() {
         <&str>::try_from_root(root).unwrap(),
         Option::<&str>::try_from_root(root).unwrap(),
         Cow::<str>::try_from_root(root).unwrap(),
+        Option::<Cow<str>>::try_from_root(root).unwrap(),
         StrVec::try_from_root(root).unwrap(),
         unsafe { ProtectedStrVec::new(root.get()) },
     ));

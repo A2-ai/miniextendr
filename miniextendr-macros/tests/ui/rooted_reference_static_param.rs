@@ -29,4 +29,9 @@ pub fn keep_words(words: Vec<Option<Cow<'static, str>>>) {
     let _ = words;
 }
 
+#[miniextendr]
+pub fn keep_optional_cow(text: Option<Cow<'static, str>>) {
+    let _ = text;
+}
+
 fn main() {}
