@@ -488,3 +488,30 @@ test_that("scoped list and text visits survive GC in nested callbacks", {
   skip_gc_stress_if_disabled()
   with_gc_torture(expect_equal(miniextendr:::gc_stress_scoped_reads(), 3))
 })
+
+test_that("borrowed edits preserve labels, encodings, aliases and missing values", {
+  latin <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+  Encoding(latin) <- "latin1"
+  x <- matrix(c(latin, "  café  ", "", NA_character_), 2L,
+              dimnames = list(c("a", "b"), c("x", "y")))
+  y <- miniextendr:::rvector_trim_scoped(x)
+  expect_identical(dimnames(y), dimnames(x))
+  expect_identical(Encoding(y[[1L]]), "latin1")
+  expect_identical(as.vector(y), c(latin, "café", "", NA_character_))
+  expect_identical(x[[2L]], "  café  ")
+  expect_identical(miniextendr:::rvector_trim_scoped(as.character(1:500)), as.character(1:500))
+  expect_identical(miniextendr:::rvector_trim_scoped(character()), character())
+  Encoding(latin) <- "bytes"
+  expect_error(miniextendr:::rvector_trim_scoped(c(latin, "ok", latin)), "1, 3")
+})
+
+test_that("scoped edits protect borrowed elements across nested GC", {
+  run <- function() {
+    out <- miniextendr:::gc_stress_scoped_edits()
+    gc()
+    expect_identical(out, lapply(c(" é0 ", "é1", " é2 ", "é3"), c, NA_character_))
+  }
+  run()
+  skip_gc_stress_if_disabled()
+  with_gc_torture(run())
+})

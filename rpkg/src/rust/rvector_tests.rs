@@ -260,3 +260,11 @@ pub fn rvector_scan_retained(x: RVector<Option<RString>>) -> Result<usize, SexpE
     }
     Ok(count)
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_trim_scoped(
+    mut x: RVector<Option<RString>>,
+) -> Result<RVector<Option<RString>>, SexpError> {
+    x.try_update_with(|s| Ok(s.map(|s| s.trim().into())))?;
+    Ok(x)
+}

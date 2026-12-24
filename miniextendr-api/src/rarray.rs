@@ -625,6 +625,34 @@ impl<T: RNativeType + RVectorElement, const N: usize> RArray<T, N> {
     }
 }
 
+macro_rules! scoped_array_edit {
+    ($t:ty, $view:ty, $replacement:ty) => {
+        impl<const N: usize> RArray<$t, N> {
+            /// Borrow and edit in column-major order, preserving shape and labels.
+            /// See the corresponding `RVector::try_update_with` for replacement rules.
+            pub fn try_update_with(
+                &mut self,
+                edit: impl for<'a> FnMut($view) -> Result<$replacement, SexpError>,
+            ) -> Result<(), SexpError> {
+                self.values.try_update_with(edit)
+            }
+        }
+    };
+}
+scoped_array_edit!(String, &'a str, std::borrow::Cow<'a, str>);
+scoped_array_edit!(crate::RString, &'a str, std::borrow::Cow<'a, str>);
+scoped_array_edit!(
+    Option<String>,
+    Option<&'a str>,
+    Option<std::borrow::Cow<'a, str>>
+);
+scoped_array_edit!(
+    Option<crate::RString>,
+    Option<&'a str>,
+    Option<std::borrow::Cow<'a, str>>
+);
+scoped_array_edit!(crate::RObject, crate::Root<'a>, Option<crate::RObject>);
+
 impl<T: RVectorElement, const N: usize> RArray<T, N> {
     /// Replace decoded values in column-major order, preserving shape and
     /// labels. See [`RVector::update`].

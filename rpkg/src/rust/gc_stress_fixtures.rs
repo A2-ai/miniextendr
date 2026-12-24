@@ -7977,3 +7977,29 @@ pub fn gc_stress_scoped_reads() -> Result<usize, miniextendr_api::SexpError> {
     })?;
     Ok(count)
 }
+
+/// Keep the current list child and text live through reentrant GC during edits.
+#[miniextendr(noexport)]
+pub fn gc_stress_scoped_edits()
+-> Result<miniextendr_api::RVector<miniextendr_api::RObject>, miniextendr_api::SexpError> {
+    use miniextendr_api::{RObject, RVector, TryFromSexp};
+    let mut list = RVector::try_from_fn(4, |i| {
+        let text = RVector::try_from_iter([Some(format!(" é{i} ")), None])?;
+        RObject::try_from_sexp(text.as_sexp())
+    })?;
+    let mut keep = false;
+    list.try_update_with(|child| {
+        unsafe { miniextendr_api::sys::R_gc() };
+        keep = !keep;
+        if keep {
+            return Ok(None);
+        }
+        let mut text = RVector::<Option<String>>::try_from_sexp(child.get())?;
+        text.try_update_with(|s| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            Ok(s.map(|s| s.trim().into()))
+        })?;
+        RObject::try_from_sexp(text.as_sexp()).map(Some)
+    })?;
+    Ok(list)
+}

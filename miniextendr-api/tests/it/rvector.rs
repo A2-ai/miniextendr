@@ -2001,3 +2001,131 @@ fn scoped_visits_decode_only_the_requested_prefix_and_release_on_exit() {
         assert_eq!(i, 4);
     });
 }
+
+#[test]
+fn scoped_edits_reuse_whole_text_but_encode_substrings_literals_and_owned_text() {
+    use miniextendr_api::RString;
+    r_test_utils::with_r_thread(|| {
+        let input = r(
+            "matrix(c(iconv('caf\\u00e9', from='UTF-8', to='latin1', mark=TRUE), 'prefix', 'cat', ' new ', 'drop', NA_character_), nrow=2)",
+        );
+        let mut matrix = RMatrix::<Option<RString>>::try_from_sexp(input.get()).unwrap();
+        matrix
+            .try_update_with(|s| {
+                Ok(match s {
+                    Some("prefix") => s.map(|s| s[..3].into()),
+                    Some("cat") => Some("dog".into()),
+                    Some(" new ") => Some("NEW".to_owned().into()),
+                    Some("drop") => None,
+                    None => Some("".into()),
+                    other => other.map(Into::into),
+                })
+            })
+            .unwrap();
+        let dst = matrix.as_sexp();
+        assert_ne!(dst, input.get());
+        assert_eq!(dst.string_elt(0), input.get().string_elt(0));
+        assert_eq!(dst.get_dim(), input.get().get_dim());
+        let text = RVector::<Option<String>>::try_from_sexp(dst).unwrap();
+        assert_eq!(
+            text.try_to_vec().unwrap(),
+            [
+                Some("café"),
+                Some("pre"),
+                Some("dog"),
+                Some("NEW"),
+                None,
+                Some("")
+            ]
+            .map(|s| s.map(str::to_owned))
+        );
+        assert!(input.get().string_elt(5).is_na_string());
+    });
+}
+
+#[test]
+fn scoped_edit_batches_failures_without_publishing_a_partial_result() {
+    r_test_utils::with_r_thread(|| {
+        let input = r("c('ok', NA_character_, 'reject', 'nul', 'last')");
+        let mut words = RVector::<String>::try_from_sexp(input.get()).unwrap();
+        let mut seen = Vec::new();
+        let err = words
+            .try_update_with(|s| {
+                seen.push(s.to_owned());
+                match s {
+                    "reject" => Err("rejected".into()),
+                    "nul" => Ok("bad\0text".into()),
+                    _ => Ok(s.to_uppercase().into()),
+                }
+            })
+            .unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("expected a single diagnostic")
+        };
+        assert_eq!(index, [2, 3, 4]);
+        assert_eq!(seen, ["ok", "reject", "nul", "last"]);
+        assert_eq!(words.as_sexp(), input.get());
+        assert_eq!(words.get(0).unwrap(), "ok");
+    });
+}
+
+#[test]
+fn scoped_edits_keep_uncached_children_alive_and_distinguish_null_from_keep() {
+    use miniextendr_api::{RString, TryFromRoot};
+    r_test_utils::with_r_thread(|| {
+        let mut text =
+            RVector::<RString>::try_from_sexp(crate::rooted_strings::TransientStrings.into_sexp())
+                .unwrap();
+        let mut observed = String::new();
+        text.try_update_with(|s| {
+            observed.push_str(s);
+            unsafe { sys::R_gc() };
+            Ok(s.into())
+        })
+        .unwrap();
+        assert_eq!(&*text.get(0).unwrap(), observed);
+        let mut items =
+            RVector::<RObject>::try_from_sexp(crate::rooted_lists::TransientList.into_sexp())
+                .unwrap();
+        let alias = items.clone();
+        items
+            .try_update_with(|child| {
+                let pair = <&[i32]>::try_from_root(child)?;
+                unsafe { sys::R_gc() };
+                match pair[0] {
+                    0 => RObject::try_from_sexp(SEXP::nil()).map(Some),
+                    2 => RObject::try_from_sexp(42_i32.into_sexp()).map(Some),
+                    _ => Ok(None),
+                }
+            })
+            .unwrap();
+        unsafe { sys::R_gc() };
+        assert!(items.get(0).unwrap().is_null());
+        assert!(!alias.get(0).unwrap().is_null());
+        for (i, expected) in [(1, vec![1, 11]), (2, vec![42]), (3, vec![3, 13])] {
+            assert_eq!(
+                items
+                    .get(i)
+                    .unwrap()
+                    .vector::<i32>()
+                    .unwrap()
+                    .try_to_vec()
+                    .unwrap(),
+                expected
+            );
+        }
+        let original = items.clone();
+        let result = items.try_update_with(|child| {
+            if child.get().is_nil() {
+                Ok(None)
+            } else {
+                Err("bad child".into())
+            }
+        });
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected batched list errors")
+        };
+        assert_eq!(index, [2, 3, 4]);
+        assert_eq!(items.as_sexp(), original.as_sexp());
+    });
+}
