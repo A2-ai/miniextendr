@@ -44,3 +44,16 @@ test_that("the element check refuses in every shape, with its own classes", {
   # The check runs before the vector is read: an empty refused vector errors.
   expect_error(celsius_mean(fahrenheit(numeric())), class = "temperature_unit_error")
 })
+
+test_that("an optional element over SEXP checks a plain NA", {
+  for (f in list(optional_labels, has_labels)) {
+    for (x in list(NA, NA_real_, 1)) {
+      expect_error(f(x), "expected a character vector", class = "labels_error")
+    }
+  }
+  expect_identical(optional_labels(c("a", "b")), 2L)
+  expect_identical(optional_labels(NA_character_), 1L)
+  expect_identical(optional_labels(NULL), -1L)
+  expect_true(has_labels("a"))
+  expect_false(has_labels(NULL))
+})

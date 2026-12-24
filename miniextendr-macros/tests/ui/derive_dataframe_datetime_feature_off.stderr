@@ -19,7 +19,7 @@ error[E0277]: the trait bound `Vec<Timestamp>: IntoR` is not satisfied
              Vec<(A, B, C, D, E, F, G)>
            and $N others
 
-error[E0277]: this `Vec` or `Option` of `Timestamp` has no conversion from R
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Timestamp` has no conversion from R
   --> tests/ui/derive_dataframe_datetime_feature_off.rs:15:9
    |
 15 |     at: jiff::Timestamp,
@@ -30,7 +30,8 @@ help: the trait `TryFromSexpElement` is not implemented for `Timestamp`
    |
  9 |     pub struct Timestamp;
    |     ^^^^^^^^^^^^^^^^^^^^
-   = note: `Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
    = help: the following other types implement trait `TryFromSexp`:
              Vec<&RLogical>
              Vec<&Rcomplex>

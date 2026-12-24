@@ -778,3 +778,120 @@ fn hand_written_element_check_refuses_in_every_shape() {
 }
 
 // endregion
+
+// region: a plain `NA` that the inner type reads as a value (#2879)
+
+/// How many times [`refuse_any`] ran.
+static REFUSALS: AtomicUsize = AtomicUsize::new(0);
+
+fn refuse_any(_: SEXP) -> Result<(), RError> {
+    REFUSALS.fetch_add(1, Ordering::Relaxed);
+    Err(RError::new("custom refusal"))
+}
+
+#[derive(miniextendr_api::TryFromSexp)]
+#[try_from_sexp(validate = refuse_any)]
+struct RawValue(SEXP);
+
+#[derive(miniextendr_api::TryFromSexp)]
+#[try_from_sexp(validate = refuse_any)]
+struct Flags(#[allow(dead_code)] Vec<Option<bool>>);
+
+#[derive(miniextendr_api::TryFromSexp)]
+#[try_from_sexp(validate = refuse_any)]
+struct Numbers(#[allow(dead_code)] miniextendr_api::AsNumericVec);
+
+#[derive(miniextendr_api::TryFromSexp)]
+#[try_from_sexp(validate = refuse_any)]
+struct Number(#[allow(dead_code)] f64);
+
+/// The element trait written by hand over `SEXP`.
+struct HandWritten(#[allow(dead_code)] SEXP);
+
+impl TryFromSexpElement for HandWritten {
+    type Inner = SEXP;
+
+    fn from_inner(inner: SEXP) -> Self {
+        HandWritten(inner)
+    }
+
+    fn check_sexp(sexp: SEXP) -> Result<(), SexpError> {
+        Ok(refuse_any(sexp)?)
+    }
+}
+
+impl TryFromSexp for HandWritten {
+    type Error = SexpError;
+
+    crate::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
+        Self::check_sexp(sexp)?;
+        SEXP::try_from_sexp(sexp).map(Self::from_inner)
+    }
+}
+
+/// `src` converted to `Option<T>` and to `Nullable<T>`, checked and
+/// unchecked: each gives `expected` (whether it is `Some`, or the refusal)
+/// after `checks` runs of the check.
+#[track_caller]
+fn assert_optional<T>(src: &str, expected: Result<bool, &str>, checks: usize)
+where
+    Option<T>: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
+    miniextendr_api::Nullable<T>:
+        TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
+{
+    let value = r_str!(src).expect("R source should evaluate");
+    let input = unsafe { OwnedProtect::new(value) };
+    let sexp = input.get();
+    let assert_read = |shape: &str, read: &dyn Fn() -> Result<bool, SexpError>| {
+        let before = REFUSALS.load(Ordering::Relaxed);
+        let read = read().map_err(|e| e.r_reason(false).to_string());
+        let ran = REFUSALS.load(Ordering::Relaxed) - before;
+        let ty = std::any::type_name::<T>();
+        assert_eq!(
+            (read.as_ref().copied().map_err(String::as_str), ran),
+            (expected, checks),
+            "{shape} of {ty} from {src}"
+        );
+    };
+    assert_read("Option", &|| {
+        <Option<T>>::try_from_sexp(sexp).map(|v| v.is_some())
+    });
+    assert_read("Option, unchecked", &|| {
+        unsafe { <Option<T>>::try_from_sexp_unchecked(sexp) }.map(|v| v.is_some())
+    });
+    assert_read("Nullable", &|| {
+        <miniextendr_api::Nullable<T>>::try_from_sexp(sexp).map(|v| v.0.is_some())
+    });
+    assert_read("Nullable, unchecked", &|| {
+        unsafe { <miniextendr_api::Nullable<T>>::try_from_sexp_unchecked(sexp) }
+            .map(|v| v.0.is_some())
+    });
+}
+
+/// An optional newtype skips its check only when it reads as `None`. A plain
+/// `NA` that the inner type reads as a value is checked, once.
+#[test]
+fn optional_checks_a_plain_na_read_as_a_value() {
+    r_test_utils::with_r_thread(|| {
+        let refused = Err("custom refusal");
+        assert_optional::<RawValue>("NA", refused, 1);
+        assert_optional::<Flags>("NA", refused, 1);
+        assert_optional::<Numbers>("NA", refused, 1);
+        assert_optional::<HandWritten>("NA", refused, 1);
+        // A scalar inner type reads it as `None`.
+        assert_optional::<Number>("NA", Ok(false), 0);
+
+        assert_optional::<RawValue>("NULL", Ok(false), 0);
+        assert_optional::<Flags>("NULL", Ok(false), 0);
+        assert_optional::<Numbers>("NULL", Ok(false), 0);
+        assert_optional::<HandWritten>("NULL", Ok(false), 0);
+        assert_optional::<Number>("NULL", Ok(false), 0);
+
+        // Any other value is still checked once.
+        assert_optional::<HandWritten>("'a'", refused, 1);
+        assert_optional::<Number>("1", refused, 1);
+    });
+}
+
+// endregion

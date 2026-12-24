@@ -87,52 +87,77 @@ impl<T: IntoR> IntoR for Nullable<T> {
 
 // region: TryFromSexp
 
+/// `Option<Self>: TryFromSexp`, with `Self` as the bound's self type.
+///
+/// Implemented for every `T` whose `Option<T>` converts from R; there is
+/// nothing to implement by hand. It bounds the `TryFromSexp` impl of
+/// [`Nullable<T>`]. With `Option<T>: TryFromSexp` as that bound, a `T` that
+/// has no optional conversion failed with a recursion overflow (E0275)
+/// instead of an error that names `T` (#2880).
+pub trait NullableInner: Sized {
+    /// `Option<Self>`, which [`Nullable<Self>`](Nullable) reads as.
+    type Read: TryFromSexp + Into<Option<Self>>;
+    /// The optional value as [`Read`](Self::Read).
+    fn as_read(value: &Nullable<Self>) -> &Self::Read;
+}
+
+impl<I> NullableInner for I
+where
+    Option<I>: TryFromSexp,
+{
+    type Read = Option<I>;
+    #[inline]
+    fn as_read(value: &Nullable<Self>) -> &Self::Read {
+        &value.0
+    }
+}
+
 /// Reads as `Option<T>` does: `NULL` and `NA` are `None` (#2270).
 impl<T> TryFromSexp for Nullable<T>
 where
-    Option<T>: TryFromSexp,
+    T: NullableInner,
 {
-    crate::from_r::forward_access!(Option<T>);
-    const NATIVE_BORROW: Option<NativeBorrow> = <Option<T> as TryFromSexp>::NATIVE_BORROW;
-    const CHARACTER_ONLY: bool = <Option<T> as TryFromSexp>::CHARACTER_ONLY;
-    const R_EXPECTATION: Option<&'static str> = <Option<T> as TryFromSexp>::R_EXPECTATION;
+    crate::from_r::forward_access!(T::Read);
+    const NATIVE_BORROW: Option<NativeBorrow> = <T::Read as TryFromSexp>::NATIVE_BORROW;
+    const CHARACTER_ONLY: bool = <T::Read as TryFromSexp>::CHARACTER_ONLY;
+    const R_EXPECTATION: Option<&'static str> = <T::Read as TryFromSexp>::R_EXPECTATION;
 
-    type Error = <Option<T> as TryFromSexp>::Error;
+    type Error = <T::Read as TryFromSexp>::Error;
 
     #[inline]
     unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe { <Option<T> as TryFromSexp>::__mx_read(sexp) }.map(Self)
+        unsafe { <T::Read as TryFromSexp>::__mx_read(sexp) }.map(|v| Self(v.into()))
     }
 
     #[inline]
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        unsafe { <Option<T> as TryFromSexp>::try_from_sexp_unchecked(sexp) }.map(Self)
+        unsafe { <T::Read as TryFromSexp>::try_from_sexp_unchecked(sexp) }.map(|v| Self(v.into()))
     }
 
     #[inline]
     unsafe fn __mx_try_from_rooted(root: crate::Root<'_>) -> Result<Self, Self::Error> {
-        unsafe { <Option<T> as TryFromSexp>::__mx_try_from_rooted(root) }.map(Self)
+        unsafe { <T::Read as TryFromSexp>::__mx_try_from_rooted(root) }.map(|v| Self(v.into()))
     }
 
     unsafe fn __mx_prepare<'call>(root: crate::Root<'call>) -> Prepared<'call, Self>
     where
         Self: 'call,
     {
-        unsafe { <Option<T> as TryFromSexp>::__mx_prepare(root) }.map(Self, |e| e)
+        unsafe { <T::Read as TryFromSexp>::__mx_prepare(root) }.map(|v| Self(v.into()), |e| e)
     }
 
     unsafe fn __mx_materialize(sexp: SEXP, arms: Arms) -> Result<Self, Self::Error> {
-        unsafe { <Option<T> as TryFromSexp>::__mx_materialize(sexp, arms) }.map(Self)
+        unsafe { <T::Read as TryFromSexp>::__mx_materialize(sexp, arms) }.map(|v| Self(v.into()))
     }
 
     #[inline]
     fn __mx_has_na(&self) -> bool {
-        self.0.__mx_has_na()
+        T::as_read(self).__mx_has_na()
     }
 
     #[inline]
     fn __mx_input_has_na(&self, input: SEXP) -> bool {
-        self.0.__mx_input_has_na(input)
+        T::as_read(self).__mx_input_has_na(input)
     }
 }
 // endregion
