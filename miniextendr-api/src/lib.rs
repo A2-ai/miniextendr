@@ -365,6 +365,7 @@ pub use altrep_data::{
     IterState,
     IterStringData,
     Logical,
+    NullableIteratorItem,
     Sortedness,
     // Sparse iterator-backed ALTREP types (compute-on-access)
     SparseIterComplexData,
