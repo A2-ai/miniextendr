@@ -2273,11 +2273,22 @@ methods to the inner adaptor — see the wrapper walkthrough in
 `into_altrep_data_exact()` constructor uses `ExactSizeIterator::len()`;
 `into_altrep_data(n)` declares a finite prefix without consuming the source.
 `AltrepIteratorItem` selects the data family for `i32`, `f64`, `u8`,
-`Rcomplex`, `RLogical`, `bool` and `String`. `Option<T>` also works when
-`T: IsNA + AltrepIteratorItem`: missing items become `T::R_NA` lazily. This
-includes integer, real, native logical and complex items, and excludes raw bytes.
-Local element types can select
-an existing coercing adapter or their own data adapter by implementing that trait.
+`Rcomplex`, `RLogical`, `bool` and `String`. For `Option<T>`,
+`NullableIteratorItem::Slot` selects storage before the first read:
+
+- `Option<i32>` always uses doubles. A one-pass source cannot be scanned for
+  `Some(i32::MIN)` in advance. Doubles represent every `i32` exactly and keep
+  that value distinct from `None` (`NA_real_`). Plain `i32` still uses R
+  integer storage, where `i32::MIN` means `NA_integer_`.
+- `Option<bool>` uses `RLogical` for `FALSE`, `TRUE` and `NA`.
+- `Option<f64>`, `Option<RLogical>` and `Option<Rcomplex>` use their native
+  NA sentinels. Raw bytes have no missing slot.
+
+Local types can implement `AltrepIteratorItem` for their own data adapter.
+For nullable items, implement `NullableIteratorItem` on the inner type and
+choose a slot with an infallible `From` conversion. A native type implementing
+`IsNA` and `AltrepIteratorItem` can use `type Slot = Self` if its sentinel
+already means missing.
 Because the item type picks the family, integer literals need a suffix
 (`0..20i32`).
 
