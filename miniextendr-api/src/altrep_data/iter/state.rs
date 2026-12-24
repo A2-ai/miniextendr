@@ -69,7 +69,8 @@ where
         Self {
             len,
             iter: RefCell::new(Some(iter)),
-            cache: RefCell::new(Vec::with_capacity(len.min(1024))),
+            // A length query alone must not allocate a prefix.
+            cache: RefCell::new(Vec::new()),
             materialized: OnceLock::new(),
         }
     }
@@ -122,14 +123,20 @@ where
         // Fill cache up to and including index i. A source that ends early is
         // dropped at once: a non-fused iterator could otherwise yield again on
         // a later call, giving an index that read as missing a value.
-        while cache.len() <= i {
-            match iter_opt.as_mut()?.next() {
-                Some(value) => cache.push(value),
-                None => {
-                    iter_opt.take();
-                    return None;
-                }
+        // Sequential Elt calls need only next(). For a jump, let Vec use
+        // the bounded iterator's size hint, never the whole source length.
+        let needed = i + 1 - cache.len();
+        let iter = iter_opt.as_mut()?;
+        if needed == 1 {
+            if let Some(value) = iter.next() {
+                cache.push(value);
             }
+        } else {
+            cache.extend(iter.take(needed));
+        }
+        if cache.len() <= i {
+            iter_opt.take();
+            return None;
         }
 
         let value = cache[i];
@@ -180,13 +187,9 @@ where
 
         let mut cache = self.cache.borrow_mut();
         let mut iter_opt = self.iter.borrow_mut();
-        if let Some(mut iter) = iter_opt.take() {
-            while cache.len() < self.len {
-                let Some(value) = iter.next() else {
-                    break;
-                };
-                cache.push(value);
-            }
+        if let Some(iter) = iter_opt.take() {
+            let remaining = self.len - cache.len();
+            cache.extend(iter.take(remaining));
         }
         if cache.len() != self.len {
             return Err(cache.len());
