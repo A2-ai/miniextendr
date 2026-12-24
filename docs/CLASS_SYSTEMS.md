@@ -1085,8 +1085,7 @@ r@length         # 10 (length preserved)
 
 The constructor is decided for the Rust type, across all its impl blocks:
 
-1. The method marked `#[miniextendr(<system>(constructor))]`
-   (`r6(constructor)`, `s7(constructor)`, ...).
+1. The method marked `#[miniextendr(constructor)]`, in any class system.
 2. Otherwise a receiver-less method named `new` that returns `Self` or
    `ExternalPtr<Self>`. If `new` builds its own pointer, the generated wrapper
    passes that pointer directly to R. A vctrs `new` returns the vector payload.
@@ -1115,7 +1114,7 @@ Every other receiver-less method returning `Self`, such as a `from_file`
 factory next to a `new`, is a static method. A type that has several such
 methods and no declared constructor is refused, at compile time when they are
 in one impl block and when the wrapper writer runs when they are in several.
-The error lists them: mark one with `<system>(constructor)` or name it `new`,
+The error lists them: mark one with `#[miniextendr(constructor)]` or name it `new`,
 and the others stay static methods.
 
 #### A class without a constructor
@@ -1235,9 +1234,9 @@ with_step(p, "x")   # Error: this `Pipeline` object was consumed ...
 
 `self: Self` is the same as `self`. `self: Box<Self>` / `Rc<Self>` and the
 other smart-pointer receivers are rejected (the handle stores the value
-itself). The former `#[miniextendr(constructor)]` escape hatch on a `self`
-method is an error: a constructor has no receiver. The R6 finalizer is never
-inferred from a `self` receiver any more; mark it with `r6(finalize)`.
+itself). `#[miniextendr(constructor)]` on a `self` method is an error: a
+constructor has no receiver. The R6 finalizer is never inferred from a `self`
+receiver; mark it with `r6(finalize)`.
 
 Fallible in-place steps, `&mut self -> Result<&mut Self, E>` and
 `-> Option<&mut Self>`, are recognised alongside `&mut self -> &mut Self`:

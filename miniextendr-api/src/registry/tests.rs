@@ -3316,7 +3316,7 @@ fn candidates_in_two_blocks_without_a_declared_constructor_are_refused() {
         ),
         "{msg}"
     );
-    assert!(msg.contains("`#[miniextendr(env(constructor))]`"), "{msg}");
+    assert!(msg.contains("`#[miniextendr(constructor)]`"), "{msg}");
     // The candidates are the only problem reported.
     assert_eq!(msg.lines().count(), 1, "{msg}");
 }

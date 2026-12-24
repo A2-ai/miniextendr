@@ -612,9 +612,11 @@ fn collect_doc_links(item: &Item, data: &mut FileData) {
         for impl_item in &item_impl.items {
             if let syn::ImplItem::Fn(method) = impl_item
                 && !doc_links::has_tag(&method.attrs, "noRd")
-                && !parse_miniextendr_impl_attrs(&method.attrs).omit_doc_comment
             {
-                data.doc_links.collect(&method.attrs, true);
+                let flags = parse_miniextendr_impl_attrs(&method.attrs);
+                if !flags.skip && !flags.omit_doc_comment {
+                    data.doc_links.collect(&method.attrs, true);
+                }
             }
         }
     }
@@ -717,6 +719,21 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                         }
                     }
 
+                    // The methods that get an R wrapper: the per-method rules
+                    // don't hold a skipped one to anything.
+                    let wrapped_methods: Vec<&syn::ImplItemFn> = item_impl
+                        .items
+                        .iter()
+                        .filter_map(|impl_item| match impl_item {
+                            syn::ImplItem::Fn(method)
+                                if !parse_miniextendr_impl_attrs(&method.attrs).skip =>
+                            {
+                                Some(method)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+
                     match impl_type_name(&item_impl.self_ty) {
                         Some(type_name) => {
                             if let Some((_, trait_path, _)) = &item_impl.trait_ {
@@ -754,24 +771,20 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                                 // Collect method names for per-method rules (e.g. MXL111, MXL120)
                                 let methods =
                                     data.impl_methods.entry(type_name.clone()).or_default();
-                                for impl_item in &item_impl.items {
-                                    if let syn::ImplItem::Fn(method) = impl_item {
-                                        let method_name = method.sig.ident.to_string();
-                                        let method_line = method.sig.ident.span().start().line;
-                                        let return_type_str =
-                                            extract_return_type_str(&method.sig.output);
-                                        let receiver_kind = detect_receiver_kind(&method.sig);
-                                        let has_constructor_attr =
-                                            has_constructor_attr(&method.attrs);
-                                        methods.push(ImplMethodEntry {
-                                            method_name,
-                                            line: method_line,
-                                            class_system: class_system.clone(),
-                                            return_type_str,
-                                            receiver_kind,
-                                            has_constructor_attr,
-                                        });
-                                    }
+                                for method in &wrapped_methods {
+                                    methods.push(ImplMethodEntry {
+                                        method_name: method.sig.ident.to_string(),
+                                        line: method.sig.ident.span().start().line,
+                                        class_system: class_system.clone(),
+                                        return_type_str: extract_return_type_str(
+                                            &method.sig.output,
+                                        ),
+                                        receiver_kind: detect_receiver_kind(&method.sig),
+                                        has_constructor_attr: parse_miniextendr_impl_attrs(
+                                            &method.attrs,
+                                        )
+                                        .constructor,
+                                    });
                                 }
 
                                 // Track export control
@@ -784,22 +797,16 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                             }
 
                             // Track parameter names for all methods in the impl block (MXL110)
-                            for impl_item in &item_impl.items {
-                                if let syn::ImplItem::Fn(method) = impl_item {
-                                    let method_name = method.sig.ident.to_string();
-                                    let key = format!("{}::{}", type_name, method_name);
-                                    let params = extract_param_names(&method.sig);
-                                    if !params.is_empty() {
-                                        data.fn_param_names.insert(key, params);
-                                    }
+                            for method in &wrapped_methods {
+                                let key = format!("{}::{}", type_name, method.sig.ident);
+                                let params = extract_param_names(&method.sig);
+                                if !params.is_empty() {
+                                    data.fn_param_names.insert(key, params);
                                 }
                             }
 
                             // The types its methods return (MXL121)
-                            for impl_item in &item_impl.items {
-                                let syn::ImplItem::Fn(method) = impl_item else {
-                                    continue;
-                                };
+                            for method in &wrapped_methods {
                                 let syn::ReturnType::Type(_, ty) = &method.sig.output else {
                                     continue;
                                 };
@@ -1203,32 +1210,6 @@ fn self_handle_ty(ty: &syn::Type) -> Option<&'static str> {
             matches!(arg, syn::GenericArgument::Type(syn::Type::Path(tp)) if tp.path.is_ident("Self"))
         })
         .then_some(name)
-}
-
-/// Returns true when the attribute list contains `#[miniextendr(constructor)]` or
-/// `#[miniextendr(r6(constructor))]` / `#[miniextendr(s3(constructor))]` etc.
-fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
-    for attr in attrs {
-        if attr
-            .path()
-            .segments
-            .last()
-            .is_none_or(|seg| seg.ident != "miniextendr")
-        {
-            continue;
-        }
-        if let syn::Meta::List(meta_list) = &attr.meta {
-            let tokens = meta_list.tokens.to_string();
-            // Accept both `constructor` at top level and inside `r6(...)`, `s3(...)`, etc.
-            if tokens
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|t| t == "constructor")
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // endregion

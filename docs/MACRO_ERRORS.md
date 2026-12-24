@@ -37,7 +37,7 @@ written.
 |------|-------------|-----|
 | **MXL106** | Non-`pub` function carries a `/// @export` tag | Make it `pub fn`, or drop the tag to keep it private |
 | **MXL111** | `s4_*` instance method on `#[miniextendr(s4)]` impl | Drop the `s4_` prefix — codegen auto-prepends it (you'd get `s4_s4_*`) |
-| **MXL121** | R code can never create the type: no impl block of it has a constructor, no `#[miniextendr]` function or method returns it (`T`, `Self`, `ExternalPtr<T>`, bare or in `Result` / `Option`), and the crate builds no `ExternalPtr<T>` itself (`ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`, also of a local bound earlier in the same function by `let x = T { .. }` or `let x: T = ..`, or `ExternalPtr<T>` written as a type or turbofish anywhere outside a parameter, as in a wrapper whose hand-written `IntoR` builds the pointer); vctrs classes are skipped | Mark a constructor with `#[miniextendr(<system>(constructor))]`, or add a `#[miniextendr]` function returning the type. A factory the lint cannot see (one returning a bare `SEXP` without naming `ExternalPtr<T>`, or `ExternalPtr::new(value)` of a value from a call whose type isn't written, as in `let record = make_record(inner); ExternalPtr::new(record)`, or code inside a macro call such as `vec![..]`) is the case for `let value: T = ...` or `// mxl::allow(MXL121)` on the impl |
+| **MXL121** | R code can never create the type: no impl block of it has a constructor, no `#[miniextendr]` function or method returns it (`T`, `Self`, `ExternalPtr<T>`, bare or in `Result` / `Option`), and the crate builds no `ExternalPtr<T>` itself (`ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`, also of a local bound earlier in the same function by `let x = T { .. }` or `let x: T = ..`, or `ExternalPtr<T>` written as a type or turbofish anywhere outside a parameter, as in a wrapper whose hand-written `IntoR` builds the pointer); vctrs classes are skipped | Mark a constructor with `#[miniextendr(constructor)]`, or add a `#[miniextendr]` function returning the type. A factory the lint cannot see (one returning a bare `SEXP` without naming `ExternalPtr<T>`, or `ExternalPtr::new(value)` of a value from a call whose type isn't written, as in `let record = make_record(inner); ExternalPtr::new(record)`, or code inside a macro call such as `vec![..]`) is the case for `let value: T = ...` or `// mxl::allow(MXL121)` on the impl |
 
 ### Warnings (P1: important)
 
@@ -348,7 +348,7 @@ A shared view also declares its access mode. See
 
 ### "takes `self` and is marked `constructor`"
 
-`#[miniextendr(<system>(constructor))]` describes a receiverless `fn new(...) ->
+`#[miniextendr(constructor)]` describes a receiverless `fn new(...) ->
 Self`. A consuming builder step needs no marker: `fn step(self, ...) -> Self`
 writes its result back into the same R object, `-> Result<Self, E>` /
 `Option<Self>` run on a clone and overwrite on success (the type must be
@@ -357,7 +357,7 @@ writes its result back into the same R object, `-> Result<Self, E>` /
 
 ### "`MyType` has several methods that could be its constructor, and none is declared"
 
-Without a declared constructor (`#[miniextendr(<system>(constructor))]`, or a
+Without a declared constructor (`#[miniextendr(constructor)]`, or a
 receiver-less `new` returning `Self` or `ExternalPtr<Self>`), a type's one
 receiver-less method returning bare `Self` is its constructor
 ([Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)). With several,
@@ -368,7 +368,7 @@ error naming each with its block when they are in several.
 ```rust
 #[miniextendr(r6)]
 impl Shape {
-    #[miniextendr(r6(constructor))]   // Shape$new(radius), and Shape$circle(radius); `square` stays Shape$square(side)
+    #[miniextendr(constructor)]   // Shape$new(radius), and Shape$circle(radius); `square` stays Shape$square(side)
     pub fn circle(radius: f64) -> Self { /* ... */ }
     pub fn square(side: f64) -> Self { /* ... */ }
 }
@@ -377,7 +377,7 @@ impl Shape {
 Mark one, or name it `new`: the others stay static methods. A marked method
 keeps its own name as a static method too.
 
-### "`a` and `b` are both marked `#[miniextendr(<system>(constructor))]`; a class has one constructor"
+### "`a` and `b` are both marked `#[miniextendr(constructor)]`; a class has one constructor"
 
 Drop the marker from one; it becomes a static method.
 
@@ -391,7 +391,7 @@ leave `MyType$new` `NULL` (R's "attempt to apply non-function"), and S4 and
 vctrs define no `MyType()` or `new_mytype()` (#2069). Call a factory instead:
 a static method returning `Result<Self, E>` or `Option<Self>`, or another
 function returning the type. To give the type a constructor, name one method
-`new` or mark it `#[miniextendr(<system>(constructor))]`
+`new` or mark it `#[miniextendr(constructor)]`
 ([Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)). When nothing
 returns the type at all and the crate builds no `ExternalPtr` of it, the build
 warns with MXL121.

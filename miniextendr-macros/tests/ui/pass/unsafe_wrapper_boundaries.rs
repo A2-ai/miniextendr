@@ -78,7 +78,7 @@ unsafe impl Trusted for Host {
 pub struct EnvHost;
 #[miniextendr(env, noexport)]
 impl EnvHost {
-    #[miniextendr(env(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     // A safe ABI-qualified method is an ordinary safe call.
     pub extern "C" fn c_abi(&self) -> i32 { 2 }
@@ -88,7 +88,7 @@ impl EnvHost {
 pub struct R6Host;
 #[miniextendr(r6, noexport)]
 impl R6Host {
-    #[miniextendr(r6(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn safe(&self) -> i32 { 2 }
 }
@@ -97,7 +97,7 @@ impl R6Host {
 pub struct S3Host;
 #[miniextendr(s3, noexport)]
 impl S3Host {
-    #[miniextendr(s3(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn s3_safe(&self) -> i32 { 2 }
 }
@@ -106,7 +106,7 @@ impl S3Host {
 pub struct S4Host;
 #[miniextendr(s4, noexport)]
 impl S4Host {
-    #[miniextendr(s4(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn s4_host_safe(&self) -> i32 { 2 }
 }
@@ -115,7 +115,7 @@ impl S4Host {
 pub struct S7Host;
 #[miniextendr(s7, noexport)]
 impl S7Host {
-    #[miniextendr(s7(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn s7_safe(&self) -> i32 { 2 }
 }

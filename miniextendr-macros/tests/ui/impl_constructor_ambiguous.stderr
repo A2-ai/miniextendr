@@ -9,7 +9,7 @@ help: the trait `ClassConstructor<_>` is not implemented for `Shape`
    |
 11 | pub struct Shape {
    | ^^^^^^^^^^^^^^^^
-   = note: mark the constructor with the class system's `constructor` option, e.g. `#[miniextendr(r6(constructor))]`, or name it `new`; the other methods stay static factory methods
+   = note: mark the constructor with `#[miniextendr(constructor)]`, or name it `new`; the other methods stay static factory methods
 note: required by a bound in `miniextendr_api::registry::require_class_constructor`
   --> $WORKSPACE/miniextendr-api/src/registry.rs
    |
@@ -27,7 +27,7 @@ help: the trait `ClassConstructor<_>` is not implemented for `Shape`
    |
 11 | pub struct Shape {
    | ^^^^^^^^^^^^^^^^
-   = note: mark the constructor with the class system's `constructor` option, e.g. `#[miniextendr(r6(constructor))]`, or name it `new`; the other methods stay static factory methods
+   = note: mark the constructor with `#[miniextendr(constructor)]`, or name it `new`; the other methods stay static factory methods
 note: required by a bound in `miniextendr_api::registry::require_class_constructor`
   --> $WORKSPACE/miniextendr-api/src/registry.rs
    |

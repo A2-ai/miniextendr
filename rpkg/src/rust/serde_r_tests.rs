@@ -287,7 +287,7 @@ pub struct WithEnums {
 // (`WithEnums$new()`), and keeps its own name as a static method.
 #[miniextendr(env)]
 impl WithEnums {
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn new_circle(radius: f64) -> Self {
         WithEnums {
             status: Status::Active,
@@ -331,7 +331,7 @@ pub struct WithOptionals {
 // (`WithOptionals$new()`), and keeps its own name as a static method.
 #[miniextendr(env)]
 impl WithOptionals {
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn all_present() -> Self {
         WithOptionals {
             required_int: 42,

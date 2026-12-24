@@ -112,8 +112,8 @@ or method formals before adding a second layer of defaults in R.
 | no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
-The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
-with the class system), else a receiver-less `new` returning `Self` or
+The constructor is the method marked `#[miniextendr(constructor)]`
+(in any class system), else a receiver-less `new` returning `Self` or
 `ExternalPtr<Self>`, else the type's one receiver-less method returning bare
 `Self` whatever its name. The others are static factories. Several
 such methods and no `new` or marker is an error: mark one. A constructor not

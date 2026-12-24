@@ -9,14 +9,14 @@ pub struct Shape {
 
 #[miniextendr(s7)]
 impl Shape {
-    #[miniextendr(s7(constructor))]
+    #[miniextendr(constructor)]
     pub fn circle(radius: f64) -> Self {
         Shape {
             area: 3.14 * radius * radius,
         }
     }
 
-    #[miniextendr(s7(constructor))]
+    #[miniextendr(constructor)]
     pub fn square(side: f64) -> Self {
         Shape { area: side * side }
     }
