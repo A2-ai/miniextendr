@@ -73,6 +73,7 @@ pub mod coerce;
 pub mod computed_fields;
 pub mod connection;
 pub mod conversion_coverage;
+pub mod converted_shapes;
 pub mod either_borrow_preflight;
 pub mod environment_handles;
 pub mod externalptr;

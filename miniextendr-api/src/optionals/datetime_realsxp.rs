@@ -241,7 +241,7 @@ macro_rules! impl_realsxp_datetime {
                 let _guard = $crate::OwnedProtect::new(vec);
                 match this {
                     Some(t) => vec.set_real_elt(0, ($encode)(t)),
-                    None => vec.set_real_elt(0, f64::NAN),
+                    None => vec.set_real_elt(0, $crate::altrep_traits::NA_REAL),
                 }
                 ($set_class)(vec);
                 vec
@@ -275,7 +275,7 @@ macro_rules! impl_realsxp_datetime {
                 for (slot, opt) in dst.iter_mut().zip(this) {
                     slot.write(match opt {
                         Some(t) => ($encode)(t),
-                        None => f64::NAN,
+                        None => $crate::altrep_traits::NA_REAL,
                     });
                 }
                 ($set_class)(vec);

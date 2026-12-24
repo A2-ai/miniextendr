@@ -307,6 +307,16 @@ length to R uses an integer when it fits and a double for a longer array.
 
 TOML value conversions between R lists/strings and TOML.
 
+| Rust Type | From R | To R |
+|-----------|--------|------|
+| `toml::Value` (`TomlValue`) | One string holding a TOML document; NA is refused | A named list. Integers past the `i32` range become doubles, date-times become strings, an empty array becomes `list()` |
+| `Option<toml::Value>` | NULL -> `None` | `None` -> NULL |
+| `Vec<toml::Value>` | A character vector, one document per element; NA is refused | A list of named lists |
+| `Vec<Option<toml::Value>>` | NA -> `None` | A list with NULL for `None` |
+
+The two directions are not inverses: text comes in and R data goes out. Return
+`toml_to_string()` to give R the text.
+
 **Provides:**
 - `TomlValue` / `RTomlOps` type and adapter trait
 - `toml_from_str()`, `toml_to_string()`, `toml_to_string_pretty()` helpers
@@ -333,7 +343,8 @@ The `nalgebra` feature converts R vectors and matrices to and from nalgebra 0.35
 
 **Supported types:**
 - Dynamic: `DVector`, `DMatrix`
-- Static: `SVector<T, N>`, `SMatrix<T, R, C>`
+- Static: `SVector<T, N>`, `SMatrix<T, R, C>`. The R matrix must have exactly `R` rows and `C` columns
+- Optional: `Option<SMatrix<T, R, C>>`, where `None` is `NULL` in both directions
 
 **Adapter traits:** `RVectorOps`, `RMatrixOps`
 
@@ -467,8 +478,11 @@ and vectors and return R doubles.
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `OrderedFloat<f64>`, `OrderedFloat<f32>` | `numeric` | NaN sorts after all other values |
+| `Option<OrderedFloat<f64>>` | `numeric` | NA and `NULL` are `None`; `None` returns as `NA_real_` |
+| `Vec<Option<OrderedFloat<f64>>>` | `numeric` | NA is `None` in both directions |
 | `NotNan<f64>` | `numeric` | Rejects NA and NaN, accepts both infinities |
 | `NotNan<f32>` | `numeric` | Also requires exact representation as an f32 |
+| `Vec<NotNan<f64>>` | `numeric` | Rejects NA and NaN in any element |
 | `Vec<Option<NotNan<f64>>>` | `numeric` | Preserves NA positions, rejects NaN |
 
 Use `Option<NotNan<f64>>` for a scalar that may be missing. The same optional
@@ -515,7 +529,10 @@ Complex number support using R's native `CPLXSXP`.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `Complex<f64>` | `complex` | Native R complex type |
+| `Complex<f64>` | `complex` | Native R complex type; NA is refused |
+| `Option<Complex<f64>>` | `complex` | NA and `NULL` are `None`; `None` returns as `NA_complex_` |
+| `Vec<Complex<f64>>` | `complex` | NA is refused, naming the elements |
+| `Vec<Option<Complex<f64>>>` | `complex` | NA is `None` in both directions |
 
 **Adapter trait:** `RComplexOps`
 
@@ -981,7 +998,10 @@ Small-vector optimization types that avoid heap allocation for small collections
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `TinyVec<[T; N]>` | vector | Inline up to N, then spills to heap |
-| `ArrayVec<[T; N]>` | vector | Fixed capacity N, never allocates |
+| `ArrayVec<[T; N]>` | vector | Fixed capacity N, never allocates; a longer R vector is refused |
+| `Option<TinyVec<[T; N]>>`, `Option<ArrayVec<[T; N]>>` | vector or `NULL` | `None` is `NULL` in both directions |
+
+NA passes through as `T`'s own bit pattern, as in `Vec<T>`.
 
 ---
 
@@ -1033,7 +1053,9 @@ Choose how to handle missing values when packing an R logical vector.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `RBitVec` | `logical` | One bit per value. Rejects any `NA`. |
+| `RBitVec` (`BitVec<u8, Lsb0>`) | `logical` | One bit per value. Rejects any `NA`. |
+| `BitVec<u8, Msb0>` | `logical` | The same, filling each byte from its highest bit. |
+| `Option<RBitVec>`, `Option<BitVec<u8, Msb0>>` | `logical` or `NULL` | `None` is `NULL` in both directions. A lone `NA` is refused. |
 | `RBitVecNA` | `logical` | One value bit and one missingness bit per element. |
 | `Option<RBitVecNA>` | `logical` or `NULL` | Only `NULL` means the vector is absent. |
 
@@ -1235,6 +1257,9 @@ identical(unserialize(zstd_decompress_bounded(compressed, length(data))), mtcars
 
 Table formatting for producing ASCII/Unicode tables from data.
 
+A `tabled::Table` returned from Rust becomes one string, the text it renders
+to. It has no conversion from R.
+
 **Provides:**
 - `table_to_string()`, `table_to_string_styled()`, `table_to_string_opts()`
 - `table_from_vecs()`, `builder_to_string()`
@@ -1338,6 +1363,10 @@ pub fn process_data(n: i32) -> i32 {
     n * 2
 }
 ```
+
+`log::LevelFilter` converts as a choice string in both directions: `"off"`,
+`"error"`, `"warn"`, `"info"`, `"debug"` or `"trace"`. From R, a unique prefix
+matches, `NULL` selects the first choice (`"off"`) and `NA` is refused.
 
 ---
 

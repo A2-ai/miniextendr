@@ -15,6 +15,11 @@ Enable with `features = ["jiff"]`. Bundles the IANA timezone database (`tzdb-bun
 | `jiff::civil::Time` | `ExternalPtr` | Via `RTime` adapter trait |
 
 All scalar types support `Option<T>`, `Vec<T>`, and `Vec<Option<T>>` variants.
+An R `NA` is refused by `T` and `Vec<T>` and is `None` in the optional forms
+(so is `NULL` for `Option<T>`). `None` returns as `NA`.
+
+`SignedDuration` reads a `difftime` as seconds without looking at its `units`
+attribute, so convert first: `units(x) <- "secs"`.
 
 ## Timezone policy
 

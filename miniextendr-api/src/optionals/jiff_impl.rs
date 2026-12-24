@@ -44,6 +44,7 @@ pub use jiff::civil::{Date, DateTime, Time};
 pub use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
 use super::datetime_realsxp::impl_realsxp_datetime;
+use crate::altrep_traits::NA_REAL;
 use crate::cached_class::{date_class_sexp, set_posixct_tz, set_posixct_utc};
 use crate::from_r::{SexpError, SexpNaError, SexpTypeError, TryFromSexp, charsxp_to_string_lossy};
 use crate::into_r::IntoR;
@@ -251,7 +252,7 @@ impl IntoR for Option<Zoned> {
             None => unsafe {
                 let vec = Rf_allocVector(SEXPTYPE::REALSXP, 1);
                 let _guard = crate::OwnedProtect::new(vec);
-                vec.set_real_elt(0, f64::NAN);
+                vec.set_real_elt(0, NA_REAL);
                 set_posixct_utc(vec);
                 vec
             },
@@ -457,7 +458,7 @@ impl IntoR for Vec<Option<Zoned>> {
                         ts.as_second() as f64
                             + (f64::from(ts.subsec_nanosecond()) / 1_000_000_000.0)
                     }
-                    None => f64::NAN,
+                    None => NA_REAL,
                 });
             }
             set_posixct_tz(vec, &first_iana);
