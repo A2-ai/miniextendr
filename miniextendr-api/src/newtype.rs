@@ -26,8 +26,8 @@
 //! is what the derive emits, and refusing values a type's inner type
 //! accepts belongs in [`TryFromSexpElement::check_sexp`], not in
 //! `try_from_sexp`. The check runs on the R value before it is read, in the
-//! scalar `try_from_sexp`, on any input but `NULL` and a plain `NA` for
-//! `Option<T>` (both are "not given", #2305), and for `Vec<T>` /
+//! scalar `try_from_sexp`, for `Option<T>` on any input but `NULL` and a
+//! plain `NA` that reads as `None` (both are "not given", #2305), and for `Vec<T>` /
 //! `Vec<Option<T>>` where R keeps the element's class.
 //! `#[derive(TryFromSexp)]` takes it as `#[try_from_sexp(validate = path)]`
 //! (#1815).
@@ -99,7 +99,9 @@
 //! `T: TryFromSexpElement` as unsatisfied (E0277). Spelled
 //! `Vec<T::Inner>: TryFromSexp`, the same bound sent the solver through
 //! every `Vec<_>` impl (`Vec<Vec<_>>` nests one level per step) until it
-//! overflowed (E0275, #1682).
+//! overflowed (E0275, #1682). [`Nullable<T>`](crate::Nullable) bounds `T`
+//! through [`NullableInner`](crate::nullable::NullableInner) for the same
+//! reason (#2880).
 //!
 //! # Shared outbound container impls
 //!
@@ -166,9 +168,10 @@ use crate::into_r::IntoR;
 /// [`FactorValue<Self>`](crate::factor::FactorValue), #2365). See the module
 /// docs for why they share this one trait.
 #[diagnostic::on_unimplemented(
-    message = "this `Vec` or `Option` of `{Self}` has no conversion from R",
+    message = "this `Vec`, `Option` or `Nullable` of `{Self}` has no conversion from R",
     label = "`{Self}` does not implement `TryFromSexpElement`",
-    note = "`Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`"
+    note = "`Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`",
+    note = "for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`"
 )]
 pub trait TryFromSexpElement: Sized {
     /// The type whose containers are read first.
@@ -183,12 +186,17 @@ pub trait TryFromSexpElement: Sized {
     ///
     /// Called with the input of every shape, before its inner conversion: by
     /// the scalar `TryFromSexp` (the derive's calls it), for `Option<Self>`
-    /// on any input but `NULL` and a plain `NA`, which stay "not given"
-    /// (#2305), and for `Vec<Self>` and `Vec<Option<Self>>` where R keeps
+    /// on any input but `NULL` and a plain `NA`, and for `Vec<Self>` and `Vec<Option<Self>>` where R keeps
     /// the element's class: once on the whole vector for an atomic inner
     /// type, on each element (but `NULL`) for a list of R objects
     /// (`Self::Inner` is `List`, or a newtype over it). It sees the value as
     /// R holds it, attributes and all, before anything is read from it.
+    ///
+    /// `NULL` for `Option<Self>` is "not given" and is never checked. A plain
+    /// `NA` is not checked either when `Option<Self::Inner>` reads it as
+    /// `None`, as it does for a scalar such as `f64` (#2305). When
+    /// `Option<Self::Inner>` reads it as a value, as it does for `SEXP` and
+    /// `Vec<Option<bool>>`, the check runs on it after that read (#2879).
     ///
     /// Return an [`RError`](crate::condition::RError), or any
     /// [`RConditionData`](crate::condition::RConditionData) type, with `?`
@@ -609,26 +617,35 @@ where
         self.as_ref().is_some_and(T::__mx_has_na)
     }
 
-    // `NULL` and a plain `NA` (#2305) are "not given" too, so the check sees
-    // only a value. The inner `Option` decides what a plain `NA` reads as:
-    // `None` for a scalar, a refusal for a vector.
+    // `NULL` and a plain `NA` that reads as `None` (#2305) are "not given",
+    // so the check skips them. The inner `Option` decides what a plain `NA`
+    // reads as: `None` for a scalar, a refusal for a list, and a value for
+    // `SEXP` or a logical vector. That value is checked after it is read
+    // (#2879).
     #[inline]
     unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
-        if !crate::from_r::is_null_or_plain_na(sexp) {
+        let maybe_absent = crate::from_r::is_null_or_plain_na(sexp);
+        if !maybe_absent {
             T::check_sexp(sexp)?;
         }
-        Ok(unsafe { <T::Inner as OptionInner>::option_try_from_sexp(sexp) }?.map(T::from_inner))
+        let inner = unsafe { <T::Inner as OptionInner>::option_try_from_sexp(sexp) }?;
+        if maybe_absent && inner.is_some() {
+            T::check_sexp(sexp)?;
+        }
+        Ok(inner.map(T::from_inner))
     }
 
     #[inline]
     unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        if !unsafe { crate::from_r::is_null_or_plain_na_unchecked(sexp) } {
+        let maybe_absent = unsafe { crate::from_r::is_null_or_plain_na_unchecked(sexp) };
+        if !maybe_absent {
             T::check_sexp(sexp)?;
         }
-        Ok(
-            unsafe { <T::Inner as OptionInner>::option_try_from_sexp_unchecked(sexp) }?
-                .map(T::from_inner),
-        )
+        let inner = unsafe { <T::Inner as OptionInner>::option_try_from_sexp_unchecked(sexp) }?;
+        if maybe_absent && inner.is_some() {
+            T::check_sexp(sexp)?;
+        }
+        Ok(inner.map(T::from_inner))
     }
 }
 

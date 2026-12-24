@@ -1,0 +1,51 @@
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
+  --> tests/ui/nullable_non_element.rs:20:27
+   |
+20 | pub fn nullable_local(_x: Nullable<Local>) {}
+   |                           ^^^^^^^^^^^^^^^ `Local` does not implement `TryFromSexpElement`
+   |
+help: the trait `TryFromSexpElement` is not implemented for `Local`
+  --> tests/ui/nullable_non_element.rs:9:1
+   |
+ 9 | pub struct Local;
+   | ^^^^^^^^^^^^^^^^
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
+help: the trait `TryFromSexp` is conditionally implemented for `Nullable<T>`
+  --> $WORKSPACE/miniextendr-api/src/nullable.rs
+   |
+   | / impl<T> TryFromSexp for Nullable<T>
+   | | where
+   | |     T: NullableInner,
+   | |________-------------^
+   |          |
+   |          unsatisfied requirement introduced here: `Local: NullableInner`
+   = note: required for `Option<Local>` to implement `TryFromSexp`
+   = note: required for `Local` to implement `NullableInner`
+   = note: 1 redundant requirement hidden
+   = note: required for `Nullable<Local>` to implement `TryFromSexp`
+
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
+  --> tests/ui/nullable_non_element.rs:20:27
+   |
+20 | pub fn nullable_local(_x: Nullable<Local>) {}
+   |                           ^^^^^^^^ `Local` does not implement `TryFromSexpElement`
+   |
+help: the trait `TryFromSexpElement` is not implemented for `Local`
+  --> tests/ui/nullable_non_element.rs:9:1
+   |
+ 9 | pub struct Local;
+   | ^^^^^^^^^^^^^^^^
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
+   = help: the following other types implement trait `TryFromSexp`:
+             Option<&RLogical>
+             Option<&Rcomplex>
+             Option<&[T]>
+             Option<&f64>
+             Option<&i32>
+             Option<&mut RLogical>
+             Option<&mut Rcomplex>
+             Option<&mut [T]>
+           and $N others
+   = note: required for `Option<Local>` to implement `TryFromSexp`
