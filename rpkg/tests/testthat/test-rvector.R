@@ -470,3 +470,21 @@ test_that("retained character elements survive GC without the source vector", {
   skip_gc_stress_if_disabled()
   with_gc_torture(run())
 })
+
+test_that("scoped text scans match retained reads on ordinary and lazy vectors", {
+  for (x in list(character(), c("héllo", NA_character_, "", "hi", "other"),
+                 matrix(c("hello", "world"), 1L), as.character(1:500))) {
+    expected <- sum(startsWith(x, "h"), na.rm = TRUE)
+    expect_equal(miniextendr:::rvector_scan_text(x), expected)
+    expect_equal(miniextendr:::rvector_scan_retained(x), expected)
+  }
+  bytes <- rawToChar(as.raw(c(0x68, 0xff)))
+  Encoding(bytes) <- "bytes"
+  expect_error(miniextendr:::rvector_scan_text(c("hello", bytes)), "marked as bytes")
+})
+
+test_that("scoped list and text visits survive GC in nested callbacks", {
+  expect_equal(miniextendr:::gc_stress_scoped_reads(), 3)
+  skip_gc_stress_if_disabled()
+  with_gc_torture(expect_equal(miniextendr:::gc_stress_scoped_reads(), 3))
+})

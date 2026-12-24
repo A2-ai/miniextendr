@@ -1952,3 +1952,52 @@ fn rooted_text_update_reuses_unchanged_slots_and_rolls_back_bad_edits() {
         assert_eq!(&*alias.get(1).unwrap(), " two ");
     });
 }
+
+#[test]
+fn scoped_visits_decode_only_the_requested_prefix_and_release_on_exit() {
+    use miniextendr_api::{RString, TryFromRoot};
+    r_test_utils::with_r_thread(|| {
+        let input =
+            r("c(iconv('caf\\u00e9', from='UTF-8', to='latin1', mark=TRUE), '', NA_character_)");
+        let text = RVector::<Option<RString>>::try_from_sexp(input.get()).unwrap();
+        let mut seen = Vec::new();
+        text.try_for_each(|s| {
+            unsafe { sys::R_gc() };
+            seen.push(s.map(str::to_owned));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, [Some("café".to_owned()), Some(String::new()), None]);
+        let required = RVector::<String>::try_from_sexp(input.get()).unwrap();
+        let mut n = 0;
+        let err = required
+            .try_for_each(|_| {
+                n += 1;
+                Err("stop now".into())
+            })
+            .unwrap_err();
+        assert_eq!(n, 1);
+        assert!(err.to_string().contains("stop now"));
+        assert!(
+            required
+                .try_for_each(|_| Ok(()))
+                .unwrap_err()
+                .to_string()
+                .contains("NA")
+        );
+        let children =
+            RVector::<RObject>::try_from_sexp(crate::rooted_lists::TransientList.into_sexp())
+                .unwrap();
+        let mut i = 0;
+        children
+            .try_for_each(|child| {
+                let pair = <&[i32]>::try_from_root(child)?;
+                unsafe { sys::R_gc() };
+                assert_eq!(pair, &[i, i + 10]);
+                i += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(i, 4);
+    });
+}

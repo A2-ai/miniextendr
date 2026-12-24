@@ -999,3 +999,34 @@ fn rooted_strings_grow_the_pool_not_the_protect_stack() {
         assert_eq!(&*out.get(N - 1).unwrap(), "0");
     });
 }
+
+#[test]
+fn scoped_scans_reuse_one_slot_and_release_it_on_early_return() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let text = RVector::from_fn(N, |i| Some(i.to_string())).unwrap();
+        let items = RVector::try_from_fn(N, |_| RObject::try_from_sexp(SEXP::nil())).unwrap();
+        under_headroom(|| {
+            let before = protect_stack_depth();
+            let mut n = 0;
+            text.try_for_each(|s| {
+                assert_eq!(protect_stack_depth(), before + 1);
+                assert_eq!(s.unwrap(), n.to_string());
+                n += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(n, N);
+            assert_eq!(protect_stack_depth(), before);
+            items
+                .try_for_each(|child| {
+                    assert!(child.get().is_nil());
+                    assert_eq!(protect_stack_depth(), before + 1);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(items.try_for_each(|_| Err("done".into())).is_err());
+            assert_eq!(protect_stack_depth(), before);
+        });
+    });
+}
