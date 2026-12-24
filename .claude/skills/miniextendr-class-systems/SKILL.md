@@ -405,7 +405,7 @@ Start with the intended R API surface:
 1. Write `#[miniextendr(r6)] impl MyStruct { ... }` in your Rust crate.
 2. Ensure the impl block is in a module reachable from `lib.rs`.
 3. Include a `pub fn new(...) -> Self` or `pub fn new(...) -> ExternalPtr<Self>`
-   method, mark one with `#[miniextendr(r6(constructor))]`, or have one receiver-less method
+   method, mark one with `#[miniextendr(constructor)]`, or have one receiver-less method
    returning `Self` (it is inferred as the constructor; a constructor not named
    `new` is also a static method under its own name). Without any, the class
    has no constructor and its objects come from static factories returning

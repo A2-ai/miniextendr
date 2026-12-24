@@ -78,7 +78,7 @@ pub struct TwoMarked {
 
 #[miniextendr(s7)]
 impl TwoMarked {
-    #[miniextendr(s7(constructor))]
+    #[miniextendr(constructor)]
     pub fn zero() -> Self {
         TwoMarked { value: 0 }
     }
@@ -86,7 +86,7 @@ impl TwoMarked {
 
 #[miniextendr(s7)]
 impl TwoMarked {
-    #[miniextendr(s7(constructor))]
+    #[miniextendr(constructor)]
     pub fn one() -> Self {
         TwoMarked { value: 1 }
     }
@@ -101,7 +101,7 @@ pub struct Factories {
 
 #[miniextendr(s3)]
 impl Factories {
-    #[miniextendr(s3(constructor))]
+    #[miniextendr(constructor)]
     pub fn zero() -> Self {
         Factories { value: 0 }
     }

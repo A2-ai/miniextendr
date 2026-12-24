@@ -2,7 +2,7 @@
 //!
 //! A type's objects come from its constructor, from the functions that
 //! return one, or from pointers the crate builds itself. The constructor is
-//! the method marked `#[miniextendr(<system>(constructor))]`, else a receiver-less
+//! the method marked `#[miniextendr(constructor)]`, else a receiver-less
 //! `new` returning `Self` or `ExternalPtr<Self>`, else the one receiver-less
 //! method returning bare `Self` across the type's inherent impl blocks. A factory is any
 //! `#[miniextendr]` fn or method returning `T`, `Self` or `ExternalPtr<T>`,
@@ -75,7 +75,7 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
                 ),
             )
             .with_help(format!(
-                "mark a constructor with `#[miniextendr(<system>(constructor))]`, or add a \
+                "mark a constructor with `#[miniextendr(constructor)]`, or add a \
                  `#[miniextendr]` function returning `{type_name}` or `ExternalPtr<{type_name}>`; \
                  where the crate builds the pointer from a value from a call whose type \
                  isn't written, write it (`let value: {type_name} = ...`) or put \

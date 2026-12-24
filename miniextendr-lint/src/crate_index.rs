@@ -780,7 +780,10 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                                             &method.sig.output,
                                         ),
                                         receiver_kind: detect_receiver_kind(&method.sig),
-                                        has_constructor_attr: has_constructor_attr(&method.attrs),
+                                        has_constructor_attr: parse_miniextendr_impl_attrs(
+                                            &method.attrs,
+                                        )
+                                        .constructor,
                                     });
                                 }
 
@@ -1207,32 +1210,6 @@ fn self_handle_ty(ty: &syn::Type) -> Option<&'static str> {
             matches!(arg, syn::GenericArgument::Type(syn::Type::Path(tp)) if tp.path.is_ident("Self"))
         })
         .then_some(name)
-}
-
-/// Returns true when the attribute list contains `#[miniextendr(constructor)]` or
-/// `#[miniextendr(r6(constructor))]` / `#[miniextendr(s3(constructor))]` etc.
-fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
-    for attr in attrs {
-        if attr
-            .path()
-            .segments
-            .last()
-            .is_none_or(|seg| seg.ident != "miniextendr")
-        {
-            continue;
-        }
-        if let syn::Meta::List(meta_list) = &attr.meta {
-            let tokens = meta_list.tokens.to_string();
-            // Accept both `constructor` at top level and inside `r6(...)`, `s3(...)`, etc.
-            if tokens
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|t| t == "constructor")
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // endregion

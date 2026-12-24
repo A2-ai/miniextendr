@@ -14,7 +14,7 @@ pub struct R6Members {
 #[miniextendr(r6)]
 impl R6Members {
     // The constructor is `initialize` itself.
-    #[miniextendr(r6(constructor))]
+    #[miniextendr(constructor)]
     pub fn initialize(value: i32) -> Self {
         Self { value }
     }
@@ -78,7 +78,7 @@ pub struct EnvRenamedNew {
 
 #[miniextendr(env)]
 impl EnvRenamedNew {
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn create() -> Self {
         Self { value: 0 }
     }

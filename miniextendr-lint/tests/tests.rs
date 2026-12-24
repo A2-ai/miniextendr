@@ -966,7 +966,7 @@ fn mxl121_marked_constructor() {
         r#"
         #[miniextendr(env)]
         impl Widget {
-            #[miniextendr(env(constructor))]
+            #[miniextendr(constructor)]
             pub fn parse(text: &str) -> Result<Self, String> { todo!() }
         }
         "#,

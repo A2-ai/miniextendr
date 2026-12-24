@@ -1739,10 +1739,10 @@ impl ParsedMethod {
     /// Parse method attributes in #[miniextendr(class_system(...))] format.
     ///
     /// Supported formats:
-    /// - `#[miniextendr(skip)]`, for every class system
-    /// - `#[miniextendr(r6(constructor, finalize, private, generic = "...")]`
-    /// - `#[miniextendr(s3(constructor, generic = "..."))]`
-    /// - `#[miniextendr(s7(constructor, generic = "..."))]`
+    /// - `#[miniextendr(skip)]` and `#[miniextendr(constructor)]`, for every class system
+    /// - `#[miniextendr(r6(finalize, private, generic = "..."))]`
+    /// - `#[miniextendr(s3(generic = "..."))]`
+    /// - `#[miniextendr(s7(getter, prop = "..."))]`
     /// - etc.
     ///
     /// `coerce_default` is the `coerce` of a method that spells neither
@@ -1776,14 +1776,12 @@ impl ParsedMethod {
                     || meta.path.is_ident("s4");
 
                 if is_class_meta {
-                    // Parse the inner options: r6(constructor, ...)
+                    // Parse the inner options: r6(finalize, ...)
                     meta.parse_nested_meta(|inner| {
                         if inner.path.is_ident("invisible") {
                             method_attrs.force_invisible = Some(true);
                         } else if inner.path.is_ident("visible") {
                             method_attrs.force_invisible = Some(false);
-                        } else if inner.path.is_ident("constructor") {
-                            method_attrs.constructor = true;
                         } else if inner.path.is_ident("finalize") {
                             method_attrs.r6.finalize = true;
                             method_attrs.r6.finalize_span = Some(inner.path.span());
@@ -1954,7 +1952,7 @@ impl ParsedMethod {
                             }
                         } else {
                             return Err(inner.error(
-                                "unknown method option; expected one of: constructor, finalize, private, active, check_interrupt, coerce, no_coerce, rng, unwrap_in_r, wrap, serialize, serde_error, generic, receiver, class, getter, setter, validate, prop, default, required, frozen, deprecated, no_dots, dispatch, fallback, no_shortcut, convert_from, convert_to, deep_clone, r_entry, r_post_checks, r_on_exit, r_name, postfix, invisible, visible; `skip` is written on its own, as `#[miniextendr(skip)]`"
+                                "unknown method option; expected one of: finalize, private, active, check_interrupt, coerce, no_coerce, rng, unwrap_in_r, wrap, serialize, serde_error, generic, receiver, class, getter, setter, validate, prop, default, required, frozen, deprecated, no_dots, dispatch, fallback, no_shortcut, convert_from, convert_to, deep_clone, r_entry, r_post_checks, r_on_exit, r_name, postfix, invisible, visible; `skip` and `constructor` are written on their own, as `#[miniextendr(skip)]`"
                             ));
                         }
                         Ok(())
@@ -2298,6 +2296,8 @@ impl ParsedMethod {
                     }
                 } else if meta.path.is_ident("skip") {
                     method_attrs.skip = true;
+                } else if meta.path.is_ident("constructor") {
+                    method_attrs.constructor = true;
                 } else if meta.path.is_ident("noexport") {
                     method_attrs.noexport = true;
                 } else if meta.path.is_ident("internal") {
@@ -2323,7 +2323,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: skip, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -3625,7 +3625,7 @@ impl ParsedImpl {
     }
 
     /// The constructor the block declares: the method marked
-    /// `#[miniextendr(<system>(constructor))]` (at most one,
+    /// `#[miniextendr(constructor)]` (at most one,
     /// [`check_constructor_markers`](Self::check_constructor_markers)), else
     /// a receiver-less `new` returning `Self` or `ExternalPtr<Self>`. A vctrs
     /// `new` returns the vector payload (e.g. `Vec<f64>`) for `vctrs::new_vctr()`.
@@ -3704,13 +3704,9 @@ impl ParsedImpl {
         std::borrow::Cow::Owned(tags)
     }
 
-    /// Refuse two methods marked `#[miniextendr(<system>(constructor))]`: a
+    /// Refuse two methods marked `#[miniextendr(constructor)]`: a
     /// class has one constructor.
     fn check_constructor_markers(&self) -> syn::Result<()> {
-        let marker = format!(
-            "#[miniextendr({}(constructor))]",
-            self.class_system.to_ident()
-        );
         let mut marked = self
             .included_methods()
             .filter(|m| m.method_attrs.constructor);
@@ -3718,7 +3714,7 @@ impl ParsedImpl {
             return Err(syn::Error::new_spanned(
                 &second.ident,
                 format!(
-                    "`{}` and `{}` are both marked `{marker}`; a class has one constructor. \
+                    "`{}` and `{}` are both marked `#[miniextendr(constructor)]`; a class has one constructor. \
                      Drop the marker from one: it becomes a static method.",
                     first.ident, second.ident,
                 ),

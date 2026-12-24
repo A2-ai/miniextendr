@@ -93,7 +93,7 @@ vctrs impl.
 
 **MXL121** — A class R code can never create.
 None of the type's inherent impl blocks has a constructor (a
-`<system>(constructor)` marker, or the receiver-less `-> Self` the macro
+`#[miniextendr(constructor)]` marker, or the receiver-less `-> Self` the macro
 infers), no `#[miniextendr]` fn or method in the crate returns the type
 (`T`, `Self`, `ExternalPtr<T>`, bare or inside `Result` / `Option`), and the
 crate builds no `ExternalPtr<T>` itself: anywhere, `#[miniextendr]` or not, an

@@ -11,7 +11,7 @@ pub struct Counter;
 
 #[miniextendr(r6)]
 impl Counter {
-    #[miniextendr(r6(constructor))]
+    #[miniextendr(constructor)]
     pub fn create() -> Self {
         Counter
     }

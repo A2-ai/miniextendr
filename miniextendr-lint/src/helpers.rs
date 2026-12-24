@@ -70,6 +70,8 @@ pub struct MiniextendrImplAttrs {
     pub strict: bool,
     /// Has `skip`: the method stays Rust-only and gets no R wrapper
     pub skip: bool,
+    /// Has `constructor`: the method is the class constructor
+    pub constructor: bool,
     /// Supplies `doc = ...` in place of the doc comment.
     pub omit_doc_comment: bool,
 }
@@ -113,6 +115,8 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                     result.noexport = true;
                 } else if part == "skip" {
                     result.skip = true;
+                } else if part == "constructor" {
+                    result.constructor = true;
                 } else if part
                     .split_once('=')
                     .is_some_and(|(key, _)| key.trim() == "doc")

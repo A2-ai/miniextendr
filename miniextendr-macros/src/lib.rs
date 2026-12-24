@@ -627,7 +627,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// Several blocks for one type contribute methods and documentation to the same
 /// class. Each block repeats the class settings. If the class has a constructor,
 /// one block supplies it.
-/// On a method, `#[miniextendr(r6(constructor))]` selects it explicitly and
+/// On a method, `#[miniextendr(constructor)]` selects it explicitly and
 /// `#[miniextendr(skip)]` leaves a helper callable only from Rust.
 ///
 /// | Impl option | Effect |
