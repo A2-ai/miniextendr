@@ -854,8 +854,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | Attribute | Effect |
 |-----------|--------|
 | `strict` / `no_strict` | Select or disable checked integer conversion for this argument |
-| `coerce` / `no_coerce` | Select or disable coercion for this argument (see [COERCE.md](COERCE.md)) |
-| `convert` | On a `&T` / `&mut T` (or an `Option` of either): convert through the reference's own `TryFromSexp` instead of borrowing an external value. For a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type; not with `coerce`, `match_arg` or `choices` (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)) |
+| `coerce` / `no_coerce` | Select or disable coercion for this argument (see [COERCE.md](COERCE.md)). On a custom `&T` / `&mut T` (or an `Option` or `Nullable` of either), `coerce` reads through the reference's own `TryFromSexp` instead of borrowing an external value: for a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)). Not with `strict`, `match_arg` or `choices` |
 | `default = "..."` | R formal default (an R expression). On a `Missing<T>` parameter it only writes the formal (#2161): an omitted argument is still `Absent` and the default is never evaluated, while a supplied value is `Present`, even one `identical()` to the default, as R's `missing()` says. The generated `@param` line reads "Omitting the argument means the function's own handling." Not on a `Missing<..>` `match_arg` / `choices` parameter (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)) |
 | `match_arg` | Validate against the parameter type's `MatchArg` choices (`Option<T>`: `NULL` is no choice; `Missing<..>`: the formal keeps the choices (none under `no_default`) and an omitted argument is `Absent`, as is the formal's own vector passed whole unless `several_ok`; `Either<T, R>` / `Either<Vec<T>, R>` (`several_ok`): non-character input goes to `R`, so `R` must read more than character or factor input; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)). The type's aliases (`#[match_arg(alias = "grey")]` on a variant) are accepted when typed in full, and the errors name them after the choices unless `listed = false` ([ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#aliases)) |
 | `choices("a", "b")` | Validate a string against a literal choice list (the formal is `c("a", "b")`; the same type layers and `no_default` as `match_arg`) |
@@ -1084,7 +1083,7 @@ impl Fit {
 }
 ```
 
-On a trait declaration only `convert` applies to a parameter. Each impl
+On a trait declaration only `coerce` on a custom reference applies to a parameter. Each impl
 inherits that conversion. Put R checks, defaults and other wrapper options
 on the impl. The R argument name still comes from the declaration.
 Trait impls accept literal `choices`. Use `match_arg` and a parameter's
@@ -1094,7 +1093,7 @@ The method-level spellings include `strict(p)`, `no_strict(p)`,
 `coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
 `aliases(p(grey = "gray"))`, `option(p = "pkg.mode")`, `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
-`no_na(p, q)`, `convert(p, q)`. A message goes in parentheses after the parameter:
+`no_na(p, q)`. A message goes in parentheses after the parameter:
 `inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `not_inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `no_na(p(message = "..."), q)`. At method level the classes are one
@@ -1684,7 +1683,7 @@ impl Person {
 | `not_inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |
 | `no_na(p, q)` | R check `!anyNA(p)`; on a type that reads more values as missing than `anyNA()` sees (`AsNumeric*`, `AsInteger*`, `AsCharacter*`, and aliases or derived newtypes of them), the converted value is checked too; on an `Either`, only after the conversion, for the arm taken ([Parameter Attributes](#parameter-attributes)) |
 | `no_na(p(message = "..."))` | The same check, failing with your message |
-| `convert(p, q)` | Convert the reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
+| `coerce(p, q)` on references | Convert the custom reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
 | `preconditions` / `no_preconditions` | Keep or drop the type-derived R checks of this method's parameters, over the impl block's (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `call = none` | Omit the call on this method, including on S3 dispatch. Omit the option on both method and impl for [normal attribution](CALL_ATTRIBUTION.md#omitting-calls-on-class-and-trait-methods). |
 | `preconditions(p, q)` / `no_preconditions(p)` | The same for the named parameters only, over the method's own |
@@ -1817,7 +1816,7 @@ three options describe the interface inherited by its implementations:
 |---|---|
 | `#[miniextendr(skip)]` | Leave this Rust method out of the vtable and R wrappers. |
 | `#[miniextendr(r_name = "size")]` | Name the method in R. An explicit `r_name` on an impl method overrides the inherited name. |
-| `#[miniextendr(convert(values))]` or `#[miniextendr(convert)] values: &Values` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
+| `#[miniextendr(coerce(values))]` or `#[miniextendr(coerce)] values: &Values` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
 
 **Constraints:**
 - Methods must take `&self` or `&mut self` (not `self` by value)

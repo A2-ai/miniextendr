@@ -28,8 +28,9 @@ implements it. With `fn scale(&self, factor: f64)` declared and
 argument errors say `'factor'` from the impl's wrapper and through the vtable.
 A pattern such as `_` gets the zero-based name `arg<i>` in every implementation.
 If a declared parameter already uses that R name, the generated name gains
-trailing underscores until it is distinct. For `fn total(&self, _: i32, arg0: &[i32])`,
-the formals are `arg0_` and `arg0`. The declaration's `convert(arg0)` applies
+trailing underscores until it is distinct. For `fn total(&self, _: i32, arg0: &Values)` with
+`type Values = [i32]`,
+the formals are `arg0_` and `arg0`. The declaration's `coerce(arg0)` applies
 to the slice even if an impl writes `arg0: i32, _: &[i32]`.
 The impl's body keeps its own names; the wrappers call it
 positionally. Method options and docs may name a parameter either way:
@@ -358,8 +359,8 @@ the R wrapper's checks. See [Refusing unused arguments](DOTS_TYPED_LIST.md#refus
 
 The macro tells an external `&T` from a reference that converts through its
 own `TryFromSexp` by the type as written, and can't see through an alias
-(`type Values = [i32]`). Use `#[miniextendr(convert)] values: &Values` on
-the parameter or `#[miniextendr(convert(values))]` on the declaration's
+(`type Values = [i32]`). Use `#[miniextendr(coerce)] values: &Values` on
+the parameter or `#[miniextendr(coerce(values))]` on the declaration's
 method (#2110). The View converts it with `IntoR` like any value, and
 every impl, inherited defaults included, reads it
 back with `TryFromSexp`. The option is part of the ABI tag, and the impls take

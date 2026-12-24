@@ -293,6 +293,12 @@ the option names the parameter, so doing nothing would hide a mistake. A
 function-wide `#[miniextendr(coerce)]` or the `coerce-default` feature leaves
 such parameters with their ordinary conversion.
 
+On a custom reference (`&T` / `&mut T`, or an `Option` or `Nullable` of
+either) the parameter's `coerce` reads the argument through the reference's own
+`TryFromSexp` instead of borrowing an external value. That converter may still
+require exact storage. A function-wide `coerce` never does this. See
+[EXTERNALPTR.md](EXTERNALPTR.md#arguments).
+
 **Example in R:**
 
 ```r

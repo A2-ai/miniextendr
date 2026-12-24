@@ -64,7 +64,7 @@ error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec
 36 | fn bad_inner(x: Strict<String>) {}
    |                        ^^^^^^
 
-error: `coerce` on parameter `x` has no conversion for `String`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove `coerce` from this parameter.
+error: `coerce` on parameter `x` has no conversion for `String`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`, and reads a custom reference through its own `TryFromSexp`. Remove `coerce` from this parameter.
   --> tests/ui/strict_lax_conflicts.rs:39:12
    |
 39 | fn bad_lax(x: Lax<String>) {}
@@ -76,7 +76,7 @@ error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec
 42 | fn dots(x: Strict<&Dots>) {}
    |                   ^^^^^
 
-error: `coerce` on parameter `x` has no conversion for `&Dots`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove `coerce` from this parameter.
+error: `coerce` on parameter `x` has no conversion for `&Dots`: it widens `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`, and reads a custom reference through its own `TryFromSexp`. Remove `coerce` from this parameter.
   --> tests/ui/strict_lax_conflicts.rs:45:13
    |
 45 | fn lax_dots(x: Lax<&Dots>) {}
@@ -124,11 +124,11 @@ error: a trait's View passes R values; put `#[miniextendr(strict)]` on the impl 
 80 |     fn out(&self) -> Strict<i64>;
    |                      ^^^^^^^^^^^
 
-error: `strict` requires i64, u64, isize or usize as T, Option<T>, Vec<T> or Vec<Option<T>>
-  --> tests/ui/strict_lax_conflicts.rs:84:49
+error: cannot combine `strict` and `coerce` on one parameter
+  --> tests/ui/strict_lax_conflicts.rs:84:36
    |
-84 | fn converted(#[miniextendr(strict, convert)] x: &i64) {}
-   |                                                 ^^^^
+84 | fn converted(#[miniextendr(strict, coerce)] x: &Name) {}
+   |                                    ^^^^^^
 
 error: put the conversion on the present value: `Missing<Strict<T>>`
   --> tests/ui/strict_lax_conflicts.rs:87:16

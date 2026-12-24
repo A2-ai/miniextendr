@@ -443,7 +443,7 @@ fn generate_concrete_vtable_shims(
 
         let diagnostic_names = declared_param_names(declaration, method_ident)
             .expect("trait metadata includes each callback's argument names");
-        // `convert(p)` (#2110): a reference converted through its own
+        // `coerce(p)` (#2110): a reference converted through its own
         // `TryFromSexp`, not borrowed as an external value (#2134).
         let converts = |name: &syn::Ident| {
             method
@@ -918,11 +918,11 @@ pub(super) fn extract_methods(
             // (#2134). Apply the names *after* rekeying the impl's options:
             // the impl may use a declared name for another parameter and
             // write `_` for the one that must convert. Apply them after the
-            // impl's inline options too, so `convert` can coexist with either
+            // impl's inline options too, so the converter can coexist with either
             // spelling on the impl.
             if let Some(inherited) = inherited {
                 for (name, param) in inherited.per_param {
-                    if param.convert {
+                    if param.conversion.explicit_coerce() {
                         attrs.per_param.entry(name).or_default().convert = true;
                     }
                 }
@@ -1444,9 +1444,6 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 } else {
                     preconditions = Some(keep);
                 }
-            } else if meta.path.is_ident("convert") {
-                per_param_span.get_or_insert(meta.path.span());
-                crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
             } else if meta.path.is_ident("no_na") {
                 per_param_span.get_or_insert(meta.path.span());
                 // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.

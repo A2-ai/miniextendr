@@ -156,6 +156,9 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             " A borrowed slice reads R's storage as it is and cannot hold a converted \
              copy; take `Vec<T>`."
         }
+        syn::Type::Reference(_) if !is_dots_type(&pat_type.ty) => {
+            " This reference already converts through its own `TryFromSexp`."
+        }
         _ => "",
     };
     syn::Error::new_spanned(
@@ -164,7 +167,8 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             "`coerce` on parameter `{param_name}` has no conversion for `{}`: it widens \
              `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, \
              `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or \
-             `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove \
+             `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`, and reads a \
+             custom reference through its own `TryFromSexp`. Remove \
              `coerce` from this parameter.{slice_hint}",
             crate::type_inspect::type_display(&pat_type.ty)
         ),
@@ -545,15 +549,6 @@ pub(crate) fn validate_per_param_attr_conflicts(
 ) -> syn::Result<()> {
     attr.conversion
         .validate_strict(ty, attr.has_match_arg || attr.choices.is_some())?;
-    if attr.has_convert {
-        validate_convert_param(
-            ty,
-            attr.conversion.explicit_coerce()
-                || attr.conversion.explicit_strict()
-                || attr.has_match_arg
-                || attr.choices.is_some(),
-        )?;
-    }
     if attr.has_no_default
         && let Some(msg) = no_default_conflict(
             param_name,
@@ -728,6 +723,13 @@ const FORMAL_NOT_STRING: &str =
 const FORMAL_TWICE: &str = "`r_name` is given twice on this parameter; a parameter has one R \
                             formal, so keep one of them";
 
+/// The error of a parameter option on a trait declaration other than the
+/// `coerce` of a reference, the one that changes how the argument crosses the
+/// ABI (#2134).
+pub(crate) const TRAIT_DECLARATION_OPTION: &str = "only `coerce` on a custom reference (`&T`, \
+     `&mut T`, or an `Option` or `Nullable` of either) applies to a trait declaration parameter. \
+     Put R wrapper options on the impl method";
+
 const OPTION_TWICE: &str = "a choice parameter can read only one R option";
 const OPTION_SYNTAX: &str = "expected `option = \"pkg.name\"` on a choice parameter";
 
@@ -754,8 +756,6 @@ fn set_choice_option(slot: &mut Option<String>, literal: &syn::LitStr) -> syn::R
 pub(crate) struct PerParamMiniextendrAttr {
     /// One parameter's strict / coercing conversion overrides.
     pub conversion: Conversion,
-    /// Use the reference type's conversion instead of borrowing an ExternalPtr.
-    pub has_convert: bool,
     /// Whether `match_arg` was present, generating R `match.arg()` validation for
     /// string parameters against a set of allowed values.
     pub has_match_arg: bool,
@@ -811,7 +811,6 @@ impl PerParamMiniextendrAttr {
             self.preconditions = other.preconditions;
         }
         self.conversion.merge(other.conversion)?;
-        self.has_convert |= other.has_convert;
         self.has_match_arg |= other.has_match_arg;
         self.has_several_ok |= other.has_several_ok;
         self.has_no_default |= other.has_no_default;
@@ -825,8 +824,9 @@ impl PerParamMiniextendrAttr {
         self.checks.merge(other.checks)
     }
 
-    /// The declaration's ABI only carries `convert`. All other options
-    /// control the generated R wrapper of an implementation.
+    /// Whether any option is set. On a trait declaration only a reference's
+    /// `coerce` belongs to the ABI; the others control the generated R wrapper
+    /// of an implementation.
     fn has_wrapper_options(&self) -> bool {
         self.conversion.is_set()
             || self.has_match_arg
@@ -844,7 +844,6 @@ impl PerParamMiniextendrAttr {
     fn into_param_attrs(self) -> ParamAttrs {
         ParamAttrs {
             conversion: self.conversion,
-            convert: self.has_convert,
             match_arg: self.has_match_arg,
             several_ok: self.has_several_ok,
             no_default: self.has_no_default,
@@ -931,17 +930,18 @@ pub(crate) fn method_parameter_options(
                 ),
             ));
         }
-        let options = parameter_options(&pt.attrs)?;
+        let mut options = parameter_options(&pt.attrs)?;
         if kind != MethodKind::Inherent
             && let Some(formal) = &options.formal
         {
             return Err(syn::Error::new_spanned(formal, TRAIT_FORMAL_UNSUPPORTED));
         }
-        if kind == MethodKind::TraitDeclaration && options.has_wrapper_options() {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "only `convert` applies to a trait declaration parameter. Put R wrapper options on the impl method",
-            ));
+        if kind == MethodKind::TraitDeclaration {
+            let conversion = std::mem::take(&mut options.conversion);
+            if conversion != Conversion::COERCE || options.has_wrapper_options() {
+                return Err(syn::Error::new_spanned(attr, TRAIT_DECLARATION_OPTION));
+            }
+            options.conversion = conversion;
         }
         if kind == MethodKind::TraitImpl && options.has_match_arg {
             return Err(syn::Error::new_spanned(
@@ -1017,8 +1017,6 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                         .conversion
                         .merge(policy)
                         .map_err(|msg| syn::Error::new_spanned(path, msg))?;
-                } else if path.is_ident("convert") {
-                    result.has_convert = true;
                 } else if path.is_ident("match_arg") {
                     result.has_match_arg = true;
                 } else if path.is_ident("several_ok") {
@@ -1918,6 +1916,11 @@ pub(crate) struct MiniextendrFunctionParsed {
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ParamAttrs {
     pub conversion: Conversion,
+    /// Read this reference through its own converter instead of borrowing an
+    /// external value (#2110). Set by the parameter's own `coerce` on a type
+    /// [`coerce_selects_converter`](crate::externalptr_args::coerce_selects_converter)
+    /// accepts, or inherited from the trait declaration's (#2134). Never by a
+    /// function, impl or crate-wide `coerce`.
     pub convert: bool,
     pub match_arg: bool,
     pub several_ok: bool,
@@ -2440,45 +2443,35 @@ pub(crate) fn absent_formals_by_r_name(
         .collect()
 }
 
-/// Parse the method-level spelling of a parameter's `convert` option.
-pub(crate) fn parse_method_convert(
-    meta: &syn::meta::ParseNestedMeta<'_>,
-    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
-) -> syn::Result<()> {
-    meta.parse_nested_meta(|inner| {
-        let name = method_check_param(&inner)?;
-        per_param.entry(name).or_default().convert = true;
-        Ok(())
-    })
-}
-
-/// An explicit conversion applies to references, optionally wrapped in Option.
-/// Receivers and `Self` parameters retain the trait ABI's external-owner protocol.
+/// Check a reference that converts through its own converter
+/// ([`ParamAttrs::convert`]). Receivers and `Self` parameters retain the trait
+/// ABI's external-owner protocol. `conflicting` is a choice list or `strict`
+/// on an impl whose trait declaration selected the converter.
 fn validate_convert_param(ty: &syn::Type, conflicting: bool) -> syn::Result<()> {
     let reference = crate::externalptr_args::conversion_reference(ty).ok_or_else(|| {
         syn::Error::new_spanned(
             ty,
-            "`convert` requires `&T`, `&mut T`, or an Option or Nullable of either",
+            "`coerce` on the trait declaration's parameter requires `&T`, `&mut T`, or an \
+             Option or Nullable of either",
         )
     })?;
-    if is_dots_type(crate::type_inspect::optional_inner_type(ty).unwrap_or(ty))
-        || matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self"))
-    {
+    if matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self")) {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot override Self or dots arguments",
+            "`coerce` cannot override how a `Self` argument is borrowed",
         ));
     }
     if let Some(lifetime) = crate::type_inspect::static_lifetime(ty) {
         return Err(syn::Error::new_spanned(
             lifetime,
-            "`convert` borrows only for the call; remove the `'static` lifetime",
+            "`coerce` on a reference borrows only for the call; remove the `'static` lifetime",
         ));
     }
     if conflicting {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot be combined with coerce, match_arg, or choices on the same parameter",
+            "`coerce` on a reference cannot be combined with strict, match_arg, or choices on \
+             the same parameter",
         ));
     }
     Ok(())
@@ -2569,8 +2562,7 @@ pub(crate) fn finalize_method_param_attrs(
     let mut unknown: Vec<&String> = per_param
         .iter()
         .filter(|(name, a)| {
-            (a.convert
-                || a.conversion.is_set()
+            (a.conversion.is_set()
                 || a.match_arg
                 || a.choices.is_some()
                 || a.no_default
@@ -2600,12 +2592,6 @@ pub(crate) fn finalize_method_param_attrs(
             return Err(syn::Error::new(
                 span,
                 format!("option references non-existent parameter `{first}`"),
-            ));
-        }
-        if per_param[*first].convert {
-            return Err(syn::Error::new(
-                span,
-                format!("convert references non-existent parameter `{first}`"),
             ));
         }
         return Err(syn::Error::new(
@@ -2668,15 +2654,14 @@ pub(crate) fn finalize_method_param_attrs(
                     "cannot combine `coerce` with `match_arg` or `choices` on one parameter",
                 ));
             }
-            if CoercionMapping::from_type(&pt.ty).is_none() {
+            if crate::externalptr_args::coerce_selects_converter(&pt.ty) {
+                attrs.convert = true;
+            } else if CoercionMapping::from_type(&pt.ty).is_none() {
                 return Err(unmapped_coerce_error(pt, &name));
             }
         }
         if attrs.convert {
-            validate_convert_param(
-                &pt.ty,
-                policy.explicit_coerce() || policy.explicit_strict() || attrs.is_choice(),
-            )?;
+            validate_convert_param(&pt.ty, policy.explicit_strict() || attrs.is_choice())?;
         }
         let has_default = attrs.default.is_some() || defaults.contains_key(&name);
         if attrs.no_default
@@ -2801,13 +2786,6 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                     "`option` requires a generated R wrapper",
                 ));
             }
-            if is_extern && options.has_convert {
-                return Err(syn::Error::new_spanned(
-                    &pat_type.ty,
-                    "`convert` requires a generated wrapper; remove `extern \"C-unwind\"`",
-                ));
-            }
-
             // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566): the
             // parameter converts as the inner type, which every check below
             // and every R-side consumer sees; the item keeps the marker, and
@@ -2824,6 +2802,15 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                          the inner type",
                         marker.name()
                     ),
+                ));
+            }
+            let convert = options.conversion.explicit_coerce()
+                && crate::externalptr_args::coerce_selects_converter(&inner_ty);
+            if is_extern && convert {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`coerce` on a reference requires a generated wrapper; remove \
+                     `extern \"C-unwind\"`",
                 ));
             }
             // `NArgs` (#1860) is filled by the generated R wrapper, which an
@@ -2902,11 +2889,15 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 pat_type.ty.span(),
             )?;
 
-            if options.has_convert || options.has_wrapper_options() {
+            if options.has_wrapper_options() {
                 if let Some((_, span)) = &options.default_value {
                     per_param_default_spans.insert(param_name.clone(), *span);
                 }
                 let mut entry = options.into_param_attrs();
+                if convert {
+                    entry.convert = true;
+                    validate_convert_param(&inner_ty, false)?;
+                }
                 let has_default = entry.default.is_some();
                 classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
                 check_param_preconditions(&entry, &markers, &param_name, &inner_ty, false)?;

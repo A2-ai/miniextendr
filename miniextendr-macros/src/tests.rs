@@ -4803,8 +4803,8 @@ fn parsed_fn_formal_reaches_every_r_name() {
 #[test]
 fn convert_params_are_consumed_and_validate_the_reference_shape() {
     let parsed: MiniextendrFunctionParsed = syn::parse2(quote::quote! {
-        fn read(#[miniextendr(convert)] text: &Name,
-                #[miniextendr(convert)] values: Option<&mut Values>) {}
+        fn read(#[miniextendr(coerce)] text: &Name,
+                #[miniextendr(coerce)] values: Option<&mut Values>) {}
     })
     .unwrap();
     assert!(parsed.param_attrs("text").unwrap().convert);
@@ -4815,23 +4815,23 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
     }
     for (input, expected) in [
         (
-            quote::quote! { fn f(#[miniextendr(convert)] x: Name) {} },
-            "requires `&T`",
-        ),
-        (
-            quote::quote! { fn f(#[miniextendr(convert)] x: &'static Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &'static Name) {} },
             "remove the `'static`",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, coerce)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &Self) {} },
+            "`Self` argument",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, match_arg)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(strict, coerce)] x: &Name) {} },
+            "cannot combine `strict` and `coerce`",
         ),
         (
-            quote::quote! { extern "C-unwind" fn f(#[miniextendr(convert)] x: &Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce, match_arg)] x: &Name) {} },
+            "cannot combine coerce and match_arg",
+        ),
+        (
+            quote::quote! { extern "C-unwind" fn f(#[miniextendr(coerce)] x: &Name) {} },
             "requires a generated wrapper",
         ),
     ] {
@@ -4840,6 +4840,46 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
             .expect("must reject");
         assert!(err.to_string().contains(expected), "{err}");
     }
+}
+
+/// The parameter's type decides what its own `coerce` does (#2832): a custom
+/// reference reads through its converter, a scalar or vector widens, and no
+/// type does both.
+#[test]
+fn parameter_coerce_follows_the_type() {
+    use crate::externalptr_args::coerce_selects_converter;
+    use crate::miniextendr_fn::CoercionMapping;
+    for (ty, converter, widens) in [
+        ("&Name", true, false),
+        ("&mut Name", true, false),
+        ("Option<&Name>", true, false),
+        ("Nullable<&mut Name>", true, false),
+        ("i32", false, true),
+        ("Vec<Option<f64>>", false, true),
+        ("Missing<Option<u16>>", false, true),
+        ("Name", false, false),
+        ("&[f64]", false, false),
+        ("&str", false, false),
+        ("&i32", false, false),
+        ("&Dots", false, false),
+        ("ExternalPtr<Name>", false, false),
+        ("ExternalPtrRef<'_, Name>", false, false),
+        ("Missing<&Name>", false, false),
+    ] {
+        let parsed: syn::Type = syn::parse_str(ty).unwrap();
+        assert_eq!(coerce_selects_converter(&parsed), converter, "{ty}");
+        assert_eq!(
+            CoercionMapping::from_type(&parsed).is_some(),
+            widens,
+            "{ty}"
+        );
+    }
+    let parsed: MiniextendrFunctionParsed = syn::parse_quote! {
+        #[miniextendr(coerce)]
+        fn f(#[miniextendr(coerce)] n: i32, #[miniextendr(no_na)] x: &Name) {}
+    };
+    assert!(!parsed.param_attrs("n").unwrap().convert);
+    assert!(!parsed.param_attrs("x").unwrap().convert);
 }
 
 #[test]

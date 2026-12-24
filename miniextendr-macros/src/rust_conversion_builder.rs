@@ -743,7 +743,7 @@ impl RustConversionBuilder {
                                 const _: () = ::core::assert!(
                                     <#binding_ty as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW
                                         .is_some(),
-                                    "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to \
+                                    "`coerce` on a `&mut` parameter needs its `TryFromSexp` impl to \
                                      declare `NATIVE_BORROW`: the wrapper's alias check reads it \
                                      before any reference exists"
                                 );

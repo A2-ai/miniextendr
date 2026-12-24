@@ -17,7 +17,7 @@ pub(crate) enum Unconverted {
 }
 
 impl Unconverted {
-    /// `ty`'s kind, unless the parameter is `convert` (#2110), which takes a
+    /// `ty`'s kind, unless the parameter reads through its own converter (#2110), which takes a
     /// written reference through its own `TryFromSexp`. `&Self` / `&mut Self`
     /// keep their own handle path ([`borrow`], [`alias_checks`]).
     pub(crate) fn of(ty: &syn::Type, convert: bool) -> Option<Self> {
@@ -49,7 +49,8 @@ impl Unconverted {
 /// An argument that [`argument`] converts through plain `TryFromSexp` can be
 /// prepared, so an `Either` is checked against the arm its conversion takes
 /// (#1504): the check declares its [`prepared_binding`], which [`argument`]
-/// converts from. Each argument comes with its `convert` flag.
+/// converts from. Each argument comes with whether it reads through
+/// its own converter.
 pub(crate) fn native_borrow_checks<'a>(
     args: impl IntoIterator<Item = (usize, String, &'a syn::Type, bool)>,
     argv: &syn::Ident,
@@ -148,8 +149,8 @@ fn prepared_binding(index: usize) -> syn::Ident {
 /// Arity and native alias checks must run first. Self handles and borrowed
 /// external values are borrowed later ([`borrow`], [`external_borrow`]),
 /// after the address checks; rooted views retain a local scope until the
-/// method's return has been converted. `convert` is the parameter's
-/// `convert` flag (#2110).
+/// method's return has been converted. `convert` says whether
+/// the parameter reads through its own converter (#2110).
 #[expect(
     clippy::too_many_arguments,
     reason = "one argument's position, names, type and flags, shared by both shim generators"

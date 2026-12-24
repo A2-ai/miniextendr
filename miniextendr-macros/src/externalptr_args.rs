@@ -77,7 +77,7 @@ const NOT_EXTERNAL: &[&str] = &[
     "Missing",
 ];
 
-/// The reference selected by an explicit conversion, including Option.
+/// The reference `ty` is, or holds under `Option` / `Nullable`.
 pub(crate) fn conversion_reference(ty: &syn::Type) -> Option<&syn::TypeReference> {
     let ty = crate::type_inspect::optional_inner_type(ty).unwrap_or(ty);
     match ty {
@@ -124,6 +124,15 @@ pub(crate) fn external_arg(ty: &syn::Type) -> Option<ExternalArg> {
         optional,
         mode,
     })
+}
+
+/// Whether a `coerce` written for a parameter of type `ty` selects the
+/// reference's own converter (#2110): `&T` / `&mut T`, optionally under
+/// `Option` / `Nullable`, that would otherwise borrow an external value. No
+/// [`CoercionMapping`](crate::miniextendr_fn::CoercionMapping) is a
+/// reference, so the two meanings of `coerce` never meet on one type.
+pub(crate) fn coerce_selects_converter(ty: &syn::Type) -> bool {
+    conversion_reference(ty).is_some() && external_arg(ty).is_some()
 }
 
 fn is_external_value(ty: &syn::Type) -> bool {

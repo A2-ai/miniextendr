@@ -104,7 +104,7 @@ pub mod declared {
     use miniextendr_api::dots::Dots;
     use miniextendr_api::miniextendr;
 
-    /// `[i32]` behind an alias: a `convert` reference, not an external value.
+    /// `[i32]` behind an alias: a `coerce` reference, not an external value.
     pub type Values = [i32];
 
     #[miniextendr]
@@ -115,7 +115,7 @@ pub mod declared {
             self.base() + other.value
         }
 
-        #[miniextendr(convert(values))]
+        #[miniextendr(coerce(values))]
         fn default_nullable(
             &self,
             other: miniextendr_api::Nullable<&RefArgOther>,
@@ -130,7 +130,7 @@ pub mod declared {
             i32::try_from(dots.as_list().len()).unwrap()
         }
 
-        #[miniextendr(convert(values))]
+        #[miniextendr(coerce(values))]
         fn default_total(&self, values: &Values) -> i32 {
             self.base() + values.iter().sum::<i32>()
         }
@@ -144,7 +144,7 @@ pub mod declared {
             other.value
         }
 
-        #[miniextendr(convert(values))]
+        #[miniextendr(coerce(values))]
         fn generic_default_total(&self, values: &Values) -> i32 {
             values.iter().sum()
         }

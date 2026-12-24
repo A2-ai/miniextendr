@@ -591,6 +591,34 @@ fn return_conversion_without_a_call_slot() {
     );
 }
 
+/// A function, impl or crate-wide `coerce` never changes how an external
+/// handle is read (#2832).
+#[test]
+fn blanket_coerce_keeps_the_external_borrow() {
+    for ty in [
+        "&Name",
+        "&mut Name",
+        "Option<&Name>",
+        "Nullable<&mut Name>",
+        "ExternalPtrRef<'_, Name>",
+    ] {
+        let ty: syn::Type = syn::parse_str(ty).unwrap();
+        let generate = |coerce: bool| {
+            let mut builder =
+                CWrapperContext::builder(syn::parse_quote!(f), syn::parse_quote!(C_f))
+                    .inputs(syn::parse_quote!(x: #ty))
+                    .call_expr(quote::quote!(f(x)));
+            if coerce {
+                builder = builder.coerce_all();
+            }
+            builder.build().generate().to_string()
+        };
+        let code = generate(true);
+        assert!(code.contains("external_arg"), "{code}");
+        assert_eq!(code, generate(false));
+    }
+}
+
 #[test]
 fn converted_references_keep_metadata_and_roots_without_external_guards() {
     for (ty, converter) in [
@@ -624,7 +652,8 @@ fn converted_references_keep_metadata_and_roots_without_external_guards() {
     }
 }
 
-/// `convert` on a reference the macro already reads from R keeps that
+/// A trait declaration's converter (`with_convert_param`) on an impl parameter
+/// spelled as a reference the macro already reads from R keeps that
 /// reference's own conversion: shared ones through the rooted `TryFromRoot`
 /// path, mutable ones through `TryFromSexp` (spelled with the type).
 #[test]
@@ -659,7 +688,7 @@ fn convert_on_a_native_reference_keeps_its_conversion() {
             "< {} as :: miniextendr_api :: TryFromSexp > :: __mx_read",
             quote::quote!(#ty)
         );
-        // Without `convert` a mutable reference converts plainly, from the
+        // Without the converter a mutable reference converts plainly, from the
         // state the alias check prepared (#1504); with it, directly.
         let mut plain = conversion_of_x(&ty, false);
         let prepared_call = "unsafe { :: miniextendr_api :: from_r :: prepared :: convert :: <";

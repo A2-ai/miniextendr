@@ -12557,7 +12557,7 @@ fn explicit_reference_conversion_is_shared_by_all_class_systems() {
             system,
             syn::parse_quote! {
                 impl Host {
-                    #[miniextendr(convert(value))]
+                    #[miniextendr(coerce(value))]
                     pub fn read(value: &Text) -> String { value.to_owned() }
                 }
             },

@@ -83,7 +83,7 @@
 //!   them with `IntoR`); a borrowed external value (`&T` / `&mut T`, the
 //!   views, an `Option` of one), which the View takes as its R object and the
 //!   shim borrows for the call; `&Dots`, which the View passes as its list.
-//!   An alias reference takes `#[miniextendr(convert(p))]` (#2134)
+//!   An alias reference takes `#[miniextendr(coerce(p))]` (#2134)
 //! - **Return**: Types that implement `IntoR`, or `()`
 //! - **No generics**: Methods cannot have generic type parameters
 //! - **No async**: Async methods are not supported
@@ -524,7 +524,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
                 .as_ref()
                 .map(|name| quote::quote!(#[miniextendr(r_name = #name)]));
             let skip_attr = info.skip.then(|| quote::quote!(#[miniextendr(skip)]));
-            // Every impl converts the declaration's `convert` parameters
+            // Every impl converts the declaration's `coerce` references
             // (#2134): its written methods, inherited defaults and empty impls.
             let convert_attr = info.convert_attr();
             // Copied signatures name every parameter as the declaration's
@@ -688,11 +688,11 @@ fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String
         );
         push(&mut tag, &method.param_types.len().to_string());
         for (name, ty) in method.param_names.iter().zip(&method.param_types) {
-            // A `convert` reference crosses as its converted value, any other
+            // A `coerce` reference crosses as its converted value, any other
             // as an external object (#2134): different ABIs for one type.
             let ty = quote::ToTokens::to_token_stream(ty).to_string();
             if method.converts(name) {
-                push(&mut tag, &format!("convert {ty}"));
+                push(&mut tag, &format!("coerce {ty}"));
             } else {
                 push(&mut tag, &ty);
             }
@@ -1183,19 +1183,19 @@ struct MethodInfo {
     /// Override the R-facing method name (from `#[miniextendr(r_name = "...")]`).
     /// When set, R wrappers and TPIE metadata use this name instead of the Rust ident.
     r_name: Option<String>,
-    /// The parameters `#[miniextendr(convert(...))]` names (#2110), sorted:
+    /// The parameters `#[miniextendr(coerce(...))]` names (#2110), sorted:
     /// references converted through their own `TryFromSexp`, not borrowed as
     /// external values.
     convert: Vec<String>,
 }
 
 impl MethodInfo {
-    /// Whether the parameter `name` is `convert`.
+    /// Whether the parameter `name` converts through its own `TryFromSexp`.
     fn converts(&self, name: &syn::Ident) -> bool {
         self.convert.contains(&crate::naming::ident_name(name))
     }
 
-    /// The `#[miniextendr(convert(...))]` attribute the metadata hands every
+    /// The `#[miniextendr(coerce(...))]` attribute the metadata hands every
     /// impl (#2134), if any.
     fn convert_attr(&self) -> Option<TokenStream> {
         (!self.convert.is_empty()).then(|| {
@@ -1203,7 +1203,7 @@ impl MethodInfo {
                 .convert
                 .iter()
                 .map(|name| crate::naming::name_ident(name));
-            quote::quote!(#[miniextendr(convert(#(#names),*))])
+            quote::quote!(#[miniextendr(coerce(#(#names),*))])
         })
     }
 }
@@ -1544,7 +1544,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     let name = method.sig.ident.clone();
 
     // Check for #[miniextendr(skip)], #[miniextendr(r_name = "...")] and
-    // #[miniextendr(convert(p, ...))]
+    // #[miniextendr(coerce(p, ...))]
     let mut skip = false;
     let mut r_name: Option<String> = None;
     let mut per_param = std::collections::HashMap::new();
@@ -1562,13 +1562,13 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
                 }
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
-            } else if meta.path.is_ident("convert") {
+            } else if meta.path.is_ident("coerce") && meta.input.peek(syn::token::Paren) {
                 convert_span.get_or_insert(syn::spanned::Spanned::span(&meta.path));
-                crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
+                crate::conversion_policy::Conversion::COERCE.parse_method(&meta, &mut per_param)?;
             } else {
                 return Err(meta.error(
                     "unknown #[miniextendr] option on trait method; expected `skip`, `r_name` \
-                     or `convert`",
+                     or `coerce(p)`",
                 ));
             }
             Ok(())
@@ -1580,9 +1580,9 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
         &mut per_param,
         &mut std::collections::HashMap::new(),
     )?;
-    // `convert(p)` (#2110) names references the shims, the View and every
+    // `coerce(p)` (#2110) names references the shims, the View and every
     // impl's wrapper convert through their own `TryFromSexp`, not borrow as
-    // external values (#2134).
+    // external values (#2134). A scalar's coercion belongs to an impl's wrapper.
     if !skip || !per_param.is_empty() || convert_span.is_some() {
         crate::miniextendr_fn::finalize_method_param_attrs(
             &mut per_param,
@@ -1591,6 +1591,12 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             &std::collections::HashMap::new(),
             convert_span.unwrap_or_else(|| method.sig.ident.span()),
         )?;
+        if per_param.values().any(|attrs| !attrs.convert) {
+            return Err(syn::Error::new(
+                convert_span.unwrap_or_else(|| method.sig.ident.span()),
+                crate::miniextendr_fn::TRAIT_DECLARATION_OPTION,
+            ));
+        }
     }
     let mut convert: Vec<String> = per_param
         .into_iter()
@@ -1653,7 +1659,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
                 param_names.push(pat_ident.ident.clone());
             } else {
                 // A pattern has no declared name. Reserve even later names
-                // before assigning its fallback: `convert(arg0)` belongs to
+                // before assigning its fallback: `coerce(arg0)` belongs to
                 // the named argument, and `_arg0` also becomes `arg0` in R.
                 let taken = declared_formals.get_or_insert_with(|| {
                     let formals = crate::r_wrapper_builder::Formals::default();

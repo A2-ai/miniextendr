@@ -25,6 +25,12 @@ pub(crate) struct Conversion {
 }
 
 impl Conversion {
+    pub const COERCE: Self = Self {
+        strict: None,
+        coerce: Some(true),
+        strict_elements: false,
+    };
+
     pub fn from_path(path: &syn::Path) -> Option<Self> {
         let mut policy = Self::default();
         match path.get_ident()?.to_string().as_str() {

@@ -314,7 +314,8 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
 
 /// Explicit shared reference forms whose main-thread conversions borrow a root:
 /// the references, their `Option`s, and `Vec`s of either (nested `Vec`s too).
-/// An explicit shared `convert` reference, including a type alias, also borrows its root.
+/// A shared reference read through its own converter (`convert`), including a
+/// type alias, also borrows its root.
 pub(crate) fn is_rooted_reference(ty: &syn::Type, convert: bool) -> bool {
     native_reference(ty, convert, false)
 }

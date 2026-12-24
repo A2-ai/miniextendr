@@ -952,15 +952,21 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 no_dispatch_dots: false,
                 dots_policy: None,
                 owns_s4_generic: false,
-                // The declaration's `convert(...)` list (#2134), the one
+                // The declaration's `coerce(...)` list (#2134), the one
                 // option the metadata carries per parameter.
                 per_param: {
                     let mut per_param = std::collections::HashMap::new();
                     for attr in tm.docs.iter().filter(|a| a.path().is_ident("miniextendr")) {
                         attr.parse_nested_meta(|meta| {
-                            crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)
+                            meta.parse_nested_meta(|entry| {
+                                let name = crate::miniextendr_fn::method_check_param(&entry)?;
+                                let attrs: &mut crate::miniextendr_fn::ParamAttrs =
+                                    per_param.entry(name).or_default();
+                                attrs.convert = true;
+                                Ok(())
+                            })
                         })
-                        .expect("the declaration validated its convert(...) list");
+                        .expect("the declaration validated its coerce(...) list");
                     }
                     per_param
                 },

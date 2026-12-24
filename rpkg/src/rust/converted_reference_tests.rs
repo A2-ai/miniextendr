@@ -44,8 +44,8 @@ impl<'a> TryFromSexp for &'a mut ConvertedIntegers {
 /// @noRd
 #[miniextendr(noexport)]
 pub fn converted_refs_describe(
-    #[miniextendr(convert)] values: &ConvertedIntegers,
-    #[miniextendr(convert)] label: Option<&Text>,
+    #[miniextendr(coerce)] values: &ConvertedIntegers,
+    #[miniextendr(coerce)] label: Option<&Text>,
 ) -> String {
     format!(
         "{}:{}",
@@ -58,8 +58,8 @@ pub fn converted_refs_describe(
 /// @noRd
 #[miniextendr(noexport)]
 pub fn converted_refs_alias_pair(
-    #[miniextendr(convert)] read: &Integers,
-    #[miniextendr(convert)] write: &mut Integers,
+    #[miniextendr(coerce)] read: &Integers,
+    #[miniextendr(coerce)] write: &mut Integers,
 ) -> i32 {
     for value in write.iter_mut() {
         *value += 1;
@@ -71,16 +71,28 @@ pub fn converted_refs_alias_pair(
 /// @noRd
 #[miniextendr(noexport)]
 pub fn converted_refs_custom_pair(
-    #[miniextendr(convert)] read: &ConvertedIntegers,
-    #[miniextendr(convert)] write: &mut ConvertedIntegers,
+    #[miniextendr(coerce)] read: &ConvertedIntegers,
+    #[miniextendr(coerce)] write: &mut ConvertedIntegers,
 ) -> i32 {
     converted_refs_alias_pair(&read.0, &mut write.0)
+}
+
+/// The function's `coerce` widens `by` and leaves `host` an external borrow;
+/// only the option on `values` selects a converter.
+/// @noRd
+#[miniextendr(coerce, noexport)]
+pub fn converted_refs_blanket_coerce(
+    host: &ConvertedRefHost,
+    #[miniextendr(coerce)] values: &ConvertedIntegers,
+    by: i32,
+) -> i32 {
+    host.total(&values.0) + by
 }
 
 /// NULL remains None for mutable aliases.
 /// @noRd
 #[miniextendr(noexport)]
-pub fn converted_refs_optional(#[miniextendr(convert)] values: Option<&mut Integers>) -> i32 {
+pub fn converted_refs_optional(#[miniextendr(coerce)] values: Option<&mut Integers>) -> i32 {
     values.map_or(-1, |values| {
         for value in values.iter_mut() {
             *value += 1;
@@ -93,8 +105,8 @@ pub fn converted_refs_optional(#[miniextendr(convert)] values: Option<&mut Integ
 /// @noRd
 #[miniextendr(noexport)]
 pub fn converted_refs_strings(
-    #[miniextendr(convert)] text: &Text,
-    #[miniextendr(convert)] optional: Option<&Text>,
+    #[miniextendr(coerce)] text: &Text,
+    #[miniextendr(coerce)] optional: Option<&Text>,
     later: String,
 ) -> String {
     let before = format!("{text}:{}:{later}", optional.unwrap_or("missing"));
@@ -120,7 +132,7 @@ impl ConvertedRefHost {
     /// Read custom and aliased references.
     /// @param values Integer vector.
     /// @param label Character scalar, or NULL.
-    #[miniextendr(convert(values, label))]
+    #[miniextendr(coerce(values, label))]
     pub fn describe(&self, values: &ConvertedIntegers, label: Option<&Text>) -> String {
         converted_refs_describe(values, label)
     }
@@ -128,7 +140,7 @@ impl ConvertedRefHost {
     /// Refuse aliased native arguments.
     /// @param read Integer vector to read.
     /// @param write Integer vector to update.
-    #[miniextendr(convert(read, write))]
+    #[miniextendr(coerce(read, write))]
     pub fn pair(&self, read: &Integers, write: &mut Integers) -> i32 {
         converted_refs_alias_pair(read, write)
     }
@@ -138,14 +150,14 @@ impl ConvertedRefHost {
 pub trait ConvertedReads {
     /// `Integers` is an alias of `[i32]`, no external value: the
     /// declaration says so, for its View and every impl (#2134).
-    #[miniextendr(convert(values))]
+    #[miniextendr(coerce(values))]
     fn total(&self, values: &Integers) -> i32;
 }
 
 #[miniextendr(env, noexport)]
 impl ConvertedReads for ConvertedRefHost {
     /// @param values Integer vector.
-    #[miniextendr(convert(values))]
+    #[miniextendr(coerce(values))]
     fn total(&self, values: &Integers) -> i32 {
         values.iter().sum()
     }
@@ -159,7 +171,7 @@ pub trait GenericConvertedReads<T> {
 #[miniextendr(env, noexport)]
 impl GenericConvertedReads<i32> for ConvertedRefHost {
     /// @param values Integer vector.
-    #[miniextendr(convert(values))]
+    #[miniextendr(coerce(values))]
     fn generic_total(&self, values: &Integers) -> i32 {
         values.iter().sum()
     }

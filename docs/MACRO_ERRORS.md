@@ -315,15 +315,15 @@ A `&T` parameter borrows an external value for the call (`EXTERNALPTR.md`,
 (`&str`, `&[T]`, `&i32`, `&f64`, `&RLogical`, ...) mean something else; for
 any other `T`, derive `ExternalPtr` or take the argument by value. If the
 reference already implements `TryFromSexp` (including a type alias such as
-`type Text = str`), use `#[miniextendr(convert)]` on the parameter instead.
-On an inherent or trait impl method, use `#[miniextendr(convert(param))]`
+`type Text = str`), use `#[miniextendr(coerce)]` on the parameter instead.
+On an inherent or trait impl method, use `#[miniextendr(coerce(param))]`
 on the method; on a trait declaration's method, use it there, and every impl
 takes it from the declaration (#2134). See
 [explicit reference conversions](EXTERNALPTR.md#arguments).
 
-### "`convert` on a `&mut` parameter needs its `TryFromSexp` impl to declare `NATIVE_BORROW`"
+### "`coerce` on a `&mut` parameter needs its `TryFromSexp` impl to declare `NATIVE_BORROW`"
 
-A `#[miniextendr(convert)]` parameter of type `&mut T` (or `Option<&mut T>`)
+A `#[miniextendr(coerce)]` parameter of type `&mut T` (or `Option<&mut T>`)
 converts through that reference's own `TryFromSexp` impl, and the wrapper
 refuses aliased arguments before any reference exists using the impl's
 `NATIVE_BORROW`. The constant defaults to `None`, which the check skips, so

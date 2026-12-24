@@ -1,4 +1,4 @@
-//! Test: `convert` on a `&mut` parameter needs the converter's
+//! Test: `coerce` on a `&mut` parameter needs the converter's
 //! `NATIVE_BORROW`: the default `None` would let the wrapper's alias check
 //! skip it (#2110).
 
@@ -17,7 +17,7 @@ impl TryFromSexp for &mut Buffer {
 }
 
 #[miniextendr]
-pub fn fill(#[miniextendr(convert)] buffer: &mut Buffer) {
+pub fn fill(#[miniextendr(coerce)] buffer: &mut Buffer) {
     buffer.0.push(1);
 }
 
