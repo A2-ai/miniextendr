@@ -82,6 +82,21 @@ pub(crate) fn snapshot_registration(ty: &syn::Type) -> TokenStream {
     )
 }
 
+/// `TypedExternal::__mx_type_symbols` of a generated impl: a `static` holding
+/// the impl's two interned symbols. Every instantiation of a generic impl
+/// shares the `static`, so `TYPE_NAME_CSTR` and `TYPE_ID_CSTR` must not depend
+/// on a type parameter.
+pub(crate) fn type_symbols_method() -> TokenStream {
+    quote::quote! {
+        #[inline]
+        fn __mx_type_symbols() -> ::core::option::Option<&'static ::miniextendr_api::externalptr::TypeSymbols> {
+            static SYMBOLS: ::miniextendr_api::externalptr::TypeSymbols =
+                ::miniextendr_api::externalptr::TypeSymbols::new();
+            ::core::option::Option::Some(&SYMBOLS)
+        }
+    }
+}
+
 /// An existing impl supplies no concrete probe. Resolve it in the package
 /// instead, with its own name for this monomorphization.
 pub(crate) fn register_external_snapshot(ty: &syn::Type) -> TokenStream {
@@ -121,6 +136,7 @@ pub fn impl_typed_external(input: TokenStream) -> syn::Result<TokenStream> {
         .replace(" > ", ">")
         .replace("< ", "<")
         .replace(" >", ">");
+    let symbols = type_symbols_method();
     let snapshot = snapshot_method();
     let register = snapshot_registration(&ty);
 
@@ -138,6 +154,7 @@ pub fn impl_typed_external(input: TokenStream) -> syn::Result<TokenStream> {
                     ::core::env!("CARGO_PKG_NAME"), "@", ::core::env!("CARGO_PKG_VERSION"),
                     "::", ::core::module_path!(), "::", #name_lit, "\0"
                 ).as_bytes();
+            #symbols
             #snapshot
         }
 
