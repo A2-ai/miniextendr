@@ -159,6 +159,43 @@ is evaluated before the function sees it. `quoted_arg(value)` /
 `named_quoted_arg(name, value)` pass it as is (`quote(<value>)`), for an
 `error_call` argument say.
 
+### Arguments bound to a name
+
+`arg()` puts the value itself in the call, so an error, a traceback and
+`match.call()` show it deparsed: a whole data frame, for example.
+`bound_arg(name, value)` binds the value to a name for the evaluation and passes
+the symbol. `named_bound_arg(arg_name, name, value)` passes `arg_name = name`.
+
+```rust
+let value = unsafe {
+    RCall::new("f")
+        .bound_arg("x", x)
+        .named_bound_arg("na.rm", "na_rm", flag)
+        .eval_with_handlers(env)
+};
+// An error in f() reports `f(x, na.rm = na_rm)`.
+```
+
+Every evaluator makes a new environment enclosed by the one it is given, binds
+the values there and evaluates the call in it. `f` and all other names resolve
+as before, the given environment gets no new binding, and each evaluation has
+its own environment. A call without bound arguments is evaluated directly in the
+given environment.
+
+- The function receives a bound symbol or call as a value. No `quote()` is
+  needed.
+- `parent.frame()` in the called function is the new environment. A symbol or
+  call added with `arg()` sees the bound names first.
+- Binding one name twice panics. So does binding a *function* to the name of the
+  function called, because R would call that one. Another value may share the
+  function's name (`RCall::new("c").bound_arg("c", x)` is `c(c)`), as R skips it
+  when it looks for a function. `...` and `..1` are refused, as R reads them from
+  a function's dots.
+- `build()` returns the call with the bare symbols and not the values. Use it as a
+  call to show; evaluated by hand, it needs an environment that binds the names.
+- `RCall::from_sexp` and `RCall::namespaced` put the function object in the call,
+  so only the arguments are shown by name.
+
 ### GC Protection
 
 `RCall` keeps one preserved pairlist on R's main thread. Its private head

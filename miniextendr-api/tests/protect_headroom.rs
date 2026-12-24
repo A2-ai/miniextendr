@@ -543,6 +543,27 @@ fn rcall_build() {
 }
 
 #[test]
+fn rcall_bound_args() {
+    with_r(|| {
+        let values: Vec<(String, i32)> = ints()
+            .into_iter()
+            .map(|i| (format!("mx_bound_{i}"), i))
+            .collect();
+        let len = under_headroom(|| unsafe {
+            values
+                .iter()
+                .fold(RCall::new("list"), |call, (name, value)| {
+                    call.bound_arg(name, value.into_sexp())
+                })
+                .eval_base()
+                .unwrap()
+                .xlength()
+        });
+        assert_eq!(len, N as isize);
+    });
+}
+
+#[test]
 fn rcall_value_build() {
     with_r(|| {
         let call = ints()

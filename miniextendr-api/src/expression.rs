@@ -586,6 +586,9 @@ pub struct RCall {
     /// Last node while the chain is private (the head for an empty call).
     /// Building a call shares its arguments, invalidating the append cursor.
     tail: Cell<Option<SEXP>>,
+    /// Private pairlist head whose CDR holds the bound arguments' values,
+    /// tagged with their names. `None` until the first bound argument.
+    bound: Option<Preserved>,
 }
 
 impl RCall {
@@ -596,7 +599,11 @@ impl RCall {
             let _fun = needs_root(fun).then(|| OwnedProtect::new(fun));
             let head = Preserved::new(fun.cons(SEXP::nil()));
             let tail = Cell::new(Some(head.as_sexp()));
-            Self { head, tail }
+            Self {
+                head,
+                tail,
+                bound: None,
+            }
         }
     }
 
@@ -766,11 +773,116 @@ impl RCall {
         self.named_arg(name, quoted)
     }
 
+    /// Bind `value` to `name` for the evaluation and pass the symbol `name` as
+    /// a positional argument.
+    ///
+    /// With [`arg`](Self::arg) the value itself is part of the call, so an
+    /// error, a traceback or `match.call()` shows it deparsed: a whole data
+    /// frame, say. With a bound argument they show the name:
+    ///
+    /// ```ignore
+    /// // Errors, `sys.call()` and `match.call()` show `f(x, na.rm = na_rm)`.
+    /// let value = RCall::new("f")
+    ///     .bound_arg("x", x)
+    ///     .named_bound_arg("na.rm", "na_rm", flag)
+    ///     .eval(env)?;
+    /// ```
+    ///
+    /// Every evaluator ([`eval`](Self::eval),
+    /// [`eval_with_handlers`](Self::eval_with_handlers) and the others) makes
+    /// a new environment enclosed by the one it is given, binds the values
+    /// there and evaluates the call in it. The function and all other names
+    /// resolve as before, and the given environment gets no new binding.
+    /// Each evaluation makes its own environment.
+    ///
+    /// The function receives `value` as it is, even a symbol or a call: only
+    /// its name is evaluated. `value` needs no root of its own; the builder
+    /// keeps it until it is dropped.
+    ///
+    /// The names cover everything the call evaluates in its environment:
+    ///
+    /// - A symbol or call added with [`arg`](Self::arg) sees them before the
+    ///   given environment's bindings.
+    /// - `parent.frame()` in the called function is the new environment.
+    ///
+    /// The function is shown by name too when the call was started with
+    /// [`new`](Self::new). [`from_sexp`](Self::from_sexp) and
+    /// [`namespaced`](Self::namespaced) put the function object in the call.
+    ///
+    /// # Panics
+    ///
+    /// - If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
+    /// - If `name` is already bound in this call.
+    /// - If `name` is the name of the function called and `value` is a
+    ///   function, which R would call instead. Any other value may share the
+    ///   function's name, as R skips it when it looks for a function.
+    /// - If `name` is `...` or `..1`, `..2` and so on, which R reads from a
+    ///   function's dots, not from a binding.
+    pub fn bound_arg(mut self, name: &str, value: SEXP) -> Self {
+        let symbol = self.bind(name, value);
+        self.arg(symbol)
+    }
+
+    /// Bind `value` to `name` for the evaluation and pass `arg_name = name`.
+    /// See [`bound_arg`](Self::bound_arg).
+    ///
+    /// # Panics
+    ///
+    /// If `arg_name` is invalid (see [`named_arg`](Self::named_arg)) or `name`
+    /// is refused (see [`bound_arg`](Self::bound_arg)).
+    pub fn named_bound_arg(mut self, arg_name: &str, name: &str, value: SEXP) -> Self {
+        let symbol = self.bind(name, value);
+        self.named_arg(arg_name, symbol)
+    }
+
+    /// Keep `value` to be bound to `name`, and return the name's symbol.
+    fn bind(&mut self, name: &str, value: SEXP) -> SEXP {
+        assert!(
+            !name.strip_prefix("..").is_some_and(|rest| {
+                rest == "." || (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            }),
+            "cannot bind an argument to `{name}`: R reads it from a function's dots"
+        );
+        let c_name = CString::new(name).expect("a binding name must not contain null bytes");
+        // SAFETY: the builder stays on R's thread. An inline value must
+        // survive the allocations below.
+        let _value = needs_root(value).then(|| unsafe { OwnedProtect::new(value) });
+        let symbol = unsafe { RSymbol::from_cstr(&c_name) }.as_sexp();
+        assert!(
+            symbol != self.head.car() || !value.is_function(),
+            "cannot bind a function to `{name}`: the call would call it instead of \
+             the function it names"
+        );
+        let head = self
+            .bound
+            .get_or_insert_with(|| Preserved::new(SEXP::nil().cons(SEXP::nil())))
+            .as_sexp();
+        let mut next = head.cdr();
+        while !next.is_nil() {
+            assert!(
+                next.tag() != symbol,
+                "`{name}` is already bound to an argument of this call"
+            );
+            next = next.cdr();
+        }
+        let binding = value.cons(head.cdr());
+        binding.set_tag(symbol);
+        head.set_cdr(binding);
+        symbol
+    }
+
     /// Build a fresh LANGSXP without evaluating it.
     ///
     /// Repeated builds share the argument nodes. Appending to the builder
     /// leaves earlier calls unchanged. To edit an argument, work on a
     /// [`shallow_duplicate()`](SexpExt::shallow_duplicate) of the call.
+    ///
+    /// A bound argument ([`bound_arg`](Self::bound_arg)) is only its symbol
+    /// here. The call does not carry the value, so evaluating it yourself
+    /// fails with "object not found", or finds another object of that name,
+    /// unless you evaluate it where the name is bound. The builder's own
+    /// evaluators bind the values. As a call to show, for a condition say,
+    /// it is complete.
     ///
     /// The returned SEXP is **unprotected**. The caller must protect it if
     /// further allocations will occur before use.
@@ -944,12 +1056,23 @@ impl RCall {
         unsafe { self.eval_using(env, try_eval_with_handlers) }
     }
 
-    /// Root the environment before allocating the call.
+    /// Root the environment before allocating the call. Bound arguments get a
+    /// fresh environment enclosed by it.
     unsafe fn eval_using<R>(&self, env: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
         unsafe {
             let env = OwnedProtect::new(env);
             let call = OwnedProtect::new(self.build());
-            eval(call.get(), env.get())
+            let Some(bound) = &self.bound else {
+                return eval(call.get(), env.get());
+            };
+            let scope = OwnedProtect::new(sys::R_NewEnv(env.get(), crate::Rboolean::FALSE, 0));
+            let mut next = bound.cdr();
+            while !next.is_nil() {
+                // The environment is new and unlocked, so no binding can fail.
+                sys::Rf_defineVar(next.tag(), next.car(), scope.get());
+                next = next.cdr();
+            }
+            eval(call.get(), scope.get())
         }
     }
 
