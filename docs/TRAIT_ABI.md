@@ -323,14 +323,15 @@ method reads it with `borrow()` / `borrow_mut()` (`EXTERNALPTR.md`,
 "Arguments").
 
 A borrowed external value, `&T` / `&mut T` for a `TypedExternal` `T` other
-than `Self`, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, or
-an `Option` of one, is borrowed by the shim for the call, as an inherent
+than `Self`, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, a
+`Vec` of one of these (every element of an R list), or an `Option` of one, is
+borrowed by the shim for the call, as an inherent
 method's wrapper borrows it (`EXTERNALPTR.md`, "Arguments"; #2134): after the
 alias checks, exclusively for `&mut T` / `ExternalPtrMut`, and a conflict
 with a running call, the receiver's own borrow included, is a
 `miniextendr_borrow_conflict` error. A Rust reference carries no R object, so
-the View takes the parameter as the object itself, a `SEXP` (`NULL` for an
-`Option`'s `None`), and the shim converts it: an object of another type is
+the View takes the parameter as the object itself, a `SEXP` (the list for a
+`Vec`, `NULL` for an `Option`'s `None`), and the shim converts it: an object of another type is
 the argument's conversion error, with `e$param`. The type check is the
 producer's `Any` downcast, so the object must be one the implementing package
 made (`EXTERNALPTR.md`, "Concrete Type Safety and Cross-Package Dispatch").

@@ -773,7 +773,7 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let param_types = &method.param_types;
 
     // Generate function parameters. A borrowed external value (`&T`, `&mut
-    // T`, a view, or an `Option` of one) is the R object here: the View has
+    // T`, a view, a `Vec` or an `Option` of one) is the R object here: the View has
     // no owner to pass for a bare reference, and the shim borrows the value
     // from the object (#2134).
     let params: Vec<_> = param_names

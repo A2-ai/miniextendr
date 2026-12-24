@@ -1,0 +1,138 @@
+error: this parameter borrows its object for the call and cannot be `'static`; elide the lifetime, or take `ExternalPtr<T>` to keep a handle
+  --> tests/ui/fn_borrowed_list_refused.rs:22:21
+   |
+22 | pub fn keep(x: Vec<&'static Counter>) -> i32 {
+   |                     ^^^^^^^
+
+error[E0277]: `Plain` is not a type an `ExternalPtr` stores
+  --> tests/ui/fn_borrowed_list_refused.rs:17:27
+   |
+17 | pub fn read_plain(x: Vec<&Plain>) -> i32 {
+   |                           ^^^^^ `Plain` does not implement `TypedExternal`
+   |
+help: the trait `TypedExternal` is not implemented for `Plain`
+  --> tests/ui/fn_borrowed_list_refused.rs:7:1
+   |
+ 7 | pub struct Plain {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `Plain` through an external pointer, as the object of a `#[miniextendr]` impl or a `&Plain` / `&mut Plain` parameter
+   = note: a parameter whose `&Plain` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(coerce)]` (`#[miniextendr(coerce(param))]` on an impl or trait method)
+   = help: the following other types implement trait `TypedExternal`:
+             &'static [T]
+             &'static mut [T]
+             ()
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+           and $N others
+note: required by a bound in `miniextendr_api::from_r::__mx_external_list_arg`
+  --> $WORKSPACE/miniextendr-api/src/from_r.rs
+   |
+   | pub fn __mx_external_list_arg<T: TypedExternal>(
+   |                                  ^^^^^^^^^^^^^ required by this bound in `__mx_external_list_arg`
+
+error[E0277]: the trait bound `Vec<Option<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:27:29
+   |
+27 | pub fn optional_elements(x: Vec<Option<&Counter>>) -> i32 {
+   |                             ^^^^^^^^^^^^^^^^^^^^^ the trait `TryFromSexp` is not implemented for `Vec<Option<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+
+error[E0277]: the trait bound `Vec<Option<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:27:29
+   |
+27 | pub fn optional_elements(x: Vec<Option<&Counter>>) -> i32 {
+   |                             ^^^ the trait `TryFromSexp` is not implemented for `Vec<Option<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+
+error[E0277]: the trait bound `Vec<Option<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:26:1
+   |
+26 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ the trait `TryFromSexp` is not implemented for `Vec<Option<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Vec<Vec<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:32:18
+   |
+32 | pub fn nested(x: Vec<Vec<&Counter>>) -> i32 {
+   |                  ^^^^^^^^^^^^^^^^^^ the trait `TryFromSexp` is not implemented for `Vec<Vec<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+
+error[E0277]: the trait bound `Vec<Vec<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:32:18
+   |
+32 | pub fn nested(x: Vec<Vec<&Counter>>) -> i32 {
+   |                  ^^^ the trait `TryFromSexp` is not implemented for `Vec<Vec<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+
+error[E0277]: the trait bound `Vec<Vec<&Counter>>: TryFromSexp` is not satisfied
+  --> tests/ui/fn_borrowed_list_refused.rs:31:1
+   |
+31 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ the trait `TryFromSexp` is not implemented for `Vec<Vec<&Counter>>`
+   |
+   = help: the following other types implement trait `TryFromSexp`:
+             Vec<&RLogical>
+             Vec<&Rcomplex>
+             Vec<&[RLogical]>
+             Vec<&[Rcomplex]>
+             Vec<&[f64]>
+             Vec<&[i32]>
+             Vec<&[u8]>
+             Vec<&f64>
+           and $N others
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

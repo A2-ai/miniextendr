@@ -171,6 +171,7 @@ mod bitvec_adapter_tests;
 mod blake3_adapter_tests;
 #[cfg(feature = "blas-lapack")]
 mod blas_lapack_tests;
+mod borrowed_list_tests;
 #[cfg(feature = "borsh")]
 mod borsh_adapter_tests;
 mod box_slice_tests;

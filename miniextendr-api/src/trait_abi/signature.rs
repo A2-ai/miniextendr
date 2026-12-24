@@ -77,6 +77,48 @@ impl<A: ExternalArgument> Argument<crate::Nullable<A>> {
     }
 }
 
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<Vec<A>> {
+    /// The handles of a list of borrowed external arguments (#2104).
+    pub fn external_handle_list(
+        &self,
+        input: SEXP,
+    ) -> Result<Vec<ExternalPtr<A::Value>>, SexpError> {
+        crate::from_r::__mx_external_list_arg(input)
+    }
+}
+
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<Option<Vec<A>>> {
+    /// [`Argument::external_handle_list`] for an `Option`: `NULL` is `None`.
+    pub fn optional_external_handle_list(
+        &self,
+        input: SEXP,
+    ) -> Result<Option<Vec<ExternalPtr<A::Value>>>, SexpError> {
+        crate::from_r::__mx_optional_external_list_arg(input)
+    }
+}
+
+#[expect(
+    clippy::unused_self,
+    reason = "a zero-sized type witness: &self only names T at the generated call site"
+)]
+impl<A: ExternalArgument> Argument<crate::Nullable<Vec<A>>> {
+    /// Read the optional handles before borrowing their values into a Nullable.
+    pub fn optional_external_handle_list(
+        &self,
+        input: SEXP,
+    ) -> Result<Option<Vec<ExternalPtr<A::Value>>>, SexpError> {
+        crate::from_r::__mx_optional_external_list_arg(input)
+    }
+}
+
 /// An inferred method argument type, used only by generated wrappers.
 #[doc(hidden)]
 pub struct Argument<T>(PhantomData<fn() -> T>);

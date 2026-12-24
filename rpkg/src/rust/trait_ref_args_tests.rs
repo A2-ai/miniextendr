@@ -28,6 +28,8 @@ pub trait RefArgs {
     fn peek(&self, other: &RefArgOther) -> i32;
     fn bump(&self, other: &mut RefArgOther, by: i32);
     fn maybe_peek(&self, other: Option<&RefArgOther>) -> i32;
+    fn peek_all(&self, others: Vec<&RefArgOther>) -> i32;
+    fn bump_all(&self, others: Vec<&mut RefArgOther>, by: i32);
     fn count(&self, dots: &Dots) -> i32;
 }
 
@@ -59,6 +61,16 @@ impl RefArgs for RefArgHost {
         other.map_or(-1, |other| self.base + other.value)
     }
 
+    fn peek_all(&self, others: Vec<&RefArgOther>) -> i32 {
+        self.base + others.iter().map(|other| other.value).sum::<i32>()
+    }
+
+    fn bump_all(&self, others: Vec<&mut RefArgOther>, by: i32) {
+        for other in others {
+            other.value += by;
+        }
+    }
+
     fn count(&self, dots: &Dots) -> i32 {
         i32::try_from(dots.as_list().len()).unwrap()
     }
@@ -67,6 +79,10 @@ impl RefArgs for RefArgHost {
 #[miniextendr]
 pub trait GenericRefArgs<T> {
     fn generic_peek(&self, other: &RefArgOther, extra: T) -> i32;
+    fn generic_peek_all(
+        &self,
+        others: Vec<miniextendr_api::ExternalPtrRef<'_, RefArgOther>>,
+    ) -> i32;
     fn generic_count(&self, dots: &Dots) -> i32;
 }
 
@@ -74,6 +90,13 @@ pub trait GenericRefArgs<T> {
 impl GenericRefArgs<i32> for RefArgHost {
     fn generic_peek(&self, other: &RefArgOther, extra: i32) -> i32 {
         self.base + other.value + extra
+    }
+
+    fn generic_peek_all(
+        &self,
+        others: Vec<miniextendr_api::ExternalPtrRef<'_, RefArgOther>>,
+    ) -> i32 {
+        self.base + others.iter().map(|other| other.value).sum::<i32>()
     }
 
     fn generic_count(&self, dots: &Dots) -> i32 {
@@ -86,6 +109,7 @@ impl GenericRefArgs<i32> for RefArgHost {
 #[miniextendr]
 pub trait RefArgAbsorb {
     fn absorb(&mut self, other: &mut RefArgOther);
+    fn absorb_all(&mut self, others: Vec<&mut Self>);
 }
 
 #[miniextendr(env, noexport)]
@@ -93,6 +117,13 @@ impl RefArgAbsorb for RefArgOther {
     fn absorb(&mut self, other: &mut RefArgOther) {
         self.value += other.value;
         other.value = 0;
+    }
+
+    fn absorb_all(&mut self, others: Vec<&mut Self>) {
+        for other in others {
+            self.value += other.value;
+            other.value = 0;
+        }
     }
 }
 
@@ -124,6 +155,16 @@ pub mod declared {
             self.base()
                 + other.0.map_or(0, |other| other.value)
                 + values.0.unwrap_or_default().iter().sum::<i32>()
+        }
+
+        fn default_peek_all(&self, others: Vec<&RefArgOther>) -> i32 {
+            self.base() + others.iter().map(|other| other.value).sum::<i32>()
+        }
+
+        fn default_bump_all(&self, others: miniextendr_api::Nullable<Vec<&mut RefArgOther>>) {
+            for other in others.0.into_iter().flatten() {
+                other.value += 1;
+            }
         }
 
         fn default_count(&self, dots: &Dots) -> i32 {
@@ -197,6 +238,9 @@ pub mod implemented {
                 .get();
             let other =
                 scope.protect_raw(ExternalPtr::new(super::RefArgOther { value: 5 }).as_sexp());
+            let others = scope
+                .protect(miniextendr_api::List::from_raw_values(vec![other, other]).as_sexp())
+                .get();
             let list = scope
                 .protect(
                     miniextendr_api::expression::r_eval_str_global("list(1, b = 2, 3)").unwrap(),
@@ -208,6 +252,7 @@ pub mod implemented {
                 view.default_count(&miniextendr_api::dots::Dots { inner: list }),
                 view.default_total(&[1, 2, 3]),
                 view.default_nullable(other, miniextendr_api::Nullable(Some(&[1, 2, 3]))),
+                view.default_peek_all(others),
             ]
         }
     }
@@ -238,7 +283,12 @@ pub fn trait_ref_args_through_view() -> Vec<i32> {
         let none = view.maybe_peek(miniextendr_api::SEXP::nil());
         let counted = view.count(&Dots { inner: list });
         let empty = view.count(&Dots::empty());
-        vec![before, after, some, none, counted, empty]
+        let others = scope
+            .protect(miniextendr_api::List::from_raw_values(vec![other]).as_sexp())
+            .get();
+        view.bump_all(others, 3);
+        let all = view.peek_all(others);
+        vec![before, after, some, none, counted, empty, all]
     }
 }
 

@@ -296,7 +296,7 @@ impl Display for MyType { /* ... */ }
 ### "`MyType` is not a type an `ExternalPtr` stores"
 
 Types used in `#[miniextendr]` impl blocks, and the `T` of a `&T` / `&mut T`
-parameter, are values R holds in an external pointer:
+parameter or of a `Vec<&T>` one, are values R holds in an external pointer:
 
 ```rust
 #[derive(ExternalPtr)]
@@ -463,8 +463,8 @@ when it also needs the R object (sidecar accessors, identity), or
 
 ### "this parameter borrows its object for the call and cannot be `'static`"
 
-A `&T` / `&mut T` / view parameter is borrowed for the call only. Elide the
-lifetime, or take `ExternalPtr<T>` to keep a handle.
+A `&T` / `&mut T` / view parameter, or a `Vec` of one, is borrowed for the call
+only. Elide the lifetime, or take `ExternalPtr<T>` to keep a handle.
 
 ### "parameter `_x` becomes the R argument `x`, which ..."
 
