@@ -2465,6 +2465,7 @@ fn sidecar_slots(info: &SidecarInfo) -> impl Iterator<Item = (usize, &SidecarSlo
 ///   with the `__mx_visit_sidecars` hook that hands each of them, with its
 ///   slot index and name, to the handle (which flushes their pending values
 ///   into the slots and loads the slots back into them).
+/// - `__mx_type_symbols`: the `static` keeping the two interned symbols.
 ///
 /// Supports generic structs (generics are forwarded to the impl).
 fn generate_typed_external(
@@ -2522,6 +2523,7 @@ fn generate_typed_external(
                 ::core::option::Option::Some(#message);
         }
     });
+    let symbols = crate::typed_external_macro::type_symbols_method();
     let snapshot = snapshot.then(crate::typed_external_macro::snapshot_method);
     let sidecars: Vec<_> = sidecar_slots(info).collect();
     // A save names its slots by the fields' R names (#2215), so renaming a
@@ -2564,6 +2566,7 @@ fn generate_typed_external(
                     ::core::env!("CARGO_PKG_NAME"), "@", ::core::env!("CARGO_PKG_VERSION"),
                     "::", ::core::module_path!(), "::", #name_lit, "\0"
                 ).as_bytes();
+            #symbols
             #r_slot_count
             #restored_class
             #restored_message

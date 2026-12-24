@@ -183,6 +183,7 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ptr::{self, NonNull};
+use std::sync::OnceLock;
 
 use crate::RValue;
 use crate::condition::{ConditionKind, ConditionParent, RCondition};
@@ -219,6 +220,47 @@ fn is_type_erased<T: 'static>() -> bool {
     TypeId::of::<T>() == TypeId::of::<()>()
 }
 
+/// The interned symbols of one [`TypedExternal`] impl: its `TYPE_NAME_CSTR`
+/// and its `TYPE_ID_CSTR`, each looked up on first use.
+///
+/// Generated impls hold one in a `static`
+/// ([`TypedExternal::__mx_type_symbols`]). R never collects a symbol, so a
+/// stored one stays valid for the life of the process.
+#[doc(hidden)]
+pub struct TypeSymbols {
+    name: OnceLock<SEXP>,
+    id: OnceLock<SEXP>,
+}
+
+impl TypeSymbols {
+    /// Both symbols still to be looked up.
+    #[doc(hidden)]
+    pub const fn new() -> Self {
+        TypeSymbols {
+            name: OnceLock::new(),
+            id: OnceLock::new(),
+        }
+    }
+
+    /// The symbol in `cell`, else the one `install` looks up, which `cell`
+    /// then keeps. An impl without symbols of its own has no `cell` and looks
+    /// its symbol up each time.
+    #[inline]
+    fn get(cell: Option<&OnceLock<SEXP>>, install: impl FnOnce() -> SEXP) -> SEXP {
+        if let Some(&symbol) = cell.and_then(OnceLock::get) {
+            return symbol;
+        }
+        // Outside the cell's initialisation: `Rf_install` can raise, and no
+        // guard may be live across that.
+        let symbol = install();
+        if let Some(cell) = cell {
+            // Already set only by a nested lookup of the same symbol.
+            let _ = cell.set(symbol);
+        }
+        symbol
+    }
+}
+
 /// Get the interned R symbol for a type's name.
 ///
 /// R interns symbols via `Rf_install`, so the same string always returns the
@@ -230,7 +272,9 @@ fn is_type_erased<T: 'static>() -> bool {
 /// Must be called from R's main thread.
 #[inline]
 unsafe fn type_symbol<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install(T::TYPE_NAME_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.name), || unsafe {
+        Rf_install(T::TYPE_NAME_CSTR.as_ptr().cast())
+    })
 }
 
 /// Unchecked version of [`type_symbol`] - no thread safety checks.
@@ -240,7 +284,9 @@ unsafe fn type_symbol<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread. No debug assertions.
 #[inline]
 unsafe fn type_symbol_unchecked<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install_unchecked(T::TYPE_NAME_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.name), || unsafe {
+        Rf_install_unchecked(T::TYPE_NAME_CSTR.as_ptr().cast())
+    })
 }
 
 /// Get the namespaced type ID symbol used in diagnostics.
@@ -253,7 +299,9 @@ unsafe fn type_symbol_unchecked<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread.
 #[inline]
 unsafe fn type_id_symbol<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install(T::TYPE_ID_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.id), || unsafe {
+        Rf_install(T::TYPE_ID_CSTR.as_ptr().cast())
+    })
 }
 
 /// Unchecked version of [`type_id_symbol`].
@@ -263,7 +311,9 @@ unsafe fn type_id_symbol<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread. No debug assertions.
 #[inline]
 unsafe fn type_id_symbol_unchecked<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install_unchecked(T::TYPE_ID_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.id), || unsafe {
+        Rf_install_unchecked(T::TYPE_ID_CSTR.as_ptr().cast())
+    })
 }
 
 /// Get the type name from a stored symbol SEXP.
@@ -874,6 +924,19 @@ pub trait TypedExternal: 'static {
     #[doc(hidden)]
     #[inline]
     fn __mx_visit_sidecars(&self, _visit: &mut dyn FnMut(usize, &'static str, &dyn SidecarField)) {}
+
+    /// The impl's interned type name and type ID, so creating a pointer looks
+    /// neither up again (#2333).
+    ///
+    /// The derive and `impl_typed_external!` return a `static` of the impl. A
+    /// generic impl's instantiations share it, as they share the two
+    /// constants. A hand-written impl keeps the default, `None`: its
+    /// constants may depend on a type parameter, which a `static` can't.
+    #[doc(hidden)]
+    #[inline]
+    fn __mx_type_symbols() -> Option<&'static TypeSymbols> {
+        None
+    }
 
     /// How a value of this type goes into a save and comes back after
     /// `readRDS()` (#2186): `Some` for a type that is `Serialize +
