@@ -514,6 +514,21 @@ impl<T: RVectorElement> RVector<T> {
         &mut self,
         mut edit: impl FnMut(T) -> Result<T, SexpError>,
     ) -> Result<(), SexpError> {
+        self.transaction(|source| {
+            if source.is_altrep() {
+                // Preserve per-element provider errors and do not read ahead on
+                // a live ALTREP source. Each callback may replace its storage.
+                Self::from_results(source.iter().map(|value| value.and_then(&mut edit)))
+            } else {
+                T::edit_ordinary(source, edit)
+            }
+        })
+    }
+
+    fn transaction(
+        &mut self,
+        build: impl FnOnce(&Self) -> Result<Self, SexpError>,
+    ) -> Result<(), SexpError> {
         let src = self.as_sexp();
         // A list of replacement columns need not have the same row count.
         if src.is_s4()
@@ -522,13 +537,7 @@ impl<T: RVectorElement> RVector<T> {
         {
             return Err("update requires a vector, not a data frame or S4 object".into());
         }
-        let replacement = if src.is_altrep() {
-            // Preserve per-element provider errors and do not read ahead on
-            // a live ALTREP source. Each callback may replace its storage.
-            Self::from_results(self.iter().map(|value| value.and_then(&mut edit)))?
-        } else {
-            T::edit_ordinary(self, edit)?
-        };
+        let replacement = build(self)?;
         let dst = replacement.as_sexp();
         // Both handles stay rooted until the last attribute succeeds. A
         // factor's integer codes and class must never decorate character data.

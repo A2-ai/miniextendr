@@ -470,6 +470,35 @@ A UTF-8 translation, if needed, lives only through the callback. Neither the
 text nor the child's root can escape. To retain an element independently,
 use `get()` or `iter()` with `RString` or `RObject` instead.
 
+### Editing borrowed strings and list children
+
+Use `try_update_with` to edit the same views that `try_for_each` lends.
+For `String` and `RString`, return `Cow<str>`: `s.trim().into()` borrows a
+slice and `s.to_uppercase().into()` owns the replacement. Returning borrowed
+text equal to the full input reuses the original R string and its encoding
+mark. A shorter slice, different text or an owned result is interned instead.
+For nullable strings, `None` writes `NA_character_`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RVector, SexpError};
+
+fn trim(labels: &mut RVector<Option<String>>) -> Result<(), SexpError> {
+    labels.try_update_with(|s| Ok(s.map(|s| s.trim().into())))
+}
+
+fn replace_nulls(items: &mut RVector<RObject>, default: RObject) -> Result<(), SexpError> {
+    items.try_update_with(|child| Ok(child.get().is_nil().then(|| default.clone())))
+}
+```
+
+For **lists**, `None` keeps the exact child just read. `Some(obj)` replaces
+it, even if `obj` holds R `NULL`. Neither removes a slot. The result is a
+fresh vector with the same attributes; arrays are edited in column-major
+order. As with `try_update`, errors are collected across all positions and
+the handle changes only on success. Side effects in the callback, including
+changes to shared objects such as environments, are not rolled back.
+
 ### Reading a typed vector
 
 `T` decides how an element reads:

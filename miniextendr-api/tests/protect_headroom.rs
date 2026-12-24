@@ -1030,3 +1030,20 @@ fn scoped_scans_reuse_one_slot_and_release_it_on_early_return() {
         });
     });
 }
+
+#[test]
+fn scoped_edits_use_bounded_headroom_for_both_pointer_vectors() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let mut text = RVector::from_fn(N, |i| format!(" {i}")).unwrap();
+        let mut items = RVector::try_from_fn(N, |_| RObject::try_from_sexp(SEXP::nil())).unwrap();
+        under_headroom(|| {
+            let before = protect_stack_depth();
+            text.try_update_with(|s| Ok(s.trim().into())).unwrap();
+            items.try_update_with(|_| Ok(None)).unwrap();
+            assert_eq!(protect_stack_depth(), before);
+        });
+        assert_eq!(text.get(N - 1).unwrap(), (N - 1).to_string());
+        assert!(items.get(N - 1).unwrap().is_null());
+    });
+}
