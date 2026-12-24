@@ -482,6 +482,74 @@ impl<T: RVectorElement> RVector<T> {
         T::collect_vector(values.into_iter())
     }
 
+    /// Replace the decoded values in order, preserving aliases of the original.
+    /// Unlike [`Self::map`], this is eager and accepts a stateful, borrowing
+    /// closure. Unlike [`Self::make_mut`], it works for non-native elements too.
+    /// See [`Self::try_update`] for the attribute and error rules.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// # fn roots(x: &mut RVector<Option<f64>>) -> Result<(), SexpError> {
+    /// x.update(|value| value.map(f64::sqrt))
+    /// # }
+    /// ```
+    pub fn update(&mut self, mut edit: impl FnMut(T) -> T) -> Result<(), SexpError> {
+        self.try_update(|value| Ok(edit(value)))
+    }
+
+    /// Edit into fresh ordinary R storage, replacing this handle only on success.
+    /// Calls `edit` once per readable value. Read, edit and encoding errors are
+    /// collected together by one-based position. This does not undo closure
+    /// side effects or deep-copy list children.
+    ///
+    /// Equal storage types keep all attributes (shallow copy). When collection
+    /// changes storage (`Option<i32>` widens integers, `MatchArg` converts a
+    /// factor to labels), only names, dimensions and dimension labels carry
+    /// over. Use the class-specific interface for data frames and S4 objects.
+    pub fn try_update(
+        &mut self,
+        mut edit: impl FnMut(T) -> Result<T, SexpError>,
+    ) -> Result<(), SexpError> {
+        let src = self.as_sexp();
+        // A list of replacement columns need not have the same row count.
+        if src.is_s4()
+            || (src.type_of() == SEXPTYPE::VECSXP
+                && unsafe { call_r_callback(|| src.is_data_frame())? })
+        {
+            return Err("update requires a vector, not a data frame or S4 object".into());
+        }
+        let replacement = Self::from_results(self.iter().map(|value| value.and_then(&mut edit)))?;
+        let dst = replacement.as_sexp();
+        // Both handles stay rooted until the last attribute succeeds. A
+        // factor's integer codes and class must never decorate character data.
+        unsafe {
+            call_r_callback(|| {
+                if src.type_of() == dst.type_of() {
+                    sys::SHALLOW_DUPLICATE_ATTRIB(dst, src);
+                } else {
+                    let dim = src.get_dim();
+                    if !dim.is_nil() {
+                        sys::Rf_dimgets(dst, dim);
+                        let labels = src.get_dimnames();
+                        if !labels.is_nil() {
+                            sys::Rf_dimnamesgets(dst, labels);
+                        }
+                    }
+                    // For a rank-one array, names are already dimnames[[1]].
+                    // Reinstalling them would erase the title of that axis.
+                    if dim.is_nil() || dim.len() != 1 {
+                        let names = src.get_names();
+                        if !names.is_nil() {
+                            sys::Rf_namesgets(dst, names);
+                        }
+                    }
+                }
+            })?;
+        }
+        *self = replacement;
+        Ok(())
+    }
+
     /// Generate an ordinary R vector directly in its final storage.
     ///
     /// `generate` receives each zero-based index in order, once. The result is

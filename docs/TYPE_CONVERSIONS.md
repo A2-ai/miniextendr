@@ -372,9 +372,40 @@ pub fn shift(mut x: RVector<f64>, by: f64) -> Result<RVector<f64>, SexpError> {
 
 `iter_mut()` belongs to the detached slice, not the shared handle. Logical
 `bool`, `Option<T>`, strings and enums are decoded values, not mutable Rust
-slots in R memory. Transform those with a lazy `map` where supported, or
-collect new values with `RVector::from_results(x.iter().map(...))`. Fresh
-collection does not copy source attributes.
+slots in R memory. To edit those values, call `update` on the vector or
+array. It eagerly writes the replacement into fresh R storage. The closure
+can borrow local state and runs once per readable element, in column-major
+order for arrays.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn normalize(labels: &mut RVector<Option<String>>) -> Result<(), SexpError> {
+    labels.update(|label| label.map(|s| s.trim().to_uppercase()))
+}
+
+fn roots(x: &mut RVector<Option<f64>>) -> Result<(), SexpError> {
+    x.try_update(|value| match value {
+        Some(v) if v < 0.0 => Err("negative value".into()),
+        other => Ok(other.map(f64::sqrt)),
+    })
+}
+```
+
+Both methods combine read and encoding errors with any errors returned by
+`try_update`, by one-based position. Only a complete success replaces the
+handle. This does not roll back side effects of the closure or deep-copy
+list children. Use class-specific operations for data frames and S4 objects.
+
+When the R storage type stays the same, all attributes carry over, including
+unused levels and ordering for `RFactor`. The caller must maintain any
+class-specific constraints. When storage changes, only names, dimensions
+and dimension labels carry over: `Option<i32>` writes doubles even for an
+integer input, and `MatchArg` writes character labels even for a factor.
+
+Use `map` instead for a lazy, replayable computation on supported types,
+or `RVector::from_results` to build a new vector without source attributes.
 
 ### Reading a typed vector
 

@@ -203,3 +203,15 @@ pub fn dataframe_positive(
         v.is_some_and(|value| value > 0.0)
     })
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_update_sqrt(mut x: RVector<Option<f64>>) -> Result<RVector<Option<f64>>, SexpError> {
+    x.update(|value| value.map(f64::sqrt))?;
+    Ok(x)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_update_upper(mut x: RVector<String>) -> Result<RVector<String>, SexpError> {
+    x.update(|word| word.to_uppercase())?;
+    Ok(x)
+}

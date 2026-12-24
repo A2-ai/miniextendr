@@ -7924,3 +7924,23 @@ pub fn gc_stress_rvector_children()
         }),
     )
 }
+
+/// Keep both sets of list children reachable through allocating text edits.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_update()
+-> Result<miniextendr_api::RVector<miniextendr_api::RObject>, miniextendr_api::SexpError> {
+    use miniextendr_api::{RObject, RVector, TryFromSexp};
+    let mut list = RVector::try_from_fn(4, |i| {
+        let text = RVector::try_from_iter([Some(format!("é{i}")), None])?;
+        RObject::try_from_sexp(text.as_sexp())
+    })?;
+    list.try_update(|child| {
+        let mut text = child.vector::<Option<String>>()?;
+        text.update(|value| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            value.map(|s| s.to_uppercase())
+        })?;
+        RObject::try_from_sexp(text.as_sexp())
+    })?;
+    Ok(list)
+}
