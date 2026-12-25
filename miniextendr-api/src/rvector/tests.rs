@@ -24,3 +24,30 @@ fn integer_widening_advances_across_scratch_blocks() {
         }
     });
 }
+
+#[test]
+fn ordered_positions_use_only_their_own_span_and_keep_empty_pages() {
+    use selection::Rows;
+    let end = usize::try_from(i32::MAX).unwrap();
+    let start = end - 2048;
+    let mut idx = (start..end)
+        .filter(|&i| i % 3 != 1 && !(start + 480..start + 1600).contains(&i))
+        .collect::<Vec<_>>();
+    let rows = Rows::checked(&idx, end).unwrap();
+    assert!(matches!(rows, Rows::Bitmap(_)));
+    assert_eq!(rows.len(), idx.len());
+    assert!(matches!(
+        Rows::checked(&[0, 3, end - 1], end).unwrap(),
+        Rows::Indexed(_)
+    ));
+    idx.swap(509, 510);
+    assert!(matches!(
+        Rows::checked(&idx, end).unwrap(),
+        Rows::Indexed(_)
+    ));
+    idx[510] = idx[509];
+    assert!(matches!(
+        Rows::checked(&idx, end).unwrap(),
+        Rows::Indexed(_)
+    ));
+}

@@ -387,14 +387,14 @@ Both row operations fix the output order and length up front. Nonempty
 columns are ALTREP views, not detached copies. Each keeps its source column
 alive, which for a projected field can retain the underlying Rust rows.
 A selection of equally spaced distinct rows stores a range or stride, even
-when supplied as indices or discovered by a filter. For irregular matches
-a filter stores sparse rows as
-positions and switches to a bitmap when the positions would take more space
-than the bits and their lookup table. A cumulative count per 512 input rows
-lets a read seek to the requested output position without rescanning the key.
-Explicit indices keep their order and duplicates. Nested frames and all slices
-of an array column share the same selection. Row
-names and axis labels are selected immediately. Reading a value later can
+when supplied as indices or discovered by a filter. For irregular matches,
+filters and strictly increasing indices use a bitmap when it takes less
+space than a list of positions. Explicit indices need bits only between the
+first and last selected row. A cumulative count per 512 rows lets a read
+seek to an output position without rescanning the key. Repeated or reordered
+indices stay in a list to preserve their order and multiplicity. Nested frames
+and all slices of an array column share the same selection. Row names and
+axis labels use the same positions and can stay lazy. Reading a value later can
 run its provider again, including on the key column. R assignments copy the
 source first, but a later Rust write through `&mut [T]` changes the source in
 place and shows in the selected rows. To release the source of a native
