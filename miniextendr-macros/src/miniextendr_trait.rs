@@ -434,13 +434,13 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
 
                 #[inline]
                 unsafe fn from_raw_parts(
-                    data: *mut ::std::os::raw::c_void,
-                    vtable: *const ::std::os::raw::c_void,
-                    owner: ::core::option::Option<::miniextendr_api::SEXP>,
+                    __mx_data: *mut ::std::os::raw::c_void,
+                    __mx_vtable: *const ::std::os::raw::c_void,
+                    __mx_owner: ::core::option::Option<::miniextendr_api::SEXP>,
                 ) -> Self {
                     Self {
                         __mx_view: unsafe {
-                            ::miniextendr_api::trait_abi::TraitViewData::new(data, vtable, owner)
+                            ::miniextendr_api::trait_abi::TraitViewData::new(__mx_data, __mx_vtable, __mx_owner)
                         },
                     }
                 }
@@ -768,6 +768,19 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     }
 
     let method_name = &method.name;
+    if method_name == "from_sexp" || method_name == "try_from_sexp" {
+        return Some(
+            syn::Error::new(
+                method_name.span(),
+                format!(
+                    "trait method `{method_name}` has the name of a constructor of the generated \
+                     View. Rename the method (`#[miniextendr(r_name = \"{method_name}\")]` keeps \
+                     its R name), or mark it `#[miniextendr(skip)]`."
+                ),
+            )
+            .into_compile_error(),
+        );
+    }
     let param_names = &method.param_names;
     let param_types = &method.param_types;
 
@@ -831,9 +844,9 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let (args_binding, argv) = if argc > 0 {
         (
             quote::quote! {
-                let args: [::miniextendr_api::SEXP; #argc as usize] =
+                let __mx_args: [::miniextendr_api::SEXP; #argc as usize] =
                     [#(__mx_roots.protect_raw(#arg_conversions)),*];
-                let __mx_argv = <[_]>::as_ptr(&args);
+                let __mx_argv = <[_]>::as_ptr(&__mx_args);
             },
             quote::quote! { __mx_argv },
         )
@@ -856,17 +869,17 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let (return_sig, result_binding, result_conversion) = if let Some(ret_ty) = return_type {
         (
             quote::quote! { -> #ret_ty },
-            quote::quote! { let result = __mx_roots.protect_raw({ #vtable_call }); },
+            quote::quote! { let __mx_result = __mx_roots.protect_raw({ #vtable_call }); },
             quote::quote! {
-                ::miniextendr_api::trait_abi::from_sexp::<#ret_ty>(result)
+                ::miniextendr_api::trait_abi::from_sexp::<#ret_ty>(__mx_result)
             },
         )
     } else {
         (
             quote::quote! {},
-            quote::quote! { let result = { #vtable_call }; },
+            quote::quote! { let __mx_result = { #vtable_call }; },
             quote::quote! {
-                let _ = result;
+                let _ = __mx_result;
             },
         )
     };
@@ -894,7 +907,7 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
                 // Approach 1 (issue #345): if the shim returned a tagged error SEXP,
                 // re-panic with the reconstructed RCondition so the consumer's outer
                 // `with_r_unwind_protect` guard can apply rust_* class layering.
-                ::miniextendr_api::trait_abi::repanic_if_rust_error(result);
+                ::miniextendr_api::trait_abi::repanic_if_rust_error(__mx_result);
                 #result_conversion
             }
         }
@@ -926,15 +939,15 @@ fn generate_method_shim(
     let method_name = &method.name;
     let shim_name = crate::naming::trait_method_shim_ident(trait_name, method_name);
     let impl_t = quote::format_ident!("__ImplT");
-    // User argument bindings keep their source spans. The shim's own
-    // bindings must remain distinct even when a parameter has the same name.
-    let data = syn::Ident::new("data", proc_macro2::Span::mixed_site());
-    let argc = syn::Ident::new("argc", proc_macro2::Span::mixed_site());
-    let argv = syn::Ident::new("argv", proc_macro2::Span::mixed_site());
-    let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+    // User argument bindings keep their source spans and names; the shim's
+    // own bindings have the framework's prefix, which no parameter has.
+    let data = syn::Ident::new("__mx_data", proc_macro2::Span::mixed_site());
+    let argc = syn::Ident::new("__mx_argc", proc_macro2::Span::mixed_site());
+    let argv = syn::Ident::new("__mx_argv", proc_macro2::Span::mixed_site());
+    let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
     let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
     let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
-    let owner = syn::Ident::new("owner", proc_macro2::Span::mixed_site());
+    let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
     let owner_parameter = method.owner_receiver.map(|_| {
         quote::quote! {
             #owner: ::miniextendr_api::SEXP,
@@ -1049,12 +1062,12 @@ fn generate_method_shim(
     // condition (#2272), returned to the View like any other tagged value.
     let result_conversion = if method.return_type.is_some() {
         crate::c_wrapper_builder::return_conversion(
-            &quote::quote!(result),
+            &quote::quote!(__mx_result),
             &quote::quote!(::core::option::Option::None),
         )
     } else {
         quote::quote! {
-            let _ = result;
+            let _ = __mx_result;
             unsafe { ::miniextendr_api::trait_abi::nil() }
         }
     };
@@ -1114,7 +1127,7 @@ fn generate_method_shim(
 
                 // Call method
                 #receiver
-                let result = #method_call;
+                let __mx_result = #method_call;
 
                 // Convert result
                 #result_conversion
@@ -1660,6 +1673,9 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             }
             param_types.push((*pat_type.ty).clone());
             if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() {
+                if !skip {
+                    crate::naming::check_parameter_name(&pat_ident.ident)?;
+                }
                 param_names.push(pat_ident.ident.clone());
             } else {
                 // A pattern has no declared name. Reserve even later names

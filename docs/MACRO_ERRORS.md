@@ -445,6 +445,41 @@ Rename one with `#[miniextendr(r_name = "...")]`, or give it another
 `s4(generic = "...")`. Two impl blocks of a type with a method on one generic
 are reported when the package installs.
 
+### R error: "formal arguments (object = "Gene") omitted in the method definition cannot be in the signature"
+
+R refuses an S4 method while the package is installed when its arguments don't
+start with those of the generic in `s4(generic = "...")`. The macro knows the
+first argument of R's own generics (`show(object)`, `summary(object, ...)`); for
+another package's generic, name it with `receiver = "..."`. With "methods can add
+arguments to the generic ‘length’ only if '...' is an argument to the generic",
+the generic has no `...`: add `no_dots`. See
+[Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4).
+
+### "the name `GaugeView` is defined multiple times"
+
+`#[miniextendr]` on `trait Gauge` also defines the View other packages call the
+trait through, `GaugeView`, and the items behind it, `GaugeVTable` and
+`TAG_Gauge`. Another type, trait or constant of one of these names in the same
+module is a duplicate. Rename yours, or move it to another module.
+
+### "trait method `from_sexp` has the name of a constructor of the generated View"
+
+`GaugeView::from_sexp` and `GaugeView::try_from_sexp` make a View from an R
+object, and the View has one method per trait method. Rename the method and keep
+its R name with `#[miniextendr(r_name = "from_sexp")]`, or mark it
+`#[miniextendr(skip)]`.
+
+### "symbol `C_mypkg_read` is already defined"
+
+The C symbol of a function is `C_<crate>_<fn>` and that of a method
+`C_<crate>_<Type>__<method>`, without the module, because hand-written R code may
+`.Call()` it. So two `#[miniextendr]` functions called `read`, or two types
+called `Reader` with a method of one name, can't be in different modules of one
+crate. `cargo check` doesn't report it, `cargo build` does, at the second one.
+Rename one of the Rust items and keep the name R sees: `r_name = "..."` on a
+function, `class = "..."` on a type's impl blocks. A function can also set its
+symbol with `c_symbol = "..."`.
+
 ### "unsupported receiver type"
 
 The R handle stores the value itself, so a method can take `self`,
@@ -477,16 +512,32 @@ it rejects the names R cannot use:
   name that starts with a digit: the wrappers file would not parse;
 - two parameters with the same R name (`x` and `_x`): R rejects a repeated
   argument name;
-- a name the class system's wrapper binds itself: the receiver of an S3 or S4
-  instance method (`x`, or the `receiver = "..."` of a method on an existing
-  generic) or of an S7 one (its first dispatch argument, `x` by default), and
-  R6's `self` and `private` inside the class (`initialize` and every method).
+- a name the class system's wrapper binds itself: the receiver of an S3, S4 or
+  S7 instance method, and R6's `self` and `private` inside the class
+  (`initialize` and every method). The receiver is the first argument of the
+  generic the method attaches to: `x`, `object` for `summary()`, a declared
+  `receiver = "..."` or `s7(dispatch = "...")`
+  ([Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4)).
 
 Rename the Rust parameter, or give it another R name with `r_name = "..."`
 (see below). Env methods, Env and R6 trait methods and S7 fast-path shortcuts
 take their receiver as `.mx_self`, which no Rust parameter can spell and no
 `r_name` may take, so they reserve nothing; neither do static methods and
 constructors outside R6, which are plain functions.
+
+### "parameter `__mx_x` starts with `__mx_`, a prefix of the names the generated Rust code uses itself"
+
+The generated wrapper converts each argument into a Rust binding of the
+parameter's own name, next to bindings such as `__mx_roots`. Names starting with
+`__mx_` or `__miniextendr_` are the framework's, on functions, methods and trait
+declarations. Rename the parameter; any other name is free, also one a wrapper
+uses in another way (`data`, `argv`, `result`).
+
+### "parameter `dots_typed` has the name `dots = typed_list!(...)` gives the validated dots in the body"
+
+`#[miniextendr(dots = typed_list!(...))]` binds the validated dots as
+`dots_typed` at the top of the body, which would hide the parameter. Rename the
+parameter.
 
 ### "parameter `conf_int` is declared as the R argument `conf int`, which ..."
 

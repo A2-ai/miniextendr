@@ -1108,23 +1108,23 @@ fn choice_alternatives_suffix_serves_the_param_line_and_the_error() {
 #[test]
 fn match_arg_statement_carries_the_aliases_placeholder() {
     let aliases = crate::match_arg_keys::aliases_placeholder("C_f", "mode");
-    assert_eq!(aliases, ".__MX_MATCH_ARG_ALIASES_f_mode__");
+    assert_eq!(aliases, ".__MX_MATCH_ARG_ALIASES_C_f.mode.");
     let scalar = choice_attrs("Mode", false);
     let several = choice_attrs("Vec<Mode>", true);
     let either = choice_attrs("Either<Mode, DataFrame>", false);
     assert_eq!(
         CallAttribution::Wrapper.match_arg_statement("mode", ".__CH__", Some(&aliases), &scalar),
-        "mode <- .miniextendr_match_arg(mode, .__CH__, \"mode\", .__MX_MATCH_ARG_ALIASES_f_mode__)"
+        "mode <- .miniextendr_match_arg(mode, .__CH__, \"mode\", .__MX_MATCH_ARG_ALIASES_C_f.mode.)"
     );
     assert_eq!(
         CallAttribution::Caller.match_arg_statement("mode", ".__CH__", Some(&aliases), &several),
         "mode <- .miniextendr_match_arg_several(mode, .__CH__, \"mode\", .mx_call, \
-         .__MX_MATCH_ARG_ALIASES_f_mode__)"
+         .__MX_MATCH_ARG_ALIASES_C_f.mode.)"
     );
     assert_eq!(
         CallAttribution::Wrapper.match_arg_statement("mode", ".__CH__", Some(&aliases), &either),
         "if (is.character(mode) || is.factor(mode)) mode <- \
-         .miniextendr_match_arg(mode, .__CH__, \"mode\", .__MX_MATCH_ARG_ALIASES_f_mode__)"
+         .miniextendr_match_arg(mode, .__CH__, \"mode\", .__MX_MATCH_ARG_ALIASES_C_f.mode.)"
     );
 }
 

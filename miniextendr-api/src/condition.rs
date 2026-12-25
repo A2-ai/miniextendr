@@ -2407,12 +2407,12 @@ macro_rules! __mx_result_err_parts {
         };
         match &$e {
             __mx_e => match $crate::__mx_declared_err_parts!(__mx_e, $prefix, $marker) {
-                ::core::option::Option::Some(parts) => parts,
+                ::core::option::Option::Some(__mx_parts) => __mx_parts,
                 ::core::option::Option::None => match __mx_e.__mx_classed_parts() {
-                    ::core::result::Result::Ok(parts) => parts,
-                    ::core::result::Result::Err(error) => {
+                    ::core::result::Result::Ok(__mx_parts) => __mx_parts,
+                    ::core::result::Result::Err(__mx_other) => {
                         $crate::condition::ResultError::__mx_result_parts(
-                            error.__mx_fallback_parts($prefix),
+                            __mx_other.__mx_fallback_parts($prefix),
                         )
                     }
                 },

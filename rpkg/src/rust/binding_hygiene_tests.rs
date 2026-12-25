@@ -37,8 +37,8 @@ impl HygieneHost {
         value
     }
 
-    /// Store an integer and return the receiver. `self_sexp` is also the name
-    /// of the C wrapper's receiver slot, which it hands back.
+    /// Store an integer and return the receiver. The C wrapper hands back its
+    /// receiver slot, which was called `self_sexp` too.
     /// @param self_sexp The integer to store.
     pub fn store(&mut self, self_sexp: SEXP) -> &mut Self {
         self.value = i32::try_from_sexp(self_sexp).expect("an integer");

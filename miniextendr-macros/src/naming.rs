@@ -91,25 +91,47 @@ pub(crate) fn conditional_bound_lifetime() -> syn::Lifetime {
 }
 
 /// The C wrapper's receiver slot, shared with method extraction and return
-/// handling. Its mixed-site span keeps a user parameter named `self_sexp`
-/// from replacing the original R handle after conversion.
+/// handling. Its prefix keeps every user parameter from replacing the original
+/// R handle after conversion ([`check_parameter_name`]).
 pub(crate) fn self_sexp_ident() -> syn::Ident {
-    syn::Ident::new("self_sexp", proc_macro2::Span::mixed_site())
+    syn::Ident::new("__mx_self_sexp", proc_macro2::Span::mixed_site())
 }
 
 /// The C wrapper's call slot. Use the same mixed-site span for the parameter
 /// and every reference, including those in `quote_spanned!` conversions:
-/// the slot must survive a `macro_rules!` expansion (#1489) and stay distinct
-/// from a user argument named `__miniextendr_call` (#1677).
+/// the slot must survive a `macro_rules!` expansion (#1489).
 pub(crate) fn call_slot_ident() -> syn::Ident {
     syn::Ident::new("__miniextendr_call", proc_macro2::Span::mixed_site())
+}
+
+/// Refuse a Rust parameter whose name starts like the names generated code
+/// binds: `__mx_` and `__miniextendr_` are the framework's. The wrapper, the
+/// trait shims and the View method convert each argument into a binding of
+/// the parameter's own name, next to bindings such as `__mx_roots`, and a
+/// clash is a type error inside the macro output (#1677). R names need no such
+/// rule: the framework's start with a `.`, which no Rust identifier can hold.
+pub(crate) fn check_parameter_name(ident: &syn::Ident) -> syn::Result<()> {
+    let name = ident_name(ident);
+    match ["__mx_", "__miniextendr_"]
+        .into_iter()
+        .find(|prefix| name.starts_with(prefix))
+    {
+        Some(prefix) => Err(syn::Error::new(
+            ident.span(),
+            format!(
+                "parameter `{name}` starts with `{prefix}`, a prefix of the names the generated \
+                 Rust code uses itself. Rename the parameter."
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The error a failed argument conversion binds, for the same reason as
 /// [`call_slot_ident`]: the binding and the expressions that read it are
 /// built in different templates.
 pub(crate) fn conversion_error_ident() -> syn::Ident {
-    syn::Ident::new("e", proc_macro2::Span::call_site())
+    syn::Ident::new("__mx_err", proc_macro2::Span::call_site())
 }
 
 /// A private export name for a trait's metadata macro. The public macro is
@@ -178,6 +200,19 @@ fn encoded_parts(parts: &[&str]) -> String {
         encoded.push_str(&format!("_{}_{part}", part.len()));
     }
     encoded
+}
+
+/// A Rust type's name inside a write-time placeholder that `__` closes, such
+/// as `.__MX_CLASS_REF_<name>__`. The writer reads the name up to the first
+/// `__`, so one that contains `__` or ends in `_` (`Grid_`) carries its length
+/// in front, `5.Grid_`: no Rust name starts with a digit (#1677). Read by
+/// `registry::placeholder_name` in `miniextendr-api`.
+pub(crate) fn placeholder_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains("__") || name.ends_with('_') {
+        format!("{}.{name}", name.len()).into()
+    } else {
+        name.into()
+    }
 }
 
 /// Free functions, inherent methods and trait members share `C_<crate>_`.
@@ -695,6 +730,127 @@ pub(crate) fn parse_generic(value: &syn::LitStr) -> syn::Result<String> {
 }
 
 // endregion
+
+/// The S3 and S4 generics of the packages every R session has whose first
+/// formal is not `x`: package, first formal, generics. Taken from R 4.4 to
+/// 4.7; generics that start with `...` are left out, and so are the ones only
+/// R itself extends.
+const GENERIC_RECEIVERS: &[(&str, &str, &[&str])] = &[
+    ("base", "_data", &["transform"]),
+    ("base", "a", &["aperm", "solve"]),
+    ("base", "c", &["conditionCall", "conditionMessage"]),
+    (
+        "base",
+        "con",
+        &["close", "flush", "open", "seek", "truncate"],
+    ),
+    ("base", "data", &["by", "with", "within"]),
+    ("base", "e1", &["Ops", "+", "-", "*", "/", "^", "%%", "%/%"]),
+    ("base", "e1", &["==", "!=", "<", "<=", ">", ">=", "&", "|"]),
+    ("base", "object", &["isSymmetric", "labels", "summary"]),
+    ("base", "target", &["all.equal"]),
+    ("base", "z", &["Arg", "Conj", "Im", "Mod", "Re", "kappa"]),
+    ("graphics", "height", &["barplot"]),
+    ("methods", "X", &["kronecker"]),
+    ("methods", "e1", &["Arith", "Compare", "Logic"]),
+    ("methods", "object", &["show"]),
+    ("methods", "z", &["Complex"]),
+    ("stats", "Fn", &["knots"]),
+    ("stats", "expr", &["deriv", "deriv3"]),
+    ("stats", "fit", &["extractAIC"]),
+    ("stats", "fitted", &["profile"]),
+    ("stats", "formula", &["model.frame"]),
+    ("stats", "m", &["as.dist"]),
+    (
+        "stats",
+        "model",
+        &[
+            "cooks.distance",
+            "dfbeta",
+            "dfbetas",
+            "hatvalues",
+            "influence",
+            "rstandard",
+            "rstudent",
+        ],
+    ),
+    (
+        "stats",
+        "object",
+        &[
+            "AIC",
+            "BIC",
+            "SSD",
+            "add1",
+            "alias",
+            "anova",
+            "as.dendrogram",
+            "case.names",
+            "coef",
+            "coefficients",
+            "confint",
+            "deviance",
+            "df.residual",
+            "drop1",
+            "dummy.coef",
+            "effects",
+            "estVar",
+            "family",
+            "fitted",
+            "fitted.values",
+            "getInitial",
+            "logLik",
+            "mauchly.test",
+            "model.matrix",
+            "na.action",
+            "na.contiguous",
+            "na.exclude",
+            "na.fail",
+            "na.omit",
+            "nobs",
+            "predict",
+            "preplot",
+            "proj",
+            "resid",
+            "residuals",
+            "se.contrast",
+            "sigma",
+            "simulate",
+            "tsSmooth",
+            "tsdiag",
+            "update",
+            "variable.names",
+            "vcov",
+            "weights",
+        ],
+    ),
+    ("stats", "y", &["friedman.test", "qqnorm", "quade.test"]),
+    ("utils", "name", &["edit"]),
+    (
+        "utils",
+        "object",
+        &["prompt", "str", "toBibtex", "toLatex", "upgrade"],
+    ),
+];
+
+/// The first formal of the generic a method attaches to (`"summary"` or
+/// `"stats::predict"`), as an R name: R's own for the generics of
+/// [`GENERIC_RECEIVERS`], else `x`.
+///
+/// A method takes its generic's formals (`R CMD check`: "S3 generic/method
+/// consistency"). With another receiver `summary(object = obj)` fails on an S3
+/// or S7 method with `argument "x" is missing`, and S4 refuses the method when
+/// the package is installed (#1677). An author whose own or imported generic
+/// has the name of one listed here writes `receiver = "x"`.
+pub(crate) fn generic_receiver(generic: &str) -> &'static str {
+    let (package, name) = split_generic(generic);
+    GENERIC_RECEIVERS
+        .iter()
+        .find(|(owner, _, generics)| {
+            package.is_none_or(|package| package == *owner) && generics.contains(&name)
+        })
+        .map_or("x", |(_, receiver, _)| receiver)
+}
 
 /// Parse a dispatch receiver that is safe to emit as a bare R symbol.
 pub(crate) fn parse_r_receiver(value: &syn::LitStr) -> syn::Result<String> {

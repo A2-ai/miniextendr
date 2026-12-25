@@ -1,5 +1,6 @@
 use super::*;
 use crate::r_wrapper_builder::{CallAttribution, DotCallBuilder, RArgumentBuilder};
+use quote::ToTokens;
 
 fn formals(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
@@ -477,3 +478,262 @@ fn base_callees_are_sorted_unique_and_formal_names() {
 }
 
 // endregion
+
+/// The R text of an expansion's string literals that define functions.
+fn r_text(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    for token in tokens {
+        match token {
+            proc_macro2::TokenTree::Group(group) => r_text(group.stream(), out),
+            proc_macro2::TokenTree::Literal(literal) => {
+                if let Ok(text) = syn::parse2::<syn::LitStr>(literal.into_token_stream())
+                    && text.value().contains("<- function(")
+                {
+                    out.push(text.value());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The tokens [`undotted_locals`] needs: identifiers, `<-` and `<<-`,
+/// strings, numbers, brackets, commas, line ends and the access operators.
+/// Comments and the rest are left out.
+fn scope_tokens(text: &str) -> Vec<&str> {
+    let mut idents = identifiers(text).into_iter().peekable();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        if let Some(ident) = idents.next_if(|ident| ident.start == i) {
+            out.push(&text[ident.clone()]);
+            i = ident.end;
+            continue;
+        }
+        let len = match c {
+            '"' | '\'' | '`' => quoted_end(text, i, c) - i,
+            '#' => text[i..].find('\n').unwrap_or(text.len() - i),
+            '%' => infix_end(text, i) - i,
+            c if c.is_ascii_digit() => ident_end(text, i) - i,
+            '<' if text[i..].starts_with("<<-") => 3,
+            '<' if text[i..].starts_with("<-") => 2,
+            c => c.len_utf8(),
+        };
+        if matches!(
+            c,
+            '"' | '\'' | '<' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '\n' | '$' | '@' | ':'
+        ) || c.is_ascii_digit()
+        {
+            out.push(&text[i..i + len]);
+        }
+        i += len;
+    }
+    out
+}
+
+/// The names that a function in the generated `text` assigns, or loops over,
+/// that neither start with a `.` nor are a formal of a function around the
+/// assignment.
+fn undotted_locals(text: &str) -> Vec<String> {
+    /// An open bracket, or the body of a function with its formals.
+    enum Open<'t> {
+        Bracket,
+        Braced(BTreeSet<&'t str>),
+        /// A body without braces, up to the line's end or the comma or
+        /// bracket that ends the argument it is in.
+        Expression(BTreeSet<&'t str>),
+    }
+    let tokens = scope_tokens(text);
+    let mut open: Vec<Open> = Vec::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i];
+        i += 1;
+        if matches!(token, ")" | "]" | "}" | "," | "\n") {
+            while matches!(open.last(), Some(Open::Expression(_))) {
+                open.pop();
+            }
+        }
+        match token {
+            "function" if tokens.get(i) == Some(&"(") => {
+                let mut formals = BTreeSet::new();
+                let mut depth = 0;
+                let mut previous = "";
+                while let Some(&token) = tokens.get(i) {
+                    i += 1;
+                    match token {
+                        "\n" => continue,
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth -= 1,
+                        "," => {}
+                        name if depth == 1 && matches!(previous, "(" | ",") => {
+                            formals.insert(name);
+                        }
+                        _ => {}
+                    }
+                    previous = token;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                while tokens.get(i) == Some(&"\n") {
+                    i += 1;
+                }
+                if tokens.get(i) == Some(&"{") {
+                    i += 1;
+                    open.push(Open::Braced(formals));
+                } else {
+                    open.push(Open::Expression(formals));
+                }
+            }
+            "(" | "[" | "{" => open.push(Open::Bracket),
+            ")" | "]" | "}" => {
+                open.pop();
+            }
+            name => {
+                let assigned = matches!(tokens.get(i), Some(&"<-" | &"<<-"))
+                    && !(i > 1 && matches!(tokens[i - 2], "$" | "@" | ":"));
+                let looped = i > 2 && tokens[i - 2] == "(" && tokens[i - 3] == "for";
+                if !(assigned || looped)
+                    || name.starts_with('.')
+                    || !name.starts_with(char::is_alphabetic)
+                {
+                    continue;
+                }
+                let mut functions = open
+                    .iter()
+                    .filter_map(|frame| match frame {
+                        Open::Bracket => None,
+                        Open::Braced(formals) | Open::Expression(formals) => Some(formals),
+                    })
+                    .peekable();
+                if functions.peek().is_some() && !functions.any(|formals| formals.contains(name)) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn undotted_locals_finds_only_locals() {
+    let found = |text| undotted_locals(text);
+    assert_eq!(
+        found("f <- function(x) {\n  data <- x\n  data\n}"),
+        ["data"]
+    );
+    assert_eq!(
+        found("f <- function() {\n  for (i in 1:3) total <<- i\n}"),
+        ["i", "total"]
+    );
+    assert_eq!(found("lapply(x, function(el) out <- el)"), ["out"]);
+    assert_eq!(
+        found("f <- function(a, b = c(1, 2)) {\n  1\n  c <- 1\n}"),
+        ["c"]
+    );
+    for clean in [
+        // Not in a function, dotted, a formal, a member, a string, a comment.
+        "f <- function(x) x\ng <- 1",
+        "if (!exists(\"f\")) {\n  f <- function(x, ...) UseMethod(\"f\")\n}",
+        "f <- function(x, n = 1) {\n  .val <- x\n  n <- 2\n  x$a <- 3\n}",
+        "f <- function(x) {\n  \"a <- 1\" # b <- 2\n}\ng <- 1",
+        "f <- function(x) {\n  g(function(el) el, x)\n}\nh <- 1",
+        "f <- function() \"a\"\ng <- function() 1\nh <- 1",
+    ] {
+        assert_eq!(found(clean), Vec::<String>::new(), "{clean}");
+    }
+}
+
+/// A generated R function assigns only dotted locals, or its own formals. No
+/// Rust parameter becomes a dotted formal (a declared `r_name` can't take the
+/// framework's), so a local never replaces an argument, and author R code
+/// spliced into the function (`r_entry`, `r_post_checks`, a default, a vctrs
+/// `ptype`) never reads one by accident (#1677). The wrappers preamble
+/// (`miniextendr-api`'s registry) is left out: its helpers have fixed formals
+/// and run no author code.
+#[test]
+fn generated_functions_assign_dotted_locals() {
+    let mut texts = processed_text();
+    let mut expand = |origin: &str, expansion: syn::Result<proc_macro2::TokenStream>| {
+        let mut found = Vec::new();
+        r_text(expansion.unwrap(), &mut found);
+        assert!(!found.is_empty(), "{origin}: no R functions");
+        texts.extend(found.into_iter().map(|text| (origin.to_string(), text)));
+    };
+    expand(
+        "derive(ExternalPtr)",
+        crate::externalptr_derive::derive_external_ptr(syn::parse_quote! {
+            #[externalptr(r6)]
+            struct Gauge {
+                #[r_data]
+                r: RSidecar,
+                #[r_data]
+                pub level: f64,
+                #[r_data(read_only)]
+                pub unit: String,
+                #[r_data(get = "Self::span")]
+                pub span: Computed,
+            }
+        }),
+    );
+    expand(
+        "derive(AllEqual)",
+        crate::all_equal_derive::derive_all_equal(syn::parse_quote! {
+            struct Gauge {
+                #[r_data]
+                r: RSidecar,
+                #[r_data]
+                pub level: f64,
+                #[r_data]
+                pub unit: String,
+            }
+        }),
+    );
+    for (origin, input) in [
+        (
+            "derive(Vctrs), double",
+            syn::parse_quote! {
+                #[vctrs(class = "percent", base = "double", abbr = "%", extends = "ratio",
+                    coerce = "integer", proxy_equal, proxy_compare, proxy_order, arith, math)]
+                struct Percent { #[vctrs(data)] data: Vec<f64> }
+            },
+        ),
+        (
+            "derive(Vctrs), record",
+            syn::parse_quote! {
+                #[vctrs(class = "rational", base = "record", proxy_equal, proxy_compare,
+                    proxy_order)]
+                struct Rational { #[vctrs(data)] n: Vec<i32>, d: Vec<i32> }
+            },
+        ),
+        (
+            "derive(Vctrs), list",
+            syn::parse_quote! {
+                #[vctrs(class = "groups", base = "list", ptype = "integer()", proxy_equal,
+                    proxy_compare, proxy_order)]
+                struct Groups { #[vctrs(data)] data: Vec<Vec<i32>> }
+            },
+        ),
+    ] {
+        expand(origin, crate::vctrs_derive::derive_vctrs(input));
+    }
+    let mut found: Vec<String> = Vec::new();
+    for (origin, text) in &texts {
+        for name in undotted_locals(text) {
+            // `.rdata_active_bindings_<Type>()` binds R6's names once, for
+            // `R CMD check`: R6 sets them in the bindings it defines.
+            if text.contains("self <- private <- NULL") && matches!(&*name, "self" | "private") {
+                continue;
+            }
+            found.push(format!("{origin}: `{name}`"));
+        }
+    }
+    found.sort();
+    found.dedup();
+    assert!(
+        found.is_empty(),
+        "generated R functions assign undotted locals; name them `.mx_*`:\n{}",
+        found.join("\n")
+    );
+}

@@ -2543,7 +2543,7 @@ impl ParsedMethod {
             {
                 return Err(err);
             }
-            let stmt = crate::build_dots_validation_stmt(dots_ident, spec);
+            let stmt = crate::build_dots_validation_stmt(&item.sig.inputs, dots_ident, spec)?;
             item.block.stmts.insert(0, stmt);
         }
 
@@ -2825,6 +2825,26 @@ impl ParsedMethod {
         match &self.method_attrs.postfix {
             Some(postfix) => format!("{}{postfix}", crate::naming::ident_name(&self.ident)),
             None => crate::naming::ident_name(&self.ident),
+        }
+    }
+
+    /// The R name of an instance method's receiver, as an S3, S4 or S7 method:
+    /// the declared `receiver = "..."`, else the first formal of the generic
+    /// the method attaches to
+    /// ([`generic_receiver`](crate::naming::generic_receiver)). An S4 method
+    /// attaches to another package's generic only with an explicit `generic`
+    /// and without `own`. Not always a syntactic name (`transform()`'s
+    /// `_data`): write it into R code through
+    /// [`r_def_name`](crate::naming::r_def_name).
+    pub(crate) fn receiver(&self, class_system: ClassSystem) -> std::borrow::Cow<'_, str> {
+        let attrs = &self.method_attrs;
+        if let Some(receiver) = &attrs.receiver {
+            return receiver.into();
+        }
+        match (&attrs.generic, class_system) {
+            (generic, ClassSystem::S4) if attrs.owns_s4_generic || generic.is_none() => "x".into(),
+            (Some(generic), _) => crate::naming::generic_receiver(generic).into(),
+            (None, _) => crate::naming::generic_receiver(&self.r_method_name()).into(),
         }
     }
 
@@ -3873,10 +3893,10 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     let method_ident = &method.ident;
     let c_ident = method.c_wrapper_ident(type_ident);
     let self_sexp = crate::naming::self_sexp_ident();
-    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
-    let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
-    let self_slot = syn::Ident::new("self_slot", proc_macro2::Span::mixed_site());
-    let external_ptr = syn::Ident::new("__self_ptr", proc_macro2::Span::mixed_site());
+    let self_ptr = syn::Ident::new("__mx_self_ptr", proc_macro2::Span::mixed_site());
+    let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
+    let self_slot = syn::Ident::new("__mx_self_slot", proc_macro2::Span::mixed_site());
+    let external_ptr = syn::Ident::new("__mx_handle", proc_macro2::Span::mixed_site());
     let taken = syn::Ident::new("__mx_taken", proc_macro2::Span::mixed_site());
 
     // Build rust arguments from the signature, with the `rng` wrapper's guard
@@ -3973,7 +3993,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                     },
                     quote! {
                         let #taken = match ::miniextendr_api::externalptr::ErasedExternalPtr::take_for_consuming::<#type_ident>(&mut #self_ptr) {
-                            ::core::option::Option::Some(v) => v,
+                            ::core::option::Option::Some(__mx_some) => __mx_some,
                             ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed::<#type_ident>(&#self_ptr),
                         };
                     },
@@ -4222,55 +4242,22 @@ fn generate_method_match_arg_entries(
         let several_ok = attrs.several_ok;
         let choices_ty = crate::match_arg_choices_ty(param_ty, several_ok).clone();
 
-        let key = crate::match_arg_keys::param_key(rust_name);
-
-        // Placeholder that the write-time substitution pass replaces with the
-        // literal `c("a", "b", ...)` default. Shape matches the standalone-fn convention.
-        let placeholder = crate::r_class_formatter::match_arg_placeholder(&c_ident_str, &key);
-        let entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_choices_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-        let doc_placeholder =
-            crate::r_class_formatter::match_arg_param_doc_placeholder(&c_ident_str, &key);
-        let doc_entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_param_doc_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&doc_placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-
         let preferred_default = attrs
             .default
             .as_deref()
             .map(crate::match_arg_keys::extract_match_arg_default)
             .unwrap_or_default();
-        let aliases_placeholder = crate::match_arg_keys::aliases_placeholder(&c_ident_str, &key);
-        let choices_entry_tokens = crate::match_arg_keys::choices_entry_tokens(
+        out.extend(crate::match_arg_keys::choice_entries(
             cfg_attrs,
-            &entry_ident,
-            &placeholder,
-            &aliases_placeholder,
+            &c_ident_str,
+            rust_name,
             &choices_ty,
             &preferred_default,
-        );
-        let param_doc_entry_tokens = crate::match_arg_keys::param_doc_entry_tokens(
-            cfg_attrs,
-            &doc_entry_ident,
-            &doc_placeholder,
-            several_ok,
-            &attrs.choice_doc_suffix(),
-            &entry_ident,
-        );
-
-        out.extend(quote! {
-            #choices_entry_tokens
-            #param_doc_entry_tokens
-        });
+            Some(crate::match_arg_keys::ChoiceDoc {
+                several_ok,
+                suffix: attrs.choice_doc_suffix(),
+            }),
+        ));
     }
 
     out
@@ -5048,9 +5035,11 @@ fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 /// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)), reserving
 /// the names each class system's wrapper binds itself:
 ///
-/// - the receiver of an instance method: `x` for S3 and S4,
-///   the first dispatch argument (`x` unless `s7(dispatch)` or an operator
-///   says otherwise) for S7; shortcuts use the collision-free `.mx_self`;
+/// - the receiver of an instance method: [`ParsedMethod::receiver`] for S3 and
+///   S4 (`x`, unless declared or R's own generic names it otherwise), the
+///   first dispatch argument for S7
+///   ([`s7_dispatch_args`](s7_class::s7_dispatch_args)); shortcuts use the
+///   collision-free `.mx_self`;
 /// - `self` and `private`, which R6 binds inside `initialize` and every method
 ///   of the class: the wrapper reads the pointer from `private$.ptr` and
 ///   returns `self` from a chaining method.
@@ -5082,7 +5071,6 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                 "`receiver` and `no_dots` apply only to instance methods",
             ));
         }
-        let generic_receiver = m.method_attrs.receiver.as_deref().unwrap_or("x");
         let s7 = &m.method_attrs.s7;
         let formals = m.formals();
         if parsed.class_system == ClassSystem::S7
@@ -5114,8 +5102,12 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                         .to_string(),
                 ),
             ],
-            ClassSystem::S3 if instance => vec![receiver(generic_receiver, "S3 method")],
-            ClassSystem::S4 if instance => vec![receiver(generic_receiver, "S4 method")],
+            ClassSystem::S3 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S3), "S3 method")]
+            }
+            ClassSystem::S4 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S4), "S4 method")]
+            }
             ClassSystem::S7 if instance && !(s7.getter || s7.setter || s7.validate) => {
                 let generic = m
                     .method_attrs

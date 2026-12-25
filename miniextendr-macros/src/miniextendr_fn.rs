@@ -328,21 +328,8 @@ pub(crate) fn rewrite_variadic_dots(sig: &mut syn::Signature) -> syn::Result<()>
         // `_: ...` (rustc's fix for a bare `...`) and a bare `...`.
         Some(syn::Pat::Wild(_)) | None => {
             // Cannot use `_` as a variable name, so unnamed dots need a
-            // stable synthetic binding that does not collide with user args.
-            for arg in &sig.inputs {
-                let syn::FnArg::Typed(pat_type) = arg else {
-                    continue;
-                };
-                if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref()
-                    && pat_ident.ident == "__miniextendr_dots"
-                {
-                    return Err(syn::Error::new(
-                        pat_ident.ident.span(),
-                        "parameter named `__miniextendr_dots` conflicts with the binding of \
-                         unnamed dots (`_: ...`); name the dots instead, e.g. `args: ...`",
-                    ));
-                }
-            }
+            // synthetic binding. No parameter can have this name
+            // (`naming::check_parameter_name`).
             syn::Ident::new("__miniextendr_dots", proc_macro2::Span::call_site())
         }
         Some(pat) => {

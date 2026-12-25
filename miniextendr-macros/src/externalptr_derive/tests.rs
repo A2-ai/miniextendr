@@ -123,7 +123,10 @@ fn sidecar_setter_raises_the_argument_error() {
     // No static expectation: the error may supply one at run time (a
     // `match_arg` enum field), else `invalid 'f' argument`.
     let s = body(syn::parse_quote!(MyType), super::SlotKind::Conversion);
-    assert!(s.contains("__mx_conversion_expectation ! (e)"), "{s}");
+    assert!(
+        s.contains("__mx_conversion_expectation ! (__mx_err)"),
+        "{s}"
+    );
     assert!(s.contains("conversion_prefix (\"f\" , false ,"), "{s}");
     assert!(
         s.contains(") , \"value\" , :: core :: option :: Option :: Some (\"MyType\")"),
@@ -382,8 +385,8 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
     );
     assert!(
         getter.contains(
-            "ComputedRead :: Err (e) => { :: miniextendr_api :: error_value :: \
-             result_err_condition_value (:: miniextendr_api :: __mx_result_err_parts ! (e ,"
+            "ComputedRead :: Err (__mx_err) => { :: miniextendr_api :: error_value :: \
+             result_err_condition_value (:: miniextendr_api :: __mx_result_err_parts ! (__mx_err ,"
         ),
         "{getter}"
     );
