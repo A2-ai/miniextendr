@@ -218,7 +218,7 @@ pub fn json_object_vec_option_roundtrip(
 
 // endregion
 
-// region: Whole numbers in JsonOptions
+// region: Whole numbers and factors in JsonOptions
 
 /// Serialize an R object to JSON with whole doubles written as integers.
 /// @param value R object to serialize.
@@ -254,6 +254,26 @@ pub fn json_run_settings(settings: miniextendr_api::prelude::SEXP) -> Result<Str
     let Run { seed, tries, sizes } =
         serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
     Ok(format!("seed {seed}, tries {tries}, sizes {sizes:?}"))
+}
+
+/// Serialize a factor to JSON as its labels or as its codes.
+/// @param value Factor, or a list holding factors.
+/// @param index Whether to write the 1-based codes instead of the labels.
+#[miniextendr]
+pub fn json_options_factor(
+    value: miniextendr_api::prelude::SEXP,
+    index: bool,
+) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{FactorHandling, JsonOptions, json_from_sexp_with};
+
+    let opts = JsonOptions::new().factor(if index {
+        FactorHandling::Index
+    } else {
+        FactorHandling::Label
+    });
+    json_from_sexp_with(value, &opts)
+        .map(|v| v.to_string())
+        .map_err(|e| e.to_string())
 }
 
 // endregion

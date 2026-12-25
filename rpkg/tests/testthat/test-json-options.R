@@ -1,4 +1,4 @@
-# The whole_number option of JsonOptions.
+# The whole_number and factor options of JsonOptions.
 
 # region: Whole numbers
 
@@ -44,6 +44,34 @@ test_that("a struct with integer fields reads plain R numbers", {
     "floating point `42.5`"
   )
   expect_error(json_run_settings(list(42)), "got a list without names")
+})
+
+# endregion
+
+# region: Factors
+
+test_that("a factor becomes its labels or its codes", {
+  skip_if_missing_feature("serde_json")
+  f <- factor(c("low", NA, "high", "low"), levels = c("low", "high"))
+  expect_identical(
+    json_options_factor(f, index = FALSE),
+    '["low",null,"high","low"]'
+  )
+  expect_identical(json_options_factor(f, index = TRUE), "[1,null,2,1]")
+
+  # Scalars, factors inside a list, and an ordered factor.
+  expect_identical(json_options_factor(f[3], index = FALSE), '"high"')
+  expect_identical(json_options_factor(f[3], index = TRUE), "2")
+  nested <- list(g = f[1:2], o = factor("b", c("a", "b"), ordered = TRUE))
+  expect_identical(
+    json_options_factor(nested, index = FALSE),
+    '{"g":["low",null],"o":"b"}'
+  )
+  expect_identical(
+    json_options_factor(nested, index = TRUE),
+    '{"g":[1,null],"o":2}'
+  )
+  expect_identical(json_options_factor(factor(character()), index = TRUE), "[]")
 })
 
 # endregion
