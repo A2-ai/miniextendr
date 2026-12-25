@@ -471,6 +471,117 @@ fn try_zip_map_r_replays_bad_pairs_after_gc_and_preserves_na() {
 }
 
 #[test]
+fn indexed_chain_only_reads_the_requested_intersections() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new([0usize; 2]));
+        let input = |side: usize| {
+            let calls = reads.clone();
+            RVector::from_fn(700, |i| i32::try_from(i).unwrap())
+                .unwrap()
+                .map(move |v| {
+                    let mut n = calls.get();
+                    n[side] += 1;
+                    calls.set(n);
+                    if side == 0 { v } else { -v }
+                })
+        };
+        let left = input(0);
+        let right = input(1);
+        let joined = left.chain(&right).unwrap();
+        assert_eq!(joined.len(), 1400);
+        assert_eq!(reads.get(), [0, 0]);
+        assert_eq!(joined.iter().nth(1399).unwrap().unwrap(), -699);
+        assert_eq!(reads.replace([0, 0]), [0, 1]);
+        assert_eq!(joined.try_copy(698..703).unwrap(), [698, 699, 0, -1, -2]);
+        assert_eq!(reads.replace([0, 0]), [2, 3]);
+        let block = joined.try_copy_to_r(400..1000).unwrap();
+        assert_eq!(reads.replace([0, 0]), [300, 300]);
+        assert_eq!(block.get(0).unwrap(), 400);
+        assert_eq!(block.get(599).unwrap(), -299);
+        for v in [&left, &right, &joined] {
+            assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+        }
+        let copy = RVector::<i32>::try_from_sexp(sys::Rf_duplicate(joined.as_sexp())).unwrap();
+        drop((left, right, joined));
+        sys::R_gc();
+        assert_eq!(copy.get(700).unwrap(), 0);
+        assert_eq!(reads.get(), [0, 1]);
+    });
+}
+
+#[test]
+fn indexed_chain_decodes_mixed_integer_storage_and_batches_absolute_errors() {
+    r_test_utils::with_r_thread(|| {
+        let ints = RVector::<Option<i32>>::try_from_sexp(r("c(a=1L,b=NA_integer_)").get()).unwrap();
+        let doubles =
+            RVector::<Option<i32>>::try_from_sexp(r("c(-2147483648, NA_real_, 5)").get()).unwrap();
+        let joined = ints.chain(&doubles).unwrap();
+        assert_eq!(
+            joined.try_to_vec().unwrap(),
+            [Some(1), None, Some(i32::MIN), None, Some(5)]
+        );
+        assert_eq!(
+            joined.as_sexp().type_of(),
+            miniextendr_api::SEXPTYPE::REALSXP
+        );
+        let bad = RVector::<Option<i32>>::try_from_sexp(r("c(2.5, 1, 1.5)").get()).unwrap();
+        let result = bad.chain(&bad).unwrap().map(|n| n.unwrap_or_default());
+        for error in [
+            result.try_copy(1..5).unwrap_err(),
+            result.try_copy_to_r(1..5).err().unwrap(),
+        ] {
+            let message = error.to_string();
+            assert!(
+                message.contains("precision loss (elements 3, 4)"),
+                "{message}"
+            );
+        }
+        assert_eq!(result.get(4).unwrap(), 1);
+    });
+}
+
+#[test]
+fn indexed_chain_skips_one_pass_prefixes_and_respects_later_writes() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let left =
+            RVector::<i32>::lazy_prefix(std::iter::from_fn(|| panic!("unused prefix")), 100_000)
+                .unwrap();
+        let right = RVector::from_fn(3, |i| i32::try_from(i).unwrap())
+            .unwrap()
+            .map(|n| n + 1);
+        let joined = left.chain(&right).unwrap();
+        assert_eq!(joined.try_copy(100_000..).unwrap(), [1, 2, 3]);
+        *i32::dataptr_mut(right.as_sexp()) = 42;
+        assert_eq!(joined.get(100_000).unwrap(), 42);
+        let empty = RVector::<i32>::from_fn(0, |_| unreachable!()).unwrap();
+        assert!(empty.chain(&empty).unwrap().is_empty());
+        for result in [empty.chain(&right).unwrap(), right.chain(&empty).unwrap()] {
+            assert_eq!(result.try_to_vec().unwrap(), [42, 2, 3]);
+        }
+        let repeated = right.chain(&right).unwrap();
+        *i32::dataptr_mut(repeated.as_sexp()) = 9;
+        assert_eq!(repeated.try_to_vec().unwrap(), [9, 2, 3, 42, 2, 3]);
+        assert_eq!(right.get(0).unwrap(), 42);
+    });
+}
+
+#[test]
+fn indexed_chain_rejects_an_oversized_result_before_reading() {
+    r_test_utils::with_r_thread(|| {
+        let max = if usize::BITS > 32 {
+            1u64 << 52
+        } else {
+            2_147_483_647
+        };
+        let x =
+            RVector::lazy_prefix(std::iter::repeat(1i32), usize::try_from(max).unwrap()).unwrap();
+        let one = RVector::from_fn(1, |_| 1i32).unwrap();
+        assert!(x.chain(&one).is_err());
+    });
+}
+
+#[test]
 fn repeated_self_pairs_read_each_requested_position_once() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {
