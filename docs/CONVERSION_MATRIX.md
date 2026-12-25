@@ -832,7 +832,7 @@ has the full tables.
 | `StringDictionaryArray` | factor | factor; an error when the dictionary's values are not strings |
 | `Date32Array` | `Date`, double or integer: the floor of a fractional day; an infinite or out-of-range date is an error | `Date` |
 | `TimestampSecondArray`, `TimestampMillisecondArray`, `TimestampMicrosecondArray`, `TimestampNanosecondArray` | None; `posixct_to_timestamp()` reads a `POSIXct` into a `TimestampMicrosecondArray` | `POSIXct`, the time zone as `tzone` |
-| `ArrayRef` | double, integer, logical, character or raw; a factor, `Date`, `POSIXct` or bit64 `integer64` by its class, as a dictionary, `Date32`, `Timestamp(Microsecond)` or `Int64` array | By its Arrow type; an error for a type without an R equivalent |
+| `ArrayRef` | double, integer, logical, character or raw; a factor, `Date`, `POSIXct`, `difftime` or bit64 `integer64` by its class, as a dictionary, `Date32`, `Timestamp(Microsecond)`, `Duration(Microsecond)` or `Int64` array | By its Arrow type; an error for a type without an R equivalent |
 | `RecordBatch` | data frame or named list, each column as an `ArrayRef` | data frame; one error names every column whose Arrow type has no R equivalent |
 | `RecordBatches` | None | One data frame of all batches, zero rows with typed columns when there is none. `RecordBatches::try_from_reader()` reads any `RecordBatchReader` (Parquet, Arrow IPC, CSV). `Vec<RecordBatch>` has no conversion, since an empty one has no schema |
 

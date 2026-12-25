@@ -247,6 +247,10 @@ of today to about a quarter of a microsecond, so a time that came from whole
 microseconds returns unchanged. An infinite time, or one past the year 294247,
 is refused.
 
+`difftime_to_duration()` does the same for a `difftime` and returns a
+`DurationMicrosecondArray`. It reads the numbers in the unit that `units()`
+gives, from seconds to weeks, and refuses any other unit.
+
 A refusal lists the positions, and for a `RecordBatch` every refused column:
 
 ```text
@@ -263,14 +267,16 @@ and a data frame column look at the class first:
 | factor | `StringDictionaryArray` |
 | `Date` | `Date32Array` |
 | `POSIXct` | `TimestampMicrosecondArray` |
+| `difftime` | `DurationMicrosecondArray`, whatever its units |
 | `integer64` (bit64) | `Int64Array`. The vector is a double one whose elements hold int64 bits, so its doubles mean nothing. `NA_integer64_` is a null slot |
 
 A vector without one of these classes keeps the array of its R type, without a
-copy for double, integer and raw. Any other class is ignored, so a `difftime`
-gives its numbers without their units.
+copy for double, integer and raw. Any other class is ignored.
 
-The way back is not symmetric for `integer64`: an `Int64Array` returns as a
-plain double vector, rounded beyond 2^53, because base R has no 64-bit integer.
+The way back is not symmetric for two of them. A duration returns as a
+`difftime` in seconds, so `as.difftime(5, units = "mins")` comes back as 300
+seconds. An `Int64Array` returns as a plain double vector, rounded beyond 2^53,
+because base R has no 64-bit integer.
 
 ### Arrow types and their R equivalents
 
