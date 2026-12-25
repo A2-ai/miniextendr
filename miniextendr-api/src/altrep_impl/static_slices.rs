@@ -1,301 +1,52 @@
-//! ALTREP impls for `&'static [T]`.
-//!
-//! Static slices are Sized (fat pointer: ptr + len) and satisfy `'static`, so
-//! they work directly with the ExternalPtr-backed ALTREP machinery. These
-//! impls are hand-written rather than macro-generated because the writable
-//! `dataptr` path must assert `!writable` (static data is immutable).
-//!
-//! Use cases: const arrays via `&DATA[..]`, leaked vectors via
-//! `Box::leak(vec.into_boxed_slice())`, memory-mapped files with `'static`
-//! lifetime.
+//! A static native slice can lend its address indefinitely for reads. Never
+//! cast it to writable storage: returning `None` sends writes to R's data2
+//! cache. The ordinary family callbacks then read that cache before data1.
 
-use crate::altrep_data::AltrepExtract;
+macro_rules! native_slice {
+    ($elem:ty, $name:literal, $methods:ident, $infer:ident) => {
+        impl crate::altrep_data::AltrepDataptr<$elem> for &'static [$elem] {
+            fn dataptr(&mut self, _writable: bool) -> Option<*mut $elem> {
+                None
+            }
 
-// region: Static slice implementations (&'static [T])
-//
-// `&'static [T]` is Sized (fat pointer: ptr + len) and satisfies 'static,
-// so it can be used DIRECTLY with ALTREP via ExternalPtr.
-//
-// Use cases:
-// - Const arrays: `static DATA: [i32; 5] = [1, 2, 3, 4, 5]; create_altrep(&DATA[..])`
-// - Leaked data: `let s: &'static [i32] = Box::leak(vec.into_boxed_slice());`
-// - Memory-mapped files with 'static lifetime
-
-// Integer static slices
-impl crate::altrep_traits::Altrep for &'static [i32] {
-    fn length(x: crate::SEXP) -> crate::R_xlen_t {
-        (unsafe { Self::with_altrep_data(x, crate::altrep_data::AltrepLen::altrep_len) })
-            as crate::R_xlen_t
-    }
+            fn dataptr_or_null(&self) -> Option<*const $elem> {
+                Some(self.as_ptr())
+            }
+        }
+        super::builtins::snapshot!(@base {} &'static [$elem]);
+        crate::__impl_altvec_dataptr!(&'static [$elem], $elem);
+        crate::$methods!(&'static [$elem]);
+        crate::$infer!(&'static [$elem]);
+        super::builtins::impl_register_altrep_builtin!(&'static [$elem], $name);
+    };
 }
 
-impl crate::altrep_traits::AltVec for &'static [i32] {
-    const HAS_DATAPTR: bool = true;
-
-    fn dataptr(x: crate::SEXP, writable: bool) -> *mut std::ffi::c_void {
-        // Static data cannot be modified. Panic is caught by RUnwind guard.
-        assert!(
-            !writable,
-            "cannot get writable DATAPTR for static ALTREP data"
-        );
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }
-            .cast::<std::ffi::c_void>()
-            .cast_mut()
-    }
-
-    const HAS_DATAPTR_OR_NULL: bool = true;
-
-    fn dataptr_or_null(x: crate::SEXP) -> *const std::ffi::c_void {
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }.cast::<std::ffi::c_void>()
-    }
-}
-
-impl crate::altrep_traits::AltInteger for &'static [i32] {
-    const HAS_ELT: bool = true;
-
-    fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> i32 {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltIntegerData::elt(data, i.max(0) as usize)
-            })
-        }
-    }
-
-    const HAS_GET_REGION: bool = true;
-
-    fn get_region(
-        x: crate::SEXP,
-        start: crate::R_xlen_t,
-        len: crate::R_xlen_t,
-        buf: &mut [i32],
-    ) -> crate::R_xlen_t {
-        if start < 0 || len <= 0 {
-            return 0;
-        }
-        let len = len as usize;
-        (unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltIntegerData::get_region(data, start as usize, len, buf)
-            })
-        }) as crate::R_xlen_t
-    }
-
-    const HAS_NO_NA: bool = true;
-
-    fn no_na(x: crate::SEXP) -> i32 {
-        unsafe { Self::with_altrep_data(x, crate::altrep_data::AltIntegerData::no_na) }
-            .map(|b| if b { 1 } else { 0 })
-            .unwrap_or(0)
-    }
-
-    const HAS_SUM: bool = true;
-
-    // ALTREP protocol: return C NULL (not R_NilValue) to signal "can't compute"
-    fn sum(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltIntegerData::sum(data, narm)
-            })
-        }
-        .map(|s| match i32::try_from(s) {
-            // R reserves the smallest integer for NA.
-            Ok(i) if i != i32::MIN => crate::SEXP::scalar_integer(i),
-            _ => crate::SEXP::scalar_real(s as f64),
-        })
-        .unwrap_or(crate::SEXP::null())
-    }
-
-    const HAS_MIN: bool = true;
-
-    fn min(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltIntegerData::min(data, narm)
-            })
-        }
-        .map(crate::SEXP::scalar_integer)
-        .unwrap_or(crate::SEXP::null())
-    }
-
-    const HAS_MAX: bool = true;
-
-    fn max(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltIntegerData::max(data, narm)
-            })
-        }
-        .map(crate::SEXP::scalar_integer)
-        .unwrap_or(crate::SEXP::null())
-    }
-}
-
-crate::impl_inferbase_integer!(&'static [i32]);
-
-// Real static slices
-impl crate::altrep_traits::Altrep for &'static [f64] {
-    fn length(x: crate::SEXP) -> crate::R_xlen_t {
-        (unsafe { Self::with_altrep_data(x, crate::altrep_data::AltrepLen::altrep_len) })
-            as crate::R_xlen_t
-    }
-}
-
-impl crate::altrep_traits::AltVec for &'static [f64] {
-    const HAS_DATAPTR: bool = true;
-
-    fn dataptr(x: crate::SEXP, writable: bool) -> *mut std::ffi::c_void {
-        assert!(
-            !writable,
-            "cannot get writable DATAPTR for static ALTREP data"
-        );
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }
-            .cast::<std::ffi::c_void>()
-            .cast_mut()
-    }
-
-    const HAS_DATAPTR_OR_NULL: bool = true;
-
-    fn dataptr_or_null(x: crate::SEXP) -> *const std::ffi::c_void {
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }.cast::<std::ffi::c_void>()
-    }
-}
-
-impl crate::altrep_traits::AltReal for &'static [f64] {
-    const HAS_ELT: bool = true;
-
-    fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> f64 {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltRealData::elt(data, i.max(0) as usize)
-            })
-        }
-    }
-
-    const HAS_GET_REGION: bool = true;
-
-    fn get_region(
-        x: crate::SEXP,
-        start: crate::R_xlen_t,
-        len: crate::R_xlen_t,
-        buf: &mut [f64],
-    ) -> crate::R_xlen_t {
-        if start < 0 || len <= 0 {
-            return 0;
-        }
-        let len = len as usize;
-        (unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltRealData::get_region(data, start as usize, len, buf)
-            })
-        }) as crate::R_xlen_t
-    }
-
-    const HAS_NO_NA: bool = true;
-
-    fn no_na(x: crate::SEXP) -> i32 {
-        unsafe { Self::with_altrep_data(x, crate::altrep_data::AltRealData::no_na) }
-            .map(|b| if b { 1 } else { 0 })
-            .unwrap_or(0)
-    }
-
-    const HAS_SUM: bool = true;
-
-    // ALTREP protocol: return C NULL (not R_NilValue) to signal "can't compute"
-    fn sum(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| crate::altrep_data::AltRealData::sum(data, narm))
-        }
-        .map(crate::SEXP::scalar_real)
-        .unwrap_or(crate::SEXP::null())
-    }
-
-    const HAS_MIN: bool = true;
-
-    fn min(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| crate::altrep_data::AltRealData::min(data, narm))
-        }
-        .map(crate::SEXP::scalar_real)
-        .unwrap_or(crate::SEXP::null())
-    }
-
-    const HAS_MAX: bool = true;
-
-    fn max(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| crate::altrep_data::AltRealData::max(data, narm))
-        }
-        .map(crate::SEXP::scalar_real)
-        .unwrap_or(crate::SEXP::null())
-    }
-}
-
-crate::impl_inferbase_real!(&'static [f64]);
+native_slice!(
+    i32,
+    "Static_i32",
+    __impl_altinteger_methods,
+    impl_inferbase_integer
+);
+native_slice!(
+    f64,
+    "Static_f64",
+    __impl_altreal_methods,
+    impl_inferbase_real
+);
+native_slice!(u8, "Static_u8", __impl_altraw_methods, impl_inferbase_raw);
+native_slice!(
+    crate::RLogical,
+    "Static_RLogical",
+    __impl_altlogical_methods,
+    impl_inferbase_logical
+);
+native_slice!(
+    crate::Rcomplex,
+    "Static_Rcomplex",
+    __impl_altcomplex_methods,
+    impl_inferbase_complex
+);
 
 super::builtins::snapshot!(logical, &'static [bool], "Static_bool");
-
-// Raw static slices
-impl crate::altrep_traits::Altrep for &'static [u8] {
-    fn length(x: crate::SEXP) -> crate::R_xlen_t {
-        (unsafe { Self::with_altrep_data(x, crate::altrep_data::AltrepLen::altrep_len) })
-            as crate::R_xlen_t
-    }
-}
-
-impl crate::altrep_traits::AltVec for &'static [u8] {
-    const HAS_DATAPTR: bool = true;
-
-    fn dataptr(x: crate::SEXP, writable: bool) -> *mut std::ffi::c_void {
-        assert!(
-            !writable,
-            "cannot get writable DATAPTR for static ALTREP data"
-        );
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }
-            .cast::<std::ffi::c_void>()
-            .cast_mut()
-    }
-
-    const HAS_DATAPTR_OR_NULL: bool = true;
-
-    fn dataptr_or_null(x: crate::SEXP) -> *const std::ffi::c_void {
-        unsafe { Self::with_altrep_data(x, |data| data.as_ptr()) }.cast::<std::ffi::c_void>()
-    }
-}
-
-impl crate::altrep_traits::AltRaw for &'static [u8] {
-    const HAS_ELT: bool = true;
-
-    fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> crate::Rbyte {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltRawData::elt(data, i.max(0) as usize)
-            })
-        }
-    }
-
-    const HAS_GET_REGION: bool = true;
-
-    fn get_region(
-        x: crate::SEXP,
-        start: crate::R_xlen_t,
-        len: crate::R_xlen_t,
-        buf: &mut [u8],
-    ) -> crate::R_xlen_t {
-        if start < 0 || len <= 0 {
-            return 0;
-        }
-        let len = len as usize;
-        (unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltRawData::get_region(data, start as usize, len, buf)
-            })
-        }) as crate::R_xlen_t
-    }
-}
-
-crate::impl_inferbase_raw!(&'static [u8]);
-
-// Character pointers address the R cache, never the static slice itself.
-super::builtins::snapshot!(string, {} &'static [String]);
-super::builtins::snapshot!(string, {} &'static [&'static str]);
-// endregion
+super::builtins::snapshot!(string, &'static [String], "Static_String");
+super::builtins::snapshot!(string, &'static [&'static str], "Static_str");

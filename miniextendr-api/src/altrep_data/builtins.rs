@@ -797,6 +797,12 @@ impl_altreal_slice!(&[f64]);
 impl_len_slice!(u8);
 impl_altraw_slice!(&[u8]);
 
+impl_len_slice!(RLogical);
+impl_altlogical_native_slice!(&[RLogical]);
+
+impl_len_slice!(Rcomplex);
+impl_altcomplex_slice!(&[Rcomplex]);
+
 impl_len_slice!(bool);
 impl_altlogical_slice!(&[bool]);
 
@@ -815,21 +821,6 @@ impl AltStringData for &[&str] {
         Some(self[i])
     }
 }
-// endregion
-
-// region: NOTE on &'static [T] (static slices)
-//
-// `&'static [T]` is Sized (fat pointer: ptr + len) and satisfies 'static,
-// so it can be used DIRECTLY with ALTREP via ExternalPtr.
-//
-// The data trait implementations above for `&[T]` already cover `&'static [T]`
-// since `&'static [T]` is a subtype of `&[T]`. The ALTREP trait implementations
-// (Altrep, AltVec, AltInteger, etc.) are provided separately in altrep_impl.rs.
-//
-// Use cases:
-// - Const arrays: `static DATA: [i32; 5] = [1, 2, 3, 4, 5]; create_altrep(&DATA[..])`
-// - Leaked data: `let s: &'static [i32] = Box::leak(vec.into_boxed_slice());`
-// - Memory-mapped files with 'static lifetime
 // endregion
 
 // region: Built-in implementations for arrays (owned, fixed-size)

@@ -1558,15 +1558,22 @@ pub fn boxed_ints(n: i32) -> SEXP {
 ### Static Slices (`&'static [T]`)
 
 ```rust
+use miniextendr_api::prelude::*;
+
 static MY_DATA: &[i32] = &[10, 20, 30, 40, 50];
 
 #[miniextendr]
-pub fn static_ints() -> SEXP {
-    MY_DATA.into_sexp_altrep()
+pub fn static_ints() -> Altrep<&'static [i32]> {
+    Altrep(MY_DATA)
 }
 ```
 
-**Note:** Static ALTREPs are read-only and cannot support writable DATAPTR.
+For `i32`, `f64`, `u8`, `RLogical` and `Rcomplex`, read-only pointers borrow
+the static storage. A writable pointer gets a private R buffer instead. Reads,
+summaries and subsequent copies see those edits, never a modified static.
+`bool`, `String` and `&'static str` use the logical and character caches because
+their Rust layouts are not R slots. Ordinary borrowed slices need no static
+lifetime when returned eagerly without `Altrep`.
 
 ---
 

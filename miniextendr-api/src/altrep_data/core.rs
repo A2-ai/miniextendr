@@ -222,8 +222,8 @@ impl From<i32> for Sortedness {
 /// trigger the copy so writes go to owned memory. When `writable = false`,
 /// the borrowed pointer can be returned directly.
 ///
-/// For immutable data (`&'static [T]`), `writable = true` should panic or
-/// return `None` since the data cannot be modified.
+/// For immutable data (`&'static [T]`), return `None` for writable access
+/// so the generated callback materializes a private R buffer.
 ///
 /// The `__impl_altvec_dataptr` macro first tries `dataptr_or_null` for
 /// read-only access. If no contiguous buffer exists yet, it calls
@@ -238,7 +238,7 @@ pub trait AltrepDataptr<T> {
     /// Get a pointer to the underlying data, possibly triggering materialization.
     ///
     /// When `writable` is true, R will write through the returned pointer.
-    /// Implementations for immutable data should panic or return `None`.
+    /// Immutable storage must return `None` in that case.
     ///
     /// Return `None` if data cannot be accessed as a contiguous buffer.
     fn dataptr(&mut self, writable: bool) -> Option<*mut T>;

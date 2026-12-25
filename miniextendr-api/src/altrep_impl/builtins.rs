@@ -26,13 +26,16 @@ pub(crate) use impl_register_altrep_builtin;
 // their immutable source is safe even for an otherwise unique Rc or Arc.
 macro_rules! snapshot {
     ($family:ident, {$($gen:tt)*} $ty:ty) => {
+        super::builtins::snapshot!(@base {$($gen)*} $ty);
+        super::builtins::snapshot!(@$family {$($gen)*} $ty);
+    };
+    (@base {$($gen:tt)*} $ty:ty) => {
         crate::__impl_altrep_base!({$($gen)*} $ty {}, RUnwind, extra = {
             const HAS_DUPLICATE: bool = true;
             fn duplicate(x: crate::SEXP, _deep: bool) -> crate::SEXP {
                 unsafe { crate::altrep_impl::duplicate_altrep_snapshot(x) }
             }
         });
-        super::builtins::snapshot!(@$family {$($gen)*} $ty);
     };
     (@string {$($gen:tt)*} $ty:ty) => {
         crate::__impl_altvec_string_dataptr!({$($gen)*} $ty {});
