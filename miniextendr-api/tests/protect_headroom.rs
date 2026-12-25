@@ -326,6 +326,28 @@ fn chained_native_maps_use_constant_protect_headroom() {
 }
 
 #[test]
+fn indexed_children_use_constant_protect_headroom() {
+    struct Labels;
+    impl miniextendr_api::IndexedSource for Labels {
+        type Item = String;
+        fn len(&self) -> usize {
+            N
+        }
+        fn get(&self, i: usize) -> String {
+            format!("label{i}")
+        }
+    }
+    with_r(|| {
+        let x = miniextendr_api::RVector::indexed(Labels).unwrap();
+        assert_eq!(x.get(N - 1).unwrap(), "label4999");
+        under_headroom(|| unsafe {
+            assert!(!miniextendr_api::sys::DATAPTR_RO(x.as_sexp()).is_null())
+        });
+        assert_eq!(x.get(4).unwrap(), "label4");
+    });
+}
+
+#[test]
 fn indexed_source_uses_constant_protect_headroom() {
     struct Positions;
     impl miniextendr_api::IndexedSource for Positions {

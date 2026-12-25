@@ -225,8 +225,8 @@ impl<T> RVector<T> {
 /// # Ok::<(), SexpError>(())
 /// ```
 pub trait IndexedSource {
-    /// A native, logical or nullable value, encoded as for [`RVector::map`].
-    type Item: MapOutput;
+    /// An atomic map output, `String`, `RString`, optional text, or `RObject`.
+    type Item: LazyElement;
 
     /// Fixed length, checked once at construction.
     fn len(&self) -> usize;
@@ -244,41 +244,6 @@ pub trait IndexedSource {
     /// once per position. Single-element reads use `get` directly.
     fn region(&self, range: Range<usize>) -> impl Iterator<Item = Self::Item> + '_ {
         range.map(|i| self.get(i))
-    }
-}
-
-impl<T: MapOutput> RVector<T> {
-    /// Give an indexed Rust source to R without allocating a vector of indices
-    /// or advancing a prefix. Unlike [`Self::lazy`], repeated reads can rerun
-    /// the provider. R can materialize the result; edits to that buffer then
-    /// take precedence. Serialization saves the values, not the Rust source.
-    pub fn indexed(source: impl IndexedSource<Item = T> + 'static) -> Result<Self, SexpError> {
-        let len = source.len();
-        crate::into_r_error::r_length(len)?;
-        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
-            if let [slot] = dst {
-                *slot = T::encode(source.get(start));
-                return;
-            }
-            let end = start + dst.len();
-            let mut values = source.region(start..end);
-            for (offset, slot) in dst.iter_mut().enumerate() {
-                let value = values.next().unwrap_or_else(|| {
-                    panic!(
-                        "indexed region {start}..{end} ended before element {}",
-                        start + offset + 1
-                    )
-                });
-                *slot = T::encode(value);
-            }
-            assert!(
-                values.next().is_none(),
-                "indexed region {start}..{end} returned extra values"
-            );
-        };
-        // SAFETY: R's NULL is permanently rooted. The provider owns its data,
-        // and the mapped family bounds requests by the checked length.
-        Ok(unsafe { T::mapped(SEXP::nil(), len, fill) })
     }
 }
 

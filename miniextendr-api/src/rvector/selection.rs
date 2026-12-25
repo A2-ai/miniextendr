@@ -440,7 +440,7 @@ pub(crate) unsafe fn selected_list(x: SEXP) -> Option<SEXP> {
         return Some(values);
     }
     let owner = unsafe { crate::altrep_data1_as::<SelectedList>(x) }.unwrap();
-    // A one-pass list can still generate arbitrary aliases. Its sidecar is
+    // A generated list can still produce arbitrary aliases. Its sidecar is
     // only a partial cache, not a preflightable source list.
     if matches!(owner.borrow().source_kind, PointerSource::Generated { .. }) {
         return None;
