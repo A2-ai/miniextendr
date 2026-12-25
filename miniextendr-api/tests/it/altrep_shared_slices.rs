@@ -330,3 +330,31 @@ fn family_snapshot_never_publishes_the_shared_source() {
     });
 }
 // endregion
+
+#[test]
+fn sparse_character_snapshots_copy_positions_and_edits_before_bulk_fill() {
+    use miniextendr_api::{
+        altrep_data::{altrep_values_written, materialized_altrep_data2},
+        sys,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = std::rc::Rc::new((0..4096).map(|i| format!("s{i}")).collect::<Vec<_>>());
+        let x = OwnedProtect::new(Generation(source.clone()).into_sexp());
+        let last = x.get().string_elt(4095);
+        x.get().set_string_elt(1000, SEXP::na_string());
+        let y = OwnedProtect::new(sys::Rf_duplicate(x.get()));
+        assert_ne!(x.get().altrep_data2_raw(), y.get().altrep_data2_raw());
+        assert!(altrep_values_written(y.get()));
+        y.get().set_string_elt(4095, SEXP::blank_string());
+        let ptr = sys::DATAPTR_RO(y.get()).cast::<SEXP>();
+        sys::R_gc();
+        assert_eq!(*ptr.add(1000), SEXP::na_string());
+        assert_eq!(*ptr.add(4095), SEXP::blank_string());
+        assert_eq!(x.get().string_elt(4095), last);
+        assert!(materialized_altrep_data2(x.get()).is_none());
+        assert_eq!(source[4095], "s4095");
+        let saved = roundtrip(&x);
+        assert!(saved.get().string_elt(1000).is_na_string());
+        assert_eq!(saved.get().string_elt_str(4095), Some("s4095"));
+    });
+}

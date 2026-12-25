@@ -23,10 +23,17 @@ vector in data2) and the string and list `Set_elt`. Choosing `rust_unwind` or
 `unsafe` keeps the default materializing `Dataptr`, so R operations that need
 a data pointer (`x + 1L`, `sort(x)`) still work.
 
-For bridge-backed character vectors, R can read the length and any populated
-slot directly from the ordinary character cache. These reads call no provider
-and allocate nothing. `NA_character_` is a cached value; only an empty slot
-(C `NULL`) requires a guarded conversion.
+Bridge-backed character vectors cache their length and each requested string.
+A large vector starts with a small index and an R character vector in `data2`.
+The index stores full-width positions, not pointers. R traces the strings in
+ordinary character slots. Reading or overwriting the same position does not
+grow the index. `NA_character_` and `""` are values, not empty slots.
+
+The sparse table doubles as needed. When the next table would cost at least
+as much as a contiguous pointer buffer, or R requests `Dataptr`, the bridge
+moves the cached strings and edits to dense storage without calling the
+provider again. Small vectors and direct pointer requests skip the table.
+A hit in either representation needs no allocation or provider access.
 
 `Dataptr` fills only the missing slots under one checked owner borrow. A
 failed fill leaves partial results for a retry, never a published pointer.

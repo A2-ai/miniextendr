@@ -387,8 +387,8 @@ pub trait AltComplex: AltVec {
 /// **REQUIRED**: `elt` must be implemented (no default).
 /// R will error with "No Elt method found" if you don't provide it.
 pub trait AltString: AltVec {
-    /// The bridge stores a plain STRSXP of cached elements in data2. A C NULL
-    /// slot means unread; every other slot (including `NA_STRING`) is current.
+    /// The bridge owns `data2` and can read a cached position directly from
+    /// its sparse or dense storage. `NA_STRING` is a hit in either layout.
     /// Low-level providers own data2 and must not be bypassed by default.
     #[doc(hidden)]
     const USES_STRING_CACHE: bool = false;

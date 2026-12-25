@@ -51,6 +51,7 @@ pub use slice::{AltrepElement, AltrepFamily, AltrepSlice, family};
 pub use slice::{SliceValues, native_view, native_view_mut, set_slice_altrep_attributes};
 
 pub use buffer::AltrepBuffer;
+pub(crate) use core::cached_altrep_data2;
 pub use core::{
     AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepSerialize, InferBase,
     Logical, Sortedness, altrep_values_written, cached_numeric_dataptr, materialize_altrep_data2,
