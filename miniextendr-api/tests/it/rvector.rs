@@ -232,11 +232,16 @@ fn try_map_batches_decoding_and_closure_errors_at_absolute_positions() {
                     Ok(f64::from(n))
                 }
             });
-        let message = errors.try_copy(24..540).unwrap_err().to_string();
-        assert!(
-            message.contains("bad boundary (elements 280, 281)"),
-            "{message}"
-        );
+        for message in [
+            errors.try_copy(24..540).unwrap_err().to_string(),
+            errors.try_copy_to_r(24..540).err().unwrap().to_string(),
+        ] {
+            assert!(
+                message.contains("bad boundary (elements 280, 281)"),
+                "{message}"
+            );
+        }
+        assert_eq!(errors.get(281).unwrap(), 282.0);
     });
 }
 

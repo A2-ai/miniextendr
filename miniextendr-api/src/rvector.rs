@@ -1319,8 +1319,9 @@ pub(crate) unsafe fn unwrapped(x: SEXP) -> SEXP {
 }
 
 /// Write `src[start..start + count]` to `dst`. One copy if the vector is
-/// ordinary or already has a buffer. Any other ALTREP vector is asked for
-/// bounded regions, never for `DATAPTR`, which would make it build one. A
+/// ordinary or already has a buffer. Our maps can fill the full destination;
+/// other ALTREP vectors receive bounded region requests. Neither path asks
+/// for `DATAPTR`, which would force the source to build a buffer. A
 /// short answer is continued, and one that makes no progress or claims too
 /// much is an error.
 ///
@@ -1355,7 +1356,13 @@ pub(crate) unsafe fn copy_native<T: RNativeType>(
             }
             break 'copy Ok(());
         }
-        let block = R_xlen_t::try_from(BLOCK).expect("a small constant");
+        let mut block = R_xlen_t::try_from(BLOCK).expect("a small constant");
+        // A map bounds its own input scratch. Give it the whole requested
+        // destination so it can batch errors across those internal blocks.
+        // SAFETY: x is protected above; no reader escapes the class check.
+        if count > block && unsafe { with_map(x, |_, _| ()) }.is_some() {
+            block = count;
+        }
         let (mut done, mut initialized) = (0, 0);
         while done < count {
             let wanted = (count - done).min(block);
