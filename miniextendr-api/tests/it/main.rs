@@ -76,6 +76,7 @@ pub mod conversion_coverage;
 pub mod converted_shapes;
 pub mod either_borrow_preflight;
 pub mod environment_handles;
+pub mod external_slice;
 pub mod externalptr;
 pub mod externalptr_class_handle;
 pub mod externalptr_init_unwind;
@@ -93,6 +94,7 @@ pub mod into_r_result;
 pub mod is_na;
 pub mod iterator_adapters;
 pub mod iterator_reader;
+pub mod iterator_states;
 pub mod jiff;
 pub mod json_object;
 pub mod json_whole_numbers;
@@ -124,6 +126,7 @@ pub mod preserved;
 pub mod progress_bar;
 pub mod protect_pool;
 pub mod protected_strvec;
+pub mod r_backed_storage;
 pub mod r_eval;
 pub mod raw_conversions;
 pub mod rayon;
@@ -172,6 +175,7 @@ const SEPARATE: &[(&str, &str)] = &[
         "blas_lapack",
         "runs alone under `--features blas-lapack`, which links R's BLAS and LAPACK",
     ),
+    ("engine_options", "starts R itself, in interactive mode"),
     (
         "log_install",
         "installs a `log` logger of its own, which a process can do once",
