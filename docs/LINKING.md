@@ -268,6 +268,47 @@ LAPACK, omit `:$blas_dir`. The assignment applies to this process and
 preserves any existing loader path. On macOS, the standard R.framework
 libraries carry absolute install names.
 
+## Distribution and Special Functions (Rmath)
+
+The functions of R's `Rmath.h` are part of libR, so a package that calls them
+links nothing extra and needs no Cargo feature.
+
+| What | Safe Rust API | In R |
+|---|---|---|
+| Density, probability and quantile of a distribution | `rmath::dgamma`, `rmath::pgamma`, `rmath::qgamma`, ... for every distribution in `stats`; the non-central ones are `dnchisq`, `dnf`, `dnt`, `dnbeta` | `dgamma()`, ... |
+| Random draws | methods of `RngGuard`, see [RNG](RNG.md#draws-from-a-distribution) | `rgamma()`, ... |
+| Gamma, beta and binomial coefficients | `rmath::gammafn`, `lgammafn`, `lgammafn_sign`, `digamma`, `trigamma`, `psigamma`, `beta`, `lbeta`, `choose`, `lchoose` | `gamma()`, `lgamma()`, ... |
+| Bessel functions | `rmath::bessel_i`, `bessel_j`, `bessel_k`, `bessel_y` | `besselI()`, ... |
+| Logarithms and powers | `rmath::log1pmx`, `log1pexp`, `log1mexp`, `lgamma1p`, `pow1p`, `logspace_add`, `logspace_sub`, `logspace_sum`, `r_pow`, `r_pow_di` | `^` for `r_pow` |
+| Rounding and comparison | `rmath::fround`, `fprec`, `ftrunc`, `sign`, `fsign`, `fmax2`, `fmin2`, `imax2`, `imin2`, `tanpi` | `round()`, `signif()`, `trunc()`, ... |
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{miniextendr, rmath};
+
+/// Two-sided p-values of t statistics.
+#[miniextendr]
+pub fn t_p_values(t: Vec<f64>, df: f64) -> Vec<f64> {
+    t.into_iter()
+        .map(|t| 2.0 * rmath::pt(-t.abs(), df, true, false))
+        .collect()
+}
+```
+
+The arguments are those of the R function, in its order and without defaults.
+The gamma and exponential distributions take `scale`, not `rate`. Results are
+R's, including NA, NaN and infinities. An invalid parameter gives NaN without a
+warning: "NaNs produced" comes from the vectorised `stats` functions. Call them
+on R's main thread. An R exit from a call (a warning under
+`options(warn = 2)`, a user interrupt) unwinds Rust before R continues it.
+
+A few names of `Rmath.h` are missing:
+
+- `cospi` and `sinpi`: where the C library has them (glibc 2.41 and later), libR
+  doesn't export its own. `rmath::tanpi` is R's own routine on every platform.
+- `dpsifn` and the `_ex` Bessel functions, which fill a buffer of the caller, are
+  only in `miniextendr_api::sys`.
+
 ## BLAS and LAPACK (`blas-lapack`)
 
 The `blas-lapack` feature of miniextendr-api declares the BLAS and LAPACK
