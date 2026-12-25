@@ -141,6 +141,39 @@ with `#[serde(remote = "ExternalType")]`, and reference it via
 `#[serde(with = "ShadowType")]` on fields. A worked example for
 `std::time::Duration` is in `miniextendr-api/src/serde.rs`.
 
+### Whole doubles for integer fields
+
+An R number without `L` is a double. `from_r` / `AsDeserialize<T>` take a whole
+double for an `i32`, `i64`, `u32` or `u64` field (or an `Option` of one) and for
+`Vec<i32>`, so try them first. They refuse one for `i8` / `i16` / `u8` / `u16`,
+for a `Vec` of another integer type, and where serde buffers the value
+(`#[serde(flatten)]`, internally tagged and untagged enums);
+`AsDeserialize<serde_json::Value>` gives floats.
+
+For those, and for code that needs a `serde_json::Value`, read the R value
+through JSON with whole doubles as integers
+(`miniextendr-api/src/optionals/serde_impl.rs`):
+
+```rust
+let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+let json = json_from_sexp_with(sexp, &opts)?;       // 5 -> 5, 2.5 -> 2.5
+let run: Run = serde_json::from_value(json)?;
+```
+
+The default, `strict()` and `permissive()` write `5` as `5.0`. The choice is made
+per element (`c(1, 2.5)` is `[1, 2.5]`), only for magnitudes below 2^53, and
+`-0.0` stays a float. See `docs/FEATURES.md`, "JSON options".
+
+### JSON values and objects as arguments
+
+`JsonValue` (`serde_json::Value`) and `serde_json::Map<String, JsonValue>` have
+`TryFromSexp` / `IntoR`, also in `Option`, `Vec` and `Vec<Option<..>>`. Take a
+`Map` when the argument must be a named list: it refuses atomic vectors, `NULL`,
+unnamed lists and missing names, and reads `list()` as an empty object, where
+`JsonValue` gives an empty array. Both refuse repeated names. Keys come back
+sorted unless a crate of the build enables serde_json's `preserve_order`.
+`json_object_from_sexp_with(sexp, &opts)` reads a `Map` with `JsonOptions`.
+
 ### Native serde vs serde_json
 
 | Aspect | Native serde (`serde` feature) | serde_json (`serde_json` feature) |
@@ -200,6 +233,8 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
   `#[miniextendr] impl RDeserializeNative for MyType {}`.
 - Calling serde conversion inside Rust code (no R class method):
   use the free functions `to_r(&value)` and `from_r::<T>(sexp)`.
+- Taking or returning a JSON object that Rust code inspects or passes on: use
+  `serde_json::Map<String, JsonValue>`.
 - Converting `Vec<T>` to a columnar R data frame:
   use `vec_to_dataframe(&items)` from the `columnar` submodule.
 

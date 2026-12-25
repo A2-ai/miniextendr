@@ -93,6 +93,17 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   expects doubles. Use a map only when names are unique keys.
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
+  Whole doubles (`5`, not only `5L`) fill `i32`, `i64`, `u32` and `u64`
+  fields and `Vec<i32>`. A narrower integer, a `Vec` of another integer type
+  and a field inside a `#[serde(flatten)]` struct or a tagged enum need
+  integers from R.
+- For a JSON object, enable `serde_json` and take or return
+  `serde_json::Map<String, serde_json::Value>`: a named list in R, with the
+  keys sorted on the way back. `serde_json::Value` takes any R value. An R
+  double becomes a JSON float (`5` is `5.0`). To get integers, take a `SEXP` and
+  read it with `json_object_from_sexp_with` or `json_from_sexp_with` and
+  `JsonOptions::new().whole_number(WholeNumberHandling::Integer)`, all in
+  `miniextendr_api::serde_impl`.
 - For a value R only stores and passes back, return and accept
   `miniextendr_api::serde::Exact<T>`. It keeps any serde value, including
   128-bit integers inside a struct and maps with keys that are not strings. R code must keep the `serde` attributes on it,

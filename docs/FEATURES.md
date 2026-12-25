@@ -294,12 +294,75 @@ JSON string serialization via `serde_json`. Implies `serde`.
 
 **Provides:**
 - `RSerialize` / `RDeserialize` traits (JSON-based)
-- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling` configuration
+- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling` configuration ([below](#json-options))
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
+- `serde_json::Map<String, JsonValue>` as an argument and a return type for a
+  named list ([conversion table](CONVERSION_MATRIX.md#json-values-and-objects-feature-gated)), and `json_object_from_sexp_with()` to read one with options
 - `RJsonBridge` converts serializable structs to native R values and back.
   Use `value.to_r_list()?` to propagate serialization errors, including
   unsupported map keys. Both directions return the error message as a string.
+
+#### JSON options
+
+`json_from_sexp_with(sexp, &opts)` gives a `JsonValue` and
+`json_object_from_sexp_with(sexp, &opts)` a `Map`. The conversions of arguments
+use the defaults.
+
+| Option | Applies to | Default | Other choices |
+|---|---|---|---|
+| `na` | `NA` | `NaHandling::Null` | `Error`, `String("NA".into())` |
+| `nan` | `NaN` | `SpecialFloatHandling::Error` | `Null`, `String` (`"NaN"`) |
+| `inf` | `Inf`, `-Inf` | `SpecialFloatHandling::Error` | `Null`, `String` (`"Infinity"`, `"-Infinity"`) |
+| `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code) |
+| `whole_number` | whole doubles such as `5` | `WholeNumberHandling::Float` (`5.0`) | `Integer` (`5`) |
+
+`JsonOptions::strict()` makes `NA` an error too, and `permissive()` makes `NaN`
+and the infinities `null`. Both keep the defaults of `factor` and
+`whole_number`.
+
+A number typed in R without `L` is a double, so by default an R user's `5`
+reaches JSON code as `5.0`: `value.as_u64()` is `None`, and
+`serde_json::from_value()` refuses it for an integer field.
+`WholeNumberHandling::Integer` writes such a number as an integer:
+
+```rust
+use miniextendr_api::serde_impl::{
+    JsonOptions, JsonValue, WholeNumberHandling, json_object_from_sexp_with, serde_json,
+};
+use miniextendr_api::{SEXP, miniextendr};
+
+#[derive(serde::Deserialize)]
+struct Run { seed: u64, sizes: Vec<u32> }
+
+#[miniextendr]
+pub fn total(settings: SEXP) -> Result<f64, String> {
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    let object = json_object_from_sexp_with(settings, &opts).map_err(|e| e.to_string())?;
+    let run: Run =
+        serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
+    Ok(run.seed as f64 + f64::from(run.sizes.iter().sum::<u32>()))
+}
+```
+
+```r
+total(list(seed = 42, sizes = c(10, 20)))
+#> [1] 72
+```
+
+- Only an exact conversion counts: no fractional part and a magnitude below
+  2^53. `2.5`, `1e300` and `-0.0` stay floats.
+- Each element of a vector is decided on its own, so `c(1, 2.5)` is `[1, 2.5]`.
+  A JSON array has no element type, and a count doesn't turn back into a float
+  because another element has a fraction or is `NA`.
+- The class of a double vector is not read. A `Date` is its number of days, a
+  `POSIXct` its number of seconds: whole seconds become integers, a time with a
+  fraction of a second stays a float.
+- Going back to R, an integer becomes an R integer when it fits, so `5` returns
+  as `5L`.
+
+When the target is a Rust type and not JSON, the native serde path needs no
+option for most fields; see [SERDE_R.md](SERDE_R.md#whole-numbers).
 
 The JSON and TOML adapters return `Option<usize>` from `array_len()`.
 An empty array gives `Some(0)`. Other shapes give `None`. Returning the
