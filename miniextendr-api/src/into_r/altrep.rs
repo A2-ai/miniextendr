@@ -79,7 +79,8 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///   type with a handwritten `IntoR` has to set that constant.
 /// - [`NamedVector`](crate::NamedVector) of those maps: a named atomic vector
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
-/// - `&'static [bool]`
+/// - `&'static [T]` for `i32`, `f64`, `u8`, `RLogical`, `Rcomplex`, `bool`,
+///   `String` and `&'static str`
 /// - `[T; N]` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
 /// - `AltrepBuffer<T>` for native `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`
 /// - `Range<i32>`, `Range<i64>`, `Range<f64>`
