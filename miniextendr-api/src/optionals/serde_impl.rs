@@ -158,8 +158,8 @@ impl JsonOptions {
     }
 }
 use crate::from_r::{
-    SexpError, TryFromSexp, impl_option_try_from_sexp, impl_vec_option_try_from_sexp_list,
-    impl_vec_try_from_sexp_list, try_charsxp_to_str,
+    BatchedErrors, SexpClassError, SexpError, TryFromSexp, impl_option_try_from_sexp,
+    impl_vec_option_try_from_sexp_list, impl_vec_try_from_sexp_list, try_charsxp_to_str,
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -263,7 +263,7 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 /// - `NULL` -> `Null`
 /// - Scalar `LGLSXP` -> `Bool` (NA -> `Null`)
 /// - Scalar `INTSXP` -> `Number` (NA -> `Null`)
-/// - Scalar `REALSXP` -> `Number` (NA/NaN/Inf -> error)
+/// - Scalar `REALSXP` -> `Number` (NA -> `Null`, NaN/Inf -> error)
 /// - Scalar `STRSXP` -> `String` (NA -> `Null`)
 /// - Vector of length > 1 -> `Array`
 /// - Named `VECSXP` -> `Object` (an NA name becomes `V` plus its 1-based position)
@@ -290,6 +290,72 @@ pub fn json_from_sexp_permissive(sexp: SEXP) -> Result<JsonValue, SexpError> {
     json_from_sexp_with(sexp, &JsonOptions::permissive())
 }
 
+/// Convert a named R list to a JSON object with custom options.
+///
+/// `serde_json::Map<String, JsonValue>` is also an argument type of its own,
+/// read this way with the default options. The names are the keys, and the
+/// elements convert as in [`json_from_sexp_with`].
+///
+/// - An empty list is an empty object, with or without a `names` attribute.
+/// - Every element needs a name: an unnamed list and an `NA` or empty name are
+///   errors. [`JsonValue`] is more lenient. It reads an unnamed list as an
+///   array, `""` as a key, and an `NA` name as `V` plus its position.
+/// - A repeated name is an error, as for [`JsonValue`].
+/// - `NULL`, an atomic vector (a named one too) and any other object are
+///   errors. `Option<serde_json::Map<..>>` reads `NULL` as `None`.
+///
+/// # Key order
+///
+/// serde_json keeps an object's keys sorted, so a list that goes through Rust
+/// comes back with its elements in the sorted order of their names (by UTF-8
+/// bytes, so `"B"` comes before `"a"`). With serde_json's `preserve_order`
+/// feature, enabled by any crate of the build, the order of the list stays.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// // describe(list(name = "a", n = 3)) gives list(n = 3, name = "a", seen = TRUE)
+/// #[miniextendr]
+/// fn describe(mut x: serde_json::Map<String, JsonValue>) -> serde_json::Map<String, JsonValue> {
+///     x.insert("seen".into(), true.into());
+///     x
+/// }
+/// ```
+pub fn json_object_from_sexp_with(
+    sexp: SEXP,
+    opts: &JsonOptions,
+) -> Result<serde_json::Map<String, JsonValue>, SexpError> {
+    let actual = sexp.type_of();
+    if actual != SEXPTYPE::VECSXP {
+        return Err(SexpClassError {
+            expected: "a named list",
+            actual,
+        }
+        .into());
+    }
+    if sexp.xlength() == 0 {
+        return Ok(serde_json::Map::new());
+    }
+    let names = sexp.get_names();
+    if names.type_of() != SEXPTYPE::STRSXP {
+        return Err(SexpError::InvalidValue("got a list without names".into()));
+    }
+    let mut unnamed = BatchedErrors::default();
+    for (position, i) in (0..names.xlength()).enumerate() {
+        let name = names.string_elt(i);
+        if name == SEXP::na_string() || name == SEXP::blank_string() {
+            unnamed.push(position, || "the name is missing".into());
+        }
+    }
+    if !unnamed.is_empty() {
+        return Err(unnamed.into_element_error());
+    }
+    match json_from_sexp_with(sexp, opts)? {
+        JsonValue::Object(map) => Ok(map),
+        _ => unreachable!("a list with names is a JSON object"),
+    }
+}
+
 /// Helper to handle NA values according to options.
 fn handle_na(opts: &JsonOptions) -> Result<JsonValue, SexpError> {
     match &opts.na {
@@ -306,7 +372,7 @@ fn json_array(
     elements: impl Iterator<Item = Result<JsonValue, SexpError>>,
 ) -> Result<JsonValue, SexpError> {
     let mut out = Vec::new();
-    let mut errors = crate::from_r::BatchedErrors::default();
+    let mut errors = BatchedErrors::default();
     for (i, element) in elements.enumerate() {
         match element {
             Ok(v) => out.push(v),
@@ -541,12 +607,30 @@ impl TryFromSexp for JsonValue {
 }
 // endregion
 
+// region: TryFromSexp for a JSON object
+
+/// Reads a named list as [`json_object_from_sexp_with`] does with the default
+/// options.
+impl TryFromSexp for serde_json::Map<String, JsonValue> {
+    const R_EXPECTATION: Option<&'static str> = Some("a named list");
+    type Error = SexpError;
+
+    crate::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        json_object_from_sexp_with(sexp, &JsonOptions::default())
+    }
+}
+// endregion
+
 // region: Option / Vec conversions
 
 // Use macros to implement Option/Vec conversions
 impl_option_try_from_sexp!(JsonValue);
 impl_vec_try_from_sexp_list!(JsonValue);
 impl_vec_option_try_from_sexp_list!(JsonValue);
+impl_option_try_from_sexp!(serde_json::Map<String, JsonValue>);
+impl_vec_try_from_sexp_list!(serde_json::Map<String, JsonValue>);
+impl_vec_option_try_from_sexp_list!(serde_json::Map<String, JsonValue>);
 // endregion
 
 // region: IntoR for JsonValue
@@ -633,6 +717,43 @@ impl IntoR for Vec<Option<JsonValue>> {
         }
         // Return the SEXP - guard drops and unprotects
         sexp.get()
+    }
+}
+
+/// A named list, the same one as for a [`JsonValue::Object`].
+impl IntoR for serde_json::Map<String, JsonValue> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        JsonValue::Object(self).try_into_sexp()
+    }
+}
+
+/// A named list, or `NULL` for `None`.
+impl IntoR for Option<serde_json::Map<String, JsonValue>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        self.map(JsonValue::Object).try_into_sexp()
+    }
+}
+
+/// A list of named lists.
+impl IntoR for Vec<serde_json::Map<String, JsonValue>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let objects: Vec<JsonValue> = self.into_iter().map(JsonValue::Object).collect();
+        objects.try_into_sexp()
+    }
+}
+
+/// A list of named lists, with `NULL` for `None`.
+impl IntoR for Vec<Option<serde_json::Map<String, JsonValue>>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let objects: Vec<Option<JsonValue>> = self
+            .into_iter()
+            .map(|object| object.map(JsonValue::Object))
+            .collect();
+        objects.try_into_sexp()
     }
 }
 

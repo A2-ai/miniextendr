@@ -194,6 +194,9 @@ Do you need NA-awareness?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
         Vec<Option<T>> for NA-aware variants
         &[T] for borrowed read-only slices (no copying)
+    Is it a JSON object (serde_json feature)?
+      → serde_json::Map<String, serde_json::Value> for a named list,
+        serde_json::Value for any R value.
     Is it a factor?
       → a #[derive(RFactor)] enum E: E, Option<E>, Vec<E>, Box<[E]>,
         Vec<Option<E>> (factor NA → None). Returned, Vec<E> / Box<[E]> /

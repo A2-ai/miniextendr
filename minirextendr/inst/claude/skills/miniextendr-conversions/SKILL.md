@@ -87,6 +87,9 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   expects doubles. Use a map only when names are unique keys.
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
+- For a JSON object, enable `serde_json` and take or return
+  `serde_json::Map<String, serde_json::Value>`: a named list in R, with the
+  keys sorted on the way back. `serde_json::Value` takes any R value.
 - For a value R only stores and passes back, return and accept
   `miniextendr_api::serde::Exact<T>`. It keeps `i128`, `u128` and maps with
   keys that are not strings. R code must keep the `serde` attributes on it,

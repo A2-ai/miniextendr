@@ -419,7 +419,7 @@ pub mod serde_impl;
 pub use serde_impl::{
     FactorHandling, JsonOptions, JsonValue, NaHandling, RDeserialize, RJsonBridge, RJsonValueOps,
     RSerialize, SpecialFloatHandling, json_from_sexp, json_from_sexp_permissive,
-    json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    json_from_sexp_strict, json_from_sexp_with, json_into_sexp, json_object_from_sexp_with,
 };
 
 /// Integration with the `borsh` crate for binary serialization.

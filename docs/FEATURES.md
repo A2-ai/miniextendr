@@ -296,6 +296,8 @@ JSON string serialization via `serde_json`. Implies `serde`.
 - `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling` configuration
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
+- `serde_json::Map<String, JsonValue>` as an argument and a return type for a
+  named list ([conversion table](CONVERSION_MATRIX.md#json-values-and-objects-feature-gated)), and `json_object_from_sexp_with()` to read one with options
 - `RJsonBridge` converts serializable structs to native R values and back.
   Use `value.to_r_list()?` to propagate serialization errors, including
   unsupported map keys. Both directions return the error message as a string.

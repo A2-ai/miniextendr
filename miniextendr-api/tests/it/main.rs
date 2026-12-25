@@ -94,6 +94,7 @@ pub mod is_na;
 pub mod iterator_adapters;
 pub mod iterator_reader;
 pub mod jiff;
+pub mod json_object;
 pub mod language_alloc;
 pub mod lbfgsb;
 pub mod list;

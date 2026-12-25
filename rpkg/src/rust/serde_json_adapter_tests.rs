@@ -1,7 +1,7 @@
 //! serde_json adapter tests
 use crate::serde::{Deserialize, Serialize};
 use miniextendr_api::miniextendr;
-use miniextendr_api::serde_impl::{JsonValue, RJsonValueOps, RSerialize};
+use miniextendr_api::serde_impl::{JsonValue, RJsonValueOps, RSerialize, serde_json};
 
 #[derive(Serialize, Deserialize)]
 #[serde(crate = "crate::serde")]
@@ -96,7 +96,6 @@ pub fn json_array_len(value: JsonValue) -> usize {
 /// @param values Integer vector of values (one per key).
 #[miniextendr]
 pub fn json_from_key_values(keys: Vec<String>, values: Vec<i32>) -> String {
-    use miniextendr_api::serde_impl::serde_json;
     let mut map = serde_json::Map::new();
     for (k, v) in keys.into_iter().zip(values) {
         map.insert(k, serde_json::Value::Number(v.into()));
@@ -175,6 +174,46 @@ pub fn json_options_builder(value: miniextendr_api::prelude::SEXP) -> Result<Str
     json_from_sexp_with(value, &opts)
         .map(|v| v.to_string())
         .map_err(|e| e.to_string())
+}
+
+// endregion
+
+// region: JSON objects (serde_json::Map)
+
+/// Send a named list through a JSON object and back.
+/// @param value Named list.
+#[miniextendr]
+pub fn json_object_roundtrip(
+    value: serde_json::Map<String, JsonValue>,
+) -> serde_json::Map<String, JsonValue> {
+    value
+}
+
+/// Send a named list or NULL through an optional JSON object and back.
+/// @param value Named list or NULL.
+#[miniextendr]
+pub fn json_object_option_roundtrip(
+    value: Option<serde_json::Map<String, JsonValue>>,
+) -> Option<serde_json::Map<String, JsonValue>> {
+    value
+}
+
+/// Send a list of named lists through JSON objects and back.
+/// @param values List of named lists.
+#[miniextendr]
+pub fn json_object_vec_roundtrip(
+    values: Vec<serde_json::Map<String, JsonValue>>,
+) -> Vec<serde_json::Map<String, JsonValue>> {
+    values
+}
+
+/// Send a list of named lists and NULLs through optional JSON objects and back.
+/// @param values List of named lists and NULLs.
+#[miniextendr]
+pub fn json_object_vec_option_roundtrip(
+    values: Vec<Option<serde_json::Map<String, JsonValue>>>,
+) -> Vec<Option<serde_json::Map<String, JsonValue>>> {
+    values
 }
 
 // endregion

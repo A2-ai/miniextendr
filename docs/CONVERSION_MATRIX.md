@@ -709,6 +709,40 @@ directions.
 
 ---
 
+## JSON Values and Objects (Feature-Gated)
+
+With the `serde_json` feature, `serde_json::Value` (re-exported as `JsonValue`)
+and `serde_json::Map<String, Value>` are argument and return types.
+
+| Rust Type | Accepted R Type(s) | Notes |
+|-----------|--------------------|-------|
+| `JsonValue` | NULL, logical, integer, double, character, factor, list | A vector of length one is a scalar, any other vector an array; a list with names is an object, one without an array. An `NA` name becomes `V` plus its position, `""` stays a key |
+| `Map<String, JsonValue>` | A list whose elements all have a name; any empty list | Refuses `NULL`, atomic vectors, a list without names, and an `NA` or `""` name, listing their positions. A data frame is an object of its columns |
+| `Option<..>` of either | The same, or NULL | NULL -> `None` |
+| `Vec<..>` of either | VECSXP only | Each element converts by itself; all failing elements are in one error |
+| `Vec<Option<..>>` of either | VECSXP only | NULL element -> `None` |
+
+Both refuse a repeated name (`duplicate name 'a'`), since the object could keep
+only one of the elements.
+
+An object returns as a named list, an empty one as `structure(list(), names =
+character())`. Its elements convert as those of `JsonValue` do: `null` is
+`NULL`, an array of numbers, strings or booleans is a vector, any other array a
+list. A number is an R integer when it is written as one and fits, else a
+double. `None` is `NULL`.
+
+serde_json sorts an object's keys (by UTF-8 bytes, so `"B"` comes before
+`"a"`). A named list that goes through `JsonValue` or `Map` therefore comes back
+with its elements sorted by name. To keep the order of the list, enable
+serde_json's `preserve_order` feature in the package's own `Cargo.toml`. Cargo
+builds one serde_json for all crates, so another dependency can enable it too:
+don't rely on the sorted order either.
+
+An R double becomes a JSON float, also when it is whole: `5` is `5.0` and `5L`
+is `5`.
+
+---
+
 ## Special Values Quick Reference
 
 Bare `i32` scalars, slices and vectors preserve R's native integer storage.

@@ -141,6 +141,16 @@ with `#[serde(remote = "ExternalType")]`, and reference it via
 `#[serde(with = "ShadowType")]` on fields. A worked example for
 `std::time::Duration` is in `miniextendr-api/src/serde.rs`.
 
+### JSON values and objects as arguments
+
+`JsonValue` (`serde_json::Value`) and `serde_json::Map<String, JsonValue>` have
+`TryFromSexp` / `IntoR`, also in `Option`, `Vec` and `Vec<Option<..>>`. Take a
+`Map` when the argument must be a named list: it refuses atomic vectors, `NULL`,
+unnamed lists and missing names, and reads `list()` as an empty object, where
+`JsonValue` gives an empty array. Both refuse repeated names. Keys come back
+sorted unless a crate of the build enables serde_json's `preserve_order`.
+`json_object_from_sexp_with(sexp, &opts)` reads a `Map` with `JsonOptions`.
+
 ### Native serde vs serde_json
 
 | Aspect | Native serde (`serde` feature) | serde_json (`serde_json` feature) |
@@ -200,6 +210,8 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
   `#[miniextendr] impl RDeserializeNative for MyType {}`.
 - Calling serde conversion inside Rust code (no R class method):
   use the free functions `to_r(&value)` and `from_r::<T>(sexp)`.
+- Taking or returning a JSON object that Rust code inspects or passes on: use
+  `serde_json::Map<String, JsonValue>`.
 - Converting `Vec<T>` to a columnar R data frame:
   use `vec_to_dataframe(&items)` from the `columnar` submodule.
 
