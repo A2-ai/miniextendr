@@ -293,6 +293,9 @@ jobs:
           filters: |
             rust:
               - '**/*.rs'
+              # Expected test output: a change to it needs the tests that compare it.
+              - '**/*.stderr'
+              - '**/*.snap'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '**/Cargo.toml'
