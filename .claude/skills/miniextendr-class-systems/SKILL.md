@@ -227,7 +227,7 @@ for `Type$new()` syntax and trait namespaces (`Type$Trait`). With a constructor
 it is the block's tail, before `Type$new`. Without one, and on every vctrs
 class (renamed ones included, named by the R class), it is the block's
 `ClassBlockEntry::env` part, which the wrappers writer keeps only when a trait
-impl registered a `TraitNamespaceEntry` for the type (`MX_TRAIT_NAMESPACES`,
+impl registered a `TraitImplEntry` with `binds_namespace` for the type (`MX_TRAIT_IMPLS`,
 #2264, #2289), so such a class exports no empty environment.
 
 ### S4 class

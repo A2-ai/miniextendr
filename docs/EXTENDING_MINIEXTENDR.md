@@ -192,7 +192,8 @@ more`. All four read only character input (`CHARACTER_ONLY`). `Box<[Slug]>`
 converts as `Vec<Slug>` does.
 
 The macro writes impls on your type only, which the orphan rule allows: the
-parse step (`from_r::ParseRStr`), `TryFromSexp`, and `TryFromSexpElement`.
+parse step (`from_r::ParseRStr`), `TryFromSexp`, and `TryFromSexpElement`,
+whose inner type `from_r::ParsedRStr<Slug>` reads the containers.
 The three container impls can't be written in your crate (`Option` and `Vec`
 are foreign to it, E0117). They are blankets in `miniextendr-api` over
 `TryFromSexpElement`, the trait `#[derive(TryFromSexp)]` implements for a
@@ -448,6 +449,10 @@ argument's: `kind = "error"`, no `e$param` or `e$rust_type`, no
 `conversion_error_class`, and no parameter in the message. Inside an `Either`
 arm it ends the conversion, so the other arm is never tried. For a refusal
 that should read as an argument error, return it from a check instead.
+
+**Returning a newtype.** `#[derive(IntoR)]` forwards the other direction. It
+implements `IntoRNewtype`, which unwraps the value, so `T`, `Option<T>`,
+`Vec<T>` and `Vec<Option<T>>` return what the inner type's own containers do.
 
 ### When to Use Direct Implementation
 

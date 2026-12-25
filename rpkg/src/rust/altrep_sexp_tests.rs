@@ -107,3 +107,18 @@ pub extern "C-unwind" fn C_altrep_sexp_is_altrep(x: SEXP) -> SEXP {
     let is_altrep = AltrepSexp::try_wrap(x).is_some();
     is_altrep.into_sexp()
 }
+
+/// Read an ALTREP logical, raw or complex vector through its typed pointer.
+/// @param x An ALTREP logical (returned as integers), raw or complex vector.
+#[miniextendr]
+pub fn altrep_sexp_materialize_other(x: AltrepSexp) -> Result<SEXP, String> {
+    // SAFETY: R's main thread, and `.Call()` keeps `x` reachable.
+    unsafe {
+        match x.sexptype() {
+            SEXPTYPE::LGLSXP => Ok(x.materialize_logical().to_vec().into_sexp()),
+            SEXPTYPE::RAWSXP => Ok(x.materialize_raw().to_vec().into_sexp()),
+            SEXPTYPE::CPLXSXP => Ok(x.materialize_complex().to_vec().into_sexp()),
+            other => Err(format!("no typed pointer for {other:?}")),
+        }
+    }
+}

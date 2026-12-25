@@ -1145,6 +1145,10 @@ pub fn bands() -> AsNamedList<Vec<(String, Vec<f64>)>> {
 method position, at the end of an iterator chain:
 `counts.into_iter().collect::<Vec<_>>().wrap_named_vector()`.
 
+A package type can be the value too: implement `AtomicElement`
+(`miniextendr_api::named_vector`), which says how a `Vec` of it becomes an R
+atomic vector and back.
+
 They differ from `NamedVector<M>`, which converts a `HashMap<String, V>` or
 `BTreeMap<String, V>` to and from a named atomic vector: a map has one value
 per name, in its own order (sorted for a `BTreeMap`, unspecified for a
@@ -1162,6 +1166,40 @@ A fallible map conversion returns `IntoRError::LengthOverflow`.
 When reading a list into a vector, `HashMap` or `BTreeMap`, `TryFromList`
 reports failed element conversions together, using one-based R positions.
 The rules for duplicate map keys still apply.
+
+---
+
+## Choosing the R Form at the Return
+
+A type can have several R forms. A wrapper in the return type picks one for that
+function, whatever the type's own `IntoR` does, and each has an extension
+method for the end of a chain:
+
+| Return type | R value | Method |
+|---|---|---|
+| `AsList<T>` | list, through `IntoList` | `value.wrap_list()` (`AsListExt`) |
+| `AsExternalPtr<T>` | external pointer | `value.wrap_external_ptr()` (`AsExternalPtrExt`) |
+| `AsRNative<T>` | length-one vector of the native type | `value.wrap_r_native()` (`AsRNativeExt`) |
+| `AsDataFrame<T>` | data frame, through `IntoDataFrame` | `rows.wrap_data_frame()` (`AsDataFrameExt`) |
+| `AsVctrs<T>` (feature `vctrs`) | vctrs vector, through `IntoVctrs` | `value.wrap_vctrs()` (`AsVctrsExt`) |
+
+### Returning an iterator
+
+`Collect(iter)` writes an `ExactSizeIterator` of native values straight into a
+new R vector, without a `Vec` in between:
+
+```rust
+use miniextendr_api::{Collect, miniextendr};
+
+#[miniextendr]
+pub fn squares(x: &[i32]) -> Collect<impl ExactSizeIterator<Item = f64>> {
+    Collect(x.iter().map(|&x| f64::from(x).powi(2)))
+}
+```
+
+`CollectStrings` does the same for `String` items. `CollectNA` takes
+`Option<f64>` items and `CollectNAInt` takes `Option<i32>`, writing `None` as
+`NA`. An iterator whose length is unknown has to be collected first.
 
 ---
 

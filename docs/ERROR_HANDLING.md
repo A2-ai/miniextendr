@@ -849,6 +849,20 @@ it as the condition message unchanged. The receiver check of an S7 method
 registered for `S7::class_any` (`s7(fallback)`) raises the same condition on
 `x`: `'x' must be an S7 object, got integer`.
 
+### The reasons in Rust
+
+A conversion's error type is usually `SexpError`, whose variants carry a small
+struct each: `SexpTypeError` (the storage type), `SexpClassError` (the kind of
+object, for a type told by its class, such as a data frame), `SexpLengthError`
+(the length) and `SexpNaError` (a missing value). A `TryFromSexp` impl of your
+own builds the one that fits and returns it with `.into()` or `?`, and the
+wrapper words the R message from it. A type that is parsed from text gets the
+whole set from `try_from_sexp_via_str_parse!`
+([EXTENDING_MINIEXTENDR.md](EXTENDING_MINIEXTENDR.md#example-type-parsed-from-a-string)).
+In the other direction, `value.into_r_as::<i32>()` (`IntoRAs`) converts to the
+storage type it names and reports a value that doesn't fit as
+`StorageCoerceError`.
+
 ### Conversion wording
 
 The wrapper gets `<expected>` from the same type table as the R-side checks

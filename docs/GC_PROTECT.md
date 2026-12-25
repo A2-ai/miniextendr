@@ -486,6 +486,14 @@ One long-lived object, such as a field of a value R owns?
 | Building lists with unknown length | `List::from_values` over an iterator, or `ListAccumulator` |
 | Building string vectors | `StrVecBuilder` |
 
+### Bundles and block-scoped roots
+
+`Protected<'a, T>` keeps a Rust value next to the root of the vector it borrows
+from, so the borrow can't outlive the root. `TlsRoot` is a root held by the
+innermost `tls::with_protect_scope(|| ...)` block, for a function several calls
+deep that is not handed a scope. No lifetime ties it to that block, so don't let
+one leave it. Prefer passing a `&ProtectScope`.
+
 ### The `Protector` trait
 
 Code that allocates several intermediate SEXPs can take `&mut impl Protector`
@@ -673,7 +681,7 @@ unsafe {
     // Protect (O(1) amortized)
     let sexp = ThreadLocalArena::protect(my_sexp);
 
-    // RAII guard alternative
+    // RAII alternative: an `ArenaGuard`, which unprotects when dropped
     // let guard = arena.guard(my_sexp);
 
     // Unprotect (O(1))

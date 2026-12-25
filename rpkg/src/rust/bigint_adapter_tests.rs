@@ -1,6 +1,8 @@
 //! num-bigint adapter tests
 use miniextendr_api::miniextendr;
-use miniextendr_api::num_bigint_impl::{BigInt, BigUint, RBigIntOps, RBigUintOps};
+use miniextendr_api::num_bigint_impl::{
+    BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps,
+};
 use std::str::FromStr;
 
 /// Test BigInt string roundtrip via parsing and formatting.
@@ -118,6 +120,65 @@ pub fn bigint_ops_bytes(a: &str) -> Vec<i32> {
     let be = RBigIntOps::to_bytes_be(&x);
     let le = RBigIntOps::to_bytes_le(&x);
     vec![be.len() as i32, le.len() as i32]
+}
+
+// endregion
+
+// region: RBigIntBitOps / RBigUintBitOps adapter traits
+
+/// Bitwise operations on a signed integer, named after the operation.
+/// @param x Integer as a decimal string.
+/// @param y Second operand of `and`, `or` and `xor`.
+/// @param n Bit position, or number of bits to shift by.
+#[miniextendr]
+pub fn bigint_bit_ops(
+    x: BigInt,
+    y: &str,
+    n: u32,
+) -> Result<miniextendr_api::AsNamedVector<Vec<(&'static str, String)>>, String> {
+    Ok(miniextendr_api::AsNamedVector(vec![
+        ("and", RBigIntBitOps::bit_and_str(&x, y)?.to_string()),
+        ("or", RBigIntBitOps::bit_or_str(&x, y)?.to_string()),
+        ("xor", RBigIntBitOps::bit_xor_str(&x, y)?.to_string()),
+        ("not", RBigIntBitOps::bit_not(&x).to_string()),
+        ("shl", RBigIntBitOps::shl(&x, n).to_string()),
+        ("shr", RBigIntBitOps::shr(&x, n).to_string()),
+        ("set", RBigIntBitOps::set_bit(&x, n.into()).to_string()),
+        ("clear", RBigIntBitOps::clear_bit(&x, n.into()).to_string()),
+        ("bit", RBigIntBitOps::bit(&x, n.into()).to_string()),
+        ("ones", RBigIntBitOps::count_ones(&x).to_string()),
+        (
+            "zeros",
+            RBigIntBitOps::trailing_zeros(&x).map_or("none".into(), |z| z.to_string()),
+        ),
+    ]))
+}
+
+/// Bitwise operations on an unsigned integer, named after the operation.
+/// @param x Nonnegative integer as a decimal string.
+/// @param y Second operand of `and`, `or` and `xor`.
+/// @param n Bit position, or number of bits to shift by.
+#[miniextendr]
+pub fn biguint_bit_ops(
+    x: BigUint,
+    y: &str,
+    n: u32,
+) -> Result<miniextendr_api::AsNamedVector<Vec<(&'static str, String)>>, String> {
+    Ok(miniextendr_api::AsNamedVector(vec![
+        ("and", RBigUintBitOps::bit_and_str(&x, y)?.to_string()),
+        ("or", RBigUintBitOps::bit_or_str(&x, y)?.to_string()),
+        ("xor", RBigUintBitOps::bit_xor_str(&x, y)?.to_string()),
+        ("shl", RBigUintBitOps::shl(&x, n).to_string()),
+        ("shr", RBigUintBitOps::shr(&x, n).to_string()),
+        ("set", RBigUintBitOps::set_bit(&x, n.into()).to_string()),
+        ("clear", RBigUintBitOps::clear_bit(&x, n.into()).to_string()),
+        ("bit", RBigUintBitOps::bit(&x, n.into()).to_string()),
+        ("ones", RBigUintBitOps::count_ones(&x).to_string()),
+        (
+            "zeros",
+            RBigUintBitOps::trailing_zeros(&x).map_or("none".into(), |z| z.to_string()),
+        ),
+    ]))
 }
 
 // endregion

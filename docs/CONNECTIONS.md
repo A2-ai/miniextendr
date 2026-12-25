@@ -339,6 +339,10 @@ let conn = RCustomConnection::new()
     .build(adapter);
 ```
 
+Each adapter states its capabilities as the constants of the `IoCaps` trait
+(`HAS_READ`, `HAS_WRITE`, `HAS_SEEK`, `HAS_BUFREAD`), which is what the
+`build_*` methods read. R gets them as the flags of the connection.
+
 Writable std::io adapters flush in `close` before the writer drops.
 A failed final flush or a panic sets the status to `-1`. R issues a
 warning and returns `-1L` from `close(con)`. For an OS error, R appends
@@ -587,7 +591,7 @@ trampoline<T>(conn: *mut Rconn) -> ReturnType
 Return value (or an R error after Rust unwinding)
 ```
 
-Each trampoline is a generic `unsafe extern "C-unwind" fn` parameterized by `T: RConnectionImpl`. When you call `build::<T>(state)`, the compiler generates concrete function pointers for your specific type. The guard catches Rust panics and R exits before returning to C.
+Each trampoline is a generic `unsafe extern "C-unwind" fn` parameterized by `T: RConnectionImpl`. The `Rconn` field it fills has a type alias of its own: `OpenCallback`, `CloseCallback`, `DestroyCallback`, `FgetcCallback`, `SeekCallback`, `TruncateCallback`, `FlushCallback`, `ReadCallback` and `WriteCallback`, plus `VfprintfCallback` for the field that keeps R's function. When you call `build::<T>(state)`, the compiler generates concrete function pointers for your specific type. The guard catches Rust panics and R exits before returning to C.
 
 The `private` field of the `Rconn` struct stores a `Box::into_raw(Box::new(state))` pointer. Trampolines cast this back to `&mut T` via `get_state()`.
 

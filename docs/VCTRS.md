@@ -470,6 +470,13 @@ miniextendr supports two ways to create vctrs classes:
 
 **Use manual when**: You need custom coercion logic, non-standard behavior, or need to work directly with R's SEXP values.
 
+A type can also describe itself to Rust code without the derive. Implement
+`VctrsClass`, whose `KIND` is a `VctrsKind`: `Vctr` for an atomic vector, `Rcrd`
+for a record or `ListOf` for a list of one element type. A record adds
+`VctrsRecord` for its field names and a list-of adds `VctrsListOf` for its
+prototype. `IntoVctrs` then builds the object, and `AsVctrs(value)` returns it
+from a `#[miniextendr]` function. The derive writes all of these.
+
 The manual approach is demonstrated in `rpkg/src/rust/vctrs_class_example.rs` where a `percent` class implements all vctrs methods explicitly using `#[miniextendr(s3(generic = "vec_proxy", class = "percent"))]` and similar attributes.
 
 ---

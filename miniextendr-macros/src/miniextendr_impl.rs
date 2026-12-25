@@ -757,7 +757,7 @@ pub struct MethodAttrs {
     /// ```
     ///
     /// Valid values: data.frame, list, character, numeric, double, integer,
-    /// logical, matrix, vector, factor, Date, POSIXct, complex, raw,
+    /// logical, matrix, vector, Date, POSIXct, complex, raw,
     /// environment, function
     pub as_coercion: Option<String>,
     /// Span of `as = "..."` for error reporting.
@@ -2166,7 +2166,6 @@ impl ParsedMethod {
                         "logical",
                         "matrix",
                         "vector",
-                        "factor",
                         "Date",
                         "POSIXct",
                         "complex",
@@ -4669,6 +4668,15 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
                     lines.push(member_default(format!("#' @rdname {}", class_name)));
                 }
             }
+            // Only an S3 class page documents `x` and `...` by itself. As for
+            // an S3 method, an author's topic documents them instead (#1590).
+            if !crate::roxygen::joins_author_topic(&method.doc_tags, Some(&class_name)) {
+                for (name, text) in [("x", "An object."), ("...", "Additional arguments.")] {
+                    if !crate::roxygen::param_documented(&method.doc_tags, name) {
+                        lines.push(member_default(format!("#' @param {name} {text}")));
+                    }
+                }
+            }
             crate::roxygen::push_order_after_topic_blocks(
                 &mut lines,
                 &method.doc_tags,
@@ -4726,8 +4734,9 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
 /// }
 /// ```
 ///
-/// Skips methods with extra parameters beyond `&self` (trait methods have fixed signatures)
-/// and skips non-standard targets (like "tibble", "data.table") that don't have corresponding traits.
+/// The trait methods have fixed signatures. A method that takes more than `&self` or
+/// returns another type (`Result<String, RCoerceError>`) gets no trait impl, only its R
+/// method, and so does a target without a trait (like "tibble", "data.table").
 pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream {
     let type_ident = &parsed_impl.type_ident;
     let cfg_attrs = &parsed_impl.cfg_attrs;
@@ -4752,7 +4761,7 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
         }
 
         // Map coercion target to (trait name, trait method name, return type tokens).
-        // Only the 15 standard targets that have corresponding traits in r_coerce.
+        // Only the 14 standard targets that have corresponding traits in r_coerce.
         let (trait_name, trait_method): (&str, &str) = match coercion_target {
             "data.frame" => ("RCoerceDataFrame", "as_data_frame"),
             "list" => ("RCoerceList", "as_list"),
@@ -4762,7 +4771,6 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
             "logical" => ("RCoerceLogical", "as_logical"),
             "matrix" => ("RCoerceMatrix", "as_matrix"),
             "vector" => ("RCoerceVector", "as_vector"),
-            "factor" => ("RCoerceFactor", "as_factor"),
             "Date" => ("RCoerceDate", "as_date"),
             "POSIXct" => ("RCoercePOSIXct", "as_posixct"),
             "complex" => ("RCoerceComplex", "as_complex"),
@@ -4778,19 +4786,40 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
 
         // Return type: data.frame and list return Result<List, RCoerceError>,
         // all others return Result<SEXP, RCoerceError>
-        let return_type = match coercion_target {
-            "data.frame" | "list" => quote! {
-                ::core::result::Result<::miniextendr_api::List, ::miniextendr_api::r_coerce::RCoerceError>
-            },
-            _ => quote! {
-                ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::r_coerce::RCoerceError>
-            },
+        let value = match coercion_target {
+            "data.frame" | "list" => "List",
+            _ => "SEXP",
         };
+        let is_named = |ty: Option<&syn::Type>, name: &str| {
+            matches!(ty, Some(syn::Type::Path(p))
+                if p.path.segments.last().is_some_and(|seg| seg.ident == name))
+        };
+        let returns_trait_type = match &method.sig.output {
+            syn::ReturnType::Type(_, ty) => match ty.as_ref() {
+                syn::Type::Path(p) => p.path.segments.last().is_some_and(|seg| {
+                    seg.ident == "Result"
+                        && is_named(crate::type_inspect::first_type_argument(seg), value)
+                        && is_named(
+                            crate::type_inspect::second_type_argument(seg),
+                            "RCoerceError",
+                        )
+                }),
+                _ => false,
+            },
+            syn::ReturnType::Default => false,
+        };
+        if !returns_trait_type {
+            continue;
+        }
+        let value = syn::Ident::new(value, proc_macro2::Span::call_site());
 
         impls.push(quote! {
             #(#cfg_attrs)*
             impl ::miniextendr_api::r_coerce::#trait_ident for #type_ident {
-                fn #trait_method_ident(&self) -> #return_type {
+                fn #trait_method_ident(&self) -> ::core::result::Result<
+                    ::miniextendr_api::#value,
+                    ::miniextendr_api::r_coerce::RCoerceError,
+                > {
                     self.#user_method_ident()
                 }
             }

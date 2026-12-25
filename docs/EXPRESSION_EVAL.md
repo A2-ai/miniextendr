@@ -386,7 +386,7 @@ a `SEXP`:
 | Method | Returns |
 |---|---|
 | `car()` / `cdr()` / `tag()` | the node's value (on a call, the function), the rest (`NULL` after the last node), its name (a symbol, or `NULL`) |
-| `args()` | an iterator over a call's arguments (the function left out) or a pairlist's elements, as `(Option<&str>, SEXP)`; `NULL` gives none, anything else panics |
+| `args()` | a `PairListArgs` iterator over a call's arguments (the function left out) or a pairlist's elements, as `(Option<&str>, SEXP)`; `NULL` gives none, anything else panics |
 | `set_car(v)` / `set_cdr(v)` / `set_tag(sym)` | change the node |
 | `cons(cdr)` / `lcons(cdr)` | a new pairlist / call node, unprotected |
 

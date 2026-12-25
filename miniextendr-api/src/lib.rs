@@ -764,7 +764,6 @@ pub use r_coerce::{
     RCoerceEnvironment,
     // Error type
     RCoerceError,
-    RCoerceFactor,
     RCoerceFunction,
     RCoerceInteger,
     RCoerceList,
