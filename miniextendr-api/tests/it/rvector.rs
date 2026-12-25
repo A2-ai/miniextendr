@@ -10,6 +10,62 @@ use miniextendr_api::{
 use std::fmt::Debug;
 
 #[test]
+fn integer_owners_use_remaining_items_even_after_exhaustion() {
+    r_test_utils::with_r_thread(|| unsafe {
+        macro_rules! check {
+            ($($t:ty),+) => {$(
+                let mut values: std::ops::RangeInclusive<$t> = 0..=5;
+                assert_eq!(values.next(), Some(0));
+                assert_eq!(values.next_back(), Some(5));
+                let v: RVector<$t> = RVector::try_from(values.clone()).unwrap();
+                assert_eq!(v.try_to_vec().unwrap(), [1,2,3,4]);
+                assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+                assert_eq!(values.nth(3), Some(4));
+                assert!(RVector::try_from(values).unwrap().is_empty());
+                let positions: std::ops::Range<$t> = 0..5;
+                let v: RVector<$t> = RVector::try_from(positions).unwrap();
+                assert_eq!(v.try_to_vec().unwrap(), [0,1,2,3,4]);
+            )+};
+        }
+        check!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+    });
+}
+
+#[test]
+fn inclusive_range_owners_check_last_value_without_incrementing_in_source_type() {
+    r_test_utils::with_r_thread(|| {
+        let raw = RVector::try_from(0u8..=u8::MAX).unwrap();
+        assert_eq!(raw.as_sexp().type_of(), miniextendr_api::SEXPTYPE::RAWSXP);
+        assert_eq!(
+            raw.try_to_vec().unwrap(),
+            (0u8..=u8::MAX).collect::<Vec<_>>()
+        );
+        let hi = i32::MAX;
+        let v = RVector::try_from(hi - 1..=hi).unwrap();
+        assert_eq!(v.try_to_vec().unwrap(), [hi - 1, hi]);
+        let min = i32::MIN;
+        assert_eq!(RVector::try_from(min..=min).unwrap().get(0).unwrap(), min);
+        assert!(RVector::try_from(i64::from(min)..=0).is_err());
+        assert!(RVector::try_from(u64::MAX..=u64::MAX).is_err());
+        assert!(RVector::try_from(0..=usize::MAX).is_err());
+        assert!(
+            RVector::try_from(usize::MAX..usize::MAX)
+                .unwrap()
+                .is_empty()
+        );
+        let stop = usize::try_from(hi).unwrap() + 1;
+        assert_eq!(
+            RVector::try_from(stop - 2..stop)
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
+            [stop - 2, stop - 1]
+        );
+        assert!(RVector::try_from(stop - 2..=stop).is_err());
+    });
+}
+
+#[test]
 fn range_owners_keep_remaining_endpoints_and_infer_the_reader() {
     r_test_utils::with_r_thread(|| unsafe {
         let mut range = -2..100_001;

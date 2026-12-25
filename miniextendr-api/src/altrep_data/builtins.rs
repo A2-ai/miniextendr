@@ -586,6 +586,86 @@ where
     }
 }
 
+// Use the iterator's remaining endpoints, not RangeInclusive::into_inner:
+// an exhausted inclusive range can have the same endpoints as a singleton.
+// All admitted iterators have unit stride and constant-time next_back.
+fn integer_owner<T: crate::RVectorElement + Copy + TryInto<i32>>(
+    mut values: impl DoubleEndedIterator<Item = T>,
+    native: bool,
+) -> Result<crate::RVector<T>, crate::SexpError> {
+    let Some(first) = values.next() else {
+        return crate::RVector::try_from(crate::Altrep(0i32..0));
+    };
+    let last = values.next_back().unwrap_or(first);
+    let (Ok(first), Ok(last)) = (first.try_into(), last.try_into()) else {
+        return Err(crate::SexpError::InvalidValue(
+            "range exceeds R's integer domain".into(),
+        ));
+    };
+    // The exclusive upper bound after i32::MAX needs one extra bit.
+    let owner = i64::from(first)..i64::from(last) + 1;
+    if !native {
+        owner.check_reader()?;
+    }
+    owner.checked_len().ok_or_else(|| {
+        crate::SexpError::InvalidValue("range exceeds R's maximum vector length".into())
+    })?;
+    crate::RVector::try_from(crate::Altrep(owner))
+}
+
+macro_rules! integer_owners {
+    ($range:ident: $($t:ty),+) => {$(
+        impl TryFrom<std::ops::$range<$t>> for crate::RVector<$t> {
+            type Error = crate::SexpError;
+            fn try_from(values: std::ops::$range<$t>) -> Result<Self, Self::Error> {
+                integer_owner(values, false)
+            }
+        }
+    )+};
+}
+
+integer_owners!(Range: i8, i16, u16, u32, u64, usize, isize);
+integer_owners!(RangeInclusive: i8, i16, u16, i64, u32, u64, usize, isize);
+
+impl TryFrom<std::ops::RangeInclusive<i32>> for crate::RVector<i32> {
+    type Error = crate::SexpError;
+    fn try_from(values: std::ops::RangeInclusive<i32>) -> Result<Self, Self::Error> {
+        integer_owner(values, true)
+    }
+}
+
+// A Rust byte is raw, not integer. Both byte ranges know their remaining
+// length and can jump to a position. Keep the adapter private: implementing
+// IndexedSource directly would collide with ExactSizeIterator::len.
+struct Bytes<I>(I);
+
+impl<I: ExactSizeIterator<Item = u8> + Clone> crate::IndexedSource for Bytes<I> {
+    type Item = u8;
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn get(&self, index: usize) -> u8 {
+        self.0
+            .clone()
+            .nth(index)
+            .expect("index is within the byte range")
+    }
+}
+
+impl TryFrom<Range<u8>> for crate::RVector<u8> {
+    type Error = crate::SexpError;
+    fn try_from(values: Range<u8>) -> Result<Self, Self::Error> {
+        Self::indexed(Bytes(values))
+    }
+}
+
+impl TryFrom<std::ops::RangeInclusive<u8>> for crate::RVector<u8> {
+    type Error = crate::SexpError;
+    fn try_from(values: std::ops::RangeInclusive<u8>) -> Result<Self, Self::Error> {
+        Self::indexed(Bytes(values))
+    }
+}
+
 // The representable R integers form one contiguous run. Anything outside
 // it (including i32::MIN) reads as NA. A propagated NA asks R for its typed
 // result; removing all values leaves a zero sum and R's usual extrema warnings.
