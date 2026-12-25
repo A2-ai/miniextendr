@@ -801,7 +801,7 @@ pub fn totals(present: bool) -> Option<Vec<(&'static str, i32)>> {
 // R: totals(TRUE) -> c(a = 1L, a = 2L); totals(FALSE) -> NULL
 ```
 
-To build the [named list](TYPE_CONVERSIONS.md#returning-namevalue-pairs)
+To build the [named list](TYPE_CONVERSIONS.md#returning-named-pairs)
 inside Rust instead, use `pairs.into_iter().collect::<NamedList>()` on R's
 main thread. The handle keeps it rooted across allocations.
 

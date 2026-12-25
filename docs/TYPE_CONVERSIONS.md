@@ -1817,7 +1817,7 @@ pub fn scaled(x: NamedVec<f64>, by: f64) -> NamedVec<f64> {
 `NamedVector<M>` (below) reads into a map instead, which needs unique names
 and forgets their order.
 
-### Returning name/value pairs
+### Returning named pairs
 
 Choose the R representation for a `Vec<(K, V)>`, an array `[(K, V); N]`
 or a slice `&[(K, V)]` (`K: AsRef<str>`):
