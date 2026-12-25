@@ -64,6 +64,36 @@ Rust returned it takes [`Exact<T>`](#exact-round-trips) instead. For a live reso
 allocations, including when exposing handles through a lazy ALTREP list.
 Deserializing a value cannot recover the original handle's identity.
 
+### Whole numbers
+
+A number typed in R without `L` is a double. Where the Rust type asks for an
+integer, the reader takes a whole double as well as an R integer: `c(1, 2)` fills
+a `Vec<u64>`, and `list(seed = 42, tries = 3)` fills
+`struct { seed: u64, tries: u8 }`. This holds for every integer type up to 64
+bits, as a scalar, in an `Option`, and as an element of a vector or tuple.
+
+A number the type can't hold is an error that names it, with its position in a
+vector:
+
+```r
+# sizes: Vec<u8>
+list(sizes = c(1, 300))   # 300 is out of range for u8 (element 2)
+list(sizes = c(1, 2.5))   # 2.5 is not a whole number (element 2)
+```
+
+Sometimes serde doesn't say which type it wants: for a `serde_json::Value`, and
+inside a `#[serde(flatten)]` struct or an internally tagged or untagged enum,
+whose values serde stores before it knows the fields. A double is a float
+there, and an integer field refuses it. There are two ways out:
+
+- Pass an integer from R: `5L`.
+- With the `serde_json` feature, read the argument with
+  `json_from_sexp_with()` and `WholeNumberHandling::Integer` in `JsonOptions`,
+  then fill the type with `serde_json::from_value()`.
+
+The [data-frame readers](#columnar-data-frame-assembly) take a whole double for
+`i32`, `i64`, `u32` and `u64` columns, not for narrower ones.
+
 ## Returning serde values
 
 `#[miniextendr(serialize)]` converts a function or method return through the same
@@ -160,10 +190,10 @@ use `serialize`.
 | R Type | Rust Type | Notes |
 |--------|-----------|-------|
 | `logical(1)` | `bool` | Bare (non-`Option`) target: NA is an error |
-| `integer(1)` or an integral double | `i32` | Accepts the full Rust `i32` range. NA requires `Option` |
+| `integer(1)` or an integral double | `i8` to `i64`, `u8` to `u64` | The type must hold the value ([whole numbers](#whole-numbers)). `i32` takes its full Rust range. NA requires `Option` |
 | `numeric(1)` | `f64` | Bare (non-`Option`) target: NA is an error |
 | `character(1)` | `String` | Bare (non-`Option`) target: NA is an error |
-| `integer` or integral `numeric` vector | `Vec<i32>` | Each value must be in range |
+| `integer` or integral `numeric` vector | `Vec` of any of these | Each value must be in range |
 | `numeric` vector | `Vec<f64>` | |
 | `logical` vector | `Vec<bool>` | |
 | `character` vector | `Vec<String>` | |
@@ -796,6 +826,7 @@ Error types include:
 - `InvalidVariant` - Unknown enum variant name
 - `LengthMismatch` - Wrong length for tuple/array
 - `UnexpectedNa` - NA where not allowed
+- `NotInteger` - A number with a fraction, or outside the range of the integer type
 - `Overflow` - Numeric overflow in conversion
 
 ## Integration with R Object Systems

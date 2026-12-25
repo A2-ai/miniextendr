@@ -63,6 +63,18 @@ pub enum RSerdeError {
         to: &'static str,
     },
 
+    /// An R number that is not a value of the integer type asked for: it has a
+    /// fraction, is `NaN` or infinite, or is outside the type's range.
+    NotInteger {
+        /// The R number.
+        value: f64,
+        /// The integer type.
+        to: &'static str,
+        /// The number's position, counted from one, in a vector of more than
+        /// one element.
+        element: Option<usize>,
+    },
+
     /// Invalid UTF-8 in R string.
     InvalidUtf8,
 
@@ -126,6 +138,23 @@ impl fmt::Display for RSerdeError {
             }
             RSerdeError::Overflow { from, to } => {
                 write!(f, "overflow converting {} to {}", from, to)
+            }
+            RSerdeError::NotInteger { value, to, element } => {
+                if value.fract() == 0.0 && value.abs() < 1e15 {
+                    write!(f, "{value} is out of range for {to}")?;
+                } else if value.fract() == 0.0 {
+                    // Shortest exponent form: `1e300`, not 301 digits.
+                    write!(f, "{value:e} is out of range for {to}")?;
+                } else if value.is_infinite() {
+                    let sign = if *value < 0.0 { "-" } else { "" };
+                    write!(f, "{sign}Inf is not a whole number")?;
+                } else {
+                    write!(f, "{value} is not a whole number")?;
+                }
+                match element {
+                    Some(position) => write!(f, " (element {position})"),
+                    None => Ok(()),
+                }
             }
             RSerdeError::InvalidUtf8 => {
                 write!(f, "invalid UTF-8 in R string")

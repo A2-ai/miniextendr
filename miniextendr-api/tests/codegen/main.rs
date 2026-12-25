@@ -28,6 +28,7 @@ pub mod serde_nested_vec;
 pub mod serde_nested_vec_all_types;
 pub mod serde_option_na;
 pub mod serde_streaming;
+pub mod serde_whole_doubles;
 pub mod serde_wide_integers;
 pub mod trait_default_methods;
 pub mod trait_metadata;

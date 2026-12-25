@@ -744,3 +744,30 @@ pub fn serde_r_as_serialize_vec(n: i32) -> miniextendr_api::serde::AsSerialize<V
 }
 
 // endregion
+
+// region: Whole doubles for integer fields
+
+/// Integer fields of several widths.
+#[derive(Debug, Deserialize)]
+#[serde(crate = "crate::serde")]
+pub struct SerdeRRun {
+    seed: u64,
+    tries: u8,
+    sizes: Vec<u64>,
+    skip: Option<Vec<Option<u16>>>,
+}
+
+/// Read a struct with integer fields from plain R numbers.
+/// @param run Named list with `seed`, `tries`, `sizes` and an optional `skip`.
+#[miniextendr]
+pub fn serde_r_read_run(run: miniextendr_api::serde::AsDeserialize<SerdeRRun>) -> String {
+    let SerdeRRun {
+        seed,
+        tries,
+        sizes,
+        skip,
+    } = run.0;
+    format!("seed {seed}, tries {tries}, sizes {sizes:?}, skip {skip:?}")
+}
+
+// endregion

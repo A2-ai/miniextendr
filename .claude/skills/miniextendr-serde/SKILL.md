@@ -141,6 +141,19 @@ with `#[serde(remote = "ExternalType")]`, and reference it via
 `#[serde(with = "ShadowType")]` on fields. A worked example for
 `std::time::Duration` is in `miniextendr-api/src/serde.rs`.
 
+### Whole doubles for integer fields
+
+An R number without `L` is a double. Where the Rust type asks for an integer
+(any width up to 64 bits, as a scalar, in an `Option`, or as an element of a
+vector or tuple), `from_r` / `AsDeserialize<T>` take a whole double too. A
+fraction or an out-of-range value is `RSerdeError::NotInteger`, which names the
+number and its position. `deserialize_any` gives floats, so
+`AsDeserialize<serde_json::Value>`, `#[serde(flatten)]` structs and internally
+tagged or untagged enums need `5L` from R, or the `whole_number` option of
+`JsonOptions` with `serde_json::from_value`. The data-frame readers take whole
+doubles for `i32`, `i64`, `u32` and `u64` only. See `docs/SERDE_R.md`, "Whole
+numbers".
+
 ### Native serde vs serde_json
 
 | Aspect | Native serde (`serde` feature) | serde_json (`serde_json` feature) |

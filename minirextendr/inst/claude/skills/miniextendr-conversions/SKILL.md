@@ -87,6 +87,9 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   expects doubles. Use a map only when names are unique keys.
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
+  An integer field of any width takes a whole double (`5`, not only `5L`), and
+  so do the elements of a `Vec<u64>`. Inside a `#[serde(flatten)]` struct or a
+  tagged enum it needs `5L`.
 - For a value R only stores and passes back, return and accept
   `miniextendr_api::serde::Exact<T>`. It keeps `i128`, `u128` and maps with
   keys that are not strings. R code must keep the `serde` attributes on it,

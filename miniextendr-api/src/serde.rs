@@ -43,14 +43,20 @@
 //! | R Type | Rust Type |
 //! |--------|-----------|
 //! | `logical(1)` | `bool` |
-//! | `integer(1)` or an in-range integral double | `i32` |
+//! | `integer(1)`, or a double without a fraction | any integer type up to 64 bits that holds the value |
 //! | `numeric(1)` | `f64` |
 //! | `character(1)` | `String` |
 //! | NA values | `Option<T>::None` |
-//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>` |
+//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>`, each element read as a scalar is |
 //! | lists | `Vec<T>` or struct |
 //! | named lists | struct or `HashMap<String, T>` |
 //! | NULL | `()` or `Option<T>::None` |
+//!
+//! A number typed in R without `L` is a double, so an integer the Rust type asks
+//! for is read from either storage: `c(1, 2)` fills a `Vec<u64>`. Where serde
+//! doesn't say which type it wants (`serde_json::Value`, a
+//! `#[serde(flatten)]` struct, an internally tagged or untagged enum), a double
+//! is a float, and an integer field in there needs `5L` from R.
 //!
 //! # Smart Vec Dispatch
 //!
