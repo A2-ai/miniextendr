@@ -4200,7 +4200,7 @@ pub fn gc_stress_reader_enum_flatten() {
 ///
 /// Builds a `REMove` frame with the writer, holds the df SEXP live, then reads
 /// it back with `Vec::<REMove>::from_dataframe`. The reader calls
-/// `unit_factor_option_vec_from_sexp` which validates levels and reads INTSXP
+/// `UnitEnumFactor::read_optional_factor_column` which validates levels and reads INTSXP
 /// elements — exercises the factor PROTECT path.
 /// No arguments — suitable for the fast gctorture no-arg fixture sweep.
 #[miniextendr(noexport)]
@@ -7621,4 +7621,17 @@ pub fn gc_stress_altrep_row_frame() -> SEXP {
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(labels.get(0).unwrap().as_deref(), Some("first"));
     labels.into_sexp()
+}
+
+/// Retain a factor after the derived frame and its other columns disappear.
+/// @noRd
+#[miniextendr(noexport)]
+pub fn gc_stress_lazy_readings() -> SEXP {
+    let quality = {
+        let frame =
+            unsafe { OwnedProtect::new(crate::lazy_tests::test_lazy_readings(2).into_sexp()) };
+        miniextendr_api::Preserved::new(frame.get().vector_elt(5))
+    };
+    unsafe { miniextendr_api::sys::R_gc() };
+    quality.as_sexp()
 }

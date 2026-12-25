@@ -100,3 +100,64 @@ impl<Rows: AsRef<[Row]> + ?Sized + 'static, Row: 'static> IntoRAltrep
         super::optional::into_optional_altrep(self.rows.as_ref().as_ref().len(), self)
     }
 }
+
+// A unit enum need only implement UnitEnumFactor, not MatchArg or
+// AltrepElement. Select a code by value without a second vector of codes.
+struct FactorColumn<Rows: ?Sized, Row> {
+    rows: Rc<Rows>,
+    code: fn(&Row) -> i32,
+}
+
+impl<Rows: ?Sized + 'static, Row: 'static> TypedExternal for FactorColumn<Rows, Row> {
+    const TYPE_NAME: &'static str = "FactorColumn";
+    const TYPE_NAME_CSTR: &'static [u8] = b"FactorColumn\0";
+    const TYPE_ID_CSTR: &'static [u8] = b"miniextendr_api::FactorColumn\0";
+}
+
+impl<Rows: AsRef<[Row]> + ?Sized, Row> super::AltrepLen for FactorColumn<Rows, Row> {
+    fn altrep_len(&self) -> usize {
+        self.rows.as_ref().as_ref().len()
+    }
+}
+
+impl<Rows: AsRef<[Row]> + ?Sized, Row> super::AltIntegerData for FactorColumn<Rows, Row> {
+    fn elt(&self, index: usize) -> i32 {
+        (self.code)(&self.rows.as_ref().as_ref()[index])
+    }
+}
+
+crate::impl_altinteger_from_data_generic!({Rows: ?Sized, Row} FactorColumn<Rows, Row> { Rows: AsRef<[Row]> + 'static, Row: 'static });
+
+impl<Rows: AsRef<[Row]> + ?Sized + 'static, Row: 'static> RegisterAltrep
+    for FactorColumn<Rows, Row>
+{
+    fn get_or_init_class() -> R_altrep_class_t {
+        generic_altrep_class::<Self>(|| std::any::type_name::<Self>().to_owned())
+    }
+}
+
+impl NamedListBuilder {
+    /// Append the `#[dataframe(as_factor)]` column of a derived frame.
+    #[doc(hidden)]
+    pub fn push_factor_field<Rows: AsRef<[Row]> + ?Sized + 'static, Row: 'static>(
+        &mut self,
+        name: &str,
+        rows: &Rc<Rows>,
+        code: fn(&Row) -> i32,
+        levels: &'static [&'static str],
+    ) {
+        use crate::{OwnedProtect, SexpExt};
+        let source = FactorColumn {
+            rows: Rc::clone(rows),
+            code,
+        };
+        // SAFETY: protect the column before allocating its levels and class.
+        unsafe {
+            let x = OwnedProtect::new(source.into_sexp_altrep());
+            let levels = OwnedProtect::new(crate::factor::build_levels_sexp(levels));
+            x.get().set_levels(levels.get());
+            x.get().set_class(crate::factor::factor_class_sexp());
+            self.push_sexp(name, x.get());
+        }
+    }
+}

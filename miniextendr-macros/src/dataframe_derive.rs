@@ -1099,7 +1099,7 @@ fn generic_type_arg_count(ty: &syn::Type) -> usize {
 ///   opaque set/collection columns — those classify as `Single` but lack
 ///   `Vec<_>: TryFromSexp`). A datetime column (`jiff::Timestamp`,
 ///   `Option<time::Date>`, …) reads back the same way.
-/// - `Single` factor: `FactorVec<ty>` validates levels and reads owned variants.
+/// - `Single` factor: `UnitEnumFactor` validates levels and reads owned variants.
 /// - `Single` map column (`HashMap<String, V>` / `BTreeMap<String, V>`): one
 ///   VECSXP list-of-named-lists column read whole via `Vec<map>: TryFromSexp`
 ///   — the exact inverse of the `Vec<map>: IntoR` write shape (#764). Gated
@@ -2161,14 +2161,10 @@ fn column_sexp(
         // An `Option<T>` field writes `None` as `NA` (#2133).
         match option_payload(ty) {
             Some(level) => quote_spanned! {span=>
-                ::miniextendr_api::IntoR::into_sexp(
-                    ::miniextendr_api::factor::FactorOptionVec::<#level>::from(#access)
-                )
+                <#level as ::miniextendr_api::factor::UnitEnumFactor>::write_optional_factor_column(&#access)
             },
             None => quote_spanned! {span=>
-                ::miniextendr_api::IntoR::into_sexp(
-                    ::miniextendr_api::factor::FactorVec::<#ty>::from(#access)
-                )
+                <#ty as ::miniextendr_api::factor::UnitEnumFactor>::write_factor_column(&#access)
             },
         }
     } else {
@@ -3758,11 +3754,10 @@ fn derive_struct_dataframe(
                 // An `Option<T>` field reads `NA` as `None` (#2133).
                 match option_payload(elem_ty) {
                     Some(level) => quote_spanned! {span=>
-                        ::miniextendr_api::factor::unit_factor_option_vec_from_sexp::<#level>(__col_sexp)
+                        <#level as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
                     },
                     None => quote_spanned! {span=>
-                        <::miniextendr_api::factor::FactorVec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__col_sexp)
-                            .map(|values| values.into_inner())
+                        <#elem_ty as ::miniextendr_api::factor::UnitEnumFactor>::read_factor_column(__col_sexp)
                     },
                 }
             } else {
@@ -4410,7 +4405,78 @@ fn derive_struct_dataframe(
         TokenStream::new()
     };
 
+    // A selector borrows a stable field of the original owned row. Reuse
+    // resolved names/ranges (including tuple positions, skips and renames).
+    // Never approximate an unsupported schema or change its R representation.
+    let lazy_writer = (|| {
+        if !input.generics.params.is_empty() || flat_cols.is_empty() {
+            return None;
+        }
+        let mut projections = Vec::new();
+        for (field, range) in resolved.iter().zip(&flat_ranges) {
+            let (ident, index) = match field {
+                ResolvedField::Single(f) => (&f.rust_name, &f.tuple_index),
+                ResolvedField::ExpandedFixed(f) if !f.borrowed => (&f.rust_name, &f.tuple_index),
+                _ => return None,
+            };
+            let member = index
+                .as_ref()
+                .map_or_else(|| quote!(#ident), |i| quote!(#i));
+            for (index, col) in flat_cols[range.clone()].iter().enumerate() {
+                let name = &col.col_name_str;
+                let ty = &col.vec_elem_ty;
+                let element = option_payload(ty).unwrap_or(ty);
+                if col.is_factor {
+                    let factor = quote!(<#element as ::miniextendr_api::factor::UnitEnumFactor>);
+                    let code = if option_payload(ty).is_some() {
+                        quote!(row.#member.as_ref().map_or(::core::primitive::i32::MIN, #factor::to_factor_index))
+                    } else {
+                        quote!(#factor::to_factor_index(&row.#member))
+                    };
+                    projections.push(quote! {
+                        columns.push_factor_field(#name, &rows, |row| #code, #factor::FACTOR_LEVELS);
+                    });
+                    continue;
+                }
+                if col.needs_into_list
+                    || !(is_known_scalar_ty(element, &["i32", "f64", "bool", "String"])
+                        || is_raw_scalar_ty(ty))
+                    || (is_known_scalar_ty(element, &["f64"])
+                        && (nan_columns.all || nan_columns.named.contains(name)))
+                {
+                    return None;
+                }
+                let slot =
+                    matches!(field, ResolvedField::ExpandedFixed(_)).then(|| quote!([#index]));
+                projections.push(quote! {
+                    columns.push_field(#name, &rows, |row| &row.#member #slot);
+                });
+            }
+        }
+        let capacity = projections.len() + usize::from(has_tag);
+        let tag = attrs.tag.as_ref().map(|name| quote! {
+            columns.push_sexp(#name, ::miniextendr_api::dataframe::repeated_tag(#row_name_str, rows.len()));
+        });
+        // A local row type as the dispatch key permits the downstream impl
+        // for Vec<Row> without overlapping the generic ALTREP vector writer.
+        Some(quote! {
+            impl ::miniextendr_api::into_r::LazySource<#row_name> for ::std::vec::Vec<#row_name> {
+                fn into_lazy_sexp(self) -> ::core::result::Result<
+                    ::miniextendr_api::SEXP, ::miniextendr_api::DataFrameError,
+                > {
+                    let rows = ::std::rc::Rc::new(self);
+                    let mut columns = ::miniextendr_api::NamedListBuilder::with_capacity(#capacity);
+                    #tag
+                    #(#projections)*
+                    ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(columns.into_data_frame()?))
+                }
+            }
+        })
+    })();
+
     let datarow_convert_impl = quote! {
+        #lazy_writer
+
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
             for #row_name #ty_generics #where_clause
         {
@@ -4585,7 +4651,7 @@ pub(super) struct ResolvedColumn {
     /// When true, values are converted via `ToString::to_string()` at push time.
     pub(super) string_coerced: bool,
     /// What the column holds; an `as_factor` column is emitted through
-    /// `FactorOptionVec<T>`.
+    /// `UnitEnumFactor::write_optional_factor_column`.
     pub(super) kind: ColumnKind,
 }
 
@@ -4784,8 +4850,7 @@ pub(super) struct EnumSingleFieldData {
     ///
     /// Set to `true` for fields annotated with `#[dataframe(as_factor)]`.
     /// The companion struct field type is `Vec<Option<T>>` (unchanged), but
-    /// `into_data_frame` wraps it in `FactorOptionVec<T>` to use the
-    /// `UnitEnumFactor`-based blanket `IntoR` impl.
+    /// `into_data_frame` borrows it for `UnitEnumFactor::write_optional_factor_column`.
     pub(super) is_factor: bool,
     /// Check an imported name against the datetime marker before reading it.
     pub(super) datetime: bool,
