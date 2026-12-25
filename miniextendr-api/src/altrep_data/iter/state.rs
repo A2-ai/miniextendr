@@ -115,12 +115,14 @@ where
             // Check the actual length: the source can finish early.
             let missing = i + 1 - cache.len();
             let mut iter = self.iter.borrow_mut();
-            cache.extend(iter.as_mut()?.take(missing));
+            // A panic can consume an item without yielding it. Commit the
+            // cursor only after the entire requested prefix is present.
+            let mut source = iter.take()?;
+            cache.extend(source.by_ref().take(missing));
             if cache.len() <= i {
-                // Do not poll a non-fused iterator after its first None.
-                iter.take();
                 return None;
             }
+            *iter = Some(source);
         }
         Some(cache[i])
     }

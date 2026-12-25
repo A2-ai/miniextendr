@@ -89,6 +89,29 @@ fn allocating_prefix_is_rooted_and_clones_advance_independently() {
 }
 
 #[test]
+fn interrupted_list_keeps_rooted_children_but_never_shifts_later_ones() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = (0..4_i32).map(|i| {
+            assert_ne!(i, 1);
+            vec![i].into_sexp()
+        });
+        let data = IterListData::from_exact_iter(source);
+        assert!(catch_unwind(AssertUnwindSafe(|| data.elt(2))).is_err());
+        let first = data.elt(0);
+        let copy = data.clone();
+        drop(data);
+        gc();
+        assert_eq!(copy.elt(0), first);
+        assert_eq!(first.integer_elt(0), 0);
+        assert!(copy.elt(1).is_nil());
+        let state = OwnedProtect::new(copy.serialized_state());
+        assert_eq!(state.get().vector_elt(0), first);
+        assert!(state.get().vector_elt(2).is_nil());
+    });
+}
+
+#[test]
 fn short_nonfused_source_saves_nulls_and_never_resumes() {
     r_test_utils::with_r_thread(|| unsafe {
         let calls = Rc::new(Cell::new(0));

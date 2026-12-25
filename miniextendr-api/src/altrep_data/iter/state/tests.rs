@@ -105,3 +105,26 @@ fn restored_values_need_no_iterator_constructor() {
     assert_eq!(restored.get_element(1), Some(5));
     assert_eq!(restored.materialize_all(), &[4, 5, 6]);
 }
+
+#[test]
+fn a_panicking_iterator_cannot_shift_later_items_into_the_failed_slot() {
+    use crate::altrep_data::{SparseIterState, WindowedIterState};
+    let source = || (0..5).inspect(|&i| assert_ne!(i, 1));
+    let prefix = IterState::new(source(), 5);
+    let sparse = SparseIterState::new(source(), 5);
+    let window = WindowedIterState::new(source(), 5, 3);
+    let reads: [&dyn Fn(usize) -> Option<i32>; 3] = [
+        &|i| prefix.get_element(i),
+        &|i| sparse.get_element(i),
+        &|i| window.get_element(i),
+    ];
+    for read in reads {
+        assert_eq!(read(0), Some(0));
+        assert!(catch_unwind(AssertUnwindSafe(|| read(1))).is_err());
+        assert_eq!(read(0), Some(0));
+        assert_eq!(read(1), None);
+        assert_eq!(read(2), None);
+    }
+    assert_eq!(prefix.try_materialize_all(), Err(1));
+    assert_eq!(sparse.iterator_position(), None);
+}
