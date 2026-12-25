@@ -1331,12 +1331,13 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
     unsafe fn copy(
         v: &crate::RVector<Self>,
         range: std::ops::Range<usize>,
+        stride: usize,
     ) -> Result<Vec<Self>, SexpError> {
         let Some((_, decode)) = T::__MX_FACTOR else {
             // A plain MatchArg matches labels, not physical codes.
-            return v.copy_elements(range);
+            return v.copy_elements(range.step_by(stride));
         };
-        crate::rvector::decode_blocks(v.as_sexp(), range, |code| {
+        crate::rvector::decode_blocks(v.as_sexp(), range, stride, |code| {
             crate::factor::decode_code(code, decode)
         })
     }
@@ -1364,12 +1365,13 @@ unsafe impl<T: MatchArg> crate::RVectorElement for T {
     unsafe fn copy(
         v: &crate::RVector<Self>,
         range: std::ops::Range<usize>,
+        stride: usize,
     ) -> Result<Vec<Self>, SexpError> {
         let Some((_, decode)) = T::__MX_FACTOR else {
             // A plain MatchArg matches labels, not physical codes.
-            return v.copy_elements(range);
+            return v.copy_elements(range.step_by(stride));
         };
-        crate::rvector::decode_blocks(v.as_sexp(), range, |code| {
+        crate::rvector::decode_blocks(v.as_sexp(), range, stride, |code| {
             crate::factor::required_code(code, decode)
         })
     }

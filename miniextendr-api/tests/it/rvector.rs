@@ -2895,6 +2895,80 @@ fn rooted_matrix_axes_preserve_widening_empty_shapes_and_child_identity() {
 }
 
 #[test]
+fn strided_copies_group_producer_and_decode_errors_at_flat_positions() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let source = RMatrix::try_indexed_fn([3, 600], {
+            let calls = reads.clone();
+            move |[r, j]| {
+                calls.set(calls.get() + 1);
+                assert_eq!(r, 1, "read a skipped cell");
+                match j {
+                    3 | 257 | 501 | 599 => Err("bad cell"),
+                    256 => Ok(300i32),
+                    _ => Ok(9),
+                }
+            }
+        })
+        .unwrap();
+        let nullable = RMatrix::<Option<i32>>::try_from_sexp(source.as_sexp()).unwrap();
+        let narrow = RMatrix::<i8>::try_from_sexp(source.as_sexp()).unwrap();
+        let row = source.row(1).unwrap();
+        for err in [
+            row.try_to_vec().unwrap_err(),
+            row.try_copy_to_r().err().unwrap(),
+            nullable.row(1).unwrap().try_to_vec().unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), "bad cell (elements 11, 773, 1505, 1799)");
+            let SexpError::Elements { index, .. } = err else {
+                panic!("expected flat positions")
+            };
+            assert_eq!(index, [11, 773, 1505, 1799]);
+        }
+        assert_eq!(reads.replace(0), 1800);
+        let err = narrow.row(1).unwrap().try_to_vec().unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("expected flat positions")
+        };
+        assert_eq!(index, [11, 770, 773, 1505, 1799]);
+        assert_eq!(reads.get(), 600);
+        assert_eq!(row.get(256).unwrap(), 300);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(source.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn strided_copies_keep_missing_values_distinct_and_respect_edited_buffers() {
+    r_test_utils::with_r_thread(|| {
+        let values = RMatrix::indexed_fn([3, 4], |[i, j]| {
+            if i != 2 {
+                Some(3)
+            } else {
+                [None, Some(i32::MIN), Some(4), None][j]
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            values.row(2).unwrap().try_to_vec().unwrap(),
+            [None, Some(i32::MIN), Some(4), None]
+        );
+        let m = RMatrix::indexed_fn([3, 4], |[i, j]| i32::try_from(3 * j + i).unwrap()).unwrap();
+        let row = m.row(1).unwrap();
+        let independent = row.try_copy_to_r().unwrap();
+        assert!(!independent.as_sexp().is_altrep());
+        assert!(unsafe { sys::DATAPTR_OR_NULL(m.as_sexp()) }.is_null());
+        unsafe { sys::SET_INTEGER_ELT(m.as_sexp(), 4, 4444) };
+        assert_eq!(independent.try_to_vec().unwrap(), [1, 4, 7, 10]);
+        assert_eq!(row.try_to_vec().unwrap(), [1, 4444, 7, 10]);
+        assert_eq!(
+            row.try_copy_to_r().unwrap().try_to_vec().unwrap(),
+            [1, 4444, 7, 10]
+        );
+    });
+}
+
+#[test]
 fn matrix_selection_skips_positions_before_reading_cells() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {

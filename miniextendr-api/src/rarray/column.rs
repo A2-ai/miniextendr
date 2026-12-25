@@ -2,7 +2,6 @@
 //! a data pointer, and cannot outlive its matrix.
 
 use super::RMatrix;
-use crate::from_r::ElementErrors;
 use crate::rvector::{Cursor, Iter, Rows};
 use crate::{OwnedProtect, RNativeType, RVector, RVectorElement, SexpError, SexpExt};
 use std::{borrow::Cow, iter::StepBy, ops::Range};
@@ -123,15 +122,12 @@ impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
         if self.stride == 1 {
             return self.values.try_copy(self.start..self.start + self.len);
         }
-        let mut values = Vec::with_capacity(self.len);
-        let mut errors = ElementErrors::default();
-        for (i, element) in self.iter().enumerate() {
-            match element {
-                Ok(v) => values.push(v),
-                Err(e) => errors.push(self.start + i * self.stride, e),
-            }
+        if self.len == 0 {
+            return Ok(Vec::new());
         }
-        errors.into_result(values, "element")
+        // SAFETY: a nonempty row starts inside the admitted matrix. Each
+        // subsequent position advances one column in its flat storage.
+        unsafe { T::copy(self.values, self.start..self.values.len(), self.stride) }
     }
 }
 
@@ -233,6 +229,21 @@ impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
         if self.stride == 1 {
             return self.values.try_copy_to_r(self.start..self.start + self.len);
         }
-        RVector::try_from_fn(self.len, |i| self.values.get(self.start + i * self.stride))
+        // SAFETY: the checked row has exactly len positions. No R pointer
+        // is borrowed across calls. On any failure init_native drops the
+        // private destination without exposing its unwritten slots.
+        unsafe {
+            RVector::<T>::init_native(self.len, |mut dst| {
+                crate::rvector::read_strided(
+                    self.values.as_sexp(),
+                    self.iter().remaining,
+                    &mut |value| {
+                        dst.write(value);
+                        dst = dst.add(1);
+                        Ok(())
+                    },
+                )
+            })
+        }
     }
 }

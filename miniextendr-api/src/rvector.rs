@@ -10,7 +10,7 @@ mod string;
 #[cfg(all(test, not(miri)))]
 mod tests;
 pub use lazy::LazyElement;
-pub(crate) use map::{Family, Report, with_map};
+pub(crate) use map::{Family, Report, read_strided, with_map};
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;
 pub use selection::IndexRange;
@@ -530,10 +530,13 @@ impl<T: RVectorElement> RVector<T> {
     pub fn try_copy(&self, range: impl RangeBounds<usize>) -> Result<Vec<T>, SexpError> {
         let range = self.checked_range(range)?;
         // SAFETY: this handle roots the checked storage, and the range is in bounds.
-        unsafe { T::copy(self, range) }
+        unsafe { T::copy(self, range, 1) }
     }
 
-    pub(crate) fn copy_elements(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
+    pub(crate) fn copy_elements(
+        &self,
+        range: impl ExactSizeIterator<Item = usize>,
+    ) -> Result<Vec<T>, SexpError> {
         let mut values = Vec::with_capacity(range.len());
         let mut errors = ElementErrors::default();
         for i in range {
@@ -1033,7 +1036,14 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     /// # Safety
     /// The range was checked by `try_copy`, and the storage is native `T`.
     #[doc(hidden)]
-    pub unsafe fn copy_native_range(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
+    pub unsafe fn copy_native_range(
+        &self,
+        range: Range<usize>,
+        stride: usize,
+    ) -> Result<Vec<T>, SexpError> {
+        if stride != 1 {
+            return decode_blocks(self.as_sexp(), range, stride, Ok);
+        }
         let mut out = Vec::with_capacity(range.len());
         // On error the Vec stays empty. Success initialized every slot.
         unsafe {
@@ -1151,9 +1161,14 @@ pub unsafe trait RVectorElement: Sized + 'static {
     unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError>;
     /// # Safety
     /// `range` is ordered and within the length checked at admission.
+    /// `stride` is nonzero and selects `range.step_by(stride)`.
     #[doc(hidden)]
-    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        v.copy_elements(range)
+    unsafe fn copy(
+        v: &RVector<Self>,
+        range: Range<usize>,
+        stride: usize,
+    ) -> Result<Vec<Self>, SexpError> {
+        v.copy_elements(range.step_by(stride))
     }
 }
 
@@ -1194,8 +1209,8 @@ macro_rules! native {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
-            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
-                unsafe { v.copy_native_range(range) }
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
+                unsafe { v.copy_native_range(range, stride) }
             }
         }
     )*};
@@ -1219,8 +1234,8 @@ macro_rules! optional_native {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
-            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
-                decode_blocks(v.object.as_sexp(), range, |x: $t| Ok($decode(x)))
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
+                decode_blocks(v.object.as_sexp(), range, stride, |x: $t| Ok($decode(x)))
             }
         }
     )*};
@@ -1277,12 +1292,16 @@ unsafe impl RVectorElement for Option<i32> {
         }
         optional_i32_from_real(x.real_elt(i))
     }
-    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+    unsafe fn copy(
+        v: &RVector<Self>,
+        range: Range<usize>,
+        stride: usize,
+    ) -> Result<Vec<Self>, SexpError> {
         let x = v.object.as_sexp();
         if x.type_of() == SEXPTYPE::INTSXP {
-            return decode_blocks(x, range, |n: i32| Ok((!n.is_na()).then_some(n)));
+            return decode_blocks(x, range, stride, |n: i32| Ok((!n.is_na()).then_some(n)));
         }
-        decode_blocks(x, range, optional_i32_from_real)
+        decode_blocks(x, range, stride, optional_i32_from_real)
     }
 }
 
@@ -1411,8 +1430,8 @@ impl map::Input for bool {
 present!(
     bool,
     LGLSXP, items => RVector::encoded(items.map(|v| v.map(RLogical::from))),
-    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        decode_blocks(v.object.as_sexp(), range, <Self as map::Input>::decode)
+    unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
+        decode_blocks(v.object.as_sexp(), range, stride, <Self as map::Input>::decode)
     }
 );
 
@@ -1432,8 +1451,8 @@ macro_rules! coerced {
             unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
                 crate::from_r::$decode(<$source>::elt(x, i))
             }
-            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-                decode_blocks(v.as_sexp(), range, crate::from_r::$decode)
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
+                decode_blocks(v.as_sexp(), range, stride, crate::from_r::$decode)
             }
         }
     )+};
@@ -1466,8 +1485,21 @@ pub(crate) fn visit_regions<T: RNativeType>(
 pub(crate) fn decode_blocks<S: RNativeType, T>(
     x: SEXP,
     range: Range<usize>,
+    stride: usize,
     decode: impl Fn(S) -> Result<T, SexpError>,
 ) -> Result<Vec<T>, SexpError> {
+    if stride != 1 {
+        let positions = range.step_by(stride);
+        let mut values = Vec::with_capacity(positions.len());
+        // SAFETY: the caller checked the physical type and range and roots x.
+        unsafe {
+            map::read_strided(x, positions, &mut |slot| {
+                values.push(decode(slot)?);
+                Ok(())
+            })?;
+        }
+        return Ok(values);
+    }
     let mut values = Vec::with_capacity(range.len());
     let mut errors = ElementErrors::default();
     let mut block = [S::R_NA; BLOCK];
