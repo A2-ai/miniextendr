@@ -144,8 +144,32 @@ builtin!(
 
 // The wasm snapshot refers to the reader by Rust path, not by a C export.
 macro_rules! range_reader {
-    ($ty:ty, $name:literal, $family:ident, $register:ident) => {
-        builtin!(Range<$ty>, $name, $family, serialize);
+    ($ty:ty, $name:literal, $slot:ty, $methods:ident, $infer:ident, $register:ident) => {
+        crate::__impl_altrep_base!(
+            Range<$ty>,
+            RUnwind,
+            with_serialize,
+            extra = {
+                const HAS_DUPLICATE: bool = true;
+                fn duplicate(x: crate::SEXP, _deep: bool) -> crate::SEXP {
+                    // The endpoints are immutable. Rebuild even a read-only cache
+                    // on demand, but let R copy the actual values after a write.
+                    unsafe {
+                        if crate::altrep_data::altrep_values_written(x) {
+                            return crate::SEXP::null();
+                        }
+                        let class = crate::sys::altrep::R_altrep_class_t::from_sexp(
+                            crate::sys::ALTREP_CLASS(x),
+                        );
+                        class.new_altrep_unchecked(x.altrep_data1_raw(), crate::SEXP::nil())
+                    }
+                }
+            }
+        );
+        crate::__impl_altvec_materializing_dataptr!(Range<$ty>, $slot);
+        crate::$methods!(Range<$ty>);
+        crate::$infer!(Range<$ty>);
+        impl_register_altrep_builtin!(Range<$ty>, $name);
 
         #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
@@ -169,18 +193,24 @@ macro_rules! range_reader {
 range_reader!(
     i32,
     "Range_i32",
-    impl_altinteger_from_data,
+    i32,
+    __impl_altinteger_methods,
+    impl_inferbase_integer,
     __mx_altrep_reg_builtin_Range_i32
 );
 range_reader!(
     i64,
     "Range_i64",
-    impl_altinteger_from_data,
+    i32,
+    __impl_altinteger_methods,
+    impl_inferbase_integer,
     __mx_altrep_reg_builtin_Range_i64
 );
 range_reader!(
     f64,
     "Range_f64",
-    impl_altreal_from_data,
+    f64,
+    __impl_altreal_methods,
+    impl_inferbase_real,
     __mx_altrep_reg_builtin_Range_f64
 );

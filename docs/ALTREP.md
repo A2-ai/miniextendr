@@ -1050,6 +1050,11 @@ tables when the DLL is removed. miniextendr records this pointer during
 | Generic value type | First use per instantiation | Ordinary R values |
 | Compact `Range`, concrete `#[altrep(serialize)]` | Package initialization | Lazy object reconstructed from its saved state |
 
+R can duplicate a `Range` without expanding it, even if a reader already
+requested a contiguous buffer. Copies share the immutable endpoints, not
+buffers. After writable pointer access, R copies and saves the current
+values instead of replaying the range.
+
 An unmodified `Range` saves just its two endpoints. `Range<i32>` uses two
 R integers. `Range<i64>` and `Range<f64>` use 16 raw bytes (start then end,
 little-endian), so even text serialization keeps negative integer endpoints
