@@ -188,26 +188,36 @@ impl LifecycleSpec {
 
     /// Create a lifecycle spec from a Rust `#[deprecated]` attribute.
     ///
-    /// Maps the `since` field to `when` and attempts to parse the `note` field
-    /// for a "use X instead" pattern to populate `with`. The full note is also
-    /// stored in `details`.
+    /// `since` is `when`, and the note is `details`. A note that starts "Use
+    /// new_fn() instead" or "Use new_fn()" also gives the replacement, `with`:
+    /// lifecycle reads that as R code, so any other text ("use the new API")
+    /// stays in the note only.
     fn from_deprecated(since: Option<&str>, note: Option<&str>) -> Self {
-        let mut spec = Self::new(LifecycleStage::Deprecated);
-        spec.when = since.map(String::from);
-
-        // Try to parse "with" from note if it contains "use X instead" pattern
-        if let Some(note) = note {
-            if let Some(rest) = note.to_lowercase().strip_prefix("use ") {
-                if let Some(end) = rest.find(" instead") {
-                    spec.with = Some(rest[..end].to_string());
-                } else {
-                    spec.with = Some(rest.to_string());
-                }
-            }
-            spec.details = Some(note.to_string());
+        let with = note
+            .and_then(|note| {
+                let (verb, rest) = note.split_once(' ')?;
+                verb.eq_ignore_ascii_case("use").then_some(rest)
+            })
+            .and_then(|rest| rest.split(" instead").next())
+            .map(|name| name.trim().trim_end_matches('.').trim_matches('`'))
+            .filter(|call| {
+                use crate::naming::is_syntactic_r_name;
+                call.strip_suffix(')')
+                    .and_then(|call| call.split_once('('))
+                    .is_some_and(|(path, arg)| {
+                        (arg.is_empty() || is_syntactic_r_name(arg))
+                            && path
+                                .split("::")
+                                .flat_map(|part| part.split('$'))
+                                .all(is_syntactic_r_name)
+                    })
+            });
+        Self {
+            when: since.map(String::from),
+            with: with.map(String::from),
+            details: note.map(String::from),
+            ..Self::new(LifecycleStage::Deprecated)
         }
-
-        spec
     }
 
     /// Parse a function's `lifecycle = "stage"` or

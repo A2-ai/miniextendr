@@ -215,6 +215,30 @@ fn test_from_deprecated_note() {
     assert_eq!(spec.with, Some("bar()".into()));
 }
 
+/// Only a note that names a call gives the replacement, spelled as written:
+/// lifecycle parses it, and stops on "the new API".
+#[test]
+fn test_from_deprecated_note_replacement() {
+    for (note, with) in [
+        ("Use newFit() instead", Some("newFit()")),
+        ("use new_fit()", Some("new_fit()")),
+        ("use `new_fit()` instead.", Some("new_fit()")),
+        ("Use Model$fit() instead of this", Some("Model$fit()")),
+        ("Use stats::nls() instead", Some("stats::nls()")),
+        ("Use fit(method) instead", Some("fit(method)")),
+        ("Use the new API instead", None),
+        ("Use `new_fit` instead", None),
+        ("use new_fit() or old_fit() instead", None),
+        ("Use Fit::<f64>::new() instead", None),
+        ("Renamed to new_fit()", None),
+        ("", None),
+    ] {
+        let spec = LifecycleSpec::from_deprecated(None, Some(note));
+        assert_eq!(spec.with.as_deref(), with, "{note}");
+        assert_eq!(spec.details.as_deref(), Some(note));
+    }
+}
+
 #[test]
 fn test_import_from_fn() {
     assert_eq!(
