@@ -7547,9 +7547,11 @@ pub fn gc_stress_rvector_zip() {
             },
         )
         .unwrap();
+    let joined = sum.values().chain(&y.values().map(|v| v + 1.0)).unwrap();
     let result = sum.map(|v| 2.0 * v);
     drop((x, y, sum));
     unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(joined.try_copy(3..5).unwrap(), [2.5, 1.5]);
     assert_eq!(result.get([1, 1]).unwrap(), 5.0);
     assert_eq!(result.values().try_to_vec().unwrap(), [1.0, 3.0, 3.0, 5.0]);
     unsafe {

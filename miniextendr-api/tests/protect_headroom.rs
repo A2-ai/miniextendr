@@ -326,6 +326,18 @@ fn chained_native_maps_use_constant_protect_headroom() {
 }
 
 #[test]
+fn indexed_chain_copies_across_the_join_with_constant_headroom() {
+    with_r(|| {
+        let x = miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
+        let y = x.map(|n| -n);
+        let copy = under_headroom(|| x.chain(&y).unwrap().try_copy_to_r(..).unwrap());
+        assert_eq!(copy.len(), 2 * N);
+        assert_eq!(copy.get(N - 1).unwrap(), x.get(N - 1).unwrap());
+        assert_eq!(copy.get(N + 1).unwrap(), -x.get(1).unwrap());
+    });
+}
+
+#[test]
 fn detached_native_range_uses_constant_protect_headroom() {
     with_r(|| {
         let input =

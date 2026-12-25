@@ -275,6 +275,33 @@ fn roots(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 }
 ```
 
+`x.chain(&y)?` returns an indexed, unnamed ALTREP vector for native,
+logical and nullable map outputs of the same Rust element type. It checks
+the combined length without reading either input. Unlike a sequential
+iterator chain, a read in `y` never advances through `x`. A range crossing
+the join reads just the overlapping part of each input. A one-pass source
+can still generate a prefix within the requested input. As in `map`,
+`Option<i32>` output uses doubles and attributes are not copied.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn joined_readings(
+    earlier: &RVector<Option<f64>>,
+    later: &RVector<Option<f64>>,
+) -> Result<RVector<Option<f64>>, SexpError> {
+    earlier.chain(later)
+}
+```
+
+Keep `x.iter().chain(y.iter())` for ordinary Rust traversal. Standard
+adapters may visit skipped positions: for example, `inspect` must observe
+items passed over by `nth`. For sparse reads from a pure transformation,
+apply `map`, `chain`, `zip_map` or `project` to the vector before calling
+`iter()`. This keeps position-based access without changing the order or
+side effects of Rust iterator closures.
+
 `x.zip_map(&y, f)` combines two vectors lazily by position. Lengths
 must match, or one input must have length one. A scalar paired with an empty
 vector gives an empty vector. There is no truncation or other recycling:

@@ -133,26 +133,8 @@ impl<T: MapInput> RVector<T> {
         };
         let left_scalar = self.len() == 1;
         let right_scalar = other.len() == 1;
-        // A self-pair is a unary read. Keep just that edge in the sidecar:
-        // following two edges at every level doubles the work at each zip.
-        // A single SEXP may have different interpretations (e.g. f64 and
-        // Option<i32>); only reuse an identical decoder's result.
         let shared = TypeId::of::<T>() == TypeId::of::<V>() && self.as_sexp() == other.as_sexp();
-        let inputs;
-        let source = if shared {
-            self.as_sexp()
-        } else {
-            // GC and mutable-borrow preflight must see both distinct edges.
-            inputs = unsafe {
-                OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
-                    SEXP::alloc_list(2)
-                })?)
-            };
-            inputs.get().set_vector_elt(0, self.as_sexp());
-            inputs.get().set_vector_elt(1, other.as_sexp());
-            inputs.get()
-        };
-        let fill = move |source: SEXP, start: usize, dst: &mut [U::Slot]| {
+        self.map_pair(other, len, move |x, y, start, dst| {
             // Keep one diagnostic for the entire requested region, not one
             // per scratch block. Neither failed input masks the other.
             let mut errors = ElementErrors::default();
@@ -173,45 +155,114 @@ impl<T: MapInput> RVector<T> {
                     }
                 }
             };
+            // A self-pair must read once per position, not double the work
+            // at every layer. Different decoders still need separate visits.
             if shared {
-                Source(source).visit::<T, _>(start, dst, |i, a, slot| {
+                x.visit::<T, _>(start, dst, |i, a, slot| {
                     // The exact type check above folds away at monomorphization.
                     let b = (&a as &dyn Any)
                         .downcast_ref::<Result<V, SexpError>>()
                         .unwrap();
                     pair(i, &a, b, slot);
                 });
+            } else if left_scalar {
+                let a = x.try_one(0);
+                y.visit::<V, _>(start, dst, |i, b, slot| pair(i, &a, &b, slot));
+            } else if right_scalar {
+                let b = y.try_one(0);
+                x.visit::<T, _>(start, dst, |i, a, slot| pair(i, &a, &b, slot));
+            } else if dst.len() == 1 {
+                pair(start, &x.try_one(start), &y.try_one(start), &mut dst[0]);
             } else {
-                let x = Source(source.vector_elt(0));
-                let y = Source(source.vector_elt(1));
-                if left_scalar {
-                    let a = x.try_one(0);
-                    y.visit::<V, _>(start, dst, |i, b, slot| pair(i, &a, &b, slot));
-                } else if right_scalar {
-                    let b = y.try_one(0);
-                    x.visit::<T, _>(start, dst, |i, a, slot| pair(i, &a, &b, slot));
-                } else if dst.len() == 1 {
-                    pair(start, &x.try_one(start), &y.try_one(start), &mut dst[0]);
-                } else {
-                    let mut lhs = [T::Raw::R_NA; BLOCK];
-                    let mut rhs = [V::Raw::R_NA; BLOCK];
-                    for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
-                        let offset = start + chunk * BLOCK;
-                        x.read_block::<T>(offset, &mut lhs[..out.len()]);
-                        y.read_block::<V>(offset, &mut rhs[..out.len()]);
-                        for (i, slot) in out.iter_mut().enumerate() {
-                            pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
-                        }
+                let mut lhs = [T::Raw::R_NA; BLOCK];
+                let mut rhs = [V::Raw::R_NA; BLOCK];
+                for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
+                    let offset = start + chunk * BLOCK;
+                    x.read_block::<T>(offset, &mut lhs[..out.len()]);
+                    y.read_block::<V>(offset, &mut rhs[..out.len()]);
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
                     }
                 }
             }
             errors
                 .into_result((), "element")
                 .unwrap_or_else(|e| panic!("{e}"));
+        })
+    }
+
+    // Both binary transforms use the same R-visible edges for collection
+    // and mutable-borrow preflight. Never capture either Rust root in read.
+    fn map_pair<V: MapInput, U: MapOutput>(
+        &self,
+        other: &RVector<V>,
+        len: usize,
+        read: impl Fn(Source, Source, usize, &mut [U::Slot]) + 'static,
+    ) -> Result<RVector<U>, SexpError> {
+        let same = self.as_sexp() == other.as_sexp();
+        let inputs;
+        let source = if same {
+            self.as_sexp()
+        } else {
+            inputs = unsafe {
+                OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
+                    SEXP::alloc_list(2)
+                })?)
+            };
+            inputs.get().set_vector_elt(0, self.as_sexp());
+            inputs.get().set_vector_elt(1, other.as_sexp());
+            inputs.get()
+        };
+        let fill = move |source: SEXP, start, dst: &mut [U::Slot]| {
+            let (x, y) = if same {
+                (source, source)
+            } else {
+                (source.vector_elt(0), source.vector_elt(1))
+            };
+            read(Source(x), Source(y), start, dst);
         };
         // SAFETY: self or inputs roots the source until the sidecar adopts
         // it. The private fill uses the same representation chosen above.
         Ok(unsafe { U::mapped(source, len, fill) })
+    }
+}
+
+impl<T: MapOutput> RVector<T> {
+    /// Append the values of `other` lazily. Unlike chaining two iterators,
+    /// a read in the second input never needs to advance through the first.
+    /// A one-pass provider may still generate a prefix within its own input.
+    ///
+    /// Like [`Self::map`], the result is unnamed and unclassed. Nullable
+    /// integers use doubles, even if one of the inputs is empty.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// fn join(x: &RVector<f64>, y: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    ///     x.chain(y)
+    /// }
+    /// ```
+    pub fn chain(&self, other: &Self) -> Result<Self, SexpError> {
+        let split = self.len();
+        // Two admitted R lengths fit usize even on 32-bit R (2 * INT_MAX).
+        let len = split + other.len();
+        crate::into_r_error::r_length(len)?;
+        self.map_pair(other, len, move |x, y, start, dst| {
+            let (left, right) = dst.split_at_mut(split.saturating_sub(start).min(dst.len()));
+            let mut errors = ElementErrors::default();
+            for (source, base, out) in [(x, 0, left), (y, split, right)] {
+                if !out.is_empty() {
+                    source.visit::<T, _>(start.saturating_sub(base), out, |i, value, slot| {
+                        match value {
+                            Ok(v) => *slot = T::encode(v),
+                            Err(e) => errors.push(base + i, e),
+                        }
+                    });
+                }
+            }
+            errors
+                .into_result((), "element")
+                .unwrap_or_else(|e| panic!("{e}"));
+        })
     }
 }
 
