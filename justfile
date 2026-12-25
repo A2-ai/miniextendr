@@ -222,7 +222,7 @@ check-features:
         # connections + strict mode
         "connections,strict-default"
         # numeric ecosystem
-        "num-bigint,num-complex,num-traits,ordered-float,rust_decimal"
+        "num-bigint,num-complex,num-rational,num-traits,ordered-float,rust_decimal"
         # string/pattern features together
         "regex,aho-corasick,url,uuid"
         # serialization combos

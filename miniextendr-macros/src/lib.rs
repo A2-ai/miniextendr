@@ -3438,8 +3438,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// - `#[dataframe(flatten)]` — merge a nested row's columns without a prefix. Use this
 ///   attribute alone. The names must be distinct from sibling columns and the tag.
 ///   An expanded field reserves all its positive, one-based column suffixes.
-/// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type.
-///   The resolved type must implement `DataFrameDateTime`.
+/// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type or
+///   `std::time::Duration`. The resolved type must implement `DataFrameDateTime`.
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)
 /// - `#[dataframe(as_factor)]` — store a unit-enum field as one factor column. On a struct,
 ///   an `Option<T>` field gives `NA` for `None`.

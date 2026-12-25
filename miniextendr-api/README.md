@@ -252,10 +252,11 @@ Default features:
 | `uuid` | `Uuid`, `Vec<Uuid>` | `character` conversion. |
 | `regex` | `Regex`, `RegexSet` | Compile R patterns and retrieve matching pattern IDs. |
 | `url` | `Url`, `Vec<Url>` | Strict URL validation. |
-| `time` | `OffsetDateTime`, `Date` | `POSIXct` / `Date` conversions. |
+| `time` | `OffsetDateTime`, `Date`, `Duration` | `POSIXct` / `Date` / `difftime` conversions. |
 | `jiff` | `Timestamp`, `Zoned`, civil types | Date/time conversions with first-class IANA timezone support. |
 | `ordered-float` | `OrderedFloat<f64>` | Total ordering for floats. |
 | `num-bigint` | `BigInt`, `BigUint` | Exact decimal strings, arithmetic, integer roots, binomial coefficients and bit operations. |
+| `num-rational` | `Ratio<i32>`, `Ratio<i64>`, `BigRational` | Exact fractions as `"p/q"` text. `BigRational` also needs `num-bigint`. |
 | `rust_decimal` | `Decimal` | Fixed-point decimal conversion. |
 | `num-complex` | `Complex<f64>` | Native R complex support. |
 | `indexmap` | `IndexMap<String, T>` | Named list conversion with stable insertion order. |
