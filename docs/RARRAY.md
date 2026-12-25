@@ -118,9 +118,10 @@ pub fn squared_residuals(x: RMatrix<f64>, y: RMatrix<f64>) -> Result<RMatrix<f64
 }
 ```
 
-Use `x.try_map(f)` when `f` returns a `Result`. This keeps dimensions and
-axis labels just like `map`; errors refer to one-based column-major positions
-and are raised only when those positions are requested.
+For fallible closures use `x.try_map(f)` or `x.try_zip_map(&y, f)?`.
+The latter checks both shapes immediately, even for a one-cell input. It
+keeps the left axis labels. Closure failures refer to one-based column-major
+positions and are raised only when those positions are requested.
 
 To scale a matrix by one Rust scalar, use `x.map(move |v| v * scale)`.
 For flat pairing with length-one broadcasting and no shape, use

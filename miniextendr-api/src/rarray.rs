@@ -631,6 +631,23 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
         other: &RArray<V, N>,
         f: impl Fn(T, V) -> U + 'static,
     ) -> Result<RArray<U, N>, SexpError> {
+        self.try_zip_map(other, move |a, b| {
+            Ok::<_, std::convert::Infallible>(f(a, b))
+        })
+    }
+
+    /// Fallible [`Self::zip_map`]. Shapes must match before reading either
+    /// input. Pair failures use one-based column-major positions and the
+    /// result keeps the left axis labels. See [`RVector::try_zip_map`].
+    pub fn try_zip_map<
+        V: crate::rvector::MapInput,
+        U: crate::rvector::MapOutput,
+        E: std::fmt::Display,
+    >(
+        &self,
+        other: &RArray<V, N>,
+        f: impl Fn(T, V) -> Result<U, E> + 'static,
+    ) -> Result<RArray<U, N>, SexpError> {
         if self.dims != other.dims {
             return Err(format!(
                 "zip_map requires equal dimensions, got {:?} and {:?}",
@@ -638,7 +655,7 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
             )
             .into());
         }
-        Ok(self.shaped_map(self.values.zip_map(&other.values, f)?))
+        Ok(self.shaped_map(self.values.try_zip_map(&other.values, f)?))
     }
 
     // Only attach metadata to a fresh map. Reuse the validated dimensions
