@@ -108,6 +108,19 @@ they hold and in what they make R build.
 | `SEXP` | The object | R builds the buffer (`ensure_materialized`) |
 | `AltrepSexp` | The object, refused if it is not ALTREP | Unchanged until a `materialize_*` call |
 
+An integer `NA` is a sentinel in `RVector<i32>`, `None` in
+`RVector<Option<i32>>`, and a conversion error in `RVector<i64>` when you
+read that position. `Vec<i64>` checks every position immediately. It also
+accepts whole doubles: the double `-2147483648` is a number, not a missing
+integer. Neither reader treats factor codes as numbers.
+
+For numeric conversions that decode slots (such as `Vec<i16>`,
+`Vec<Option<i64>>` and `Vec<bool>`), ordinary inputs are read in place.
+ALTREP inputs are read in blocks of at most 256 into the final Rust
+collection without requesting a contiguous source buffer. The provider
+can still choose to materialize. A failed conversion reports positions
+in the original vector, not offsets within the block.
+
 `Altrep<C>` goes the other way. It returns a Rust value to R as a lazy vector.
 
 Take `RVector<T>` when a function reads part of a vector, stops early, hands

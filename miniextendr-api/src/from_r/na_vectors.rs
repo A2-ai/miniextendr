@@ -1,12 +1,5 @@
 //! NA-aware vector conversions (`Vec<Option<T>>`, `Box<[Option<T>]>`).
 //!
-//! **The `SEXPTYPE` literals here are the source of truth (#882).** The macro
-//! that generates the native-type impls is passed the tag as `$sexptype` from the
-//! caller (where the concrete element type *is* known); the hand-written logical
-//! impls use `LGLSXP` because `bool`/`Rboolean` are not `RNativeType` (R logicals
-//! are `i32`), and the string/raw impls use `STRSXP`/`RAWSXP` literals because
-//! those element types have no `RNativeType` collapse — leave them.
-//!
 //! Maps R's NA values to `None` and non-NA values to `Some(v)`.
 //! Covers native types (i32, f64, u8), logical (bool, Rboolean, RLogical),
 //! string (`Option<String>`), complex (`Option<Rcomplex>`), and coerced
@@ -14,207 +7,69 @@
 //!
 //! # Tradeoff
 //!
-//! Use the NA-rejecting sibling impls (`Vec<T>`, `Box<[T]>`) when R guarantees
-//! no NA — they're cheaper (no per-element `Option` discriminant) and reject
-//! NA at conversion time. Failure mode of binding plain `Vec<i32>` when the
-//! R caller can pass `NA_integer_`: a single `NA` element silently round-trips
-//! as `i32::MIN`, the R NA sentinel, which is a footgun for arithmetic
-//! downstream.
+//! Native slots such as `i32` keep R's missing sentinel. A non-native
+//! integer conversion rejects missing elements rather than turning the
+//! sentinel into a number. Use `Option<T>` to distinguish them explicitly.
 //!
 //! Outbound counterpart: `Vec<Option<T>>` impls in [`crate::into_r`].
 
-use crate::coerce::TryCoerce;
+use crate::coerce::{Coerce, TryCoerce};
 use crate::from_r::{
-    SexpError, SexpNaError, SexpTypeError, TryFromSexp, coerce_value, from_numeric_vec_with,
-    map_strsxp_with, r_slice, try_charsxp_to_str,
+    SexpError, SexpNaError, TryFromSexp, coerce_value, from_numeric_vec_with, map_strsxp_with,
+    native_slice_type, numeric_slots, r_slice, try_charsxp_to_str,
 };
-use crate::{IsNA, RLogical, Rboolean, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, RLogical, RNativeType, Rboolean, SEXP, SEXPTYPE, SexpExt};
 
-/// Macro for NA-aware `R vector → Vec<Option<T>>` conversions.
-macro_rules! impl_vec_option_try_from_sexp {
-    ($t:ty, $sexptype:ident, $dataptr:ident) => {
-        impl TryFromSexp for Vec<Option<$t>> {
-            const R_EXPECTATION: Option<&'static str> = <Vec<$t> as TryFromSexp>::R_EXPECTATION;
+// Bare inputs always require their declared storage type. Only explicit
+// coercion and RVector<Option<i32>> accept widened double storage.
+macro_rules! slot_vec {
+    ($target:ty, $source:ty, $decode:expr) => {
+        impl TryFromSexp for Vec<$target> {
+            const R_EXPECTATION: Option<&'static str> =
+                <Vec<$source> as TryFromSexp>::R_EXPECTATION;
             type Error = SexpError;
-
             crate::owned_sexp!();
+
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                // Unlike RVector<Option<i32>>, the bare conversion never
-                // widens its input domain, even for an ALTREP double.
-                crate::from_r::native_slice_type::<$t>(sexp)?;
+                let decode: fn($source) -> $target = $decode;
                 if sexp.is_altrep() {
-                    let _root = unsafe { crate::OwnedProtect::new(sexp) };
-                    let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
-                    return crate::rvector::decode_blocks(sexp, 0..len, |v: $t| {
-                        Ok((!v.is_na()).then_some(v))
-                    });
+                    return numeric_slots(sexp, |v| Ok(decode(v)));
                 }
-
-                let len = sexp.len();
-                let ptr = unsafe { crate::sys::$dataptr(sexp) };
-                let slice = unsafe { r_slice(ptr, len) };
-
-                Ok(slice
-                    .iter()
-                    .map(|&v| if v.is_na() { None } else { Some(v) })
-                    .collect())
+                native_slice_type::<$source>(sexp)?;
+                // No slot can fail. An exact-length iterator fills the Vec
+                // directly without the error batch or a capacity check per push.
+                // SAFETY: checked ordinary storage, consumed before returning.
+                let slots = unsafe { r_slice(<$source>::dataptr_or_null(sexp), sexp.len()) };
+                Ok(slots.iter().copied().map(decode).collect())
             }
         }
     };
 }
 
-impl_vec_option_try_from_sexp!(f64, REALSXP, REAL);
-impl_vec_option_try_from_sexp!(i32, INTSXP, INTEGER);
+slot_vec!(Option<i32>, i32, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<f64>, f64, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<u8>, u8, Some);
+slot_vec!(Option<RLogical>, RLogical, |v| (!v.is_na()).then_some(v));
+slot_vec!(Option<bool>, RLogical, RLogical::to_option_bool);
+slot_vec!(crate::altrep_data::Logical, RLogical, Into::into);
+slot_vec!(Option<Rboolean>, RLogical, |v| v
+    .to_option_bool()
+    .map(Coerce::coerce));
 
-/// Convert R logical vector (LGLSXP) to `Vec<Option<bool>>` with NA support.
-impl TryFromSexp for Vec<Option<bool>> {
-    const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-
-        Ok(slice.iter().map(|v| v.to_option_bool()).collect())
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice_unchecked() };
-
-        Ok(slice.iter().map(|v| v.to_option_bool()).collect())
-    }
-}
-
-/// Convert R logical vector (LGLSXP) to `Vec<Rboolean>` (errors on NA).
 impl TryFromSexp for Vec<Rboolean> {
     const R_EXPECTATION: Option<&'static str> = Some("logical");
     type Error = SexpError;
-
     crate::owned_sexp!();
+
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-
-        slice
-            .iter()
-            .map(|v| match v.to_option_bool() {
-                Some(false) => Ok(Rboolean::FALSE),
-                Some(true) => Ok(Rboolean::TRUE),
-                None => Err(SexpNaError {
+        numeric_slots(sexp, |v: RLogical| {
+            v.to_option_bool().map(Coerce::coerce).ok_or_else(|| {
+                SexpNaError {
                     sexp_type: SEXPTYPE::LGLSXP,
                 }
-                .into()),
+                .into()
             })
-            .collect()
-    }
-}
-
-/// Convert R logical vector (LGLSXP) to `Vec<Option<Rboolean>>` with NA support.
-impl TryFromSexp for Vec<Option<Rboolean>> {
-    const R_EXPECTATION: Option<&'static str> = <Vec<Rboolean> as TryFromSexp>::R_EXPECTATION;
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-
-        Ok(slice
-            .iter()
-            .map(|v| match v.to_option_bool() {
-                Some(false) => Some(Rboolean::FALSE),
-                Some(true) => Some(Rboolean::TRUE),
-                None => None,
-            })
-            .collect())
-    }
-}
-
-/// Convert R logical vector (LGLSXP) to `Vec<Logical>` (ALTREP-compatible).
-///
-/// This converts R's logical vector to a vector of [`Logical`](crate::altrep_data::Logical) values,
-/// which is the native representation used by ALTREP logical vectors.
-/// Unlike `Vec<bool>`, this preserves NA values.
-impl TryFromSexp for Vec<crate::altrep_data::Logical> {
-    const R_EXPECTATION: Option<&'static str> = Some("logical");
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-
-        Ok(slice
-            .iter()
-            .map(|&v| crate::altrep_data::Logical::from(v))
-            .collect())
-    }
-}
-
-/// Convert R logical vector (LGLSXP) to `Vec<Option<RLogical>>` with NA support.
-impl TryFromSexp for Vec<Option<RLogical>> {
-    const R_EXPECTATION: Option<&'static str> = <Vec<RLogical> as TryFromSexp>::R_EXPECTATION;
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-
-        Ok(slice
-            .iter()
-            .map(|v| if v.is_na() { None } else { Some(*v) })
-            .collect())
+        })
     }
 }
 
@@ -238,29 +93,7 @@ impl TryFromSexp for Vec<Option<String>> {
     }
 }
 
-/// Convert R raw vector (RAWSXP) to `Vec<Option<u8>>`.
-impl TryFromSexp for Vec<Option<u8>> {
-    const R_EXPECTATION: Option<&'static str> = <Vec<u8> as TryFromSexp>::R_EXPECTATION;
-    type Error = SexpError;
-
-    crate::owned_sexp!();
-    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::RAWSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::RAWSXP,
-                actual,
-            }
-            .into());
-        }
-
-        let slice: &[u8] = unsafe { sexp.as_slice() };
-
-        Ok(slice.iter().map(|&v| Some(v)).collect())
-    }
-}
-
-#[inline]
+// region: Coerced optional numeric inputs
 fn try_from_sexp_numeric_option_vec<T>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError>
 where
     i32: TryCoerce<T>,
@@ -306,10 +139,6 @@ macro_rules! impl_vec_option_try_from_sexp_numeric {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                try_from_sexp_numeric_option_vec(sexp)
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
                 try_from_sexp_numeric_option_vec(sexp)
             }
         }
