@@ -132,8 +132,8 @@ its own. The build warns (MXL121) when nothing returns the type at all.
 
 A type's methods can be split over several `impl` blocks: they are merged into
 one class. Keep the constructor in one block, and repeat the class options
-(`#[miniextendr(r6)]`, `class = "..."`, `inherit = "..."`, `internal`, `@noRd`,
-...) on every block; `RSubclass` names the parent once for all of them. Each block's doc comment adds to the class docs, the constructor's block
+(`#[miniextendr(r6)]`, `class = "..."`, `internal`, `@noRd`, ...) on every
+block. Each block's doc comment adds to the class docs, the constructor's block
 first; give the class one `@title`, and put `@name` / `@rdname` on the
 constructor's block. The install stops with an error naming the blocks
 otherwise.
@@ -145,14 +145,12 @@ otherwise.
   wrapping it — if you hand-write an R constructor around a `.Call`, you lose
   that guard and a panicking constructor silently yields a corrupt object.
   Prefer the generated constructors.
-- **Parent class**: name it by its Rust type, for R6 and S7 alike:
-  `impl RSubclass for Circle { type Parent = Shape; }` (a plain impl, no
-  attribute, once per type). `s7(parent = "Shape")` and `r6(inherit = "Shape")`
-  write the same R code from a string, on every impl block of the type. Use the
-  string for a class of another package (`"pkg::Base"`) or one written in R. If
-  a type has both, they must name the same class.
 - **S7 parent ordering**: parent classes are emitted before children in the
-  wrappers file automatically. A parent written by hand in R
+  wrappers file automatically, and so are the classes of a class's properties;
+  `S7::convert()` methods follow every class. Name the parent of an S7 or R6
+  class once, `impl RSubclass for Circle { type Parent = Shape; }`, or in a string
+  on every impl block, `s7(parent = "Shape")` / `r6(inherit = "Shape")`. Only the
+  string names a class of another package or one written in R. That one
   (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
   must be in a file R sources before the wrappers file: without a `Collate`
   field, R sources the files in name order. A parent constructor that takes

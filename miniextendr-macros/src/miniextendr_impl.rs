@@ -4518,6 +4518,10 @@ pub struct ClassWrapper {
     pub env: Vec<String>,
     /// What follows the members of every block, such as R6's `$lock()`.
     pub tail: Vec<String>,
+    /// The `S7::convert()` registrations. They name a second class, which may
+    /// be defined after this one, so the wrapper writer puts them after the
+    /// last class definition (#3023).
+    pub conversions: Vec<String>,
     /// The names the members bind in the class's own namespaces, worded for
     /// the writer's message when two blocks bind the same one.
     pub member_names: Vec<String>,
@@ -4567,6 +4571,7 @@ impl ClassWrapper {
         }
         lines.extend(self.members.iter().cloned());
         lines.extend(self.tail.iter().cloned());
+        lines.extend(self.conversions.iter().cloned());
         lines
             .join("\n")
             .split('\n')
@@ -5555,6 +5560,7 @@ pub fn expand_impl(
         let members = r_part(|class| &class.members);
         let env = r_part(|class| &class.env);
         let tail = r_part(|class| &class.tail);
+        let conversions = r_part(|class| &class.conversions);
         let member_names = &class.member_names;
         quote! {
             defines: &[#(#defines),*],
@@ -5565,6 +5571,7 @@ pub fn expand_impl(
             member_names: &[#(#member_names),*],
             env: #env,
             tail: #tail,
+            conversions: #conversions,
         }
     };
 

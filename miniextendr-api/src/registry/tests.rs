@@ -759,6 +759,96 @@ fn renamed_s7_parent_is_defined_before_its_child() {
     assert_eq!(fragments, [shape, circle, dot]);
 }
 
+/// The S7 definitions of `classes`, `(name, parent, property classes)`, sorted:
+/// the names in order, and the text of each.
+fn sorted_s7(classes: &[(&str, &str, &[&str])]) -> (Vec<String>, String) {
+    let mut fragments: Vec<_> = classes
+        .iter()
+        .map(|(name, parent, properties)| {
+            let parent = match *parent {
+                "" => String::new(),
+                parent => format!(" parent = .__MX_CLASS_REF_{parent}__,"),
+            };
+            let properties: Vec<String> = properties
+                .iter()
+                .map(|class| {
+                    format!("S7::new_property(class = NULL | .__MX_CLASS_REF_OR_ANY_{class}__)")
+                })
+                .collect();
+            std::borrow::Cow::Owned(format!(
+                "{name} <- S7::new_class(\"{name}\",{parent} properties = list({}))",
+                properties.join(", ")
+            ))
+        })
+        .collect();
+    let entries: Vec<ClassNameEntry> = ["A", "B", "C", "D"]
+        .map(|name| ClassNameEntry {
+            rust_type: name,
+            r_class_name: name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        })
+        .into();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    let names = fragments
+        .iter()
+        .map(|text| text.split(' ').next().unwrap().to_string())
+        .collect();
+    (names, resolve_refs(&fragments.join("\n"), &entries))
+}
+
+/// R evaluates a property's class while it defines the S7 class (#3023).
+#[test]
+fn s7_classes_follow_the_classes_of_their_properties() {
+    // A class that needs nothing keeps its place among the others.
+    let (names, _) = sorted_s7(&[("A", "", &["B"]), ("B", "", &["C", "C"]), ("C", "", &[])]);
+    assert_eq!(names, ["C", "B", "A"]);
+    let (names, text) = sorted_s7(&[("A", "B", &["C"]), ("B", "", &[]), ("C", "B", &["Other"])]);
+    assert_eq!(names, ["B", "C", "A"]);
+    assert!(
+        text.contains("A <- S7::new_class(\"A\", parent = B, properties = list(S7::new_property(class = NULL | C)))"),
+        "{text}"
+    );
+    // A type without a class accepts anything, wherever it stands.
+    assert_eq!(text.matches("S7::class_any").count(), 1, "{text}");
+}
+
+#[test]
+fn a_cycle_of_s7_properties_gives_up_one_of_them() {
+    let any = "class = NULL | S7::class_any)";
+    // Itself.
+    let (names, text) = sorted_s7(&[("A", "", &["A", "B"]), ("B", "", &[])]);
+    assert_eq!(names, ["B", "A"]);
+    assert_eq!(
+        (text.matches(any).count(), text.matches("| B)").count()),
+        (1, 1),
+        "{text}"
+    );
+
+    // Each other: the first in source order gives way. `D` waits for the
+    // cycle and keeps its constraint.
+    let (names, text) = sorted_s7(&[
+        ("D", "", &["A"]),
+        ("A", "", &["B"]),
+        ("B", "", &["C"]),
+        ("C", "", &["A"]),
+    ]);
+    assert_eq!(names, ["A", "D", "C", "B"]);
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+    assert!(text.contains("A <- S7::new_class(\"A\", properties = list(S7::new_property(class = NULL | S7::class_any)))"), "{text}");
+
+    // A parent has no fallback, so the property next to it gives way.
+    let (names, text) = sorted_s7(&[("A", "B", &[]), ("B", "", &["A"])]);
+    assert_eq!(names, ["B", "A"]);
+    assert!(text.contains("parent = B"), "{text}");
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+
+    // Nothing can order two parents of each other; R names the missing one.
+    let (names, _) = sorted_s7(&[("A", "B", &[]), ("B", "A", &[]), ("C", "", &[])]);
+    assert_eq!(names, ["A", "B", "C"]);
+}
+
 /// Classes of several systems can share a generic, which the first of them
 /// creates, so a class that waits for no other keeps its place among them all.
 #[test]
@@ -780,6 +870,30 @@ fn only_an_s7_class_that_waits_moves() {
     assert_eq!(
         fragments,
         [r6, first.as_str(), s3, &base, &child, &last, function]
+    );
+}
+
+#[test]
+fn s7_conversions_are_written_after_every_class() {
+    let mut early = class_block("Gadget", || "pkg::Gadget", "s7", 5, "\nGadget <- 1\n");
+    early.conversions = "\nS7::`method<-`(S7::convert, list(Widget, Gadget), value = f)\n";
+    let mut second = class_block("Gadget", || "pkg::Gadget", "s7", 50, "\n\n");
+    second.conversions = "\nS7::`method<-`(S7::convert, list(Gadget, Widget), value = g)\n";
+    let late = class_block("Widget", widget_path, "s7", 10, "\nWidget <- 2\n");
+    let mut fragments =
+        merge_class_blocks(&[early, second, late], &[]).unwrap_or_else(|msg| panic!("{msg}"));
+    sort_wrapper_entries(&mut fragments);
+    let texts: Vec<&str> = fragments.iter().map(|f| f.content.as_ref()).collect();
+    assert_eq!(
+        texts,
+        [
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\nGadget <- 1",
+            "# Generated from Rust impl `Widget` (lib.rs:10:6)\nWidget <- 2",
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\n\
+             S7::`method<-`(S7::convert, list(Widget, Gadget), value = f)",
+            "# Generated from Rust impl `Gadget` (lib.rs:50:6)\n\
+             S7::`method<-`(S7::convert, list(Gadget, Widget), value = g)",
+        ]
     );
 }
 
@@ -2849,6 +2963,7 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         member_names: &[],
         env: "\n\n",
         tail: "\n\n",
+        conversions: "\n\n",
     }
 }
 

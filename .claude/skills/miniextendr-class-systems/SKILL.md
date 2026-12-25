@@ -118,16 +118,19 @@ dependencies must come first:
 |---|---|---|
 | 0 (first) | `Sidecar` | `#[r_data]` getter/setter accessors — must precede class definitions |
 | 1 | `Class` | Class definitions (all six impl-block systems) |
-| 2 | `Function` | Standalone `#[miniextendr]` functions |
-| 3 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
-| 4 (last) | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 2 | `S7Conversion` | `S7::convert()` registrations, which name two class objects (#3023) |
+| 3 | `Function` | Standalone `#[miniextendr]` functions |
+| 4 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
+| 5 | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 6 (last) | `Reexport` | `reexport!` blocks |
 
 Within the `Class` priority group, S7 class definitions are topologically sorted
-by `sort_s7_classes` (in `miniextendr-api/src/registry.rs`) to ensure parents are
-defined before children, by their R names: a parent renamed with `class = "..."`
-sorts too, and only a class whose parent comes later moves. S7's `parent = X` argument requires `X` to already exist in the R
-session. R6 classes aren't sorted: `R6Class()` evaluates `inherit = X` when it
-makes an object.
+by `sort_s7_classes` (in `miniextendr-api/src/registry.rs`) so that a class
+follows its parent and the classes of its properties, by their R names: one
+renamed with `class = "..."` sorts too. R evaluates `parent = X` and a property's
+`class = X` when it defines the class. A cycle of properties gives one of them
+`S7::class_any`. Only a class that waits for another moves. R6 classes aren't
+sorted: `R6Class()` evaluates `inherit = X` when it makes an object.
 
 ### Export control
 
@@ -291,7 +294,10 @@ S7 generates:
 
 **Topological ordering**: S7's `parent = X` requires `X` to already be defined.
 `collect_r_wrappers()` topologically sorts all S7 class fragments so parents
-appear before children in `R/miniextendr-wrappers.R`. If you are working with
+and property classes come first in `R/miniextendr-wrappers.R`. An `S7::convert()`
+registration goes to `ClassWrapper::conversions`, written after every class; its
+help section stays with the class, on a `NULL`. New S7 code that names a second
+class while the package loads needs one of the two. If you are working with
 manually written S7 wrappers alongside generated ones, ensure the same ordering.
 
 The `DotCallBuilder` uses `.null_call_attribution()` for S7 property

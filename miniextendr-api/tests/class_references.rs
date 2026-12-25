@@ -1,4 +1,5 @@
-//! `RSubclass` and the `s7(parent)` / `r6(inherit)` attributes write one R text.
+//! Classes that name other classes: the two forms of a parent write one R text,
+//! and R finds each class an S7 definition or conversion names.
 use miniextendr_api::{ExternalPtr, RSubclass, miniextendr};
 
 miniextendr_api::miniextendr_init!(class_references);
@@ -108,10 +109,14 @@ impl Mixed {
 
 #[path = "class_references/blocks.rs"]
 mod blocks;
+#[path = "class_references/conversions.rs"]
+mod conversions;
 #[path = "class_references/parents.rs"]
 mod parents;
 #[path = "class_references/relations.rs"]
 mod relations;
+#[path = "class_references/temperatures.rs"]
+mod temperatures;
 
 /// The R code of the class of `rust_type`, without the source positions and the
 /// help pages of generics: two classes with one generic share its page, which
@@ -138,12 +143,25 @@ fn class_text(wrappers: &str, rust_type: &str) -> String {
     text
 }
 
-#[test]
-fn both_forms_write_the_same_r_code() {
+/// The wrappers file of this package.
+static WRAPPERS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let path =
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("class-references-wrappers.R");
     miniextendr_api::registry::write_r_wrappers_to_file(path.to_str().unwrap(), None);
-    let wrappers = std::fs::read_to_string(&path).unwrap();
+    std::fs::read_to_string(&path).unwrap()
+});
+
+/// Where the wrappers file defines `class`.
+fn defined(class: &str) -> usize {
+    ["S7::new_class", "R6::R6Class"]
+        .iter()
+        .find_map(|new| WRAPPERS.find(&format!("\n{class} <- {new}(")))
+        .unwrap_or_else(|| panic!("no `{class}`:\n{}", *WRAPPERS))
+}
+
+#[test]
+fn both_forms_write_the_same_r_code() {
+    let wrappers = &*WRAPPERS;
     assert!(!wrappers.contains("__MX_CLASS"), "{wrappers}");
     assert!(!wrappers.contains("__mx_parent"), "{wrappers}");
 
@@ -165,14 +183,14 @@ fn both_forms_write_the_same_r_code() {
             "Inferred <- R6::R6Class(\"NamedInferred\", inherit = RAnimal,",
         ),
     ] {
-        let named = class_text(&wrappers, &format!("Named{name}"));
-        let typed = class_text(&wrappers, &format!("Typed{name}"));
+        let named = class_text(wrappers, &format!("Named{name}"));
+        let typed = class_text(wrappers, &format!("Typed{name}"));
         assert_eq!(typed.replace("Typed", "Named"), named);
         assert!(named.contains(&format!("Named{parent}")), "{named}");
     }
 
     // The docs of the parent's method cover the child's `times`.
-    let dog = class_text(&wrappers, "TypedDog");
+    let dog = class_text(wrappers, "TypedDog");
     assert!(!dog.contains("@param times"), "{dog}");
     assert!(
         dog.contains("@param pitch (no documentation available)"),
@@ -180,13 +198,13 @@ fn both_forms_write_the_same_r_code() {
     );
 
     // Every block of a type has the parent, wherever the trait impl is.
-    let split = class_text(&wrappers, "Split");
+    let split = class_text(wrappers, "Split");
     assert!(
         split.contains("Split <- R6::R6Class(\"Split\", inherit = RAnimal,"),
         "{split}"
     );
     assert!(!split.contains("@param times"), "{split}");
-    let mixed = class_text(&wrappers, "Mixed");
+    let mixed = class_text(wrappers, "Mixed");
     assert!(
         mixed.contains("Mixed <- S7::new_class(\"Mixed\", parent = RShape,"),
         "{mixed}"
@@ -194,15 +212,77 @@ fn both_forms_write_the_same_r_code() {
 
     // R evaluates `parent = ` when it defines an S7 class, and `inherit = `
     // when an R6 class makes an object, so only S7 parents move forward.
-    let defined = |class: &str| {
-        ["S7::new_class", "R6::R6Class"]
-            .iter()
-            .find_map(|new| wrappers.find(&format!("\n{class} <- {new}(")))
-            .unwrap_or_else(|| panic!("no `{class}`:\n{wrappers}"))
-    };
     for child in ["NamedCircle", "TypedCircle", "TypedLabel", "Mixed"] {
         assert!(defined("RShape") < defined(child), "{child}");
     }
     assert!(defined("TypedCircle") < defined("Unit"));
     assert!(defined("TypedDogClass") < defined("RAnimal"));
+}
+
+/// R evaluates both classes of an `S7::convert()` method when the package loads
+/// (#3023), so each registration follows every class. Its section of the help
+/// page stays with the class that declares it.
+#[test]
+fn conversions_follow_every_class() {
+    let last_class = WRAPPERS.rfind(" <- S7::new_class(").unwrap();
+    for (class, from, to) in [
+        // Both ways, with the attribute and with the markers, to a class of a
+        // later file.
+        ("NamedKelvin", "Celsius", "NamedKelvin"),
+        ("NamedKelvin", "NamedKelvin", "Celsius"),
+        ("TypedKelvin", "Celsius", "TypedKelvin"),
+        ("TypedKelvin", "TypedKelvin", "Celsius"),
+        // Two classes that convert to each other.
+        ("Hot", "Hot", "Cold"),
+        ("Cold", "Cold", "Hot"),
+        // A class of another package, and one that isn't compiled.
+        ("Adapter", "otherpkg::Thermometer", "Adapter"),
+        ("Adapter", "Adapter", "otherpkg::Thermometer"),
+        ("Adapter", "Gone", "Adapter"),
+    ] {
+        let method = format!("S7::`method<-`(S7::convert, list({from}, {to}), value = function(");
+        assert_eq!(WRAPPERS.matches(&method).count(), 1, "{method}");
+        assert!(WRAPPERS.find(&method) > Some(last_class), "{method}");
+        assert!(class_text(&WRAPPERS, class).contains(&method), "{method}");
+
+        let page = format!("#' @name convert-{from}-to-{to}\n#' @rdname {class}\n");
+        assert_eq!(WRAPPERS.matches(&page).count(), 1, "{page}");
+        assert!(WRAPPERS.find(&page) < Some(last_class), "{page}");
+    }
+    assert_eq!(
+        class_text(&WRAPPERS, "TypedKelvin").replace("Typed", "Named"),
+        class_text(&WRAPPERS, "NamedKelvin")
+    );
+}
+
+/// R evaluates the class of a property while it defines the class that has it.
+#[test]
+fn a_class_follows_the_classes_of_its_properties() {
+    let property = |class: &str, constraint: &str| {
+        let text = class_text(&WRAPPERS, class);
+        assert!(text.contains(&format!("class = {constraint},")), "{text}");
+    };
+    // `Forecast` is in an earlier file than `Celsius`.
+    property("Forecast", "Celsius");
+    assert!(defined("Celsius") < defined("Forecast"));
+    // Two classes with a property of each other, and one of its own type.
+    property("Left", "S7::class_any");
+    property("Right", "Left");
+    assert!(defined("Left") < defined("Right"));
+    property("Node", "S7::class_any");
+}
+
+/// Nothing else that R evaluates when it loads the package names a class before
+/// its definition: a second dispatch argument takes any class, and trait
+/// methods follow the classes.
+#[test]
+fn other_registrations_need_no_order() {
+    let warmer =
+        "S7::`method<-`(warmer, list(Forecast, S7::class_any), value = function(x, other, ...)";
+    assert!(WRAPPERS.contains(warmer), "{}", *WRAPPERS);
+    let last_class = WRAPPERS.rfind(" <- S7::new_class(").unwrap();
+    let trait_method = WRAPPERS
+        .find("S7::`method<-`(s7_trait_Reading_reading, .s7_class_Forecast,")
+        .unwrap_or_else(|| panic!("no trait method:\n{}", *WRAPPERS));
+    assert!(trait_method > last_class);
 }

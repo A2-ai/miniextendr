@@ -1346,6 +1346,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // 2. convert_to = "OtherType" on instance method: converts FROM this class TO OtherType
     //    Rust: fn to_other(&self) -> OtherType
     //    R: S7::method(S7::convert, list(ThisClass, OtherType)) <- function(from, to) ...
+    //
+    // R evaluates both classes when it registers the method, so the
+    // registration goes to `conversions`, which the wrapper writer puts after
+    // every class (#3023). The documentation stays with the class.
 
     for method in &parsed_impl.methods {
         if !method.should_include() {
@@ -1394,6 +1398,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     class_name
                 ));
                 lines.push("#' See [S7::convert()] for the generic's arguments.".to_string());
+                lines.push("NULL".to_string());
+                lines.push(String::new());
             }
 
             // Generate: S7::method(S7::convert, list(FromType, ThisClass)) <- function(from, to, ...) ...
@@ -1414,11 +1420,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
             let from_type_ref = class_ref_or_verbatim(from_type);
-            lines.push(format!(
+            w.conversions.push(format!(
                 "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 from_type_ref, class_name, return_expr
             ));
-            lines.push(String::new());
         }
 
         // Handle convert_to (instance method pattern)
@@ -1455,6 +1460,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     class_ref_or_verbatim(to_type)
                 ));
                 lines.push("#' See [S7::convert()] for the generic's arguments.".to_string());
+                lines.push("NULL".to_string());
+                lines.push(String::new());
             }
 
             // Generate: S7::method(convert, list(ThisClass, ToType)) <- function(from, to, ...) ...
@@ -1478,11 +1485,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
-            lines.push(format!(
+            w.conversions.push(format!(
                 "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 class_name, to_type_ref, return_expr
             ));
-            lines.push(String::new());
         }
     }
 

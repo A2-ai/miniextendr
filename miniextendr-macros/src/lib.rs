@@ -847,8 +847,9 @@ pub(crate) fn build_dots_validation_stmt(
 /// c2 <- S7::convert(f, Celsius)    # Uses convert_to
 /// ```
 ///
-/// **Note:** Classes must be defined before they can be referenced in convert methods.
-/// Define the "from" class before the "to" class to avoid forward reference issues.
+/// The two classes can be defined in any order and in different files, and can
+/// convert to each other. The return types `ConvertFrom<Self>` and
+/// `ConvertTo<Celsius>` say the same as the two attributes.
 ///
 /// # Traits (ABI)
 ///
