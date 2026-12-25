@@ -1072,6 +1072,125 @@ fn bounded_scan_can_reenter_r_or_stop_early() {
     });
 }
 
+#[test]
+fn fold_moves_the_accumulator_and_decodes_nullable_storage_in_order() {
+    r_test_utils::with_r_thread(|| {
+        let empty = RVector::<i32>::from_fn(0, |_| unreachable!()).unwrap();
+        assert_eq!(empty.try_fold(42, |_, _| unreachable!()).unwrap(), 42);
+        let ints = RVector::<Option<i32>>::try_from_sexp(r("c(1:256, NA_integer_, 258:513)").get())
+            .unwrap();
+        let expected = ints.try_to_vec().unwrap();
+        let widened = ints.map(|x| x.or(Some(i32::MIN)));
+        for (input, missing) in [(&ints, None), (&widened, Some(i32::MIN))] {
+            let out = input
+                .try_fold(Vec::new(), |mut acc, v| {
+                    if acc.len() == 256 {
+                        unsafe { sys::R_gc() };
+                        assert_eq!(v, input.get(256)?);
+                    }
+                    acc.push(v);
+                    Ok(acc)
+                })
+                .unwrap();
+            assert_eq!(out.len(), 513);
+            assert_eq!(&out[..256], &expected[..256]);
+            assert_eq!(&out[257..], &expected[257..]);
+            assert_eq!(out[256], missing);
+        }
+        assert!(unsafe { sys::DATAPTR_OR_NULL(widened.as_sexp()).is_null() });
+    });
+}
+
+#[test]
+fn fold_collects_invalid_slots_without_resuming_the_reducer() {
+    r_test_utils::with_r_thread(|| {
+        let data = r("replace(as.double(1:514), c(256L, 257L, 513L), 1.5)");
+        let x = RVector::<Option<i32>>::try_from_sexp(data.get()).unwrap();
+        let mut calls = 0;
+        let err = x
+            .try_fold((), |(), _| {
+                calls += 1;
+                Ok(())
+            })
+            .unwrap_err()
+            .to_string();
+        assert_eq!(calls, 255);
+        assert!(err.contains("elements 256, 257, 513"), "{err}");
+    });
+}
+
+#[test]
+fn fold_stops_after_the_current_block_but_iterator_stops_at_one_element() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let x = RVector::<i32>::try_from_sexp(r("1:600").get())
+            .unwrap()
+            .map({
+                let reads = reads.clone();
+                move |i| {
+                    reads.set(reads.get() + 1);
+                    i
+                }
+            });
+        let mut visited = Vec::new();
+        let mut fold = |(), i| {
+            visited.push(i);
+            if i == 3 {
+                Err(SexpError::InvalidValue("stop".into()))
+            } else {
+                Ok(())
+            }
+        };
+        assert!(x.try_fold((), &mut fold).is_err());
+        assert_eq!(reads.replace(0), 256);
+        assert!(x.iter().try_fold((), |(), v| fold((), v?)).is_err());
+        assert_eq!(reads.get(), 3);
+        assert_eq!(visited, [1, 2, 3, 1, 2, 3]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()).is_null() });
+    });
+}
+
+#[test]
+fn reduce_projected_maps_in_r_and_rust_without_requesting_a_pointer() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new(0));
+        let source = RVector::from_fn(1200, |i| i32::try_from(i).unwrap())
+            .unwrap()
+            .map({
+                let reads = reads.clone();
+                move |i| {
+                    reads.set(reads.get() + 1);
+                    f64::from(i)
+                }
+            });
+        let selected = source.project(|i| i.rev().step_by(2)).unwrap();
+        let x = selected.map(|v| v + 1.0);
+        let expected = 600.0 * 601.0;
+        assert_eq!(x.try_fold(0.0, |sum, v| Ok(sum + v)).unwrap(), expected);
+        assert_eq!(reads.replace(0), 600);
+        for (op, value) in [("sum", expected), ("min", 2.0), ("max", 1200.0)] {
+            let result = RCall::new(op)
+                .arg(x.as_sexp())
+                .eval_base_as::<f64>()
+                .unwrap();
+            assert_eq!(result, value);
+            assert_eq!(reads.replace(0), 600);
+        }
+        assert!(
+            !RCall::new("anyNA")
+                .arg(x.as_sexp())
+                .eval_base_as::<bool>()
+                .unwrap()
+        );
+        assert_eq!(reads.get(), 600);
+        for v in [&source, &selected, &x] {
+            assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+        }
+    });
+}
+
 /// Claims to have filled more slots than it was asked for.
 #[derive(miniextendr_api::AltrepInteger)]
 #[altrep(manual, no_lowlevel, class = "OversizedRegions")]
@@ -1105,6 +1224,10 @@ fn a_provider_that_claims_too_much_is_refused() {
         let optional = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
         assert_eq!(optional.get(9).unwrap(), Some(9));
         for message in [
+            optional
+                .try_fold((), |(), _| unreachable!())
+                .unwrap_err()
+                .to_string(),
             optional.try_to_vec().unwrap_err().to_string(),
             v.try_copy(0..4).unwrap_err().to_string(),
             v.try_copy_to_r(..4).err().unwrap().to_string(),

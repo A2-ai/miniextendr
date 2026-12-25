@@ -602,6 +602,12 @@ doubles, `sum` uses R's own accumulator (which can have more precision than a
 Rust `f64`); it can read a projected column in bounded regions. A custom
 provider or arithmetic sequence can still supply a specialized `Sum` method.
 
+For a Rust reduction, `RVector::try_fold` takes decoded values in index order.
+For example, `x.try_fold(0.0, |acc, v| Ok(acc + v))` on `RVector<f64>`
+uses Rust `f64` addition, not R's `sum` rules. The reader copies at most 256
+slots into Rust storage before calling the reducer, so it can safely call R.
+This bounds the reader's scratch space, not a one-pass provider's prefix cache.
+Use `x.iter().try_fold(...)` if the provider must not be read ahead.
 
 ### Containers, ownership, and views
 
