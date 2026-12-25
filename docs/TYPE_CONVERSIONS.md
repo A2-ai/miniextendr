@@ -650,8 +650,11 @@ Both methods combine read and encoding errors with any errors returned by
 `try_update`, by one-based position. Only a complete success replaces the
 handle. For live ALTREP inputs, each readable value reaches the closure
 before the next read. An edit that materializes the source can therefore
-change what the next read sees. Atomic producer failures skip the closure
-and are grouped by their positions in the vector being edited.
+change what the next read sees. Atomic, character and list producer failures skip the closure
+and are grouped by their positions in the vector being edited. For example,
+if a selection repeats one failing child at positions 2 and 5, a copy or
+edit reports both positions together. A single lookup still identifies
+the failing child in the source.
 This does not roll back side effects of the closure or deep-copy
 list children. Use class-specific operations for data frames and S4 objects.
 

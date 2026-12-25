@@ -14,7 +14,7 @@ pub(crate) use map::{Family, Report, read_strided, with_map};
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;
 pub use selection::IndexRange;
-pub(crate) use selection::{Rows, selected_list};
+pub(crate) use selection::{Rows, child, selected_list};
 pub use string::RString;
 
 use std::{
@@ -460,6 +460,10 @@ impl<'a, T: RVectorElement> IntoIterator for &'a RVector<T> {
 impl<T: RVectorElement> RVector<T> {
     /// Read one element, without examining other elements.
     pub fn get(&self, index: usize) -> Result<T, SexpError> {
+        self.read_at(index, false)
+    }
+
+    fn read_at(&self, index: usize, batch: bool) -> Result<T, SexpError> {
         if index >= self.len {
             return Err(SexpError::InvalidValue(format!(
                 "index {index} out of bounds for a vector of length {}",
@@ -478,7 +482,7 @@ impl<T: RVectorElement> RVector<T> {
                         "vector shortened after admission".into(),
                     ));
                 }
-                T::read(x, i)
+                T::read(x, i, batch)
             };
             if x.is_altrep() || T::MAY_CALL_R {
                 call_r_callback(read)?
@@ -540,7 +544,7 @@ impl<T: RVectorElement> RVector<T> {
         let mut values = Vec::with_capacity(range.len());
         let mut errors = ElementErrors::default();
         for i in range {
-            match self.get(i) {
+            match self.read_at(i, true) {
                 Ok(value) => values.push(value),
                 Err(error) => errors.push(i, error),
             }
@@ -1134,7 +1138,7 @@ pub unsafe trait RVectorElement: Sized + 'static {
         source: &RVector<Self>,
         edit: &mut dyn FnMut(Self) -> Result<Self, SexpError>,
     ) -> Result<RVector<Self>, SexpError> {
-        RVector::from_results(source.iter().map(|value| value.and_then(&mut *edit)))
+        RVector::try_from_fn(source.len(), |i| edit(source.read_at(i, true)?))
     }
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
@@ -1149,8 +1153,9 @@ pub unsafe trait RVectorElement: Sized + 'static {
     /// # Safety
     /// `x` passed `check`, is rooted on R's thread and `i` is in bounds.
     /// Do not hold Rust resources across R operations which can longjmp.
+    /// In a batch the caller supplies the position for child read failures.
     #[doc(hidden)]
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError>;
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError>;
     /// # Safety
     /// `range` is ordered and within the length checked at admission.
     /// `stride` is nonzero and selects `range.step_by(stride)`.
@@ -1213,7 +1218,7 @@ macro_rules! native {
             }
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
-            unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
+            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 unsafe { v.copy_native_range(range, stride) }
             }
@@ -1238,7 +1243,7 @@ macro_rules! optional_native {
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
-            unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
+            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 decode_blocks(v.object.as_sexp(), range, stride, |x: $t| Ok($decode(x)))
             }
@@ -1290,7 +1295,7 @@ unsafe impl RVectorElement for Option<i32> {
             native_slice_type::<i32>(x)
         }
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+    unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self, SexpError> {
         if x.type_of() == SEXPTYPE::INTSXP {
             let n = x.integer_elt(i);
             return Ok((!n.is_na()).then_some(n));
@@ -1330,8 +1335,8 @@ unsafe impl RVectorElement for RObject {
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::VECSXP)
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-        Ok(Self::root(x.vector_elt(i)))
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        Ok(Self::root(unsafe { child(x, i, batch)? }))
     }
 }
 
@@ -1352,8 +1357,8 @@ unsafe impl RVectorElement for Option<RString> {
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::STRSXP)
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-        let ch = x.string_elt(i);
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        let ch = unsafe { child(x, i, batch)? };
         if ch.is_na_string() {
             Ok(None)
         } else {
@@ -1374,8 +1379,8 @@ unsafe impl RVectorElement for Option<String> {
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::STRSXP)
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-        let ch = x.string_elt(i);
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        let ch = unsafe { child(x, i, batch)? };
         if ch.is_na_string() {
             return Ok(None);
         }
@@ -1394,8 +1399,8 @@ macro_rules! present {
             fn check(x: SEXP) -> Result<(), SexpError> {
                 Option::<Self>::check(x)
             }
-            unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-                unsafe { Option::<Self>::read(x, i)? }.ok_or_else(|| {
+            unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+                unsafe { Option::<Self>::read(x, i, batch)? }.ok_or_else(|| {
                     SexpNaError {
                         sexp_type: SEXPTYPE::$kind,
                     }
@@ -1455,7 +1460,7 @@ macro_rules! coerced {
                 RVector::encoded(items.map(|v| v.and_then($encode)))
             }
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
-            unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self, SexpError> {
                 crate::from_r::$decode(<$source>::elt(x, i))
             }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {

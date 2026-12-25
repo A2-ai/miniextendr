@@ -5109,3 +5109,70 @@ fn lazy_pipeline_partial_pointer_sources_roundtrip_through_r() {
         );
     });
 }
+
+#[test]
+fn generated_child_batches_group_errors_at_selected_positions_only() {
+    r_test_utils::with_r_thread(|| {
+        macro_rules! check { ($ty:ty, $value:expr) => {{
+            for indexed in [true, false] {
+                let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+                let reads = calls.clone();
+                let make = move |i| {
+                    reads.set(reads.get()+1);
+                    if matches!(i,2|5) {Err("element 9: bad child")} else { Ok($value) }
+                };
+                let x = if indexed {
+                    RVector::<$ty>::try_indexed_fn(6, make).unwrap()
+                } else {
+                    RVector::<$ty>::try_lazy((0..6).map(make)).unwrap()
+                };
+                let mut v = x.select(&[5, 0, 2, 5, 1]).unwrap();
+                let old = v.as_sexp();
+                drop(x);
+                let mut edits = 0;
+                for e in [v.try_copy(..).err().unwrap(), v.update(|value| { edits+=1; value }).unwrap_err(), v.try_update_with(|_| {edits+=1; Ok(None)}).unwrap_err()] {
+                    assert_eq!(e.to_string(), "element 9: bad child (elements 1, 3, 4)");
+                    assert!(matches!(e, SexpError::Elements {index,..} if index == [1,3,4]));
+                }
+                assert_eq!(edits,4);
+                assert_eq!(calls.get(), if indexed {11} else {6});
+                assert_eq!(v.as_sexp(),old);
+                assert!(unsafe {sys::DATAPTR_OR_NULL(old)}.is_null());
+                assert!(v.get(0).err().unwrap().to_string().contains("element 6: element 9: bad child"));
+                assert!(v.try_for_each(|_| unreachable!()).unwrap_err().to_string().contains("element 6:"));
+                assert!(v.get(1).is_ok());
+            }
+        }}; }
+        check!(Option<String>, None);
+        check!(RObject, RObject::try_from_sexp(SEXP::nil()).unwrap());
+    });
+}
+
+#[test]
+fn generated_choice_and_retained_string_views_share_child_errors() {
+    #[derive(Debug, PartialEq, miniextendr_api::MatchArg)]
+    enum Choice {
+        Light,
+    }
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_indexed_fn(520, |i| {
+            if matches!(i, 2 | 256 | 519) {
+                Err("bad label")
+            } else {
+                Ok("Light".to_owned())
+            }
+        })
+        .unwrap();
+        let mut choices = RVector::<Choice>::try_from(&x).unwrap();
+        let mut retained = RVector::<miniextendr_api::RString>::try_from(&x).unwrap();
+        for e in [
+            choices.try_to_vec().unwrap_err(),
+            choices.update(|v| v).unwrap_err(),
+            retained.try_to_vec().err().unwrap(),
+            retained.try_update_with(|s| Ok(s.into())).unwrap_err(),
+        ] {
+            assert_eq!(e.to_string(), "bad label (elements 3, 257, 520)");
+        }
+        assert_eq!(choices.get(0).unwrap(), Choice::Light);
+    });
+}

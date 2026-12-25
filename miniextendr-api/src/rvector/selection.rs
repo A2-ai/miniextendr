@@ -692,7 +692,7 @@ enum PointerSource {
     Selection(Gather),
     Generated {
         len: usize,
-        read: Box<dyn Fn(SEXP, usize) -> SEXP>,
+        read: Box<dyn Fn(SEXP, usize) -> Result<SEXP, String>>,
     },
 }
 
@@ -704,7 +704,7 @@ enum PointerSource {
 pub(super) unsafe fn generated<T>(
     kind: SEXPTYPE,
     len: usize,
-    read: impl Fn(SEXP, usize) -> SEXP + 'static,
+    read: impl Fn(SEXP, usize) -> Result<SEXP, String> + 'static,
 ) -> RVector<T> {
     let source_kind = PointerSource::Generated {
         len,
@@ -805,12 +805,14 @@ macro_rules! selected_pointer {
             }
         }
 
-        impl $family for $class {
-            fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
+        impl $class {
+            // Return the unpositioned cause through intermediate selections.
+            // Only scalar R access attaches a producer index here.
+            fn read(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, String> {
                 unsafe {
                     let cached = x.altrep_data2_raw();
                     if !cached.is_nil() {
-                        return cached.$get(i);
+                        return Ok(cached.$get(i));
                     }
                     let (src, index) = {
                         let owner = crate::altrep_data1_as::<Self>(x).unwrap();
@@ -828,8 +830,15 @@ macro_rules! selected_pointer {
                         (Self::source(&owner).0, R_xlen_t::try_from(index).unwrap())
                     };
                     assert!(index < src.xlength(), "column shortened after selection");
-                    src.$get(index)
+                    child(src, index, batch)
                 }
+            }
+        }
+
+        impl $family for $class {
+            fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
+                Self::read(x, i, false)
+                    .unwrap_or_else(|message| panic!("element {}: {message}", i + 1))
             }
             const HAS_SET_ELT: bool = true;
             fn set_elt(x: SEXP, i: R_xlen_t, v: SEXP) {
@@ -858,3 +867,39 @@ selected_pointer!(
     vector_elt,
     set_vector_elt
 );
+
+// SAFETY: x is a rooted character or list vector, i is in bounds. Call
+// inside an R exit boundary and protect the result before allocating.
+pub(crate) unsafe fn child(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, String> {
+    use crate::altrep::RegisterAltrep;
+    let text = x.type_of() == SEXPTYPE::STRSXP;
+    if batch && x.is_altrep() {
+        let inner = unsafe { super::unwrapped(x) };
+        if inner.is_altrep() && unsafe { inner.altrep_data1_raw() }.is_external_ptr() {
+            let root = unsafe { OwnedProtect::new(inner) };
+            let class = if text {
+                SelectedStrings::get_or_init_class()
+            } else {
+                SelectedList::get_or_init_class()
+            };
+            if unsafe { class.inherits(inner) } {
+                // Keep the child rooted through deferred condition handlers just
+                // like the scalar ALTREP trampoline, even for an uncached child.
+                return crate::altrep_bridge::guarded_altrep_r_call(|| {
+                    let child = if text {
+                        SelectedStrings::read(root.get(), i, true)
+                    } else {
+                        SelectedList::read(root.get(), i, true)
+                    };
+                    child.map(|value| unsafe { OwnedProtect::new(value) })
+                })
+                .map(|child| child.get());
+            }
+        }
+    }
+    Ok(if text {
+        x.string_elt(i)
+    } else {
+        x.vector_elt(i)
+    })
+}

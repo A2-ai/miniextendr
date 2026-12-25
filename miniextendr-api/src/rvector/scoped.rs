@@ -55,6 +55,7 @@ impl<T: ScopedElement> RVector<T> {
     // uncached SEXP, and even an ordinary parent can change during reentry.
     fn scan_children(
         &self,
+        batch: bool,
         mut visit: impl FnMut(isize, Result<Child<'_>, SexpError>) -> Result<(), SexpError>,
     ) -> Result<(), SexpError> {
         let x = self.as_sexp();
@@ -71,10 +72,10 @@ impl<T: ScopedElement> RVector<T> {
                 }
                 // SAFETY: admission checked STRSXP or VECSXP. Protect the child
                 // before decoding, including before any encoding translation.
+                let ch = unsafe { slot.set(super::child(x, i, batch)?) };
                 if !text {
-                    return Ok((unsafe { slot.set(x.vector_elt(i)) }, None));
+                    return Ok((ch, None));
                 }
-                let ch = unsafe { slot.set(x.string_elt(i)) };
                 let decoded = if ch.is_na_string() {
                     None
                 } else {
@@ -111,7 +112,7 @@ impl<T: ScopedElement> RVector<T> {
             let dst = unsafe { call_r_callback(|| crate::sys::Rf_allocVector(kind, n))? };
             let out = unsafe { Self::from_storage(dst, source.len()) };
             let mut errors = super::ElementErrors::default();
-            source.scan_children(|i, value| {
+            source.scan_children(true, |i, value| {
                 if let Err(e) = value.and_then(|v| write(dst, i, v)) {
                     errors.push(usize::try_from(i).unwrap(), e);
                 }
@@ -129,7 +130,7 @@ impl ScopedElement for RObject {
         source: &RVector<Self>,
         mut visit: impl for<'a> FnMut(Root<'a>) -> Result<(), SexpError>,
     ) -> Result<(), SexpError> {
-        source.scan_children(|_, child| {
+        source.scan_children(false, |_, child| {
             // Release nested conversion roots after each callback.
             let scope = unsafe { ProtectScope::new() };
             visit(unsafe { scope.rooted(child?.0) })
@@ -193,7 +194,7 @@ macro_rules! text_views {
                 source: &RVector<Self>,
                 mut visit: impl for<'a> FnMut(Self::View<'a>) -> Result<(), SexpError>,
             ) -> Result<(), SexpError> {
-                source.scan_children(|_, value| visit(value?.1))
+                source.scan_children(false, |_, value| visit(value?.1))
             }
         }
         impl ScopedElement for $t {
@@ -202,7 +203,7 @@ macro_rules! text_views {
                 source: &RVector<Self>,
                 mut visit: impl for<'a> FnMut(Self::View<'a>) -> Result<(), SexpError>,
             ) -> Result<(), SexpError> {
-                source.scan_children(|_, value| {
+                source.scan_children(false, |_, value| {
                     visit(value?.1.ok_or(SexpNaError { sexp_type: SEXPTYPE::STRSXP })?)
                 })
             }
