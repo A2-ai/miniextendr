@@ -2301,6 +2301,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "time") {
         features.push("time");
     }
+    if cfg!(feature = "jiff") {
+        features.push("jiff");
+    }
     if cfg!(feature = "regex") {
         features.push("regex");
     }
@@ -2312,6 +2315,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "serde_json") {
         features.push("serde_json");
+    }
+    if cfg!(feature = "satellite") {
+        features.push("satellite");
     }
     if cfg!(feature = "num-bigint") {
         features.push("num-bigint");
@@ -2402,6 +2408,15 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "borsh") {
         features.push("borsh");
+    }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
+    if cfg!(feature = "log") {
+        features.push("log");
     }
     if cfg!(feature = "indicatif") {
         features.push("indicatif");
