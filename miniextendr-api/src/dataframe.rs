@@ -704,8 +704,9 @@ impl DataFrame {
     /// # PROTECT discipline
     ///
     /// Nonempty columns are ALTREP views sharing one immutable selection.
-    /// Each view retains its own source, not the frame. Element and row names
-    /// are gathered immediately. Use `RVector::try_copy_to_r` to detach a
+    /// Each view retains its own source, not the frame. Contiguous selections
+    /// project names lazily; arbitrary row lists gather names and repair repeats.
+    /// Use `RVector::try_copy_to_r` to detach a
     /// native result that should not retain the source.
     ///
     /// # Rooting
@@ -728,7 +729,8 @@ impl DataFrame {
     /// Select regularly spaced rows with `rev`, `skip`, `take` and `step_by`.
     /// The closure runs once on `0..self.nrow()`. All columns use the same
     /// positions, including the first dimension of matrix and array columns.
-    /// Names and attributes follow [`Self::select_rows`].
+    /// Regular projections of valid frames keep character row names lazy: a
+    /// stride cannot repeat a row. Other attributes follow [`Self::select_rows`].
     ///
     /// ```no_run
     /// # use miniextendr_api::{DataFrame, SexpError};
@@ -927,8 +929,13 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &Rows) -> crate::OwnedProtect {
 
         let row_names = frame.get_row_names();
         if row_names.type_of() == SEXPTYPE::STRSXP {
-            let selected = idx.names(row_names);
-            if crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0 {
+            let row_names = crate::OwnedProtect::new(row_names);
+            let selected = idx.names(*row_names);
+            // Valid data frames have unique row names. A run, stride or
+            // bitmap only takes distinct positions, so no repair is needed.
+            if !matches!(idx, Rows::Indexed(_))
+                || crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0
+            {
                 new_list.set_row_names(*selected);
             } else {
                 let call = crate::RCall::from_cstr(c"make.unique").arg(*selected);

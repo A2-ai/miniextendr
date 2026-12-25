@@ -35,8 +35,8 @@ impl<I> IndexRange for I where
 impl<T: RVectorElement> RVector<T> {
     /// Project a regular sequence of flat positions without storing indices or
     /// consuming a prefix of values. The closure runs once on `0..self.len()`;
-    /// R traces the source, not a captured Rust iterator. Names are selected
-    /// eagerly, other attributes follow [`Self::select`]. A one-pass source
+    /// R traces the source, not a captured Rust iterator. Names are projected
+    /// lazily, other attributes follow [`Self::select`]. A one-pass source
     /// may itself need to generate a prefix to answer a particular read.
     ///
     /// ```no_run
@@ -182,16 +182,20 @@ impl Rows {
             )
             .into());
         }
+        Ok(Self::regular(first, last, len))
+    }
+
+    fn regular(first: usize, last: usize, len: usize) -> Self {
         if last.checked_sub(first) == Some(len - 1) {
             // Includes the singleton case, where there is no stride.
-            return Ok(Self::Run(first..last + 1));
+            return Self::Run(first..last + 1);
         }
-        Ok(Self::Stride {
+        Self::Stride {
             first,
             step: first.abs_diff(last) / (len - 1),
             descending: last < first,
             len,
-        })
+        }
     }
 
     pub(crate) fn checked(indices: &[usize], len: usize) -> Result<Self, SexpError> {
@@ -318,8 +322,14 @@ impl Rows {
         })
     }
 
-    // Names are metadata: R needs them immediately for lookup and row-name repair.
+    // A regular projection cannot introduce duplicate rows. Explicit index
+    // lists can repeat, so keep their existing eager name-repair path.
     pub(crate) fn names(&self, names: SEXP) -> OwnedProtect {
+        if matches!(self, Self::Run(_) | Self::Stride { .. }) {
+            // Names are plain character data, not the attributes of the source.
+            // SAFETY: the caller keeps the names rooted through selection.
+            return unsafe { self.values(names, 0, 1) };
+        }
         let n = R_xlen_t::try_from(self.len()).unwrap();
         let out = unsafe { OwnedProtect::new(SEXP::alloc_strsxp(n)) };
         for (i, index) in (0..n).zip(self.positions(0)) {
@@ -335,7 +345,8 @@ impl Rows {
         let out = unsafe { self.gather(x, 0, 1) };
         let names = x.get_names();
         if !names.is_nil() {
-            out.set_names(self.names(names).get());
+            let names = unsafe { OwnedProtect::new(names) };
+            out.set_names(self.names(names.get()).get());
         }
         out
     }
@@ -345,50 +356,7 @@ impl Rows {
     /// `tsp` describes all rows.
     /// SAFETY: `x` is a rooted column and the indices fit its first axis.
     pub(crate) unsafe fn gather(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
-        let len = self
-            .len()
-            .checked_mul(trailing)
-            .expect("selection too large");
-        let n = crate::into_r_error::r_length(len).expect("selection exceeds R vector limit");
-        let kind = x.type_of();
-        let selection = Gather {
-            rows: self.clone(),
-            stride,
-            len,
-        };
-        macro_rules! native {
-            ($t:ty) => {{
-                // SAFETY: the match fixes the physical family, independently of
-                // the logical Rust type (e.g. factors or widened Option<i32>).
-                let vector = unsafe {
-                    <$t>::mapped(x, len, move |src, start, dst| {
-                        selection.fill(src, start, dst);
-                    })
-                };
-                vector.into_sexp()
-            }};
-        }
-        let result = match kind {
-            // Empty outputs don't keep even a single source column alive.
-            _ if len == 0 => unsafe { sys::Rf_allocVector(kind, n) },
-            SEXPTYPE::INTSXP => native!(i32),
-            SEXPTYPE::REALSXP => native!(f64),
-            SEXPTYPE::LGLSXP => native!(RLogical),
-            SEXPTYPE::RAWSXP => native!(u8),
-            SEXPTYPE::CPLXSXP => native!(Rcomplex),
-            SEXPTYPE::STRSXP => SelectedStrings {
-                source_kind: PointerSource::Selection(selection),
-                source: Sidecar::new(Source(x)),
-            }
-            .into_sexp(),
-            SEXPTYPE::VECSXP => SelectedList {
-                source_kind: PointerSource::Selection(selection),
-                source: Sidecar::new(Source(x)),
-            }
-            .into_sexp(),
-            _ => panic!("unsupported column storage: {kind:?}"),
-        };
-        let out = unsafe { OwnedProtect::new(result) };
+        let out = unsafe { self.values(x, stride, trailing) };
         out.copy_most_attrib(x);
         let tsp = SEXP::tsp_symbol();
         if !x.get_attr(tsp).is_nil() {
@@ -407,6 +375,50 @@ impl Rows {
             });
         }
         out
+    }
+
+    // As for gather, but leave all attributes to the caller.
+    unsafe fn values(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
+        let len = self
+            .len()
+            .checked_mul(trailing)
+            .expect("selection too large");
+        let n = crate::into_r_error::r_length(len).expect("selection exceeds R vector limit");
+        let kind = x.type_of();
+        let mut selection = Gather {
+            rows: self.clone(),
+            stride,
+            len,
+        };
+        macro_rules! native {
+            ($t:ty) => {{
+                // SAFETY: the match fixes the physical family, independently of
+                // the logical Rust type (e.g. factors or widened Option<i32>).
+                let mut source = x;
+                Source(x).with_fill::<$t>(|input, producer| {
+                    if let Some(inner) = (producer as &dyn std::any::Any).downcast_ref::<Gather>()
+                        && selection.compose(inner)
+                    {
+                        source = input;
+                    }
+                });
+                let vector = unsafe { <$t>::mapped(source, len, selection) };
+                vector.into_sexp()
+            }};
+        }
+        let result = match kind {
+            // Empty outputs don't keep even a single source column alive.
+            _ if len == 0 => unsafe { sys::Rf_allocVector(kind, n) },
+            SEXPTYPE::INTSXP => native!(i32),
+            SEXPTYPE::REALSXP => native!(f64),
+            SEXPTYPE::LGLSXP => native!(RLogical),
+            SEXPTYPE::RAWSXP => native!(u8),
+            SEXPTYPE::CPLXSXP => native!(Rcomplex),
+            SEXPTYPE::STRSXP => unsafe { SelectedStrings::select(x, selection) },
+            SEXPTYPE::VECSXP => unsafe { SelectedList::select(x, selection) },
+            _ => panic!("unsupported column storage: {kind:?}"),
+        };
+        unsafe { OwnedProtect::new(result) }
     }
 }
 
@@ -443,12 +455,32 @@ struct Gather {
 }
 
 impl Gather {
-    fn fill<T: RNativeType + MapInput<Raw = T>>(
-        &self,
-        src: SEXP,
-        mut start: usize,
-        mut dst: &mut [T],
-    ) {
+    // Compose only on matching axes. A flat selection from a projected
+    // matrix may cross columns, and therefore is not necessarily a stride.
+    fn compose(&mut self, inner: &Self) -> bool {
+        if !(self.stride == 0 && inner.stride == 0
+            || self.stride == inner.rows.len() && inner.stride != 0)
+        {
+            return false;
+        }
+        for rows in [&self.rows, &inner.rows] {
+            if !matches!(rows, Rows::Run(_) | Rows::Stride { .. }) {
+                return false;
+            }
+        }
+        let len = self.rows.len();
+        let at = |i| {
+            let row = self.rows.positions(i).next().unwrap();
+            inner.rows.positions(row).next().unwrap()
+        };
+        self.rows = Rows::regular(at(0), at(len - 1), len);
+        self.stride = inner.stride;
+        true
+    }
+}
+
+impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
+    fn read(&self, src: SEXP, mut start: usize, mut dst: &mut [T]) {
         let rows = self.rows.len();
         let source = Source(src);
         // Split only at axis boundaries. No division or rank search per row.
@@ -514,7 +546,7 @@ impl Gather {
             }
             // Resolve a mapped producer once per region, not once per run.
             // Never fetch skipped values: even one can raise an R condition.
-            let mut gather = |producer: Option<(SEXP, &Fill<T>)>| {
+            let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>| {
                 let mut selected = self.rows.positions(pos).take(out.len()).peekable();
                 let mut offset = 0;
                 while let Some(row) = selected.next() {
@@ -528,7 +560,7 @@ impl Gather {
                     if let Some((input, fill)) = producer
                         && unsafe { src.altrep_data2_raw() }.is_nil()
                     {
-                        fill(input, base + row, chunk);
+                        fill.read(input, base + row, chunk);
                     } else if n == 1 {
                         chunk[0] = source.one(base + row);
                     } else {
@@ -615,6 +647,25 @@ macro_rules! selected_pointer {
         }
 
         impl $class {
+            unsafe fn select(x: SEXP, mut selection: Gather) -> SEXP {
+                use crate::altrep::RegisterAltrep;
+                let mut source = x;
+                if x.is_altrep() && unsafe { Self::get_or_init_class().inherits(x) } {
+                    let owner = unsafe { crate::altrep_data1_as::<Self>(x) }.unwrap();
+                    if unsafe { x.altrep_data2_raw() }.is_nil()
+                        && let PointerSource::Selection(inner) = &owner.borrow().source_kind
+                        && selection.compose(inner)
+                    {
+                        source = Self::source(&owner).0;
+                    }
+                }
+                Self {
+                    source_kind: PointerSource::Selection(selection),
+                    source: Sidecar::new(Source(source)),
+                }
+                .into_sexp()
+            }
+
             fn materialize(x: SEXP) -> SEXP {
                 unsafe {
                     let cached = x.altrep_data2_raw();

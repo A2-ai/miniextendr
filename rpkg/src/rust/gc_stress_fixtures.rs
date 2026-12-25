@@ -7496,6 +7496,12 @@ pub fn gc_stress_owner_projection() -> SEXP {
 pub fn gc_stress_rvector_map() {
     use miniextendr_api::{RNativeType, RVector};
     let input = RVector::from_fn(4, |i| i32::try_from(i).unwrap()).unwrap();
+    let projected = {
+        let names = unsafe { OwnedProtect::new(vec!["a", "b", "c", "d"].into_sexp()) };
+        input.as_sexp().set_names(names.get());
+        let odds = input.project(|i| i.rev().step_by(2)).unwrap();
+        odds.project(|i| i.rev()).unwrap()
+    };
     let doubles = input.map(|v| {
         unsafe { miniextendr_api::sys::R_gc() };
         f64::from(v) * 2.0
@@ -7504,6 +7510,10 @@ pub fn gc_stress_rvector_map() {
     drop(input);
     drop(doubles);
     unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(projected.try_to_vec().unwrap(), [1, 3]);
+    let names = projected.as_sexp().get_names();
+    assert!(names.is_altrep());
+    assert_eq!(names.string_elt(1), SEXP::charsxp("d"));
     assert_eq!(result.get(3).unwrap(), 7.0);
     assert_eq!(result.try_copy(1..3).unwrap(), [3.0, 5.0]);
     unsafe {
