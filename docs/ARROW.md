@@ -120,8 +120,8 @@ pub fn doubled_rcow(mut x: RCow<'_, f64>) -> RCow<'_, f64> {
 }
 ```
 
-A borrowed `RCow` can only be produced by reading an R vector (its fields are
-private), so — unlike `Cow::Borrowed(&slice[2..5])` — it can never be a
+A borrowed `RCow` (its `RBorrow` arm) can only be produced by reading an R
+vector (its fields are private), so — unlike `Cow::Borrowed(&slice[2..5])` — it can never be a
 sub-slice. That structural invariant is what makes returning the stored SEXP
 sound. Slice it via `Deref` to get a plain `&[T]`; use `to_mut()` /
 `into_owned()` when you need to mutate or keep the data past the call.
@@ -137,7 +137,8 @@ sound. Slice it via `Deref` to get a plain `&[T]`; use `to_mut()` /
 | Copy | `Copy` | `!Copy` |
 | GC protection | Borrows a root (call argument, `ProtectScope`, owner) | Preserved until drop |
 | Borrow lifetime | The view's `'a` | Borrow of `&self` |
-| Iterator | `StrVecIter<'a>` | `ProtectedStrVecIter<'a>` |
+| `iter()` | `StrVecIter<'a>` | `ProtectedStrVecIter<'a>` |
+| `iter_cow()`, which also reads strings that need translation | `StrVecCowIter<'a>` | `ProtectedStrVecCowIter<'a>` |
 
 `ProtectedStrVec` keeps its source alive across `.Call` boundaries and supports
 arbitrary drop order. Its accessors tie strings and views to `&self`:
@@ -235,7 +236,7 @@ pub fn arrow_filter_positive(x: Int32Array) -> Int32Array {
 | `Date32Array` | `Date` | NA is a null slot in both directions. Fractional days are dropped, and a number without the class is refused |
 | `TimestampSecondArray` | `POSIXct` (return-only) | A null slot returns as NA; the array's time zone becomes `tzone`. To read a `POSIXct`, call `posixct_to_timestamp()`, which drops fractional seconds |
 | `ArrayRef` | double, integer, logical, character or raw | Picks the array from the R type and refuses any other, `NULL` included |
-| `RecordBatch` | data frame, or a named list of equal-length columns | Each column follows the rows above, and a factor column becomes a dictionary array, a `POSIXct` column a timestamp array; a field is nullable when its column holds an NA. Returns as a data frame |
+| `RecordBatch` | data frame, or a named list of equal-length columns | Each column follows the rows above, and a factor column becomes a dictionary array (`StringDictionaryArray`), a `POSIXct` column a timestamp array; a field is nullable when its column holds an NA. Returns as a data frame |
 
 ### Arrow → R (automatic SEXP recovery)
 
@@ -340,6 +341,18 @@ pub fn string_lengths(x: RStringArray) -> Vec<i32> {
     x.iter().map(|opt| opt.map(|s| s.len() as i32).unwrap_or(-1)).collect()
 }
 ```
+
+`RPrimitive<T>` does the same for a primitive array: `RPrimitive<Float64Type>`,
+`RPrimitive<Int32Type>` and `RPrimitive<UInt8Type>` read a double, integer or
+raw vector. A plain `Float64Array` already returns the vector its buffer came
+from. The wrapper also does so for an empty vector and an ALTREP vector, whose
+buffers name no vector, so their attributes survive too.
+
+Both wrappers dereference to the Arrow array and implement `RSourced`:
+`r_source()` is the R vector, and `nulls_from_sentinels()` says whether the
+nulls are R's own `NA`s. The vector stays alive as long as the wrapper does, in
+an `ExternalPtr` as well. `from_arrow(array)` wraps a computed array, which has
+no source and is copied when it returns to R.
 
 ### ALTREP for Cow string vectors
 

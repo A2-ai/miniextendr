@@ -52,7 +52,7 @@ use crate::condition::RError;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::sys;
-use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, Preserved, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 // region: RSourced trait — R buffer provenance for Arrow types
 
@@ -63,7 +63,9 @@ use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 /// converting back to R, this enables zero-copy return of the original
 /// vector instead of allocating and copying.
 pub trait RSourced {
-    /// The original R SEXP if this value is zero-copy from R.
+    /// The original R SEXP if this value was read from R.
+    ///
+    /// The value roots it, so it stays valid for as long as `self` lives.
     fn r_source(&self) -> Option<SEXP>;
 
     /// Whether nulls came from R sentinel values (NA_integer_, NA_real_).
@@ -105,7 +107,9 @@ pub trait RSourced {
 /// ```
 pub struct RPrimitive<T: ArrowPrimitiveType> {
     array: arrow_array::PrimitiveArray<T>,
-    source: Option<SEXP>,
+    /// Rooted here as well as by the array's buffer: an empty vector, and an
+    /// ALTREP vector read element by element, have no buffer over R memory.
+    source: Option<Preserved>,
     sentinel_nulls: bool,
 }
 
@@ -128,7 +132,7 @@ impl<T: ArrowPrimitiveType> RPrimitive<T> {
     pub unsafe fn from_r(array: arrow_array::PrimitiveArray<T>, sexp: SEXP) -> Self {
         Self {
             array,
-            source: Some(sexp),
+            source: Some(Preserved::new(sexp)),
             sentinel_nulls: true,
         }
     }
@@ -141,7 +145,7 @@ impl<T: ArrowPrimitiveType> RPrimitive<T> {
 
 impl<T: ArrowPrimitiveType> RSourced for RPrimitive<T> {
     fn r_source(&self) -> Option<SEXP> {
-        self.source
+        self.source.as_ref().map(Preserved::as_sexp)
     }
     fn nulls_from_sentinels(&self) -> bool {
         self.sentinel_nulls
@@ -190,7 +194,8 @@ impl<T: ArrowPrimitiveType> std::fmt::Debug for RPrimitive<T> {
 /// the original STRSXP is returned on IntoR without rebuilding it.
 pub struct RStringArray {
     array: StringArray,
-    source: Option<SEXP>,
+    /// The only root on the vector: the array holds copies of its strings.
+    source: Option<Preserved>,
 }
 
 impl RStringArray {
@@ -211,7 +216,7 @@ impl RStringArray {
     pub unsafe fn from_r(array: StringArray, sexp: SEXP) -> Self {
         Self {
             array,
-            source: Some(sexp),
+            source: Some(Preserved::new(sexp)),
         }
     }
 
@@ -223,7 +228,7 @@ impl RStringArray {
 
 impl RSourced for RStringArray {
     fn r_source(&self) -> Option<SEXP> {
-        self.source
+        self.source.as_ref().map(Preserved::as_sexp)
     }
     fn nulls_from_sentinels(&self) -> bool {
         // String arrays are always copies from R, so this flag is about
@@ -1358,8 +1363,8 @@ macro_rules! impl_rprimitive_into_r {
             }
 
             fn into_sexp(self) -> SEXP {
-                if let Some(sexp) = self.source {
-                    return sexp;
+                if let Some(source) = self.source {
+                    return source.into_sexp();
                 }
                 self.array.into_sexp()
             }
@@ -1429,8 +1434,8 @@ impl IntoR for RStringArray {
     }
 
     fn into_sexp(self) -> SEXP {
-        if let Some(sexp) = self.source {
-            return sexp;
+        if let Some(source) = self.source {
+            return source.into_sexp();
         }
         self.array.into_sexp()
     }
