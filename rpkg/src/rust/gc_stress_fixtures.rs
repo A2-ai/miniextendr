@@ -579,7 +579,7 @@ pub fn gc_stress_dataframe_datetime_collections() {
     };
 
     let frame = df_datetime_collections(true);
-    let restored = df_datetime_collections_roundtrip(*frame);
+    let restored = df_datetime_collections_roundtrip(frame);
     assert_eq!(restored.nrow(), 3);
     assert_eq!(df_datetime_batches().nrow(), 3);
 }
@@ -591,9 +591,9 @@ pub fn gc_stress_dataframe_optional_rows() {
         flat_optional_presence, flat_optional_roundtrip, flat_optional_rows,
     };
     let frame = flat_optional_rows(3, false, true);
-    let restored = flat_optional_roundtrip(*frame);
+    let restored = flat_optional_roundtrip(frame);
     assert_eq!(
-        flat_optional_presence(*restored),
+        flat_optional_presence(restored),
         [Some(true), None, Some(false)]
     );
 }
@@ -1078,7 +1078,7 @@ pub fn gc_stress_dataframe_struct_as_list() -> SEXP {
 /// and a burst of vectors in the partitions' size classes is allocated. Under
 /// `gctorture(TRUE)` every allocation is a full GC, so a partition without a
 /// root of its own is reaped and its slot handed back out. Every partition is
-/// a rooted `BuiltDataFrame` inside the returned `DataFrameShape`; the fixture
+/// a rooted `DataFrame` inside the returned `DataFrameShape`; the fixture
 /// reads them through the held handles, then converts and checks every
 /// partition again, and panics on a mismatch. With the pre-#1750 bare `List`
 /// return, this fixture failed every `gctorture(TRUE)` iteration.
@@ -2205,7 +2205,7 @@ pub fn gc_stress_named_df_list_builder() -> SEXP {
 ///
 /// `GroupedDataFrame` holds the source frame's SEXP across the per-group
 /// `select_rows` allocations, and each yielded sub-frame is a rooted
-/// `BuiltDataFrame` (#1247) whose root must hold until the
+/// `DataFrame` (#1247) whose root must hold until the
 /// `NamedListBuilder` push takes ownership of the frame — the two
 /// SEXP-across-allocations paths this fixture drives. Synthesizes a 60-row frame with a
 /// character key (incl. NAs) internally.
@@ -2243,7 +2243,7 @@ pub fn gc_stress_group_by() -> SEXP {
 /// SEXP handling under GC pressure.
 ///
 /// Same SEXP-across-allocations paths as [`gc_stress_group_by`] — the source
-/// frame held across per-group `select_rows`, and each rooted `BuiltDataFrame`
+/// frame held across per-group `select_rows`, and each rooted `DataFrame`
 /// held until the builder push re-roots it — but keyed by a `GroupKey::Tuple`
 /// over two columns (character with NAs × integer), so it drives the
 /// composite-key bucketing/ordering path too. Synthesizes a 60-row frame internally.
@@ -2313,8 +2313,7 @@ pub fn gc_stress_group_by_double() -> SEXP {
         list(df = df, gdf = gdf)
     })"#;
 
-    // SAFETY: main thread (#[miniextendr] body); the input list is rooted for
-    // the whole fixture, keeping both frames reachable.
+    // SAFETY: main thread. Protect the list until both frames have their own roots.
     let input = unsafe {
         OwnedProtect::new(
             r_eval_str(INPUT, miniextendr_api::sys::R_BaseEnv)
@@ -2324,22 +2323,26 @@ pub fn gc_stress_group_by_double() -> SEXP {
     let df = DataFrame::from_sexp(input.get().vector_elt(0)).expect("df is a data.frame");
     let gdf = DataFrame::from_sexp(input.get().vector_elt(1)).expect("gdf is a data.frame");
 
+    drop(input);
     let mut out = NamedListBuilder::with_capacity(32);
     let plain = df.group_by("x").expect("group_by(x) failed");
-    for (key, sub) in plain.frames() {
-        out.push(format!("x={}", key.label()), sub);
-    }
     let dates = df.group_by("d").expect("group_by(d) failed");
-    for (key, sub) in dates.frames() {
-        out.push(format!("d={}", key.label()), sub);
-    }
     let multi = df
         .group_by_multi(&["p", "x"])
         .expect("group_by_multi(p, x) failed");
+    let meta = gdf.group_by_metadata().expect("group_by_metadata failed");
+    drop(df);
+    drop(gdf);
+    // Only the groups retain the two source frames through the allocations below.
+    for (key, sub) in plain.frames() {
+        out.push(format!("x={}", key.label()), sub);
+    }
+    for (key, sub) in dates.frames() {
+        out.push(format!("d={}", key.label()), sub);
+    }
     for (key, sub) in multi.frames() {
         out.push(format!("px={}", key.label()), sub);
     }
-    let meta = gdf.group_by_metadata().expect("group_by_metadata failed");
     for (key, sub) in meta.frames() {
         out.push(format!("meta={}", key.label()), sub);
     }
@@ -2722,7 +2725,7 @@ pub fn gc_stress_builder_grow_schema() -> SEXP {
     df.into_sexp()
 }
 
-/// Exercise [`BuiltDataFrame`](miniextendr_api::dataframe::BuiltDataFrame)'s GC
+/// Exercise [`DataFrame`](miniextendr_api::dataframe::DataFrame)'s GC
 /// root (issue #1128): build a frame via [`SerdeRowBuilder::finish`], force a
 /// burst of R allocations **while holding the handle**, then read every column
 /// back and assert the values survived.
@@ -2731,7 +2734,7 @@ pub fn gc_stress_builder_grow_schema() -> SEXP {
 /// returned a bare, unrooted `DataFrame`) the held frame is reclaimed by the GC
 /// during the allocation burst under `gctorture(TRUE)`, and the column reads
 /// then panic ("DataFrame always carries a names attribute") or return corrupt
-/// values. The owned `BuiltDataFrame` handle roots the frame with
+/// values. The owned `DataFrame` handle roots the frame with
 /// `R_PreserveObject`, so holding it across allocations is safe and this stays
 /// green. (Verified by temporarily dereferencing-then-dropping the handle
 /// (`let df = *b.finish()…`), which reproduces the old bare-view crash.)
@@ -2823,8 +2826,8 @@ pub fn gc_stress_built_dataframe() {
 /// Exercise the #1247 constructor → edit chains: every new-frame editing
 /// method (`drop` / `select` / `select_rows` / `prepend_column` /
 /// `with_column`) returns an owned, GC-rooted
-/// [`BuiltDataFrame`](miniextendr_api::dataframe::BuiltDataFrame), and the
-/// `BuiltDataFrame` inherent forwards keep chains rooted at every link.
+/// [`DataFrame`](miniextendr_api::dataframe::DataFrame), and the
+/// input stays rooted until the next frame is ready.
 ///
 /// This is the exact UAF scenario the issue names: pre-#1247,
 /// `create(...).drop("y")` dropped the constructor's temporary handle at the
@@ -2837,13 +2840,13 @@ pub fn gc_stress_built_dataframe() {
 #[miniextendr(noexport)]
 pub fn gc_stress_dataframe_edit_chain() {
     use miniextendr_api::TryFromSexp;
-    use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame};
+    use miniextendr_api::dataframe::DataFrame;
 
     const N: usize = 24;
 
-    // Constructor: a rooted BuiltDataFrame with columns x (double),
+    // Constructor: a rooted DataFrame with columns x (double),
     // y (double), label (character).
-    let build = || -> BuiltDataFrame {
+    let build = || -> DataFrame {
         DataFrame::builder(N)
             .column::<f64>("x", |chunk, off| {
                 for (i, v) in chunk.iter_mut().enumerate() {
@@ -3042,7 +3045,7 @@ pub fn gc_stress_borrowed_rows() -> i32 {
 // region: remote DataFrameRow inputs (#2312)
 
 #[miniextendr(noexport)]
-pub fn gc_stress_dataframe_remote() -> miniextendr_api::BuiltDataFrame {
+pub fn gc_stress_dataframe_remote() -> miniextendr_api::DataFrame {
     #[derive(miniextendr_api::DataFrameRow)]
     #[dataframe(remote = "std::ops::Range<String>")]
     struct Labels {
@@ -3485,10 +3488,10 @@ pub fn gc_stress_split_collated() -> SEXP {
 /// the exact future-caller UAF #1265 closes.
 ///
 /// Pre-#1265 the shape carried bare `DataFrame` views whose producing roots
-/// (the split arm's `ProtectScope`, or the `BuiltDataFrame` handles deref'd
+/// (the split arm's `ProtectScope`, or the `DataFrame` handles deref'd
 /// at the `Bare` boundary) released when the helper returned, so the shape
 /// was sound only under an implicit "convert immediately, do not allocate in
-/// between" contract. Now every leg rides its own root (`BuiltDataFrame` /
+/// between" contract. Now every leg rides its own root (`DataFrame` /
 /// `Preserved`), so this fixture allocates heavily *between* the helper
 /// call and the `IntoR` conversion, then validates the converted values.
 /// Under `gctorture(TRUE)` every allocation is a full GC — an unrooted
@@ -4205,7 +4208,7 @@ pub fn gc_stress_reader_enum_flatten() {
     // frame is an R-rooted call argument; the fixture stands in for that root.
     let _df_guard = unsafe { miniextendr_api::OwnedProtect::new(df_sexp) };
     let frame = DataFrame::from_sexp(df_sexp).unwrap();
-    let back: Vec<RETracked> = <Vec<RETracked>>::from_dataframe(frame).unwrap();
+    let back: Vec<RETracked> = <Vec<RETracked>>::from_dataframe(&frame).unwrap();
     assert_eq!(back.len(), 4);
 }
 
@@ -4245,7 +4248,7 @@ pub fn gc_stress_reader_enum_factor() {
     // an R-rooted call argument; the fixture stands in for that root.
     let _df_guard = unsafe { miniextendr_api::OwnedProtect::new(df_sexp) };
     let frame = DataFrame::from_sexp(df_sexp).unwrap();
-    let back: Vec<REMove> = <Vec<REMove>>::from_dataframe(frame).unwrap();
+    let back: Vec<REMove> = <Vec<REMove>>::from_dataframe(&frame).unwrap();
     assert_eq!(back.len(), 5);
 }
 
@@ -4288,7 +4291,7 @@ pub fn gc_stress_reader_enum_map() {
     // stands in for that root.
     let _df_guard = unsafe { miniextendr_api::OwnedProtect::new(df_sexp) };
     let frame = DataFrame::from_sexp(df_sexp).unwrap();
-    let back: Vec<REMapB> = <Vec<REMapB>>::from_dataframe(frame).unwrap();
+    let back: Vec<REMapB> = <Vec<REMapB>>::from_dataframe(&frame).unwrap();
     assert_eq!(back.len(), 4);
 }
 

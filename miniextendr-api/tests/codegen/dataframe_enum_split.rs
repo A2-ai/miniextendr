@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use SEXPTYPE::{INTSXP, REALSXP, STRSXP, VECSXP};
 use miniextendr_api::dataframe::{DataFrameShape, IntoDataFrame, IntoDataFrameSplit};
 use miniextendr_api::{
-    BuiltDataFrame, DataFrameRow, FactorVec, IntoList, IsNA, RNativeType, SEXPTYPE, SexpExt,
+    DataFrame, DataFrameRow, FactorVec, IntoList, IsNA, RNativeType, SEXPTYPE, SexpExt,
 };
 
 // region: Rows
@@ -190,21 +190,21 @@ fn mixed_rows() -> Vec<Event<'static>> {
 // region: Reading partitions
 
 /// The partitions of a split, in variant order.
-fn partitions(split: DataFrameShape) -> [BuiltDataFrame; 5] {
+fn partitions(split: DataFrameShape) -> [DataFrame; 5] {
     let DataFrameShape::PerVariantList(parts) = split else {
         panic!("expected a frame for each variant");
     };
     let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["fixed", "padded", "auto", "nested", "empty"]);
-    let frames: Vec<BuiltDataFrame> = parts.into_iter().map(|(_, frame)| frame).collect();
-    let Ok(frames) = <[BuiltDataFrame; 5]>::try_from(frames) else {
+    let frames: Vec<DataFrame> = parts.into_iter().map(|(_, frame)| frame).collect();
+    let Ok(frames) = <[DataFrame; 5]>::try_from(frames) else {
         unreachable!("five names were checked");
     };
     frames
 }
 
 /// The R type of each column, in column order.
-fn types(frame: &BuiltDataFrame) -> Vec<SEXPTYPE> {
+fn types(frame: &DataFrame) -> Vec<SEXPTYPE> {
     let names = frame.names().unwrap();
     names
         .iter()
@@ -214,7 +214,7 @@ fn types(frame: &BuiltDataFrame) -> Vec<SEXPTYPE> {
 
 /// Each cell of a double column: `NA` for R's missing value, `NaN` for a
 /// value that is not a number, otherwise the number.
-fn doubles(frame: &BuiltDataFrame, name: &str) -> Vec<String> {
+fn doubles(frame: &DataFrame, name: &str) -> Vec<String> {
     let column = frame.column::<Vec<f64>>(name).unwrap().unwrap();
     column
         .into_iter()

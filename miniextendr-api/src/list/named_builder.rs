@@ -1,6 +1,6 @@
 //! Owned construction of heterogeneous named lists and data frames.
 
-use crate::dataframe::{BuiltDataFrame, DataFrameError};
+use crate::dataframe::{DataFrame, DataFrameError};
 use crate::{IntoR, Preserved, SEXP, SexpExt};
 
 /// A safe, owned builder for a named R list of mixed [`IntoR`] values.
@@ -119,26 +119,10 @@ impl NamedListBuilder {
     /// Returns [`DataFrameError::UnequalLengths`] naming every column whose
     /// length differs from the first. No recycling is performed. Zero columns
     /// produce a zero-row frame with `names = character(0)`.
-    pub fn into_data_frame(mut self) -> Result<BuiltDataFrame, DataFrameError> {
+    pub fn into_data_frame(mut self) -> Result<DataFrame, DataFrameError> {
         self.finish();
-        // SAFETY: self keeps the list rooted throughout validation and all
-        // attribute allocations, until BuiltDataFrame has its own root.
-        let list = unsafe { super::List::from_raw(*self.values) };
-        let named = super::NamedList::new(list).ok_or(DataFrameError::NoNames)?;
-        let nrow = crate::dataframe::validate_equal_lengths(&named)?;
-        let nrow = i32::try_from(nrow)
-            .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
-        let row_names = if nrow == 0 {
-            Vec::<i32>::new()
-        } else {
-            vec![i32::MIN, -nrow]
-        };
-        let row_names = Preserved::new(row_names);
-        self.values.set_row_names(row_names.as_sexp());
-        list.set_data_frame_class();
-        // SAFETY: equal lengths, names and valid row.names/class set above;
-        // the frame takes the list's root over.
-        Ok(unsafe { BuiltDataFrame::from_root(self.values) })
+        // SAFETY: the builder owns a named VECSXP throughout promotion.
+        unsafe { super::List::from_raw(*self.values) }.as_data_frame()
     }
 
     /// Reallocate, keeping both containers rooted until copying is complete.
@@ -174,7 +158,7 @@ impl IntoR for NamedListBuilder {
 
     fn try_into_sexp(mut self) -> Result<SEXP, Self::Error> {
         self.finish();
-        // Releasing the root does not allocate. As with BuiltDataFrame, the
+        // Releasing the root does not allocate. As with DataFrame, the
         // IntoR caller takes responsibility for the returned SEXP.
         Ok(self.values.into_sexp())
     }
@@ -186,7 +170,7 @@ impl IntoR for NamedListBuilder {
 
 /// An owned, GC-rooted R list: the plain-list finish of [`NamedListBuilder`].
 ///
-/// The list analogue of [`BuiltDataFrame`]: it holds a [`Preserved`] root for
+/// The list analogue of [`DataFrame`]: it holds a [`Preserved`] root for
 /// as long as it lives (`!Send + !Sync`), dereferences to the
 /// [`List`](super::List) view for reads, and returns to R through [`IntoR`].
 /// [`set_class`](Self::set_class) and [`set_attr`](Self::set_attr) allocate
@@ -334,7 +318,7 @@ impl IntoR for BuiltList {
     type Error = std::convert::Infallible;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        // As with BuiltDataFrame, the IntoR caller takes responsibility for
+        // As with DataFrame, the IntoR caller takes responsibility for
         // the returned SEXP.
         Ok(self.root.into_sexp())
     }

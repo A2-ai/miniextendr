@@ -24,7 +24,7 @@
 use std::rc::Rc;
 
 use miniextendr_api::dataframe::ColumnarFrame;
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, IntoR, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, IntoR, miniextendr};
 
 // region: Field types
 
@@ -180,7 +180,7 @@ pub enum ReadEvent {
 /// A row whose skipped field implements nothing still becomes a data.frame.
 /// Expected columns: `id`, `label`.
 #[miniextendr]
-pub fn bounds_skip_no_default() -> BuiltDataFrame {
+pub fn bounds_skip_no_default() -> DataFrame {
     skip_no_default_rows().into_dataframe().unwrap()
 }
 
@@ -188,7 +188,7 @@ pub fn bounds_skip_no_default() -> BuiltDataFrame {
 /// the sequential fill. Same frame as `bounds_skip_no_default()`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn bounds_skip_no_default_par() -> BuiltDataFrame {
+pub fn bounds_skip_no_default_par() -> DataFrame {
     skip_no_default_rows().into_dataframe_par().unwrap()
 }
 
@@ -196,7 +196,7 @@ pub fn bounds_skip_no_default_par() -> BuiltDataFrame {
 /// Expected columns: `id`, `pair_1`, `pair_2`, `firsts_1`..`firsts_3`,
 /// `rest_1`, `rest_2`.
 #[miniextendr]
-pub fn bounds_moved_elems() -> BuiltDataFrame {
+pub fn bounds_moved_elems() -> DataFrame {
     moved_elems_rows().into_dataframe().unwrap()
 }
 
@@ -205,14 +205,14 @@ pub fn bounds_moved_elems() -> BuiltDataFrame {
 /// frame as `bounds_moved_elems()`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn bounds_moved_elems_par() -> BuiltDataFrame {
+pub fn bounds_moved_elems_par() -> DataFrame {
     moved_elems_rows().into_dataframe_par().unwrap()
 }
 
 /// The enum counterpart of `bounds_moved_elems()`.
 /// Expected columns: `kind`, `id`, `pair_1`, `pair_2`, `vals_1`, `vals_2`.
 #[miniextendr]
-pub fn bounds_moved_event() -> BuiltDataFrame {
+pub fn bounds_moved_event() -> DataFrame {
     moved_event_rows().into_dataframe().unwrap()
 }
 
@@ -220,7 +220,7 @@ pub fn bounds_moved_event() -> BuiltDataFrame {
 /// this is the parallel fill. Same frame as `bounds_moved_event()`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn bounds_moved_event_par() -> BuiltDataFrame {
+pub fn bounds_moved_event_par() -> DataFrame {
     moved_event_rows().into_dataframe_par().unwrap()
 }
 

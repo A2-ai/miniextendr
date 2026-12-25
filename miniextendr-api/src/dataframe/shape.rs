@@ -12,7 +12,7 @@
 //! The type lives here rather than under `serde` because the derive split is
 //! not serde-gated.
 
-use super::BuiltDataFrame;
+use super::DataFrame;
 use crate::into_r::IntoR;
 use crate::{NamedListBuilder, Preserved, SEXP};
 
@@ -30,7 +30,7 @@ use crate::{NamedListBuilder, Preserved, SEXP};
 /// # GC discipline (rooted by construction, #1265, #1750)
 ///
 /// Every frame inside the shape is an owned, GC-rooted
-/// [`BuiltDataFrame`], and the
+/// [`DataFrame`], and the
 /// [`SplitResults::None`] sentinel carries its own [`Preserved`]
 /// root — so holding a `DataFrameShape` across R allocations is safe by
 /// construction; there is no convert-immediately contract. The
@@ -47,7 +47,7 @@ pub enum DataFrameShape {
     ///   `SplitShape::Collated`.
     /// - serde `result_to_dataframe` under `ResultShape::Auto` when every row
     ///   is `Ok`, and always under `ResultShape::Collated`.
-    Bare(BuiltDataFrame),
+    Bare(DataFrame),
 
     /// `list(results = <df | sentinel>, error = df)`.
     ///
@@ -58,7 +58,7 @@ pub enum DataFrameShape {
         /// The Ok partition.
         results: SplitResults,
         /// The error partition (always present, possibly zero-row).
-        error: BuiltDataFrame,
+        error: DataFrame,
     },
 
     /// `list(VariantA = df, VariantB = df, …)`.
@@ -71,7 +71,7 @@ pub enum DataFrameShape {
     /// - serde `vec_to_dataframe_split` under `SplitShape::PerVariantList` /
     ///   `SplitShape::PerVariantListWithTag` when the input contains more
     ///   than one variant. Order matches first-seen order in the input slice.
-    PerVariantList(Vec<(String, BuiltDataFrame)>),
+    PerVariantList(Vec<(String, DataFrame)>),
 }
 
 /// Result partition for [`DataFrameShape::Split`].
@@ -81,11 +81,11 @@ pub enum DataFrameShape {
 /// zero-row data.frame.
 pub enum SplitResults {
     /// At least one `Ok` row — partition has a concrete data.frame.
-    Some(BuiltDataFrame),
+    Some(DataFrame),
     /// No `Ok` rows — sentinel value supplied by the caller via
     /// `empty_ok_sentinel`, GC-rooted by its [`Preserved`] handle. The
     /// sentinel is an arbitrary R value (`NULL`, `NA`, `FALSE`, a zero-row
-    /// data.frame, …), so it cannot ride in a [`BuiltDataFrame`].
+    /// data.frame, …), so it cannot ride in a [`DataFrame`].
     ///
     /// The handle is consumed by the [`IntoR`] impl on
     /// [`DataFrameShape`]; until then its own root keeps the sentinel

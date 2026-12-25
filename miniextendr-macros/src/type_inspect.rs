@@ -1323,7 +1323,7 @@ pub(crate) fn r_value_noun(ty: &syn::Type) -> String {
                 .segments
                 .last()
                 .and_then(|seg| match seg.ident.to_string().as_str() {
-                    "DataFrame" | "BuiltDataFrame" => Some("a data frame"),
+                    "DataFrame" => Some("a data frame"),
                     "List" | "ListMut" | "NamedList" | "HashMap" | "BTreeMap" => Some("a list"),
                     "String" | "str" | "char" | "PathBuf" | "Path" => Some("a string"),
                     "f64" | "f32" => Some("a number"),

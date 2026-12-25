@@ -66,7 +66,7 @@ fn optional_frame_null_and_data_frame() {
              class = c('tbl_df', 'tbl', 'data.frame'), note = 'kept')",
         );
         let some = <Option<DataFrame>>::try_from_sexp(input.get()).expect("a data frame converts");
-        let frame = some.expect("a data frame is Some");
+        let frame = some.as_ref().expect("a data frame is Some");
         assert_eq!(frame.as_sexp(), input.get(), "the same object, not a copy");
         assert_eq!((frame.nrow(), frame.ncol()), (3, 2));
         assert_eq!(frame.names().unwrap(), ["id", "v"]);

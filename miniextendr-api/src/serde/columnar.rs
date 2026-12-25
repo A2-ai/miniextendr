@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use super::error::RSerdeError;
 use crate::altrep_traits::NA_REAL;
-use crate::dataframe::{BuiltDataFrame, DataFrameShape, SplitResults};
+use crate::dataframe::{DataFrame, DataFrameShape, SplitResults};
 use crate::{Preserved, SEXP, SEXPTYPE, SexpExt};
 use serde::ser::{self, Serialize};
 
@@ -68,13 +68,13 @@ macro_rules! reject_non_struct {
 }
 
 /// Convert a slice of serializable structs to an R
-/// [`DataFrame`](crate::dataframe::DataFrame) in columnar layout.
+/// [`DataFrame`] in columnar layout.
 ///
 /// Each field of `T` becomes a column (R atomic vector). Nested structs are
 /// recursively flattened into prefixed columns (`parent_child` naming).
 ///
 /// This is the serde column path's `Rust → R` entry point. It produces the same
-/// rooted [`BuiltDataFrame`] the rest of the
+/// rooted [`DataFrame`] the rest of the
 /// unified interface uses (the same type returned by
 /// [`IntoDataFrame`](crate::dataframe::IntoDataFrame)), so the result supports
 /// post-assembly editing — every link of the chain is GC-rooted (#1247):
@@ -106,10 +106,10 @@ macro_rules! reject_non_struct {
 /// first-appearance order, and a nested struct's columns stay together, so a
 /// nested field first seen in a later row joins its parent's block. Map keys
 /// that supply column names must serialize as strings.
-pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSerdeError> {
+pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<DataFrame, RSerdeError> {
     if rows.is_empty() {
         // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
+        return Ok(unsafe { DataFrame::from_built_sexp(zero_column_dataframe(0)) });
     }
 
     let count = dataframe_nrow(rows.len())?;
@@ -165,10 +165,10 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
 
     // Phase 4: Assemble data.frame. `roots` keeps the `ColumnBuffer::Generic`
     // cells rooted while `set_vector_elt` copies them into the parent VECSXP,
-    // and drops only after `adopt_sexp` has rooted the frame.
+    // and drops only after `from_built_sexp` has rooted the frame.
     // SAFETY: R main thread; every column buffer has `nrow` elements.
     let built =
-        unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &columns, count)) };
+        unsafe { DataFrame::from_built_sexp(assemble_dataframe(&schema.fields, &columns, count)) };
     drop(roots);
     Ok(built)
 }
@@ -207,10 +207,7 @@ pub fn vec_to_dataframe<T: Serialize>(rows: &[T]) -> Result<BuiltDataFrame, RSer
 /// let rows = (0..10).map(|i| Row { id: i, name: format!("item_{i}") });
 /// let df = iter_to_dataframe(rows, Some(10))?;
 /// ```
-pub fn iter_to_dataframe<T, I>(
-    iter: I,
-    nrow_hint: Option<usize>,
-) -> Result<BuiltDataFrame, RSerdeError>
+pub fn iter_to_dataframe<T, I>(iter: I, nrow_hint: Option<usize>) -> Result<DataFrame, RSerdeError>
 where
     T: Serialize,
     I: IntoIterator<Item = T>,
@@ -240,7 +237,7 @@ where
 /// 3. **Merge in row order** (main thread). Chunk results come back ordered
 ///    (rayon's [`collect`](rayon::iter::ParallelIterator::collect) on an `IndexedParallelIterator` preserves index order), so
 ///    concatenating each chunk's column buffers reproduces the original row
-///    order exactly. The merged buffers are assembled into a [`DataFrame`](crate::dataframe::DataFrame).
+///    order exactly. The merged buffers are assembled into a [`DataFrame`].
 ///
 /// # Schema scope (homogeneous only)
 ///
@@ -287,7 +284,7 @@ where
 pub fn par_iter_to_dataframe<T, I>(
     iter: I,
     nrow_hint: Option<usize>,
-) -> Result<BuiltDataFrame, RSerdeError>
+) -> Result<DataFrame, RSerdeError>
 where
     // `Sync` (not just `Send`): rows are borrowed across rayon workers via
     // `par_chunks`, so `&T: Send`, i.e. `T: Sync`.
@@ -301,7 +298,7 @@ where
     let Some((schema, merged, nrow)) = par_build_columns(&rows, nrow_hint)? else {
         // Empty input: well-formed 0-row data.frame.
         // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
+        return Ok(unsafe { DataFrame::from_built_sexp(zero_column_dataframe(0)) });
     };
 
     // Assembly allocates SEXPs and must run on the R main thread. The merged
@@ -310,7 +307,7 @@ where
     // allocations.
     // SAFETY: caller invokes this on the R main thread; column lengths all
     // equal `nrow` (each row contributed exactly one element per column).
-    Ok(unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
+    Ok(unsafe { DataFrame::from_built_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
 }
 
 /// Parallel, growing-schema counterpart to [`par_iter_to_dataframe`]: the
@@ -387,7 +384,7 @@ where
 pub fn par_iter_to_dataframe_growing<T, I>(
     iter: I,
     nrow_hint: Option<usize>,
-) -> Result<BuiltDataFrame, RSerdeError>
+) -> Result<DataFrame, RSerdeError>
 where
     // `Sync` (not just `Send`): rows are borrowed across rayon workers via
     // `par_chunks`, so `&T: Send`, i.e. `T: Sync`.
@@ -399,12 +396,12 @@ where
     let rows: Vec<T> = iter.into_iter().collect();
     let Some((schema, merged, nrow)) = par_build_columns_growing(&rows, nrow_hint)? else {
         // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
-        return Ok(unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) });
+        return Ok(unsafe { DataFrame::from_built_sexp(zero_column_dataframe(0)) });
     };
 
     // SAFETY: caller invokes this on the R main thread; column lengths all
     // equal `nrow` (fill pads every union column on every row).
-    Ok(unsafe { BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
+    Ok(unsafe { DataFrame::from_built_sexp(assemble_dataframe(&schema.fields, &merged, nrow)) })
 }
 
 /// Pure-Rust core of [`par_iter_to_dataframe`]: discover the schema, fan the
@@ -969,7 +966,7 @@ impl Default for DispatchNames {
 ///    declared partial schema.
 ///
 /// Call [`finish`](Self::finish) to produce a rooted
-/// [`BuiltDataFrame`].
+/// [`DataFrame`].
 ///
 /// Use [`iter_to_dataframe`] when an iterator suffices; reach for this when
 /// you need explicit control over push points (conditional skipping,
@@ -1304,16 +1301,16 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     ///
     /// An empty builder produces an empty 0-row 0-column data.frame
     /// (matching `vec_to_dataframe(&[])`).
-    pub fn finish(self) -> BuiltDataFrame {
+    pub fn finish(self) -> DataFrame {
         let Some(schema) = self.schema else {
             // SAFETY: `zero_column_dataframe` returns a well-formed 0-row data.frame SEXP.
-            return unsafe { BuiltDataFrame::adopt_sexp(zero_column_dataframe(0)) };
+            return unsafe { DataFrame::from_built_sexp(zero_column_dataframe(0)) };
         };
         // SAFETY: push maintains the same length for every column.
-        // `self.roots` drops with `self`, after `adopt_sexp` has rooted the
+        // `self.roots` drops with `self`, after `from_built_sexp` has rooted the
         // frame that now holds every Generic cell.
         unsafe {
-            BuiltDataFrame::adopt_sexp(assemble_dataframe(&schema.fields, &self.columns, self.nrow))
+            DataFrame::from_built_sexp(assemble_dataframe(&schema.fields, &self.columns, self.nrow))
         }
     }
 }
@@ -3279,35 +3276,26 @@ pub fn vec_to_dataframe_split<T: Serialize>(
             // here because the return shape exposes individual owned frames.
             // Single-variant short-circuit needs to inspect the count below.
             //
-            // Each partition rides in an owned, GC-rooted `BuiltDataFrame`
+            // Each partition rides in an owned, GC-rooted `DataFrame`
             // (#1265): later iterations allocate (vec_to_dataframe,
-            // make_strsxp_repeat, prepend_column), and the handles keep
+            // prepend_column), and the handles keep
             // earlier partitions reachable — no ProtectScope re-rooting
             // dance, and the roots travel with the returned shape instead of
             // releasing when this fn returns.
-            let mut partitions: Vec<(String, BuiltDataFrame)> = Vec::with_capacity(groups.len());
+            let mut partitions: Vec<(String, DataFrame)> = Vec::with_capacity(groups.len());
 
             for (name, indices) in &groups {
                 let nrow = dataframe_nrow(indices.len())?;
                 let is_unit = infos[indices[0]].is_unit;
 
-                let df: BuiltDataFrame = if is_unit {
+                let df: DataFrame = if is_unit {
                     let sexp = zero_column_dataframe(nrow);
                     // SAFETY: `zero_column_dataframe` returns a well-formed,
-                    // freshly-built data.frame SEXP; rooting is immediate (no
-                    // allocation before `R_PreserveObject`).
-                    unsafe { BuiltDataFrame::adopt_sexp(sexp) }
-                } else if tag_field.is_some() {
+                    // freshly-built data.frame SEXP; rooting is immediate.
+                    unsafe { DataFrame::from_built_sexp(sexp) }
+                } else if let Some(tf) = tag_field {
                     let refs: Vec<&T> = indices.iter().map(|&i| &rows[i]).collect();
-                    let built = vec_to_dataframe(&refs)?;
-                    if let Some(tf) = tag_field {
-                        // `drop` (the inherent `BuiltDataFrame` forward, #1247)
-                        // consumes `built` and returns a rooted handle for the
-                        // edited frame.
-                        built.drop(tf)
-                    } else {
-                        built
-                    }
+                    vec_to_dataframe(&refs)?.drop(tf)
                 } else {
                     let wrapped: Vec<VariantPayload<&T>> =
                         indices.iter().map(|&i| VariantPayload(&rows[i])).collect();
@@ -3315,16 +3303,15 @@ pub fn vec_to_dataframe_split<T: Serialize>(
                 };
 
                 let df = if let Some(col_name) = tag_column.as_deref() {
-                    // SAFETY: R main thread. `make_strsxp_repeat` returns an
-                    // unprotected STRSXP; protect across `prepend_column`'s
-                    // internal allocations (drop → alloc_list → alloc_strsxp).
-                    let tag_protect =
-                        unsafe { crate::OwnedProtect::new(make_strsxp_repeat(name, nrow)) };
-                    // `prepend_column` (the inherent forward, #1247) consumes
-                    // `df` — whose root keeps the input frame reachable
-                    // throughout the edit — and returns a rooted handle for
-                    // the tagged frame. `tag_protect` drops right after.
-                    df.prepend_column(col_name, *tag_protect)
+                    // SAFETY: the tag vector stays rooted as the one shared
+                    // CHARSXP is interned, then enters the new frame directly.
+                    let len = isize::try_from(nrow).expect("R row count fits isize");
+                    let tag = unsafe { crate::OwnedProtect::new(SEXP::alloc_strsxp(len)) };
+                    let label = SEXP::charsxp(name);
+                    for i in 0..len {
+                        tag.set_string_elt(i, label);
+                    }
+                    df.prepend_column(col_name, *tag)
                 } else {
                     df
                 };
@@ -3345,32 +3332,6 @@ pub fn vec_to_dataframe_split<T: Serialize>(
     }
 }
 
-/// Allocate a STRSXP of length `n` filled with `value`.
-///
-/// # Safety
-///
-/// Must be called from the R main thread.
-unsafe fn make_strsxp_repeat(value: &str, n: i32) -> SEXP {
-    unsafe {
-        let n_r = n as isize;
-        // Protect the freshly-allocated STRSXP across `SEXP::charsxp`
-        // (Rf_mkCharLenCE) — which can trigger GC under gctorture. The
-        // OwnedProtect guard drops (UNPROTECT(1)) on return.
-        let guard = crate::OwnedProtect::new(SEXP::alloc(SEXPTYPE::STRSXP, n_r));
-        let sexp = guard.get();
-        // Allocate the CHARSXP exactly once, then reuse it for every slot.
-        // Preserve the R_BlankString short-circuit for the empty string.
-        let charsxp = if value.is_empty() {
-            SEXP::blank_string()
-        } else {
-            SEXP::charsxp(value)
-        };
-        for i in 0..n_r {
-            sexp.set_string_elt(i, charsxp);
-        }
-        sexp
-    }
-}
 // endregion
 // endregion
 
@@ -3823,7 +3784,7 @@ impl<M: ser::SerializeMap> ser::SerializeTupleVariant for ForwardingMapEmitter<'
 pub fn vec_to_dataframe_flatten_enums<T: Serialize>(
     rows: &[T],
     flatten_enum_fields: &[&str],
-) -> Result<BuiltDataFrame, RSerdeError> {
+) -> Result<DataFrame, RSerdeError> {
     vec_to_dataframe_flatten_enums_with_tags(rows, flatten_enum_fields, &[])
 }
 
@@ -3852,7 +3813,7 @@ pub fn vec_to_dataframe_flatten_enums_with_tags<T: Serialize>(
     rows: &[T],
     flatten_enum_fields: &[&str],
     tags: &[(&str, &str)],
-) -> Result<BuiltDataFrame, RSerdeError> {
+) -> Result<DataFrame, RSerdeError> {
     dataframe_nrow(rows.len())?;
     let wrapped: Vec<FlattenEnumFieldsRow<'_, T>> = rows
         .iter()
@@ -4228,7 +4189,7 @@ fn flatten_enum_field<M: ser::SerializeMap, V: ?Sized + Serialize>(
 pub fn map_to_dataframe<K, V>(
     map: &std::collections::BTreeMap<K, V>,
     key_column: &str,
-) -> Result<BuiltDataFrame, RSerdeError>
+) -> Result<DataFrame, RSerdeError>
 where
     K: Serialize,
     V: Serialize,
@@ -4259,7 +4220,7 @@ where
 pub fn hashmap_to_dataframe<K, V>(
     map: &std::collections::HashMap<K, V>,
     key_column: &str,
-) -> Result<BuiltDataFrame, RSerdeError>
+) -> Result<DataFrame, RSerdeError>
 where
     K: Serialize + Ord,
     V: Serialize,
@@ -4351,7 +4312,7 @@ pub enum ResultShape<S> {
 ///
 /// The returned [`DataFrameShape`] is rooted by construction (#1265):
 /// every partition rides in an owned, GC-rooted
-/// [`BuiltDataFrame`] handle and the
+/// [`DataFrame`] handle and the
 /// empty-`Ok` sentinel carries its own [`Preserved`] root, so the
 /// shape is safe to hold across R allocations. The [`crate::IntoR`]
 /// conversion consumes the handles.

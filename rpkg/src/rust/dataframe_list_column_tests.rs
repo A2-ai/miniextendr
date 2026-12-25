@@ -6,7 +6,7 @@
 //! vector when every value fits, otherwise a double vector (decided per row);
 //! `#[miniextendr(strict)]` returns take the checked path instead.
 
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, IntoList, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, IntoList, miniextendr};
 
 /// Larger than `i32::MAX`, exact as a double.
 const BIG_START: usize = 3_000_000_000;
@@ -23,7 +23,7 @@ struct ListColumnMaybeStartsRow {
     starts: Option<Vec<usize>>,
 }
 
-fn starts_rows(rows: Vec<Vec<usize>>) -> BuiltDataFrame {
+fn starts_rows(rows: Vec<Vec<usize>>) -> DataFrame {
     rows.into_iter()
         .map(|starts| ListColumnStartsRow { starts })
         .collect::<Vec<_>>()
@@ -33,19 +33,19 @@ fn starts_rows(rows: Vec<Vec<usize>>) -> BuiltDataFrame {
 
 /// Data frame with one list column of start IDs; rows 2 and 4 have none.
 #[miniextendr]
-pub fn list_column_starts_df() -> BuiltDataFrame {
+pub fn list_column_starts_df() -> DataFrame {
     starts_rows(vec![vec![1, 5, 9], vec![], vec![42], vec![]])
 }
 
 /// Data frame whose second row holds a start ID past `i32::MAX`.
 #[miniextendr]
-pub fn list_column_starts_wide_df() -> BuiltDataFrame {
+pub fn list_column_starts_wide_df() -> DataFrame {
     starts_rows(vec![vec![1, 2], vec![BIG_START, 7], vec![]])
 }
 
 /// Data frame with an optional list column: `None` rows are `NULL` cells.
 #[miniextendr]
-pub fn list_column_maybe_starts_df() -> BuiltDataFrame {
+pub fn list_column_maybe_starts_df() -> DataFrame {
     vec![
         ListColumnMaybeStartsRow {
             starts: Some(vec![3, 4]),
@@ -73,7 +73,7 @@ enum ListColumnStartsEvent {
 
 /// Enum data frame: the `Miss` rows have `NULL` list cells.
 #[miniextendr]
-pub fn list_column_starts_event_df() -> BuiltDataFrame {
+pub fn list_column_starts_event_df() -> DataFrame {
     vec![
         ListColumnStartsEvent::Hit {
             starts: vec![1, BIG_START],

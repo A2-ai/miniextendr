@@ -795,7 +795,7 @@ keeps every value and its name, repeated or not.
 
 ### Data Frames
 
-Accept a validated `DataFrame` view and use its typed column accessors:
+Accept a rooted `DataFrame` and use its typed column accessors:
 
 ```rust
 #[miniextendr]
@@ -806,9 +806,8 @@ pub fn get_column(df: DataFrame, name: &str) -> Result<Vec<f64>, String> {
 }
 ```
 
-Rust-side constructors return `BuiltDataFrame`, a rooted owner that dereferences
-to `DataFrame` and implements `IntoR`. See [Data Frames](DATAFRAME.md) for the
-view/handle split and conversion traits.
+Rust-side constructors return the same rooted `DataFrame` type. See
+[Data Frames](DATAFRAME.md) for the ownership and conversion traits.
 
 ### Dynamic R-native values (`RValue`)
 

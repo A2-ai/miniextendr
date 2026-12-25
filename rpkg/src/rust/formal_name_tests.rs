@@ -9,7 +9,7 @@
 //! a test can tell that none of them reaches the R side.
 
 use miniextendr_api::{
-    BuiltDataFrame, DataFrameRow, IntoDataFrame, List, MatchArg, Missing, miniextendr,
+    DataFrame, DataFrameRow, IntoDataFrame, List, MatchArg, Missing, miniextendr,
 };
 
 // region: S3 methods of base generics with dotted arguments
@@ -35,7 +35,7 @@ pub fn as_data_frame_mx_formal_fit(
     #[miniextendr(r_name = "row.names", default = "NULL")] fml_row_names: Option<String>,
     #[miniextendr(r_name = "optional", default = "FALSE")] fml_optional: bool,
     _dots: ...
-) -> BuiltDataFrame {
+) -> DataFrame {
     let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
     vec![MxFormalRow {
         estimate,

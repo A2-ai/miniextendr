@@ -957,7 +957,7 @@ impl RCall {
     ///
     /// A result that `T` can't read is an `Err` too: a `simpleError`
     /// whose message is the conversion's, with no call. A `T` that only
-    /// views the value (`SEXP`, `List`, `DataFrame`) comes back unrooted, as
+    /// views the value (`SEXP`, `List`) comes back unrooted, as
     /// from [`eval`](Self::eval); read into an owned type (`Vec<T>`,
     /// `String`, a struct) or protect it.
     ///

@@ -1976,6 +1976,21 @@ fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
     r_test_utils::with_r_thread(|| {
         let signed_limit = 2.0_f64.powi(63);
         let unsigned_limit = 2.0_f64.powi(64);
+        let frame = vec_to_dataframe(&[
+            Row {
+                value: signed_limit,
+            },
+            Row { value: 1.0 },
+            Row {
+                value: signed_limit,
+            },
+        ])
+        .unwrap();
+        let error = dataframe_to_vec::<Row<i64>>(frame.as_sexp()).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "row 1: overflow converting f64 to i64; row 3: overflow converting f64 to i64"
+        );
         for result in read::<i64>(signed_limit) {
             assert!(
                 matches!(

@@ -125,7 +125,7 @@ fn read_partition<T: DeserializeOwned>(
         });
     }
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let column_names: std::rc::Rc<[String]> = view.names().map_err(RSerdeError::not_text)?.into();
+    let column_names = view.names().map_err(RSerdeError::not_text)?;
     if let Some(column) = column
         && !view.contains_column(column)
     {
@@ -136,7 +136,7 @@ fn read_partition<T: DeserializeOwned>(
     let cfg = EnumReadConfig::default();
     read_rows(view.nrow(), rows, |row| {
         if let Some(column) = column {
-            let tag = read_tag_variant(view, row, column)?;
+            let tag = read_tag_variant(&view, &column_names, row, column)?;
             if let Some(expected) = &name {
                 if *expected != tag {
                     return Err(RSerdeError::Message(format!(
@@ -150,7 +150,7 @@ fn read_partition<T: DeserializeOwned>(
         T::deserialize(EnumAccessDeserializer::new(DfEnumAccess {
             view: &view,
             row,
-            column_names: column_names.clone(),
+            column_names: &column_names,
             cfg: cfg.clone(),
             variant: name.clone().expect("a partition has a name or a tag"),
             payload_prefix: String::new(),
@@ -158,7 +158,7 @@ fn read_partition<T: DeserializeOwned>(
     })
 }
 
-fn read_rows<T>(
+pub(super) fn read_rows<T>(
     nrow: usize,
     rows: &mut Vec<T>,
     mut read: impl FnMut(usize) -> Result<T, RSerdeError>,
@@ -194,8 +194,15 @@ fn read_result_partition<T: DeserializeOwned, U>(
     }
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
     let cfg = EnumReadConfig::default();
+    let column_names = view.names().map_err(RSerdeError::not_text)?;
     read_rows(view.nrow(), rows, |row| {
-        T::deserialize(RowDeserializer::new(&view, row, cfg.clone())).map(&wrap)
+        T::deserialize(RowDeserializer {
+            view: &view,
+            row,
+            column_names: &column_names,
+            cfg: cfg.clone(),
+        })
+        .map(&wrap)
     })
 }
 

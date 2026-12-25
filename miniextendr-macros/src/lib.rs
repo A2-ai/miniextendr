@@ -602,7 +602,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
 ///     #[miniextendr(default = "FALSE")] optional: bool,
 ///     _dots: ...
-/// ) -> BuiltDataFrame { /* ... */ }
+/// ) -> DataFrame { /* ... */ }
 /// // as.data.frame.fit <- function(x, row.names = NULL, optional = FALSE, ...)
 ///
 /// #[miniextendr(r6)]
@@ -3505,14 +3505,14 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
 ///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
-///   for a slice. Both return `Result<BuiltDataFrame, DataFrameError>`. The
+///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
 /// - **Rows → R `data.frame`**: `rows.into_dataframe()?` (owned, GC-rooted
-///   `BuiltDataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
+///   `DataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
 ///   parallel variant `rows.into_dataframe_par()?`. From the `IntoDataFrame` /
 ///   `AsDataFrameExt` traits (both re-exported from `miniextendr_api::prelude`).
-/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(df)?` (parallel:
-///   `Vec::<Row>::from_dataframe_par(df)?`), from the `FromDataFrame` trait — or
+/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
+///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
 ///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.
 /// - **Rows ↔ the pure-Rust columnar companion** (`<Row>DataFrame`, `Vec`-columns,
 ///   no R involved): the `ColumnarFrame` trait (in the prelude) —

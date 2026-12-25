@@ -1025,8 +1025,8 @@ fn contains_unrooted_r_view(ty: &syn::Type) -> bool {
                 return false;
             };
             match segment.ident.to_string().as_str() {
-                "SEXP" | "List" | "ListMut" | "NamedList" | "DataFrame" | "StrVec" | "RCow"
-                | "Factor" | "FactorMut" => true,
+                "SEXP" | "List" | "ListMut" | "NamedList" | "StrVec" | "RCow" | "Factor"
+                | "FactorMut" => true,
                 "Option" | "Nullable" | "Result" | "Vec" | "VecDeque" | "LinkedList"
                 | "BinaryHeap" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "Box" | "Rc"
                 | "Arc" | "Cow" | "Cell" | "RefCell" | "Mutex" | "RwLock" | "OnceCell"

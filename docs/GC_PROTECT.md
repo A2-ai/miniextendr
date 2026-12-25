@@ -441,9 +441,10 @@ let n = fit.data.len();
 ```
 
 A struct holding a `Preserved` can live in an `ExternalPtr`; R's finalizer
-then drops it and releases the root. `BuiltDataFrame`, `BuiltList`,
+then drops it and releases the root. `BuiltList`,
 `NamedListBuilder`, `REvalError`, `LazyDots` and the `DataFrameShape`
-sentinel each hold one.
+sentinel each hold one. `DataFrame` shares a pool slot through `RObject`
+instead, so cloning and grouping add no precious-list entries.
 
 Cost is the precious-list figure in the [Performance](#performance)
 comparison above: each preserve allocates one CONSXP, and `R_ReleaseObject`

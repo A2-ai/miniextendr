@@ -110,7 +110,7 @@ or an integer vector`) and `Option<Vec<Option<bool>>>` reads it as
 | Rust Type | On NULL | Otherwise | On failure |
 |-----------|---------|-----------|------------|
 | `Option<Vec<T>>`, `Option<HashMap<String, V>>`, `Option<BTreeMap<String, V>>`, `Option<HashSet<T>>`, `Option<BTreeSet<T>>` | `None` | `Some(..)` of the inner conversion | The inner error |
-| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a view of the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
+| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a rooted handle to the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
 | `Option<Either<L, R>>` (feature `either`) | `None`, before either arm is tried | `Some(Either)`: `L` first, then `R`, exactly as `Either<L, R>` | `Either`'s error, both arms' reasons: `'x' must be NULL or a single double or a single string: got integer` |
 
 Neither `DataFrame` nor `Either` has an R-side type check, so neither optional

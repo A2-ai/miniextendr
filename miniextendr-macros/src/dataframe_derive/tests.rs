@@ -59,7 +59,8 @@ fn struct_as_factor_is_one_readable_column() {
     assert!(code.contains("write_factor_column"));
     assert!(code.contains("read_factor_column"));
     assert!(code.contains("push_factor_field"));
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
 /// `Option<T>` uses the nullable `UnitEnumFactor` methods in both directions (#2133).
@@ -567,7 +568,8 @@ fn optional_struct_uses_the_inner_schema_and_nullable_companion() {
     );
     assert!(code.contains("scatter_column"));
     assert!(code.contains("read_optional_rows"));
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
 /// #484: map and collection wrappers still need an explicit list-column.
@@ -961,8 +963,9 @@ fn struct_flatten_par_delegates_to_sequential() {
     });
     assert!(code.contains("fn try_from_dataframe"));
     assert!(code.contains("fn try_from_dataframe_par"));
-    // The `_par` body delegates rather than running its own `into_par_iter`.
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    // Inherit the sequential fallback, without a second SEXP conversion.
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
 /// Tagged enum companion (#807/#816): enums now get full readers too, including

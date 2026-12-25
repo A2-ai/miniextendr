@@ -7,7 +7,7 @@
 //! buffers + the prefixed map emission) automatically.
 
 use crate::serde::{Deserialize, Serialize};
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame};
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::miniextendr;
 use miniextendr_api::serde::{dataframe_to_vec, vec_to_dataframe_flatten_enums};
 
@@ -61,7 +61,7 @@ struct MaybeRow {
 /// `action_variant` + the union of `action_file` / `action_weight` /
 /// `action_path`. Rows mix the `Add` and `Init` variants so NA-fill applies.
 #[miniextendr]
-pub fn flatten_enum_field_fixture() -> BuiltDataFrame {
+pub fn flatten_enum_field_fixture() -> DataFrame {
     let rows = vec![
         AuditRow {
             id: 1,
@@ -92,7 +92,7 @@ pub fn flatten_enum_field_fixture() -> BuiltDataFrame {
 
 /// Unit variant mixed with a data variant: the unit row's payload column is NA.
 #[miniextendr]
-pub fn flatten_enum_unit_variant_fixture() -> BuiltDataFrame {
+pub fn flatten_enum_unit_variant_fixture() -> DataFrame {
     let rows = vec![
         LifecycleRow {
             id: 1,
@@ -108,7 +108,7 @@ pub fn flatten_enum_unit_variant_fixture() -> BuiltDataFrame {
 
 /// `Option<Enum>` with a `None` row: tag + payload columns are NA for it.
 #[miniextendr]
-pub fn flatten_enum_option_none_fixture() -> BuiltDataFrame {
+pub fn flatten_enum_option_none_fixture() -> DataFrame {
     let rows = vec![
         MaybeRow {
             id: 1,
@@ -133,7 +133,7 @@ pub fn flatten_enum_option_none_fixture() -> BuiltDataFrame {
 /// @param df A data.frame in `flatten_enum_field_fixture()`'s shape (`id`,
 ///   `user`, `action_variant`, `action_file`, `action_weight`, `action_path`).
 #[miniextendr]
-pub fn flatten_enum_field_roundtrip(df: DataFrame) -> BuiltDataFrame {
+pub fn flatten_enum_field_roundtrip(df: DataFrame) -> DataFrame {
     let rows: Vec<AuditRow> =
         dataframe_to_vec(df.as_sexp()).expect("read flattened enum data.frame back to Vec<T>");
     vec_to_dataframe_flatten_enums(&rows, &["action"]).expect("re-flatten enum field")
