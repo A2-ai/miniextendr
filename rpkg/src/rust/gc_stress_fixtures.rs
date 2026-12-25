@@ -66,7 +66,10 @@ pub fn gc_stress_rarray_column() {
     let named = crate::rarray_tests::rarray_lazy_grid().unwrap();
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(named.get([1, 2]).unwrap(), 6);
-    assert!(unsafe { named.get_colnames() }.is_some());
+    let labels = named.axis_names(1).unwrap().unwrap();
+    drop(named);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(labels.get(2).unwrap().as_deref(), Some("c"));
     let source = crate::rarray_tests::rarray_region_matrix(false, false);
     let matrix = RMatrix::<f64>::try_from_sexp(source.as_sexp()).unwrap();
     drop(source);

@@ -118,8 +118,8 @@ test_that("RMatrix attribute getters return both dimname axes", {
   ))
 
   expect_false(miniextendr:::rarray_matrix_has_buffer(m))
-  expect_identical(miniextendr:::rarray_matrix_rownames(m), rownames(m))
-  expect_identical(miniextendr:::rarray_matrix_colnames(m), colnames(m))
+  expect_identical(miniextendr:::rarray_axis_names(m, 0L), rownames(m))
+  expect_identical(miniextendr:::rarray_axis_names(m, 1L), colnames(m))
   expect_false(miniextendr:::rarray_matrix_has_buffer(m))
 })
 
@@ -129,24 +129,27 @@ test_that("List attribute getters return both dimname axes", {
     c("col-a", "col-b", "col-c")
   ))
 
-  expect_identical(miniextendr:::list_matrix_rownames(m), rownames(m))
-  expect_identical(miniextendr:::list_matrix_colnames(m), colnames(m))
+  expect_identical(miniextendr:::list_axis_names(m, 0L), rownames(m))
+  expect_identical(miniextendr:::list_axis_names(m, 1L), colnames(m))
 })
 
-test_that("row-name getters report absent row names", {
-  numeric_matrix <- matrix(
-    as.double(1:6),
-    nrow = 2L,
-    dimnames = list(NULL, c("col-a", "col-b", "col-c"))
-  )
-  list_matrix <- matrix(
-    as.list(1:6),
-    nrow = 2L,
-    dimnames = list(NULL, c("col-a", "col-b", "col-c"))
-  )
+test_that("axis labels distinguish absent axes, missing strings and empty strings", {
+  labels <- c(NA_character_, "", "γ")
+  m <- matrix(as.double(1:6), nrow = 2L, dimnames = list(NULL, labels))
+  expect_null(miniextendr:::rarray_axis_names(m, 0L))
+  result <- miniextendr:::rarray_axis_names(m, 1L)
+  result[2] <- "changed"
+  expect_identical(colnames(m), labels)
+  expect_identical(miniextendr:::rarray_axis_names(m, 1L), labels)
+  expect_error(miniextendr:::rarray_axis_names(m, 2L), "axis 2 out of bounds")
 
-  expect_error(miniextendr:::rarray_matrix_rownames(numeric_matrix), "expected row names")
-  expect_error(miniextendr:::list_matrix_rownames(list_matrix), "expected row names")
+  x <- array(as.list(1:6), c(1L, 2L, 3L), dimnames = list(NULL, NULL, labels))
+  expect_null(miniextendr:::list_axis_names(x, 0L))
+  expect_identical(miniextendr:::list_axis_names(x, 2L), labels)
+  one <- array(as.list(1:3), 3L, dimnames = list(labels))
+  expect_identical(miniextendr:::list_axis_names(one, 0L), labels)
+  expect_error(miniextendr:::list_axis_names(one, 1L), "axis 1 out of bounds")
+  expect_identical(miniextendr:::list_axis_names(list(a = 1L), 0L), "a")
 })
 
 test_that("a column keeps the matrix's native type", {

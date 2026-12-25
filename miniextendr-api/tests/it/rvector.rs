@@ -3003,6 +3003,55 @@ fn generated_shapes_validate_before_visiting_and_batch_in_linear_order() {
 }
 
 #[test]
+fn rooted_labels_keep_lazy_axis_and_missing_strings_after_gc() {
+    r_test_utils::with_r_thread(|| {
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let labels = {
+            let calls = reads.clone();
+            let labels = RVector::indexed_fn(10_000, move |i| {
+                calls.set(calls.get() + 1);
+                (i != 1).then(|| format!("label-{i}"))
+            })
+            .unwrap();
+            let cube =
+                miniextendr_api::RArray3D::<i32>::indexed_fn([1, 2, 10_000], |_| unreachable!())
+                    .unwrap();
+            let axes = miniextendr_api::list!(SEXP::nil(), SEXP::nil(), labels.as_sexp());
+            cube.as_sexp().set_dimnames(axes.as_sexp());
+            assert!(cube.axis_names(usize::MAX).is_err());
+            assert!(cube.axis_names(1).unwrap().is_none());
+            cube.axis_names(2).unwrap().unwrap()
+        };
+        unsafe { sys::R_gc() };
+        assert_eq!(reads.get(), 0);
+        assert_eq!(labels.get(9_999).unwrap().as_deref(), Some("label-9999"));
+        assert_eq!(reads.get(), 1);
+        assert!(labels.get(1).unwrap().is_none());
+        assert_eq!(reads.get(), 2);
+    });
+}
+
+#[test]
+fn vector_names_and_rank_one_labels_share_the_original_strings() {
+    use miniextendr_api::RArray1D;
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<i32>::try_from(0..3).unwrap();
+        assert!(x.names().unwrap().is_none());
+        let labels =
+            RVector::from_fn(3, |i| [Some(""), None, Some("β")][i].map(str::to_owned)).unwrap();
+        x.as_sexp().set_names(labels.as_sexp());
+        let a = RArray1D::<i32>::try_from_sexp(x.as_sexp()).unwrap();
+        assert!(a.axis_names(1).is_err());
+        let names = x.names().unwrap().unwrap();
+        let axis = a.axis_names(0).unwrap().unwrap();
+        assert_eq!(names.as_sexp(), axis.as_sexp());
+        assert_eq!(names.get(0).unwrap().as_deref(), Some(""));
+        assert!(names.get(1).unwrap().is_none());
+        assert_eq!(names.get(2).unwrap().as_deref(), Some("β"));
+    });
+}
+
+#[test]
 fn named_outputs_are_arrays_without_copying_storage() {
     use miniextendr_api::{Lazy, RArray3D};
     r_test_utils::with_r_thread(|| unsafe {
@@ -3011,9 +3060,12 @@ fn named_outputs_are_arrays_without_copying_storage() {
             .unwrap();
         sys::R_gc();
         assert_eq!(m.dims(), [2, 3]);
-        assert!(m.get_rownames().is_none());
+        assert!(m.axis_names(0).unwrap().is_none());
         assert_eq!(
-            Vec::<String>::try_from_sexp(m.get_colnames().unwrap()).unwrap(),
+            RVector::<String>::try_from(&m.axis_names(1).unwrap().unwrap())
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
             ["a", "b", "c"]
         );
         assert_eq!(

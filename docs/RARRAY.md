@@ -249,4 +249,24 @@ If an algorithm needs a readable mutable slice during construction, use
 thread. Unlike a generator, the initializer can read any slot, so every slot
 starts as NA (zero for raw). `zeros` fills the shape directly with defaults.
 
-A GC root is not permission to mutate a shared R value. `as_slice_mut`, `column_mut`, `set` and `set_rc` are unsafe: establish exclusive ownership and prevent R reentry and pointer invalidation for the borrow. A cloned handle or an argument borrowed from R is not evidence of exclusivity. Prefer a new result instead. The raw attribute getters (`get_names`, `get_class`, `get_dimnames`, `get_rownames`, `get_colnames`) do not root the returned pointers separately.
+A GC root is not permission to mutate a shared R value. `as_slice_mut`, `column_mut`, `set` and `set_rc` are unsafe: establish exclusive ownership and prevent R reentry and pointer invalidation for the borrow. A cloned handle or an argument borrowed from R is not evidence of exclusivity. Prefer a new result instead. The raw attribute getters (`get_class`, `get_dimnames`) do not root the returned pointers separately.
+
+## Read labels without copying the axis
+
+`matrix.axis_names(0)?` reads row names, `matrix.axis_names(1)?` reads column
+names, and higher ranks use the same zero-based indexing. An invalid axis is an
+error. A valid axis without labels gives `None`. A named axis returns an
+independently rooted `RVector<Option<RString>>`, which can outlive the array.
+A missing string is `None` at its position, distinct from an empty name.
+`List::axis_names` also works on list arrays. For `RVector` use `names()`.
+
+```rust
+use miniextendr_api::{RMatrix, RString, SexpError};
+
+fn row_label(m: &RMatrix<f64>, row: usize) -> Result<Option<RString>, SexpError> {
+    match m.axis_names(0)? {
+        Some(labels) => labels.get(row),
+        None => Ok(None),
+    }
+}
+```

@@ -893,11 +893,6 @@ unsafe extern "C-unwind" {
     /// Returns the modified vector.
     #[doc(alias = "dimnamesgets")]
     pub fn Rf_dimnamesgets(vec: SEXP, val: SEXP) -> SEXP;
-    // Issue #112 cat. 10: kept pub(crate) — 2 callers each in factor.rs/matrix helpers; wrapping adds no value
-    #[doc(alias = "GetRowNames")]
-    pub(crate) fn Rf_GetRowNames(dimnames: SEXP) -> SEXP;
-    #[doc(alias = "GetColNames")]
-    pub(crate) fn Rf_GetColNames(dimnames: SEXP) -> SEXP;
 
     // Environment operations
     /// Raw binding lookup. The caller must handle R exits from active bindings.

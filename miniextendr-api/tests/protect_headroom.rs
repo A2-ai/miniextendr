@@ -999,8 +999,15 @@ fn array_dimnames_have_constant_protect_depth() {
                 .unwrap()
         });
         assert_eq!(matrix.get([4_999, 0]).unwrap(), 4_999);
-        let labels = unsafe { matrix.get_rownames().unwrap() };
-        assert_eq!(Vec::<String>::try_from_sexp(labels).unwrap(), rows);
+        let labels = with_protect_headroom(1_000, || matrix.axis_names(0).unwrap().unwrap());
+        drop(matrix);
+        assert_eq!(
+            miniextendr_api::RVector::<String>::try_from(&labels)
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
+            rows
+        );
     });
 }
 

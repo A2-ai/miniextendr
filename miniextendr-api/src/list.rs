@@ -30,7 +30,7 @@ use crate::from_r::{
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
 use crate::sys::{self};
-use crate::{SEXP, SexpExt};
+use crate::{RString, RVector, SEXP, SexpExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -282,34 +282,14 @@ impl List {
         self.get_attr_opt(SEXP::dimnames_symbol())
     }
 
-    /// Get row names from the `dimnames` attribute.
-    #[inline]
-    pub fn get_rownames(self) -> Option<SEXP> {
-        let dimnames = self.0.get_dimnames();
-        if dimnames.is_nil() {
-            return None;
-        }
-        let rownames = unsafe { sys::Rf_GetRowNames(dimnames) };
-        if rownames.is_nil() {
-            None
-        } else {
-            Some(rownames)
-        }
-    }
-
-    /// Get column names from the `dimnames` attribute.
-    #[inline]
-    pub fn get_colnames(self) -> Option<SEXP> {
-        let dimnames = self.0.get_dimnames();
-        if dimnames.is_nil() {
-            return None;
-        }
-        let colnames = unsafe { sys::Rf_GetColNames(dimnames) };
-        if colnames.is_nil() {
-            None
-        } else {
-            Some(colnames)
-        }
+    /// Root the labels of a zero-based axis as in [`crate::RArray::axis_names`].
+    /// A plain list has one axis, labelled by its names.
+    pub fn axis_names(self, axis: usize) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+        let rank = match self.get_dim() {
+            None => 1,
+            Some(dim) => unsafe { crate::unwind_protect::call_r_callback(|| dim.len())? },
+        };
+        crate::rarray::axis_names(self.0, axis, rank)
     }
 
     /// Get the `levels` attribute if present (for factors).
