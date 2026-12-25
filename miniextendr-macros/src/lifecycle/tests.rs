@@ -34,6 +34,65 @@ fn test_r_prelude_deprecated() {
     assert!(prelude.contains("new_fn()"));
 }
 
+/// lifecycle refuses a `what` or `with` that is no call: both are accepted
+/// with and without their `()`, and never get a second pair.
+#[test]
+fn test_r_prelude_names_are_one_call() {
+    for stage in [
+        LifecycleStage::Experimental,
+        LifecycleStage::Superseded,
+        LifecycleStage::SoftDeprecated,
+        LifecycleStage::Deprecated,
+        LifecycleStage::Defunct,
+    ] {
+        for (what, call) in [
+            ("old_fn", "old_fn()"),
+            ("old_fn()", "old_fn()"),
+            ("old_fn(x)", "old_fn(x)"),
+            ("Person$old", "Person$old()"),
+            ("Person$old()", "Person$old()"),
+        ] {
+            let mut spec = LifecycleSpec::new(stage);
+            spec.what = Some(what.into());
+            let prelude = spec.r_prelude("generated").unwrap();
+            assert!(
+                prelude.contains(&format!("\"{call}\"")),
+                "{what}: {prelude}"
+            );
+        }
+    }
+    for with in ["new_fn", "new_fn()"] {
+        let mut spec = LifecycleSpec::new(LifecycleStage::Deprecated);
+        spec.with = Some(with.into());
+        let prelude = spec.r_prelude("old_fn").unwrap();
+        assert!(
+            prelude.ends_with("\"old_fn()\", \"new_fn()\")"),
+            "{prelude}"
+        );
+    }
+}
+
+/// A generated name that R can't read bare is quoted; the part in front of a
+/// method's `$` stays.
+#[test]
+fn test_r_prelude_quotes_operator_names() {
+    for (name, call) in [
+        ("old.Tally", "old.Tally()"),
+        ("[[.Tally", "`[[.Tally`()"),
+        ("$.Tally", "`$.Tally`()"),
+        ("Tally$old", "Tally$old()"),
+        ("Tally$[[", "Tally$`[[`()"),
+    ] {
+        let prelude = LifecycleSpec::new(LifecycleStage::Deprecated)
+            .r_prelude(name)
+            .unwrap();
+        assert_eq!(
+            prelude,
+            format!("lifecycle::deprecate_warn(\"0.0.0\", \"{call}\")")
+        );
+    }
+}
+
 /// User text lands in R string literals: `\` and `"` are escaped, `\` first.
 #[test]
 fn test_r_prelude_escapes_string_arguments() {

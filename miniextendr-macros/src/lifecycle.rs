@@ -143,10 +143,10 @@ pub struct LifecycleSpec {
     pub stage: LifecycleStage,
     /// Version when the lifecycle change occurred (e.g., "0.4.0").
     pub when: Option<String>,
-    /// What is being deprecated (e.g., "old_fn()" or "old_fn(arg)").
-    /// Auto-inferred from function name if not provided.
+    /// What is being deprecated: `"old_fn"`, `"old_fn()"`, `"old_fn(arg)"` or
+    /// `"Type$method()"`. The item's own name if not provided.
     pub what: Option<String>,
-    /// Replacement to suggest (e.g., "new_fn()").
+    /// Replacement to suggest: `"new_fn"` or `"new_fn()"`.
     pub with: Option<String>,
     /// Additional details message.
     pub details: Option<String>,
@@ -200,23 +200,38 @@ impl LifecycleSpec {
 
         // Every argument is an R string literal built from user text.
         let esc = crate::naming::r_string_escape;
-        let what = esc(self.what.as_deref().unwrap_or(fn_name));
+        // lifecycle reads both names as R code and refuses anything but a
+        // call, so the author may leave the `()` out. A generated name is
+        // quoted where R can't read it bare (`[[.Type`).
+        let call = |name: &str| {
+            let parens = if name.ends_with(')') { "" } else { "()" };
+            format!("{name}{parens}")
+        };
+        let what = esc(&call(&match &self.what {
+            Some(what) => what.clone(),
+            None => match fn_name.rsplit_once('$') {
+                Some((object, method)) if !object.is_empty() => {
+                    format!("{object}${}", crate::naming::r_def_name(method))
+                }
+                _ => crate::naming::r_def_name(fn_name),
+            },
+        }));
 
         match self.stage {
             LifecycleStage::Experimental | LifecycleStage::Superseded => {
                 // lifecycle::signal_stage("experimental", "fn_name()")
-                Some(format!("{}(\"{}\", \"{}()\")", signal_fn, self.stage, what))
+                Some(format!("{}(\"{}\", \"{}\")", signal_fn, self.stage, what))
             }
             LifecycleStage::SoftDeprecated
             | LifecycleStage::Deprecated
             | LifecycleStage::Defunct => {
                 // lifecycle::deprecate_*(when, what, with, details, id)
                 let when = esc(self.when.as_deref().unwrap_or("0.0.0"));
-                let what_arg = format!("\"{}()\"", what);
+                let what_arg = format!("\"{what}\"");
                 let with_arg = self
                     .with
                     .as_ref()
-                    .map(|w| format!(", \"{}\"", esc(w)))
+                    .map(|w| format!(", \"{}\"", esc(&call(w))))
                     .unwrap_or_default();
                 let details_arg = self
                     .details
