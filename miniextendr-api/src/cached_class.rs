@@ -128,7 +128,6 @@ cached_strsxp!(
 
 cached_strsxp!(
     /// Cached `"difftime"` class STRSXP.
-    #[cfg(any(feature = "jiff", feature = "arrow"))]
     fn difftime_class_sexp() = [c"difftime"]
 );
 
@@ -165,8 +164,7 @@ cached_strsxp!(
 );
 
 cached_strsxp!(
-    /// Cached `"secs"` scalar string SEXP for the `units` attribute.
-    #[cfg(any(feature = "jiff", feature = "arrow"))]
+    /// Cached `"secs"` scalar string SEXP for a `difftime`'s `units` attribute.
     fn secs_units_sexp() = [c"secs"]
 );
 
@@ -182,7 +180,6 @@ cached_symbol!(
 
 cached_symbol!(
     /// Cached `units` symbol (the unit of a `difftime`).
-    #[cfg(any(feature = "jiff", feature = "arrow"))]
     pub(crate) fn units_symbol() = c"units"
 );
 
@@ -264,13 +261,11 @@ pub fn set_posixct_tz(sexp: crate::SEXP, iana: &str) {
     }
 }
 
-/// Set class = `"difftime"` and units = `"secs"` on an SEXP.
+/// Set class = `"difftime"` and units = `"secs"` on a REALSXP of seconds.
 ///
-/// # Safety
-///
-/// `sexp` must be a valid, protected REALSXP. Must be called on R's main thread.
-#[cfg(any(feature = "jiff", feature = "arrow"))]
-pub fn set_difftime_secs(sexp: crate::SEXP) {
+/// Must be called on R's main thread. Uses cached attribute values, so nothing
+/// is built after the first call.
+pub(crate) fn set_difftime_secs(sexp: crate::SEXP) {
     use crate::SexpExt as _;
     sexp.set_class(difftime_class_sexp());
     sexp.set_attr(units_symbol(), secs_units_sexp());

@@ -29,6 +29,7 @@
     "serde",
     "serde_json",
     "num-bigint",
+    "num-rational",
     "rust_decimal",
     "ordered-float",
     "uuid",

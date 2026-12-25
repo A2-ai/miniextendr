@@ -269,6 +269,67 @@ fn real_to_json_inf_permissive() {
     assert!(result.is_ok());
     assert!(RJsonValueOps::is_null(&result.unwrap()));
 }
+
+/// The first magnitude at which a double stands for more than one integer:
+/// 2^53 + 1 rounds to it.
+const TWO_53: f64 = 9_007_199_254_740_992.0;
+
+#[test]
+fn whole_doubles_become_integers_only_when_exact() {
+    let integer = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    for (value, expected) in [
+        (0.0, 0_i64),
+        (5.0, 5),
+        (-5.0, -5),
+        (3e9, 3_000_000_000),
+        (TWO_53 - 1.0, 9_007_199_254_740_991),
+        (1.0 - TWO_53, -9_007_199_254_740_991),
+    ] {
+        let json = real_to_json(value, &integer).unwrap();
+        assert_eq!(json, serde_json::json!(expected), "{value}");
+        // As unsigned too, unless negative.
+        assert_eq!(json.as_u64(), u64::try_from(expected).ok(), "{value}");
+        let json = real_to_json(value, &JsonOptions::new()).unwrap();
+        assert!(json.is_f64(), "{value}");
+    }
+    for value in [
+        -0.0,
+        0.5,
+        -2.5,
+        f64::MIN_POSITIVE,
+        TWO_53,
+        -TWO_53,
+        1e300,
+        f64::MAX,
+    ] {
+        let json = real_to_json(value, &integer).unwrap();
+        assert!(json.is_f64(), "{value}: {json}");
+        let back = json.as_f64().unwrap();
+        assert_eq!(back.to_bits(), value.to_bits(), "{value}");
+    }
+}
+
+/// The option changes finite whole numbers only.
+#[test]
+fn whole_numbers_leave_missing_and_special_values_to_their_options() {
+    let opts = JsonOptions::strict().whole_number(WholeNumberHandling::Integer);
+    for value in [crate::altrep_traits::NA_REAL, f64::NAN, f64::INFINITY] {
+        assert!(real_to_json(value, &opts).is_err(), "{value}");
+    }
+}
+
+/// The presets keep doubles as floats.
+#[test]
+fn presets_write_floats() {
+    for opts in [
+        JsonOptions::new(),
+        JsonOptions::strict(),
+        JsonOptions::permissive(),
+    ] {
+        assert!(matches!(opts.whole_number, WholeNumberHandling::Float));
+        assert_eq!(real_to_json(5.0, &opts).unwrap().to_string(), "5.0");
+    }
+}
 // endregion
 
 // region: NA_integer_ exclusion

@@ -2034,6 +2034,7 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "num-integer",
+ "num-rational",
  "num-traits",
  "ordered-float",
  "rand 0.10.1",

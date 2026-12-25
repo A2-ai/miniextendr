@@ -14,6 +14,7 @@ This guide documents how miniextendr converts between R and Rust types, includin
 | `character` (length 1) | `String`, `&str` | NA → `""` (lossy); use `Option` to preserve NA |
 | `raw` (length 1) | `u8` | No NA in raw |
 | `complex` (length 1) | `Rcomplex` | Has real/imag NA |
+| `difftime` (length 1) | `std::time::Duration` | Read in its `units`, returned in seconds. NA and negative values → error; use `Option` for NA |
 
 A plain `i32` parameter accepts `7L`. It rejects `TRUE`, `NA_integer_` and a factor, ordered factors included. Every native scalar (`i32`, `f64`, `bool` / `RLogical`, `u8`, `Rcomplex`) reads its one value through R's element accessor (`INTEGER_ELT`, `REAL_ELT`, ...), so an ALTREP class that supplies elements but no data pointer converts too.
 
@@ -26,6 +27,7 @@ A plain `i32` parameter accepts `7L`. It rejects `TRUE`, `NA_integer_` and a fac
 | `logical` | `Vec<bool>` | NA → error; use `Vec<Option<bool>>` to preserve it |
 | `character` | `Vec<String>` | NA → `""` (lossy); use `Vec<Option<String>>` to preserve it |
 | `raw` | `Vec<u8>`, `&[u8]` | No NA |
+| `difftime` | `Vec<std::time::Duration>` | NA → error; use `Vec<Option<Duration>>` to preserve it |
 | `list` | Various | See Lists and Collections sections |
 
 No integer conversion reads a factor, whose values are level codes. `i32`,
@@ -38,11 +40,71 @@ such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
-an intermediate Rust allocation. This includes native values, smart integers
-(`i64`, `u64`, `isize`, `usize`, `u32`), coerced numbers, `String`, `&str`,
-`bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
+an intermediate `Vec<T>`. This includes native values, smart integers
+(`i64`, `u64`, `isize`, `usize`, `u32`), 128-bit integers, coerced numbers,
+`String`, `&str`, `bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
 for `N = 0`; they do not add a `dim` attribute. Direct `IntoR` conversion of
 `Option<[T; N]>` maps `None` to `NULL` and `Some` through the array conversion.
+
+### Durations
+
+A `difftime` stores a number and its unit. `std::time::Duration` converts to
+and from it without a Cargo feature, in every shape: `Duration`,
+`Option<Duration>`, `Vec<Duration>`, `Vec<Option<Duration>>`, `Box<[Duration]>`
+and `[Duration; N]`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+use std::time::Duration;
+
+#[miniextendr]
+pub fn time_left(budget: Duration, used: Vec<Duration>) -> Option<Duration> {
+    budget.checked_sub(used.iter().sum())
+}
+```
+
+```r
+time_left(as.difftime(1, units = "hours"), as.difftime(c(10, 20), units = "mins"))
+#> Time difference of 1800 secs
+time_left(as.difftime(5, units = "mins"), as.difftime(1, units = "hours"))
+#> Time difference of NA secs
+time_left(as.difftime(-5, units = "mins"), 0)
+#> Error: 'budget' must be a single difftime or number: difftime must not be negative, got -300 seconds
+```
+
+A number without a class counts seconds, and an object of another class (a
+`Date`, say) is refused. `time::Duration` and `jiff::SignedDuration` convert the
+same way under their features and hold negative values too. See
+[Durations](CONVERSION_MATRIX.md#durations-difftime) in the conversion matrix.
+
+### 128-Bit Integers
+
+`i128` and `u128` convert as decimal text, since no R type holds them. A
+returned value is always `character`, even one an R integer could hold.
+An argument takes that text, or whole numbers in an integer or double vector:
+
+```rust
+#[miniextendr]
+pub fn next_id(id: u128) -> u128 { id + 1 }
+```
+
+```r
+next_id("18446744073709551615")
+#> [1] "18446744073709551616"
+next_id(41)
+#> [1] "42"
+next_id("-1")
+# Error: 'id' must be a single non-negative whole number or integer string:
+#   invalid non-negative integer: invalid digit found in string
+```
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` work both ways,
+with `None` as `NA_character_`. A fraction, a value outside the type's range,
+empty or other text, and logical or raw input are errors; a vector's error
+lists every failing element. A number above 2^53 may already have been rounded
+when R read it, so write it as text. `#[derive(DataFrameRow)]` stores such a
+field as a character column.
 
 ### Nested Collection Types
 
@@ -78,6 +140,7 @@ Use `Option<T>` to handle NA safely on both input and output.
 | `character` | `Option<String>` | `None` | `None` | `NA_character_` |
 | `character` | `Option<&str>` | `None` | `None` | `NA_character_` |
 | `character` | `Option<Cow<str>>` | `None` | `None` | `NA_character_` |
+| `difftime` | `Option<std::time::Duration>` | `None` | `None` | `NA`, a `difftime` in seconds |
 
 Note: `i32` rejects `NA_integer_` (= `i32::MIN`) on input; you must use `Option<i32>` to receive integer NA.
 Note: `bool` rejects logical NA on input; use `Option<bool>` to receive logical NA.
@@ -348,6 +411,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<i64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<u64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<i8>>`, `Vec<Option<i16>>`, etc. | INTSXP, REALSXP, RAWSXP, LGLSXP | NA → `None` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP, INTSXP, REALSXP | NA of any of them → `None` |
 
 **Output (Rust → R):**
 
@@ -357,6 +421,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<f64>>` | REALSXP | `NA_real_` |
 | `Vec<Option<bool>>` | LGLSXP | `NA` (logical) |
 | `Vec<Option<String>>` | STRSXP | `NA_character_` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP | `NA_character_` |
 
 ### Reading Vectors with NA
 
@@ -922,9 +987,11 @@ Many additional types are available via Cargo features:
 | Feature | Types |
 |---------|-------|
 | `num-bigint` | `BigInt`, `BigUint` |
+| `num-rational` | `Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint` |
 | `rust_decimal` | `Decimal` |
 | `uuid` | `Uuid` |
-| `time` | `Date`, `OffsetDateTime` |
+| `time` | `Date`, `OffsetDateTime`, `Duration` |
+| `jiff` | `Timestamp`, `Zoned`, `civil::Date`, `SignedDuration` |
 | `ndarray` | `Array1`, `Array2`, etc. |
 | `nalgebra` | `Matrix`, `Vector`, etc. |
 | `indexmap` | `IndexMap`, `IndexSet` |

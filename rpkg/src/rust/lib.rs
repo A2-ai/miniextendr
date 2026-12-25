@@ -36,6 +36,7 @@
 //! # R Interface
 //!
 //! - [`dots_tests`]: R dots (`...`) handling tests
+//! - [`duration_tests`]: `std::time::Duration` as a `difftime`
 //! - [`dots_position_tests`]: a `&Dots` parameter at any position (formals after `...`)
 //! - [`default_tests`]: Default parameter value tests
 //! - [`binding_hygiene_tests`]: Parameters named like generated wrapper and trait-shim bindings (#1677)
@@ -84,6 +85,7 @@
 //! - `time_adapter_tests`: Time/date type adapter (feature: `time`)
 //! - `ordered_float_adapter_tests`: OrderedFloat adapter (feature: `ordered-float`)
 //! - `bigint_adapter_tests`: BigInt type adapter (feature: `num-bigint`)
+//! - `num_rational_adapter_tests`: Exact fractions (feature: `num-rational`)
 //! - `decimal_adapter_tests`: Decimal type adapter (feature: `rust_decimal`)
 //! - `indexmap_adapter_tests`: IndexMap type adapter (feature: `indexmap`)
 //! - `bytes_adapter_tests`: Bytes/BytesMut adapter (feature: `bytes`)
@@ -233,6 +235,7 @@ mod doc_attr_tests;
 mod dots_policy_tests;
 mod dots_position_tests;
 mod dots_tests;
+mod duration_tests;
 #[cfg(feature = "either")]
 mod either_adapter_tests;
 #[cfg(feature = "either")]
@@ -319,6 +322,8 @@ mod none_error_name_tests;
 mod nullable_argument_tests;
 #[cfg(feature = "num-complex")]
 mod num_complex_adapter_tests;
+#[cfg(feature = "num-rational")]
+mod num_rational_adapter_tests;
 #[cfg(feature = "num-traits")]
 mod num_traits_adapter_tests;
 mod option_self_tests;
@@ -451,6 +456,7 @@ mod url_adapter_tests;
 mod uuid_adapter_tests;
 mod vec_externalptr_tests;
 mod visibility_tests;
+mod wide_integer_tests;
 mod worker_pump_tests;
 mod zero_copy_tests;
 #[cfg(feature = "zstd")]
@@ -2311,6 +2317,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "num-bigint") {
         features.push("num-bigint");
+    }
+    if cfg!(feature = "num-rational") {
+        features.push("num-rational");
     }
     if cfg!(feature = "rust_decimal") {
         features.push("rust_decimal");

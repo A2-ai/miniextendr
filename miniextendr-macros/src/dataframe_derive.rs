@@ -870,7 +870,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
 /// `pub(super)` so `enum_expansion.rs` (in the `dataframe_derive` module dir)
 /// can reuse the same allow-list without duplication.
 pub(super) const READER_SCALAR_NAMES: &[&str] = &[
-    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "String",
+    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u128", "String",
 ];
 
 /// Scalar types accepted inside `Option<…>` as a struct-path field (#1437):
@@ -879,13 +879,14 @@ pub(super) const READER_SCALAR_NAMES: &[&str] = &[
 /// [`is_reader_scalar_ty`], so `Option<u64>` / `Option<usize>` fields are
 /// write-only, like their bare counterparts.
 pub(super) const OPTION_SCALAR_NAMES: &[&str] = &[
-    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "u16", "u32", "u64", "isize", "usize",
-    "String",
+    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "u16", "u32", "u64", "u128", "isize",
+    "usize", "String",
 ];
 
 /// Datetime types that `DataFrameRow` stores as one column (`T`) or one NA-able
 /// column (`Option<T>`): miniextendr-api has `IntoR` and `TryFromSexp` for
-/// `Vec<T>` and `Vec<Option<T>>` of each, under its `jiff` / `time` feature.
+/// `Vec<T>` and `Vec<Option<T>>` of each, under its `jiff` / `time` feature,
+/// `std::time::Duration` without one.
 ///
 /// Unlike the scalar names, these are recognized by crate path only:
 /// `jiff::Timestamp`, `::jiff::Timestamp` or `miniextendr_api::jiff::Timestamp`,
@@ -894,6 +895,7 @@ pub(super) const OPTION_SCALAR_NAMES: &[&str] = &[
 /// `DataFrameRow` as before. RISK: a local module named `jiff` or `time`
 /// holding a struct of one of these names reads as the crate's type; spell
 /// that path `self::time::Date` or `crate::time::Date` to flatten it.
+/// `time::Duration` may also be std's, after `use std::time`; it converts too.
 const DATETIME_PATHS: &[&[&str]] = &[
     &["jiff", "Timestamp"],
     &["jiff", "Zoned"],
@@ -901,6 +903,9 @@ const DATETIME_PATHS: &[&[&str]] = &[
     &["jiff", "civil", "Date"],
     &["time", "OffsetDateTime"],
     &["time", "Date"],
+    &["time", "Duration"],
+    &["std", "time", "Duration"],
+    &["core", "time", "Duration"],
 ];
 
 /// The [`DATETIME_PATHS`] entry `tp` spells, with or without a leading `::`

@@ -115,6 +115,18 @@ the `RNativeType` blanket. Instead, `bool` has separate explicit impls:
 If you need NA-aware logical handling, use `RLogical` (which carries
 `RLogical::True`, `RLogical::False`, `RLogical::Na`).
 
+### Durations and difftime
+
+`std::time::Duration` (no feature), `time::Duration` (`time`) and
+`jiff::SignedDuration` (`jiff`) convert to and from a `difftime` through one
+implementation, `miniextendr-api/src/difftime.rs`: the `Difftime` trait plus
+`impl_difftime!`, on top of `impl_realsxp_datetime!`
+(`optionals/datetime_realsxp.rs`), which also serves the date and time types.
+Input is a `difftime` in its `units`, or an unclassed number of seconds, in
+integer or double storage. An object of another class is refused, and so is a
+negative value for `std::time::Duration`. Output is a double `difftime` in
+seconds. A new duration type implements `Difftime` and calls `impl_difftime!`.
+
 ### Empty-vector pointer trap
 
 R returns a sentinel pointer (`0x1`, not null) for the data pointer of
@@ -139,6 +151,20 @@ By default, `i64`, `u64`, `isize`, and `usize` use smart widening on output:
 With `#[miniextendr(strict)]`, out-of-range values panic instead of widening
 to `REALSXP`. The strict helpers are in `miniextendr-api/src/strict.rs`:
 `checked_into_sexp_i64`, `checked_into_sexp_u64`, and the vector variants.
+
+### 128-bit integers travel as text
+
+`i128` and `u128` are always `character` in R, whatever the value. They read
+decimal text, and integer or whole double input through the strict readers of
+`strict.rs`, so a logical, raw, factor or `Date` argument is refused in every
+mode. `strict` and `coerce` on a function leave them alone. There is no R
+guard: the reader's `R_EXPECTATION` words the argument error. The impls come
+from `exact_number!` in `miniextendr-api/src/exact_numbers.rs`.
+
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` (feature
+`num-rational`) use the same macro with the text form `"p/q"`. They read whole
+numbers as `p/1` and refuse a fractional double. A primitive `Ratio` reduces
+text in the next wider integer, because `Ratio::new` overflows on `MIN`.
 
 ## How it works
 
@@ -188,12 +214,20 @@ Do you need NA-awareness?
         INTSXP → i32 (exact) or i64/u64 (coerced)
         REALSXP → f64 (exact) or f32/i64/u64 (coerced)
         LGLSXP → bool (error on NA) or RLogical (NA-aware)
-        STRSXP → &str (borrowed, no alloc) or String (owned)
+        STRSXP → &str (borrowed, no alloc) or String (owned),
+                 i128/u128 for integers wider than 64 bits
         RAWSXP → u8
+        difftime → std::time::Duration (or time::Duration, jiff::SignedDuration
+          for negative values)
       No (vector)?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
         Vec<Option<T>> for NA-aware variants
         &[T] for borrowed read-only slices (no copying)
+    Is it a JSON object (serde_json feature)?
+      → serde_json::Map<String, serde_json::Value> for a named list,
+        serde_json::Value for any R value. A whole double is a float there
+        (5 -> 5.0) unless JsonOptions::whole_number says Integer
+        (json_from_sexp_with / json_object_from_sexp_with).
     Is it a factor?
       → a #[derive(RFactor)] enum E: E, Option<E>, Vec<E>, Box<[E]>,
         Vec<Option<E>> (factor NA → None). Returned, Vec<E> / Box<[E]> /
@@ -241,9 +275,12 @@ so a new Arrow type is added there once. See `docs/ARROW.md`.
   implementations. Submodules for large integers, collections, Result.
 - `miniextendr-api/src/coerce.rs` — `Coerce<R>` and `TryCoerce<R>` traits
   used internally by the coerce-mode `TryFromSexp` impls.
+- `miniextendr-api/src/difftime.rs` — the shared `difftime` conversions of the
+  duration types.
 - `miniextendr-api/src/strict.rs` — `checked_into_sexp_i64`,
   `checked_into_sexp_u64`, `checked_into_sexp_isize`, `checked_into_sexp_usize`,
   and their vector variants.
+- `miniextendr-api/src/exact_numbers.rs` — `i128` and `u128` as text.
 - `docs/CONVERSION_MATRIX.md` — the authoritative R type × Rust type
   reference table covering all three modes in both directions.
 - `miniextendr-macros/src/rust_conversion_builder.rs` — proc-macro code that
