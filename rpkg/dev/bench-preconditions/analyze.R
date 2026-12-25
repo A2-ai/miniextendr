@@ -48,7 +48,7 @@ for (g in unique(agg$group)) {
   }
 }
 
-# Derived: guarded vs unguarded pairs (tmean is used for the delta: it
+# Derived: pairs with and without a check (tmean is used for the delta: it
 # resolves below the 41.7 ns timer tick).
 pair_rows <- function(g, a, b, label_a = a, label_b = b) {
   s <- unique(agg[agg$group == g, c("case", "n", "input")])
@@ -75,9 +75,6 @@ print_pairs <- function(title, p, la, lb) {
   }
 }
 cat("\n\n# Derived deltas (trimmed means)\n")
-print_pairs("Scalars: default vs no_preconditions", pair_rows("scalar", "guarded", "unguarded"), "R guard + Rust", "Rust only")
-print_pairs("Vectors: default vs no_preconditions", pair_rows("vector", "guarded", "unguarded"), "R guard + Rust", "Rust only")
-print_pairs("no_na typed: R is.double/is.integer + anyNA vs no check", pair_rows("nona", "guard_type_na", "no_check"), "R type + anyNA", "no check")
 print_pairs("no_na typed: R anyNA only vs no check", pair_rows("nona", "guard_na", "no_check"), "R anyNA", "no check")
 print_pairs("no_na typed: Rust any_na (Either) vs Either without check", pair_rows("nona", "rust_any_na", "rust_either_base"), "Rust any_na", "no check")
 print_pairs("NA scan, R anyNA guard vs bare-SEXP floor", pair_rows("nona", "r_anyNA_guard", "sexp_floor"), "R anyNA", "floor")
@@ -90,11 +87,8 @@ print_pairs("ALTREP: raw *_ELT scan vs raw floor", pair_rows("altrep", "raw_elt"
 print_pairs("ALTREP: raw DATAPTR slice scan vs raw floor", pair_rows("altrep", "raw_slice", "raw_floor"), "slice scan", "floor")
 print_pairs("ALTREP: typed R anyNA vs no check", pair_rows("altrep", "guard_na", "no_check"), "R anyNA", "no check")
 print_pairs("ALTREP: typed Rust any_na vs Either base", pair_rows("altrep", "rust_any_na", "rust_either_base"), "Rust any_na", "no check")
-print_pairs("ALTREP: &[i32] default vs no_preconditions", pair_rows("altrep", "guarded", "unguarded"), "R guard + Rust", "Rust only")
-print_pairs("Whole-number: coerce default vs no_preconditions", pair_rows("whole", "guarded", "unguarded"), "R guard + Rust", "Rust only")
 print_pairs("Whole-number: raw C slice scan vs raw floor", pair_rows("whole", "raw_slice", "raw_floor"), "slice scan", "floor")
 print_pairs("Whole-number: raw C OR_NULL/GET_REGION scan vs raw floor", pair_rows("whole", "raw_capi", "raw_floor"), "C-API scan", "floor")
-print_pairs("inherits List: inherits+is.list vs no check", pair_rows("inherits", "guard_inh_type", "no_check"), "R inherits+is.list", "no check")
 print_pairs("inherits List: inherits only vs no check", pair_rows("inherits", "guard_inh", "no_check"), "R inherits", "no check")
 print_pairs("inherits: R guard vs bare-SEXP floor", pair_rows("inherits", "r_inherits_guard", "sexp_floor"), "R inherits", "floor")
 print_pairs("inherits: raw Rf_inherits vs raw floor", pair_rows("inherits", "raw_rf_inherits", "raw_floor"), "Rf_inherits", "floor")
