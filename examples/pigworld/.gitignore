@@ -1,0 +1,31 @@
+.Rproj.user
+configure~
+config.log
+config.status
+autom4te.cache
+src/rust/.cargo/config.toml
+src/Makevars
+src/*-win.def
+src/*-wrappers.R
+R/*-wrappers.R
+src/rust/wasm_registry.rs
+tools/cargo-features
+src/*.o
+src/*.so
+src/*.dll
+rust-target/
+ra-target/
+src/rust/ra_target/
+src/rust/target/
+inst/vendor.tar.xz
+inst/.vendor.tar.xz.cksum
+src/rust/.Cargo.toml.prefreeze
+vendor/
+**/src/rust/vendor/
+**/src/rust/.Cargo.toml.dev
+**/src/rust/.dev-bootstrap.rds
+**/src/rust/.dev-vendor-backup-*/
+
+# minirextendr leaves the generated R wrappers out of git. Here they are
+# tracked, so that you can read them on GitHub.
+!R/pigworld-wrappers.R

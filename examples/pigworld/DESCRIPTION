@@ -1,0 +1,27 @@
+Package: pigworld
+Title: Simulate Pigs That Walk, Eat and Compete for Food
+Version: 0.1.0
+Depends: R (>= 4.4)
+Authors@R:
+    c(
+        person("Mossa M.", "Reimert", , "mossa@sund.ku.dk", role = c("aut", "cre")),
+        person("A2-AI", role = c("cph", "fnd"))
+    )
+Description: An agent-based simulation of pigs on an endless plane. The pigs
+    take random steps, eat, compete with their neighbors for food, have
+    piglets and die. The simulation is written in Rust and is one class in R.
+    The package is the worked example of the 'miniextendr' tutorial.
+License: MIT + file LICENSE
+URL: https://a2-ai.github.io/miniextendr/full-project-tutorial/,
+    https://github.com/A2-ai/miniextendr/tree/main/examples/pigworld
+BugReports: https://github.com/A2-ai/miniextendr/issues
+SystemRequirements: Rust (>= 1.88)
+Encoding: UTF-8
+Suggests:
+    testthat (>= 3.0.0)
+Config/build/bootstrap: TRUE
+Config/build/never-clean: true
+Config/build/extra-sources: src/rust/Cargo.lock
+Config/roxygen2/markdown: TRUE
+Config/roxygen2/version: 8.1.0
+Config/testthat/edition: 3

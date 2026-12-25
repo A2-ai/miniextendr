@@ -36,6 +36,13 @@
 #     just cross-test         - Run tests for both packages
 #     just cross-clean        - Clean both packages
 #
+#   Showcase package (examples/pigworld):
+#     just showcase-build     - Regenerate wrappers and docs, then install
+#     just showcase-test      - Run its tests
+#     just showcase-check     - Build its tarball and run R CMD check on that
+#     just showcase-upgrade   - Bring its scaffold files in line with the templates
+#     just showcase-clean     - Remove its build output
+#
 #   Templates:
 #     just templates-check    - Verify templates haven't drifted
 #     just templates-approve  - Accept template changes
@@ -58,6 +65,7 @@
 #     just site-docs           - Regenerate site/content/manual/ from docs/
 #     just site-build          - Build Zola site (run site-docs first for doc changes)
 #     just site-serve          - Local preview server (run site-docs first for doc changes)
+#     just tutorial-check      - Compare the tutorial's snippets with examples/pigworld
 #     just docs-examples-check - Compile-check the marked Rust examples in docs/ and skills
 #     just llm-docs            - Regenerate LLM-ready Rust API docs
 #     just llm-docs-audit DEP  - Compare selected optional dependencies with their adapters
@@ -104,6 +112,7 @@ clean:
     just cargo-clean
     cd rpkg && ./cleanup
     cd tests/cross-package && just clean
+    just showcase-clean
 
 # NOTE: The `tmp="$(mktemp -d)" && (cd "$tmp" && cargo ...)` pattern is used
 # throughout this file to run cargo from a neutral directory, preventing it
@@ -282,7 +291,9 @@ update *cargo_flags:
     cargo update --manifest-path=tests/cross-package/shared-traits/Cargo.toml {{cargo_flags}}
     cargo update --manifest-path=tests/cross-package/consumer.pkg/src/rust/Cargo.toml {{cargo_flags}}
     cargo update --manifest-path=tests/cross-package/producer.pkg/src/rust/Cargo.toml {{cargo_flags}}
-    cargo update --manifest-path=tests/model_project/src/rust/Cargo.toml {{cargo_flags}}
+    # pigworld's lock names the framework crates without a source, as a build in
+    # this repository leaves them, so the same override is all it needs.
+    root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo update --manifest-path="$root/examples/pigworld/src/rust/Cargo.toml" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
     rust_dir="{{justfile_directory()}}/rpkg/src/rust"
     # Run from rust_dir so cargo's CWD-relative config discovery picks up
     # rust_dir/.cargo/config.toml's [patch] (resolve against the local
@@ -320,6 +331,7 @@ check *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/consumer.pkg/rust-target" cargo check --benches --tests --examples --workspace --manifest-path="$root/tests/cross-package/consumer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/producer.pkg/rust-target" cargo check --benches --tests --examples --workspace --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && (cd "$root/rpkg/src/rust" && CARGO_TARGET_DIR="$root/rpkg/rust-target" cargo check --benches --tests --examples --workspace --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
+    root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/examples/pigworld/rust-target" cargo check --workspace --manifest-path="$root/examples/pigworld/src/rust/Cargo.toml" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
     cargo check --benches --tests --examples --manifest-path cargo-revendor/Cargo.toml {{cargo_flags}}
 
 # Build all crates
@@ -348,6 +360,7 @@ clippy *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/consumer.pkg/rust-target" cargo clippy --benches --tests --examples --workspace --manifest-path="$root/tests/cross-package/consumer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/tests/cross-package/producer.pkg/rust-target" cargo clippy --benches --tests --examples --workspace --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     just clippy-rpkg {{cargo_flags}}
+    root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && CARGO_TARGET_DIR="$root/examples/pigworld/rust-target" cargo clippy --workspace --manifest-path="$root/examples/pigworld/src/rust/Cargo.toml" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-api.path=\"$root/miniextendr-api\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-macros.path=\"$root/miniextendr-macros\"" --config "patch.'https://github.com/A2-ai/miniextendr'.miniextendr-lint.path=\"$root/miniextendr-lint\"" {{cargo_flags}})
     cargo clippy --benches --tests --examples --manifest-path cargo-revendor/Cargo.toml {{cargo_flags}}
 
 # Run clippy on rpkg's standalone Rust workspace. Explicit patch overrides keep
@@ -471,6 +484,7 @@ fmt-check *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/tests/cross-package/consumer.pkg/src/rust/Cargo.toml" {{cargo_flags}} -- --check)
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}} -- --check)
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/rpkg/src/rust/Cargo.toml" {{cargo_flags}} -- --check)
+    root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/examples/pigworld/src/rust/Cargo.toml" {{cargo_flags}} -- --check)
     cargo fmt --all --manifest-path cargo-revendor/Cargo.toml {{cargo_flags}} -- --check
 
 # Format all code
@@ -480,6 +494,7 @@ fmt *cargo_flags:
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/tests/cross-package/consumer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/tests/cross-package/producer.pkg/src/rust/Cargo.toml" {{cargo_flags}})
     root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/rpkg/src/rust/Cargo.toml" {{cargo_flags}})
+    root="$(pwd)" && tmp="$(mktemp -d)" && (cd "$tmp" && cargo fmt --all --manifest-path="$root/examples/pigworld/src/rust/Cargo.toml" {{cargo_flags}})
     cargo fmt --all --manifest-path cargo-revendor/Cargo.toml {{cargo_flags}}
 
 # Check lane selection, shard settings and failure propagation without a build.
@@ -1317,6 +1332,45 @@ cross-dev:
     cd tests/cross-package && just dev
 
 # ============================================================================
+# Showcase package (examples/pigworld)
+# ============================================================================
+#
+# The package of the site's Full Project Tutorial. Its recipes call the
+# minirextendr functions the tutorial teaches, from this checkout's sources.
+# Its committed Cargo.lock has no `source` for the framework crates, which is
+# what a build in this repository writes, so these recipes leave it unchanged.
+
+[doc("Regenerate pigworld's wrappers, NAMESPACE and help pages, then install it")]
+[group("showcase")]
+showcase-build:
+    Rscript -e 'devtools::load_all("minirextendr", quiet = TRUE); miniextendr_build("examples/pigworld")'
+
+[doc("Build pigworld and run its tests")]
+[group("showcase")]
+showcase-test: showcase-build
+    @bash scripts/test-report.sh pigworld Rscript scripts/r-test.R examples/pigworld
+
+# The check directory is inside this checkout, so configure in the unpacked
+# tarball finds the framework crates here instead of fetching them.
+[doc("Build pigworld's tarball and run R CMD check --as-cran on it")]
+[group("showcase")]
+showcase-check: showcase-build
+    Rscript -e 'devtools::check("examples/pigworld", document = FALSE, manual = FALSE, error_on = "note", check_dir = "{{check_output_dir}}")'
+
+# The package started as a minirextendr scaffold, and this is what a package
+# author runs to update one. Commit first: it refuses to overwrite scaffold
+# files with uncommitted changes.
+[doc("Bring pigworld's scaffold files in line with the templates")]
+[group("showcase")]
+showcase-upgrade:
+    Rscript -e 'devtools::load_all("minirextendr", quiet = TRUE); upgrade_miniextendr_package("examples/pigworld", configure_ac = TRUE)'
+
+[doc("Remove pigworld's build output")]
+[group("showcase")]
+showcase-clean:
+    cd examples/pigworld && ./cleanup
+
+# ============================================================================
 # Templates / drift check
 # ============================================================================
 #
@@ -1563,12 +1617,13 @@ loc-compare:
 # info/attributes, also routes the paths that the tracked attributes mark
 # `-merge` (rpkg's NAMESPACE, man pages and configure,
 # patches/templates.patch, and the NAMESPACE, R wrappers, man pages and
-# configure of the cross-package test packages). rpkg's R/*-wrappers.R is
-# gitignored, so it never merges and is not routed. The tracked `-merge`
-# stays for clones without the driver and for scaffolded packages, which
-# inherit rpkg/.gitattributes. Both the config and info/attributes are shared
-# by every worktree of this clone. Re-running replaces the managed block. It
-# changes no rerere setting; it warns when rerere.enabled is true (#1896).
+# configure of the cross-package test packages and of examples/pigworld).
+# rpkg's R/*-wrappers.R is gitignored, so it never merges and is not routed.
+# The tracked `-merge` stays for clones without the driver and for scaffolded
+# packages, which inherit rpkg/.gitattributes. Both the config and
+# info/attributes are shared by every worktree of this clone. Re-running
+# replaces the managed block. It changes no rerere setting; it warns when
+# rerere.enabled is true (#1896).
 # Install the mx-regen merge driver for regenerated files (this clone and its worktrees)
 [script("bash")]
 merge-drivers-install:
@@ -1586,11 +1641,11 @@ merge-drivers-install:
       echo "rpkg/man/*.Rd merge=mx-regen"
       echo "rpkg/configure merge=mx-regen"
       echo "patches/templates.patch merge=mx-regen"
-      for pkg in producer.pkg consumer.pkg; do
-        echo "tests/cross-package/$pkg/NAMESPACE merge=mx-regen"
-        echo "tests/cross-package/$pkg/R/*-wrappers.R merge=mx-regen"
-        echo "tests/cross-package/$pkg/man/*.Rd merge=mx-regen"
-        echo "tests/cross-package/$pkg/configure merge=mx-regen"
+      for pkg in tests/cross-package/producer.pkg tests/cross-package/consumer.pkg examples/pigworld; do
+        echo "$pkg/NAMESPACE merge=mx-regen"
+        echo "$pkg/R/*-wrappers.R merge=mx-regen"
+        echo "$pkg/man/*.Rd merge=mx-regen"
+        echo "$pkg/configure merge=mx-regen"
       done
       echo "# mx-regen: end"
     } > "$attributes"
@@ -1620,7 +1675,7 @@ regenerate-merged:
       echo "regenerate-merged: nothing to regenerate ($list is empty or absent)"
       exit 0
     fi
-    rpkg_docs=0 configure=0 templates=0 lock=0 cross_docs=0 cross_configure=() unknown=()
+    rpkg_docs=0 configure=0 templates=0 lock=0 cross_docs=0 cross_configure=() showcase=0 unknown=()
     while IFS= read -r path; do
       case "$path" in
         rpkg/NAMESPACE | rpkg/man/*) rpkg_docs=1 ;;
@@ -1628,6 +1683,7 @@ regenerate-merged:
         patches/templates.patch) templates=1 ;;
         tests/cross-package/*.pkg/NAMESPACE | tests/cross-package/*.pkg/R/*-wrappers.R | tests/cross-package/*.pkg/man/*.Rd) cross_docs=1 ;;
         tests/cross-package/*.pkg/configure) cross_configure+=("${path%/configure}") ;;
+        examples/pigworld/NAMESPACE | examples/pigworld/R/*-wrappers.R | examples/pigworld/man/*.Rd | examples/pigworld/configure) showcase=1 ;;
         rpkg/src/rust/Cargo.lock) lock=1 ;;
         *) unknown+=("$path") ;;
       esac
@@ -1656,6 +1712,9 @@ regenerate-merged:
       for dir in "${cross_configure[@]}"; do
         (cd "$dir" && autoconf)
       done
+    fi
+    if [ "$showcase" = 1 ]; then
+      just showcase-build
     fi
     if [ "$lock" = 1 ]; then
       just configure
@@ -2007,9 +2066,15 @@ site-serve:
 # anchor fails the build) and `external_level = "warn"` (external URLs are
 # warn-only — CI runners get bot-blocked by some hosts, so external liveness
 # is a quarterly-audit concern, not enforced here).
-[doc("Regenerate the manual and check Zola's links")]
-site-check: site-docs
+[doc("Regenerate the manual, check the tutorial's snippets and Zola's links")]
+site-check: site-docs tutorial-check
     cd site && zola check
+
+# The full-project tutorial quotes examples/pigworld line for line. A block
+# names its file in a comment before the fence; see scripts/tutorial-check.py.
+# Compare the full-project tutorial's snippets with examples/pigworld (exits nonzero on a difference)
+tutorial-check:
+    python3 scripts/tutorial-check.py
 
 # `cargo check` the Rust blocks marked `<!-- docs-examples-check -->` in
 # docs/*.md and the end-user skills (or in the given files), against this

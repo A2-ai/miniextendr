@@ -50,7 +50,7 @@ max_mib="${MAX_FILE_MIB:-5}"
 max_bytes=$((max_mib * 1024 * 1024))
 
 # Path rules (bash ERE against the repo-relative path) and what a match is.
-# The rpkg-scoped rule stays scoped: tests/model_project and the cross-package
+# The rpkg-scoped rule stays scoped: examples/pigworld and the cross-package
 # fixtures track their generated wrappers on purpose. A vendored crate tree puts
 # every file under vendor/<crate>/; a file directly in vendor/ is source, as in
 # cargo-revendor/src/vendor/tests.rs (the `vendor` module's unit tests).

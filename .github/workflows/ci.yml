@@ -223,6 +223,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust || 'true' }}
       r: ${{ steps.filter.outputs.r || 'true' }}
       minirextendr: ${{ steps.filter.outputs.minirextendr || 'true' }}
+      showcase: ${{ steps.filter.outputs.showcase || 'true' }}
       docs: ${{ steps.filter.outputs.docs || 'true' }}
       r_check_matrix: ${{ steps.r-check-matrix.outputs.matrix }}
       extended_r: ${{ steps.r-check-matrix.outputs.extended }}
@@ -376,8 +377,11 @@ jobs:
               - 'rpkg/tools/**/*.R'
               # The R version tests and the cached-feature-relink probe.
               - 'rpkg/DESCRIPTION'
-              - 'tests/model_project/src/Makevars.in'
               - 'tests/cross-package/*/src/Makevars.in'
+            # Rebuilds pigworld without the rest of the R jobs. Everything else
+            # it is built from is in the `r` list.
+            showcase:
+              - 'examples/pigworld/**'
             docs:
               - 'rpkg/man/**'
               - '**/*.rs'
@@ -388,6 +392,9 @@ jobs:
               - 'README*'
               - 'docs/**'
               - 'site/**'
+              # The full-project tutorial quotes it (just tutorial-check).
+              - 'examples/pigworld/**'
+              - 'scripts/tutorial-check.py'
               - 'scripts/docs-to-site.sh'
               - 'scripts/docs-examples-check.sh'
               - 'minirextendr/inst/claude/skills/**'
@@ -1978,14 +1985,16 @@ jobs:
         uses: ./.github/actions/sccache-log
 
   # ===========================================================================
-  # Cross-package trait ABI tests
+  # Small packages: the cross-package trait ABI pair and the showcase
   # ===========================================================================
+  # examples/pigworld shares this job because it needs the same setup and
+  # builds in a few minutes.
   cross-package-tests:
-    name: Cross-Package Trait ABI
+    name: Cross-Package Trait ABI and Showcase
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: changes
-    if: needs.changes.outputs.r == 'true'
+    if: needs.changes.outputs.r == 'true' || needs.changes.outputs.showcase == 'true'
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       SCCACHE_GHA_ENABLED: "true"
@@ -2032,6 +2041,7 @@ jobs:
           workspaces: |
             tests/cross-package/producer.pkg/src/rust -> ../../rust-target
             tests/cross-package/consumer.pkg/src/rust -> ../../rust-target
+            examples/pigworld/src/rust -> ../../rust-target
           shared-key: cross-package
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
@@ -2057,6 +2067,29 @@ jobs:
             tests/cross-package/producer.pkg/R/producer.pkg-wrappers.R \
             tests/cross-package/consumer.pkg/R/consumer.pkg-wrappers.R \
           || { echo "::error::cross-package wrappers.R drifted from codegen — run 'just cross-install' and commit the regenerated files (#1218)"; exit 1; }
+
+      # The package of the full-project tutorial (#1331). Both recipes rewrite
+      # tracked files in place and change nothing while those are up to date:
+      # the first the scaffold files, from minirextendr's templates, the second
+      # the wrappers, NAMESPACE and help pages, from the Rust code. Not
+      # compared: `configure` and tools/config.*, which depend on the autoconf
+      # version, and DESCRIPTION after the build, which records roxygen2's.
+      - name: Build the showcase package and check its generated files
+        run: |
+          stale() {
+            echo "::error::examples/pigworld is out of date: run 'just $1' and commit the result (#1331)"
+            exit 1
+          }
+          just showcase-upgrade
+          git diff --exit-code -- examples/pigworld \
+            ':!examples/pigworld/configure' ':!examples/pigworld/tools/config.*' || stale showcase-upgrade
+          just showcase-build
+          git diff --exit-code -- \
+            examples/pigworld/NAMESPACE examples/pigworld/R examples/pigworld/man || stale showcase-build
+
+      # Runs its tests as well.
+      - name: R CMD check the showcase package
+        run: just showcase-check
 
       - name: Print the sccache server log
         if: always()

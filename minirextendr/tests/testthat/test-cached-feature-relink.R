@@ -24,7 +24,6 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
     standalone = system.file("templates/rpkg/Makevars.in", package = "minirextendr"),
     monorepo = system.file("templates/monorepo/rpkg/Makevars.in", package = "minirextendr"),
     rpkg = file.path(repo, "rpkg/src/Makevars.in"),
-    model = file.path(repo, "tests/model_project/src/Makevars.in"),
     producer = file.path(repo, "tests/cross-package/producer.pkg/src/Makevars.in"),
     consumer = file.path(repo, "tests/cross-package/consumer.pkg/src/Makevars.in")
   )

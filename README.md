@@ -23,6 +23,9 @@ used to scaffold standalone packages and monorepos.
 
 ### R packages and test fixtures
 
+- `examples/pigworld/` - Showcase: a small finished R package with one Rust-backed
+  class, built step by step in the
+  [Full Project Tutorial](https://a2-ai.github.io/miniextendr/full-project-tutorial/).
 - `rpkg/` - Example R package that exercises the Rust crates and the
   autoconf/configure flow.
 - `minirextendr/` - R helper package for scaffolding, configure wiring,

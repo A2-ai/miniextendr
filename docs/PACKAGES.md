@@ -1,6 +1,6 @@
 # Package Map
 
-This page explains every package-like component in the repository: the core Rust crates, the excluded support tools, the R packages, and the fixture packages used to test cross-package behavior.
+This page explains every package-like component in the repository: the core Rust crates, the excluded support tools, the R packages, the showcase package, and the fixture packages used to test cross-package behavior.
 
 ## Big picture
 
@@ -9,7 +9,8 @@ The repository is not a single crate or a single R package. It is a workspace pl
 - **Core Rust crates** implement the runtime, proc macros, embedding support, linting, benchmarking, and CLI.
 - **Support tooling** handles vendoring and offline packaging.
 - **R packages** expose the framework to R users and demonstrate the full build flow.
-- **Fixture packages** verify cross-package ABI behavior and scaffolded-project expectations.
+- **The showcase package** is a small finished package to read, copy from and follow in the tutorial.
+- **Fixture packages** verify cross-package ABI behavior.
 
 ## Quick reference
 
@@ -24,9 +25,9 @@ The repository is not a single crate or a single R package. It is a workspace pl
 | `cargo-revendor` | Rust crate / binary | Excluded from workspace | Internal only | Vendoring tool for offline and hermetic Rust dependency packaging |
 | `rpkg/` | R package with nested Rust crate | Excluded from workspace | Repo example package | Full example package used to exercise the framework end to end |
 | `minirextendr/` | R package | Excluded from workspace | R package | Scaffolding and maintenance helpers for miniextendr-based R packages |
+| `examples/pigworld/` | R package with nested Rust crate | Excluded from workspace | Repo example package | Showcase: a small scaffolded package with one class, and the subject of the full-project tutorial |
 | `tests/cross-package/producer.pkg` | R fixture package | Excluded from workspace | Test fixture | Produces shared trait-ABI objects for integration testing |
 | `tests/cross-package/consumer.pkg` | R fixture package | Excluded from workspace | Test fixture | Consumes producer objects to verify cross-package dispatch |
-| `tests/model_project/` | Scaffold fixture | Excluded from workspace | Test fixture | Snapshot-style sample project used in template and workflow tests |
 
 ## Core Rust crates
 
@@ -124,7 +125,20 @@ This is the R helper package for users who want to create and maintain their own
 
 If `rpkg/` shows how the framework works in a concrete package, `minirextendr/` is the package that helps users create packages like that themselves.
 
-## Fixture packages and project fixtures
+### `examples/pigworld/`
+
+This is the package to look at first. It was scaffolded with `minirextendr` like any other package and exports two things: the function `distance()` and the class `World`, a simulation of pigs that walk, eat and compete for food. It shows:
+
+- a Rust struct as an R class, with methods that take and return scalars and vectors
+- a method that returns a data frame
+- ordinary Rust crates (`rand`, `rayon`, `itertools`) behind an R function call
+- tests, help pages and package metadata as an R package has them
+
+Its R wrappers are tracked in git, unlike in a scaffolded package, so you can read what miniextendr generates. CI builds the package, runs `R CMD check` on its tarball and fails when the wrappers, the help pages or the scaffold files are out of date. `just showcase-build` and `just showcase-upgrade` bring them up to date.
+
+The [full-project tutorial](https://a2-ai.github.io/miniextendr/full-project-tutorial/) builds this package from an empty directory.
+
+## Fixture packages
 
 ### `tests/cross-package/producer.pkg`
 
@@ -133,20 +147,6 @@ This fixture package exports types and trait ABI objects that other packages can
 ### `tests/cross-package/consumer.pkg`
 
 This fixture package consumes producer-side objects and dispatches through the shared ABI. Together with `producer.pkg`, it validates one of the more subtle promises of the framework.
-
-### `tests/model_project/`
-
-This is a scaffold-like sample project used by tests. It is less about framework internals and more about validating that generated projects, templates, and workflow assumptions still behave as expected.
-
-It also makes a good tutorial reference because it shows a complete package with:
-
-- package metadata
-- configure/bootstrap glue
-- a nested Rust crate
-- generated R wrappers
-- generated manual pages
-
-On the website, this is surfaced as the full-project tutorial at `/full-project-tutorial/`.
 
 ## How the pieces fit together
 
@@ -167,6 +167,7 @@ Start with:
 - `minirextendr/` if you want scaffolding from R
 - `miniextendr-cli` if you want CLI-driven setup/workflow
 - `miniextendr-api` if you are writing the Rust code itself
+- `examples/pigworld/` if you want to see a finished package
 
 ### If you are contributing to the framework
 
@@ -190,6 +191,6 @@ Look at:
 
 - `README.md` for the short workspace layout summary
 - `ARCHITECTURE.md` for the call flow and build-system view
-- `DESCRIPTION_FIELDS.md` for the scaffolded `DESCRIPTION` entries in `rpkg/` and the model project
+- `DESCRIPTION_FIELDS.md` for the scaffolded `DESCRIPTION` entries in `rpkg/` and `examples/pigworld/`
 - `MINIEXTENDR.md` for the R helper package details
 - `TEMPLATES.md` for how the example package and scaffolding templates relate

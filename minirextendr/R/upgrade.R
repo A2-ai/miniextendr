@@ -568,7 +568,7 @@ upgrade_scaffolding_files <- function(monorepo = FALSE) {
 #'   checks the `.agents/skills/miniextendr-*` skills of the project.
 #' @return `NULL` invisibly when the files are clean, or when git is missing
 #'   or `proj_dir` is not in a git repository; otherwise aborts, listing the
-#'   `git status --porcelain` lines.
+#'   `git status --porcelain` lines. Also aborts when `git status` fails.
 #' @keywords internal
 check_scaffolding_clean <- function(proj_dir = usethis::proj_get(),
                                     files = upgrade_scaffolding_files()) {
@@ -583,10 +583,17 @@ check_scaffolding_clean <- function(proj_dir = usethis::proj_get(),
   if (is.null(repo)) return(invisible())
 
   # shQuote: system2() goes through a shell, and git, not the shell, should
-  # expand a glob pathspec.
+  # expand a glob pathspec. stderr apart: git warns there and still exits 0 when
+  # the directory of a pathspec is missing (`.claude/skills/miniextendr-*`).
   out <- run_command("git", c("status", "--porcelain", "--", shQuote(files)),
-                     wd = proj_dir)
-  if (is.null(out) || length(out) == 0) return(invisible())
+                     wd = proj_dir, stderr = FALSE)
+  if (!is.null(attr(out, "status"))) {
+    cli::cli_abort(c(
+      "{.code git status} failed in {.path {proj_dir}}.",
+      "i" = "It has to show that no scaffolding file has uncommitted changes. Run it there to see the reason, or use {.code allow_dirty = TRUE} to skip this check."
+    ))
+  }
+  if (length(out) == 0) return(invisible())
 
   cli::cli_abort(c(
     "Scaffolding files have uncommitted changes.",

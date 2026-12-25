@@ -79,6 +79,36 @@ test_that("check_scaffolding_clean passes a clean repo from a foreign cwd", {
   expect_no_error(minirextendr:::check_scaffolding_clean(pkg))
 })
 
+test_that("check_scaffolding_clean ignores git's warning about a missing directory", {
+  # git exits 0 but prints "warning: could not open directory" for a pathspec
+  # below a directory that does not exist. That line is not a changed file.
+  skip_if(!nzchar(Sys.which("git")), "git not available")
+  skills <- ".claude/skills/miniextendr-*"
+
+  # A package in a subdirectory of the repository, without `.claude`.
+  repo <- withr::local_tempdir()
+  init_repo_with_committed_file(repo, "pkg/src/stub.c")
+  expect_no_error(minirextendr:::check_scaffolding_clean(file.path(repo, "pkg"), skills))
+
+  # A package at the root of the repository, with `.claude` but no skills.
+  repo <- withr::local_tempdir()
+  init_repo_with_committed_file(repo, ".claude/settings.json", "{}")
+  expect_no_error(minirextendr:::check_scaffolding_clean(repo, skills))
+  dir.create(file.path(repo, ".claude/skills/miniextendr-guide"), recursive = TRUE)
+  writeLines("local edit", file.path(repo, ".claude/skills/miniextendr-guide/SKILL.md"))
+  expect_error(minirextendr:::check_scaffolding_clean(repo, skills), "uncommitted changes")
+})
+
+test_that("check_scaffolding_clean stops when git status fails", {
+  skip_if(!nzchar(Sys.which("git")), "git not available")
+
+  pkg <- withr::local_tempdir()
+  init_repo_with_committed_file(pkg, "src/stub.c")
+  writeLines("not an index", file.path(pkg, ".git", "index"))
+
+  expect_error(minirextendr:::check_scaffolding_clean(pkg), "git status")
+})
+
 test_that("find_workspace_root resolves its path argument, not getwd()", {
   skip_if(!nzchar(Sys.which("git")), "git not available")
 
