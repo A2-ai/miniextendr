@@ -670,6 +670,54 @@ fn into_list_sets_exactly_the_given_classes() {
 }
 
 #[test]
+fn null_names_remove_labels_like_r_without_touching_cells() {
+    use miniextendr_api::{OwnedProtect, RVector, SEXP, expression::r_eval_str_global};
+
+    r_test_utils::with_r_thread(|| {
+        let eval = |s: &str| unsafe { OwnedProtect::new(r_eval_str_global(s).unwrap()) };
+        for source in [
+            "integer()",
+            "list(a = 1, b = 2)",
+            "pairlist(a = 1, b = 2)",
+            "array(1:3, 3, dimnames = list(axis = NULL))",
+            "array(1:3, 3, dimnames = list(axis = letters[1:3]))",
+            "matrix(1:4, 2, dimnames = list(letters[1:2], NULL))",
+        ] {
+            let x = eval(source);
+            let expected = eval(&format!("local({{x <- {source}; names(x) <- NULL; x}})"));
+            x.get().set_names(SEXP::nil());
+            assert!(x.get().is_identical(expected.get()), "{source}");
+        }
+        let lazy = RVector::<i32>::indexed_fn(100_000, |_| unreachable!()).unwrap();
+        lazy.as_sexp().set_names(SEXP::nil());
+        assert!(lazy.as_sexp().get_names().is_nil());
+        let x = eval("1:3");
+        x.get().set_names(eval("character()").get());
+        assert!(
+            x.get()
+                .is_identical(eval("setNames(1:3, character())").get())
+        );
+    });
+}
+
+#[test]
+fn null_shape_attributes_clear_only_the_requested_metadata() {
+    use miniextendr_api::{OwnedProtect, SEXP, expression::r_eval_str_global};
+
+    r_test_utils::with_r_thread(|| {
+        let eval = |s: &str| unsafe { OwnedProtect::new(r_eval_str_global(s).unwrap()) };
+        let source = "matrix(1:4, 2, dimnames = list(letters[1:2], NULL))";
+        let x = eval(source);
+        x.get().set_dimnames(SEXP::nil());
+        assert!(x.get().is_identical(eval("matrix(1:4, 2)").get()));
+        let y = eval(source);
+        y.get().set_dim(SEXP::nil());
+        y.get().set_dimnames(SEXP::nil());
+        assert!(y.get().is_identical(eval("1:4").get()));
+    });
+}
+
+#[test]
 fn rejected_attribute_without_a_wrapper_leaves_r_usable() {
     r_test_utils::with_r_thread(|| {
         let panic = std::panic::catch_unwind(|| {

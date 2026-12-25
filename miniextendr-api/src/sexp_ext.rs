@@ -20,14 +20,13 @@ use crate::sys::{
     R_DimNamesSymbol, R_DimSymbol, R_LevelsSymbol, R_NaString, R_NamesSymbol, R_RowNamesSymbol,
     R_compute_identical, RAW_ELT, REAL_ELT, Rf_asChar, Rf_asInteger, Rf_asLogical, Rf_asReal,
     Rf_classgets, Rf_coerceVector, Rf_cons, Rf_cons_unchecked, Rf_copyMostAttrib,
-    Rf_copyMostAttrib_unchecked, Rf_dimgets, Rf_dimnamesgets, Rf_duplicate, Rf_getAttrib,
-    Rf_getAttrib_unchecked, Rf_inherits, Rf_isArray, Rf_isFactor, Rf_isFunction, Rf_isList,
-    Rf_isMatrix, Rf_isObject, Rf_isS4, Rf_lcons, Rf_namesgets, Rf_setAttrib,
-    Rf_setAttrib_unchecked, Rf_shallow_duplicate, Rf_xlength, Rf_xlength_unchecked, Rf_xlengthgets,
-    SET_COMPLEX_ELT, SET_INTEGER_ELT, SET_LOGICAL_ELT, SET_RAW_ELT, SET_REAL_ELT, SET_STRING_ELT,
-    SET_STRING_ELT_unchecked, SET_TAG, SET_TAG_unchecked, SET_VECTOR_ELT, SET_VECTOR_ELT_unchecked,
-    SETCAR, SETCAR_unchecked, SETCDR, SETCDR_unchecked, STRING_ELT, STRING_ELT_unchecked, TAG,
-    TYPEOF, VECTOR_ELT, VECTOR_ELT_unchecked,
+    Rf_copyMostAttrib_unchecked, Rf_duplicate, Rf_getAttrib, Rf_getAttrib_unchecked, Rf_inherits,
+    Rf_isArray, Rf_isFactor, Rf_isFunction, Rf_isList, Rf_isMatrix, Rf_isObject, Rf_isS4, Rf_lcons,
+    Rf_setAttrib, Rf_setAttrib_unchecked, Rf_shallow_duplicate, Rf_xlength, Rf_xlength_unchecked,
+    Rf_xlengthgets, SET_COMPLEX_ELT, SET_INTEGER_ELT, SET_LOGICAL_ELT, SET_RAW_ELT, SET_REAL_ELT,
+    SET_STRING_ELT, SET_STRING_ELT_unchecked, SET_TAG, SET_TAG_unchecked, SET_VECTOR_ELT,
+    SET_VECTOR_ELT_unchecked, SETCAR, SETCAR_unchecked, SETCDR, SETCDR_unchecked, STRING_ELT,
+    STRING_ELT_unchecked, TAG, TYPEOF, VECTOR_ELT, VECTOR_ELT_unchecked,
 };
 
 /// Extension trait for SEXP providing safe(r) accessors and type checking.
@@ -302,7 +301,8 @@ pub trait SexpExt {
     #[must_use]
     fn get_names(&self) -> SEXP;
 
-    /// Set the `names` attribute.
+    /// Set names in place. `NULL` removes names, including the labels of
+    /// a one-dimensional array, without changing its shape.
     fn set_names(&self, names: SEXP);
 
     /// Get the `class` attribute.
@@ -316,14 +316,14 @@ pub trait SexpExt {
     #[must_use]
     fn get_dim(&self) -> SEXP;
 
-    /// Set the `dim` attribute.
+    /// Set the `dim` attribute. `NULL` removes both dimensions and axis labels.
     fn set_dim(&self, dim: SEXP);
 
     /// Get the `dimnames` attribute.
     #[must_use]
     fn get_dimnames(&self) -> SEXP;
 
-    /// Set the `dimnames` attribute.
+    /// Set the `dimnames` attribute. `NULL` removes labels but keeps the shape.
     fn set_dimnames(&self, dimnames: SEXP);
 
     /// Get the `levels` attribute (factors).
@@ -886,7 +886,16 @@ impl SexpExt for SEXP {
     #[inline]
     fn set_names(&self, names: SEXP) {
         set_attribute([*self, names], |[object, value]| unsafe {
-            Rf_namesgets(object, value)
+            // R's do_namesgets clears the axis of a rank-one array, but
+            // preserves its title when there are no labels to remove.
+            if value.is_nil() && object.get_dim().len() == 1 {
+                if object.get_names().is_nil() {
+                    return object;
+                }
+                Rf_setAttrib(object, R_DimNamesSymbol, value)
+            } else {
+                Rf_setAttrib(object, R_NamesSymbol, value)
+            }
         });
     }
 
@@ -909,9 +918,7 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_dim(&self, dim: SEXP) {
-        set_attribute([*self, dim], |[object, value]| unsafe {
-            Rf_dimgets(object, value)
-        });
+        self.set_attr(unsafe { R_DimSymbol }, dim);
     }
 
     #[inline]
@@ -921,9 +928,7 @@ impl SexpExt for SEXP {
 
     #[inline]
     fn set_dimnames(&self, dimnames: SEXP) {
-        set_attribute([*self, dimnames], |[object, value]| unsafe {
-            Rf_dimnamesgets(object, value)
-        });
+        self.set_attr(unsafe { R_DimNamesSymbol }, dimnames);
     }
 
     #[inline]
