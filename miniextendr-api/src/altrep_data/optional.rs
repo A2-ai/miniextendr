@@ -8,8 +8,8 @@ use std::ops::Index;
 
 pub(crate) struct OptionalIntegers<const WIDE: bool, S>(S, usize);
 
-impl<const WIDE: bool, T> AsRef<[T]> for OptionalIntegers<WIDE, Vec<T>> {
-    fn as_ref(&self) -> &[T] {
+impl<const WIDE: bool, S> AsRef<S> for OptionalIntegers<WIDE, S> {
+    fn as_ref(&self) -> &S {
         &self.0
     }
 }
@@ -64,6 +64,14 @@ pub(super) fn into_optional_altrep<S: Index<usize, Output = Option<i32>> + 'stat
 }
 
 impl IntoRAltrep for Vec<Option<i32>> {
+    fn into_sexp_altrep(self) -> SEXP {
+        into_optional_altrep(self.len(), self)
+    }
+}
+
+// The widening scan indexes the logical sequence. Keep both segments of
+// the ring in their original allocation even when the result is REALSXP.
+impl IntoRAltrep for std::collections::VecDeque<Option<i32>> {
     fn into_sexp_altrep(self) -> SEXP {
         into_optional_altrep(self.len(), self)
     }

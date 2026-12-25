@@ -9,6 +9,105 @@ use miniextendr_api::{
 };
 use std::fmt::Debug;
 
+#[test]
+fn collection_owners_keep_their_allocation_and_ring_layout() {
+    use std::collections::{BinaryHeap, VecDeque};
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = vec![6, 2, 8, 1];
+        let ptr = values.as_ptr();
+        let x = RVector::try_from(values).unwrap();
+        assert_eq!(x.get(2).unwrap(), 8);
+        assert_eq!(sys::DATAPTR_OR_NULL(x.as_sexp()), ptr.cast());
+        let heap = BinaryHeap::from(vec![6, 2, 8, 1]);
+        let ptr = heap.as_slice().as_ptr();
+        let x = RVector::try_from(heap).unwrap();
+        assert_eq!(x.get(0).unwrap(), 8);
+        assert_eq!(sys::DATAPTR_OR_NULL(x.as_sexp()), ptr.cast());
+        let mut ring = VecDeque::from([0, 1, 2, 3, 4, 5, 6, 7]);
+        ring.rotate_left(2);
+        assert!(!ring.as_slices().1.is_empty());
+        let x = RVector::try_from(ring).unwrap();
+        assert_eq!(x.try_copy(4..8).unwrap(), [6, 7, 0, 1]);
+        assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+        let nullable = VecDeque::from([Some(i32::MIN), None, Some(3)]);
+        let x = RVector::try_from(nullable).unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [Some(i32::MIN), None, Some(3)]);
+    });
+}
+
+#[test]
+fn collection_owners_retain_order_names_and_reader_checks() {
+    use miniextendr_api::{Lazy, NamedVector};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, LinkedList};
+    r_test_utils::with_r_thread(|| {
+        let set = HashSet::from([9, 7, 1]);
+        let order = set.iter().copied().collect::<Vec<_>>();
+        assert_eq!(RVector::try_from(set).unwrap().try_to_vec().unwrap(), order);
+        let x = RVector::try_from(BTreeSet::from([9, 7, 1])).unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [1, 7, 9]);
+        let x = RVector::try_from(LinkedList::from([9, 7, 1])).unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [9, 7, 1]);
+        let values = BTreeMap::from([("b".to_string(), 2), ("a".to_string(), 1)]);
+        let x = RVector::try_from(values.clone()).unwrap();
+        assert_eq!(
+            x.get(1).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+            2
+        );
+        assert_eq!(x.as_sexp().get_names().string_elt(1), SEXP::charsxp("b"));
+        let x = RVector::try_from(NamedVector(values)).unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [1, 2]);
+        assert_eq!(x.as_sexp().get_names().string_elt(0), SEXP::charsxp("a"));
+        let x = RVector::try_from(HashMap::from([("x".to_string(), 3)])).unwrap();
+        assert_eq!(
+            x.get(0).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+            3
+        );
+        let x: RVector<i32> = Lazy::new(vec![3, 4]).try_into().unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [3, 4]);
+        assert!(RVector::<String>::try_from(Altrep(vec![1, 2])).is_err());
+    });
+}
+
+#[test]
+fn shared_and_fixed_size_owners_keep_their_reader() {
+    use std::{borrow::Cow, rc::Rc, sync::Arc};
+    r_test_utils::with_r_thread(|| {
+        let rc = Rc::<[i32]>::from([2, 4, 8]);
+        let arc = Arc::<[i32]>::from([2, 4, 8]);
+        let owners = [
+            RVector::try_from(rc.clone()).unwrap(),
+            RVector::try_from(arc.clone()).unwrap(),
+            RVector::try_from(Box::<[i32]>::from([2, 4, 8])).unwrap(),
+            RVector::try_from(Cow::Borrowed(&[2, 4, 8][..])).unwrap(),
+            RVector::try_from([2, 4, 8]).unwrap(),
+        ];
+        // A shared owner lends to Rust but doesn't expose writable storage to R.
+        for (x, ptr) in owners.iter().zip([rc.as_ptr(), arc.as_ptr()]) {
+            assert_eq!(x.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+            assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+        }
+        drop((rc, arc));
+        for owner in owners {
+            assert!(owner.is_altrep());
+            assert_eq!(owner.try_to_vec().unwrap(), [2, 4, 8]);
+        }
+    });
+}
+
+#[cfg(feature = "indexmap")]
+#[test]
+fn indexed_map_owner_retains_insertion_order() {
+    r_test_utils::with_r_thread(|| {
+        let entries = indexmap::IndexMap::from([("z".to_owned(), 4), ("a".to_owned(), 5)]);
+        let x = RVector::try_from(entries).unwrap();
+        assert_eq!(x.as_sexp().get_names().string_elt(0), SEXP::charsxp("z"));
+        assert_eq!(
+            x.get(1).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+            5
+        );
+    });
+}
+
 // region: One reader, every source
 
 /// Every accessor must read `expected` from `x`, and give `x` itself back.
@@ -1629,6 +1728,83 @@ fn strings_and_lists_read_the_same_from_every_source() {
                 .unwrap()
                 .is_empty()
         );
+    });
+}
+
+#[test]
+fn deque_segments_are_lent_until_a_writable_pointer_is_exposed() {
+    use std::collections::VecDeque;
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = VecDeque::from([0, 1, 2, 3]);
+        let start = values.as_slices().0.as_ptr();
+        let x = RVector::try_from(values).unwrap();
+        assert_eq!(x.try_with_slice(|part| part.as_ptr()).unwrap(), start);
+        let mut ring = VecDeque::from([0, 1, 2, 3, 4, 5, 6, 7]);
+        ring.rotate_left(2);
+        let (a, b) = ring.as_slices();
+        let addresses = (a.as_ptr(), b.as_ptr());
+        let x = RVector::try_from(ring).unwrap();
+        x.try_with_slices(|front, back| {
+            assert_eq!((front.as_ptr(), back.as_ptr()), addresses);
+            // A mutable request would call make_contiguous under these slices.
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    <VecDeque<i32> as AltVec>::dataptr(x.as_sexp(), true)
+                }))
+                .is_err()
+            );
+            sys::R_gc();
+            assert_eq!(
+                x.try_with_slices(|f, b| (f.as_ptr(), b.as_ptr())).unwrap(),
+                addresses
+            );
+            assert_eq!(front, &[2, 3, 4, 5, 6, 7]);
+            assert_eq!(back, &[0, 1]);
+        })
+        .unwrap();
+        x.try_with_slice(|v| assert_eq!(v, &[2, 3, 4, 5, 6, 7, 0, 1]))
+            .unwrap();
+        assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+        let writer = i32::dataptr_mut(x.as_sexp());
+        x.try_with_slices(|front, back| {
+            assert_ne!(front.as_ptr(), writer.cast_const());
+            assert!(back.is_empty());
+            *writer = 42;
+            assert_eq!(front[0], 2);
+        })
+        .unwrap();
+        assert_eq!(x.try_with_slices(|front, _| front[0]).unwrap(), 42);
+    });
+}
+
+#[test]
+fn nullable_integer_ring_keeps_both_parts_and_respects_edits() {
+    use std::collections::VecDeque;
+    r_test_utils::with_r_thread(|| {
+        for present in [7, i32::MIN] {
+            let mut ring = VecDeque::from([Some(present), None, Some(3), Some(4)]);
+            ring.rotate_left(2);
+            let (a, b) = ring.as_slices();
+            let addresses = (a.as_ptr(), b.as_ptr());
+            let x = RVector::try_from(ring).unwrap();
+            x.try_with_slices(|front, back| {
+                assert_eq!((front.as_ptr(), back.as_ptr()), addresses);
+                assert_eq!(front, &[Some(3), Some(4)]);
+                assert_eq!(back, &[Some(present), None]);
+            })
+            .unwrap();
+            assert_eq!(x.try_copy(1..4).unwrap(), [Some(4), Some(present), None]);
+            if present == i32::MIN {
+                x.as_sexp().set_real_elt(2, 6.0);
+            } else {
+                x.as_sexp().set_integer_elt(2, 6);
+            }
+            x.try_with_slices(|front, back| {
+                assert!(back.is_empty());
+                assert_eq!(front, &[Some(3), Some(4), Some(6), None]);
+            })
+            .unwrap();
+        }
     });
 }
 

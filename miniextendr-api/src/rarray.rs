@@ -140,7 +140,7 @@ impl<C: crate::IntoRAltrep> crate::Altrep<C> {
         self,
         dims: [usize; N],
     ) -> Result<RArray<T, N>, SexpError> {
-        RArray::build(dims, |_| RVector::try_from_sexp(self.into_sexp()))
+        RArray::build(dims, |_| RVector::try_from(self))
     }
 
     /// Like [`Self::with_dim`], with optional labels for each axis. Pass
