@@ -25,7 +25,7 @@ fn resolved(option: Option<syn::Meta>, attrs: &[syn::Attribute]) -> Result<Optio
     option
         .map(|meta| LifecycleSpec::parse_meta(&meta))
         .transpose()
-        .and_then(|option| LifecycleSpec::resolve(option, attrs))
+        .and_then(|option| LifecycleSpec::resolve(None, option, attrs))
         .map(|spec| spec.and_then(|spec| spec.r_prelude("old_fn")))
         .map_err(|err| err.to_string())
 }

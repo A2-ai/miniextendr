@@ -36,6 +36,9 @@ pub(crate) fn second_type_argument(seg: &syn::PathSegment) -> Option<&syn::Type>
 pub(crate) struct ReturnMarkers {
     /// `Invisible<T>` (`Some(true)`) or `Visible<T>` (`Some(false)`), #1213.
     pub(crate) invisible: Option<bool>,
+    /// `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>` or `Defunct<T>`,
+    /// and where it is written.
+    pub(crate) lifecycle: Option<(crate::lifecycle::LifecycleStage, proc_macro2::Span)>,
     /// Where each marker around the whole value is written, outermost first.
     whole: Vec<proc_macro2::Span>,
     /// The same for the markers around the value inside [`Self::container`].
@@ -125,7 +128,20 @@ impl ReturnMarkers {
                         ));
                     }
                 }
-                _ => break,
+                name => {
+                    let Some(stage) = crate::lifecycle::LifecycleStage::from_marker(name) else {
+                        break;
+                    };
+                    if let Some((first, _)) = self.lifecycle.replace((stage, seg.ident.span())) {
+                        return Err(syn::Error::new_spanned(
+                            ty,
+                            format!(
+                                "a function has one lifecycle stage, and the return type names \
+                                 {first} and {stage}; keep one marker"
+                            ),
+                        ));
+                    }
+                }
             }
             layers.push(seg.ident.span());
             inner = value;

@@ -3,6 +3,7 @@
 //! | Marker | The R function | Attribute |
 //! |---|---|---|
 //! | [`Invisible<T>`](crate::Invisible), [`Visible<T>`](crate::Visible) | returns its value with or without printing it | `invisible`, `visible` |
+//! | [`Experimental<T>`](crate::Experimental), [`Superseded<T>`](crate::Superseded), [`SoftDeprecated<T>`](crate::SoftDeprecated), [`Defunct<T>`](crate::Defunct) | documents and signals its lifecycle stage | `lifecycle = "..."` |
 //!
 //! A marker and its attribute generate the same R code. The macro takes the
 //! marker off before it looks at the rest of the type, so everything else
@@ -10,12 +11,13 @@
 //!
 //! # Where a marker goes
 //!
-//! Around the whole return type, or around the value of a `Result`, `Option`
-//! or `Nullable`:
+//! Around the whole return type, in any order, or around the value of a
+//! `Result`, `Option` or `Nullable`:
 //!
 //! ```ignore
 //! pub fn a() -> Invisible<Result<f64, String>> { .. }
 //! pub fn b() -> Result<Invisible<f64>, String> { .. } // the same, and `?` works in the body
+//! pub fn c() -> Invisible<Experimental<f64>> { .. }
 //! ```
 //!
 //! Wherever the marker sits, it describes the R function: a `None` or an `Err`
@@ -30,7 +32,7 @@
 //! or return it through a type alias:
 //!
 //! ```ignore
-//! type Fit = my_crate::Visible<f64>;
+//! type Fit = my_crate::Experimental<f64>;
 //!
 //! #[miniextendr]
 //! pub fn fit() -> Fit { .. }
@@ -47,9 +49,10 @@
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has the name of a miniextendr return marker, but is another type",
     label = "`#[miniextendr]` takes this name for its own marker",
-    note = "`#[miniextendr]` recognises `Invisible` and `Visible` in a return type by name",
+    note = "`#[miniextendr]` recognises `Invisible`, `Visible`, `Experimental`, `Superseded`, \
+            `SoftDeprecated` and `Defunct` in a return type by name",
     note = "to return a type of your own, name it through an alias \
-            (`type Fit = Visible<f64>;`, then `-> Fit`), or rename it"
+            (`type Fit = Experimental<f64>;`, then `-> Fit`), or rename it"
 )]
 pub trait ReturnMarker {
     /// The type inside the marker.

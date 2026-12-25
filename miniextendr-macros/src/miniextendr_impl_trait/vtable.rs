@@ -970,6 +970,11 @@ pub(super) fn extract_methods(
             // Validate and peel the return markers (#1213): the codegen sees
             // the inner type.
             let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
+            let lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+                markers.lifecycle,
+                attrs.lifecycle,
+                &method.attrs,
+            )?;
             crate::conversion_policy::strict_return(&output, attrs.serialize, true)?;
             let (return_wrap, output) = crate::return_wrap::resolve(&output, attrs.wrap)?;
             if return_wrap
@@ -1007,10 +1012,7 @@ pub(super) fn extract_methods(
                 skip: attrs.skip,
                 r_name: attrs.r_name,
                 strict: attrs.strict,
-                lifecycle: crate::lifecycle::LifecycleSpec::resolve(
-                    attrs.lifecycle,
-                    &method.attrs,
-                )?,
+                lifecycle,
                 r_entry: attrs.r_entry,
                 r_post_checks: attrs.r_post_checks,
                 r_on_exit: attrs.r_on_exit,

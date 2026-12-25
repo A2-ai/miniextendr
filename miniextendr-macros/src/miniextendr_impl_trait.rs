@@ -942,6 +942,9 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
             let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&sig.output)
                 .expect("the declaration validated its return markers");
             sig.output = output;
+            let lifecycle = markers
+                .lifecycle
+                .map(|(stage, _)| crate::lifecycle::LifecycleSpec::new(stage));
             TraitMethod {
                 inherited_signature: true,
                 ident: sig.ident.clone(),
@@ -960,7 +963,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 doc_tags: crate::roxygen::declaration_roxygen_tags(&tm.docs),
                 skip: false,
                 strict: false,
-                lifecycle: None,
+                lifecycle,
                 r_entry: None,
                 r_post_checks: None,
                 r_on_exit: None,

@@ -2588,8 +2588,14 @@ impl ParsedMethod {
             }
         }
 
-        method_attrs.lifecycle =
-            crate::lifecycle::LifecycleSpec::resolve(method_attrs.lifecycle.take(), &item.attrs)?;
+        // Return markers (#1213): validated and recorded here, stripped from the
+        // signature the codegen sees below.
+        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        method_attrs.lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+            markers.lifecycle,
+            method_attrs.lifecycle.take(),
+            &item.attrs,
+        )?;
 
         // Auto-convert regular doc comments to @description for all class systems
         let mut doc_tags =
@@ -2662,8 +2668,6 @@ impl ParsedMethod {
             }
         }
 
-        // Return markers (#1213): validate, record, and strip them from the
-        // signature the codegen sees (whose parameters are already peeled).
         let mut sig = Self::sig_without_env(&peeled_sig);
         // The RNG guard leaves the signature every R-side consumer and the
         // argument conversion see; the C wrapper puts the guard back in the
@@ -2680,7 +2684,6 @@ impl ParsedMethod {
                 })
                 .collect();
         }
-        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
         sig.output = peeled_output;
         if let (Some(marker), Some(attr)) = (markers.invisible, method_attrs.force_invisible)
             && marker != attr

@@ -15,9 +15,10 @@ use miniextendr_api::dots::Dots;
 use miniextendr_api::either_impl::Either;
 use miniextendr_api::externalptr::{Computed, RSidecar, Sidecar};
 use miniextendr_api::{
-    Call, CallerCall, Checked, DataFrame, ExternalPtr, IntoR, LazyDots, List, MatchArg, Missing,
-    NArgs, NonNa, Quoted, RCondition, RCow, Rcomplex, RngGuard, SEXP, StrVec, TryFromSexp, Unchecked,
-    as_factor, miniextendr, typed_list,
+    Call, CallerCall, Checked, DataFrame, Experimental, ExternalPtr, Invisible, IntoR, LazyDots,
+    List, MatchArg, Missing, NArgs, NonNa, Nullable, Quoted, RCondition, RCow, Rcomplex, RngGuard,
+    SEXP, SoftDeprecated, StrVec, Superseded, TryFromSexp, Unchecked, Visible, as_factor,
+    miniextendr, typed_list,
 };
 
 // region: standalone functions
@@ -129,6 +130,23 @@ pub fn simulate_shadow_fit(
 ) -> ::std::vec::Vec<f64> {
     let _ = seed;
     ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..nsim, |_| rng.norm_rand()))
+}
+
+#[miniextendr(lifecycle(when = "0.4.0", with = "unwrapped"))]
+pub fn staged(
+    x: i32,
+) -> ::core::result::Result<SoftDeprecated<Invisible<i32>>, ::std::string::String> {
+    ::core::result::Result::Ok(SoftDeprecated(Invisible(x)))
+}
+
+#[miniextendr]
+pub fn staged_option(x: i32) -> Experimental<::core::option::Option<Visible<i32>>> {
+    Experimental(::core::option::Option::Some(Visible(x)))
+}
+
+#[miniextendr]
+pub fn staged_nullable(x: i32) -> Nullable<Superseded<i32>> {
+    Nullable(::core::option::Option::Some(Superseded(x)))
 }
 
 #[miniextendr(unwrap_in_r)]

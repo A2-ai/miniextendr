@@ -1878,10 +1878,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .into();
     }
 
-    let lifecycle_spec = match lifecycle::LifecycleSpec::resolve(lifecycle, attrs) {
-        Ok(spec) => spec,
-        Err(err) => return err.into_compile_error().into(),
-    };
+    let lifecycle_spec =
+        match lifecycle::LifecycleSpec::resolve(markers.lifecycle, lifecycle, attrs) {
+            Ok(spec) => spec,
+            Err(err) => return err.into_compile_error().into(),
+        };
 
     // Inject lifecycle badge into roxygen tags if present
     if let Some(ref spec) = lifecycle_spec {
