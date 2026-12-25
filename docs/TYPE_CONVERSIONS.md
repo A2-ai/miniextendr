@@ -283,6 +283,11 @@ the join reads just the overlapping part of each input. A one-pass source
 can still generate a prefix within the requested input. As in `map`,
 `Option<i32>` output uses doubles and attributes are not copied.
 
+A read passes through every `map`, `zip_map` and `chain` step below it, and
+each step needs some of the C stack. When you build a vector in a loop, copy
+it with `try_copy_to_r(..)` every few hundred steps. Reading a vector of
+several thousand steps is an error.
+
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{RVector, SexpError};

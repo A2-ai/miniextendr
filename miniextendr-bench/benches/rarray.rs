@@ -70,3 +70,13 @@ fn rmatrix_to_vec(size_idx: usize) {
     let vec = mat.values().try_to_vec().unwrap();
     divan::black_box(vec.len());
 }
+
+/// Read one element through a chain of lazy steps.
+#[divan::bench(args = [1usize, 10], sample_size = 1000)]
+fn lazy_steps_get(bencher: divan::Bencher, steps: usize) {
+    let mut v = miniextendr_api::RVector::from_fn(1000, |_| 1.0_f64).unwrap();
+    for _ in 0..steps {
+        v = v.map(|x| x + 1.0);
+    }
+    bencher.bench_local(|| divan::black_box(&v).get(500).unwrap());
+}
