@@ -39,6 +39,28 @@ impl<T: MapInput> RVector<T> {
     /// }
     /// ```
     pub fn map<U: MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RVector<U> {
+        self.try_map(move |value| Ok::<_, std::convert::Infallible>(f(value)))
+    }
+
+    /// Transform only requested positions, reporting errors when R reads them.
+    ///
+    /// Construction neither reads nor validates values. A failed position does
+    /// not count as NA or prevent a later position from being read. Each region
+    /// reports its failing positions together (one-based). Like [`Self::map`],
+    /// this needs a deterministic, replayable closure: repeated reads can run
+    /// it again. The input is traced by R; capture only owned Rust data.
+    /// Use [`Self::try_lazy`] for one-pass generation with cached results.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::RVector;
+    /// fn roots(x: &RVector<f64>) -> RVector<f64> {
+    ///     x.try_map(|v| if v < 0.0 { Err("negative input") } else { Ok(v.sqrt()) })
+    /// }
+    /// ```
+    pub fn try_map<U: MapOutput, E: std::fmt::Display>(
+        &self,
+        f: impl Fn(T) -> Result<U, E> + 'static,
+    ) -> RVector<U> {
         // SAFETY: the source is rooted by self and has T slots. Only the
         // private callback reads it, through the R-traced sidecar.
         unsafe {
@@ -46,7 +68,7 @@ impl<T: MapInput> RVector<T> {
                 self.as_sexp(),
                 self.len(),
                 move |x, start, dst: &mut [U::Slot]| {
-                    Source(x).apply::<T, U>(start, dst, &f);
+                    Source(x).apply::<T, U>(start, dst, |v| f(v).map_err(|e| e.to_string().into()));
                 },
             )
         }
@@ -98,10 +120,10 @@ impl<T: MapInput> RVector<T> {
                 ));
             } else if left_scalar {
                 let a = x.one(0);
-                y.apply::<V, U>(start, dst, |b| f(a, b));
+                y.apply::<V, U>(start, dst, |b| Ok(f(a, b)));
             } else if right_scalar {
                 let b = y.one(0);
-                x.apply::<T, U>(start, dst, |a| f(a, b));
+                x.apply::<T, U>(start, dst, |a| Ok(f(a, b)));
             } else {
                 let mut lhs = [T::Raw::R_NA; BLOCK];
                 let mut rhs = [V::Raw::R_NA; BLOCK];
@@ -182,6 +204,12 @@ pub(super) struct Source(pub(super) SEXP);
 
 impl Source {
     pub(super) fn one<T: MapInput>(&self, i: usize) -> T {
+        // A type-changing scalar read needs only one physical input slot.
+        // Keep the R encoding boundary (including NA) even on the direct path.
+        let mut raw = T::Raw::R_NA;
+        if self.with_fill(|input, fill| fill.read(input, i, std::slice::from_mut(&mut raw))) {
+            return T::decode(raw).unwrap_or_else(|e| panic!("element {}: {e}", i + 1));
+        }
         let x = self.0;
         let read = || {
             assert!(i < x.len(), "vector shortened after admission");
@@ -228,26 +256,27 @@ impl Source {
         &self,
         start: usize,
         dst: &mut [U::Slot],
-        f: impl Fn(T) -> U,
+        f: impl Fn(T) -> Result<U, SexpError>,
     ) {
         // A matching producer writes the exact intermediate R slots straight
         // into our destination. Decode them in place: a native NA, e.g., must
         // become None when the next map reads it as an optional element.
         let same = TypeId::of::<T::Raw>() == TypeId::of::<U::Slot>();
         let mut errors = ElementErrors::default();
-        let mut transform = |i, raw, slot: &mut U::Slot| match T::decode(raw) {
-            Ok(v) => *slot = U::encode(f(v)),
-            Err(e) => errors.push(start + i, e),
-        };
-        if same && self.with_fill(|input, fill| fill.read(input, start, dst)) {
+        let mut transform =
+            |i, value: Result<T, SexpError>, slot: &mut U::Slot| match value.and_then(&f) {
+                Ok(v) => *slot = U::encode(v),
+                Err(e) => errors.push(start + i, e),
+            };
+        if dst.len() == 1 {
+            transform(0, Ok(self.one(start)), &mut dst[0]);
+        } else if same && self.with_fill(|input, fill| fill.read(input, start, dst)) {
             for (i, slot) in dst.iter_mut().enumerate() {
                 // Monomorphization folds the exact-type check. No bit casts
                 // between same-sized but differently interpreted R types.
                 let raw = *(&*slot as &dyn Any).downcast_ref::<T::Raw>().unwrap();
-                transform(i, raw, slot);
+                transform(i, T::decode(raw), slot);
             }
-        } else if dst.len() == 1 {
-            dst[0] = U::encode(f(self.one(start)));
         } else {
             let mut raw = [T::Raw::R_NA; BLOCK];
             for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
@@ -263,7 +292,7 @@ impl Source {
                     self.read_block::<T>(start + offset, input);
                 }
                 for (i, (&value, slot)) in input.iter().zip(out).enumerate() {
-                    transform(offset + i, value, slot);
+                    transform(offset + i, T::decode(value), slot);
                 }
             }
         }

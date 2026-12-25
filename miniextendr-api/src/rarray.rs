@@ -614,6 +614,15 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
         self.shaped_map(self.values.map(f))
     }
 
+    /// Map only requested positions, preserving shape and axis labels. Errors
+    /// use one-based column-major positions. See [`RVector::try_map`].
+    pub fn try_map<U: crate::rvector::MapOutput, E: std::fmt::Display>(
+        &self,
+        f: impl Fn(T) -> Result<U, E> + 'static,
+    ) -> RArray<U, N> {
+        self.shaped_map(self.values.try_map(f))
+    }
+
     /// Pair identical shapes by position. Output labels come from `self`;
     /// names do not align or reorder values. Use [`RVector::zip_map`] on
     /// [`Self::values`] for flat pairing and scalar broadcasting.
