@@ -1,5 +1,5 @@
-//! miniextendr-api's integration tests share three test binaries. `GROUPS`
-//! below assigns modules by file-name prefix to `codegen`, `conversions`,
+//! miniextendr-api's integration tests share four test binaries. `GROUPS`
+//! below assigns modules by file-name prefix to `altrep`, `codegen`, `conversions`,
 //! or this binary (`it`) for the remaining files. The tests of
 //! one binary share one embedded R (`r_test_utils`) and one registry of
 //! generated entries, as the functions of one R package do. A file that needs
@@ -19,52 +19,11 @@ miniextendr_api::miniextendr_init!();
 #[path = "../common/r_test_utils.rs"]
 mod r_test_utils;
 
-/// Exercise R's actual save and restore dispatch, not a Rust codec directly.
-fn roundtrip(x: &miniextendr_api::OwnedProtect) -> miniextendr_api::OwnedProtect {
-    use miniextendr_api::{OwnedProtect, SEXP, expression::RCall};
-    // SAFETY: all callers run on R's thread. Drop the byte stream root before
-    // protecting the result, with no intervening allocations on R's heap.
-    unsafe {
-        let bytes = OwnedProtect::new(
-            RCall::new("serialize")
-                .arg(x.get())
-                .arg(SEXP::nil())
-                .eval_base()
-                .unwrap(),
-        );
-        let restored = RCall::new("unserialize")
-            .arg(bytes.get())
-            .eval_base()
-            .unwrap();
-        drop(bytes);
-        OwnedProtect::new(restored)
-    }
-}
+#[path = "../common/roundtrip.rs"]
+mod roundtrip;
+use roundtrip::roundtrip;
 
 pub mod allocator;
-pub mod altrep_arrays;
-pub mod altrep_assignment;
-pub mod altrep_buffer;
-pub mod altrep_clamp;
-pub mod altrep_collections;
-pub mod altrep_cow_ownership;
-pub mod altrep_deque;
-pub mod altrep_extract;
-pub mod altrep_from_data_matrix;
-pub mod altrep_guards;
-pub mod altrep_iterator_policy;
-pub mod altrep_list_iterator;
-pub mod altrep_missing_values;
-pub mod altrep_native_logical;
-pub mod altrep_optional;
-pub mod altrep_reload;
-pub mod altrep_rows;
-pub mod altrep_shared_slices;
-pub mod altrep_sparse_iter;
-pub mod altrep_storage;
-pub mod altrep_string_storage;
-pub mod altrep_thread;
-pub mod altrep_unsized;
 pub mod as_character;
 pub mod as_integer;
 pub mod as_numeric;
@@ -151,6 +110,7 @@ pub mod wrapper_markers;
 /// The test binaries made of modules, and the file-name prefixes each takes.
 /// `it` takes every file no other binary claims.
 const GROUPS: &[(&str, &[&str])] = &[
+    ("altrep", &["altrep_"]),
     ("codegen", &["dataframe_", "serde_", "trait_"]),
     (
         "conversions",

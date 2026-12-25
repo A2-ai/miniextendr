@@ -6,8 +6,9 @@
 //! a static inside a generic function alone would be shared by every N and
 //! install callbacks for whichever length registered first.
 //!
-//! Classes register on first conversion. Duplication and serialization keep
-//! R's default ordinary-vector fallback, so restoring a value never depends
+//! Classes register on first conversion. String duplicates share the immutable
+//! source with a private R cache. Serialization uses R's default ordinary-
+//! vector fallback for every family, so restoring a value never depends
 //! on having instantiated its array length in the receiving R session.
 
 crate::impl_altinteger_from_data_generic!({const N: usize} [i32; N] {}, dataptr);
@@ -16,7 +17,7 @@ crate::impl_altraw_from_data_generic!({const N: usize} [u8; N] {}, dataptr);
 crate::impl_altcomplex_from_data_generic!({const N: usize} [crate::Rcomplex; N] {}, dataptr);
 crate::impl_altlogical_from_data_generic!({const N: usize} [crate::RLogical; N] {}, dataptr);
 crate::impl_altlogical_from_data_generic!({const N: usize} [bool; N] {});
-crate::impl_altstring_from_data_generic!({const N: usize} [String; N] {});
+super::builtins::string_snapshot!({const N: usize} [String; N]);
 
 macro_rules! register_array_family {
     ($elem:ty, $name:literal) => {

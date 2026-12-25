@@ -657,7 +657,7 @@ the same SEXP: `y[1] <- 0L` writes into `x`, `names(y) <- ...` and
 `class(y) <- ...` rename and reclass `x`, `as.vector(y)` strips `x`'s names,
 and a function that modifies its argument modifies the caller's vector. A
 hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
-`tests/it/altrep_assignment.rs` does, but it gives up R's value semantics.
+`tests/altrep/altrep_assignment.rs` does, but it gives up R's value semantics.
 Sharing writable storage even between distinct headers breaks overlapping
 assignment and sorting. Use [shared snapshots](#shared-snapshots) instead.
 
@@ -1359,8 +1359,13 @@ For bridge-generated character ALTREPs, including lazy map names, a scalar read
 caches the requested R string without allocating a pointer for every element.
 Up to 512 elements use one character vector. Longer vectors use a tree of R
 lists and character pages, each with at most 512 slots. An unread slot is not
-`NA_character_`: both missing and non-missing values are cached. Duplicating
-copies the populated pages without evaluating the gaps.
+`NA_character_`: both missing and non-missing values are cached.
+
+When R duplicates a built-in string vector (including a `Vec`, boxed slice,
+array or `Rc`/`Arc` slice), the copy shares the immutable Rust source but
+gets private copies of the populated pages. Unread strings stay unread.
+After a pointer request the cache is flat, so a duplicate copies that entire
+R buffer. Custom providers choose their own duplication policy.
 
 A scalar write uses the same pages. A request for a contiguous pointer
 switches to a flat character vector and fills every remaining gap. If you need the full
@@ -1374,8 +1379,8 @@ reaches a requested position.
 the shared owner in the R vector. Supported elements are `i32`, `f64`, `u8`,
 `Rcomplex`, `RLogical`, `bool` and `String`.
 
-Element and region reads use the shared allocation. A pointer to the whole
-buffer is different, because R may write through it:
+For native elements, element and region reads use the shared allocation. A
+pointer to the whole buffer is different, because R may write through it:
 
 - `Dataptr_or_null` returns the buffer only when the vector owns it alone (one
   strong reference, no weak ones). Otherwise R falls back to element and region
@@ -1393,8 +1398,7 @@ buffer is different, because R may write through it:
 
 `bool` and `String` vectors keep R's values in data2 (a logical vector, or the
 string element cache). `Duplicate` copies data2's current values, NA included;
-a string cache is copied slot by slot, and the copy computes the slots not yet
-read from its own owner. All shared slices save the current values as ordinary R
+string copies use the same immutable source even for a unique owner. All shared slices save the current values as ordinary R
 vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or
@@ -1500,8 +1504,9 @@ array's buffer; bool and string arrays materialize R storage when needed,
 and subsequent callbacks read the materialized values, including R-written NA.
 
 Each element type and length gets a separate class on first conversion.
-These classes use R's default duplicate and serialization behaviour: an
-ordinary R vector with the current values. Serialized data therefore does not
+String arrays use the snapshot policy above; other arrays duplicate into
+ordinary R vectors. All serialize as ordinary R vectors with their current
+values. Serialized data therefore does not
 depend on registering a particular array length in a fresh session.
 
 `Altrep<T>` also allows `T: ?Sized` for borrowed views such as
@@ -1532,7 +1537,7 @@ let value: Box<Altrep<Tagged<[i32]>>> =
 The sized `Box<Tagged<[i32]>>` is the owner: it implements `TypedExternal`,
 the data traits and `RegisterAltrep`. An `AltrepExtract` impl on
 `Tagged<[i32]>` gives the callbacks the unsized view, which is valid only
-while the R vector is. `miniextendr-api/tests/it/altrep_unsized.rs` has the
+while the R vector is. `miniextendr-api/tests/altrep/altrep_unsized.rs` has the
 whole example.
 
 ### `Box<[T]>` (Immutable Owned Slice)

@@ -9,7 +9,7 @@
 //! - Accessing ALTREP from a raw std::thread with unchecked FFI → callback runs
 //!   on THAT thread ✗ (R API calls from non-main threads are undefined behavior)
 //!
-//! Run with: `cargo test -p miniextendr-api --features arrow --test it altrep_thread::`
+//! Run with: `cargo test -p miniextendr-api --features arrow --test altrep altrep_thread::`
 
 #![cfg(feature = "arrow")]
 
