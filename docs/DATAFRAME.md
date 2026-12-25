@@ -337,16 +337,16 @@ struct Person {
 
 ### Datetime columns
 
-With miniextendr-api's `jiff` or `time` feature, a datetime field is one
-column and `Option<T>` an NA-able one (`None` is `NA`). Both directions work,
-so the rows read back:
+A datetime field is one column and `Option<T>` an NA-able one (`None` is
+`NA`). Both directions work, so the rows read back. The `jiff` and `time` types
+need miniextendr-api's feature of that name, `std::time::Duration` needs none:
 
 | Field type | R column |
 |---|---|
 | `jiff::Timestamp`, `time::OffsetDateTime` | `POSIXct`, `tzone = "UTC"` |
 | `jiff::Zoned` | `POSIXct`, `tzone` of the first non-missing value |
 | `jiff::civil::Date`, `time::Date` | `Date` |
-| `jiff::SignedDuration` | `difftime` in seconds; read in the unit its `units` names |
+| `std::time::Duration`, `time::Duration`, `jiff::SignedDuration` | `difftime` in seconds; read in the unit its `units` names |
 
 R stores one display zone per `POSIXct` vector. In a `jiff::Zoned` column,
 the first non-missing value sets the display zone. All instants survive a
@@ -369,12 +369,12 @@ struct Reading {
 
 The derive recognizes `jiff::Timestamp`, `::jiff::Timestamp` and
 `miniextendr_api::jiff::Timestamp` by path and reports a missing feature at
-the field. A bare name such as `Timestamp` still denotes a nested row by
-default. For a local module that shadows a datetime crate, write
+the field. A bare name such as `Timestamp` or `Duration` still denotes a nested
+row by default. For a local module that shadows a datetime crate, write
 `self::time::Date` or `crate::time::Date` to flatten the local type.
 
 Use `#[dataframe(datetime)]` on an imported datetime type or an alias of
-one. Rust checks the resolved type against the six datetime types above.
+one. Rust checks the resolved type against the datetime types above.
 Struct fields can also use `Option<T>`. An enum uses optional values
 automatically because other variants may omit the field. An annotated
 `Timestamp` and a fully qualified `jiff::Timestamp` can share a column.
@@ -966,7 +966,7 @@ reported at the field:
 | Field | What its type needs |
 |---|---|
 | scalar or opaque column (`i32`, `String`, `Vec<T>`, `HashMap<K, V>`, …) | its column converts to R (`Vec<T>: IntoR`; in an enum, `Vec<Option<T>>`) |
-| datetime column (`jiff::Timestamp`, `Option<time::Date>`, …) | miniextendr-api's `jiff` or `time` feature |
+| datetime column (`jiff::Timestamp`, `Option<time::Date>`, …) | miniextendr-api's `jiff` or `time` feature; none for `std::time::Duration` |
 | `[T; N]`, or `width` / `expand` over an owned `Vec<T>` / `Box<[T]>` | `T`'s columns convert to R; the elements are moved, so `T` needs no `Clone` or `Copy` |
 | the same over a borrowed `&[T; N]` / `&[T]` | also `T: Clone`: each element is cloned out of the borrow |
 | flattened struct, nested enum | `#[derive(DataFrameRow)]`; no `Clone`: values are moved into their columns, and out of them when an enum is read back |

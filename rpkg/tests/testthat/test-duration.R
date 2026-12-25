@@ -99,6 +99,27 @@ test_that("a Duration refuses another class, storage or unit", {
   }
 })
 
+test_that("Duration fields are difftime columns", {
+  df <- miniextendr:::duration_laps()
+  expect_identical(names(df), c("id", "took", "pause", "splits"))
+  expect_identical(df$took, secs(c(90.5, 120)))
+  expect_identical(df$pause, secs(c(5, NA)))
+  expect_identical(df$splits, list(secs(c(60, 30.5)), secs(double())))
+  expect_identical(miniextendr:::duration_laps_roundtrip(df), df)
+
+  other <- df
+  units(other$took) <- "hours"
+  other$pause <- .difftime(c(5L, NA), units = "secs")
+  units(other$splits[[1]]) <- "mins"
+  expect_identical(miniextendr:::duration_laps_roundtrip(other), df)
+
+  df$took <- as.Date(c("2024-02-28", "2024-02-29"))
+  expect_error(
+    miniextendr:::duration_laps_roundtrip(df),
+    "column `took`.*not a difftime"
+  )
+})
+
 test_that("time::Duration converts like std::time::Duration, signed", {
   skip_if_missing_feature("time")
   one <- miniextendr:::time_duration_scalar
