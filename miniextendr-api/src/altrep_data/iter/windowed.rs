@@ -9,6 +9,7 @@
 //! struct).
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepLen, fill_region};
@@ -18,10 +19,10 @@ use crate::altrep_data::{AltIntegerData, AltRealData, AltrepLen, fill_region};
 /// Core state for windowed iterator-backed ALTREP vectors.
 ///
 /// Like [`super::IterState`], but only keeps a sliding window of elements in memory.
-/// Access within the window is O(1), and reading past it slides the window
-/// forward. The iterator cannot be rewound, so reading an element that has left
-/// the window is an error. Use [`super::IterState`] when R may read elements
-/// again or out of order.
+/// Reading index `i` advances only through `i` and retains up to `window_size`
+/// values ending there (a zero width means one). Repeated reads within that
+/// window are O(1). Reading an evicted element is an error: the source cannot
+/// rewind. Use [`super::IterState`] when R may revisit arbitrary positions.
 ///
 /// This is useful for large iterators where only a small region is accessed
 /// at a time (e.g., streaming data processed in order).
@@ -32,12 +33,16 @@ use crate::altrep_data::{AltIntegerData, AltRealData, AltrepLen, fill_region};
 /// - `T`: The element type produced by the iterator
 pub struct WindowedIterState<I, T> {
     len: usize,
-    iter: RefCell<Option<I>>,
-    consumed: RefCell<usize>,
-    window: RefCell<Vec<T>>,
-    window_start: RefCell<usize>,
+    cursor: RefCell<Window<I, T>>,
     window_size: usize,
     materialized: OnceLock<Vec<T>>,
+}
+
+// The next source position is always start + values.len().
+struct Window<I, T> {
+    iter: Option<I>,
+    start: usize,
+    values: VecDeque<T>,
 }
 
 impl<I, T> WindowedIterState<I, T>
@@ -47,110 +52,65 @@ where
 {
     /// Create a new windowed iterator state.
     pub fn new(iter: I, len: usize, window_size: usize) -> Self {
-        let window_size = window_size.max(1);
         Self {
             len,
-            iter: RefCell::new(Some(iter)),
-            consumed: RefCell::new(0),
-            window: RefCell::new(Vec::with_capacity(window_size)),
-            window_start: RefCell::new(0),
-            window_size,
+            cursor: RefCell::new(Window {
+                iter: (len != 0).then_some(iter),
+                start: 0,
+                values: VecDeque::new(),
+            }),
+            window_size: window_size.max(1),
             materialized: OnceLock::new(),
         }
     }
 
-    /// Get element at index `i`.
+    /// Get element at index `i` without evaluating any later elements.
     pub fn get_element(&self, i: usize) -> Option<T> {
         if i >= self.len {
             return None;
         }
-
-        // Check materialized first
         if let Some(vec) = self.materialized.get() {
             return vec.get(i).copied();
         }
 
-        let window_start = *self.window_start.borrow();
-        let window = self.window.borrow();
-
-        // Check if in current window
-        if i >= window_start && i < window_start + window.len() {
-            return Some(window[i - window_start]);
-        }
-        drop(window);
-
-        // Check if we can advance to reach this index
-        let consumed = *self.consumed.borrow();
-        if i >= consumed {
-            // Forward access — advance iterator to fill window containing i
-            self.advance_to(i);
-            let window = self.window.borrow();
-            let window_start = *self.window_start.borrow();
-            if i >= window_start && i < window_start + window.len() {
-                return Some(window[i - window_start]);
-            }
-            return None; // iterator exhausted
-        }
-
-        // Backward access: the element was discarded when the window moved on.
-        panic!(
+        let mut cursor = self.cursor.borrow_mut();
+        let Window {
+            iter,
+            start,
+            values,
+        } = &mut *cursor;
+        assert!(
+            i >= *start,
             "windowed iterator ALTREP: element {} left the window, which now starts at element {}; \
              a windowed vector can only be read forward",
             i + 1,
-            *self.window_start.borrow() + 1
+            *start + 1
         );
-    }
-
-    /// Advance the iterator to fill a window containing index `i`.
-    fn advance_to(&self, i: usize) {
-        let mut iter_opt = self.iter.borrow_mut();
-        let iter = match iter_opt.as_mut() {
-            Some(it) => it,
-            None => return,
-        };
-
-        let mut consumed = self.consumed.borrow_mut();
-        let mut window = self.window.borrow_mut();
-        let mut window_start = self.window_start.borrow_mut();
-
-        // Skip elements before the target window
-        let target_window_start = if i >= self.window_size {
-            i - self.window_size + 1
-        } else {
-            0
-        };
-
-        // Skip elements we need to discard
-        while *consumed < target_window_start {
-            if iter.next().is_some() {
-                *consumed += 1;
-            } else {
-                // The skipped elements are gone too; keep the window adjacent to `consumed`.
-                iter_opt.take();
-                window.clear();
-                *window_start = *consumed;
-                return;
+        if let Some(value) = values.get(i - *start) {
+            return Some(*value);
+        }
+        let source = iter.as_mut()?;
+        let target = (i + 1).saturating_sub(self.window_size);
+        // Keep the overlap; only a jump beyond the buffered values needs
+        // to discard items directly from the iterator.
+        let evict = (target - *start).min(values.len());
+        values.drain(..evict);
+        *start += evict;
+        if *start < target {
+            *start += source.by_ref().take(target - *start).count();
+            if *start < target {
+                iter.take();
+                return None;
             }
         }
-
-        // Fill the window
-        window.clear();
-        *window_start = *consumed;
-
-        while window.len() < self.window_size && *consumed < self.len {
-            if let Some(elem) = iter.next() {
-                window.push(elem);
-                *consumed += 1;
-            } else {
-                // Never poll an exhausted iterator again: it need not be fused.
-                iter_opt.take();
-                break;
-            }
-            // Stop once we've passed index i
-            if *consumed > i + 1 && window.len() >= self.window_size {
-                break;
-            }
+        let missing = i + 1 - *start - values.len();
+        values.extend(source.take(missing));
+        let value = values.get(i - *start).copied();
+        if value.is_none() || i + 1 == self.len {
+            // Never resume a non-fused source after its first None.
+            iter.take();
         }
+        value
     }
 
     /// Materialize all elements.
@@ -164,33 +124,29 @@ where
             return vec;
         }
 
-        let mut iter_opt = self.iter.borrow_mut();
-        let mut window = self.window.borrow_mut();
-        let mut consumed = self.consumed.borrow_mut();
+        let mut cursor = self.cursor.borrow_mut();
+        let Window {
+            iter,
+            start,
+            values,
+        } = &mut *cursor;
         assert!(
-            *consumed == window.len(),
+            *start == 0,
             "windowed iterator ALTREP: the first {} elements left the window and cannot be read again",
-            *consumed - window.len()
+            *start
         );
-
-        // Nothing was discarded, so the window holds every element read so far.
-        // Grow it in place: on early exhaustion those elements stay readable.
-        if let Some(iter) = iter_opt.take() {
-            window.extend(iter.take(self.len - *consumed));
-            *consumed = window.len();
+        // Keep a short prefix readable if the source ends prematurely.
+        if let Some(iter) = iter.take() {
+            values.extend(iter.take(self.len - values.len()));
         }
         assert!(
-            window.len() == self.len,
+            values.len() == self.len,
             "ALTREP iterator ended before element {} of its declared length {}",
-            window.len() + 1,
+            values.len() + 1,
             self.len
         );
-
-        let result = std::mem::take(&mut *window);
-        drop(consumed);
-        drop(window);
-        drop(iter_opt);
-        self.materialized.get_or_init(|| result)
+        self.materialized
+            .get_or_init(|| std::mem::take(values).into())
     }
 
     /// Get materialized slice if available.
@@ -227,7 +183,7 @@ where
 /// Windowed iterator-backed integer vector data adaptor.
 ///
 /// Like [`super::IterIntData`], but only keeps a sliding window of elements in memory.
-/// Forward reads are O(1); reading an element that has left the window is an
+/// Sequential reads are amortized O(1); reading an evicted element is an
 /// error (see [`WindowedIterState`]).
 pub struct WindowedIterIntData<I: Iterator<Item = i32>> {
     state: WindowedIterState<I, i32>,
@@ -276,7 +232,7 @@ impl<I: Iterator<Item = i32>> AltIntegerData for WindowedIterIntData<I> {
 /// Windowed iterator-backed real (f64) vector data adaptor.
 ///
 /// Like [`super::IterRealData`], but only keeps a sliding window of elements in memory.
-/// Forward reads are O(1); reading an element that has left the window is an
+/// Sequential reads are amortized O(1); reading an evicted element is an
 /// error (see [`WindowedIterState`]).
 pub struct WindowedIterRealData<I: Iterator<Item = f64>> {
     state: WindowedIterState<I, f64>,
