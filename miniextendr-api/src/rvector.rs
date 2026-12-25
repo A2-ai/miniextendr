@@ -140,7 +140,22 @@ impl<T> IntoR for RVector<T> {
     }
 }
 
-impl<T: RVectorElement> RVector<T> {
+impl<T> RVector<T> {
+    // Only for freshly allocated native vectors. The producer guarantees
+    // both the storage type and the number of slots.
+    pub(crate) unsafe fn from_storage(x: SEXP, len: usize) -> Self {
+        Self {
+            object: RObject::root(x),
+            len,
+            marker: PhantomData,
+        }
+    }
+
+    /// The original SEXP. Keep the handle alive while using this pointer.
+    pub fn as_sexp(&self) -> SEXP {
+        self.object.0.get()
+    }
+
     /// Number of elements at admission, without visiting them.
     pub fn len(&self) -> usize {
         self.len
@@ -153,7 +168,9 @@ impl<T: RVectorElement> RVector<T> {
     pub fn is_altrep(&self) -> bool {
         self.object.0.get().is_altrep()
     }
+}
 
+impl<T: RVectorElement> RVector<T> {
     /// Read one element, without examining other elements.
     pub fn get(&self, index: usize) -> Result<T, SexpError> {
         if index >= self.len {
@@ -200,7 +217,8 @@ impl<T: RVectorElement> RVector<T> {
                 self.len
             )));
         }
-        T::copy(self, range)
+        // SAFETY: this handle roots the checked storage, and the range is in bounds.
+        unsafe { T::copy(self, range) }
     }
 
     /// Read all values into independent Rust storage.
@@ -210,6 +228,21 @@ impl<T: RVectorElement> RVector<T> {
 }
 
 impl<T: RNativeType + RVectorElement> RVector<T> {
+    /// Native storage copy used by `#[derive(RNativeType)]` and the primitives.
+    ///
+    /// # Safety
+    /// The range was checked by `try_copy`, and the storage is native `T`.
+    #[doc(hidden)]
+    pub unsafe fn copy_native_range(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
+        let mut out = Vec::with_capacity(range.len());
+        // On error the Vec stays empty. Success initialized every slot.
+        unsafe {
+            copy_range(self.as_sexp(), range.start, out.as_mut_ptr(), range.len())?;
+            out.set_len(range.len());
+        }
+        Ok(out)
+    }
+
     /// Visit the vector in bounded scratch space. The visitor runs outside
     /// the provider call, with a Rust-owned slice, never a pointer into R.
     /// Returning an error stops the scan without reading the remaining blocks.
@@ -246,21 +279,23 @@ impl<T: MatchArg + crate::altrep_data::AltrepElement> RVector<T> {
     }
 }
 
-pub(crate) mod sealed {
-    pub trait Sealed {}
-}
-
 /// What one element of an [`RVector`] reads as. Implemented for the seven R
 /// vector families and for enums that derive `MatchArg` or `RFactor`, which
-/// is how a package adds its own element type. Sealed otherwise: how a type
-/// reads decides whether the read needs R's error handling around it.
+/// is how a package adds its own element type. Transparent native newtypes
+/// get the same reads as their storage through `#[derive(RNativeType)]`.
+///
+/// # Safety
+/// `check` must reject incompatible storage before a safe read can reach
+/// `read` or `copy`. Never retain a pointer into the vector across R calls.
+/// Set `MAY_CALL_R` to false only if ordinary-vector reads cannot signal R
+/// errors. Prefer the derives to implementing this contract manually.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an element type of `RVector`",
     note = "an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, \
             `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in \
             `Option` to accept `NA`"
 )]
-pub trait RVectorElement: sealed::Sealed + Sized + 'static {
+pub unsafe trait RVectorElement: Sized + 'static {
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
     const MAY_CALL_R: bool = true;
@@ -271,8 +306,10 @@ pub trait RVectorElement: sealed::Sealed + Sized + 'static {
     /// Do not hold Rust resources across R operations which can longjmp.
     #[doc(hidden)]
     unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError>;
+    /// # Safety
+    /// `range` is ordered and within the length checked at admission.
     #[doc(hidden)]
-    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
         let mut values = Vec::with_capacity(range.len());
         let mut errors = ElementErrors::default();
         for i in range {
@@ -287,20 +324,13 @@ pub trait RVectorElement: sealed::Sealed + Sized + 'static {
 
 macro_rules! native {
     ($($t:ty),*) => {$(
-        impl sealed::Sealed for $t {}
-        impl RVectorElement for $t {
+
+        unsafe impl RVectorElement for $t {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
-            fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
-                let mut out = Vec::with_capacity(range.len());
-                // SAFETY: `try_copy` checked the range. An error leaves `out`
-                // empty; success wrote every slot.
-                unsafe {
-                    copy_range(v.object.0.get(), range.start, out.as_mut_ptr(), range.len())?;
-                    out.set_len(range.len());
-                }
-                Ok(out)
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
+                unsafe { v.copy_native_range(range) }
             }
         }
     )*};
@@ -309,12 +339,12 @@ native!(i32, f64, RLogical, u8, Rcomplex);
 
 macro_rules! optional_native {
     ($($t:ty => $some:ty, $decode:expr;)*) => {$(
-        impl sealed::Sealed for Option<$some> {}
-        impl RVectorElement for Option<$some> {
+
+        unsafe impl RVectorElement for Option<$some> {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
             unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
-            fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
                 decode_blocks(v.object.0.get(), range, |x: $t| Ok($decode(x)))
             }
         }
@@ -327,8 +357,7 @@ optional_native!(
     RLogical => bool, |x: RLogical| x.to_option_bool();
 );
 
-impl sealed::Sealed for Option<i32> {}
-impl RVectorElement for Option<i32> {
+unsafe impl RVectorElement for Option<i32> {
     const MAY_CALL_R: bool = false;
     fn check(x: SEXP) -> Result<(), SexpError> {
         if x.type_of() == SEXPTYPE::REALSXP {
@@ -344,7 +373,7 @@ impl RVectorElement for Option<i32> {
         }
         narrow(x.real_elt(i))
     }
-    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
         let x = v.object.0.get();
         if x.type_of() == SEXPTYPE::INTSXP {
             return decode_blocks(x, range, |n: i32| Ok((!n.is_na()).then_some(n)));
@@ -373,8 +402,7 @@ fn expect(x: SEXP, expected: SEXPTYPE) -> Result<(), SexpError> {
     Ok(())
 }
 
-impl sealed::Sealed for RObject {}
-impl RVectorElement for RObject {
+unsafe impl RVectorElement for RObject {
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::VECSXP)
     }
@@ -383,8 +411,7 @@ impl RVectorElement for RObject {
     }
 }
 
-impl sealed::Sealed for Option<String> {}
-impl RVectorElement for Option<String> {
+unsafe impl RVectorElement for Option<String> {
     fn check(x: SEXP) -> Result<(), SexpError> {
         expect(x, SEXPTYPE::STRSXP)
     }
@@ -401,8 +428,8 @@ impl RVectorElement for Option<String> {
 
 macro_rules! present {
     ($t:ty, $kind:ident $(, $copy:item)?) => {
-        impl sealed::Sealed for $t {}
-        impl RVectorElement for $t {
+
+        unsafe impl RVectorElement for $t {
             const MAY_CALL_R: bool = Option::<Self>::MAY_CALL_R;
             fn check(x: SEXP) -> Result<(), SexpError> {
                 Option::<Self>::check(x)
@@ -423,7 +450,7 @@ present!(String, STRSXP);
 present!(
     bool,
     LGLSXP,
-    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+    unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
         decode_blocks(v.object.0.get(), range, |x: RLogical| {
             x.to_option_bool().ok_or_else(|| {
                 SexpNaError {
@@ -435,12 +462,32 @@ present!(
     }
 );
 
-const BLOCK: usize = 256;
+pub(crate) const BLOCK: usize = 256;
+
+// A narrow interpretation validates only requested slots. A bulk copy
+// still collects every invalid position, including for strided selections.
+macro_rules! coerced {
+    ($source:ty => $($t:ty),+) => {$(
+
+        unsafe impl RVectorElement for $t {
+            const MAY_CALL_R: bool = false;
+            fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
+            unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+                crate::from_r::coerce_value(<$source>::elt(x,i))
+            }
+            unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+                decode_blocks(v.as_sexp(),range, |slot: $source| crate::from_r::coerce_value(slot))
+            }
+        }
+    )+};
+}
+coerced!(i32 => i8,i16,i64,isize,u16,u32,u64,usize);
+coerced!(f64 => f32);
 
 /// Visit `range` of a vector of `T` slots in initialized blocks of Rust
 /// storage. The caller checked the storage type, the range against the length
 /// at admission, and roots `x`.
-fn for_each_block<T: RNativeType>(
+pub(crate) fn for_each_block<T: RNativeType>(
     x: SEXP,
     range: Range<usize>,
     mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
@@ -483,7 +530,7 @@ fn decode_blocks<S: RNativeType, T>(
 ///
 /// # Safety
 /// As for [`copy_native`].
-unsafe fn copy_range<T: RNativeType>(
+pub(crate) unsafe fn copy_range<T: RNativeType>(
     x: SEXP,
     start: usize,
     dst: *mut T,

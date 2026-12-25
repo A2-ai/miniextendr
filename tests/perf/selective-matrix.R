@@ -29,14 +29,14 @@ main <- function() {
     stopifnot(identical(ns$rarray_matrix_cell(x, nr, nc), end))
     stopifnot(identical(ns$rarray_matrix_column(x, 1L), c(1, 2)))
     stopifnot(identical(ns$rarray_matrix_column(x, nc), c(end - 1, end)))
+    stopifnot(identical(ns$rarray_column_sum(x, nc - 1L), end + (end - 1)))
     stopifnot(!ns$rarray_matrix_has_buffer(x))
     message("Read both ends of a 3-billion-element matrix under a ",
             mem.maxVSize(), " MiB R vector-heap cap.")
 
     if (capabilities("profmem")) {
         profile <- function(op, expected) {
-            source <- structure(as.double(seq_len(4096L * 256L)),
-                                dim = c(4096L, 256L))
+            source <- ns$rarray_compact_matrix(4096L, 256L, TRUE)
             stopifnot(!ns$rarray_matrix_has_buffer(source))
             path <- tempfile("mx-selective-")
             Rprofmem(path, threshold = 16384L)
@@ -48,8 +48,13 @@ main <- function() {
         dims_bytes <- profile(ns$rarray_matrix_dims, c(4096L, 256L))
         col_bytes <- profile(function(m) ns$rarray_matrix_column(m, 2L),
                              as.double(4096L + seq_len(4096L)))
+        row_bytes <- profile(function(m) ns$rarray_row(m, 1L),
+                             2 + 4096 * (0:255))
+        sum_bytes <- profile(function(m) ns$rarray_column_sum(m, 1L),
+                             sum(as.double(4096L + seq_len(4096L))))
         message("R allocations above 16 KiB on an 8 MiB compact matrix: ",
-                dims_bytes, " B for dimensions, ", col_bytes, " B for one column.")
+                dims_bytes, " B for dimensions, ", col_bytes, " B for one column, ",
+                row_bytes, " B for one row, ", sum_bytes, " B for a column sum.")
     }
 
     # A detached result can outlive the matrix without retaining its resource owner.

@@ -118,6 +118,7 @@ fn lazy_metadata_conflicts_only_with_mutable_borrows() {
     use crate::{RObject, RVector};
     let lazy = Some(NativeBorrow::lazy());
     assert_eq!(RObject::NATIVE_BORROW, lazy);
+    assert_eq!(crate::RMatrix::<f64>::NATIVE_BORROW, lazy);
     assert_eq!(<RVector<f64>>::NATIVE_BORROW, lazy);
     assert_eq!(<Option<RVector<String>>>::NATIVE_BORROW, lazy);
     assert_eq!(<crate::Missing<RObject>>::NATIVE_BORROW, lazy);

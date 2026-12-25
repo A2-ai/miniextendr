@@ -61,12 +61,19 @@ impl SharedData {
 /// after the source root is dropped.
 #[miniextendr(noexport)]
 pub fn gc_stress_rarray_column() {
-    use miniextendr_api::rarray::RMatrix;
+    use miniextendr_api::{RMatrix, TryFromSexp};
 
+    let named = crate::rarray_tests::rarray_lazy_grid().unwrap();
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(named.get([1, 2]).unwrap(), 6);
+    assert!(unsafe { named.get_colnames() }.is_some());
     let source = crate::rarray_tests::rarray_region_matrix(false, false);
-    let matrix = unsafe { RMatrix::<f64>::from_sexp(source.as_sexp()) }.unwrap();
-    let column = unsafe { matrix.copy_column_to_r(1) }.unwrap();
+    let matrix = RMatrix::<f64>::try_from_sexp(source.as_sexp()).unwrap();
     drop(source);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(matrix.row(1).unwrap().try_to_vec().unwrap(), [1., 6.]);
+    let column = matrix.column(1).unwrap().try_copy_to_r().unwrap();
+    drop(matrix);
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(
         unsafe { column.as_sexp().as_slice::<f64>() },
@@ -7273,7 +7280,7 @@ pub fn gc_stress_rarray_new() -> SEXP {
             }
         })
     };
-    matrix.into_inner()
+    matrix.into_sexp()
 }
 
 /// A caught R error raised as R's own object (`Err(REvalError)`) under GC

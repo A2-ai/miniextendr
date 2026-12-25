@@ -159,7 +159,9 @@ fn bulk_reads_leave_a_wrapped_compact_vector_compact() {
         let matrix = r("structure(seq_len(100000L), dim = c(50000L, 2L))");
         let column = RMatrix::<i32>::try_from_sexp(matrix.get())
             .unwrap()
-            .copy_column_to_r(1)
+            .column(1)
+            .unwrap()
+            .try_copy_to_r()
             .unwrap();
         assert_eq!(column.as_sexp().integer_elt(0), 50_001);
         for wrapper in [x, matrix.get()] {
@@ -387,4 +389,125 @@ fn uncached_children_outlive_their_list() {
     });
 }
 
+// endregion
+
+// region: Shape is independent of storage
+
+#[test]
+fn newtype_rows_and_columns_share_the_native_reader() {
+    #[repr(transparent)]
+    #[derive(Debug, Clone, Copy, PartialEq, RNativeType)]
+    struct Id(i32);
+    r_test_utils::with_r_thread(|| unsafe {
+        let m: RMatrix<Id> = Altrep(1..13).with_dim([3, 4]).unwrap();
+        assert_eq!(m.get([1, 2]).unwrap(), Id(8));
+        assert_eq!(
+            m.row(2).unwrap().try_to_vec().unwrap(),
+            [Id(3), Id(6), Id(9), Id(12)]
+        );
+        assert_eq!(
+            m.column(1).unwrap().try_to_vec().unwrap(),
+            [Id(4), Id(5), Id(6)]
+        );
+        assert_eq!(
+            m.column(2)
+                .unwrap()
+                .try_copy_to_r()
+                .unwrap()
+                .get(2)
+                .unwrap(),
+            Id(9)
+        );
+        assert!(Id::dataptr_or_null(m.as_sexp()).is_null());
+        let m = RMatrix::<Id>::try_from_sexp(m.as_sexp()).unwrap();
+        assert_eq!(m.values().get(0).unwrap(), Id(1));
+        assert!(
+            RMatrix::<Id>::try_from_sexp(r("structure(factor('a'),dim=c(1L,1L))").get()).is_err()
+        );
+    });
+}
+
+#[test]
+fn named_outputs_are_arrays_without_copying_storage() {
+    use miniextendr_api::{Lazy, RArray3D};
+    r_test_utils::with_r_thread(|| unsafe {
+        let m: RMatrix<i32> = Lazy::new(1..7)
+            .with_dimnames([2, 3], [None, Some(&["a", "b", "c"])])
+            .unwrap();
+        sys::R_gc();
+        assert_eq!(m.dims(), [2, 3]);
+        assert!(m.get_rownames().is_none());
+        assert_eq!(
+            Vec::<String>::try_from_sexp(m.get_colnames().unwrap()).unwrap(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            m.row(0)
+                .unwrap()
+                .iter()
+                .rev()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
+            [5, 3, 1]
+        );
+        assert!(m.values().is_altrep());
+        assert!(sys::INTEGER_OR_NULL(m.as_sexp()).is_null());
+        let shape = RMatrix::<i32>::try_from_sexp(m.as_sexp()).unwrap();
+        assert_eq!(shape.values().as_sexp(), m.as_sexp());
+        let cube: RArray3D<i32> = Altrep(0..24).with_dim([2, 3, 4]).unwrap();
+        assert_eq!(cube.get([1, 2, 2]).unwrap(), 17);
+        assert!(cube.get([1, 3, 2]).is_err());
+        let empty: RMatrix<i32> = Altrep(Vec::<i32>::new()).with_dim([0, 5]).unwrap();
+        assert_eq!(empty.column(4).unwrap().try_copy_to_r().unwrap().len(), 0);
+        assert!(empty.row(0).is_err());
+        let wide: RMatrix<Option<i32>> =
+            Altrep(vec![None, Some(i32::MIN)]).with_dim([1, 2]).unwrap();
+        assert_eq!(
+            wide.row(0).unwrap().try_to_vec().unwrap(),
+            [None, Some(i32::MIN)]
+        );
+        let text: RMatrix<Option<String>> = Altrep(vec![Some("z".to_owned()), None])
+            .with_dim([1, 2])
+            .unwrap();
+        assert_eq!(text.get([0, 0]).unwrap().as_deref(), Some("z"));
+        assert_eq!(text.get([0, 1]).unwrap(), None);
+        let list =
+            RMatrix::<RObject>::try_from_sexp(r("matrix(list(1L,2L,3L,NULL),2)").get()).unwrap();
+        let row = list.row(1).unwrap().try_to_vec().unwrap();
+        drop(list);
+        sys::R_gc();
+        assert_eq!(row[0].vector::<i32>().unwrap().get(0).unwrap(), 2);
+        assert!(row[1].is_null());
+    });
+}
+
+#[test]
+fn shapes_and_labels_fail_before_publication() {
+    use miniextendr_api::RArray;
+    r_test_utils::with_r_thread(|| {
+        assert!(Altrep(1..7).with_dim::<i32, 0>([]).is_err());
+        assert!(Altrep(1..7).with_dim::<i32, 2>([2, 4]).is_err());
+        assert!(
+            Altrep(Vec::<i32>::new())
+                .with_dim::<i32, 2>([usize::MAX, 0])
+                .is_err()
+        );
+        let invalid: Result<RArray<i32, 3>, _> = Altrep(1..7).with_dim([1 << 30; 3]);
+        assert!(invalid.is_err());
+        let invalid: Result<RMatrix<i32>, _> =
+            Altrep(1..7).with_dimnames([2, 3], [Some(&["x"]), Some(&["y"])]);
+        let SexpError::Elements { index, .. } = invalid.unwrap_err() else {
+            panic!("expected errors on both axes")
+        };
+        assert_eq!(index, [1, 2]);
+        let wide: RMatrix<i64> = Altrep(1..7).with_dim([2, 3]).unwrap();
+        assert_eq!(wide.column(2).unwrap().try_to_vec().unwrap(), [5_i64, 6]);
+        let m = RMatrix::<i8>::try_from_sexp(r("matrix(c(1L,300L,2L,-300L),2)").get()).unwrap();
+        assert_eq!(m.row(0).unwrap().try_to_vec().unwrap(), [1, 2]);
+        let SexpError::Elements { index, .. } = m.row(1).unwrap().try_to_vec().unwrap_err() else {
+            panic!("expected all bad cells")
+        };
+        assert_eq!(index, [2, 4]);
+    });
+}
 // endregion
