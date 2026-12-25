@@ -601,7 +601,7 @@ or missing-value sentinel, so they do not implement `RNativeType` or `IsNA`.
 > `<field>_keys` / `<field>_values` columns by `DataFrameRow` derive. No new `IntoR` impls
 > are required beyond those already present.
 
-For the six [datetime column types](DATAFRAME.md#datetime-columns),
+For the [datetime column types](DATAFRAME.md#datetime-columns),
 `Vec<Option<Vec<T>>>` also reads the list back. A `NULL` cell means
 `None` and a typed empty cell means `Some(Vec::new())`. Conversion failures
 identify all invalid rows.
@@ -672,7 +672,33 @@ reads back unchanged when `T::from_str(&t.to_string()) == t`.
 
 ---
 
-## Date / Time Conversions (Feature-Gated)
+## Date / Time Conversions
+
+### Durations (`difftime`)
+
+`std::time::Duration` converts without a feature, `time::Duration` with the
+`time` feature and `jiff::SignedDuration` with the `jiff` feature. All three
+read the same input and return the same object:
+
+| Rust Type | R Input | On NA or NaN | R Output |
+|-----------|---------|--------------|----------|
+| `T`, `[T; N]`, `Vec<T>`, `Box<[T]>` | `difftime` or an unclassed number, integer or double | Error, with every position for a vector | double `difftime` in seconds |
+| `Option<T>` | The same, or `NULL` or a plain `NA` | `None` | The same; `None` is `NA` |
+| `Vec<Option<T>>` | As `Vec<T>` | `None` element | The same; `None` is `NA` |
+
+A `difftime` is read in the unit its `units` attribute names: `"secs"`,
+`"mins"`, `"hours"`, `"days"` or `"weeks"`, so `as.difftime(5, units = "mins")`
+is 300 seconds. Any other `units` is an error. A number without a class counts
+seconds. An object of another class (`Date`, `POSIXct`, `factor`, ...) is an
+error, because its number counts something else. The value is rounded to the
+nearest nanosecond. Infinite values and values outside the type's range are
+errors.
+
+`std::time::Duration` has no sign, so a negative value is an error (`difftime
+must not be negative, got -300 seconds`). The other two are signed.
+
+A duration always returns in seconds. Change the unit in R with
+`units(x) <- "mins"`.
 
 ### `time` feature
 
@@ -682,9 +708,10 @@ Enabled with `features = ["time"]`.
 |-----------|--------|-------|
 | `OffsetDateTime` | `POSIXct` | UTC only; tzone attr set to `"UTC"` |
 | `Date` | `Date` | Days since 1970-01-01 |
+| `Duration` | `difftime` | Signed, nanosecond precision (see [Durations](#durations-difftime)) |
 
-`time::Duration` has no R conversion; the `RDuration` adapter trait exposes
-its methods through an `ExternalPtr`.
+The `RDuration` adapter trait exposes the methods of a `Duration` kept in an
+`ExternalPtr`.
 
 ### `jiff` feature
 
@@ -695,7 +722,7 @@ Enabled with `features = ["jiff"]`. Bundles IANA timezone database (`tzdb-bundle
 | `Timestamp` | `POSIXct` (UTC) | Nanosecond precision; floor-based fractional-second split for correctness on negative timestamps |
 | `Zoned` | `POSIXct` + `tzone` attr | IANA timezone name preserved; unknown tz on input → error (no UTC fallback) |
 | `civil::Date` | `Date` | Days since 1970-01-01 via `Span::try_days` |
-| `SignedDuration` | `difftime` | Nanosecond-precision duration. Input is scaled by its `units` attribute (`secs`, `mins`, `hours`, `days`, `weeks`; any other value is an error, no attribute means seconds). Output is always in seconds |
+| `SignedDuration` | `difftime` | Signed, nanosecond precision (see [Durations](#durations-difftime)) |
 | `Vec<Timestamp>` (ALTREP) | `POSIXct` | `JiffTimestampVec`; elements materialized on access from its `Vec<Timestamp>` |
 | `Vec<Zoned>` (ALTREP, single-tz strict) | `POSIXct` + `tzone` attr | `JiffZonedVec`; construction-time check rejects heterogeneous timezones |
 

@@ -275,7 +275,7 @@ impl PmS7 {
 }
 
 /// vctrs class under `no_preconditions`: vctrs impls take no instance
-/// methods (MXL120), so the checks are on static helpers.
+/// methods, so the checks are on static helpers.
 pub struct PmVctrs;
 
 #[miniextendr(

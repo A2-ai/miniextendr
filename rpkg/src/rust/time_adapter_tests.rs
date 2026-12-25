@@ -65,6 +65,24 @@ pub fn time_format_date(date: Date) -> String {
     RDateTimeFormat::format(&date, "[year]-[month]-[day]").unwrap_or_else(|e| e)
 }
 
+// region: Duration (difftime)
+
+/// Read a `time::Duration` and return it.
+/// @param x A difftime, or a number of seconds.
+#[miniextendr(noexport)]
+pub fn time_duration_scalar(x: time::Duration) -> time::Duration {
+    x
+}
+
+/// Read `time::Duration`s with missing values and return them.
+/// @param x A difftime, or numbers of seconds.
+#[miniextendr(noexport)]
+pub fn time_duration_option_vec(x: Vec<Option<time::Duration>>) -> Vec<Option<time::Duration>> {
+    x
+}
+
+// endregion
+
 // region: RDuration adapter trait
 
 /// Drive `time::Duration` through the `RDuration` adapter trait (audit A7 —

@@ -1,0 +1,17 @@
+error: `add_one` has an `@export` tag but is not `pub`, so R would export a function that Rust keeps private. Make it `pub fn`, remove the tag, or replace the tag with `#[miniextendr(export)]` to export a private function.
+ --> tests/ui/fn_export_tag_private.rs:8:1
+  |
+8 | /// @export
+  | ^^^^^^^^^^^
+
+error: `add_two` has an `@export` tag but is not `pub`, so R would export a function that Rust keeps private. Make it `pub fn`, remove the tag, or replace the tag with `#[miniextendr(export)]` to export a private function.
+  --> tests/ui/fn_export_tag_private.rs:14:1
+   |
+14 | /// @export
+   | ^^^^^^^^^^^
+
+error: `add_three` has an `@export` tag but is not `pub`, so R would export a function that Rust keeps private. Make it `pub fn`, remove the tag, or replace the tag with `#[miniextendr(export)]` to export a private function.
+  --> tests/ui/fn_export_tag_private.rs:22:4
+   |
+22 | fn add_three(x: i32) -> i32 {
+   |    ^^^^^^^^^

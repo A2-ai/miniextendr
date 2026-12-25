@@ -82,7 +82,7 @@ impl CovS4 {
         Self { v }
     }
 
-    pub fn s4_get(&self) -> i32 {
+    pub fn get(&self) -> i32 {
         self.v
     }
 }

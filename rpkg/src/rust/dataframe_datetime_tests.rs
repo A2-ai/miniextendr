@@ -3,8 +3,8 @@
 //! A `jiff` or `time` type spelled by its crate path (`jiff::Timestamp`,
 //! `time::Date`, or behind `miniextendr_api::`) is one column, `Option<T>` an
 //! NA-able one: POSIXct for instants, Date for civil dates, difftime for
-//! `jiff::SignedDuration`. The writer and the generated reader agree, so the
-//! frames round-trip.
+//! `jiff::SignedDuration` and `time::Duration`. The writer and the generated
+//! reader agree, so the frames round-trip.
 
 use jiff::Timestamp;
 use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
@@ -23,6 +23,7 @@ pub struct Reading {
     pub lag: Option<jiff::SignedDuration>,
     pub stamp: Option<time::OffsetDateTime>,
     pub due: Option<::miniextendr_api::time::Date>,
+    pub wait: Option<time::Duration>,
 }
 
 fn readings() -> Vec<Reading> {
@@ -39,6 +40,7 @@ fn readings() -> Vec<Reading> {
             due: Some(
                 time::Date::from_calendar_date(2024, time::Month::March, 1).expect("valid date"),
             ),
+            wait: Some(time::Duration::milliseconds(-1_500)),
         },
         Reading {
             id: 2,
@@ -49,6 +51,7 @@ fn readings() -> Vec<Reading> {
             lag: None,
             stamp: None,
             due: None,
+            wait: None,
         },
     ]
 }

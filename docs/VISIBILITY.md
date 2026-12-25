@@ -27,8 +27,8 @@ for a documented wrapper. The S3 column applies when the function declares
 An export tag on an ordinary function gives callers `pkg::name`. On a
 standalone S3 method it registers dispatch through the generic. A qualified
 S3 generic gets delayed registration through `@exportS3Method`. The table
-assumes one option or tag per row. An explicit `/// @export` also requests
-an export on a private function and triggers MXL106.
+assumes one option or tag per row. An explicit `/// @export` on a private
+function is a [compile error](#an-export-tag-needs-pub).
 
 A documented private function can be reached with `?name`. An undocumented
 private function with no arguments generates no page by default. Choose
@@ -99,7 +99,7 @@ fn internal_helper(x: i32) -> i32 {
 
 The following combinations are compile errors:
 
-- `internal + noexport` — choose `internal` for a hidden help page or `noexport` to omit the page
+- `internal + noexport` (also on an impl block) — choose `internal` for a hidden help page or `noexport` to omit the page
 - `export + noexport` — contradictory
 - `export + internal` — contradictory
 - `postfix + r_name` — both set the R wrapper name; use one
@@ -385,37 +385,17 @@ On any other method, `noexport` / `internal` is a compile error that points at t
 
 ---
 
-## Lint Rules
+## An export tag needs `pub`
 
-### MXL106: non-`pub` function with an `@export` tag
-
-```
-[MXL106] src/lib.rs:12: function `my_helper` has `/// @export` but is not `pub`. ...
-```
-
-This fires when a non-`pub` `#[miniextendr]` function carries a hand-written
-`/// @export` tag. The tag still exports the R wrapper, so R exports a function
-that Rust keeps private. Fix: make it `pub fn` to export it, or drop the tag to
-keep the R wrapper internal. To export a non-`pub` fn on purpose, use
-`#[miniextendr(export)]` instead of the tag.
-
-### MXL203: `internal + noexport` redundancy
+A hand-written `/// @export` on a function that is not `pub` is a compile error:
 
 ```
-warning[MXL203]: `internal` and `noexport` are redundant together
+error: `my_helper` has an `@export` tag but is not `pub`, so R would export a function that Rust keeps private. ...
 ```
 
-Choose `internal` to keep an internal help topic. Choose `noexport` to omit it.
-
-```rust
-// Bad
-#[miniextendr(internal, noexport)]
-pub fn helper() -> i32 { 42 }
-
-// Good
-#[miniextendr(internal)]
-pub fn helper() -> i32 { 42 }
-```
+The tag would export the R wrapper of a function that Rust keeps private. Make
+it `pub fn` to export it, or remove the tag to keep the R wrapper internal. To
+export a non-`pub` fn on purpose, use `#[miniextendr(export)]` instead of the tag.
 
 ---
 
@@ -423,4 +403,4 @@ pub fn helper() -> i32 { 42 }
 
 - [MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md) — complete `#[miniextendr]` option reference
 - [CLASS_SYSTEMS.md](CLASS_SYSTEMS.md) — class-level export control details
-- [MACRO_ERRORS.md](MACRO_ERRORS.md) — MXL106, MXL203, and other lint details
+- [MACRO_ERRORS.md](MACRO_ERRORS.md) — the compile errors and the lint rules

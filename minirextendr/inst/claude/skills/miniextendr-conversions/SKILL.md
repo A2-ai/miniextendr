@@ -18,6 +18,7 @@ directly when it needs to validate an R object or preserve its metadata.
 | `logical()` | `bool` (errors on NA) or `RLogical` (three-state) | |
 | `character()` | `&str`, `String`, `Vec<String>` | `NA_character_` arrives as `""` unless `Option` |
 | `raw()` | `u8`, `Vec<u8>` | |
+| `difftime` | `std::time::Duration`, `Vec<Duration>` | Read in its `units`, returned in seconds. Errors on NA and negative values |
 | optional scalar | `Option<T>` | `NULL` and plain `NA` become `None` for primitive scalars |
 | `list()` | `Dots`, typed structs via derives, `SEXP` | see the dataframe/classes skills |
 
@@ -71,6 +72,22 @@ Output direction: scalar `Option<T>` → `None` becomes the matching NA;
 `Option<Vec<T>>` → `None` becomes `NULL` (not NA). Downstream R code checking
 `is.null()` vs `is.na()` cares about this difference.
 
+## Durations
+
+`std::time::Duration` converts to and from a `difftime` without a Cargo
+feature, so `as.difftime(5, units = "mins")` arrives as 300 seconds. Don't take
+an `f64` and guess the unit.
+
+- `Option<Duration>` and `Vec<Option<Duration>>` read `NA` as `None` and return
+  `None` as `NA`. A plain `Duration` or `Vec<Duration>` refuses `NA`.
+- A number without a class counts seconds. A `Date` or another classed object
+  is an error.
+- It has no sign, so a negative `difftime` is an error. For signed durations
+  use `time::Duration` (feature `time`) or `jiff::SignedDuration` (feature
+  `jiff`), which convert the same way.
+- The result is always in seconds. Set another unit in R:
+  `units(x) <- "mins"`.
+
 ## Choosing a signature (decision tree)
 
 ```
@@ -79,6 +96,7 @@ Read-only vector input?            → &[f64] / &[i32] / &str   (zero-copy)
 Mutating or keeping the data?      → Vec<T> / String          (owned copy)
 Logical that can be NA?            → RLogical
 Caller may pass integer OR double? → f64 with #[miniextendr(coerce)]
+A length of time?                  → std::time::Duration (a difftime in R)
 Exact-type contract?               → i32/f64 + optionally #[miniextendr(strict)]
 Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
                                      miniextendr-classes (stateful objects)
@@ -93,10 +111,11 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   expects doubles. Use a map only when names are unique keys.
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
-  Whole doubles (`5`, not only `5L`) fill `i32`, `i64`, `u32` and `u64`
-  fields and `Vec<i32>`. A narrower integer, a `Vec` of another integer type
-  and a field inside a `#[serde(flatten)]` struct or a tagged enum need
-  integers from R.
+  An integer field of any width takes a whole double (`5`, not only `5L`), and
+  so do the elements of a `Vec<u64>`. Inside a `#[serde(flatten)]` struct or a
+  tagged enum it needs `5L`.
+  A list with repeated names is refused for a map, and for a struct when the
+  name is one of its fields.
 - For a JSON object, enable `serde_json` and take or return
   `serde_json::Map<String, serde_json::Value>`: a named list in R, with the
   keys sorted on the way back. `serde_json::Value` takes any R value. An R

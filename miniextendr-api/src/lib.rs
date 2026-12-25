@@ -138,7 +138,7 @@
 //! | `uuid` | `Uuid`, `Vec<Uuid>` | `character` | UUID ↔ string |
 //! | `regex` | `Regex`, `RegexSet` | `character` | Compile one pattern or a set of patterns |
 //! | `url` | `Url`, `Vec<Url>` | `character` | Validated URLs |
-//! | `time` | `OffsetDateTime`, `Date` | `POSIXct`, `Date` | Date/time conversions |
+//! | `time` | `OffsetDateTime`, `Date`, `Duration` | `POSIXct`, `Date`, `difftime` | Date/time conversions |
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
 //! | `ordered-float` | `OrderedFloat`, `NotNan` | `numeric` | Order or reject NaN values |
 //! | `num-bigint` | `BigInt`, `BigUint` | `character` | Arbitrary precision via strings |
@@ -784,6 +784,7 @@ pub use condition::{ArgError, AsRError, ConditionKind, RCondition};
 pub mod deferred_condition;
 pub use deferred_condition::{defer_condition, defer_message, defer_warning};
 pub mod convert;
+mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;

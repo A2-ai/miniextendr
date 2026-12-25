@@ -788,3 +788,63 @@ test_that("AsSerialize over Vec produces a list of lists", {
 })
 
 # endregion
+
+# region: Whole doubles for integer fields
+
+test_that("integer fields of any width read plain R numbers", {
+  expect_identical(
+    serde_r_read_run(list(seed = 42, tries = 3, sizes = c(10, 3e9))),
+    "seed 42, tries 3, sizes [10, 3000000000], skip None"
+  )
+  expect_identical(
+    serde_r_read_run(list(seed = 42L, tries = 3L, sizes = 1:2, skip = c(NA, 7))),
+    "seed 42, tries 3, sizes [1, 2], skip Some([None, Some(7)])"
+  )
+})
+
+test_that("a number an integer field can't hold is named", {
+  run <- function(...) {
+    serde_r_read_run(modifyList(list(seed = 1, tries = 1, sizes = 1), list(...)))
+  }
+  expect_error(run(tries = 300), "300 is out of range for u8", fixed = TRUE)
+  expect_error(run(seed = -1), "-1 is out of range for u64", fixed = TRUE)
+  expect_error(run(seed = 2.5), "2.5 is not a whole number", fixed = TRUE)
+  expect_error(
+    run(sizes = c(1, 2.5)),
+    "2.5 is not a whole number (element 2)",
+    fixed = TRUE
+  )
+  expect_error(run(sizes = c(1, NA)), "unexpected NA value", fixed = TRUE)
+  expect_error(run(seed = "5"), "expected integer or numeric", fixed = TRUE)
+  expect_error(run(sizes = 1), NA)
+})
+
+# endregion
+
+# region: Repeated names in a map
+
+test_that("a list with repeated names is refused as a map", {
+  expect_identical(serde_r_read_map(list(b = 1, a = 2.5)), c("a=2.5", "b=1"))
+  expect_error(
+    serde_r_read_map(list(x = 1, x = 2)),
+    "duplicate name 'x'",
+    fixed = TRUE
+  )
+  expect_error(
+    serde_r_read_map(list(b = 1, a = 2, b = 3, a = 4, b = 5)),
+    "duplicate names 'b', 'a'",
+    fixed = TRUE
+  )
+  # NA is `V` plus the position, and "" is a key of its own.
+  expect_identical(
+    serde_r_read_map(setNames(list(1, 2), c("", NA))),
+    c("=1", "V2=2")
+  )
+  # A struct ignores a repeated name that isn't one of its fields.
+  expect_identical(
+    serde_r_read_run(list(seed = 1, tries = 1, sizes = 1, note = 1, note = 2)),
+    "seed 1, tries 1, sizes [1], skip None"
+  )
+})
+
+# endregion

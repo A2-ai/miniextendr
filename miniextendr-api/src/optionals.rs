@@ -393,9 +393,9 @@ pub use indexmap_impl::{IndexMap, RIndexMapOps};
 // region: Date/Time
 
 // Shared macro for the REALSXP-backed datetime conversion matrix (8 impls per type).
-// Used by time_impl and jiff_impl; not a public export.
-#[cfg(any(feature = "time", feature = "jiff"))]
-mod datetime_realsxp;
+// Used by time_impl, jiff_impl and, without a feature, `crate::difftime`; not a
+// public export.
+pub(crate) mod datetime_realsxp;
 
 /// Time and date support via the `time` crate.
 ///

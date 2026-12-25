@@ -2615,8 +2615,8 @@ The table below describes class impl blocks.
 | `internal` | No | Yes | Yes — alias + usage, hidden from index |
 | `noexport` | No | No | No (`@noRd`) — no alias anywhere |
 
-`internal` and `noexport` together on one function is a compile error (on impl
-blocks, `internal` wins).
+`internal` and `noexport` together are a compile error, on a function or an
+impl block.
 
 ---
 

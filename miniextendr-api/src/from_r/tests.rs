@@ -39,6 +39,18 @@ fn vector_expectations_match_the_storage_of_the_inner_conversion() {
         nalgebra::DVector::<Coerced<f32, f64>>::R_EXPECTATION,
         Some("double")
     );
+    assert_eq!(
+        std::time::Duration::R_EXPECTATION,
+        Some("a single difftime or number")
+    );
+    assert_eq!(
+        Option::<std::time::Duration>::R_EXPECTATION,
+        Some("NULL or a single difftime or number")
+    );
+    assert_eq!(
+        Vec::<Option<std::time::Duration>>::R_EXPECTATION,
+        Some("a difftime or numeric")
+    );
     #[cfg(feature = "time")]
     {
         assert_eq!(time::OffsetDateTime::R_EXPECTATION, Some("a single double"));

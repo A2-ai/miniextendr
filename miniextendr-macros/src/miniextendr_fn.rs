@@ -3289,6 +3289,11 @@ const FN_BOOL_FLAGS_HELP: &str = "invisible, visible, check_interrupt, coerce, n
 const FN_NESTED_OPTIONS_HELP: &str = "`s3(...)`, `lifecycle(...)`, `r_on_exit(...)`, \
      `serde_error(...)`, `rng(seed = ...)`";
 
+/// The error for `internal` next to `noexport`, on a function or an impl block.
+pub(crate) const INTERNAL_WITH_NOEXPORT: &str = "`internal` and `noexport` cannot be used \
+     together: `internal` already suppresses the export, and keeps the help page out of the \
+     package index. Remove `noexport`, or keep `noexport` alone to have no help page.";
+
 /// Parsed arguments for the `#[miniextendr(...)]` attribute on functions.
 ///
 /// This is intentionally a small, "data-only" struct that:
@@ -4453,7 +4458,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut lifecycle = None;
         let mut strict: Option<bool> = None;
         let mut internal = false;
-        let mut noexport = false;
+        let mut noexport: Option<proc_macro2::Span> = None;
         let mut export = false;
         let mut doc = None;
         let mut c_symbol = None;
@@ -4508,7 +4513,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         } else if ident == "internal" {
                             internal = true;
                         } else if ident == "noexport" {
-                            noexport = true;
+                            noexport = Some(ident.span());
                         } else if ident == "export" {
                             export = true;
                         } else if ident == "call_arg" {
@@ -4569,7 +4574,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                             } else if ident == "internal" {
                                 internal = val;
                             } else if ident == "noexport" {
-                                noexport = val;
+                                noexport = val.then(|| ident.span());
                             } else if ident == "export" {
                                 export = val;
                             } else if ident == "call_arg" {
@@ -4805,15 +4810,10 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             }
         }
 
-        // Validate: `internal` and `noexport` are redundant together
-        if internal && noexport {
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "`internal` and `noexport` cannot be used together. \
-                 `internal` already suppresses @export and also adds @keywords internal. \
-                 Use `internal` alone to mark as internal, or `noexport` alone to only suppress export.",
-            ));
+        if internal && let Some(span) = noexport {
+            return Err(syn::Error::new(span, INTERNAL_WITH_NOEXPORT));
         }
+        let noexport = noexport.is_some();
 
         // Validate: `export` conflicts with `noexport` and `internal`
         if export && noexport {
