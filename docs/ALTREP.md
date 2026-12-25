@@ -2541,7 +2541,7 @@ fn newest(x: &RVector<f64>, n: usize) -> Result<RVector<f64>, SexpError> {
 ```
 
 For a million-element input, reading the last of 500,000 outputs reads
-position 0 in Rust (position 1 in R). No other value is requested from the
+index 1 in Rust (position 2 in R). No other value is requested from the
 source. The projection stores only a start, direction, step and length.
 Names are selected eagerly, and an underlying one-pass producer may still
 need to fill its own cache to reach a requested position.
