@@ -125,7 +125,7 @@ just type-matrix nightly-YYYY-MM-DD   # another installed nightly
 To render from JSON you already have (from the repository root):
 
 ```bash
-python3 rust-llm-docs/rustdoc_type_matrix.py --api target/doc/miniextendr_api.json \
+python3 rust-llm-docs/rustdoc_type_matrix.py --repo . --api target/doc/miniextendr_api.json \
   --engine target/doc/miniextendr_engine.json \
   --out rust-llm-docs/generated/type-matrix.json --html rust-llm-docs/generated/type-matrix.html
 typst compile rust-llm-docs/type-matrix.typ rust-llm-docs/generated/type-matrix.pdf
