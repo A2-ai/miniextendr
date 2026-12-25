@@ -58,6 +58,7 @@
 #     just site-docs           - Regenerate site/content/manual/ from docs/
 #     just site-build          - Build Zola site (run site-docs first for doc changes)
 #     just site-serve          - Local preview server (run site-docs first for doc changes)
+#     just tutorial-check      - Compare the tutorial's snippets with examples/pigworld
 #     just docs-examples-check - Compile-check the marked Rust examples in docs/ and skills
 #     just llm-docs            - Regenerate LLM-ready Rust API docs
 #     just llm-docs-audit DEP  - Compare selected optional dependencies with their adapters
@@ -2008,9 +2009,15 @@ site-serve:
 # anchor fails the build) and `external_level = "warn"` (external URLs are
 # warn-only — CI runners get bot-blocked by some hosts, so external liveness
 # is a quarterly-audit concern, not enforced here).
-[doc("Regenerate the manual and check Zola's links")]
-site-check: site-docs
+[doc("Regenerate the manual, check the tutorial's snippets and Zola's links")]
+site-check: site-docs tutorial-check
     cd site && zola check
+
+# The full-project tutorial quotes examples/pigworld line for line. A block
+# names its file in a comment before the fence; see scripts/tutorial-check.py.
+# Compare the full-project tutorial's snippets with examples/pigworld (exits nonzero on a difference)
+tutorial-check:
+    python3 scripts/tutorial-check.py
 
 # `cargo check` the Rust blocks marked `<!-- docs-examples-check -->` in
 # docs/*.md and the end-user skills (or in the given files), against this

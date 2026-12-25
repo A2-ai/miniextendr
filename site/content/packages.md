@@ -8,12 +8,13 @@ This page is the short package map for the repository. Use it when you want to k
 
 ## The short version
 
-The repository has four broad groups:
+The repository has five broad groups:
 
 - **Core Rust crates** for the runtime, proc macros, embedding support, benchmarking, linting, and CLI commands.
 - **Support tooling** for vendoring and offline packaging.
 - **R packages** for the example package flow and user-facing scaffolding.
-- **Fixture packages** for cross-package ABI tests and template validation.
+- **The showcase package**, a small finished package to read and follow.
+- **Fixture packages** for cross-package ABI tests.
 
 ## Package groups
 
@@ -28,12 +29,13 @@ The repository has four broad groups:
 | `cargo-revendor` | Vendoring tool | Offline/hermetic dependency packaging support |
 | `rpkg/` | Example R package | The repo's reference package that exercises the full build flow |
 | `minirextendr/` | R helper package | Scaffolding and maintenance helpers for end users |
+| `examples/pigworld/` | Showcase R package | A small finished package, built step by step in the full-project tutorial |
 | `tests/cross-package/*` | Fixture packages | Producer/consumer packages for trait-ABI testing |
-| `examples/pigworld/` | Fixture project | Scaffold snapshot used in template/workflow tests and the full-project tutorial |
 
 ## When to start where
 
 - If you are **building an R package with Rust**, start with [Getting Started](/getting-started/), then use `minirextendr` plus `miniextendr-api`.
+- If you want to **see a finished package**, read [`examples/pigworld/`](https://github.com/A2-ai/miniextendr/tree/main/examples/pigworld) or build it yourself in the [Full Project Tutorial](/full-project-tutorial/).
 - If you are **trying to understand the repo itself**, start with [Architecture](/architecture/) and then read the full [Package Map](/manual/packages/).
 - If you are **debugging release or packaging behavior**, expect to spend time in `rpkg/`, `minirextendr/`, and the vendoring/build-system docs.
 

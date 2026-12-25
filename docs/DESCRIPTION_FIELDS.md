@@ -162,7 +162,7 @@ Usually:
 The easiest concrete examples are:
 
 - `rpkg/DESCRIPTION` for the example package
-- `examples/pigworld/DESCRIPTION` for the scaffold/tutorial package
+- `examples/pigworld/DESCRIPTION` for the package of the full-project tutorial
 - `minirextendr::use_miniextendr_description()` for the helper that writes these fields into a package DESCRIPTION
 
 ## See also
