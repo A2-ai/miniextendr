@@ -454,6 +454,7 @@ Every new-frame producer keeps the attributes of the frame itself, not only
 those of its columns. That is everything except `names` and `row.names`: the
 `class`, a `units` map that describes some columns, a package's metadata. This
 is the rule of `dplyr_reconstruct()`, `vctrs::vec_slice()` and tibble's `[`.
+Filtering keeps character row names lazy, including for sparse matches.
 With character row names, `select_rows` keeps the selected labels in order and
 repairs duplicates with base R's `make.unique()`, matching `[.data.frame`.
 For example, selecting the first row twice from a frame with row names `"A"`
