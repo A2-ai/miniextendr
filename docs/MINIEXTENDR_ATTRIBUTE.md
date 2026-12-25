@@ -1355,7 +1355,7 @@ Three things are the same with and without `unwrap_in_r`:
 | Attribute | Effect |
 |-----------|--------|
 | `check_interrupt` | Insert `R_CheckUserInterrupt()` before call |
-| `rng` | Manage R's RNG state (`GetRNGstate`/`PutRNGstate`); a `&RngGuard` parameter receives the guard (no R argument; see [RNG.md](RNG.md)) |
+| `rng` | Manage R's RNG state (`GetRNGstate`/`PutRNGstate`). A `&RngGuard` parameter does the same without the attribute, and receives the guard (no R argument; see [RNG.md](RNG.md)) |
 | `rng(seed = <param>)` | `rng`, plus the seed contract of `stats::simulate()` in the R wrapper: `set.seed()` with the parameter's value (by Rust name), the session's `.Random.seed` put back on exit, and a `seed` attribute on the result. Standalone functions and `s3(...)` methods only (see [Seeded Simulation](RNG.md#seeded-simulation-rng-seed)) |
 | `c_symbol = "..."` | Custom C function name |
 | `lifecycle = "deprecated"` | Set the lifecycle stage of a function or method. The long form `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` names the version and replacement. See [Lifecycle stages and options](LIFECYCLE.md). |
@@ -1363,7 +1363,7 @@ Three things are the same with and without `unwrap_in_r`:
 | `dots = empty` / `empty(allow = [..])` / `forward(allow = [..])` / `data` | What `...` takes; the wrapper refuses the other arguments before evaluating any, with a "did you mean" suggestion (see [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md#refusing-unused-arguments-the-dots-role)) |
 
 ```rust
-#[miniextendr(check_interrupt, rng)]
+#[miniextendr(check_interrupt)]
 pub fn long_simulation(n: i32, rng: &RngGuard) -> Vec<f64> { /* ... */ }
 
 // `simulate(fit, nsim, seed = 42)` draws from `set.seed(42)`, then the
@@ -1666,7 +1666,7 @@ impl Person {
 | `strict(p, ...)` / `no_strict(p, ...)` / `coerce(p, ...)` / `no_coerce(p, ...)` | Override conversion for the named parameters |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Convert the complete return value through `AsSerialize<T>` |
-| `rng` | RNG state management; a `&RngGuard` parameter receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |
+| `rng` | RNG state management. A `&RngGuard` parameter does the same without the attribute, and receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |
 | `unwrap_in_r` | Return `Result<T, E>` as a value instead of raising on `Err`: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")` |
 | `r_name = "..."` / `postfix = "_impl"` | Set the R method name or append a suffix to its Rust name. |
 | `r_entry = "..."` | Inject R code at method entry |

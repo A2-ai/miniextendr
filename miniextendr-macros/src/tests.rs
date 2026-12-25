@@ -472,38 +472,37 @@ fn lazy_dots_parameter_checks() {
     }
 }
 
-/// The RNG guard (#2002): `&RngGuard` needs `rng`, appears at most once,
+/// The RNG guard (#2002): `&RngGuard` turns `rng` on, appears at most once,
 /// takes no per-parameter option, and no other shape names the guard; trait
 /// methods take none.
 #[test]
 fn rng_guard_parameter_checks() {
-    use crate::miniextendr_fn::{check_rng_guard_params, refuse_rng_guard_in_trait_method};
-    let check = |sig: &str, rng: bool, with_options: &[&str]| {
-        check_rng_guard_params(&inputs_of(sig), rng, |name| with_options.contains(&name))
+    use crate::miniextendr_fn::{manages_rng, refuse_rng_guard_in_trait_method};
+    let check = |sig: &str, rng: Option<bool>, with_options: &[&str]| {
+        manages_rng(&inputs_of(sig), rng, |name| with_options.contains(&name))
             .map_err(|err| err.to_string())
     };
     for sig in [
         "rng: &RngGuard, n: i32",
         "n: i32, rng: &'a miniextendr_api::RngGuard, x: f64",
         "&self, rng: &::miniextendr_api::rng::RngGuard",
-        "n: i32",
     ] {
-        assert_eq!(check(sig, true, &[]), Ok(()), "{sig}");
+        assert_eq!(check(sig, None, &[]), Ok(true), "{sig}");
+        assert_eq!(check(sig, Some(true), &[]), Ok(true), "{sig}");
+        let msg = check(sig, Some(false), &[]).expect_err(sig);
+        assert!(msg.contains("`rng = false` says not to"), "{msg}");
     }
-    assert_eq!(check("n: i32", false, &[]), Ok(()));
-    assert_eq!(check("n: i32, rng: &RngGuard", true, &["n"]), Ok(()));
+    assert_eq!(check("n: i32", None, &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(false), &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(true), &[]), Ok(true));
+    assert_eq!(check("n: i32, rng: &RngGuard", None, &["n"]), Ok(true));
 
-    let msg = check("n: i32, rng: &RngGuard", false, &[]).expect_err("no rng");
-    assert!(
-        msg.starts_with("a `&RngGuard` parameter needs `#[miniextendr(rng)]`"),
-        "{msg}"
-    );
-    let msg = check("a: &RngGuard, b: &RngGuard", true, &[]).expect_err("two guards");
+    let msg = check("a: &RngGuard, b: &RngGuard", None, &[]).expect_err("two guards");
     assert!(
         msg.starts_with("a `#[miniextendr]` function takes at most one `&RngGuard` parameter"),
         "{msg}"
     );
-    let msg = check("n: i32, rng: &RngGuard", true, &["rng"]).expect_err("an option");
+    let msg = check("n: i32, rng: &RngGuard", None, &["rng"]).expect_err("an option");
     assert!(
         msg.contains("do not apply to the `&RngGuard` parameter `rng`: it is no R argument"),
         "{msg}"
@@ -513,7 +512,7 @@ fn rng_guard_parameter_checks() {
         "rng: RngGuard",
         "rng: Option<&RngGuard>",
     ] {
-        let msg = check(sig, true, &[]).expect_err(sig);
+        let msg = check(sig, None, &[]).expect_err(sig);
         assert!(
             msg.starts_with("take the RNG guard as `&RngGuard`"),
             "{sig}: {msg}"
@@ -531,6 +530,25 @@ fn rng_guard_parameter_checks() {
             "{msg}"
         );
     }
+}
+
+/// A function that takes the guard has the wrapper `rng` gives it, in C and in
+/// R: the state is loaded, passed, and saved after a panic too.
+#[test]
+fn rng_guard_parameter_is_the_rng_option() {
+    use quote::quote;
+    let item = quote!(
+        pub fn draw(n: i32, rng: &RngGuard) -> f64 {
+            rng.unif_rand()
+        }
+    );
+    let expand = |attr| {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item.clone());
+        normalize_tokens(expanded)
+    };
+    let tokens = expand(quote!());
+    assert_eq!(tokens, expand(quote!(rng)));
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
 }
 
 // region: rng(seed = ..) (#2198)
@@ -827,7 +845,7 @@ fn rng_seed_refusals() {
     }
     let attrs: MiniextendrFnAttrs =
         syn::parse2(quote::quote!(rng(seed = seed), rng = false)).expect("parses");
-    assert!(attrs.rng, "`rng(seed = ..)` implies `rng`");
+    assert_eq!(attrs.rng, Some(true), "`rng(seed = ..)` implies `rng`");
 }
 
 // endregion

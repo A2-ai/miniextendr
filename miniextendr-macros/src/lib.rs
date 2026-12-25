@@ -529,8 +529,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
 ///   trait implementations inherit the declaration's choice. A function, impl or crate-wide
 ///   `coerce` never changes how a reference is read
-/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
-///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
+/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after.
+///   A `&RngGuard` parameter (no R argument) receives the guard to draw from, and
+///   asks for the same without the attribute
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
 ///   `stats::simulate()` in the R wrapper (#2198), for standalone functions and
 ///   `s3(...)` methods. `<param>` names the seed parameter by its Rust name.
@@ -1189,13 +1190,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     {
         return err.into_compile_error().into();
     }
-    // The RNG guard (#2002): a `&RngGuard` parameter needs `rng`, whose
+    // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on, and the
     // wrapper passes the guard it holds; it is no R formal either.
-    if let Err(err) =
-        miniextendr_fn::check_rng_guard_params(all_inputs, rng, |name| parsed.has_param_attrs(name))
-    {
-        return err.into_compile_error().into();
-    }
+    let rng =
+        match miniextendr_fn::manages_rng(all_inputs, rng, |name| parsed.has_param_attrs(name)) {
+            Ok(rng) => rng,
+            Err(err) => return err.into_compile_error().into(),
+        };
     let r_inputs: syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]> = all_inputs
         .iter()
         .filter(|arg| match arg {

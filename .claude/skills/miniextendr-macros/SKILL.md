@@ -245,7 +245,7 @@ miniextendr-externalptr and miniextendr-ffi skills.
 | `noexport` | Omits `@export` from generated roxygen; function is not exported from the package namespace. |
 | `unwrap_in_r` | `Result<T, E>` is passed to R as a value instead of treating `Err` as a Rust-origin failure: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")`. Orthogonal to the tagged-condition transport (which only fires for panics and unwrapped errors). |
 | `check_interrupt` | Inserts `R_CheckUserInterrupt` around the call. |
-| `rng` | Wraps the call in `GetRNGstate`/`PutRNGstate`. A `&RngGuard` parameter (no R formal) receives the guard; draw with `rng.unif_rand()` etc. `&RngGuard` without `rng` is a compile error. |
+| `rng` | Wraps the call in `GetRNGstate`/`PutRNGstate`. A `&RngGuard` parameter (no R formal) receives the guard; draw with `rng.unif_rand()` etc. The parameter turns `rng` on by itself (`manages_rng`); next to `rng = false` it is a compile error. |
 | `dots = typed_list!(...)` | Validates `...` arguments; generates `dots_typed` parameter. See `miniextendr-dots` skill. |
 | `coerce_all` | Applies coercion mappings to all eligible types (`CoercionMapping::from_type`: `i32`, `f64`, `bool` and the other numeric scalars as `T`, `Vec<T>`, `Option<T>`, `Vec<Option<T>>`, each also under `Missing<..>`); skips the rest. `no_na` on a coerced parameter also checks the argument SEXP before conversion (`RustConversionBuilder::non_na_check`). A per-parameter `#[miniextendr(coerce)]` on a type without a mapping is a compile error (#2274). |
 

@@ -1134,6 +1134,12 @@ returning `()` (or `Result<(), E>`, `Option<()>`, `Invisible<()>`) returns
 `NULL`. Return the simulated values, or use plain `rng`. Reported with the
 other `rng(seed = ..)` problems of the function at once.
 
+### "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` says not to"
+
+The parameter is the type form of the `rng` option, so the two contradict each
+other. Drop `rng = false` to draw from the guard, or the parameter if the
+function doesn't draw.
+
 ### "`rng(seed = ..)` is for standalone functions and their `s3(...)` methods, not an impl method"
 
 The seed contract is written into the R wrapper of a standalone function or an

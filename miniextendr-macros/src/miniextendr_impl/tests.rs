@@ -581,21 +581,36 @@ fn rng_guard_method_param_is_no_formal_in_every_class_system() {
     );
 }
 
-/// A method's guard needs `rng`, and takes none of the method-level
-/// parameter options.
+/// A method's guard is the `rng` option: the C wrapper is the same with and
+/// without it.
+#[test]
+fn rng_guard_method_param_is_the_rng_option() {
+    let bare = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let option = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                #[miniextendr(rng)]
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let tokens = c_wrapper_tokens(&bare, "draw");
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
+    assert_eq!(tokens, c_wrapper_tokens(&option, "draw"));
+}
+
+/// A method's guard takes none of the method-level parameter options.
 #[test]
 fn rng_guard_method_param_errors() {
     for (item_impl, expected) in [
-        (
-            syn::parse_quote! {
-                impl Sampler {
-                    pub fn draw(&self, rng: &RngGuard) -> f64 {
-                        unimplemented!()
-                    }
-                }
-            },
-            "a `&RngGuard` parameter needs `#[miniextendr(rng)]`",
-        ),
         (
             syn::parse_quote! {
                 impl Sampler {

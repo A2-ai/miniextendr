@@ -3349,9 +3349,10 @@ pub(crate) struct MiniextendrFnAttrs {
     pub(crate) check_interrupt: bool,
     /// Enable automatic coercion for all parameters that support it.
     pub(crate) coerce_all: bool,
-    /// Enable RNG state management (GetRNGstate/PutRNGstate). Also set by
-    /// `rng(seed = ..)`.
-    pub(crate) rng: bool,
+    /// RNG state management (GetRNGstate/PutRNGstate) as the option says. Also
+    /// set by `rng(seed = ..)`; a `&RngGuard` parameter turns it on without
+    /// the option ([`manages_rng`]).
+    pub(crate) rng: Option<bool>,
     /// `rng(seed = <param>)` (#2198): the parameter, by its Rust name, whose
     /// value the R wrapper passes to `set.seed()` before the call and records
     /// in the result's `seed` attribute, as `stats:::simulate.lm` does
@@ -4081,20 +4082,23 @@ pub(crate) fn check_lazy_dots_params(
     Ok(())
 }
 
-/// Check the RNG guard parameters of a signature (#2002): `&RngGuard` is
-/// filled by a `#[miniextendr(rng)]` wrapper (`rng`) with the guard it holds,
-/// so it needs `rng`, takes no per-parameter option (`has_options`, keyed by
-/// Rust name: it is no R argument) and appears at most once. Any other shape
-/// that names `RngGuard` (`&mut RngGuard`, by value, inside another type) is
-/// refused: the wrapper lends its guard for the call.
+/// Whether the wrapper of a signature loads and saves R's RNG state: under the
+/// `rng` option, or for a `&RngGuard` parameter (#2002, #3016), which the
+/// wrapper fills with the guard it holds.
+///
+/// The parameter takes no per-parameter option (`has_options`, keyed by Rust
+/// name: it is no R argument) and appears at most once. Any other shape that
+/// names `RngGuard` (`&mut RngGuard`, by value, inside another type) is
+/// refused: the wrapper lends its guard for the call. So is the parameter
+/// next to an explicit `rng = false`.
 ///
 /// Shared by standalone functions (`lib.rs`) and inherent methods
 /// (`ParsedMethod::from_impl_item`). Every error points at the parameter.
-pub(crate) fn check_rng_guard_params(
+pub(crate) fn manages_rng(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
-    rng: bool,
+    rng: Option<bool>,
     has_options: impl Fn(&str) -> bool,
-) -> syn::Result<()> {
+) -> syn::Result<bool> {
     let mut first: Option<&syn::PatType> = None;
     for arg in inputs {
         let syn::FnArg::Typed(pt) = arg else {
@@ -4104,7 +4108,7 @@ pub(crate) fn check_rng_guard_params(
             if crate::type_inspect::mentions_rng_guard(&pt.ty) {
                 return Err(syn::Error::new_spanned(
                     &pt.ty,
-                    "take the RNG guard as `&RngGuard`: a `#[miniextendr(rng)]` wrapper lends \
+                    "take the RNG guard as `&RngGuard`: the generated wrapper lends \
                      its guard for the call, so `&mut RngGuard`, `RngGuard` by value or a guard \
                      inside another type is no parameter it can fill",
                 ));
@@ -4118,12 +4122,11 @@ pub(crate) fn check_rng_guard_params(
                  one would receive the same guard",
             ));
         }
-        if !rng {
+        if rng == Some(false) {
             return Err(syn::Error::new_spanned(
                 pt,
-                "a `&RngGuard` parameter needs `#[miniextendr(rng)]`: the `rng` wrapper loads \
-                 R's RNG state and passes its guard here. Add `rng` to the `#[miniextendr(...)]` \
-                 options, or call `with_rng(|rng| ...)` in the body",
+                "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` \
+                 says not to; keep one of them",
             ));
         }
         if let syn::Pat::Ident(pat_ident) = pt.pat.as_ref()
@@ -4135,14 +4138,14 @@ pub(crate) fn check_rng_guard_params(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
                      `preconditions`) do not apply to the `&RngGuard` parameter `{}`: it is no \
-                     R argument, the `rng` wrapper passes its guard",
+                     R argument, the wrapper passes its guard",
                     pat_ident.ident
                 ),
             ));
         }
         first = Some(pt);
     }
-    Ok(())
+    Ok(rng.unwrap_or(false) || first.is_some())
 }
 
 /// Refuse an `RngGuard` parameter on a trait method (#2002), in any shape:
@@ -4441,7 +4444,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut force_invisible: Option<bool> = None;
         let mut check_interrupt = false;
         let mut coerce_all: Option<bool> = None;
-        let mut rng = false;
+        let mut rng: Option<bool> = None;
         let mut rng_seed = None;
         let mut unwrap_in_r = false;
         let mut serialize = false;
@@ -4495,7 +4498,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         } else if ident == "no_coerce" {
                             coerce_all = Some(false);
                         } else if ident == "rng" {
-                            rng = true;
+                            rng = Some(true);
                         } else if ident == "unwrap_in_r" {
                             unwrap_in_r = true;
                         } else if ident == "serialize" {
@@ -4556,7 +4559,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                             } else if ident == "no_coerce" {
                                 coerce_all = Some(!val);
                             } else if ident == "rng" {
-                                rng = val;
+                                rng = Some(val);
                             } else if ident == "unwrap_in_r" {
                                 unwrap_in_r = val;
                             } else if ident == "serialize" {
@@ -4909,7 +4912,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             force_invisible,
             check_interrupt,
             coerce_all: coerce_all.unwrap_or(cfg!(feature = "coerce-default")),
-            rng: rng || rng_seed.is_some(),
+            rng: rng_seed.is_some().then_some(true).or(rng),
             rng_seed,
             unwrap_in_r,
             serialize,

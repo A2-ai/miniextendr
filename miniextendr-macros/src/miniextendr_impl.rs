@@ -2634,11 +2634,11 @@ impl ParsedMethod {
                 .unwrap_or_else(|| item.sig.ident.span()),
         )?;
 
-        // The RNG guard (#2002): a `&RngGuard` parameter needs `rng` and takes
-        // no option, which the method-level forms would name.
-        crate::miniextendr_fn::check_rng_guard_params(
+        // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on and
+        // takes no option, which the method-level forms would name.
+        method_attrs.rng = crate::miniextendr_fn::manages_rng(
             &peeled_sig.inputs,
-            method_attrs.rng,
+            method_attrs.rng.then_some(true),
             |name| method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name),
         )?;
 
