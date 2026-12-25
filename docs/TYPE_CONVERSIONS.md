@@ -201,6 +201,22 @@ or running the closure twice. In contrast, an already populated `Vec<Option<i32>
 only needs doubles if a present value collides with R's integer NA. On input,
 a fractional or out-of-range double is an error when that position is read.
 
+`x.select(&[4, 0, 4])?` selects positions in the given order without reading
+other values. `x.filter(|v| *v > 0.0)?` scans a native or nullable vector in
+bounded blocks first, because R needs the length. The predicate is not stored.
+Both return a view that preserves storage type, selected names and attributes
+such as factor levels. Indices are zero-based; on an array these operations
+return a flat vector in column-major order. For example:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn roots(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    Ok(x.filter(|v| *v > 0.0)?.map(f64::sqrt))
+}
+```
+
 `x.zip_map(&y, f)` combines two vectors lazily by position. Lengths
 must match, or one input must have length one. A scalar paired with an empty
 vector gives an empty vector. There is no truncation or other recycling:

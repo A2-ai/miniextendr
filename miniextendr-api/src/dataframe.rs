@@ -15,6 +15,7 @@
 use crate::from_r::{SexpClassError, SexpError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::list::{List, NamedList};
+use crate::rvector::{MapInput, Rows};
 use crate::typed_list::{TypedList, TypedListError, TypedListSpec, validate_list};
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 
@@ -702,9 +703,10 @@ impl DataFrame {
     ///
     /// # PROTECT discipline
     ///
-    /// Allocates new column vectors (and `dim` / `dimnames` for matrix columns)
-    /// while the output list is `OwnedProtect`ed, rooting each new column in it
-    /// before the next allocation.
+    /// Nonempty columns are ALTREP views sharing one immutable selection.
+    /// Each view retains its own source, not the frame. Element and row names
+    /// are gathered immediately. Use `RVector::try_copy_to_r` to detach a
+    /// native result that should not retain the source.
     ///
     /// # Rooting
     ///
@@ -716,12 +718,40 @@ impl DataFrame {
     /// Panics if a row index is outside the frame.
     #[must_use]
     pub fn select_rows(&self, idx: &[usize]) -> DataFrame {
-        let nrow = self.nrow();
-        assert!(idx.iter().all(|&row| row < nrow), "row index out of bounds");
+        let rows = Rows::checked(idx, self.nrow()).unwrap_or_else(|e| panic!("{e}"));
         unsafe {
-            let out = select_frame_rows(self.as_sexp(), idx);
-            // Root before the guard drops (see `drop` for the ordering argument).
+            let out = select_frame_rows(self.as_sexp(), &rows);
             DataFrame::from_built_sexp(*out)
+        }
+    }
+
+    /// Scan one native or nullable column once, keeping the rows for which
+    /// `keep` returns true. The predicate need not be `'static`. Selected
+    /// columns share their positions and read values on demand, as in
+    /// [`Self::select_rows`]. A missing column or a non-rowwise key is an error.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{DataFrame, SexpError};
+    /// fn positive(frame: &DataFrame) -> Result<DataFrame, SexpError> {
+    ///     frame.filter_rows("score", |v: &Option<f64>| v.is_some_and(|x| x > 0.0))
+    /// }
+    /// ```
+    pub fn filter_rows<T: MapInput>(
+        &self,
+        name: &str,
+        keep: impl FnMut(&T) -> bool,
+    ) -> Result<Self, SexpError> {
+        let key = self
+            .column::<crate::RVector<T>>(name)?
+            .ok_or_else(|| format!("no column named {name:?}"))?;
+        if key.len() != self.nrow() {
+            return Err(format!("column {name:?} must contain one value per row").into());
+        }
+        let rows = Rows::matching(&key, keep)?;
+        // SAFETY: every position was selected from a key of exactly nrow values.
+        unsafe {
+            let out = select_frame_rows(self.as_sexp(), &rows);
+            Ok(DataFrame::from_built_sexp(*out))
         }
     }
 
@@ -838,7 +868,7 @@ impl DataFrame {
 ///
 /// R main thread; `frame` is a data.frame list whose columns all have at least
 /// `max(idx) + 1` rows.
-unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
+unsafe fn select_frame_rows(frame: SEXP, idx: &Rows) -> crate::OwnedProtect {
     use crate::SexpExt as _;
 
     unsafe {
@@ -874,7 +904,7 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 
         let row_names = frame.get_row_names();
         if row_names.type_of() == SEXPTYPE::STRSXP {
-            let selected = crate::OwnedProtect::new(crate::convert::gather_column(row_names, idx));
+            let selected = idx.names(row_names);
             if crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0 {
                 new_list.set_row_names(*selected);
             } else {
@@ -899,7 +929,7 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 /// # Safety
 ///
 /// R main thread; `col` is a valid column with at least `max(idx) + 1` rows.
-unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
+unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
     use crate::SexpExt as _;
 
     unsafe {
@@ -909,22 +939,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 
         let dim = col.get_dim();
         if dim.type_of() != SEXPTYPE::INTSXP || dim.xlength() == 0 {
-            // A plain vector or list column: a row is an element.
-            let out = crate::OwnedProtect::new(crate::convert::gather_column(col, idx));
-            // Every attribute except names/dim/dimnames, as `vctrs::vec_slice()`
-            // does: `class` and `levels` (factor, Date), `tzone` (POSIXct), `units`
-            // (difftime), labels, and anything else a package keeps on a column.
-            // Base `[` would drop the last kind on an unclassed column; a row
-            // subset should not change a column's meaning.
-            out.copy_most_attrib(col);
-            // Element names are per row, so they are subset with the values.
-            let col_names = col.get_names();
-            if col_names != SEXP::nil() {
-                let new_names =
-                    crate::OwnedProtect::new(crate::convert::gather_column(col_names, idx));
-                out.set_names(*new_names);
-            }
-            return out;
+            return idx.column(col);
         }
 
         // A matrix or array column: a row is one index of the first dimension,
@@ -936,19 +951,14 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
         // product can overflow even though there are no elements to copy.
         let nrow = usize::try_from(dims[0])
             .unwrap_or_else(|_| crate::error!("negative first array dimension"));
-        let trailing = if idx.is_empty() {
+        let trailing = if idx.len() == 0 {
             0
         } else {
             col.len()
                 .checked_div(nrow)
                 .unwrap_or_else(|| crate::error!("cannot select rows from an array with no rows"))
         };
-        let flat: Vec<usize> = (0..trailing)
-            .flat_map(|k| idx.iter().map(move |&row| row + k * nrow))
-            .collect();
-
-        let out = crate::OwnedProtect::new(crate::convert::gather_column(col, &flat));
-        out.copy_most_attrib(col);
+        let out = idx.gather(col, nrow, trailing);
 
         {
             let (new_dim, dim_vals) = crate::into_r::alloc_r_vector::<i32>(dims.len());
@@ -966,9 +976,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
             let new_dimnames = crate::OwnedProtect::new(SEXP::alloc_list(n));
             let row_names = crate::OwnedProtect::new(dimnames.vector_elt(0));
             if *row_names != SEXP::nil() {
-                // Unprotected until the `set_vector_elt` right after, which does
-                // not allocate.
-                new_dimnames.set_vector_elt(0, crate::convert::gather_column(*row_names, idx));
+                new_dimnames.set_vector_elt(0, idx.names(*row_names).get());
             }
             for i in 1..n {
                 new_dimnames.set_vector_elt(i, dimnames.vector_elt(i));

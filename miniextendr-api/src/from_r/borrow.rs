@@ -319,8 +319,14 @@ impl NativeBorrow {
                     SEXPTYPE::LGLSXP => Some(unsafe { BufferRange::exposed::<RLogical>(x) }),
                     SEXPTYPE::CPLXSXP => Some(unsafe { BufferRange::exposed::<Rcomplex>(x) }),
                     SEXPTYPE::RAWSXP => Some(unsafe { BufferRange::exposed::<u8>(x) }),
-                    // Its elements exist only once they are read.
-                    SEXPTYPE::VECSXP if x.is_altrep() => None,
+                    // Its elements exist only once they are read. A selection
+                    // reads another list, which is visited instead.
+                    SEXPTYPE::VECSXP
+                        if x.is_altrep()
+                            && unsafe { crate::rvector::selected_list(x) }.is_none() =>
+                    {
+                        None
+                    }
                     // Not storage that a mutable slice can lend.
                     _ => Some(BufferRange { start: 0, bytes: 0 }),
                 };
@@ -706,6 +712,8 @@ unsafe fn visit_readable(
         }
         if let Some(source) = unsafe { crate::rvector::with_map(x, |source, _| source) } {
             pending.push(source);
+        } else if let Some(list) = unsafe { crate::rvector::selected_list(x) } {
+            pending.push(list);
         } else if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {
             pending.extend((0..x.xlength()).map(|i| x.vector_elt(i)));
         }

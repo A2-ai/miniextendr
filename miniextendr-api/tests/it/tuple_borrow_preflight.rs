@@ -8,7 +8,7 @@ use miniextendr_api::from_r::{NativeBorrow, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::ListBuilder;
 use miniextendr_api::unwind_protect::with_r_unwind_protect;
-use miniextendr_api::{IntoR, RObject, RVector, SEXP, SexpExt};
+use miniextendr_api::{DataFrame, IntoR, RObject, RVector, SEXP, SexpExt};
 
 type Pair = (&'static mut i32, &'static i32);
 
@@ -436,5 +436,37 @@ fn a_shared_list_is_walked_once() {
         let borrows = [RObject::NATIVE_BORROW, <&mut [f64]>::NATIVE_BORROW];
         assert!(!rejects([(nested, "lazy"), (other, "slice")], borrows));
         assert!(rejects([(nested, "lazy"), (x, "slice")], borrows));
+    });
+}
+
+#[test]
+fn a_selected_list_column_conflicts_only_with_what_it_can_read() {
+    crate::r_test_utils::with_r_thread(|| unsafe {
+        let scope = ProtectScope::new();
+        let frame = scope.protect(
+            r_eval_str_global(
+                "structure(list(items = list(c(1, 2), NULL, 3)), class = 'data.frame',
+                           row.names = 1:3)",
+            )
+            .unwrap(),
+        );
+        let element = frame.get().vector_elt(0).vector_elt(0);
+        let other = scope.protect(r_eval_str_global("c(5, 6)").unwrap()).get();
+        let rows = DataFrame::from_sexp(frame.get())
+            .unwrap()
+            .select_rows(&[2, 0]);
+        let items = rows.as_sexp().vector_elt(0);
+        assert!(items.is_altrep());
+        let borrows = [<&mut [f64]>::NATIVE_BORROW, RObject::NATIVE_BORROW];
+        for x in [rows.as_sexp(), items] {
+            assert!(!rejects([(other, "y"), (x, "x")], borrows));
+            assert!(rejects([(element, "y"), (x, "x")], borrows));
+        }
+        // An edit gives the selection a list of its own.
+        items.set_vector_elt(0, other);
+        assert!(rejects([(other, "y"), (items, "x")], borrows));
+        assert!(rejects([(element, "y"), (items, "x")], borrows));
+        items.set_vector_elt(1, SEXP::nil());
+        assert!(!rejects([(element, "y"), (items, "x")], borrows));
     });
 }

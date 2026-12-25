@@ -1,10 +1,10 @@
 //! The same consumer reads ordinary vectors and lazy sources (#2391).
 use crate::r_test_utils;
 use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep as AltrepLength};
-use miniextendr_api::expression::{RCall, r_eval_str_global};
+use miniextendr_api::expression::{RCall, r_eval_str, r_eval_str_global};
 use miniextendr_api::{
-    Altrep, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject, RVector,
-    RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
+    Altrep, DataFrame, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject,
+    RVector, RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
 };
 use std::fmt::Debug;
 
@@ -81,6 +81,11 @@ fn every_native_family_reads_the_same_from_every_source() {
                 let mapped = direct.map(std::convert::identity);
                 assert!(mapped.is_altrep());
                 native_reads::<$t>(mapped.as_sexp(), &values);
+                let subset = mapped.select(&[599, 3, 0, 3]).unwrap();
+                native_reads::<$t>(
+                    subset.as_sexp(),
+                    &[values[599], values[3], values[0], values[3]],
+                );
                 let paired = mapped.zip_map(&direct, |_, right| right).unwrap();
                 native_reads::<$t>(paired.as_sexp(), &values);
                 let empty = RVector::<$t>::from_fn(0, |_| unreachable!()).unwrap();
@@ -1135,6 +1140,144 @@ fn shapes_and_labels_fail_before_publication() {
             panic!("expected all bad cells")
         };
         assert_eq!(index, [2, 4]);
+    });
+}
+// endregion
+
+// region: Indexed reads and filtering
+#[test]
+fn selection_visits_requested_positions_and_keeps_native_storage() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let calls = Rc::new(Cell::new(0));
+        let src = RVector::<i32>::try_from_sexp(r("1:2000").get())
+            .unwrap()
+            .map({
+                let calls = calls.clone();
+                move |x| {
+                    calls.set(calls.get() + 1);
+                    x
+                }
+            });
+        let err = src.select(&[2000, 0, 2001]).err().unwrap().to_string();
+        assert!(err.contains("2000") && err.contains("2001"), "{err}");
+        let idx: Vec<_> = (300..900).chain([1099, 0, 1099]).collect();
+        let view = src.select(&idx).unwrap();
+        assert_eq!(calls.get(), 0);
+        drop(src);
+        assert_eq!(view.try_copy(600..).unwrap(), [1100, 1, 1100]);
+        assert_eq!(calls.get(), 3);
+        assert_eq!(
+            view.map(|v| v * 2).try_copy(..600).unwrap(),
+            (301..901).map(|x| x * 2).collect::<Vec<_>>()
+        );
+        assert_eq!(calls.get(), 603);
+        let calls_before = calls.get();
+        let mut visits = 0;
+        let filtered = view
+            .filter(|v| {
+                visits += 1;
+                *v >= 900
+            })
+            .unwrap();
+        assert_eq!(visits, 603);
+        assert_eq!(calls.get() - calls_before, 603);
+        assert_eq!(filtered.try_to_vec().unwrap(), [900, 1100, 1100]);
+        assert_eq!(calls.get() - calls_before, 606);
+        let ints =
+            RVector::<Option<i32>>::try_from_sexp(r("c(NA_integer_, 3L, 4L)").get()).unwrap();
+        let selected = ints.filter(|v| *v != Some(3)).unwrap();
+        assert_eq!(
+            selected.as_sexp().type_of(),
+            miniextendr_api::SEXPTYPE::INTSXP
+        );
+        assert_eq!(selected.try_to_vec().unwrap(), [None, Some(4)]);
+        let wide =
+            RVector::<Option<i32>>::try_from_sexp(r("c(NA_real_, -2147483648, 0)").get()).unwrap();
+        assert_eq!(
+            wide.filter(|v| *v != Some(0))
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
+            [None, Some(i32::MIN)]
+        );
+        let invalid =
+            RVector::<Option<i32>>::try_from_sexp(r("c(1.5, rep(0, 300), 2.5)").get()).unwrap();
+        let err = invalid.filter(|_| true).err().unwrap().to_string();
+        assert!(err.contains("302") && err.contains('1'), "{err}");
+    });
+}
+
+#[test]
+fn selecting_from_a_time_series_gives_a_plain_vector() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(r_eval_str_global("ts(c(-1, 2, 3, -4))").unwrap());
+        let v = RVector::<f64>::try_from_sexp(x.get()).unwrap();
+        for y in [v.filter(|v| *v > 0.0).unwrap(), v.select(&[1, 2]).unwrap()] {
+            assert_eq!(y.try_to_vec().unwrap(), [2.0, 3.0]);
+            assert!(!y.as_sexp().has_attributes());
+        }
+        assert!(!v.select(&[]).unwrap().as_sexp().has_attributes());
+
+        // Other classes stay, and so does a matrix column's shape.
+        let df = OwnedProtect::new(
+            r_eval_str_global(
+                "local({ df <- data.frame(id = 1:4)
+                   df$own <- structure(ts(1:4), class = c('own', 'ts'))
+                   df$mat <- ts(matrix(1:8, 4)); df })",
+            )
+            .unwrap(),
+        );
+        let df = DataFrame::from_sexp(df.get()).unwrap().select_rows(&[1, 2]);
+        let env = OwnedProtect::new(r_eval_str_global("new.env()").unwrap());
+        sys::Rf_defineVar(sys::Rf_install(c"df".as_ptr()), df.as_sexp(), env.get());
+        let same = OwnedProtect::new(
+            r_eval_str(
+                "identical(df$own, structure(2:3, class = 'own')) &&
+                   identical(unname(df$mat), matrix(c(2:3, 6:7), 2)) &&
+                   !inherits(df$mat, 'ts') && is.null(attr(df$mat, 'tsp'))",
+                env.get(),
+            )
+            .unwrap(),
+        );
+        assert!(bool::try_from_sexp(same.get()).unwrap());
+    });
+}
+
+#[test]
+fn filtering_a_frame_scans_only_the_key_and_retains_only_selected_sources() {
+    r_test_utils::with_r_thread(|| {
+        use miniextendr_api::NamedListBuilder;
+        use std::{cell::Cell, rc::Rc};
+        let key = Rc::new(Cell::new(0));
+        let other = Rc::new(Cell::new(0));
+        let frame = {
+            let mut columns = NamedListBuilder::new();
+            let x = RVector::<i32>::try_from_sexp(r("1:1000").get()).unwrap();
+            for (name, count) in [("key", key.clone()), ("other", other.clone())] {
+                columns.push(
+                    name,
+                    x.map(move |v| {
+                        count.set(count.get() + 1);
+                        v
+                    }),
+                );
+            }
+            columns.into_data_frame().unwrap()
+        };
+        let selected = frame.filter_rows("key", |v: &i32| v % 5 == 0).unwrap();
+        assert_eq!(selected.nrow(), 200);
+        assert_eq!(key.get(), 1000);
+        assert_eq!(other.get(), 0);
+        let col: RVector<i32> = selected.column("other").unwrap().unwrap();
+        drop(frame);
+        drop(selected);
+        unsafe { sys::R_gc() };
+        assert_eq!(col.get(199).unwrap(), 1000);
+        assert_eq!(other.get(), 1);
+        assert_eq!(key.get(), 1000);
+        assert_eq!(col.try_copy(..3).unwrap(), [5, 10, 15]);
+        assert_eq!(other.get(), 4);
     });
 }
 // endregion
