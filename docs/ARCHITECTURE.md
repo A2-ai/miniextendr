@@ -37,6 +37,21 @@ The runtime library. Provides:
 - **Package registry**: routine registration plus the host-only
   `miniextendr_write_wrappers` and `miniextendr_write_wasm_registry` writers
 
+#### Public modules a package rarely names
+
+Generated code lives in the package's own crate, so what it names has to be
+`pub`. Some modules are public for that reason, or because they mirror a C
+header. Package code uses the safe layer above them:
+
+| Module | What it holds |
+|---|---|
+| `sys` | R's C API as declared in its headers, with R's names: routine tables (`DL_FUNC`, `R_CallMethodDef`, also as `R_ExternalMethodDef`, `R_CMethodDef`, also as `R_FortranMethodDef`, `R_NativePrimitiveArgType`), the opaque `DllInfo` and `Rconnection_impl` (behind `Rconnection`), the enums `ParseStatus`, `RNGtype`, `N01type` and `Sampletype`, and the callback types `optimfn` and `optimgr` of R's optimizers |
+| `sys::altrep` | `R_altrep_class_t` and one function type per ALTREP method, named after the family and the method as in `R_ext/Altrep.h`: `R_altinteger_Elt_method_t`, `R_altrep_Length_method_t`, `R_altvec_Dataptr_method_t`. The derives fill them in ([ALTREP.md](ALTREP.md)) |
+| Crate root | C type names that signatures need: `Rbyte` (`u8`), `cetype_t` (a string's encoding mark) and `R_CFinalizer_t` (an external pointer's finalizer) |
+| `abi`, `trait_abi` | The type-erased object layout behind trait calls between packages ([TRAIT_ABI.md](TRAIT_ABI.md)) |
+| `registry` | One struct per table that macro expansions fill at link time: `RWrapperEntry` (ordered by `RWrapperPriority`), `ClassBlockEntry`, `ClassNameEntry`, `MatchArgChoicesEntry`, `MatchArgParamDocEntry`, `SidecarAccessorsEntry`, `SidecarPropEntry`, `AllEqualEntry`, `ReexportEntry`, `ConversionErrorClassEntry`, `AltrepRegistration` and `TraitDispatchEntry` |
+| `wasm_registry_writer` | The rows of the wasm32 snapshot of those tables: `CallDefRow`, `AltrepRegRow` and `TraitDispatchRow` |
+
 ### miniextendr-macros
 
 Proc macros that generate the glue code:

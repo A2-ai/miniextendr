@@ -319,6 +319,15 @@ R's GC finalizer handles cleanup when the `ExternalPtr` goes out of scope in Rus
 a running call (or a view of another handle) holds the value. `from_raw` boxes
 the value again, so its address changes too.
 
+A method that takes `self` by value moves the stored value out of the R
+object, and `self -> Self` puts the result back. A method that returns
+something else leaves the object consumed, and so does a panic: the object then
+holds a `ConsumedSlot` marker, and a later method call fails with an error that
+says the value was consumed. A method that can fail (`self -> Result<Self, E>`
+or `self -> Option<Self>`) runs on a clone and replaces the value only when it
+succeeds. That is what the `ConsumingFallible` bound in its compile error asks
+for: derive `Clone` on the type.
+
 ### Panicking destructors are not recoverable
 
 The GC finalizer is an `extern "C"` function. Unwinding through it is

@@ -348,6 +348,9 @@ so the rows read back:
 | `jiff::civil::Date`, `time::Date` | `Date` |
 | `jiff::SignedDuration` | `difftime` in seconds; read in the unit its `units` names |
 
+The `DataFrameDateTime` trait marks these types. A field of one of them while
+its feature is off is a compile error that names the feature.
+
 R stores one display zone per `POSIXct` vector. In a `jiff::Zoned` column,
 the first non-missing value sets the display zone. All instants survive a
 round trip, but the original zone names of later values can be lost. To
@@ -1195,9 +1198,10 @@ don't pass rowwise frames here.
 
 A function that groups the frame's current rows itself only needs the
 declaration — the grouping variables and the `.drop` policy.
-`group_declaration()` returns exactly what dplyr's `group_vars()` and
-`group_by_drop_default()` report: `Ok(None)` when the frame is not grouped,
-and an error when its grouping is corrupt, where `group_vars()` errors too. It
+`group_declaration()` returns, as a `GroupDeclaration`, exactly what dplyr's
+`group_vars()` and `group_by_drop_default()` report: `Ok(None)` when the frame
+is not grouped, and an error when its grouping is corrupt, where `group_vars()`
+errors too. It
 reads no row index and partitions nothing, so the key-column types and stale
 metadata never matter:
 

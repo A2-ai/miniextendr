@@ -302,6 +302,8 @@ JSON string serialization via `serde_json`. Implies `serde`.
 - `RJsonBridge` converts serializable structs to native R values and back.
   Use `value.to_r_list()?` to propagate serialization errors, including
   unsupported map keys. Both directions return the error message as a string.
+  R has no scalars, so `from_r_list` reads a vector of length one as a single
+  JSON value, and a `Vec` field refuses it. `serde::from_r` reads both.
 
 #### JSON options
 
@@ -399,6 +401,9 @@ N-dimensional array conversions between R vectors/matrices and the `ndarray` cra
 - Views: `ArrayView0`..`ArrayView6`, `ArrayViewD`
 - Mutable views: `ArrayViewMut0`..`ArrayViewMut6`, `ArrayViewMutD`
 - Shared: `ArcArray1`, `ArcArray2`
+- R memory: `RndVec<T>` and `RndMat<T>` own a root on an R vector or matrix and
+  give `view()` and `view_mut()` over its data, without a copy in either
+  direction
 
 **Adapter traits:** `RNdArrayOps`, `RNdIndex`, `RNdSlice`, `RNdSlice2D`
 
@@ -410,6 +415,12 @@ The `nalgebra` feature converts R vectors and matrices to and from nalgebra 0.35
 - Dynamic: `DVector`, `DMatrix`
 - Static: `SVector<T, N>`, `SMatrix<T, R, C>`. The R matrix must have exactly `R` rows and `C` columns
 - Optional: `Option<SMatrix<T, R, C>>`, where `None` is `NULL` in both directions
+- R memory: `RDVector<T>` and `RDMatrix<T>` are nalgebra matrices whose storage,
+  `RVecStorage`, is an R vector. They take and return it without a copy, and
+  `RVecStorage::new_vector` / `new_matrix` allocate a new one
+
+A static vector is a column: it reads a plain vector or a one-column matrix and
+returns a one-column matrix. Return a `DVector` for a plain vector.
 
 **Adapter traits:** `RVectorOps`, `RMatrixOps`
 
@@ -1429,7 +1440,8 @@ to. It has no conversion from R.
 **Provides:**
 - `table_to_string()`, `table_to_string_styled()`, `table_to_string_opts()`
 - `table_from_vecs()`, `builder_to_string()`
-- Re-exports: `Table`, `Tabled`, `Builder`
+- Re-exports: `Table`, `Tabled`, `Builder`, and in `tabled_impl` the settings
+  `Alignment`, `Columns`, `Concat`, `Modify`, `Span`, `Style` and `Width`
 
 #### Example
 
