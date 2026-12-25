@@ -3,7 +3,9 @@
 
 use super::RMatrix;
 use crate::from_r::ElementErrors;
+use crate::rvector::Iter;
 use crate::{RNativeType, RVector, RVectorElement, SexpError};
+use std::{borrow::Cow, iter::StepBy, ops::Range};
 
 /// One row or column of an [`RMatrix`], with zero-based indexing. Selecting
 /// it reads no elements; iteration requests one element at a time.
@@ -48,7 +50,7 @@ impl<T: RVectorElement> RMatrix<T> {
     }
 }
 
-impl<T: RVectorElement> MatrixSelection<'_, T> {
+impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
     /// Number of cells in this selection.
     pub fn len(&self) -> usize {
         self.len
@@ -67,11 +69,21 @@ impl<T: RVectorElement> MatrixSelection<'_, T> {
         }
         self.values.get(self.start + i * self.stride)
     }
-    /// Stop early without requesting any of the remaining cells.
-    pub fn iter(
-        &self,
-    ) -> impl ExactSizeIterator<Item = Result<T, SexpError>> + DoubleEndedIterator + '_ {
-        (0..self.len).map(|i| self.values.get(self.start + i * self.stride))
+    /// Iterate over positions before reading their values. As on [`RVector::iter`],
+    /// `nth`, `nth_back` and `last` request only the chosen cell; `count`
+    /// requests none. The iterator borrows the matrix, not the selection.
+    pub fn iter(&self) -> Iter<'a, T, StepBy<Range<usize>>> {
+        // A column ends at start + len. A row runs to the end of the
+        // matrix with a stride of nrow, including for a one-row matrix.
+        let end = if self.stride == 1 {
+            self.start + self.len
+        } else {
+            self.values.len()
+        };
+        Iter {
+            vector: Cow::Borrowed(self.values),
+            remaining: (self.start..end).step_by(self.stride),
+        }
     }
     /// Copy the selection to Rust. Decoding errors refer to positions in the
     /// original vector, as for [`RVector::try_copy`].
@@ -88,6 +100,24 @@ impl<T: RVectorElement> MatrixSelection<'_, T> {
             }
         }
         errors.into_result(values, "element")
+    }
+}
+
+impl<'a, T: RVectorElement> IntoIterator for MatrixSelection<'a, T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'a, T, StepBy<Range<usize>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T: RVectorElement> IntoIterator for &MatrixSelection<'a, T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'a, T, StepBy<Range<usize>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 

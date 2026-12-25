@@ -146,6 +146,26 @@ Admission checks the storage, rank and dimension product against the vector leng
 
 `column(j)?` selects a contiguous range in R's storage order. `row(i)?` selects a stride, not a Rust slice. Neither reads data at selection time. Both borrow the array and support `len`, `is_empty`, `get`, fallible `iter` and `try_to_vec`.
 
+A selection iterates over positions before reading cells. `nth`, `nth_back`
+and `last` request only the chosen cell; `count` reads none. `for cell in row`
+and `for cell in &row` both yield `Result<T, SexpError>`. The cursor borrows
+the matrix, so it can outlive a temporary selection. A one-pass source can
+still generate a prefix to supply a requested cell.
+
+These read counts apply to the selection cursor itself. Standard adapters
+can visit more cells. To check how many cells remain without consuming them,
+use `cells.len()`, not `cells.by_ref().count()`. To read from either end,
+use `cells.next()` or `cells.next_back()`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, SexpError};
+
+fn last_in_row(x: &RMatrix<f64>, i: usize) -> Result<Option<f64>, SexpError> {
+    x.row(i)?.iter().last().transpose()
+}
+```
+
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{RMatrix, SexpError};
