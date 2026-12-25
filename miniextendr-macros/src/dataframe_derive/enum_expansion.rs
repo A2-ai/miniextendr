@@ -43,7 +43,7 @@ use std::collections::HashMap;
 ///   `rows.into_dataframe_split()` via `IntoDataFrameSplit`'s blanket impl
 ///
 /// The write/read verbs are the trait surface — `rows.into_dataframe()?`
-/// (`IntoDataFrame` / `AsDataFrameExt`), `rows.into_dataframe_split()`
+/// (`IntoDataFrame`), `rows.into_dataframe_split()`
 /// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(&df)?`
 /// (`FromDataFrame`) or the one-call `Row::try_from_dataframe(sexp)` reader, and the
 /// pure-Rust `ColumnarFrame` companion verbs. The row type keeps two `#[doc(hidden)]`

@@ -3527,10 +3527,10 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
 ///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
-/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` (owned, GC-rooted
-///   `DataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
-///   parallel variant `rows.into_dataframe_par()?`. From the `IntoDataFrame` /
-///   `AsDataFrameExt` traits (both re-exported from `miniextendr_api::prelude`).
+/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
+///   `DataFrame`. Use `rows.into_dataframe_par()?` for the parallel
+///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer
+///   conversion until the return to R.
 /// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
 ///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
 ///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.

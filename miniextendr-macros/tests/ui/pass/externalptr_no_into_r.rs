@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use miniextendr_api::convert::{AsExternalPtr, AsExternalPtrExt};
+use miniextendr_api::AsExternalPtr;
 use miniextendr_api::{
     ExternalPtr, IntoList, IntoR, PreferList, PreferRNativeType, RNativeType, TypedExternal,
     miniextendr,
@@ -40,18 +40,18 @@ pub fn meters_pointer() -> Meters {
     Meters(1.0)
 }
 
-#[miniextendr]
-pub fn config_pointer() -> AsExternalPtr<Config> {
+#[miniextendr(prefer = "externalptr")]
+pub fn config_pointer() -> Config {
     Config {
         name: "a".into(),
         value: 1.0,
     }
-    .wrap_external_ptr()
 }
 
 fn main() {
     fn returns<T: TypedExternal + IntoR>() {}
     returns::<Meters>();
     returns::<Config>();
+    let _: AsExternalPtr<Config> = config_pointer().into();
     returns::<Seconds>();
 }
