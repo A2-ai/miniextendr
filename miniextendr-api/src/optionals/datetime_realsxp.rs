@@ -21,11 +21,11 @@
 //!     |v: f64| -> Result<MyType, SexpError> { ... },   // scalar decode
 //!     |t: MyType| -> f64    { ... },                   // scalar encode
 //!     |sexp: SEXP|          { ... },                   // class setter
-//!     // optional: a value read from the vector once per conversion, which
-//!     // the scalar decode can use by this name
-//!     scale = |sexp: SEXP| -> Result<_, SexpError> { ... },
 //! );
 //! ```
+//!
+//! `difftime` needs more than the numbers, so `impl_difftime!` also passes a
+//! reader of the whole vector and the wording of what it accepts.
 //!
 //! ## NA policy (identical to the hand-rolled originals)
 //!
@@ -53,24 +53,43 @@
 /// - `$encode`: a closure expression `|t: $ty| -> f64 { ... }`.
 /// - `$set_class`: a closure expression `|sexp: SEXP| { ... }` that sets the R class
 ///   attribute (e.g. `set_posixct_utc`, `|s| s.set_class(date_class_sexp())`).
-/// - `$context = $read` (optional): `$read` is a closure expression
-///   `|sexp: SEXP| -> Result<_, SexpError> { ... }`, called once per conversion
-///   after the type and length checks and before any element is read. `$decode`
-///   can use its value under the name `$context`.
+/// - `$context = $read, $scalar, $vector` (optional): `$read` is an
+///   expression to call with the input `SEXP` once per conversion, before
+///   the type and length checks, for a `Result<_, SexpError>`. The value's
+///   `values()` is the vector to read, and `$decode` can use the value under
+///   the name `$context`. `$scalar` and `$vector` say in R terms what one
+///   value and a vector accept.
 macro_rules! impl_realsxp_datetime {
+    ($ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr) => {
+        $crate::optionals::datetime_realsxp::impl_realsxp_datetime!(
+            @impl $ty, $label, $decode, $encode, $set_class, "a single double", "double"
+        );
+    };
     (
-        $ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr
-        $(, $context:ident = $read:expr)?
+        $ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr,
+        $context:ident = $read:expr, $scalar:literal, $vector:literal
+    ) => {
+        $crate::optionals::datetime_realsxp::impl_realsxp_datetime!(
+            @impl $ty, $label, $decode, $encode, $set_class, $scalar, $vector, $context = $read
+        );
+    };
+    (
+        @impl $ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr,
+        $scalar:literal, $vector:literal $(, $context:ident = $read:expr)?
     ) => {
         // region: $ty scalar TryFromSexp
 
         impl $crate::from_r::TryFromSexp for $ty {
-            const R_EXPECTATION: Option<&'static str> = Some("a single double");
+            const R_EXPECTATION: Option<&'static str> = Some($scalar);
             type Error = $crate::from_r::SexpError;
 
             $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
+                $(
+                    let $context = ($read)(sexp)?;
+                    let sexp = $context.values();
+                )?
                 let actual = sexp.type_of();
                 if actual != $crate::SEXPTYPE::REALSXP {
                     return Err($crate::from_r::SexpTypeError {
@@ -85,7 +104,6 @@ macro_rules! impl_realsxp_datetime {
                         sexp.len()
                     )));
                 }
-                $(let $context = ($read)(sexp)?;)?
                 let v = sexp.real_elt(0);
                 if v.is_nan() {
                     return Err($crate::from_r::SexpError::Na($crate::from_r::SexpNaError {
@@ -105,7 +123,8 @@ macro_rules! impl_realsxp_datetime {
         // region: Option<$ty> scalar TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Option<$ty> {
-            const R_EXPECTATION: Option<&'static str> = Some("NULL or a single double");
+            const R_EXPECTATION: Option<&'static str> =
+                Some(concat!("NULL or ", $scalar));
             type Error = $crate::from_r::SexpError;
 
             $crate::owned_sexp!();
@@ -114,6 +133,10 @@ macro_rules! impl_realsxp_datetime {
                 if $crate::from_r::is_null_or_plain_na(sexp) {
                     return Ok(None);
                 }
+                $(
+                    let $context = ($read)(sexp)?;
+                    let sexp = $context.values();
+                )?
                 let actual = sexp.type_of();
                 if actual != $crate::SEXPTYPE::REALSXP {
                     return Err($crate::from_r::SexpTypeError {
@@ -128,7 +151,6 @@ macro_rules! impl_realsxp_datetime {
                         sexp.len()
                     )));
                 }
-                $(let $context = ($read)(sexp)?;)?
                 let v = sexp.real_elt(0);
                 if v.is_nan() {
                     return Ok(None);
@@ -146,12 +168,16 @@ macro_rules! impl_realsxp_datetime {
         // region: Vec<$ty> TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Vec<$ty> {
-            const R_EXPECTATION: Option<&'static str> = Some("double");
+            const R_EXPECTATION: Option<&'static str> = Some($vector);
             type Error = $crate::from_r::SexpError;
 
             $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
+                $(
+                    let $context = ($read)(sexp)?;
+                    let sexp = $context.values();
+                )?
                 let actual = sexp.type_of();
                 if actual != $crate::SEXPTYPE::REALSXP {
                     return Err($crate::from_r::SexpTypeError {
@@ -160,7 +186,6 @@ macro_rules! impl_realsxp_datetime {
                     }
                     .into());
                 }
-                $(let $context = ($read)(sexp)?;)?
                 let src: &[f64] = unsafe { sexp.as_slice() };
                 let mut result = Vec::with_capacity(src.len());
                 let mut errors = $crate::from_r::BatchedErrors::default();
@@ -191,12 +216,16 @@ macro_rules! impl_realsxp_datetime {
         // region: Vec<Option<$ty>> TryFromSexp
 
         impl $crate::from_r::TryFromSexp for Vec<Option<$ty>> {
-            const R_EXPECTATION: Option<&'static str> = Some("double");
+            const R_EXPECTATION: Option<&'static str> = Some($vector);
             type Error = $crate::from_r::SexpError;
 
             $crate::owned_sexp!();
             fn try_from_sexp(sexp: $crate::SEXP) -> Result<Self, Self::Error> {
                 use $crate::SexpExt as _;
+                $(
+                    let $context = ($read)(sexp)?;
+                    let sexp = $context.values();
+                )?
                 let actual = sexp.type_of();
                 if actual != $crate::SEXPTYPE::REALSXP {
                     return Err($crate::from_r::SexpTypeError {
@@ -205,7 +234,6 @@ macro_rules! impl_realsxp_datetime {
                     }
                     .into());
                 }
-                $(let $context = ($read)(sexp)?;)?
                 let src: &[f64] = unsafe { sexp.as_slice() };
                 let mut result = Vec::with_capacity(src.len());
                 let mut errors = $crate::from_r::BatchedErrors::default();

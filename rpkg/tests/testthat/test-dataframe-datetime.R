@@ -7,7 +7,7 @@ test_that("DataFrameRow datetime columns get R datetime classes", {
   expect_s3_class(df, "data.frame")
   expect_equal(
     names(df),
-    c("id", "at", "seen", "zoned", "day", "lag", "stamp", "due")
+    c("id", "at", "seen", "zoned", "day", "lag", "stamp", "due", "wait")
   )
 
   for (col in c("at", "seen", "zoned", "stamp")) {
@@ -29,6 +29,7 @@ test_that("DataFrameRow datetime columns get R datetime classes", {
   expect_s3_class(df$lag, "difftime")
   expect_identical(units(df$lag), "secs")
   expect_equal(as.numeric(df$lag), c(90, NA))
+  expect_identical(df$wait, as.difftime(c(-1.5, NA), units = "secs"))
 })
 
 test_that("DataFrameRow datetime columns read back", {
@@ -41,6 +42,7 @@ test_that("DataFrameRow difftime columns are read in their units", {
   mins <- df
   units(mins$lag) <- "mins"
   expect_equal(as.numeric(mins$lag), c(1.5, NA))
+  units(mins$wait) <- "mins"
   expect_identical(miniextendr:::df_datetime_roundtrip(mins), df)
 
   df <- miniextendr:::df_datetime_collections(FALSE)

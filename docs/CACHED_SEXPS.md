@@ -111,6 +111,7 @@ items use the narrowest `#[cfg]` that covers their callers:
 | `rust_condition_class_sexp()` | (none) |
 | `condition_names_sexp()` | (none) |
 | `rust_condition_attr_symbol()` | (none) |
+| `difftime_class_sexp()`, `secs_units_sexp()`, `units_symbol()`, `set_difftime_secs()` | (none) |
 | `posixct_class_sexp()` | `any(time, arrow)` |
 | `date_class_sexp()` | `any(time, arrow)` |
 | `tzone_symbol()` | `any(time, arrow)` |

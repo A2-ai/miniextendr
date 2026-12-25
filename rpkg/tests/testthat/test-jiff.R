@@ -214,12 +214,19 @@ test_that("jiff: SignedDuration reads a difftime in its units", {
   # R picks the unit of a difference between two times.
   noon <- as.POSIXct("2024-02-29 12:00:00", tz = "UTC")
   expect_identical(jiff_duration_secs(noon - (noon - 7200)), 7200)
+  # as.difftime() always makes a double, .difftime() keeps integers.
+  expect_identical(jiff_duration_secs(.difftime(5L, units = "mins")), 300)
   # Without the attribute, seconds.
   expect_identical(jiff_duration_secs(5), 5)
+  expect_identical(jiff_duration_secs(5L), 5)
   expect_error(
     jiff_duration_secs(structure(5, class = "difftime", units = "fortnights")),
     'difftime has units "fortnights", expected "secs", "mins", "hours", "days" or "weeks"',
     fixed = TRUE
+  )
+  expect_error(
+    jiff_duration_secs(as.Date("2024-02-29")),
+    'got an object of class "Date", not a difftime'
   )
 })
 
