@@ -74,7 +74,7 @@ where
 /// Protect callbacks whose framework bridge may allocate in R, independently
 /// of the data provider's guard choice for native reads.
 #[inline(always)]
-fn guarded_altrep_r_call<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn guarded_altrep_r_call<R>(f: impl FnOnce() -> R) -> R {
     crate::ffi_guard::guarded_ffi_call(
         f,
         crate::ffi_guard::GuardMode::RUnwind,

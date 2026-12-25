@@ -1048,9 +1048,9 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     /// Returning an error stops the scan without reading the remaining blocks.
     pub fn try_for_each_region(
         &self,
-        mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+        visit: impl FnMut(&[T]) -> Result<(), SexpError>,
     ) -> Result<(), SexpError> {
-        fold_blocks::<T, _>(self.as_sexp(), 0..self.len, (), |(), slots| visit(slots))
+        visit_regions(self.as_sexp(), 0..self.len, visit)
     }
 }
 
@@ -1061,7 +1061,8 @@ impl<T: MapInput> RVector<T> {
     ///
     /// A reducer error stops immediately. A provider can already have read
     /// the rest of the current block, and a failed block is not visited.
-    /// Invalid encodings stop the reducer but are collected across the input.
+    /// Returned producer errors and invalid encodings are collected across the
+    /// input without resuming the reducer. Panics and R exits stop the read.
     /// Use `x.iter().try_fold(...)` instead when even one extra read matters.
     ///
     /// ```no_run
@@ -1077,21 +1078,24 @@ impl<T: MapInput> RVector<T> {
     ) -> Result<A, SexpError> {
         let mut errors = ElementErrors::default();
         let mut valid = true;
-        let mut index = 0;
-        let result = fold_blocks::<T, _>(self.as_sexp(), 0..self.len, init, |mut acc, slots| {
-            for &slot in slots {
-                match T::decode(slot) {
-                    Ok(value) if valid => acc = reduce(acc, value)?,
+        let mut result = init;
+        let mut block = [T::Raw::R_NA; BLOCK];
+        for start in (0..self.len).step_by(BLOCK) {
+            let slots = &mut block[..BLOCK.min(self.len - start)];
+            // SAFETY: the handle roots the admitted slots and bounds the read.
+            let mut failed = unsafe { map::Rejected::read::<T>(self.as_sexp(), start, slots)? };
+            valid &= failed.0.is_empty();
+            for (i, &slot) in slots.iter().enumerate() {
+                match failed.decode::<T>(start + i, slot) {
+                    Ok(value) if valid => result = reduce(result, value)?,
                     Ok(_) => (),
                     Err(error) => {
                         valid = false;
-                        errors.push(index, error);
+                        errors.push(start + i, error);
                     }
                 }
-                index += 1;
             }
-            Ok(acc)
-        })?;
+        }
         errors.into_result(result, "element")
     }
 }
@@ -1240,7 +1244,7 @@ impl map::Input for Option<i32> {
         if x.type_of() == SEXPTYPE::INTSXP {
             let range = start..start + dst.len();
             let mut values = dst.iter_mut();
-            return fold_blocks::<i32, _>(x, range, (), |(), slots| {
+            return visit_regions::<i32>(x, range, |slots| {
                 for (&n, value) in slots.iter().zip(&mut values) {
                     *value = if n.is_na() { f64::R_NA } else { f64::from(n) };
                 }
@@ -1441,25 +1445,24 @@ coerced!(f64, coerce_real_value, |v| Ok(f64::from(v)) => f32);
 
 /// Read admitted slots of a rooted vector into private Rust scratch space.
 /// The provider call ends before the visitor receives the block.
-pub(crate) fn fold_blocks<T: map::Input, A>(
+pub(crate) fn visit_regions<T: RNativeType>(
     x: SEXP,
     range: Range<usize>,
-    mut acc: A,
-    mut visit: impl FnMut(A, &[T::Raw]) -> Result<A, SexpError>,
-) -> Result<A, SexpError> {
-    let mut block = [T::Raw::R_NA; BLOCK];
+    mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+) -> Result<(), SexpError> {
+    let mut block = [T::R_NA; BLOCK];
     for start in range.clone().step_by(BLOCK) {
         let slots = &mut block[..BLOCK.min(range.end - start)];
         // SAFETY: the caller checked type and range and roots x. The scratch
-        // buffer bounds writes even for inputs with multiple R storage types.
-        unsafe { T::fill(x, start, slots)? };
-        acc = visit(acc, slots)?;
+        // buffer is private and large enough for the current region.
+        unsafe { copy_range(x, start, slots.as_mut_ptr(), slots.len())? };
+        visit(slots)?;
     }
-    Ok(acc)
+    Ok(())
 }
 
 /// Decode `range` of a vector of `S` slots block by block, with one error for
-/// every position that fails. The contract is [`fold_blocks`]'s.
+/// every position that fails. The contract is [`visit_regions`]'s.
 pub(crate) fn decode_blocks<S: RNativeType, T>(
     x: SEXP,
     range: Range<usize>,
@@ -1467,17 +1470,18 @@ pub(crate) fn decode_blocks<S: RNativeType, T>(
 ) -> Result<Vec<T>, SexpError> {
     let mut values = Vec::with_capacity(range.len());
     let mut errors = ElementErrors::default();
-    let mut index = range.start;
-    fold_blocks::<S, _>(x, range, (), |(), block| {
-        for &slot in block {
-            match decode(slot) {
+    let mut block = [S::R_NA; BLOCK];
+    for start in range.clone().step_by(BLOCK) {
+        let slots = &mut block[..BLOCK.min(range.end - start)];
+        // SAFETY: the caller checked type and range and roots x throughout.
+        let mut failed = unsafe { map::Rejected::read::<S>(x, start, slots)? };
+        for (i, &slot) in slots.iter().enumerate() {
+            match failed.decode::<S>(start + i, slot).and_then(&decode) {
                 Ok(value) => values.push(value),
-                Err(error) => errors.push(index, error),
+                Err(error) => errors.push(start + i, error),
             }
-            index += 1;
         }
-        Ok(())
-    })?;
+    }
     errors.into_result(values, "element")
 }
 

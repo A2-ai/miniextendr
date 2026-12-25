@@ -2472,6 +2472,84 @@ fn fold_moves_the_accumulator_and_decodes_nullable_storage_in_order() {
 }
 
 #[test]
+fn decoded_blocks_collect_producer_and_conversion_errors_without_replay() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let x = RVector::try_indexed_fn(801, {
+            let reads = reads.clone();
+            move |i| {
+                reads.set(reads.get() + 1);
+                match i {
+                    1 | 260 | 261 | 519 | 799 => Err("unavailable"),
+                    20 | 600 => Ok(200),
+                    _ => Ok(1),
+                }
+            }
+        })
+        .unwrap();
+        let optional = RVector::<Option<i32>>::try_from(&x).unwrap();
+        let narrow = RVector::<i8>::try_from(&x).unwrap();
+        let msg = optional.try_copy(5..700).unwrap_err().to_string();
+        assert!(
+            msg.contains("unavailable (elements 261, 262, 520)"),
+            "{msg}"
+        );
+        assert_eq!(reads.replace(0), 695);
+        let msg = narrow.try_copy(5..700).unwrap_err().to_string();
+        assert!(
+            msg.contains("unavailable (elements 261, 262, 520)"),
+            "{msg}"
+        );
+        assert!(msg.contains("21, 601"), "{msg}");
+        assert_eq!(reads.replace(0), 695);
+        let mut visited = 0;
+        let msg = optional
+            .filter(|v| {
+                assert!(v.is_some());
+                visited += 1;
+                true
+            })
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(msg.contains("elements 2, 261, 262, 520, 800"), "{msg}");
+        assert_eq!(visited, 796);
+        assert_eq!(reads.get(), 801);
+        assert_eq!(optional.get(20).unwrap(), Some(200));
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn fold_reports_later_producer_errors_but_never_visits_a_failed_block() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_indexed_fn(900, |i| match i {
+            270 | 816 => Err("unavailable"),
+            512 => Ok(0.5),
+            _ => Ok(1.0),
+        })
+        .unwrap();
+        let values = RVector::<Option<i32>>::try_from(&x).unwrap();
+        let mut visited = 0;
+        let msg = values
+            .try_fold(Vec::new(), |mut acc, v| {
+                visited += 1;
+                acc.push(v);
+                Ok(acc)
+            })
+            .unwrap_err()
+            .to_string();
+        assert_eq!(visited, 256);
+        assert!(
+            msg.contains("elements 271, 817") && msg.contains("513"),
+            "{msg}"
+        );
+        assert_eq!(values.get(898).unwrap(), Some(1));
+    });
+}
+
+#[test]
 fn fold_collects_invalid_slots_without_resuming_the_reducer() {
     r_test_utils::with_r_thread(|| {
         let data = r("replace(as.double(1:514), c(256L, 257L, 513L), 1.5)");
