@@ -7,5 +7,5 @@
 conv_as_named_list_array()
 }
 \description{
-Return test: \verb{AsNamedList<[(String, f64); 2]>} -> R named list from fixed-size array.
+Return a fixed-size array of pairs as an R named list.
 }

@@ -569,6 +569,31 @@ fn every_return_conversion_raises_its_error() {
         ("-> Board", ReturnHandling::IntoR, ReturnPref::List),
         ("-> Board", ReturnHandling::IntoR, ReturnPref::ExternalPtr),
         ("-> u8", ReturnHandling::IntoR, ReturnPref::Native),
+        (
+            "-> Vec<(String, i32)>",
+            ReturnHandling::IntoR,
+            ReturnPref::NamedList,
+        ),
+        (
+            "-> Option<Pairs>",
+            ReturnHandling::OptionPayload,
+            ReturnPref::NamedList,
+        ),
+        (
+            "-> Result<Pairs, E>",
+            ReturnHandling::ResultIntoR,
+            ReturnPref::NamedList,
+        ),
+        (
+            "-> Result<Pairs, ()>",
+            ReturnHandling::ResultNullOnErr,
+            ReturnPref::NamedList,
+        ),
+        (
+            "-> Result<Pairs, E>",
+            ReturnHandling::ResultIntoR,
+            ReturnPref::NamedVector,
+        ),
         ("-> Vec<i32>", ReturnHandling::IntoR, ReturnPref::Lazy),
         (
             "-> Option<Vec<i32>>",

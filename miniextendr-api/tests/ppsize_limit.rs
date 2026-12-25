@@ -12,7 +12,6 @@
 #[path = "common/r_test_utils.rs"]
 mod r_test_utils;
 
-use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::expression::RCall;
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::list::{BuiltList, List, ListBuilder, NamedList};
@@ -272,36 +271,36 @@ fn nested_list_under_constraint() {
 // protect them through a scope, which holds at most 64 entries.
 
 #[test]
-fn as_named_list_vec_past_limit() {
+fn collect_named_list_vec_past_limit() {
     with_limited_stack(|| {
         let pairs: Vec<(String, i32)> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect();
-        let sexp = AsNamedList(pairs).into_sexp();
+        let sexp = pairs.into_iter().collect::<NamedList>().into_sexp();
         assert_eq!(sexp.xlength(), PAST_LIMIT_ISIZE);
     });
 }
 
 #[test]
-fn as_named_list_array_past_limit() {
+fn collect_named_list_array_past_limit() {
     with_limited_stack(|| {
         let pairs: Box<[(String, i32); PAST_LIMIT]> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
-        let sexp = AsNamedList(*pairs).into_sexp();
+        let sexp = (*pairs).into_iter().collect::<NamedList>().into_sexp();
         assert_eq!(sexp.xlength(), PAST_LIMIT_ISIZE);
     });
 }
 
 #[test]
-fn as_named_list_slice_past_limit() {
+fn collect_named_list_slice_past_limit() {
     with_limited_stack(|| {
         let pairs: Vec<(String, i32)> = (0..PAST_LIMIT)
             .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
             .collect();
-        let sexp = AsNamedList(pairs.as_slice()).into_sexp();
+        let sexp = pairs.iter().collect::<NamedList>().into_sexp();
         assert_eq!(sexp.xlength(), PAST_LIMIT_ISIZE);
     });
 }

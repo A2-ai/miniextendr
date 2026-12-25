@@ -1394,18 +1394,19 @@ fn mxl302_into_sexp_inside_vec_literal_fires() {
 #[test]
 fn mxl302_catches_raw_values_before_deferred_and_generic_list_builds() {
     let diagnostics = diagnostics_for(
-        r#"fn deferred() -> AsNamedList<Vec<(&'static str, SEXP)>> {
-    AsNamedList(vec![
+        r#"#[miniextendr(prefer = "named_list")]
+fn deferred() -> Vec<(&'static str, SEXP)> { vec![
         ("a", 1_i32.into_sexp()),
         ("b", 2_i32.into_sexp()),
-    ])
+    ]
 }
 fn eager() {
     vec![1_i32.into_sexp(), 2_i32.into_sexp()].into_iter().collect::<BuiltList>();
     vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())].into_iter().collect::<NamedList>();
 }
-fn typed() -> AsNamedList<Vec<(&'static str, RValue)>> {
-    AsNamedList(vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))])
+#[miniextendr(prefer = "named_list")]
+fn typed() -> Vec<(&'static str, RValue)> {
+    vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))]
 }
 fn incremental() -> NamedListBuilder {
     let mut list = NamedListBuilder::new();

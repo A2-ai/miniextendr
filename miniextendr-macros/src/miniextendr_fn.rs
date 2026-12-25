@@ -4422,6 +4422,10 @@ pub(crate) enum ReturnPref {
     Auto,
     /// Force list conversion via the `AsList` wrapper.
     List,
+    /// Collect pairs in order into a rooted named list.
+    NamedList,
+    /// Convert pairs to a named atomic vector.
+    NamedVector,
     /// Force external pointer conversion via the `AsExternalPtr` wrapper.
     ExternalPtr,
     /// Force native vector/scalar conversion via the `AsRNative` wrapper.
@@ -4434,13 +4438,15 @@ impl ReturnPref {
     pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
         match value.value().as_str() {
             "list" => Ok(Self::List),
+            "named_list" => Ok(Self::NamedList),
+            "named_vector" => Ok(Self::NamedVector),
             "externalptr" => Ok(Self::ExternalPtr),
             "vector" | "native" => Ok(Self::Native),
             "auto" => Ok(Self::Auto),
             "lazy" => Ok(Self::Lazy),
             _ => Err(syn::Error::new(
                 value.span(),
-                "prefer must be one of: auto, list, externalptr, vector/native, lazy",
+                "prefer must be one of: auto, list, named_list, named_vector, externalptr, vector/native, lazy",
             )),
         }
     }

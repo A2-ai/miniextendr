@@ -113,9 +113,7 @@ pub use crate::{
 // canonical surface is fully discoverable via `use miniextendr_api::prelude::*`.
 #[cfg(feature = "vctrs")]
 pub use crate::AsVctrsExt;
-pub use crate::{
-    AsDataFrameExt, AsExternalPtrExt, AsListExt, AsNamedListExt, AsNamedVectorExt, AsRNativeExt,
-};
+pub use crate::{AsDataFrameExt, AsExternalPtrExt, AsListExt, AsRNativeExt};
 // endregion
 
 // region: R's main thread

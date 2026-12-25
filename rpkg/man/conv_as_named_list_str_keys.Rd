@@ -7,5 +7,5 @@
 conv_as_named_list_str_keys()
 }
 \description{
-Return test: \verb{AsNamedList<Vec<(&str, i32)>>} -> R named list with \verb{&str} keys.
+Return pairs with borrowed keys as an R named list.
 }

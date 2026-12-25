@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use crate::from_r::{SexpError, TryFromSexp};
 use crate::into_r::IntoR;
+use crate::named_vector::NamedPair;
 use crate::{SEXP, SexpExt};
 
 use super::{BuiltList, List, ListAccumulator};
@@ -38,7 +39,9 @@ pub struct NamedList {
     index: OnceCell<HashMap<String, usize>>,
 }
 
-/// Collect pairs in order without dropping repeated or empty names. Even
+/// Collect `(K, V)` or `&(K, V)` pairs in order, preserving repeated and empty
+/// names. Keys implement `AsRef<str>`, values implement [`IntoR`]. Borrowed
+/// pairs clone only the values, one at a time, and need `V: Clone`. Even
 /// an empty iterator produces `names = character(0)`. As for [`BuiltList`],
 /// keep any raw input SEXPs rooted until they are stored in the list.
 ///
@@ -48,11 +51,11 @@ pub struct NamedList {
 /// assert_eq!(list.len(), 2);
 /// assert_eq!(list.get::<i32>("a"), Some(1));
 /// ```
-impl<N: AsRef<str>, T: IntoR> FromIterator<(N, T)> for NamedList {
-    fn from_iter<I: IntoIterator<Item = (N, T)>>(pairs: I) -> Self {
+impl<P: NamedPair<Value: IntoR>> FromIterator<P> for NamedList {
+    fn from_iter<I: IntoIterator<Item = P>>(pairs: I) -> Self {
         let pairs = pairs.into_iter();
         let mut list = ListAccumulator::named(pairs.size_hint().0);
-        for (name, value) in pairs {
+        for (name, value) in pairs.map(NamedPair::split) {
             list.push_named(name.as_ref(), value);
         }
         Self {
