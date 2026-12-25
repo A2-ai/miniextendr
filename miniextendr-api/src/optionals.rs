@@ -559,7 +559,7 @@ pub use tinyvec_impl::{Array, ArrayVec, TinyVec};
 /// Integration with the Apache Arrow columnar format.
 ///
 /// Provides zero-copy (where possible) conversions between R vectors/data.frames
-/// and Arrow arrays/RecordBatch.
+/// and Arrow arrays/RecordBatch, and any `RecordBatchReader` as one data.frame.
 ///
 /// Enable with `features = ["arrow"]`.
 #[cfg(feature = "arrow")]
@@ -567,9 +567,9 @@ pub mod arrow_impl;
 #[cfg(feature = "arrow")]
 pub use arrow_impl::{
     Array as ArrowArray, ArrayRef, BooleanArray, DataType, Date32Array, DictionaryArray, Field,
-    Float64Array, Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray,
-    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
-    TimestampSecondArray, UInt8Array,
+    Float64Array, Int32Array, RecordBatch, RecordBatches, Schema, StringArray,
+    StringDictionaryArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
 };
 // endregion
 

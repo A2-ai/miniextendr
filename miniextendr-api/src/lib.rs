@@ -1242,9 +1242,9 @@ pub use optionals::arrow_impl;
 #[cfg(feature = "arrow")]
 pub use optionals::{
     ArrayRef, ArrowArray, BooleanArray, DataType, Date32Array, DictionaryArray, Field,
-    Float64Array, Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray,
-    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
-    TimestampSecondArray, UInt8Array,
+    Float64Array, Int32Array, RecordBatch, RecordBatches, Schema, StringArray,
+    StringDictionaryArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
 };
 
 #[cfg(feature = "datafusion")]

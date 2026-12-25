@@ -1312,6 +1312,9 @@ Foundation for DataFusion and other Arrow-based tools.
   `try_into_sexp()` reports an `RError` if the row count exceeds `i32::MAX`, the
   limit for compact row names, or if columns have an Arrow type without an R
   equivalent, naming each of them.
+- `RecordBatches` -- returns any number of batches as one data.frame. It reads
+  every `RecordBatchReader`, such as those of the `parquet`, `arrow-ipc` and
+  `arrow-csv` crates.
 
 See [ARROW.md](ARROW.md) for the full guide.
 

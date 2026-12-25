@@ -93,6 +93,9 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   and a 128-bit integer inside an untagged or internally tagged enum or a
   flattened struct does not read back.
 - `Strict<T>` checks ordinary R numbers (returning 3000000000 as `Strict<i64>` is an error); `Exact<T>` hands any serde value to R in its own encoding (`"3000000000"` with `serde = "int"`) and reads it back.
+- With the `arrow` feature, `arrow_impl::RecordBatch` is a data frame in both
+  directions, and `arrow_impl::RecordBatches` returns many batches as one data
+  frame (see the `miniextendr-dataframe` skill).
 - For a checked newtype, derive `TryFromSexp`. The derive supplies the
   element conversion used by `Option<T>`. A validator sees the original R
   value before conversion and skips an absent optional argument.
