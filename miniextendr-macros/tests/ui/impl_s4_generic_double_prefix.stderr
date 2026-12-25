@@ -1,0 +1,11 @@
+error: the S4 generic of `s4_level` would be `s4_s4_level`: the wrapper puts `s4_` in front of the method's R name, `s4_level`. Remove `s4_` from the name to get the generic `s4_level`, or name the generic yourself with `#[miniextendr(s4(generic = "s4_level"))]`.
+  --> tests/ui/impl_s4_generic_double_prefix.rs:15:12
+   |
+15 |     pub fn s4_level(&self) -> i32 {
+   |            ^^^^^^^^
+
+error: the S4 generic of `level` would be `s4_s4_level`: the wrapper puts `s4_` in front of the method's R name, `s4_level`. Remove `s4_` from the name to get the generic `s4_level`, or name the generic yourself with `#[miniextendr(s4(generic = "s4_level"))]`.
+  --> tests/ui/impl_s4_generic_double_prefix.rs:29:12
+   |
+29 |     pub fn level(&self) -> i32 {
+   |            ^^^^^

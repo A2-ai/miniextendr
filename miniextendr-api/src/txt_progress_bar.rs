@@ -82,7 +82,10 @@ impl RTxtProgressBar {
     /// The underlying R progress-bar SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.root.as_ref().expect("live progress bar").as_sexp()
+        self.root
+            .as_ref()
+            .expect("only consuming the handle takes the root")
+            .as_sexp()
     }
 
     /// Borrow the caller's validated progress bar.
@@ -95,7 +98,9 @@ impl RTxtProgressBar {
 
     /// Hand the bar back to R without closing it.
     pub(crate) fn into_root(mut self) -> Preserved {
-        self.root.take().expect("live progress bar")
+        self.root
+            .take()
+            .expect("only consuming the handle takes the root")
     }
 
     /// Set the progress bar to `value`.
@@ -138,7 +143,10 @@ impl RTxtProgressBar {
     /// release still happens regardless.
     pub fn close(mut self) -> Result<(), String> {
         if self.owned {
-            let root = self.root.take().expect("live progress bar");
+            let root = self
+                .root
+                .take()
+                .expect("only consuming the handle takes the root");
             unsafe { close_txt_progress_bar_inner(root.as_sexp()) }
         } else {
             Ok(())
@@ -261,7 +269,9 @@ impl RTxtProgressBarBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if `utils` is not loaded or if `txtProgressBar()` errors.
+    /// Raises the error of `txtProgressBar()` when it refuses the settings,
+    /// such as a `max` equal to `min` (a bar over an empty input), with R's
+    /// condition as `e$parent`.
     pub fn build(self) -> RTxtProgressBar {
         unsafe { build_inner(self) }
     }
@@ -280,9 +290,8 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
     use crate::expression::{RCall, REnv};
 
     unsafe {
-        // Resolve the utils namespace — utils is always loaded (base default).
-        let utils_ns =
-            REnv::package_namespace("utils").expect("utils namespace not found — is utils loaded?");
+        let utils_ns = REnv::package_namespace("utils")
+            .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
         // Prepare scalar arguments; each OwnedProtect drops at end-of-scope.
         let min_val = OwnedProtect::new(SEXP::scalar_real(opts.min));
@@ -310,7 +319,7 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
 
         let sexp = call
             .eval(utils_ns.as_sexp())
-            .expect("utils::txtProgressBar(...) failed");
+            .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
         RTxtProgressBar {
             root: Some(Preserved::new(sexp)),

@@ -1,4 +1,4 @@
-error: [MXL120] vctrs impl method `symbol` uses a `&self` receiver, which is not supported on `#[miniextendr(vctrs(...))]` impls.
+error: vctrs impl method `symbol` uses a `&self` receiver, which is not supported on `#[miniextendr(vctrs(...))]` impls.
 
        A vctrs object is an S3-classed base vector (REALSXP, INTSXP, etc.). There is no Rust `Self` stored inside the R SEXP — the vector payload IS the R object.  The C wrapper cannot reconstruct `Self` from a base vector, so calling an instance method would panic at runtime.
 

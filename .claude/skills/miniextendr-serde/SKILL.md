@@ -143,14 +143,18 @@ with `#[serde(remote = "ExternalType")]`, and reference it via
 
 ### Whole doubles for integer fields
 
-An R number without `L` is a double. `from_r` / `AsDeserialize<T>` take a whole
-double for an `i32`, `i64`, `u32` or `u64` field (or an `Option` of one) and for
-`Vec<i32>`, so try them first. They refuse one for `i8` / `i16` / `u8` / `u16`,
-for a `Vec` of another integer type, and where serde buffers the value
-(`#[serde(flatten)]`, internally tagged and untagged enums);
-`AsDeserialize<serde_json::Value>` gives floats.
+An R number without `L` is a double. Where the Rust type asks for an integer
+(any width up to 64 bits, as a scalar, in an `Option`, or as an element of a
+vector or tuple), `from_r` / `AsDeserialize<T>` take a whole double too. A
+fraction or an out-of-range value is `RSerdeError::NotInteger`, which names the
+number and its position. `deserialize_any` gives floats, so
+`AsDeserialize<serde_json::Value>`, `#[serde(flatten)]` structs and internally
+tagged or untagged enums need `5L` from R, or the `whole_number` option of
+`JsonOptions` with `serde_json::from_value`. The data-frame readers take whole
+doubles for `i32`, `i64`, `u32` and `u64` only. See `docs/SERDE_R.md`, "Whole
+numbers".
 
-For those, and for code that needs a `serde_json::Value`, read the R value
+For the types that get a float, and for code that needs a `serde_json::Value`, read the R value
 through JSON with whole doubles as integers
 (`miniextendr-api/src/optionals/serde_impl.rs`):
 
@@ -173,6 +177,16 @@ unnamed lists and missing names, and reads `list()` as an empty object, where
 `JsonValue` gives an empty array. Both refuse repeated names. Keys come back
 sorted unless a crate of the build enables serde_json's `preserve_order`.
 `json_object_from_sexp_with(sexp, &opts)` reads a `Map` with `JsonOptions`.
+
+### Repeated names
+
+`deserialize_map`, and `deserialize_any` on a named list, refuse a list whose
+names repeat (`RSerdeError::DuplicateNames`, each name listed once), because the
+map would keep only the last element. `NA` names read as `V` plus the position
+and `""` stays a key, as in the JSON adapter. `deserialize_struct` doesn't check:
+the derive refuses a repeated field, and a repeated name it ignores loses
+nothing. `Exact<T>` doesn't check either, since the same reader restores saved
+`ExternalPtr` values.
 
 ### Native serde vs serde_json
 

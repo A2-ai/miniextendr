@@ -241,6 +241,9 @@ fn a_name_is_bound_once_and_is_not_a_dots_name() {
             );
         }
         panic_message(|| bound().bound_arg("", SEXP::nil()));
-        panic_message(|| bound().bound_arg("a\0b", SEXP::nil()));
+        assert_eq!(
+            panic_message(|| bound().bound_arg("a\0b", SEXP::nil())),
+            "binding name contains a NUL at byte offset 1"
+        );
     });
 }

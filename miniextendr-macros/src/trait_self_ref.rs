@@ -321,7 +321,7 @@ pub(crate) fn argument(
     quote! {
         #setup
         let #binding: #read_ty = match #conversion {
-            ::core::result::Result::Ok(value) => value,
+            ::core::result::Result::Ok(__mx_ok) => __mx_ok,
             #err_arm
         };
         #bind

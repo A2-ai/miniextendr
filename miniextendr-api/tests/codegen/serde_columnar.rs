@@ -1983,7 +1983,7 @@ fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
                     Err(RSerdeError::Overflow {
                         from: "f64",
                         to: "i64"
-                    })
+                    } | RSerdeError::NotInteger { to: "i64", .. })
                 ),
                 "{result:?}"
             );
@@ -1995,7 +1995,7 @@ fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
                     Err(RSerdeError::Overflow {
                         from: "f64",
                         to: "u64"
-                    })
+                    } | RSerdeError::NotInteger { to: "u64", .. })
                 ),
                 "{result:?}"
             );

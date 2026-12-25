@@ -81,7 +81,7 @@ impl<T: serde::Serialize> RSerializeNative for T {
 /// | R Type | Rust Type |
 /// |--------|-----------|
 /// | `logical(1)` | `bool` |
-/// | `integer(1)` | `i32` |
+/// | `integer(1)`, or a double without a fraction | any integer type up to 64 bits that holds the value |
 /// | `numeric(1)` | `f64` |
 /// | `character(1)` | `String` |
 /// | NA values | `Option<T>::None` |

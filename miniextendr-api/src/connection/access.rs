@@ -187,13 +187,6 @@ mod imp {
         unsafe { try_eval(call) }.unwrap_or_else(|e| panic!("{e}"))
     }
 
-    // An `n` / `nchars` argument, which R takes as an integer.
-    fn r_int(n: usize) -> SEXP {
-        SEXP::scalar_integer(
-            i32::try_from(n).expect("a connection read or write of over i32::MAX bytes"),
-        )
-    }
-
     /// The connection's state.
     ///
     /// # Safety
@@ -280,7 +273,8 @@ mod imp {
     /// when the read fails.
     pub(crate) unsafe fn read(sexp: SEXP, buf: &mut [u8]) -> usize {
         unsafe {
-            let n = r_int(buf.len().min(i32::MAX as usize));
+            // R takes the count as an integer; a longer buffer gets a short read.
+            let n = SEXP::scalar_integer(i32::try_from(buf.len()).unwrap_or(i32::MAX));
             let state = checked_state(sexp, false).unwrap_or_else(|e| panic!("{e}"));
             let value = if state.is_text {
                 // `readChar()` warns that it skips a text-mode connection's
@@ -350,7 +344,8 @@ mod imp {
             }
             let text = match std::str::from_utf8(buf) {
                 Ok(text) => text,
-                Err(e) => std::str::from_utf8(&buf[..e.valid_up_to()]).expect("a UTF-8 prefix"),
+                Err(e) => std::str::from_utf8(&buf[..e.valid_up_to()])
+                    .expect("the prefix before the first invalid byte"),
             };
             let text = text.split('\0').next().unwrap_or_default();
             if text.is_empty() {

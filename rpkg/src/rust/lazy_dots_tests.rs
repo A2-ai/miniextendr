@@ -694,7 +694,7 @@ impl LazyDotsS7 {
     }
 }
 
-/// vctrs class: vctrs impls take no instance methods (MXL120), so `LazyDots`
+/// vctrs class: vctrs impls take no instance methods, so `LazyDots`
 /// sits on a static helper and on the `format()` protocol method.
 pub struct LazyDotsVctrs;
 

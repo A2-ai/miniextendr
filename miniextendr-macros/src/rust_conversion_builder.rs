@@ -508,7 +508,7 @@ impl RustConversionBuilder {
         // conversion `Err` arm.
         quote_spanned! {span=>
             let #ident = match unsafe { #marker::__mx_from_wrapper_arg(&#sexp_ident) } {
-                ::core::option::Option::Some(v) => v,
+                ::core::option::Option::Some(__mx_some) => __mx_some,
                 ::core::option::Option::None => {
                     return unsafe {
                         ::miniextendr_api::error_value::arg_check_condition_value(
@@ -546,7 +546,7 @@ impl RustConversionBuilder {
         let err_arm = conversion_err_arm(ctx, span);
         quote_spanned! {span=>
             let #ident: #ty = match #try_expr {
-                ::core::result::Result::Ok(v) => v,
+                ::core::result::Result::Ok(__mx_ok) => __mx_ok,
                 #err_arm
             };
         }
@@ -867,7 +867,7 @@ impl RustConversionBuilder {
                         let err_arm = conversion_err_arm(&ctx, span);
                         quote_spanned! {span=>
                             let mut #storage_ident: #vec_ty = match #try_expr {
-                                ::core::result::Result::Ok(v) => v,
+                                ::core::result::Result::Ok(__mx_ok) => __mx_ok,
                                 #err_arm
                             };
                         }
@@ -1020,9 +1020,9 @@ impl RustConversionBuilder {
                             let len_arm = conversion_err_arm(&len_ctx, span);
                             let arr_stmt = quote_spanned! {span=>
                                 let #ident: #ty = match <[#inner_ty; #n]>::try_from(#vec_ident)
-                                    .map_err(|v| ::std::format!("got length {}", v.len()))
+                                    .map_err(|__mx_vec| ::std::format!("got length {}", __mx_vec.len()))
                                 {
-                                    ::core::result::Result::Ok(v) => v,
+                                    ::core::result::Result::Ok(__mx_ok) => __mx_ok,
                                     #len_arm
                                 };
                             };
@@ -1991,7 +1991,7 @@ impl ArgContext {
     }
 }
 
-/// The `Err(e)` arm of a conversion binding: return the tagged
+/// The `Err` arm of a conversion binding: return the tagged
 /// `kind = "conversion"` value. `__mx_conversion_err_parts!` takes the class
 /// vector, message and data from an `RConditionData` error type, the
 /// R-worded reason from a built-in conversion error and the `Display` text
@@ -2153,7 +2153,8 @@ pub(crate) struct ConversionSubject<'a> {
 }
 
 /// The `conversion_condition_value(...)` expression for the error bound as
-/// `e` on `subject`, with `call` and the package's registered classes.
+/// [`conversion_error_ident`](crate::naming::conversion_error_ident) on
+/// `subject`, with `call` and the package's registered classes.
 /// The registry is read only in the error arm.
 ///
 /// With [`Expected::Literal`] (the macro knows the R-facing expectation,
@@ -2239,7 +2240,8 @@ pub(crate) fn conversion_value_tokens(
 
 /// The expression, on a conversion failure's path, for what a parameter of
 /// type `ty` declares when the macro has no wording for it: an
-/// `Option<String>`, with the error bound as `e`. Only for a type the binding
+/// `Option<String>`, with the error bound as
+/// [`conversion_error_ident`](crate::naming::conversion_error_ident). Only for a type the binding
 /// converts with `TryFromSexp`, whose `R_EXPECTATION` it reads.
 ///
 /// An `Either` (also under `Missing`) is worded side by side

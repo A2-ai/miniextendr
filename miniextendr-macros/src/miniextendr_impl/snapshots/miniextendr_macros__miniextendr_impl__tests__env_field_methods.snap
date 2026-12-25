@@ -16,9 +16,8 @@ Engine$new <- function(n) {
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Engine__new, .call = sys.call(), n)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Engine"
-  self
+  class(.val) <- "Engine"
+  .val
 }
 
 # Engine::size (<unspecified>:1:1)
@@ -42,14 +41,14 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
     return(.val)
   }
-  obj <- .miniextendr_env_method(self, name, Engine)
-  if (is.null(obj)) {
+  .mx_member <- .miniextendr_env_method(self, name, Engine)
+  if (is.null(.mx_member)) {
     if (.rdata_every_read_Engine) {
       .val <- .rdata_live_Engine(self, TRUE)
       if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
     }
   }
-  obj
+  .mx_member
 }
 #' @rdname Engine
 #' @param ... Refused: `[[` takes one name.
@@ -62,14 +61,14 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
     if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
     return(.val)
   }
-  obj <- .miniextendr_env_method(self, name, Engine)
-  if (is.null(obj)) {
+  .mx_member <- .miniextendr_env_method(self, name, Engine)
+  if (is.null(.mx_member)) {
     if (.rdata_every_read_Engine) {
       .val <- .rdata_live_Engine(self, TRUE)
       if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
     }
   }
-  obj
+  .mx_member
 }
 #' @rdname Engine
 #' @param x An object.

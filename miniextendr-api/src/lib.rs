@@ -156,7 +156,7 @@
 //! |---------|-------|-------------|
 //! | `ndarray` | `Array1`–`Array6`, `ArrayD`, views | R vectors/matrices ↔ ndarray |
 //! | `nalgebra` | `DVector`, `DMatrix` | R vectors/matrices ↔ nalgebra |
-//! | `blas-lapack` | `linalg::{matrix_product, solve, symmetric_eigen}`, `sys::{dgemm_, dgesv_, dsyev_}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
+//! | `blas-lapack` | `linalg`: products, solves, Cholesky, QR, SVD, eigenvalues; `sys::{dgemm_, dgesv_, ...}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
 //!
 //! ### Serialization
 //!
@@ -229,6 +229,7 @@
 //! | `full-codegen` | Codegen/runtime selectors using `r6-default` (maintenance aggregate) |
 //! | `full-codegen-s7` | Codegen/runtime selectors using `s7-default` (maintenance aggregate) |
 //! | `full` | Integrations + `full-codegen` + diagnostics for local checks |
+
 // Re-export linkme for use by generated code (distributed_slice entries)
 #[doc(hidden)]
 pub use linkme;
@@ -864,7 +865,7 @@ pub use typed_list::{
 // External pointer module - Box-like owned pointer wrapping R's EXTPTRSXP
 pub mod externalptr;
 
-// Matrix products, linear solves and symmetric eigenproblems through R’s BLAS and LAPACK
+// Dense linear algebra through R’s BLAS and LAPACK
 #[cfg(feature = "blas-lapack")]
 pub mod linalg;
 

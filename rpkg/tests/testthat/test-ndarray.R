@@ -19,7 +19,7 @@ test_that("NdVec can be created", {
 test_that("NdVec from_range works", {
   skip_if_ndarray_disabled()
   v <- NdVec$from_range(0, 5, 1)
-  expect_equal(v$len(), 5L)
+  expect_identical(v$len(), 5L)
   expect_equal(v$first(), 0)
   expect_equal(v$last(), 4)
   expect_equal(NdVec$from_range(3, 1, 1)$len(), 0L)
@@ -43,10 +43,10 @@ test_that("NdVec RNdArrayOps - metadata", {
   skip_if_ndarray_disabled()
   v <- NdVec$new(c(1, 2, 3, 4, 5))
 
-  expect_equal(v$len(), 5L)
+  expect_identical(v$len(), 5L)
   expect_false(v$is_empty())
-  expect_equal(v$ndim(), 1L)
-  expect_equal(v$shape(), 5L)
+  expect_identical(v$ndim(), 1L)
+  expect_identical(v$shape(), 5L)
 })
 
 test_that("NdVec RNdArrayOps - aggregations", {
@@ -73,7 +73,7 @@ test_that("NdVec RNdArrayOps - empty array", {
   skip_if_ndarray_disabled()
   v <- NdVec$new(numeric(0))
 
-  expect_equal(v$len(), 0L)
+  expect_identical(v$len(), 0L)
   expect_true(v$is_empty())
   expect_true(is.nan(v$mean()))
   expect_true(is.nan(v$var()))
@@ -169,15 +169,15 @@ test_that("NdMatrix can be created from R matrix", {
 test_that("NdMatrix from_rows works", {
   skip_if_ndarray_disabled()
   m <- NdMatrix$from_rows(2L, 3L, c(1, 2, 3, 4, 5, 6))
-  expect_equal(m$nrows(), 2L)
-  expect_equal(m$ncols(), 3L)
+  expect_identical(m$nrows(), 2L)
+  expect_identical(m$ncols(), 3L)
 })
 
 test_that("NdMatrix identity works", {
   skip_if_ndarray_disabled()
   m <- NdMatrix$identity(3L)
-  expect_equal(m$nrows(), 3L)
-  expect_equal(m$ncols(), 3L)
+  expect_identical(m$nrows(), 3L)
+  expect_identical(m$ncols(), 3L)
   expect_equal(m$diag(), c(1, 1, 1))
 })
 
@@ -185,10 +185,10 @@ test_that("NdMatrix RNdArrayOps - metadata", {
   skip_if_ndarray_disabled()
   m <- NdMatrix$new(matrix(as.double(1:6), nrow = 2, ncol = 3))
 
-  expect_equal(m$len(), 6L)
+  expect_identical(m$len(), 6L)
   expect_false(m$is_empty())
-  expect_equal(m$ndim(), 2L)
-  expect_equal(m$shape(), c(2L, 3L))
+  expect_identical(m$ndim(), 2L)
+  expect_identical(m$shape(), c(2L, 3L))
 })
 
 test_that("NdMatrix RNdArrayOps - aggregations", {
@@ -242,8 +242,8 @@ test_that("NdMatrix RNdSlice2D - diag", {
 test_that("NdMatrix RNdSlice2D - dimensions", {
   skip_if_ndarray_disabled()
   m <- NdMatrix$new(matrix(as.double(1:12), nrow = 3, ncol = 4))
-  expect_equal(m$nrows(), 3L)
-  expect_equal(m$ncols(), 4L)
+  expect_identical(m$nrows(), 3L)
+  expect_identical(m$ncols(), 4L)
 })
 
 test_that("NdMatrix to_r returns R matrix", {
@@ -269,12 +269,12 @@ test_that("NdArrayDyn zeros and ones", {
   skip_if_ndarray_disabled()
 
   z <- NdArrayDyn$zeros(c(2L, 3L))
-  expect_equal(z$len(), 6L)
+  expect_identical(z$len(), 6L)
   expect_equal(z$sum(), 0)
 
 
   o <- NdArrayDyn$ones(c(2L, 3L))
-  expect_equal(o$len(), 6L)
+  expect_identical(o$len(), 6L)
   expect_equal(o$sum(), 6)
 })
 
@@ -282,9 +282,9 @@ test_that("NdArrayDyn RNdIndex - metadata", {
   skip_if_ndarray_disabled()
   arr <- NdArrayDyn$new(c(2L, 3L, 4L), as.numeric(1:24))
 
-  expect_equal(arr$ndim(), 3L)
-  expect_equal(arr$shape_nd(), c(2L, 3L, 4L))
-  expect_equal(arr$len_nd(), 24L)
+  expect_identical(arr$ndim(), 3L)
+  expect_identical(arr$shape_nd(), c(2L, 3L, 4L))
+  expect_identical(arr$len_nd(), 24L)
 })
 
 test_that("NdArrayDyn RNdIndex - element access", {
@@ -515,7 +515,7 @@ test_that("NdArrayDyn aggregations work", {
   skip_if_ndarray_disabled()
   arr <- NdArrayDyn$new(c(2L, 3L), as.numeric(1:6))
 
-  expect_equal(arr$len(), 6L)
+  expect_identical(arr$len(), 6L)
   expect_false(arr$is_empty())
   expect_equal(arr$sum(), 21)
   expect_equal(arr$mean(), 3.5)
@@ -545,10 +545,10 @@ test_that("NdIntVec metadata methods work", {
   skip_if_ndarray_disabled()
   v <- NdIntVec$new(1:5)
 
-  expect_equal(v$len(), 5L)
+  expect_identical(v$len(), 5L)
   expect_false(v$is_empty())
-  expect_equal(v$ndim(), 1L)
-  expect_equal(v$shape(), 5L)
+  expect_identical(v$ndim(), 1L)
+  expect_identical(v$shape(), 5L)
 
   empty <- NdIntVec$new(integer(0))
   expect_true(empty$is_empty())

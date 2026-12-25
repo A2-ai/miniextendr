@@ -186,7 +186,7 @@ pub(crate) fn replace_self(ty: &syn::Type, self_ty: Option<&syn::Type>) -> syn::
 }
 
 /// The statement converting the borrowed argument `ident` (of type `arg`) to
-/// its handle (a `Vec` of them for a list), given its R-facing failure arm (`err_arm`, an `Err(e) =>`
+/// its handle (a `Vec` of them for a list), given its R-facing failure arm (`err_arm`, an `Err`
 /// match arm). `self_ty` replaces `Self`. With `target`, the witness of a
 /// copied trait signature (#2123), the handle's type comes from the concrete
 /// method instead of the written `T`, which may resolve only in the
@@ -237,7 +237,7 @@ pub(crate) fn handle_conversion(
     // free function's bound there, so a `T` without it is one error.
     quote_spanned! {span=>
         let #mutability #handle = match #conversion {
-            ::core::result::Result::Ok(v) => v,
+            ::core::result::Result::Ok(__mx_ok) => __mx_ok,
             #err_arm
         };
     }

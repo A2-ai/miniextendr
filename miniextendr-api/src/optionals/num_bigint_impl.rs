@@ -250,7 +250,7 @@ pub trait RBigIntOps {
     fn sign(&self) -> i32;
 
     /// Get the number of bits needed to represent this number.
-    fn bit_length(&self) -> i64;
+    fn bit_length(&self) -> u64;
 
     /// Get the absolute value.
     fn abs(&self) -> BigInt;
@@ -325,8 +325,8 @@ impl RBigIntOps for BigInt {
         }
     }
 
-    fn bit_length(&self) -> i64 {
-        self.bits() as i64
+    fn bit_length(&self) -> u64 {
+        self.bits()
     }
 
     fn abs(&self) -> BigInt {
@@ -443,7 +443,7 @@ pub trait RBigUintOps {
     fn is_one(&self) -> bool;
 
     /// Get the number of bits needed to represent this number.
-    fn bit_length(&self) -> i64;
+    fn bit_length(&self) -> u64;
 
     /// Add another BigUint (passed as string).
     fn add_str(&self, other: &str) -> Result<BigUint, String>;
@@ -493,17 +493,15 @@ impl RBigUintOps for BigUint {
     }
 
     fn is_zero(&self) -> bool {
-        use num_bigint::ToBigUint;
-        *self == 0u32.to_biguint().expect("0 is always a valid BigUint")
+        *self == BigUint::ZERO
     }
 
     fn is_one(&self) -> bool {
-        use num_bigint::ToBigUint;
-        *self == 1u32.to_biguint().expect("1 is always a valid BigUint")
+        *self == BigUint::from(1u32)
     }
 
-    fn bit_length(&self) -> i64 {
-        self.bits() as i64
+    fn bit_length(&self) -> u64 {
+        self.bits()
     }
 
     fn add_str(&self, other: &str) -> Result<BigUint, String> {
@@ -525,18 +523,16 @@ impl RBigUintOps for BigUint {
     }
 
     fn div_str(&self, other: &str) -> Result<BigUint, String> {
-        use num_bigint::ToBigUint;
         let other = BigUint::from_str(other).map_err(|e| e.to_string())?;
-        if other == 0u32.to_biguint().expect("0 is always a valid BigUint") {
+        if other == BigUint::ZERO {
             return Err("division by zero".to_string());
         }
         Ok(self / other)
     }
 
     fn rem_str(&self, other: &str) -> Result<BigUint, String> {
-        use num_bigint::ToBigUint;
         let other = BigUint::from_str(other).map_err(|e| e.to_string())?;
-        if other == 0u32.to_biguint().expect("0 is always a valid BigUint") {
+        if other == BigUint::ZERO {
             return Err("division by zero".to_string());
         }
         Ok(self % other)
@@ -617,10 +613,10 @@ pub trait RBigIntBitOps {
     fn shr(&self, n: u32) -> BigInt;
 
     /// Count the number of set bits (ones) in the absolute value.
-    fn count_ones(&self) -> i64;
+    fn count_ones(&self) -> u64;
 
     /// Count trailing zeros in the absolute value.
-    fn trailing_zeros(&self) -> Option<i64>;
+    fn trailing_zeros(&self) -> Option<u64>;
 
     /// Get bit at position n (0-indexed from LSB), using two's complement for negative values.
     fn bit(&self, n: u64) -> bool;
@@ -660,13 +656,12 @@ impl RBigIntBitOps for BigInt {
         self >> n
     }
 
-    fn count_ones(&self) -> i64 {
-        i64::try_from(BigUint::count_ones(self.magnitude())).expect("bit count exceeds i64")
+    fn count_ones(&self) -> u64 {
+        BigUint::count_ones(self.magnitude())
     }
 
-    fn trailing_zeros(&self) -> Option<i64> {
+    fn trailing_zeros(&self) -> Option<u64> {
         BigInt::trailing_zeros(self)
-            .map(|zeros| i64::try_from(zeros).expect("bit count exceeds i64"))
     }
 
     fn bit(&self, n: u64) -> bool {
@@ -709,10 +704,10 @@ pub trait RBigUintBitOps {
     fn shr(&self, n: u32) -> BigUint;
 
     /// Count the number of set bits (ones).
-    fn count_ones(&self) -> i64;
+    fn count_ones(&self) -> u64;
 
     /// Count trailing zeros.
-    fn trailing_zeros(&self) -> Option<i64>;
+    fn trailing_zeros(&self) -> Option<u64>;
 
     /// Get bit at position n (0-indexed from LSB).
     fn bit(&self, n: u64) -> bool;
@@ -748,13 +743,12 @@ impl RBigUintBitOps for BigUint {
         self >> n
     }
 
-    fn count_ones(&self) -> i64 {
-        i64::try_from(BigUint::count_ones(self)).expect("bit count exceeds i64")
+    fn count_ones(&self) -> u64 {
+        BigUint::count_ones(self)
     }
 
-    fn trailing_zeros(&self) -> Option<i64> {
+    fn trailing_zeros(&self) -> Option<u64> {
         BigUint::trailing_zeros(self)
-            .map(|zeros| i64::try_from(zeros).expect("bit count exceeds i64"))
     }
 
     fn bit(&self, n: u64) -> bool {

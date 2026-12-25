@@ -1,0 +1,11 @@
+error: `internal` and `noexport` cannot be used together: `internal` already suppresses the export, and keeps the help page out of the package index. Remove `noexport`, or keep `noexport` alone to have no help page.
+ --> tests/ui/impl_internal_with_noexport.rs:8:19
+  |
+8 | #[miniextendr(r6, noexport, internal)]
+  |                   ^^^^^^^^
+
+error: `internal` and `noexport` cannot be used together: `internal` already suppresses the export, and keeps the help page out of the package index. Remove `noexport`, or keep `noexport` alone to have no help page.
+  --> tests/ui/impl_internal_with_noexport.rs:19:29
+   |
+19 | #[miniextendr(s3, internal, noexport)]
+   |                             ^^^^^^^^

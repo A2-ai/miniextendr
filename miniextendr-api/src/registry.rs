@@ -410,7 +410,7 @@ pub struct ConversionErrorClassEntry {
 
 /// Entry for replacing match_arg placeholder defaults with actual choices.
 pub struct MatchArgChoicesEntry {
-    /// Placeholder string in the R formal default, e.g. `".__MX_MATCH_ARG_CHOICES_mode__"`.
+    /// Placeholder string in the R formal default, e.g. `".__MX_MATCH_ARG_CHOICES_C_pkg_run.mode."`.
     pub placeholder: &'static str,
     /// The parameter type's `MatchArg::CHOICES`, unescaped.
     pub choices: &'static [&'static str],
@@ -425,7 +425,7 @@ pub struct MatchArgChoicesEntry {
     /// Placeholder for the trailing `aliases =` (and `listed =`) arguments
     /// of the parameter's `.miniextendr_match_arg` /
     /// `.miniextendr_match_arg_several` call, e.g.
-    /// `".__MX_MATCH_ARG_ALIASES_run_mode__"`. The writer replaces `, ` and
+    /// `".__MX_MATCH_ARG_ALIASES_C_pkg_run.mode."`. The writer replaces `, ` and
     /// it with [`match_arg_aliases_arg`]: nothing for a type without aliases.
     pub aliases_placeholder: &'static str,
     /// The parameter type's `MatchArg::ALIASES`, unescaped.
@@ -436,7 +436,7 @@ pub struct MatchArgChoicesEntry {
 /// choice descriptions.
 pub struct MatchArgParamDocEntry {
     /// Placeholder string in the `@param` roxygen tag, e.g.
-    /// `".__MX_MATCH_ARG_PARAM_DOC_match_arg_set_mode_mode__"`.
+    /// `".__MX_MATCH_ARG_PARAM_DOC_C_pkg_run.mode."`.
     pub placeholder: &'static str,
     /// `true` for `several_ok` params (emits "One or more of …");
     /// `false` for plain `match_arg` (emits "One of …").
@@ -1431,8 +1431,13 @@ fn hand_written_r_files(
                 format!("{}/{name}", std::env::consts::FAMILY)
             };
             let bindings = parsed.map(|p| {
-                p.get::<Vec<String>>(&relative)
-                    .expect("parsed binding names")
+                p.get::<Vec<String>>(&relative).unwrap_or_else(|| {
+                    panic!(
+                        "tools/write-wrappers.R passed no binding names for R/{relative}. If the \
+                         file was added during this install, install again. Otherwise compare \
+                         tools/write-wrappers.R with the template of this miniextendr version"
+                    )
+                })
             });
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
@@ -2000,11 +2005,8 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
             continue;
         }
         let mut block = vec![line];
-        while lines
-            .peek()
-            .is_some_and(|line| unmark(line).trim_start().starts_with("#'"))
-        {
-            block.push(lines.next().unwrap());
+        while let Some(line) = lines.next_if(|line| unmark(line).trim_start().starts_with("#'")) {
+            block.push(line);
         }
         let default_page = block.iter().find_map(|line| {
             line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)?
@@ -2524,11 +2526,14 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
                 let rest = &after[p + "parent = ".len()..];
                 let end = rest.find([',', ')', '\n']).unwrap_or(rest.len());
                 let p = rest[..end].trim();
-                if p.is_empty() {
-                    None
-                } else {
-                    Some(p.to_string())
-                }
+                // The placeholder carries the Rust type name, which equals the
+                // R class name before any `class = "Override"` resolution: good
+                // enough for ordering.
+                let p = p
+                    .strip_prefix(".__MX_CLASS_REF_")
+                    .and_then(placeholder_name)
+                    .map_or(p, |(name, _)| name);
+                (!p.is_empty()).then(|| p.to_string())
             });
 
             s7_info.push((i, name.to_string(), parent));
@@ -2540,15 +2545,9 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
     }
 
     // Build name → position-in-s7_info map.
-    // Also map placeholder .__MX_CLASS_REF_<Name>__ to the same position, since
-    // the placeholder carries the Rust type name which equals the R class name
-    // (before any `class = "Override"` resolution — good enough for ordering).
     let mut name_to_pos: HashMap<String, usize> = HashMap::new();
     for (pos, (_, name, _)) in s7_info.iter().enumerate() {
         name_to_pos.insert(name.clone(), pos);
-        // Also register the placeholder form so a child class that references
-        // `parent = .__MX_CLASS_REF_ParentName__` can still be sorted correctly.
-        name_to_pos.insert(format!(".__MX_CLASS_REF_{name}__"), pos);
     }
 
     // Topological sort: repeatedly emit classes whose parent is already placed
@@ -2801,7 +2800,8 @@ fn splice_match_arg_entry(content: &str, entry: &MatchArgChoicesEntry) -> String
 /// .__MX_GENERIC_DOC__(kind="S7", generic="get_value", class="MyClass",
 ///                     export=true, dispatch="x", no_dots=false)
 /// ```
-/// S4 markers omit `dispatch` and `no_dots` (always `"x"` / `false`).
+/// S3 and S4 markers omit `no_dots` (`false`), and an S4 one `dispatch` when
+/// it is `"x"`.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_generic_doc_marker(marker: &str) -> Option<(String, String, String, bool, String, bool)> {
     // Strip prefix and trailing ')'
@@ -2909,7 +2909,8 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
     // by generic name.  Preserve insertion order (first class encountered wins for kind/export).
     let mut by_generic: HashMap<String, (String, Vec<String>, bool, String, bool)> = HashMap::new();
 
-    let mut s3_classes = HashMap::<String, BTreeSet<String>>::new();
+    // The classes of each S3 generic, and the generic's first formal.
+    let mut s3_classes = HashMap::<String, (BTreeSet<String>, String)>::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with(MARKER_PREFIX) {
@@ -2919,7 +2920,11 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
             parse_generic_doc_marker(trimmed)
         {
             if kind == "S3" {
-                s3_classes.entry(generic).or_default().insert(class);
+                s3_classes
+                    .entry(generic)
+                    .or_insert_with(|| (BTreeSet::new(), dispatch))
+                    .0
+                    .insert(class);
                 continue;
             }
             let entry = by_generic
@@ -2988,13 +2993,13 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
         }
         // A shared S4 or S7 generic already owns its page and its namespace
         // directive. Let its original marker emit both at the same location.
-        for (generic, classes) in s3_classes {
+        for (generic, (classes, dispatch)) in s3_classes {
             by_generic.entry(generic).or_insert_with(|| {
                 (
                     "S3".to_string(),
                     classes.into_iter().collect(),
                     false,
-                    "x".to_string(),
+                    dispatch,
                     false,
                 )
             });
@@ -3237,6 +3242,20 @@ fn resolve_wrap_return_markers(
     result
 }
 
+/// Read a placeholder from behind its prefix: the Rust type name and what
+/// follows the closing `__`. `miniextendr-macros`'s `naming::placeholder_name`
+/// writes the name, with its length in front (`5.Grid_`) when it contains
+/// `__` or ends in `_`, so the first `__` does not cut it short (#1677).
+#[cfg(not(target_arch = "wasm32"))]
+fn placeholder_name(rest: &str) -> Option<(&str, &str)> {
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return rest.split_once("__");
+    }
+    let (len, rest) = rest.split_once('.')?;
+    let (name, rest) = rest.split_at_checked(len.parse().ok()?)?;
+    Some((name, rest.strip_prefix("__")?))
+}
+
 /// What a `.__MX_CLASS_REF_*` placeholder writes when its Rust type has no
 /// [`ClassNameEntry`], and which registered classes it accepts.
 #[cfg(not(target_arch = "wasm32"))]
@@ -3278,7 +3297,6 @@ fn resolve_class_refs(
     class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
 ) -> (String, std::collections::BTreeSet<String>) {
     const PREFIX: &str = ".__MX_CLASS_REF_";
-    const SUFFIX: &str = "__";
     const CTOR_PREFIX: &str = ".__MX_CLASS_REF_CTOR.";
     const OR_ANY_PREFIX: &str = ".__MX_CLASS_REF_OR_ANY_";
     const OR_BARE_PREFIX: &str = ".__MX_CLASS_REF_OR_BARE_";
@@ -3299,13 +3317,12 @@ fn resolve_class_refs(
             (ClassRefForm::Loud, PREFIX.len())
         };
         remaining = &rest_from_prefix[header_len..];
-        let Some(end) = remaining.find(SUFFIX) else {
+        let Some((rust_name, rest)) = placeholder_name(remaining) else {
             // Malformed placeholder (no closing __): emit as-is and stop scanning.
             result.push_str(&rest_from_prefix[..header_len]);
             break;
         };
-        let rust_name = &remaining[..end];
-        remaining = &remaining[end + SUFFIX.len()..];
+        remaining = rest;
         match (class_index.get(rust_name), form) {
             // An S7 property takes an S7 class only: S7 can't use an R6 /
             // S3 / S4 / Env / vctrs class as a constraint.
@@ -4058,15 +4075,13 @@ fn write_r_wrappers_with_bindings(
         }
 
         const SIDECAR_PREFIX: &str = ".__MX_S7_SIDECAR_PROP_DOCS_";
-        const SIDECAR_SUFFIX: &str = "__";
         let mut result = String::with_capacity(content.len());
         let mut remaining = content.as_str();
         while let Some(start) = remaining.find(SIDECAR_PREFIX) {
             result.push_str(&remaining[..start]);
             remaining = &remaining[start + SIDECAR_PREFIX.len()..];
-            if let Some(end) = remaining.find(SIDECAR_SUFFIX) {
-                let rust_name = &remaining[..end];
-                remaining = &remaining[end + SIDECAR_SUFFIX.len()..];
+            if let Some((rust_name, rest)) = placeholder_name(remaining) {
+                remaining = rest;
                 // Emit @prop lines for each sidecar field registered for this type
                 if let Some(entries) = by_type.get(rust_name) {
                     let prop_lines: String = entries
@@ -4830,10 +4845,14 @@ fn parse_guarded_generic<'a>(line: &'a str, mut following: std::str::Lines<'a>) 
         !line.is_empty() && !line.starts_with('#')
     })?;
     let (name, rhs) = parse_top_level_assignment(body.strip_prefix("  ")?)?;
-    // The wrapper's shadowed-formal pass can qualify UseMethod with base::.
-    let s3 = rhs.strip_prefix("function(x, ...) ").is_some_and(|body| {
-        body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
-    });
+    // The first formal is the method's receiver. The wrapper's
+    // shadowed-formal pass can qualify UseMethod with base::.
+    let s3 = rhs
+        .strip_prefix("function(")
+        .and_then(|rest| rest.split_once(", ...) "))
+        .is_some_and(|(_, body)| {
+            body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
+        });
     (s3 || rhs.starts_with("S7::new_generic(")).then_some(name)
 }
 
@@ -4934,8 +4953,9 @@ pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> c
             let bindings = path_sexp
                 .get_attr_opt(crate::sys::Rf_install(c"miniextendr_bindings".as_ptr()))
                 .map(|value| {
-                    crate::list::NamedList::try_from_sexp(value)
-                        .expect("named list of parsed R bindings")
+                    crate::list::NamedList::try_from_sexp(value).unwrap_or_else(|e| {
+                        panic!("the `miniextendr_bindings` attribute is no named list: {e}")
+                    })
                 });
             write_r_wrappers_with_bindings(path, r_dir, bindings.as_ref()).into_sexp()
         },

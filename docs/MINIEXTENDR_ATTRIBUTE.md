@@ -146,7 +146,7 @@ rustdoc-only target or move it to a rustdoc-only line (both below). The key
 must be `"strip"` or `"keep"`, set once. Anything else is a compile error
 (see [MACRO_ERRORS.md](MACRO_ERRORS.md)).
 
-A block that renders no help page (`noexport` without `internal`, or an
+A block that renders no help page (`noexport`, or an
 explicit `@noRd`; on an impl block, its methods too) keeps no links whatever
 the setting: every link in its leading prose and in its non-code tag text loses
 its brackets, since none could render and roxygen2 would still try to resolve
@@ -1655,7 +1655,7 @@ impl Person {
 | `ignore` | Don't generate an R wrapper for this method, spelled `<system>(ignore)` (`r6(ignore)`; `s3(ignore)` in a vctrs block). The method stays Rust-only and may be `unsafe` |
 | `constructor` | Mark as the constructor, spelled `<system>(constructor)` (`r6(constructor)`). Without a mark, a receiver-less `new` returning `Self` or `ExternalPtr<Self>` is the constructor, else the type's one receiver-less method returning `Self`. A constructor not named `new` is also a static method under its own name (see [Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)) |
 | `generic = "..."` | Override S3/S4/S7 generic name |
-| `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for a generic whose first argument is not `x` (`summary(object, ...)`); see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
+| `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for another package's generic whose first argument is not `x`. R's own generics (`summary(object, ...)`) are known; see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
 | `no_dots` | S3/S4 with `generic`: no `...` after the parameters (`show(object)`, `length(x)`); S7: see below |
 | `class = "..."` | Override S3 class suffix |
 | `as = "..."` | Generate `as.<target>()` coercion method |
@@ -1695,7 +1695,7 @@ An S4 instance method uses `s4_<R method name>` as its default generic:
 `postfix = "_code"` gives `s4_type_code`. An explicit `s4(generic = "category")`
 uses exactly `category`, without the prefix (it can't be combined with
 `r_name`), and defines it only when no generic or function of that name is
-visible, so `s4(generic = "show", receiver = "object", no_dots)` adds a method
+visible, so `s4(generic = "show", no_dots)` adds a method
 to `methods::show`. Two instance methods of one impl block on the same generic
 are a compile error, since the second `setMethod()` would replace the first.
 

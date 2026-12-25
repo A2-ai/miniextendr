@@ -156,14 +156,23 @@ including `Vec<T>`. Overflow and precision failures surface as R errors.
 
 ## R's distribution functions
 
-Use `miniextendr_api::rmath` on R's main thread for normal densities (`dnorm`),
-probabilities (`pnorm`) and quantiles (`qnorm`), and for central chi-squared
-quantiles (`qchisq`). These scalar calls use the routines linked into R and
-require no feature flags. For example, `rmath::pnorm(40.0, 0.0, 1.0, false, true)`
-asks R for the upper tail on the log scale, preserving a finite answer.
+[`miniextendr_api::rmath`](src/rmath.rs) has the scalar functions of R's
+`Rmath.h`, for use on R's main thread: density, probability and quantile of
+every distribution in `stats`, the non-central ones included (`dgamma`,
+`pnchisq`, `qtukey`, ...), the gamma, beta and Bessel functions, `choose`, and
+R's helpers for logarithms and rounding. They call the routines linked into R
+and require no feature flags. For example,
+`rmath::pnorm(40.0, 0.0, 1.0, false, true)` asks R for the upper tail on the log
+scale, preserving a finite answer.
 
-Domain errors return NaN silently. If a native warning becomes an R error,
-the guard around each call runs Rust destructors before returning control to R.
+Arguments are those of the R function, in its order. The gamma and exponential
+distributions take `scale`. Domain errors return NaN silently. If a native
+warning becomes an R error, or the user interrupts a long computation, the
+guard around each call runs Rust destructors before returning control to R.
+
+The random functions are methods of `RngGuard`, so they can't run without R's
+RNG state: inside `#[miniextendr(rng)]` or `with_rng`, `rng.rgamma(2.0, 1.5)`
+draws what `rgamma(1, 2, scale = 1.5)` draws.
 
 ## Threading and safety
 
