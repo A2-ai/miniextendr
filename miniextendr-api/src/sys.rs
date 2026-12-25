@@ -2403,7 +2403,9 @@ unsafe extern "C-unwind" {
     ///
     /// Call on R's main thread in a process where R is initialised, with
     /// valid buffers of the sizes above that do not overlap and 1 for both
-    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// hidden lengths. R's header declares `a` `const`, but LAPACK before
+    /// 3.12.1 changes its diagonal and restores it, so nothing else may read
+    /// it during the call. R's `xerbla` raises an R error (a longjmp) on an
     /// invalid argument.
     #[allow(clippy::too_many_arguments)]
     pub fn dormqr_(
@@ -2412,7 +2414,7 @@ unsafe extern "C-unwind" {
         m: *const ::std::os::raw::c_int,
         n: *const ::std::os::raw::c_int,
         k: *const ::std::os::raw::c_int,
-        a: *const f64,
+        a: *mut f64,
         lda: *const ::std::os::raw::c_int,
         tau: *const f64,
         c: *mut f64,

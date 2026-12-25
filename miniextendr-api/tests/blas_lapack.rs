@@ -1387,7 +1387,7 @@ fn dgeqp3_dormqr_dorgqr_raw() {
                     &to_c_int(m),
                     &to_c_int(n),
                     &4,
-                    qr.as_ptr(),
+                    qr.as_mut_ptr(),
                     &6,
                     tau.as_ptr(),
                     got.as_mut_ptr(),
