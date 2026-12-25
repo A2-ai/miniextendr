@@ -41,6 +41,20 @@ test_that("struct-level prefer = 'native' compiles and returns the native type (
   expect_identical(result, hybrid_as_native(3L))
 })
 
+test_that("each wrap_*() method returns what its wrapper does", {
+  expect_identical(wrapped_as_list(2L), hybrid_as_list(2L))
+  expect_identical(wrapped_as_native(2L), 2L)
+  ptr <- wrapped_as_ptr(7L)
+  expect_identical(typeof(ptr), "externalptr")
+  expect_identical(hybrid_ptr_value(ptr), 7L)
+  expect_identical(hybrid_ptr_value(hybrid_as_ptr(8L)), 8L)
+  expect_identical(
+    wrapped_as_data_frame(3:4, c("x", "y")),
+    data.frame(id = 3:4, label = c("x", "y"))
+  )
+  expect_identical(nrow(wrapped_as_data_frame(integer(), character())), 0L)
+})
+
 test_that("AsDataFrame wrapper forces a data.frame return", {
   df <- pref_rows_as_data_frame()
   expect_s3_class(df, "data.frame")
