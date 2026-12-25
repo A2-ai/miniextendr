@@ -1,3 +1,5 @@
+^pigworld\.Rproj$
+^\.Rproj\.user$
 ^LICENSE\.md$
 ^dev$
 ^rust-target$
@@ -18,10 +20,12 @@
 ^bootstrap\.R$
 ^\.gitignore$
 ^\.DS_Store$
-^\.Rproj\.user$
 ^[^/]+\.Rproj$
+^CLAUDE\.md$
+^AGENTS\.md$
 \.Rcheck$
 ^inst/\.vendor\.tar\.xz\.cksum$
+^src/rust/\.Cargo\.toml\.prefreeze$
 ^vendor$
 \.cargo-checksum\.json$
 \.cargo_vcs_info\.json$
@@ -34,3 +38,6 @@
 \.vendor\.lock\.cksum$
 ^vendor/.*\.a$
 ^vendor/.*\.lib$
+^src/rust/\.dev-vendor-backup-
+^\.agents$
+^\.claude$

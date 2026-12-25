@@ -4,12 +4,31 @@
 \name{pigworld-package}
 \alias{pigworld}
 \alias{pigworld-package}
-\title{pigworld: What the Package Does (One Line, Title Case)}
+\title{pigworld: Simulate Pigs That Walk, Eat and Compete for Food}
 \description{
-What the package does (one paragraph).
+An agent-based simulation of pigs on an endless plane. The pigs take random steps, eat, compete with their neighbors for food, have piglets and die. The simulation is written in Rust and is one class in R. The package is the worked example of the 'miniextendr' tutorial.
+}
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://a2-ai.github.io/miniextendr/full-project-tutorial/}
+  \item \url{https://github.com/A2-ai/miniextendr/tree/main/examples/pigworld}
+  \item Report bugs at \url{https://github.com/A2-ai/miniextendr/issues}
+}
+
 }
 \author{
-\strong{Maintainer}: First Last \email{first.last@example.com}
+\strong{Maintainer}: Mossa M. Reimert \email{mossa@sund.ku.dk}
+
+Authors:
+\itemize{
+  \item Mossa M. Reimert \email{mossa@sund.ku.dk}
+}
+
+Other contributors:
+\itemize{
+  \item A2-AI [copyright holder, funder]
+}
 
 }
 \keyword{internal}

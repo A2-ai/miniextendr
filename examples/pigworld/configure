@@ -592,27 +592,36 @@ PACKAGE_URL=''
 ac_unique_file="src/rust/lib.rs"
 ac_subst_vars='LTLIBOBJS
 LIBOBJS
+CARGO_NET_GIT_FETCH_WITH_CLI
 VENDOR_OUT_CARGO
+VENDOR_OUT_USER_SET
 VENDOR_OUT
 NATIVE_PKG_CPPFLAGS
-TAR_FORCE_LOCAL
 CARGO_STATICLIB_NAME
 CARGO_LIBDIR
+NATIVE_LINK_DEP
+NATIVE_LINK_ARG
 CARGO_BUILD_TARGET
+CARGO_HOME
 ENV_RUSTFLAGS
 CARGO_PROFILE
 CARGO_TARGET_DIR_CARGO
+CARGO_TARGET_DIR_USER_SET
 CARGO_TARGET_DIR
+CARGO_BUILD_STD_FLAG
+IS_WASM_INSTALL
 RUST_TOOLCHAIN
 ABS_RPKG_SRC_CARGO
 CYGPATH
 SED
 RUSTC
 CARGO
+BLAS_LAPACK_PKG_LIBS
 CARGO_FEATURES_FLAG
 CARGO_FEATURES
 CARGO_OFFLINE_FLAG
 IS_TARBALL_INSTALL
+SOURCE_IS_BUILT
 ABS_RPKG_SRCDIR
 ABS_TOP_SRCDIR
 host_os
@@ -674,7 +683,10 @@ RUST_TOOLCHAIN
 CARGO_TARGET_DIR
 CARGO_PROFILE
 ENV_RUSTFLAGS
-CARGO_BUILD_TARGET'
+CARGO_HOME
+CARGO_BUILD_TARGET
+VENDOR_OUT
+CARGO_NET_GIT_FETCH_WITH_CLI'
 
 
 # Initialize some variables set by options.
@@ -1304,8 +1316,15 @@ Some influential environment variables:
               Cargo build profile (dev or release)
   ENV_RUSTFLAGS
               Rust compiler flags passed as RUSTFLAGS
+  CARGO_HOME  cargo registry/cache directory (defaults to ~/.cargo; useful in
+              restricted environments where HOME is read-only)
   CARGO_BUILD_TARGET
               Cargo build target triple (e.g. aarch64-apple-darwin)
+  VENDOR_OUT  Shared vendor cache root (optional; entries are keyed by
+              vendor.tar.xz contents)
+  CARGO_NET_GIT_FETCH_WITH_CLI
+              Fetch cargo git deps via the system git CLI; "true" works around
+              in-tree rustls/CA issues (default true)
 
 Use these variables to override the choices made by 'configure' or to help
 it to find libraries and programs with nonstandard names/locations.
@@ -1899,9 +1918,7 @@ if test ! -f "DESCRIPTION"; then
   as_fn_error $? "configure must be run from the rpkg directory (where DESCRIPTION exists).
 
   If you're in the monorepo root, run:
-    cd rpkg && ./configure
-  Or use:
-    just configure" "$LINENO" 5
+    cd rpkg && bash ./configure" "$LINENO" 5
 fi
 if test ! -f "NAMESPACE"; then
   as_fn_error $? "NAMESPACE not found (DESCRIPTION is present, so the working directory is correct).
@@ -2008,6 +2025,46 @@ ABS_RPKG_SRCDIR="$abs_rpkg_src"
 
 RUST_SRC_DIR="$abs_rpkg_src/rust"
 
+SOURCE_IS_GIT=false
+_walk_dir="$abs_top_srcdir"
+while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
+  if test -e "$_walk_dir/.git"; then
+    SOURCE_IS_GIT=true
+    break
+  fi
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
+done
+
+SOURCE_IS_BUILT=false
+if grep -Eq '^(Packaged|Built):' "$abs_top_srcdir/DESCRIPTION" 2>/dev/null; then
+  SOURCE_IS_BUILT=true
+fi
+
+
+if test -f "$abs_top_srcdir/inst/vendor.tar.xz" \
+   && test "$SOURCE_IS_GIT" = "true" \
+   && test "$SOURCE_IS_BUILT" = "false"; then
+  as_fn_error $? "leaked vendor tarball detected in a git-tracked source tree.
+
+  inst/vendor.tar.xz is present AND this is a git working tree, so configure
+  would silently enter tarball mode and build against frozen vendored sources,
+  ignoring any local source edits. This is almost always a leftover from an
+  interrupted build.
+
+  Recover with, in R:
+    minirextendr::miniextendr_clean_vendor_leak(\"$abs_top_srcdir\")
+  It removes the archive and, if vendoring rewrote src/rust/Cargo.toml
+  (cargo revendor --freeze), restores it from src/rust/.Cargo.toml.prefreeze.
+  src/rust/Cargo.lock is left as is: cargo re-resolves it on the next
+  build from source (or restore it with git). Without a snapshot, restore the
+  original dependency paths and patch entries by hand (git diff).
+
+  Removing inst/vendor.tar.xz alone does not repair a frozen manifest.
+  minirextendr::miniextendr_doctor(\"$abs_top_srcdir\") reports both." "$LINENO" 5
+fi
+
 if test -f "$abs_top_srcdir/inst/vendor.tar.xz"; then
   IS_TARBALL_INSTALL=true
   _install_mode_label="tarball install (offline, vendored)"
@@ -2028,6 +2085,13 @@ fi
 
 
 
+if test -z "${CARGO_FEATURES+x}" && test "$IS_TARBALL_INSTALL" = "true" \
+   && test -f "${srcdir}/tools/cargo-features"; then
+  CARGO_FEATURES=$(sed '/^#/d' "${srcdir}/tools/cargo-features" | tr -d ' \r\n')
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: Cargo features recorded in the tarball: ${CARGO_FEATURES:-none}" >&5
+printf '%s\n' "$as_me: Cargo features recorded in the tarball: ${CARGO_FEATURES:-none}" >&6;}
+fi
+
 if test -z "${CARGO_FEATURES+x}"; then
     if test -f "${srcdir}/tools/detect-features.R"; then
     CARGO_FEATURES=$("${R_HOME}/bin/Rscript" "${srcdir}/tools/detect-features.R" 2>/dev/null || echo "")
@@ -2044,11 +2108,22 @@ printf '%s\n' "$as_me:   If your crate uses optional dependencies, set CARGO_FEA
   fi
 fi
 
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    as_fn_error $? "invalid Config/miniextendr/SystemLibs in DESCRIPTION" "$LINENO" 5
+fi
+
 if test -n "$CARGO_FEATURES"; then
   CARGO_FEATURES_FLAG="--features=$CARGO_FEATURES"
 else
   CARGO_FEATURES_FLAG=""
 fi
+
+
+case ",$CARGO_FEATURES," in
+  *,blas-lapack,*) BLAS_LAPACK_PKG_LIBS='$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)' ;;
+  *)               BLAS_LAPACK_PKG_LIBS="" ;;
+esac
 
 
 if test -n "$ac_tool_prefix"; then
@@ -2406,17 +2481,67 @@ if test "$RUSTC_MAJOR" -lt "$MIN_RUSTC_MAJOR" || \
   as_fn_error $? "rustc $MIN_RUSTC_MAJOR.$MIN_RUSTC_MINOR+ required by miniextendr, found $RUSTC_VERSION_NUM" "$LINENO" 5
 fi
 
+if test "$IS_TARBALL_INSTALL" != "true"; then
+  test -f "${srcdir}/tools/dev-bootstrap.R" || \
+    as_fn_error $? "tools/dev-bootstrap.R not found. It ships with the package template; restore it, e.g. with minirextendr::upgrade_miniextendr_package()." "$LINENO" 5
+  "${R_HOME}/bin/Rscript" "${srcdir}/tools/dev-bootstrap.R" configure || \
+    as_fn_error $? "a path dependency outside the package is missing; see the message above" "$LINENO" 5
+fi
+
 
 : ${RUST_TOOLCHAIN=""}
+
+
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether CC is emscripten (webR/wasm32 install)" >&5
+printf %s "checking whether CC is emscripten (webR/wasm32 install)... " >&6; }
+case "${CC}" in
+  *emcc*|*em++*)
+    is_wasm_install=true
+    CARGO_BUILD_TARGET=wasm32-unknown-emscripten
+    if test -z "$RUST_TOOLCHAIN"; then
+      RUST_TOOLCHAIN="+nightly"
+    fi
+    CARGO_BUILD_STD_FLAG="-Z build-std=std,panic_abort"
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf '%s\n' "yes" >&6; }
+    ;;
+  *)
+    is_wasm_install=false
+    CARGO_BUILD_STD_FLAG=
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+    ;;
+esac
+if test "$is_wasm_install" = true; then
+  if test ! -f "$srcdir/src/rust/wasm_registry.rs"; then
+    as_fn_error $? "wasm32 install requires src/rust/wasm_registry.rs.
+Run 'R CMD INSTALL' (or minirextendr::miniextendr_build()) on the host first to
+regenerate it from the linkme slice contents, then ship the source tree to the
+wasm builder." "$LINENO" 5
+  fi
+fi
+IS_WASM_INSTALL=$is_wasm_install
+
 
 
 CARGO_CMD="$CARGO $RUST_TOOLCHAIN"
 
 
-: ${CARGO_TARGET_DIR="$abs_top_srcdir/rust-target"}
+CARGO_TARGET_DIR_USER_SET=false
+if test -n "$CARGO_TARGET_DIR"; then
+  CARGO_TARGET_DIR_USER_SET=true
+  mkdir -p "$CARGO_TARGET_DIR" || as_fn_error $? "Cannot create CARGO_TARGET_DIR" "$LINENO" 5
+  CARGO_TARGET_DIR="$(cd "$CARGO_TARGET_DIR" && pwd)"
+else
+  CARGO_TARGET_DIR="$abs_top_srcdir/rust-target"
+fi
 
 
-CARGO_TARGET_DIR_CARGO="$abs_top_srcdir_cargo/rust-target"
+
+CARGO_TARGET_DIR_CARGO="$CARGO_TARGET_DIR"
+if test "x$CYGPATH" != "xno"; then
+  CARGO_TARGET_DIR_CARGO="$($CYGPATH -m "$CARGO_TARGET_DIR")"
+fi
 
 
 
@@ -2437,7 +2562,19 @@ fi
 
 
 : ${ENV_RUSTFLAGS="$RUSTFLAGS"}
+if test "$is_wasm_install" = true; then
+  ENV_RUSTFLAGS="$ENV_RUSTFLAGS -Zdefault-visibility=hidden"
+fi
 
+
+
+: ${CARGO_HOME=""}
+
+if test -n "$CARGO_HOME"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_HOME           = $CARGO_HOME" >&5
+printf '%s\n' "$as_me: CARGO_HOME           = $CARGO_HOME" >&6;}
+fi
 
 
 if test -z "$CARGO_BUILD_TARGET"; then
@@ -2453,8 +2590,35 @@ printf '%s\n' "$as_me: WARNING: Autoconf host triple '$host' may differ from Rus
   Run 'rustc --print target-list' to see valid Rust targets." >&2;}
   else
     CARGO_BUILD_TARGET=""
+                case "$host_os" in
+      *msys*|*cygwin*|*mingw*)
+        case "$host_cpu" in
+          aarch64*)       CARGO_BUILD_TARGET="aarch64-pc-windows-gnu" ;;
+          x86_64*|amd64*) CARGO_BUILD_TARGET="x86_64-pc-windows-gnu" ;;
+        esac
+        if test -n "$CARGO_BUILD_TARGET"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_BUILD_TARGET not set; using $CARGO_BUILD_TARGET for the MinGW toolchain (needs: rustup target add $CARGO_BUILD_TARGET)" >&5
+printf '%s\n' "$as_me: CARGO_BUILD_TARGET not set; using $CARGO_BUILD_TARGET for the MinGW toolchain (needs: rustup target add $CARGO_BUILD_TARGET)" >&6;}
+fi
+        ;;
+    esac
   fi
 fi
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-*,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || as_fn_error $? "cannot determine the Rust target" "$LINENO" 5
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+
+
 
 
 if test -n "$CARGO_BUILD_TARGET"; then
@@ -2489,6 +2653,21 @@ then :
   { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_FEATURES  = $CARGO_FEATURES" >&5
 printf '%s\n' "$as_me: CARGO_FEATURES  = $CARGO_FEATURES" >&6;}
 fi
+if test -n "$BLAS_LAPACK_PKG_LIBS"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: BLAS_LAPACK_PKG_LIBS  = $BLAS_LAPACK_PKG_LIBS" >&5
+printf '%s\n' "$as_me: BLAS_LAPACK_PKG_LIBS  = $BLAS_LAPACK_PKG_LIBS" >&6;}
+fi
+if test "$IS_WASM_INSTALL" = "true"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: IS_WASM_INSTALL      = true (CC=emcc detected)" >&5
+printf '%s\n' "$as_me: IS_WASM_INSTALL      = true (CC=emcc detected)" >&6;}
+fi
+if test -n "$CARGO_BUILD_STD_FLAG"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_BUILD_STD_FLAG = $CARGO_BUILD_STD_FLAG" >&5
+printf '%s\n' "$as_me: CARGO_BUILD_STD_FLAG = $CARGO_BUILD_STD_FLAG" >&6;}
+fi
 
 CARGO_STATICLIB_NAME="$(echo "$PACKAGE_NAME" | $SED 's/-/_/g; s/\./_/g')"
 
@@ -2496,23 +2675,41 @@ CARGO_STATICLIB_NAME="$(echo "$PACKAGE_NAME" | $SED 's/-/_/g; s/\./_/g')"
 { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_STATICLIB_NAME  = $CARGO_STATICLIB_NAME" >&5
 printf '%s\n' "$as_me: CARGO_STATICLIB_NAME  = $CARGO_STATICLIB_NAME" >&6;}
 
-case "$host_os" in
-  *msys*|*cygwin*|*mingw*) TAR_FORCE_LOCAL="--force-local" ;;
-  *)                       TAR_FORCE_LOCAL="" ;;
-esac
-
-
 NATIVE_PKG_CPPFLAGS=""
 
 
 
 
-VENDOR_OUT="$abs_top_srcdir/vendor"
-VENDOR_OUT_CARGO="$abs_top_srcdir_cargo/vendor"
+
+VENDOR_OUT_USER_SET=false
+if test -n "$VENDOR_OUT" && test "$IS_TARBALL_INSTALL" = "true"; then
+  VENDOR_OUT_USER_SET=true
+  VENDOR_OUT=$("${R_HOME}/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" prepare "$abs_top_srcdir_cargo" "$VENDOR_OUT") || as_fn_error $? "Failed to prepare shared vendor cache" "$LINENO" 5
+else
+  VENDOR_OUT="$abs_top_srcdir/vendor"
+fi
+VENDOR_OUT_CARGO="$VENDOR_OUT"
+if test "x$CYGPATH" != "xno"; then
+  VENDOR_OUT_CARGO="$($CYGPATH -m "$VENDOR_OUT")"
+fi
+
+
 
 
 
 MONOREPO_ROOT=""
+if test -f "$abs_top_srcdir/.miniextendr-local"; then
+  _local_mx=$(head -n 1 "$abs_top_srcdir/.miniextendr-local")
+  if test -n "$_local_mx" && test -f "$_local_mx/miniextendr-api/Cargo.toml"; then
+    MONOREPO_ROOT="$_local_mx"
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: local miniextendr    = $_local_mx (.miniextendr-local)" >&5
+printf '%s\n' "$as_me: local miniextendr    = $_local_mx (.miniextendr-local)" >&6;}
+  else
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: WARNING: .miniextendr-local ignored: miniextendr-api/Cargo.toml not found under '$_local_mx'" >&5
+printf '%s\n' "$as_me: WARNING: .miniextendr-local ignored: miniextendr-api/Cargo.toml not found under '$_local_mx'" >&2;}
+  fi
+fi
+if test -z "$MONOREPO_ROOT"; then
 _probe="$abs_top_srcdir"
 for _i in 1 2 3 4 5; do
   _probe="$(dirname "$_probe")"
@@ -2522,6 +2719,7 @@ for _i in 1 2 3 4 5; do
     break
   fi
 done
+fi
 
 MONOREPO_ROOT_CARGO="$MONOREPO_ROOT"
 case "$host_os" in
@@ -2542,6 +2740,149 @@ printf '%s\n' "$as_me: monorepo siblings    = $MONOREPO_ROOT (source-mode patch 
   fi
 fi
 
+
+CARGO_ENV_RUST_TARGET="$CARGO_BUILD_TARGET"
+if test -z "$CARGO_ENV_RUST_TARGET"; then
+  CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
+fi
+
+CARGO_ENV_RUST_TARGET_UPPER=`echo "$CARGO_ENV_RUST_TARGET" | tr 'a-z-' 'A-Z_'`
+
+
+: ${CARGO_NET_GIT_FETCH_WITH_CLI="true"}
+
+CARGO_ENV_MACOS_DEPLOY_TARGET=""
+CARGO_ENV_MACOS_DEPLOY_SOURCE=""
+case "$host_os" in
+  darwin*)
+                if test -n "${MACOSX_DEPLOYMENT_TARGET}"; then
+      CARGO_ENV_MACOS_DEPLOY_TARGET="$MACOSX_DEPLOYMENT_TARGET"
+      CARGO_ENV_MACOS_DEPLOY_SOURCE="shell env"
+    fi
+
+            if test -z "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
+      for _cfg_key in CC CXX FC; do
+        _flag_val=`"${R_HOME}/bin/R" CMD config "$_cfg_key" 2>/dev/null \
+          | $SED -n 's/.*-mmacox*-version-min=\([0-9]*\.[0-9]*\).*/\1/p' \
+          | head -n1`
+        if test -n "$_flag_val"; then
+          CARGO_ENV_MACOS_DEPLOY_TARGET="$_flag_val"
+          CARGO_ENV_MACOS_DEPLOY_SOURCE="R CMD config $_cfg_key"
+          break
+        fi
+      done
+    fi
+
+            if test -z "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
+      if command -v otool >/dev/null 2>&1; then
+        _otool_val=`otool -l "${R_HOME}/bin/exec/R" 2>/dev/null \
+          | awk '/LC_BUILD_VERSION/ {found=1} found && /minos/ {print $2; exit}'`
+        if test -n "$_otool_val"; then
+          CARGO_ENV_MACOS_DEPLOY_TARGET="$_otool_val"
+          CARGO_ENV_MACOS_DEPLOY_SOURCE="otool LC_BUILD_VERSION"
+        fi
+      fi
+    fi
+
+            if test -z "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
+      case "$host_cpu" in
+        arm64|aarch64) CARGO_ENV_MACOS_DEPLOY_TARGET="14.0" ;;
+        *)             CARGO_ENV_MACOS_DEPLOY_TARGET="11.0" ;;
+      esac
+      CARGO_ENV_MACOS_DEPLOY_SOURCE="arch default ($host_cpu)"
+    fi
+
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: MACOSX_DEPLOYMENT_TARGET = $CARGO_ENV_MACOS_DEPLOY_TARGET (source: $CARGO_ENV_MACOS_DEPLOY_SOURCE)" >&5
+printf '%s\n' "$as_me: MACOSX_DEPLOYMENT_TARGET = $CARGO_ENV_MACOS_DEPLOY_TARGET (source: $CARGO_ENV_MACOS_DEPLOY_SOURCE)" >&6;}
+    ;;
+esac
+
+CARGO_ENV_WIN_LINKER=""
+case "$host_os" in
+  *msys*|*cygwin*|*mingw*)
+    _r_cc=`"${R_HOME}/bin/R" CMD config CC 2>/dev/null | awk '{print $1}'`
+        case "$_r_cc" in
+      */*) ;;
+      ?*) _r_cc_path=`command -v "$_r_cc" 2>/dev/null`
+          test -n "$_r_cc_path" && _r_cc="$_r_cc_path" ;;
+    esac
+    if test -n "$_r_cc"; then
+      _r_cc_bindir=`dirname "$_r_cc"`
+      for _gcc_cand in "$_r_cc_bindir/gcc.exe" "$_r_cc_bindir/gcc"; do
+        if test -x "$_gcc_cand"; then
+                                        _gcc_native="$_gcc_cand"
+          if test "x$CYGPATH" != "xno"; then
+            _gcc_native=`"$CYGPATH" -m "$_gcc_cand" 2>/dev/null || echo "$_gcc_cand"`
+          fi
+          CARGO_ENV_WIN_LINKER="$_gcc_native"
+          break
+        fi
+      done
+    fi
+    if test -n "$CARGO_ENV_WIN_LINKER"; then
+      { printf '%s\n' "$as_me:${as_lineno-$LINENO}: rtools linker        = $CARGO_ENV_WIN_LINKER" >&5
+printf '%s\n' "$as_me: rtools linker        = $CARGO_ENV_WIN_LINKER" >&6;}
+    else
+      { printf '%s\n' "$as_me:${as_lineno-$LINENO}: rtools linker        = (not detected — cargo will use default gcc on PATH)" >&5
+printf '%s\n' "$as_me: rtools linker        = (not detected — cargo will use default gcc on PATH)" >&6;}
+    fi
+    ;;
+esac
+
+CARGO_ENV_R_AR=`"${R_HOME}/bin/R" CMD config AR 2>/dev/null`
+CARGO_ENV_R_RANLIB=`"${R_HOME}/bin/R" CMD config RANLIB 2>/dev/null`
+
+CARGO_ENV_PROFILE_LTO=""
+_r_lto=`"${R_HOME}/bin/R" CMD config LTO 2>/dev/null`
+case "$_r_lto" in
+  *-flto=thin*)              CARGO_ENV_PROFILE_LTO="thin" ;;
+  *-flto=fat*|*-flto=full*)  CARGO_ENV_PROFILE_LTO="fat"  ;;
+  *-flto*)                   CARGO_ENV_PROFILE_LTO="thin" ;;
+  *)                         CARGO_ENV_PROFILE_LTO=""     ;;
+esac
+if test -n "$CARGO_ENV_PROFILE_LTO"; then
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: R LTO flag           = $_r_lto (cargo profile lto: $CARGO_ENV_PROFILE_LTO)" >&5
+printf '%s\n' "$as_me: R LTO flag           = $_r_lto (cargo profile lto: $CARGO_ENV_PROFILE_LTO)" >&6;}
+fi
+
+CARGO_ENV_ABI_CFLAGS=""
+CARGO_ENV_ABI_CXXFLAGS=""
+
+_r_cflags=`"${R_HOME}/bin/R" CMD config CFLAGS 2>/dev/null`
+_r_cxxflags=`"${R_HOME}/bin/R" CMD config CXXFLAGS 2>/dev/null`
+
+_abi_allow_re='^-march=|^-mtune=|^-mfpmath=|^-mfpu=|^-mfloat-abi=|^-mabi=|^-msse|^-mavx|^-mssse|^-mpclmul|^-maes|^-pthread$|^-D_REENTRANT$|^-fopenmp'
+
+if test -n "$_r_cflags"; then
+  CARGO_ENV_ABI_CFLAGS=`echo "$_r_cflags" | tr ' ' '\n' | grep -E "$_abi_allow_re" | tr '\n' ' ' | $SED 's/ *$//'`
+fi
+if test -n "$_r_cxxflags"; then
+  CARGO_ENV_ABI_CXXFLAGS=`echo "$_r_cxxflags" | tr ' ' '\n' | grep -E "$_abi_allow_re" | tr '\n' ' ' | $SED 's/ *$//'`
+fi
+
+if test "$is_wasm_install" = true; then
+  if test -n "$CARGO_ENV_ABI_CFLAGS"; then
+    CARGO_ENV_ABI_CFLAGS="$CARGO_ENV_ABI_CFLAGS -fPIC"
+  else
+    CARGO_ENV_ABI_CFLAGS="-fPIC"
+  fi
+  if test -n "$CARGO_ENV_ABI_CXXFLAGS"; then
+    CARGO_ENV_ABI_CXXFLAGS="$CARGO_ENV_ABI_CXXFLAGS -fPIC"
+  else
+    CARGO_ENV_ABI_CXXFLAGS="-fPIC"
+  fi
+fi
+
+if test -n "$CARGO_ENV_ABI_CFLAGS"; then
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: cargo CFLAGS_<target>  = $CARGO_ENV_ABI_CFLAGS" >&5
+printf '%s\n' "$as_me: cargo CFLAGS_<target>  = $CARGO_ENV_ABI_CFLAGS" >&6;}
+fi
+if test -n "$CARGO_ENV_ABI_CXXFLAGS"; then
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: cargo CXXFLAGS_<target>= $CARGO_ENV_ABI_CXXFLAGS" >&5
+printf '%s\n' "$as_me: cargo CXXFLAGS_<target>= $CARGO_ENV_ABI_CXXFLAGS" >&6;}
+fi
+
+
 as_dir=src/rust/.cargo; as_fn_mkdir_p
 
 ac_config_files="$ac_config_files src/Makevars:src/Makevars.in src/$PACKAGE_NAME-win.def:src/win.def.in"
@@ -2551,6 +2892,9 @@ ac_config_commands="$ac_config_commands unpack-vendor-tarball"
 
 
 ac_config_commands="$ac_config_commands cargo-config"
+
+
+ac_config_commands="$ac_config_commands lock-shape-check"
 
 
 ac_config_commands="$ac_config_commands cargo-lockfile-compat"
@@ -3213,17 +3557,31 @@ cat >>"$CONFIG_STATUS" <<_ACEOF || ac_write_fail=1
 # INIT-COMMANDS
 #
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
- abs_top_srcdir="$abs_top_srcdir"
- abs_rpkg_src="$abs_rpkg_src"
+ R_HOME="$R_HOME"
+ abs_top_srcdir_cargo="$abs_top_srcdir_cargo"
  VENDOR_OUT="$VENDOR_OUT"
- SED="$SED"
- TAR_FORCE_LOCAL="$TAR_FORCE_LOCAL"
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
+ VENDOR_OUT_USER_SET="$VENDOR_OUT_USER_SET"
+ R_HOME="$R_HOME"
+ abs_top_srcdir_cargo="$abs_top_srcdir_cargo"
  MONOREPO_ROOT="$MONOREPO_ROOT"
  MONOREPO_ROOT_CARGO="$MONOREPO_ROOT_CARGO"
+ VENDOR_OUT="$VENDOR_OUT"
  VENDOR_OUT_CARGO="$VENDOR_OUT_CARGO"
  CARGO_TARGET_DIR_CARGO="$CARGO_TARGET_DIR_CARGO"
- SED="$SED"
+ CARGO_ENV_MACOS_DEPLOY_TARGET="$CARGO_ENV_MACOS_DEPLOY_TARGET"
+ CARGO_NET_GIT_FETCH_WITH_CLI="$CARGO_NET_GIT_FETCH_WITH_CLI"
+ CARGO_ENV_WIN_LINKER="$CARGO_ENV_WIN_LINKER"
+ CARGO_ENV_RUST_TARGET="$CARGO_ENV_RUST_TARGET"
+ CARGO_ENV_RUST_TARGET_UPPER="$CARGO_ENV_RUST_TARGET_UPPER"
+ CARGO_ENV_R_AR="$CARGO_ENV_R_AR"
+ CARGO_ENV_R_RANLIB="$CARGO_ENV_R_RANLIB"
+ CARGO_ENV_PROFILE_LTO="$CARGO_ENV_PROFILE_LTO"
+ CARGO_PROFILE="$CARGO_PROFILE"
+ CARGO_ENV_ABI_CFLAGS="$CARGO_ENV_ABI_CFLAGS"
+ CARGO_ENV_ABI_CXXFLAGS="$CARGO_ENV_ABI_CXXFLAGS"
+IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
+ R_HOME="$R_HOME"
 CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG" SED="$SED"
 CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"
 
@@ -3239,6 +3597,7 @@ do
     "src/$PACKAGE_NAME-win.def") CONFIG_FILES="$CONFIG_FILES src/$PACKAGE_NAME-win.def:src/win.def.in" ;;
     "unpack-vendor-tarball") CONFIG_COMMANDS="$CONFIG_COMMANDS unpack-vendor-tarball" ;;
     "cargo-config") CONFIG_COMMANDS="$CONFIG_COMMANDS cargo-config" ;;
+    "lock-shape-check") CONFIG_COMMANDS="$CONFIG_COMMANDS lock-shape-check" ;;
     "cargo-lockfile-compat") CONFIG_COMMANDS="$CONFIG_COMMANDS cargo-lockfile-compat" ;;
     "post-config") CONFIG_COMMANDS="$CONFIG_COMMANDS post-config" ;;
 
@@ -3663,44 +4022,77 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
   if test "$IS_TARBALL_INSTALL" = "true"; then
     if test ! -d "$VENDOR_OUT" || test -z "`ls -A \"$VENDOR_OUT\" 2>/dev/null`"; then
       echo "configure: tarball install — unpacking inst/vendor.tar.xz"
-      (cd "$abs_top_srcdir" && tar $TAR_FORCE_LOCAL -xJf "$abs_top_srcdir/inst/vendor.tar.xz")
-      if test $? -ne 0; then
-        echo "configure: error: failed to unpack inst/vendor.tar.xz" >&2
-        exit 1
-      fi
-                  if test -f "$abs_rpkg_src/rust/Cargo.lock"; then
-        $SED -i.bak '/^checksum = /d' "$abs_rpkg_src/rust/Cargo.lock" && \
-          rm -f "$abs_rpkg_src/rust/Cargo.lock.bak"
-      fi
+      "$R_HOME/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" unpack "$abs_top_srcdir_cargo/inst/vendor.tar.xz" "$abs_top_srcdir_cargo" || exit 1
     else
       echo "configure: tarball install — vendor/ already populated"
     fi
-  fi
+                          fi
  ;;
     "cargo-config":C)
   RPKG_CFG="src/rust/.cargo/config.toml"
   rm -f "$RPKG_CFG"
 
+                  emit_env_block() {
+    echo "[env]"
+    if test -n "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
+      echo "MACOSX_DEPLOYMENT_TARGET = \"$CARGO_ENV_MACOS_DEPLOY_TARGET\""
+    fi
+    echo "CARGO_NET_GIT_FETCH_WITH_CLI = \"$CARGO_NET_GIT_FETCH_WITH_CLI\""
+    if test -n "$CARGO_ENV_R_AR" && test "$CARGO_ENV_R_AR" != "ar"; then
+      echo "AR_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_R_AR\""
+    fi
+    if test -n "$CARGO_ENV_R_RANLIB" && test "$CARGO_ENV_R_RANLIB" != "ranlib"; then
+      echo "RANLIB_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_R_RANLIB\""
+    fi
+    if test -n "$CARGO_ENV_PROFILE_LTO"; then
+      CARGO_ENV_PROFILE_UPPER=`echo "$CARGO_PROFILE" | tr 'a-z' 'A-Z'`
+      echo "CARGO_PROFILE_${CARGO_ENV_PROFILE_UPPER}_LTO = \"$CARGO_ENV_PROFILE_LTO\""
+    fi
+    if test -n "$CARGO_ENV_ABI_CFLAGS"; then
+      echo "CFLAGS_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_ABI_CFLAGS\""
+    fi
+    if test -n "$CARGO_ENV_ABI_CXXFLAGS"; then
+      echo "CXXFLAGS_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_ABI_CXXFLAGS\""
+    fi
+    echo ""
+                    if test -n "$CARGO_ENV_WIN_LINKER"; then
+      case "$CARGO_ENV_RUST_TARGET" in
+        *-pc-windows-gnu*)
+          echo "[target.$CARGO_ENV_RUST_TARGET]"
+          echo "linker = \"$CARGO_ENV_WIN_LINKER\""
+          echo ""
+          ;;
+      esac
+    fi
+  }
+
   if test "$IS_TARBALL_INSTALL" = "true"; then
+                            if test ! -r "$VENDOR_OUT/.cargo-config.toml"; then
+      echo "configure: error: inst/vendor.tar.xz has no vendor/.cargo-config.toml, so the" >&2
+      echo "  vendored sources cannot be mapped for an offline build. Rebuild the archive" >&2
+      echo "  with cargo-revendor (minirextendr::miniextendr_vendor() runs it), then" >&2
+      echo "  rebuild the package tarball." >&2
+      exit 1
+    fi
     {
       echo "# Autogenerated by configure — DO NOT EDIT"
-      echo "# Tarball install: redirect crates.io and the miniextendr git source"
-      echo "# to the unpacked inst/vendor.tar.xz."
+      echo "# Tarball install: the source replacements cargo-revendor recorded in"
+      echo "# vendor/.cargo-config.toml, redirected to the unpacked inst/vendor.tar.xz."
       echo ""
-      echo "[source.crates-io]"
-      echo 'replace-with = "vendored-sources"'
-      echo ""
-                        for _url in $("$SED" -n 's/.*git = "\(https:\/\/[^"]*\)".*/\1/p' src/rust/Cargo.toml | sort -u); do
-        echo "[source.\"git+$_url\"]"
-        echo "git = \"$_url\""
-        echo 'replace-with = "vendored-sources"'
-        echo ""
-      done
-      echo "[source.vendored-sources]"
-      echo "directory = \"$VENDOR_OUT_CARGO\""
+      emit_env_block
+                  while IFS= read -r _line || test -n "$_line"; do
+        case "$_line" in
+          'directory = '*) printf '%s\n' "directory = \"$VENDOR_OUT_CARGO\"" ;;
+          *) printf '%s\n' "$_line" ;;
+        esac
+      done < "$VENDOR_OUT/.cargo-config.toml"
       echo ""
       echo "[build]"
       echo "target-dir = \"$CARGO_TARGET_DIR_CARGO\""
+      if test "$VENDOR_OUT_USER_SET" = "true"; then
+        echo ""
+        "$R_HOME/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" config "$abs_top_srcdir_cargo" "$VENDOR_OUT_CARGO" || exit 1
+      fi
     } > "$RPKG_CFG"
     echo "configure: wrote $RPKG_CFG (tarball mode)"
 
@@ -3710,6 +4102,7 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
       echo "# Source install (monorepo): patch the miniextendr git source to"
       echo "# resolve against local workspace crates."
       echo ""
+      emit_env_block
       echo '[patch."https://github.com/A2-ai/miniextendr"]'
       echo "miniextendr-api    = { path = \"$MONOREPO_ROOT_CARGO/miniextendr-api\" }"
       echo "miniextendr-lint   = { path = \"$MONOREPO_ROOT_CARGO/miniextendr-lint\" }"
@@ -3727,10 +4120,20 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
       echo "# declared in Cargo.toml. First build downloads, subsequent"
       echo "# builds use cargo's git cache."
       echo ""
+      emit_env_block
       echo "[build]"
       echo "target-dir = \"$CARGO_TARGET_DIR_CARGO\""
     } > "$RPKG_CFG"
     echo "configure: wrote $RPKG_CFG (from-source mode, no monorepo siblings)"
+  fi
+ ;;
+    "lock-shape-check":C)
+  if test "$IS_TARBALL_INSTALL" = "true"; then
+    if "${R_HOME}/bin/Rscript" tools/lock-shape-check.R "tarball" "src/rust/Cargo.lock"; then
+      echo "configure: lock-shape OK"
+    else
+      as_fn_error $? "Cargo.lock shape drift detected in tarball mode; see message above" "$LINENO" 5
+    fi
   fi
  ;;
     "cargo-lockfile-compat":C)

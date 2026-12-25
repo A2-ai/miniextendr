@@ -1,56 +1,32 @@
 #!/bin/sh
-# Cleanup script for R package
+# Cleanup script for R package (runs during R CMD build and R CMD INSTALL)
 #
-# This script is called during:
-# 1. R CMD build (before creating tarball)
-# 2. R CMD INSTALL (after compilation)
-#
-# During R CMD build: Remove vendor/ since inst/vendor.tar.xz contains compressed deps
-# During R CMD INSTALL: Delete src/ entirely - the .so is built, nothing else needed
-#
-# Detection: If the .so exists in libs/, we're post-compilation (R CMD INSTALL).
-# R CMD build runs cleanup BEFORE compilation, so no .so exists.
-#
-# Note: This script runs from the package root directory (where DESCRIPTION is).
-
-# Find the package name from DESCRIPTION
-pkg_name=$(grep "^Package:" DESCRIPTION 2>/dev/null | sed 's/Package: *//')
-
-# Check if compiled shared library exists (indicates R CMD INSTALL context)
-if [ -f "libs/${pkg_name}.so" ] || [ -f "libs/${pkg_name}.dylib" ] || \
-   [ -d "libs" ] && ls libs/*.so libs/*.dylib >/dev/null 2>&1; then
-    # ---- R CMD INSTALL (post-compilation cleanup) ----
-    # The .so is built. Remove ALL Rust/Cargo/src artifacts.
-    rm -rf .cargo
-    rm -rf src
-    rm -rf vendor
-    rm -rf rust-target
-    rm -rf ra-target
-    exit 0
+# R CMD build runs cleanup inside its temporary copy. Activate the portable
+# dev manifest there; the origin-path check leaves the checkout untouched.
+if [ -f src/rust/.dev-bootstrap.rds ]; then
+  if [ -n "$R_HOME" ]; then
+    "$R_HOME/bin/Rscript" tools/dev-bootstrap.R activate || exit $?
+  else
+    Rscript tools/dev-bootstrap.R activate || exit $?
+  fi
 fi
 
-# ---- R CMD build (pre-tarball cleanup) ----
-# Prepare a clean source tarball for CRAN submission.
+# Remove build artifacts and generated files.
+# configure recreates Makevars from Makevars.in, so it's safe to delete.
 
-# Remove build artifacts
-rm -rf .cargo
-rm -rf src/.cargo
-rm -rf src/rust/target
-rm -rf rust-target
-rm -rf ra-target
-rm -f src/rust/.cargo/config.toml
+rm -f  src/Makevars
+rm -rf src/rust/.cargo
+# R sets R_INSTALL_PKG for INSTALL, including both cleanup calls. R CMD build
+# must still remove targets from its staged source tree even with the opt-in.
+if [ "${MINIEXTENDR_KEEP_TARGET:-0}" != "1" ] || [ -z "${R_INSTALL_PKG:-}" ]; then
+  rm -rf src/rust/target
+  rm -rf rust-target
+  rm -rf ra-target
+fi
+rm -f  src/*-wrappers.R
 
-# Remove generated files (configure recreates them from .in templates)
-rm -f src/Makevars
-rm -f src/entrypoint.c
-rm -f src/mx_abi.c
-rm -f src/*-wrappers.R
-# Note: Cargo.toml is NOT removed - it's a source file, not generated
-
-# Remove vendor directory for the tarball (vendor.tar.xz was created by configure)
-# This avoids CRAN NOTEs about hidden files and long paths.
-# Makevars/configure will unpack inst/vendor.tar.xz when needed.
+# Remove vendor/ if the compressed tarball exists (CRAN tarball prep).
+# Makevars unpacks inst/vendor.tar.xz when needed.
 if [ -d "vendor" ] && [ -f "inst/vendor.tar.xz" ]; then
-    echo "Removing vendor directory (inst/vendor.tar.xz exists)..."
-    rm -rf vendor
+  rm -rf vendor
 fi

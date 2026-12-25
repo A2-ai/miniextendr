@@ -4,36 +4,50 @@ ABS_RPKG_SRCDIR       = @ABS_RPKG_SRCDIR@
 CARGO                 = @CARGO@
 RUST_TOOLCHAIN        = @RUST_TOOLCHAIN@
 CARGO_TARGET_DIR      = @CARGO_TARGET_DIR@
+CARGO_TARGET_DIR_USER_SET = @CARGO_TARGET_DIR_USER_SET@
 CARGO_PROFILE         = @CARGO_PROFILE@
 CARGO_STATICLIB_NAME  = @CARGO_STATICLIB_NAME@
 ENV_RUSTFLAGS         = @ENV_RUSTFLAGS@
+CARGO_HOME            = @CARGO_HOME@
 CARGO_BUILD_TARGET    = @CARGO_BUILD_TARGET@
 ABS_RPKG_SRC_CARGO    = @ABS_RPKG_SRC_CARGO@
 CARGO_LIBDIR          = @CARGO_LIBDIR@
 VENDOR_OUT            = @VENDOR_OUT@
+VENDOR_OUT_USER_SET   = @VENDOR_OUT_USER_SET@
 CARGO_OFFLINE_FLAG    = @CARGO_OFFLINE_FLAG@
 IS_TARBALL_INSTALL    = @IS_TARBALL_INSTALL@
+SOURCE_IS_BUILT       = @SOURCE_IS_BUILT@
 CARGO_FEATURES_FLAG   = @CARGO_FEATURES_FLAG@
-TAR_FORCE_LOCAL       = @TAR_FORCE_LOCAL@
 NATIVE_PKG_CPPFLAGS   = @NATIVE_PKG_CPPFLAGS@
+IS_WASM_INSTALL       = @IS_WASM_INSTALL@
+CARGO_BUILD_STD_FLAG  = @CARGO_BUILD_STD_FLAG@
+BLAS_LAPACK_PKG_LIBS  = @BLAS_LAPACK_PKG_LIBS@
 
+NATIVE_LINK_ARG = @NATIVE_LINK_ARG@
+NATIVE_LINK_DEP = @NATIVE_LINK_DEP@
 CARGO_AR = $(CARGO_LIBDIR)/lib$(CARGO_STATICLIB_NAME).a
 CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # codegen-units = 1 in Cargo.toml forces the user crate into a single .o (NATIVE path).
 # On wasm32-*, registration goes via wasm_registry.rs (ordinary symbol refs), not linkme,
 # so the setting is inert there.
-PKG_LIBS = $(CARGO_AR)
+# BLAS_LAPACK_PKG_LIBS is `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` when the
+# `blas-lapack` feature is on (R's own BLAS/LAPACK, after the archive that
+# references them), empty otherwise.
+PKG_LIBS = $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
 PKG_CPPFLAGS = $(NATIVE_PKG_CPPFLAGS)
 
 CARGO_TOML = $(ABS_RPKG_SRCDIR)/rust/Cargo.toml
 WRAPPERS_R = $(ABS_TOP_SRCDIR)/R/@PACKAGE_NAME@-wrappers.R
-# Last wrapper generation. The writer keeps an unchanged wrappers file as it
-# is, mtime included. A `$(WRAPPERS_R): $(SHLIB)` rule would therefore stay out
-# of date after every relink that leaves the R code as it was (a Rust body
-# edit), and each later install would regenerate again. The stamp records that
-# the pass ran.
+FEATURES_RECORD = $(ABS_TOP_SRCDIR)/tools/cargo-features
+# Last wrapper generation. The writers keep an unchanged wrappers file (and
+# src/rust/wasm_registry.rs) as it is, mtime included. A `$(WRAPPERS_R):
+# $(SHLIB)` rule would therefore stay out of date after every relink that
+# leaves the R code as it was (a Rust body edit), and each later install would
+# reload $(SHLIB) and regenerate again. The stamp records that the pass ran.
 WRAPPERS_STAMP = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-wrappers
+WRAPPERS_INPUTS = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-r-inputs
 ## ----------------------------------------------------------------------
+export CARGO_HOME
 
 # FORCE_CARGO: phony target to ensure Cargo is invoked every time make runs,
 # letting Cargo's own incremental compilation decide what to rebuild.
@@ -41,26 +55,33 @@ WRAPPERS_STAMP = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-wrappers
 
 # all must be defined FIRST to be the default target.
 # $(SHLIB) (the installed shared object) is linked from the staticlib first;
-# $(WRAPPERS_STAMP) then loads that same $(SHLIB) to emit the R wrappers (the
-# .so carries every linkme entry via stub.c).
+# $(WRAPPERS_STAMP) then loads that same $(SHLIB) to emit the R wrappers.
 all: $(SHLIB) $(WRAPPERS_STAMP)
 	@# Keep pkgbuild checking for Rust changes on source installs. It watches
 	@# Makevars, and the link rule compares its contents to detect real changes.
 	@if [ "$(IS_TARBALL_INSTALL)" != "true" ]; then \
 	  touch "$(ABS_RPKG_SRCDIR)/Makevars"; \
 	fi
-	@# Tarball install: scrub vendor and target dirs after build to save space
-	@# in the installed package. Gate on IS_TARBALL_INSTALL so dev installs
-	@# don't blow away in-progress build state.
-	@if [ "$(IS_TARBALL_INSTALL)" = "true" ]; then \
+	@# A vendored install, and any install of a built package (DESCRIPTION has
+	@# 'Packaged:' or 'Built:', so the tree is a throwaway unpack, not a
+	@# checkout), remove the package-local generated directories after the
+	@# link. From R 4.5 the symbol-table pass of R CMD INSTALL (run by R CMD
+	@# check) otherwise reads the staticlib left under rust-target/ and the
+	@# compiled-code check attributes libc's exit, abort and _exit to the
+	@# package (A2-ai/miniextendr#1795). A checkout keeps its Cargo cache. Only
+	@# package-local directories are ours to clean: preserve a caller-selected
+	@# cache, including one nested under a usual cleanup path.
+	@if [ "$(IS_TARBALL_INSTALL)" = "true" ] || [ "$(SOURCE_IS_BUILT)" = "true" ]; then \
 	  set -e; \
-	  if [ -n "$(VENDOR_OUT)" ] && [ -d "$(VENDOR_OUT)" ]; then rm -rf "$(VENDOR_OUT)"; fi; \
-	  if [ -d "$(CARGO_TARGET_DIR)" ]; then rm -rf "$(CARGO_TARGET_DIR)"; fi; \
-	  if [ -d "$(ABS_RPKG_SRCDIR)/rust/.cargo" ]; then rm -rf "$(ABS_RPKG_SRCDIR)/rust/.cargo"; fi; \
-	  if [ -d "$(ABS_TOP_SRCDIR)/rust-target" ]; then rm -rf "$(ABS_TOP_SRCDIR)/rust-target"; fi; \
-	  if [ -d "$(ABS_TOP_SRCDIR)/ra-target" ]; then rm -rf "$(ABS_TOP_SRCDIR)/ra-target"; fi; \
-	  if [ -d "$(ABS_RPKG_SRCDIR)/rust/target" ]; then rm -rf "$(ABS_RPKG_SRCDIR)/rust/target"; fi; \
-	  if [ -d "$(ABS_RPKG_SRCDIR)/rust/ra_target" ]; then rm -rf "$(ABS_RPKG_SRCDIR)/rust/ra_target"; fi; \
+	  for dir in "$(ABS_TOP_SRCDIR)/vendor" "$(ABS_TOP_SRCDIR)/rust-target" "$(ABS_TOP_SRCDIR)/ra-target" "$(ABS_RPKG_SRCDIR)/rust/.cargo" "$(ABS_RPKG_SRCDIR)/rust/target" "$(ABS_RPKG_SRCDIR)/rust/ra_target"; do \
+	    if [ "$(CARGO_TARGET_DIR_USER_SET)" = "true" ]; then \
+	      case "$(CARGO_TARGET_DIR)" in "$$dir"|"$$dir"/*) continue ;; esac; \
+	    fi; \
+	    if [ "$(VENDOR_OUT_USER_SET)" = "true" ]; then \
+	      case "$(VENDOR_OUT)" in "$$dir"|"$$dir"/*) continue ;; esac; \
+	    fi; \
+	    if [ -d "$$dir" ]; then rm -rf "$$dir"; fi; \
+	  done; \
 	fi
 
 # Phony target to force Cargo invocation (no recipe - just triggers dependents)
@@ -69,8 +90,11 @@ FORCE_CARGO:
 # Cargo can restore an older cached archive when features/profile/target change.
 # Remember the last configured build at one package-local path, independent of
 # Cargo's target directory. Configure rewrites Makevars on every install, so
-# compare contents to keep no-op installs from relinking (#1498).
-$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG)
+# compare contents to keep no-op installs from relinking (A2-ai/miniextendr#1498).
+$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP)
+
+# Written by the Cargo recipe, including on a warm cache hit.
+../rust-target/native-libs.rsp: $(CARGO_AR)
 
 $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
@@ -81,48 +105,104 @@ $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 # Build the Rust static library
 # FORCE_CARGO ensures Cargo is always invoked; Cargo handles incremental builds.
 # Vendor extraction (when in tarball-install mode) is handled by configure.
+# Shared-vendor builds pass package-specific C objects only to the root crate,
+# so their extraction paths do not invalidate every dependency via RUSTFLAGS.
 #
 # OBJECTS are passed to cargo as link-args so the Rust crate can reference
 # symbols from C shim files (bindgen-generated static inline wrappers).
+#
+# Note: configure.ac emits an [env] block in src/rust/.cargo/config.toml with
+# platform-derived MACOSX_DEPLOYMENT_TARGET (macOS) and AR_<target> overrides,
+# plus a [target.<triple>] linker entry on Windows (rtools gcc). Cargo inherits
+# these on every invocation below; they ensure the Rust staticlib's ABI matches
+# R's build. To override, set the variable in your shell — shell env wins over [env].
+# See `bash ./configure` output for the values actually emitted.
+#
+# CARGO_PRE: shell snippet run before cargo (a no-op here; Makevars.win uses it
+# to stage the libgcc stubs rustc's windows-gnu link asks for).
+CARGO_PRE = :
 $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 	@set -e; \
+	$(CARGO_PRE); \
 	TARGET_OPT=""; \
 	LINK_ARGS=""; \
 	for obj in $(OBJECTS); do LINK_ARGS="$$LINK_ARGS -C link-arg=$(ABS_RPKG_SRCDIR)/$$obj"; done; \
 	if [ -n "$(CARGO_BUILD_TARGET)" ]; then TARGET_OPT="--target $(CARGO_BUILD_TARGET)"; fi; \
-	RUSTFLAGS="$(ENV_RUSTFLAGS) $$LINK_ARGS" \
-	$(CARGO) $(RUST_TOOLCHAIN) build $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $$TARGET_OPT \
-	  --lib --profile $(CARGO_PROFILE) \
-	  --manifest-path $(CARGO_TOML) \
-	  --target-dir $(CARGO_TARGET_DIR); \
+	cd "$(ABS_RPKG_SRCDIR)/rust"; \
+	if [ -n "$(NATIVE_LINK_ARG)" ]; then \
+	  set --; for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
+	  RUSTFLAGS="$(ENV_RUSTFLAGS)" "$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../../tools/cargo-native.R \
+	    "$(CARGO_BUILD_TARGET)" "$(LOCAL_SOFT)" "$(LIBGCC_MOCK)" \
+	    --CC $(CC) --CPPFLAGS $(ALL_CPPFLAGS) --CFLAGS $(ALL_CFLAGS) --LDFLAGS $(LDFLAGS) $(LOCAL_LIBS) \
+	    --LAPACK_LIBS $(LAPACK_LIBS) --BLAS_LIBS $(BLAS_LIBS) --FLIBS $(FLIBS) \
+	    --TCLTK_CPPFLAGS $(TCLTK_CPPFLAGS) --TCLTK_LIBS $(TCLTK_LIBS) \
+	    --JAVA_CPPFLAGS $(JAVA_CPPFLAGS) --JAVA_LIBS $(JAVA_LIBS) --SHLIB_OPENMP_CFLAGS $(SHLIB_OPENMP_CFLAGS) \
+	    --cargo "$(CARGO)" $(RUST_TOOLCHAIN) --options $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) \
+	    --rustc --target-dir "$(CARGO_TARGET_DIR)" --profile "$(CARGO_PROFILE)" -- "$$@"; \
+	elif [ "$(VENDOR_OUT_USER_SET)" = "true" ]; then \
+	  set --; \
+	  for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
+	  RUSTFLAGS="$(ENV_RUSTFLAGS)" \
+	  $(CARGO) $(RUST_TOOLCHAIN) rustc $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) $$TARGET_OPT \
+	    --lib --profile $(CARGO_PROFILE) --manifest-path "$(CARGO_TOML)" \
+	    --target-dir "$(CARGO_TARGET_DIR)" -- "$$@"; \
+	else \
+	  RUSTFLAGS="$(ENV_RUSTFLAGS) $$LINK_ARGS" \
+	  $(CARGO) $(RUST_TOOLCHAIN) build $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) $$TARGET_OPT \
+	    --lib --profile $(CARGO_PROFILE) \
+	    --manifest-path $(CARGO_TOML) \
+	    --target-dir $(CARGO_TARGET_DIR); \
+	fi; \
 	test -f "$(CARGO_AR)"
 
-# Automatic R wrapper generation.
-# Loads the freshly-linked $(SHLIB) — the installed shared object — in R and
-# calls miniextendr_write_wrappers() which writes R/*-wrappers.R. The .so already
-# carries every linkme #[distributed_slice] entry (force-loaded via stub.c +
-# codegen-units=1), so no separate cdylib build is needed. dyn.load runs
-# R_init_<pkg>; MINIEXTENDR_WRAPPER_GEN=1 makes it take the minimal init path and
-# the writer is a registered routine, so getNativeSymbolInfo finds it.
-# NAMESPACE is NOT generated here — use devtools::document() for that.
-# Mark wrappers current after success even when their content is unchanged (#1530).
-# Regenerate whenever $(SHLIB) was relinked. $(WRAPPERS_R) has a rule without a
-# recipe, so a missing wrappers file regenerates too.
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R)
-	@echo "Generating R wrappers from $(SHLIB)"
-	@_shlib='$(ABS_RPKG_SRCDIR)/$(SHLIB)'; \
-	_wrappers='$(WRAPPERS_R)'; \
-	if command -v cygpath >/dev/null 2>&1; then \
-	  _shlib=$$(cygpath -m "$$_shlib"); \
-	  _wrappers=$$(cygpath -m "$$_wrappers"); \
-	fi; \
-	MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" -e "lib <- dyn.load('$$_shlib')" \
-	  -e "changed <- .Call(getNativeSymbolInfo('miniextendr_write_wrappers', lib), '$$_wrappers')" \
-	  -e "if (isTRUE(changed)) message('NOTE: ', basename('$$_wrappers'), ' changed.')" \
-	  -e "dyn.unload('$$_shlib')"
+# The wrapper writer also reads the package's hand-written R files. Record
+# the filenames and checksums so adding, editing or removing one reruns the
+# writer without relinking, even when a checkout preserves its old mtime.
+$(WRAPPERS_INPUTS): FORCE_CARGO
+	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
+	@set -e; export LC_ALL=C; set --; \
+	for file in ../R/* ../R/unix/* ../R/windows/*; do \
+	  case "$$file" in ../R/@PACKAGE_NAME@-wrappers.R) continue ;; *.[RrSs]|*.q) ;; *) continue ;; esac; \
+	  if [ -f "$$file" ]; then set -- "$$@" "$$file"; fi; \
+	done; \
+	inputs=''; if [ "$$#" -gt 0 ]; then inputs=$$(cksum "$$@"); fi; \
+	if [ ! -f "$@" ] || [ "$$inputs" != "$$(cat "$@")" ]; then \
+	  printf '%s\n' "$$inputs" > "$@.tmp" && mv "$@.tmp" "$@"; \
+	fi
+
+# R wrapper + wasm32 snapshot generation after a relink or a hand-written R edit.
+# tools/write-wrappers.R loads $(SHLIB) and calls its registered writers, which
+# write R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs from the
+# linkme #[distributed_slice] tables that stub.c force-loads into $(SHLIB)
+# (codegen-units = 1). Each writer replaces its file only when the content
+# changed. wasm_registry.rs is read by `miniextendr_init!()` when
+# cross-compiling for wasm32, so it must follow every host edit to a
+# `#[miniextendr]` item. NAMESPACE is NOT generated here; roxygen2 writes it.
+# A release tarball (IS_TARBALL_INSTALL) ships the wrappers its NAMESPACE and
+# man/ were documented from, so there the script stops when the build generates
+# different ones (other features or target than the tarball was built with).
+#
+# $(WRAPPERS_R) and $(FEATURES_RECORD) (tools/cargo-features, the Cargo
+# features the wrappers were generated with) have rules without a recipe: when
+# one is missing (a fresh checkout, or a tarball built without it) make treats
+# it as just made and regenerates; when it exists, an edit newer than the stamp
+# regenerates too.
+#
+# wasm32 is the one exception: $(SHLIB) is a .wasm SIDE_MODULE that host R
+# cannot dyn.load, so the build uses the files a host install generated. The
+# test is a shell `if`, not a make conditional, so this Makevars stays portable
+# POSIX make (no "SystemRequirements: GNU make").
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
+	@if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
+	  echo "wasm32 install: using the pre-generated R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs"; \
+	else \
+	  echo "Generating R wrappers from $(SHLIB)"; \
+	  MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"; \
+	fi
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
 	@touch "$(WRAPPERS_STAMP)"
 
 $(WRAPPERS_R):
+$(FEATURES_RECORD):
 
 clean:

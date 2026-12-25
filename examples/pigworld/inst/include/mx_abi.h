@@ -12,29 +12,18 @@
  *
  * USAGE FOR CONSUMER PACKAGES:
  *
- * 1. Add to DESCRIPTION file:
- *      LinkingTo: pigworld
- *      Imports: pigworld
+ * Add the producer to LinkingTo and Imports in DESCRIPTION. Import from it
+ * in NAMESPACE so its initialization runs before you look up its functions.
  *
- *    LinkingTo makes this header available via:
  *      #include <mx_abi.h>
+ *      #include <R_ext/Rdynload.h>
  *
- *    Imports ensures the package is loaded first (so C-callables are registered).
+ * Set producer_name to the producer's R package name.
  *
- * 2. In R_init_<yourpkg>(), load C-callables:
+ *      typedef mx_erased *(*mx_get_fn)(SEXP);
+ *      mx_get_fn get = (mx_get_fn) R_GetCCallable(producer_name, "mx_get");
  *
- *      typedef SEXP (*mx_wrap_fn)(mx_erased*);
- *      static mx_wrap_fn p_mx_wrap = NULL;
- *
- *      void R_init_yourpkg(DllInfo *dll) {
- *          p_mx_wrap = (mx_wrap_fn) R_GetCCallable("pigworld", "mx_wrap");
- *          // ... similarly for mx_get, mx_query
- *      }
- *
- * 3. Use via function pointers:
- *      SEXP result = p_mx_wrap(my_erased_ptr);
- *
- * See R-exts section 5.4.3 "Linking to native routines in other packages" for details.
+ * Package initialization registers mx_wrap, mx_get and mx_query automatically.
  *
  * THREAD SAFETY:
  * All functions must be called from R's main thread only.
@@ -44,9 +33,10 @@
 #define MINIEXTENDR_MX_ABI_H
 
 #include <R.h>
+
 /* Suppress clang 21+'s -Wunknown-warning-option meta-warning for upstream R's
  * Boolean.h pragma. Out-of-PKG_CFLAGS scoped guard avoids R CMD check WARNING
- * on non-portable suppressor flags. See miniextendr issue #443. */
+ * on non-portable suppressor flags. See issue A2-ai/miniextendr#443. */
 #if defined(__clang__)
 #  pragma clang diagnostic push
 #  pragma clang diagnostic ignored "-Wunknown-warning-option"
@@ -177,9 +167,8 @@ typedef struct mx_base_vtable {
     /**
      * Byte offset from wrapper struct start to the data field.
      *
-     * The wrapper is laid out as: { mx_erased erased; T data; }.
-     * When T has stricter alignment than mx_erased, padding exists
-     * between erased and data. This field stores the correct offset.
+     * Padding may follow mx_erased. Pass the pointer at this offset to
+     * the producer's method shim. Only the producer knows its layout.
      */
     size_t data_offset;
 } mx_base_vtable;
@@ -214,7 +203,7 @@ struct mx_erased {
  * ============================================================================
  *
  * These functions are registered with R_RegisterCCallable and can be
- * obtained via R_GetCCallable("pigworld", "mx_*").
+ * obtained via R_GetCCallable(producer_name, "mx_*").
  *
  * NOTE: Function bodies are defined in mx_abi.rs (miniextendr-api).
  */

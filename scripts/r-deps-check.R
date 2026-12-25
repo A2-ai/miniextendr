@@ -53,7 +53,7 @@ description_deps <- unique(unlist(lapply(pkg_dirs, function(d) {
 })))
 
 base_pkgs <- rownames(installed.packages(priority = "base"))
-own <- c("miniextendr", "minirextendr", "producer.pkg", "consumer.pkg")
+own <- c("miniextendr", "minirextendr", "producer.pkg", "consumer.pkg", "pigworld")
 # Not packages. attachment reads the argument of library() / requireNamespace()
 # literally, so a variable holding a package name looks like one:
 # `requireNamespace(pkg)` (scripts/gctorture-full-sweep.R) and
@@ -75,7 +75,8 @@ cat(sprintf("Scanned %d tracked R files; %d packages referenced.\n",
 missing <- setdiff(pkgs, locked)
 package_prefixes <- c(paste0(pkg_dirs, "/"),
                       "tests/cross-package/producer.pkg/",
-                      "tests/cross-package/consumer.pkg/")
+                      "tests/cross-package/consumer.pkg/",
+                      "examples/pigworld/")
 in_package <- function(f) any(startsWith(f, package_prefixes))
 transitive <- Filter(function(p) {
   !p %in% c(declared, description_deps) && !all(vapply(users(p), in_package, logical(1)))

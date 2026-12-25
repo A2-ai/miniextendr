@@ -12,35 +12,37 @@ path = "lib.rs"
 crate-type = ["staticlib"]
 
 [features]
+# use_r_system_deps() adds the selected libraries' features and bindings.
+# Explicit opt-in for the existing dependency graph:
+r-system-libs = []
 default = []
 nonapi = ["miniextendr-api/nonapi"]
 connections = ["miniextendr-api/connections"]
 
 [dependencies]
 miniextendr-api = { git = "https://github.com/A2-ai/miniextendr" }
+itertools = "0.14"
 rand = "0.10"
 rand_distr = "0.6"
 rayon = "1.10"
-itertools = "0.14"
 
 [build-dependencies]
 miniextendr-lint = { git = "https://github.com/A2-ai/miniextendr" }
 
-# codegen-units = 1 forces the user crate into a single .o so the linker can't drop
-# unreferenced linkme #[distributed_slice] archive members (NATIVE registration path).
-# Inert on wasm32-*, which registers via the generated wasm_registry.rs (ordinary
-# symbol references), not linkme.
 [profile.dev]
+debug = 0
+
+# Keep native linkme registrations in the same archive member as the
+# referenced code in each crate. The bridge registers package exports and
+# miniextendr-api registers built-in ALTREP classes. wasm32 uses the snapshot.
+[profile.dev.package."pigworld"]
 codegen-units = 1
 
-[profile.release]
+[profile.dev.package."miniextendr-api"]
 codegen-units = 1
 
-# No [patch] block. configure writes .cargo/config.toml per mode:
-#   - tarball install (inst/vendor.tar.xz present): [source.crates-io] +
-#     [source."git+..."] redirect to vendored-sources, build is offline.
-#   - source install + monorepo siblings: [patch."https://github.com/A2-ai/miniextendr"]
-#     points the workspace crates at sibling paths.
-#   - source install + no siblings (downstream install_github / git clone of just rpkg):
-#     no patch, cargo follows the git URL.
-# See docs/CRAN_COMPATIBILITY.md.
+[profile.release.package."pigworld"]
+codegen-units = 1
+
+[profile.release.package."miniextendr-api"]
+codegen-units = 1
