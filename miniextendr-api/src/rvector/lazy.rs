@@ -263,6 +263,83 @@ impl<T: MapOutput> Provider for T {
     }
 }
 
+// A cache slot is assigned only on the first *successful* read. Preserve
+// regular discovery order (e.g. reverse scans, or a distant lookup followed
+// by a scan) without a hash entry for every child. Irregular reads spill to
+// the existing sparse table; never expand an earlier run to do so.
+#[derive(Default)]
+struct ChildSlots {
+    runs: Vec<ChildRun>,
+    sparse: HashMap<usize, usize>,
+}
+
+struct ChildRun {
+    first: usize,
+    step: isize,
+    slots: std::ops::Range<usize>,
+}
+
+impl ChildSlots {
+    fn lookup(&self, i: usize, produced: usize) -> usize {
+        let prefix = self.runs.first().map_or(produced, |r| r.slots.start);
+        if i < prefix {
+            return i;
+        }
+        for run in &self.runs {
+            if i == run.first {
+                return run.slots.start;
+            }
+            if (i < run.first) == (run.step < 0) && run.step != 0 {
+                let delta = i.abs_diff(run.first);
+                let step = run.step.unsigned_abs();
+                if delta.is_multiple_of(step) && delta / step < run.slots.len() {
+                    return run.slots.start + delta / step;
+                }
+            }
+        }
+        self.sparse.get(&i).copied().unwrap_or(produced)
+    }
+
+    fn insert(&mut self, i: usize, slot: usize) {
+        if self.runs.is_empty() {
+            if i == slot {
+                return;
+            }
+            // A single stray read plus a scan fits in two runs. Keep
+            // even a solitary lookup cheaper than the first hash bucket.
+            self.runs.reserve_exact(2);
+        }
+        if let Some(run) = self.runs.last_mut()
+            && run.slots.end == slot
+        {
+            // All positions fit R_xlen_t. A second distinct position sets
+            // the stride; subsequent ones must extend it exactly.
+            let delta = isize::try_from(i).unwrap() - isize::try_from(run.first).unwrap();
+            if run.step == 0 {
+                run.step = delta;
+            }
+            if run
+                .step
+                .checked_mul(isize::try_from(run.slots.len()).unwrap())
+                == Some(delta)
+            {
+                run.slots.end += 1;
+                return;
+            }
+        }
+        // Bound lookup work even for a random permutation.
+        if self.runs.len() < 4 {
+            self.runs.push(ChildRun {
+                first: i,
+                step: 0,
+                slots: slot..slot + 1,
+            });
+        } else {
+            self.sparse.insert(i, slot);
+        }
+    }
+}
+
 // A child enters an ordinary R vector before another next() may allocate.
 // This also preserves RString encoding and list element identity. The holder
 // is a sidecar, not an independently preserved root that could create a cycle.
@@ -276,7 +353,7 @@ fn children<T: RVectorElement, E: Display + 'static>(
     let producer = RefCell::new(Some(next));
     // Store only positions here, never untraced R pointers. A sequential
     // prefix maps to itself, so a full scan needs no index allocation.
-    let positions = RefCell::new(HashMap::new());
+    let positions = RefCell::new(ChildSlots::default());
     let produced = Cell::new(0usize);
     let reading = Cell::new(false);
     let failures = RefCell::new(BTreeMap::new());
@@ -286,8 +363,8 @@ fn children<T: RVectorElement, E: Display + 'static>(
             "recursive read or previously panicked ALTREP iterator"
         );
         let mut positions = positions.borrow_mut();
-        let slot = if indexed && i >= produced.get() - positions.len() {
-            positions.get(&i).copied().unwrap_or(produced.get())
+        let slot = if indexed {
+            positions.lookup(i, produced.get())
         } else {
             i
         };
@@ -347,7 +424,7 @@ fn children<T: RVectorElement, E: Display + 'static>(
                         }
                         failures.borrow_mut().insert(index, message);
                     }
-                    if indexed && (i != index || !positions.is_empty()) {
+                    if indexed {
                         positions.insert(i, index);
                     }
                     produced.set(index + 1);
