@@ -89,7 +89,8 @@ where
         if let Some(value) = values.get(i - *start) {
             return Some(*value);
         }
-        let source = iter.as_mut()?;
+        // Only put the cursor back after both skipping and filling succeed.
+        let mut source = iter.take()?;
         let target = (i + 1).saturating_sub(self.window_size);
         // Keep the overlap; only a jump beyond the buffered values needs
         // to discard items directly from the iterator.
@@ -99,18 +100,16 @@ where
         if *start < target {
             *start += source.by_ref().take(target - *start).count();
             if *start < target {
-                iter.take();
                 return None;
             }
         }
         let missing = i + 1 - *start - values.len();
-        values.extend(source.take(missing));
-        let value = values.get(i - *start).copied();
-        if value.is_none() || i + 1 == self.len {
-            // Never resume a non-fused source after its first None.
-            iter.take();
+        values.extend(source.by_ref().take(missing));
+        let value = *values.get(i - *start)?;
+        if i + 1 < self.len {
+            *iter = Some(source);
         }
-        value
+        Some(value)
     }
 
     /// Materialize all elements.

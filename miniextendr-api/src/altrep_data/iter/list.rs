@@ -92,17 +92,23 @@ impl<I: Iterator<Item = SEXP>> AltListData for IterListData<I> {
         // fails here instead of advancing the same source twice.
         let mut iter = self.iter.borrow_mut();
         let cache = self.cache();
-        while self.cached.get() <= i {
-            let Some(value) = iter.as_mut().and_then(Iterator::next) else {
-                *iter = None;
-                break;
+        if self.cached.get() <= i {
+            // If next unwinds, retain the rooted prefix but not the advanced
+            // iterator. Unfilled slots are already R NULL.
+            let Some(mut source) = iter.take() else {
+                return SEXP::nil();
             };
-            // Nothing allocates between next() returning and this store.
-            cache.set_vector_elt(r_index(self.cached.get()), value);
-            self.cached.set(self.cached.get() + 1);
-        }
-        if self.cached.get() == self.len {
-            *iter = None;
+            for index in self.cached.get()..=i {
+                let Some(value) = source.next() else {
+                    return SEXP::nil();
+                };
+                // Nothing allocates between next() returning and this store.
+                cache.set_vector_elt(r_index(index), value);
+                self.cached.set(index + 1);
+            }
+            if self.cached.get() < self.len {
+                *iter = Some(source);
+            }
         }
         cache.vector_elt(r_index(i))
     }
