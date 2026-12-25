@@ -1509,7 +1509,7 @@ array's buffer; bool and string arrays materialize R storage when needed,
 and subsequent callbacks read the materialized values, including R-written NA.
 
 Each element type and length gets a separate class on first conversion.
-String arrays use the snapshot policy above; other arrays duplicate into
+Boolean and string arrays use the snapshot policy above; native arrays duplicate into
 ordinary R vectors. All serialize as ordinary R vectors with their current
 values. Serialized data therefore does not
 depend on registering a particular array length in a fresh session.
@@ -1554,6 +1554,14 @@ pub fn boxed_ints(n: i32) -> SEXP {
     data.into_sexp_altrep()
 }
 ```
+
+### Explicit conversion
+
+`Altrep(owner).into_sexp()` requires an ALTREP implementation. For example,
+`Altrep(42_i32).into_sexp()` does not compile: use `42_i32.into_sexp()` for
+an ordinary R scalar or `Altrep([42_i32]).into_sexp()` for a one-element
+ALTREP vector. Use `marker.0` to access the Rust value or `marker.into_inner()`
+to take it back before conversion.
 
 ### Static Slices (`&'static [T]`)
 

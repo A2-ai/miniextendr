@@ -28,6 +28,21 @@ use crate::into_r::{IntoR, IntoRAltrep};
 /// value into R still requires a sized owner with registered callbacks; use
 /// `Altrep<Box<[i32]>>` or `Box<Altrep<[i32]>>` for an owned slice.
 ///
+/// The marker deliberately does not dereference to its owner. Otherwise, when
+/// an owner has no ALTREP implementation, method lookup can silently select
+/// the owner's eager conversion. Access the value through `.0` or call
+/// [`into_inner`](Self::into_inner) to remove the marker explicitly.
+///
+/// ```compile_fail
+/// use miniextendr_api::{Altrep, IntoR};
+/// let _ = Altrep(42_i32).into_sexp();
+/// ```
+///
+/// ```compile_fail
+/// use miniextendr_api::{Altrep, IntoR};
+/// let _ = Altrep("text").try_into_sexp();
+/// ```
+///
 /// # Motivation
 ///
 /// Types like `Vec<i32>` have two possible conversions to R:
@@ -222,22 +237,6 @@ impl<T> From<T> for Altrep<T> {
     #[inline]
     fn from(value: T) -> Self {
         Altrep(value)
-    }
-}
-
-impl<T: ?Sized> std::ops::Deref for Altrep<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T: ?Sized> std::ops::DerefMut for Altrep<T> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
     }
 }
 
