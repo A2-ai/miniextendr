@@ -3309,7 +3309,10 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         .into()
 }
 
-/// Derive `TryFromList` for a struct (R list → Rust).
+/// Implement `TryFrom<List, Error = SexpError>` for a struct (R list → Rust).
+///
+/// Use `Record::try_from(list)` or `let record: Record = list.try_into()?`.
+/// No miniextendr conversion trait import is needed.
 ///
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the

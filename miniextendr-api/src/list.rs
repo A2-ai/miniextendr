@@ -17,7 +17,7 @@
 //! - [`ListBuilder`] — fixed-size batch construction
 //! - [`NamedListBuilder`] — owned, GC-rooted named lists and data frames
 //! - [`BuiltList`] — the builder's rooted plain-list finish
-//! - [`IntoList`] / [`TryFromList`] — conversion traits
+//! - [`IntoList`] and `TryFrom<List>` — use `#[derive(IntoList, TryFromList)]` on structs
 
 mod named_builder;
 pub use named_builder::{BuiltList, NamedListBuilder, StaticStrings};
@@ -777,7 +777,7 @@ mod named;
 pub use accumulator::*;
 pub use named::*;
 
-// region: IntoList and TryFromList traits
+// region: IntoList and TryFrom<List>
 
 /// Convert things into an R list.
 pub trait IntoList {
@@ -805,15 +805,6 @@ impl IntoList for ListMut {
     }
 }
 
-/// Fallible conversion from an R list into a Rust value.
-pub trait TryFromList: Sized {
-    /// Error returned when conversion fails.
-    type Error;
-
-    /// Attempt to convert an R list wrapper into `Self`.
-    fn try_from_list(list: List) -> Result<Self, Self::Error>;
-}
-
 // Tuple lists use the same positional representation and batched diagnostics
 // as IntoR/TryFromSexp; no second conversion implementation is needed here.
 macro_rules! impl_tuple_list {
@@ -824,13 +815,13 @@ macro_rules! impl_tuple_list {
             }
         }
 
-        impl<$($T: TryFromSexp<Access: crate::from_r::access::RawReadable>),+> TryFromList for ($($T,)+)
+        impl<$($T: TryFromSexp<Access: crate::from_r::access::RawReadable>),+> TryFrom<List> for ($($T,)+)
         where
             $($T::Error: Into<SexpError>,)+
         {
             type Error = SexpError;
 
-            fn try_from_list(list: List) -> Result<Self, Self::Error> {
+            fn try_from(list: List) -> Result<Self, Self::Error> {
                 Self::try_from_sexp(list.0)
             }
         }
@@ -839,33 +830,41 @@ macro_rules! impl_tuple_list {
 
 crate::tuple_macros::for_each_tuple!(impl_tuple_list);
 
-impl<T: IntoR> IntoList for Vec<T> {
-    fn into_list(self) -> List {
-        // Allocate + protect the parent first, then call `into_sexp()` per
-        // element and write straight into the parent. Pre-collecting elements
-        // into `Vec<SEXP>` would leave them unrooted across allocations — same
-        // UAF shape as the columnar `Generic` buffer (PR #424 / issue #307).
-        let n = list_length(self.len());
-        unsafe {
-            let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-            for (idx, val) in (0..n).zip(self) {
-                list.get().set_vector_elt(idx, val.into_sexp());
+// These collections know their exact length. Allocate the R parent once
+// and store each converted child before the next conversion can trigger GC.
+macro_rules! impl_unnamed_list {
+    ($collection:ident, $make:expr $(, $bound:ident)*) => {
+        impl<T: IntoR> IntoList for $collection<T> {
+            fn into_list(self) -> List {
+                let n = list_length(self.len());
+                unsafe {
+                    let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
+                    for (idx, val) in (0..n).zip(self) {
+                        list.get().set_vector_elt(idx, val.into_sexp());
+                    }
+                    List(list.get())
+                }
             }
-            List(list.get())
         }
-    }
+
+        impl<T> TryFrom<List> for $collection<T>
+        where
+            T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> $(+ $bound)*,
+        {
+            type Error = SexpError;
+
+            fn try_from(list: List) -> Result<Self, Self::Error> {
+                crate::from_r::map_vecsxp_batched_as(
+                    list.as_sexp(), "element", $make, T::try_from_sexp,
+                )
+            }
+        }
+    };
 }
 
-impl<T> TryFromList for Vec<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        map_vecsxp_batched(list.as_sexp(), T::try_from_sexp)
-    }
-}
+impl_unnamed_list!(Vec, Vec::with_capacity);
+impl_unnamed_list!(HashSet, HashSet::with_capacity, Eq, Hash);
+impl_unnamed_list!(BTreeSet, |_| BTreeSet::new(), Ord);
 
 // endregion
 
@@ -902,13 +901,13 @@ where
 /// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
 /// including a positional key matching an explicit name, is an error
 /// ([`SexpError::DuplicateName`]).
-impl<V> TryFromList for HashMap<String, V>
+impl<V> TryFrom<List> for HashMap<String, V>
 where
     V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
+    fn try_from(list: List) -> Result<Self, Self::Error> {
         // A repeated name would leave only one of its values in the map.
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
@@ -990,13 +989,13 @@ where
 /// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
 /// including a positional key matching an explicit name, is an error
 /// ([`SexpError::DuplicateName`]).
-impl<V> TryFromList for BTreeMap<String, V>
+impl<V> TryFrom<List> for BTreeMap<String, V>
 where
     V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
+    fn try_from(list: List) -> Result<Self, Self::Error> {
         // A repeated name would leave only one of its values in the map.
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
@@ -1045,54 +1044,7 @@ where
 }
 // endregion
 
-// region: HashSet conversions (unnamed list <-> set)
-
-impl<T> IntoList for HashSet<T>
-where
-    T: IntoR,
-{
-    fn into_list(self) -> List {
-        let values: Vec<T> = self.into_iter().collect();
-        values.into_list()
-    }
-}
-
-impl<T> TryFromList for HashSet<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Eq + Hash,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        let vec: Vec<T> = TryFromList::try_from_list(list)?;
-        Ok(vec.into_iter().collect())
-    }
-}
-// endregion
-
-// region: BTreeSet conversions (unnamed list <-> set)
-
-impl<T> IntoList for BTreeSet<T>
-where
-    T: IntoR,
-{
-    fn into_list(self) -> List {
-        let values: Vec<T> = self.into_iter().collect();
-        values.into_list()
-    }
-}
-
-impl<T> TryFromList for BTreeSet<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Ord,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        let vec: Vec<T> = TryFromList::try_from_list(list)?;
-        Ok(vec.into_iter().collect())
-    }
-}
+// region: Collecting lists
 
 /// Collect values directly into a rooted list. Each child is stored before
 /// requesting the next item, even if the iterator has no known length.

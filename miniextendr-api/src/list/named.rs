@@ -224,5 +224,3 @@ impl TryFromSexp for Option<NamedList> {
         Ok(Some(named))
     }
 }
-
-// IntoList and TryFromList traits are defined in the parent list.rs module.

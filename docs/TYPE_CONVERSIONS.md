@@ -1484,7 +1484,7 @@ pub fn settings_count(settings: List) -> i32 {
 
 `first_duplicate_name` skips `NA` and empty names. The conversions that would
 have to drop a value refuse a repeated name themselves: `HashMap` / `BTreeMap`
-(from a list or via `TryFromList`), `NamedVector`, `typed_list!` specs, and a
+(via `TryFromSexp` or `TryFrom<List>`), `NamedVector`, `typed_list!` specs, and a
 `#[derive(TryFromList)]` struct whose field name appears twice. `NamedVec<T>`
 keeps every value and its name, repeated or not.
 
@@ -1875,8 +1875,10 @@ List constructors check the requested length against R's vector limit before
 allocating. A direct constructor raises an R error for an impossible length.
 A fallible map conversion returns `IntoRError::LengthOverflow`.
 
-When reading a list into a vector, `HashMap` or `BTreeMap`, `TryFromList`
-reports failed element conversions together, using one-based R positions.
+Use `let values: Vec<i32> = list.try_into()?;` to read a `List` of integers.
+`TryFrom<List>` also supports `HashSet`, `BTreeSet`, `HashMap<String, _>` and
+`BTreeMap<String, _>`. All five report failed element conversions together,
+using one-based R positions.
 The rules for duplicate map keys still apply.
 
 ---

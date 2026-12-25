@@ -216,7 +216,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 
 /// Derive `TryFromList` for structs (R -> Rust).
 ///
-/// Generates an `impl TryFromList for T` that extracts struct fields from an R list:
+/// Generates an `impl TryFrom<List> for T` that extracts struct fields from an R list:
 /// - Named structs: extract by field name from a named R list. A field whose
 ///   name appears more than once in the list is a `SexpError::DuplicateName`
 ///   error; other names, repeated or not, are ignored.
@@ -386,10 +386,10 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
     }
 
     let expand = quote! {
-        impl #impl_generics ::miniextendr_api::list::TryFromList for #name #ty_generics #where_clause {
+        impl #impl_generics ::core::convert::TryFrom<::miniextendr_api::list::List> for #name #ty_generics #where_clause {
             type Error = ::miniextendr_api::from_r::SexpError;
 
-            fn try_from_list(__mx_list: ::miniextendr_api::list::List) -> ::core::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
+            fn try_from(__mx_list: ::miniextendr_api::list::List) -> ::core::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
                 #from_list_body
             }
         }

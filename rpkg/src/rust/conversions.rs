@@ -1745,8 +1745,7 @@ pub struct ListFieldX {
 /// @param input A list with an `x` entry.
 #[miniextendr]
 pub fn conv_try_from_list_field_x(input: miniextendr_api::list::List) -> Result<f64, String> {
-    use miniextendr_api::list::TryFromList;
-    ListFieldX::try_from_list(input)
+    ListFieldX::try_from(input)
         .map(|s| s.x)
         .map_err(|e| e.to_string())
 }
@@ -1862,15 +1861,15 @@ pub fn conv_tuple12_roundtrip(
     wide
 }
 
-/// Test `TryFromList` / `IntoList` for a tuple: reads `(i32, String)` from a
+/// Test `TryFrom<List>` / `IntoList` for a tuple: reads `(i32, String)` from a
 /// list and returns `(n + 1, s)` through `into_list`.
 /// @param input Unnamed list of an integer and a string.
 #[miniextendr]
 pub fn conv_tuple_list_traits(
     input: miniextendr_api::list::List,
 ) -> Result<miniextendr_api::list::List, String> {
-    use miniextendr_api::list::{IntoList, TryFromList};
-    <(i32, String)>::try_from_list(input)
+    use miniextendr_api::list::IntoList;
+    <(i32, String)>::try_from(input)
         .map(|(n, s)| (n + 1, s).into_list())
         .map_err(|e| e.to_string())
 }

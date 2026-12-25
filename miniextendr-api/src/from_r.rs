@@ -2239,7 +2239,7 @@ macro_rules! list_element_conversions {
             sexp: $crate::SEXP,
             check: &$crate::from_r::ElementCheck<'_>,
         ) -> Result<Self, $crate::from_r::SexpError> {
-            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, Vec::with_capacity, |elem| {
                 if !$nullable || !elem.is_nil() {
                     check(elem)?;
                 }
@@ -2252,7 +2252,7 @@ macro_rules! list_element_conversions {
             sexp: $crate::SEXP,
             check: &$crate::from_r::ElementCheck<'_>,
         ) -> Result<Self, $crate::from_r::SexpError> {
-            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, Vec::with_capacity, |elem| {
                 if !$nullable || !elem.is_nil() {
                     check(elem)?;
                 }
@@ -3732,15 +3732,18 @@ pub(crate) fn map_vecsxp_batched<U>(
     sexp: SEXP,
     read: impl FnMut(SEXP) -> Result<U, SexpError>,
 ) -> Result<Vec<U>, SexpError> {
-    map_vecsxp_batched_as(sexp, "element", read)
+    map_vecsxp_batched_as(sexp, "element", Vec::with_capacity, read)
 }
 
 /// Name the outer positions as rows when the elements have positions of their own.
-pub(crate) fn map_vecsxp_batched_as<U>(
+/// Build the requested collection directly, reserving for the full input
+/// even though filtering out failures removes the iterator's lower bound.
+pub(crate) fn map_vecsxp_batched_as<U, C: Extend<U>>(
     sexp: SEXP,
     position: &str,
+    make: impl FnOnce(usize) -> C,
     mut read: impl FnMut(SEXP) -> Result<U, SexpError>,
-) -> Result<Vec<U>, SexpError> {
+) -> Result<C, SexpError> {
     let actual = sexp.type_of();
     if actual != SEXPTYPE::VECSXP {
         return Err(SexpTypeError {
@@ -3750,14 +3753,17 @@ pub(crate) fn map_vecsxp_batched_as<U>(
         .into());
     }
     let indices = 0..sexp.xlength();
-    let mut values = Vec::with_capacity(indices.len());
+    let mut values = make(indices.len());
     let mut errors = ElementErrors::default();
-    for (i, index) in indices.enumerate() {
+    values.extend(indices.enumerate().filter_map(|(i, index)| {
         match read(sexp.vector_elt(index)) {
-            Ok(value) => values.push(value),
-            Err(e) => errors.push(i, e),
+            Ok(value) => Some(value),
+            Err(e) => {
+                errors.push(i, e);
+                None
+            }
         }
-    }
+    }));
     errors.into_result(values, position)
 }
 

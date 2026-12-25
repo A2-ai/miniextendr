@@ -6,7 +6,7 @@
 //! - derive-driven struct ↔ list conversions (`IntoList` / `TryFromList`)
 
 use miniextendr_api::SEXP;
-use miniextendr_api::list::{IntoList as IntoListTrait, List, TryFromList as TryFromListTrait};
+use miniextendr_api::list::{IntoList as IntoListTrait, List};
 use miniextendr_bench::raw_ffi;
 
 fn main() {
@@ -121,7 +121,7 @@ fn derive_try_from_list_named(bencher: divan::Bencher) {
         })
         .bench_local_refs(|protected| {
             let list = unsafe { List::from_raw(protected.sexp) };
-            let out = Named4::try_from_list(list).unwrap();
+            let out = Named4::try_from(list).unwrap();
             divan::black_box(out.a);
         });
 }
@@ -137,7 +137,7 @@ fn derive_try_from_list_tuple(bencher: divan::Bencher) {
         })
         .bench_local_refs(|protected| {
             let list = unsafe { List::from_raw(protected.sexp) };
-            let out = Tuple3::try_from_list(list).unwrap();
+            let out = Tuple3::try_from(list).unwrap();
             divan::black_box(out.0);
         });
 }

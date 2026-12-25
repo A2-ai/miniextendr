@@ -5,7 +5,7 @@ use miniextendr_api::coerce::{Coerce, TryCoerce};
 use miniextendr_api::externalptr::TypedExternal;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::ProtectScope;
-use miniextendr_api::list::{IntoList, List, TryFromList};
+use miniextendr_api::list::{IntoList, List};
 use miniextendr_api::{IntoR, SEXPTYPE, SexpExt};
 
 type Twelve = (
@@ -35,7 +35,7 @@ fn twelve_fields_roundtrip_through_both_list_traits() {
         let list = input.clone().into_list();
         let sexp = scope.protect(list.into_sexp()).get();
         let list = List::try_from_sexp(sexp).unwrap();
-        assert_eq!(Twelve::try_from_list(list).unwrap(), input);
+        assert_eq!(Twelve::try_from(list).unwrap(), input);
         assert_eq!(Twelve::TYPE_NAME, "Tuple12");
         assert_eq!(Twelve::TYPE_ID_CSTR, b"std::Tuple12\0");
     });
@@ -47,7 +47,7 @@ fn list_trait_preserves_batched_field_errors() {
         let scope = ProtectScope::new();
         let sexp = scope.protect(("bad", 2i32, "also bad").into_sexp()).get();
         let list = List::try_from_sexp(sexp).unwrap();
-        let error = <(i32, i32, i32)>::try_from_list(list).unwrap_err();
+        let error = <(i32, i32, i32)>::try_from(list).unwrap_err();
         match error {
             SexpError::Elements { error, index } => {
                 let message = error.r_reason(false);
@@ -231,7 +231,7 @@ fn tuple_fields_preserve_classed_refusals_and_payloads_when_batched() {
             let result = if unchecked {
                 Fields::try_from_sexp_unchecked(input)
             } else {
-                Fields::try_from_list(List::try_from_sexp(input).unwrap())
+                Fields::try_from(List::try_from_sexp(input).unwrap())
             };
             match result.unwrap_err() {
                 SexpError::Elements { error, index } => {
