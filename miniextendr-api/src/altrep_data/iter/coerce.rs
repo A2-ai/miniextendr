@@ -192,10 +192,20 @@ where
 /// ```
 #[derive(Clone)]
 pub struct IterStringData<I: Iterator<Item = String>> {
-    iter: std::cell::RefCell<Option<I>>,
     len: usize,
-    filled: std::cell::Cell<usize>,
-    pages: Box<[std::cell::OnceCell<StringPage>]>,
+    source: Strings<I>,
+}
+
+// Only a growing prefix needs stable pages. Deserialization already owns
+// every string in a contiguous buffer that will never have to grow.
+#[derive(Clone)]
+enum Strings<I> {
+    Complete(Vec<String>),
+    Growing {
+        iter: std::cell::RefCell<Option<I>>,
+        filled: std::cell::Cell<usize>,
+        pages: Box<[std::cell::OnceCell<StringPage>]>,
+    },
 }
 
 type StringPage = Box<[std::cell::OnceCell<String>]>;
@@ -203,47 +213,53 @@ type StringPage = Box<[std::cell::OnceCell<String>]>;
 impl<I: Iterator<Item = String>> IterStringData<I> {
     /// Cache at most `len` items. Does not advance `iter`.
     pub fn from_iter(iter: I, len: usize) -> Self {
-        Self::new(Some(iter), len)
-    }
-
-    fn new(iter: Option<I>, len: usize) -> Self {
         Self {
-            iter: std::cell::RefCell::new(iter),
             len,
-            filled: std::cell::Cell::new(0),
-            pages: (0..usize::BITS - len.leading_zeros())
-                .map(|_| std::cell::OnceCell::new())
-                .collect(),
+            source: Strings::Growing {
+                iter: std::cell::RefCell::new(Some(iter)),
+                filled: std::cell::Cell::new(0),
+                pages: (0..usize::BITS - len.leading_zeros())
+                    .map(|_| std::cell::OnceCell::new())
+                    .collect(),
+            },
         }
     }
 
-    // One-based indices [1], [2..4), [4..8), ... share a page. Growth never
-    // moves a previous page, so no RefCell guard or unsafe lifetime is needed.
-    fn slot(&self, i: usize) -> &std::cell::OnceCell<String> {
-        let n = i + 1;
-        let page = usize::try_from(n.ilog2()).unwrap();
-        let base = 1usize << page;
-        let cells = self.pages[page].get_or_init(|| {
-            let count = base.min(self.len - (base - 1));
-            (0..count).map(|_| std::cell::OnceCell::new()).collect()
-        });
-        &cells[n - base]
-    }
-
-    fn read(&self, i: usize) -> Option<&str> {
-        let start = self.filled.get();
+    fn read(&self, i: usize) -> Result<&str, usize> {
+        let (iter, filled, pages) = match &self.source {
+            Strings::Complete(values) => return Ok(&values[i]),
+            Strings::Growing {
+                iter,
+                filled,
+                pages,
+            } => (iter, filled, pages),
+        };
+        // One-based indices [1], [2..4), [4..8), ... share a page. Growth
+        // never moves a previous page, so earlier borrows stay valid.
+        let slot = |index: usize| {
+            let n = index + 1;
+            let page = usize::try_from(n.ilog2()).unwrap();
+            let base = 1usize << page;
+            let cells = pages[page].get_or_init(|| {
+                let count = base.min(self.len - (base - 1));
+                (0..count).map(|_| std::cell::OnceCell::new()).collect()
+            });
+            &cells[n - base]
+        };
+        let start = filled.get();
         if start <= i {
             // Taking ownership also prevents retry after a panic or early None.
-            let mut source = self.iter.take()?;
+            let mut source = iter.take().ok_or(start)?;
             for k in start..=i {
-                self.slot(k).set(source.next()?).unwrap();
-                self.filled.set(k + 1);
+                let value = source.next().ok_or(k)?;
+                slot(k).set(value).unwrap();
+                filled.set(k + 1);
             }
             if i + 1 < self.len {
-                self.iter.replace(Some(source));
+                iter.replace(Some(source));
             }
         }
-        self.slot(i).get().map(String::as_str)
+        Ok(slot(i).get().unwrap())
     }
 }
 
@@ -266,10 +282,10 @@ impl<I: Iterator<Item = String>> AltStringData for IterStringData<I> {
         if i >= self.len {
             return None;
         }
-        Some(self.read(i).unwrap_or_else(|| {
+        Some(self.read(i).unwrap_or_else(|missing| {
             panic!(
                 "ALTREP iterator ended before element {} of its declared length {}",
-                self.filled.get() + 1,
+                missing + 1,
                 self.len
             )
         }))
@@ -278,19 +294,19 @@ impl<I: Iterator<Item = String>> AltStringData for IterStringData<I> {
 
 impl<I: Iterator<Item = String>> crate::altrep_data::AltrepSerialize for IterStringData<I> {
     fn serialized_state(&self) -> crate::SEXP {
-        let values = (0..self.len)
-            .map(|i| self.read(i))
-            .collect::<Option<Vec<_>>>();
-        values.map_or_else(crate::SEXP::null, crate::IntoR::into_sexp)
+        // A short iterator must decline serialization before allocating R's
+        // destination. Once complete each lookup just lends the cached bytes.
+        if self.len != 0 && self.read(self.len - 1).is_err() {
+            return crate::SEXP::null();
+        }
+        crate::into_r::str_iter_to_strsxp((0..self.len).map(|i| self.read(i).unwrap()))
     }
     fn unserialize(state: crate::SEXP) -> Option<Self> {
         let values = <Vec<String> as crate::TryFromSexp>::try_from_sexp(state).ok()?;
-        let data = Self::new(None, values.len());
-        for (i, s) in values.into_iter().enumerate() {
-            data.slot(i).set(s).unwrap();
-        }
-        data.filled.set(data.len);
-        Some(data)
+        Some(Self {
+            len: values.len(),
+            source: Strings::Complete(values),
+        })
     }
 }
 
