@@ -3246,6 +3246,27 @@ pub fn __mx_optional_external_arg<T: TypedExternal>(
     external_ptr_from_sexp(sexp).map(Some)
 }
 
+/// The handles a generated wrapper borrows for a `Vec<&T>`, `Vec<&mut T>` or
+/// `Vec` of views argument (#2104): an R list, each element converted as by
+/// [`__mx_external_arg`], with every failing element in one error.
+#[doc(hidden)]
+pub fn __mx_external_list_arg<T: TypedExternal>(
+    sexp: SEXP,
+) -> Result<Vec<ExternalPtr<T>>, SexpError> {
+    map_vecsxp_batched(sexp, external_ptr_from_sexp)
+}
+
+/// [`__mx_external_list_arg`] for an `Option` argument: `NULL` is `None`.
+#[doc(hidden)]
+pub fn __mx_optional_external_list_arg<T: TypedExternal>(
+    sexp: SEXP,
+) -> Result<Option<Vec<ExternalPtr<T>>>, SexpError> {
+    if sexp.type_of() == SEXPTYPE::NILSXP {
+        return Ok(None);
+    }
+    __mx_external_list_arg(sexp).map(Some)
+}
+
 /// Convert R EXTPTRSXP to `ExternalPtr<T>`.
 ///
 /// This enables using `ExternalPtr<T>` as parameter types in `#[miniextendr]`

@@ -129,8 +129,8 @@ impl MyData {
 }
 
 #[miniextendr]
-pub fn total(items: Vec<ExternalPtr<MyData>>) -> f64 {
-    items.iter().map(|d| d.borrow().value).sum()
+pub fn total(items: Vec<&MyData>) -> f64 {
+    items.iter().map(|d| d.value).sum()
 }
 ```
 
@@ -395,7 +395,8 @@ sits in a `RefCell<T>`, and the generated code borrows that cell for the whole
 call, through the conversion of its result:
 
 - `&self` methods, `ExternalPtrRef` receivers, `&T` and `ExternalPtrRef`
-  arguments (below) and field reads borrow it shared;
+  arguments (below), alone or as list elements, and field reads borrow it
+  shared;
 - `&mut self` and by-value methods, `ExternalPtrMut` receivers, `&mut T` and
   `ExternalPtrMut` arguments and field writes borrow it exclusively.
 
@@ -441,11 +442,47 @@ the object to another function that does. A trait method's `&Self` /
 `&mut Self` arguments borrow the same way, after the check that rejects their
 aliasing each other or the receiver.
 
+A list of objects is a `Vec` of the same forms: `Vec<&T>`, `Vec<&mut T>`,
+`Vec<ExternalPtrRef<'_, T>>` or `Vec<ExternalPtrMut<'_, T>>`, or an `Option`
+of one (`NULL` is `None`). The wrapper borrows every element for the call and
+hands the body the references:
+
+```rust
+#[miniextendr]
+pub fn reset(items: Vec<&mut Counter>) {
+    for item in items {
+        item.value = 0;
+    }
+}
+```
+
+```r
+reset(list(a, b))     # fine
+reset(list(a, a))     # error of class miniextendr_borrow_conflict, naming element 2
+```
+
+- One object twice in a list taken by `&mut T` / `ExternalPtrMut` is a borrow
+  conflict, and nothing runs. In a shared list it is fine. Take
+  `Vec<ExternalPtr<T>>` for a mutable list that may repeat an object, and
+  borrow one element at a time ("Handles Rust code keeps" below).
+- An object that is in the list and also the receiver or another argument
+  follows the rule for two single arguments: fine when every borrow is shared,
+  a conflict otherwise.
+- Elements that aren't a `T` are reported together, with their positions, in
+  one argument error.
+- The element is written out as one of the four forms: `Vec<Option<&T>>` and
+  nested lists don't compile (`Vec<Option<ExternalPtr<T>>>` takes a list with
+  `NULL`s).
+- `coerce` (below) has no list form. Spell a type alias of an R type out
+  (`Vec<&[i32]>`, not `Vec<&Integers>`), or take `Box<[&T]>`, which always uses
+  the elements' own conversion: the alias's, or a hand-written
+  `TryFromSexpElement for &T`.
+
 A `&T` whose `T` isn't `TypedExternal` fails to compile at the parameter
 (`` `T` is not a type an `ExternalPtr` stores ``). The reference parameters
 the macro converts from R vectors keep their meaning: `&str`, `&[T]` /
 `&mut [T]`, `&i32` / `&f64` / `&u8` / `&RLogical` / `&Rcomplex` (a length-one
-vector's element), dots, and types with a `TryFromSexp` precondition. A
+vector's element), a `Vec` of one of these, dots, and types with a `TryFromSexp` precondition. A
 `'static` lifetime on a borrowed parameter is a compile error: the borrow
 ends with the call.
 

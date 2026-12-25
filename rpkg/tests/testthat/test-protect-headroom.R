@@ -138,6 +138,15 @@ test_that("character, match_arg and external-pointer vectors", {
   )
 })
 
+test_that("lists of borrowed objects", {
+  items <- lapply(seq_len(n), function(i) miniextendr:::ListedEnv$new(1L, "x"))
+  f <- function() NULL
+  expect_identical(fits_headroom(function() miniextendr:::borrowed_list_sum(items, f)), n)
+  expect_identical(fits_headroom(function() miniextendr:::borrowed_list_bump(items, f)), 2L * n)
+  objects <- fits_headroom(function() miniextendr:::borrowed_list_objects(items))
+  expect_length(objects, n)
+})
+
 test_that("list of list newtypes", {
   models <- rep(list(structure(list(a = 1), class = "mx_model")), n)
   expect_identical(

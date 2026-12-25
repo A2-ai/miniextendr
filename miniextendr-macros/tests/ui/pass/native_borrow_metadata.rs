@@ -36,9 +36,14 @@ impl TryFromSexpElement for &User {
     type Inner = i32;
     fn from_inner(_: i32) -> Self { &User }
 }
-// Vec<&User> converts via Vec<i32>; &User itself has no TryFromSexp impl.
+// Box<[&User]> converts via Vec<i32>; &User itself has no TryFromSexp impl.
+// (A Vec<&User> parameter borrows a list of external objects, #2104.)
 #[miniextendr]
-pub fn custom_container(x: Vec<&User>, y: &mut [i32]) -> i32 { i32::try_from(x.len() + y.len()).unwrap() }
+pub fn custom_container(x: Box<[&User]>, y: &mut [i32]) -> i32 { i32::try_from(x.len() + y.len()).unwrap() }
+
+type Integers = [i32];
+#[miniextendr]
+pub fn alias_container(x: Box<[&Integers]>, y: &mut [i32]) -> i32 { i32::try_from(x.len() + y.len()).unwrap() }
 
 // Numeric coercion uses the primitive type's multi-source TryFromSexp impl.
 #[miniextendr]

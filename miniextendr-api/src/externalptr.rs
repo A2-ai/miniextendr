@@ -131,9 +131,11 @@
 //! shared for `&self` methods, `&T` arguments, [`ExternalPtrRef`] receivers
 //! and arguments, and field getters; exclusive for `&mut self` and `self`
 //! methods, `&mut T` arguments, [`ExternalPtrMut`] receivers and arguments,
-//! and field setters. The body gets plain references, which Rust's borrow
+//! and field setters. A `Vec` of these arguments borrows every element of an
+//! R list. The body gets plain references, which Rust's borrow
 //! checker covers from there. A second borrow during the call, from the same
-//! object passed twice with a `&mut T`, or from R code the body calls back
+//! object passed twice with a `&mut T` (or held twice by the list of a
+//! `Vec<&mut T>`), or from R code the body calls back
 //! into (an R function argument, `RCall`) reaching the object again, raises
 //! an R error of class `miniextendr_borrow_conflict` instead of making a
 //! second reference. A borrow taken through a trait view lives in the
@@ -1298,6 +1300,65 @@ pub fn __mx_shared<'a, T: TypedExternal>(view: &'a ExternalPtrRef<'_, T>) -> &'a
 #[inline]
 pub fn __mx_exclusive<'a, T: TypedExternal>(view: &'a mut ExternalPtrMut<'_, T>) -> &'a mut T {
     view
+}
+
+/// Borrow every element of a generated wrapper's list argument shared
+/// (#2104). A conflict names the element's position.
+#[doc(hidden)]
+pub fn __mx_borrow_list<T: TypedExternal>(ptrs: &[ExternalPtr<T>]) -> Vec<ExternalPtrRef<'_, T>> {
+    ptrs.iter()
+        .enumerate()
+        .map(|(index, ptr)| {
+            let guard = ptr.value_cell().value.try_borrow();
+            let guard = guard.unwrap_or_else(|_| element_borrow_conflict::<T>(index));
+            ExternalPtrRef::from_guard(&ptr.sexp, guard)
+        })
+        .collect()
+}
+
+/// Borrow every element of a generated wrapper's list argument exclusively
+/// (#2104). One object twice in the list is a conflict at its second
+/// position.
+#[doc(hidden)]
+pub fn __mx_borrow_mut_list<T: TypedExternal>(
+    ptrs: &mut [ExternalPtr<T>],
+) -> Vec<ExternalPtrMut<'_, T>> {
+    ptrs.iter_mut()
+        .enumerate()
+        .map(|(index, ptr)| {
+            let cell = ptr.value_cell();
+            if cell.value.try_borrow_mut().is_err() {
+                element_borrow_conflict::<T>(index);
+            }
+            // The cell's own borrow also detaches the value's `SliceView`s.
+            ExternalPtrMut::from_guard(&ptr.sexp, cell.borrow_mut())
+        })
+        .collect()
+}
+
+/// The `Vec<&T>` a generated wrapper hands a `Vec<&T>` parameter.
+#[doc(hidden)]
+pub fn __mx_shared_list<'a, T: TypedExternal>(views: &'a [ExternalPtrRef<'_, T>]) -> Vec<&'a T> {
+    views.iter().map(|view| &**view).collect()
+}
+
+/// The `Vec<&mut T>` a generated wrapper hands a `Vec<&mut T>` parameter.
+#[doc(hidden)]
+pub fn __mx_exclusive_list<'a, T: TypedExternal>(
+    views: &'a mut [ExternalPtrMut<'_, T>],
+) -> Vec<&'a mut T> {
+    views.iter_mut().map(|view| &mut **view).collect()
+}
+
+/// [`borrow_conflict`] for the element at 0-based `index` of a list argument.
+#[cold]
+fn element_borrow_conflict<T>(index: usize) -> ! {
+    crate::error!(
+        class = "miniextendr_borrow_conflict",
+        "this `{}` object{} is in use by a call that is still running",
+        core::any::type_name::<T>(),
+        crate::from_r::element_position(index)
+    )
 }
 
 #[cold]

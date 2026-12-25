@@ -112,6 +112,12 @@ or method formals before adding a second layer of defaults in R.
 | no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
+Objects as other arguments: `&T` / `&mut T` borrow one for the call, and
+`Vec<&T>` / `Vec<&mut T>` borrow every element of an R `list()` of them. The
+same object twice where one borrow is mutable raises an error of class
+`miniextendr_borrow_conflict`; take `Vec<ExternalPtr<T>>` and `borrow_mut()`
+one element at a time for a list that may repeat an object.
+
 The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
 with the class system), else a receiver-less `new` returning `Self` or
 `ExternalPtr<Self>`, else the type's one receiver-less method returning bare
