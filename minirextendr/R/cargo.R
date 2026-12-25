@@ -221,7 +221,6 @@ cargo_init <- function(path = ".", name = NULL, edition = "2024", quiet = FALSE)
 #' Wraps `cargo add` to add Rust dependencies to your miniextendr package.
 #' Automatically uses `src/rust/Cargo.toml` in the current R package.
 #'
-#' @param path Path to the R package root, or `"."` to use the current directory.
 #' @param dep Dependency specification. Can be:
 #'   - A crate name: `"serde"`
 #'   - Name with version: `"serde@1.0"` or `"serde@=1.0.38"`
@@ -242,6 +241,7 @@ cargo_init <- function(path = ".", name = NULL, edition = "2024", quiet = FALSE)
 #' @param dry_run Logical. If TRUE, show what would happen without modifying Cargo.toml.
 #' @param offline Logical. If TRUE, run without network access.
 #' @param quiet Logical. If TRUE, suppress cargo output.
+#' @param path Path to the R package root, or `"."` to use the current directory.
 #'
 #' @return Invisibly returns TRUE on success
 #' @export
@@ -278,8 +278,7 @@ cargo_init <- function(path = ".", name = NULL, edition = "2024", quiet = FALSE)
 #' # Dry run to see what would happen
 #' cargo_add("newcrate", dry_run = TRUE)
 #' }
-cargo_add <- function(path = ".",
-                      dep,
+cargo_add <- function(dep,
                       features = NULL,
                       no_default_features = FALSE,
                       optional = FALSE,
@@ -295,7 +294,8 @@ cargo_add <- function(path = ".",
                       target = NULL,
                       dry_run = FALSE,
                       offline = FALSE,
-                      quiet = FALSE) {
+                      quiet = FALSE,
+                      path = ".") {
   with_project(path)
   # Input validation
   validate_non_empty_char(dep, "dep")
@@ -406,13 +406,13 @@ cargo_add <- function(path = ".",
 #'
 #' Wraps `cargo remove` to remove Rust dependencies from your miniextendr package.
 #'
-#' @param path Path to the R package root, or `"."` to use the current directory.
 #' @param dep Dependency name(s) to remove. Can be a character vector.
 #' @param dev Logical. If TRUE, remove from dev-dependencies.
 #' @param build Logical. If TRUE, remove from build-dependencies.
 #' @param target Character. Remove from specific target platform dependencies.
 #' @param dry_run Logical. If TRUE, don't actually modify Cargo.toml.
 #' @param quiet Logical. If TRUE, suppress cargo output.
+#' @param path Path to the R package root, or `"."` to use the current directory.
 #'
 #' @return Invisibly returns TRUE on success
 #' @export
@@ -428,13 +428,13 @@ cargo_add <- function(path = ".",
 #' # Remove multiple
 #' cargo_rm(c("serde", "serde_json"))
 #' }
-cargo_rm <- function(path = ".",
-                     dep,
+cargo_rm <- function(dep,
                      dev = FALSE,
                      build = FALSE,
                      target = NULL,
                      dry_run = FALSE,
-                     quiet = FALSE) {
+                     quiet = FALSE,
+                     path = ".") {
   with_project(path)
   check_rust()
   manifest_path <- cargo_toml_path()
@@ -479,11 +479,11 @@ cargo_rm <- function(path = ".",
 #'
 #' Wraps `cargo update` to update dependencies.
 #'
-#' @param path Path to the R package root, or `"."` to use the current directory.
 #' @param dep Optional. Specific package(s) to update. If NULL, updates all.
 #' @param precise Character. Update to exactly this version (use with single dep).
 #' @param dry_run Logical. If TRUE, don't actually update.
 #' @param quiet Logical. If TRUE, suppress cargo output.
+#' @param path Path to the R package root, or `"."` to use the current directory.
 #'
 #' @return Invisibly returns TRUE on success
 #' @export
@@ -499,11 +499,11 @@ cargo_rm <- function(path = ".",
 #' # Update to specific version
 #' cargo_update("serde", precise = "1.0.193")
 #' }
-cargo_update <- function(path = ".",
-                         dep = NULL,
+cargo_update <- function(dep = NULL,
                          precise = NULL,
                          dry_run = FALSE,
-                         quiet = FALSE) {
+                         quiet = FALSE,
+                         path = ".") {
   with_project(path)
   check_rust()
   manifest_path <- cargo_toml_path()

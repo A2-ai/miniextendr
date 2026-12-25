@@ -298,7 +298,8 @@ Thin wrappers around `cargo` that target the package's `src/rust/` directory:
 | `cargo_search("regex")` | `cargo search regex` |
 | `cargo_update()` | `cargo update` |
 
-All accept `path` (default `"."`) and `...` for extra arguments.
+All but `cargo_search()` accept `path` (default `"."`). `cargo_add()`, `cargo_rm()` and
+`cargo_update()` take the crate first and `path` last: `cargo_add("serde", path = "mypkg")`.
 
 **Note:** `cargo_fmt("--check")` may report formatting diffs in vendored crates.
 This is expected. Vendored code isn't subject to local formatting rules.

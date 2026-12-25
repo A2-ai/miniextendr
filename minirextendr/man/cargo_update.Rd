@@ -5,16 +5,14 @@
 \title{Update dependencies in Cargo.lock}
 \usage{
 cargo_update(
-  path = ".",
   dep = NULL,
   precise = NULL,
   dry_run = FALSE,
-  quiet = FALSE
+  quiet = FALSE,
+  path = "."
 )
 }
 \arguments{
-\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
-
 \item{dep}{Optional. Specific package(s) to update. If NULL, updates all.}
 
 \item{precise}{Character. Update to exactly this version (use with single dep).}
@@ -22,6 +20,8 @@ cargo_update(
 \item{dry_run}{Logical. If TRUE, don't actually update.}
 
 \item{quiet}{Logical. If TRUE, suppress cargo output.}
+
+\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
 }
 \value{
 Invisibly returns TRUE on success
