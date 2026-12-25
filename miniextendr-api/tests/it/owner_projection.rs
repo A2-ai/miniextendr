@@ -190,3 +190,44 @@ fn a_failed_detach_does_not_grant_the_edit_or_lose_later_subscribers() {
         }
     });
 }
+
+#[test]
+fn summaries_borrow_once_then_defer_to_writes_without_rereading_the_owner() {
+    use miniextendr_api::{
+        SexpExt,
+        altrep_traits::{SORTED_INCR, UNKNOWN_SORTEDNESS},
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        type View = SliceView<Owner, i32>;
+        let owner = owner();
+        owner.borrow_mut().numbers = (1..=2048).collect();
+        let x = OwnedProtect::new(owner.slice_view(counted).into_sexp());
+        let visits = owner.borrow().visits.get();
+        for (f, expected) in [
+            (<View as AltInteger>::sum as fn(_, _) -> _, 2_098_176),
+            (<View as AltInteger>::min, 1),
+            (<View as AltInteger>::max, 2048),
+        ] {
+            let value = OwnedProtect::new(f(x.get(), false));
+            assert_eq!(value.get().as_slice::<i32>(), [expected]);
+        }
+        assert_eq!(<View as AltInteger>::no_na(x.get()), 1);
+        assert_eq!(<View as AltInteger>::is_sorted(x.get()), SORTED_INCR);
+        assert_eq!(owner.borrow().visits.get() - visits, 5);
+        assert!(View::dataptr_or_null(x.get()).is_null());
+
+        let alias = OwnedProtect::new(sys::Rf_duplicate(x.get()));
+        let ptr = View::dataptr(x.get(), true).cast::<i32>();
+        let visits = owner.borrow().visits.get();
+        ptr.write(i32::MIN);
+        assert_eq!(<View as AltInteger>::no_na(x.get()), 0);
+        assert_eq!(<View as AltInteger>::is_sorted(x.get()), UNKNOWN_SORTEDNESS);
+        assert!(<View as AltInteger>::sum(x.get(), true).is_null_ptr());
+        assert!(<View as AltInteger>::min(x.get(), false).is_null_ptr());
+        assert!(<View as AltInteger>::max(x.get(), false).is_null_ptr());
+        assert_eq!(owner.borrow().visits.get(), visits);
+        assert_eq!(<View as AltInteger>::elt(x.get(), 0), i32::MIN);
+        assert_eq!(<View as AltInteger>::no_na(alias.get()), 1);
+        assert_eq!(<View as AltInteger>::is_sorted(alias.get()), SORTED_INCR);
+    });
+}

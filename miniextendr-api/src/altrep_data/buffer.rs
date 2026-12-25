@@ -145,6 +145,7 @@ where
 macro_rules! native_buffer {
     ($element:ty, $storage:ty, $family:ident) => {
         impl super::$family for AltrepBuffer<$element> {
+            numeric_summaries!($family, (s => s.values.iter().copied()));
             fn elt(&self, i: usize) -> $storage {
                 self.values[i]
             }

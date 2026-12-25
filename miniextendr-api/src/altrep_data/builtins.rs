@@ -142,11 +142,7 @@ macro_rules! impl_serialize {
 // family across all slice-like containers by writing every method body against
 // the deref'd `&[$elem]` slice.
 //
-// `[T; N]` arrays are intentionally NOT routed through these macros: they need
-// `impl<const N: usize>` (not expressible via `$ty:ty`) and they deliberately
-// omit `sum`/`min`/`max` (falling back to R's defaults). `Range<T>` is lazy and
-// has its own arithmetic-sequence bodies. The string families have per-type
-// `elt`/`no_na` differences and stay hand-written.
+// Arrays have const-generic impls below. Ranges keep their O(1) formulae.
 
 /// `AltIntegerData` for any container that derefs to `[i32]`.
 ///
@@ -174,134 +170,11 @@ macro_rules! impl_altinteger_slice {
                 actual_len
             }
 
-            fn no_na(&self) -> Option<bool> {
-                let s: &[i32] = self;
-                Some(!s.iter().any(IsNA::is_na))
-            }
-
-            fn sum(&self, na_rm: bool) -> Option<i64> {
-                let s: &[i32] = self;
-                let mut sum: i64 = 0;
-                for &x in s.iter() {
-                    if x.is_na() {
-                        if !na_rm {
-                            return None; // NA propagates
-                        }
-                    } else {
-                        sum += x as i64;
-                    }
-                }
-                Some(sum)
-            }
-
-            fn min(&self, na_rm: bool) -> Option<i32> {
-                let s: &[i32] = self;
-                let mut min = i32::MAX;
-                let mut found = false;
-                for &x in s.iter() {
-                    if x.is_na() {
-                        if !na_rm {
-                            return None;
-                        }
-                    } else {
-                        found = true;
-                        min = min.min(x);
-                    }
-                }
-                if found { Some(min) } else { None }
-            }
-
-            fn max(&self, na_rm: bool) -> Option<i32> {
-                let s: &[i32] = self;
-                let mut max = i32::MIN + 1; // i32::MIN is the NA sentinel
-                let mut found = false;
-                for &x in s.iter() {
-                    if x.is_na() {
-                        if !na_rm {
-                            return None;
-                        }
-                    } else {
-                        found = true;
-                        max = max.max(x);
-                    }
-                }
-                if found { Some(max) } else { None }
-            }
+            numeric_summaries!(AltIntegerData, (s => s.iter().copied()));
         }
     };
 }
 
-// region: double NA/NaN summaries shared by the slice-backed AltRealData impls
-
-/// `no_na` for a double slice: `true` only when no element is `NA` **or** `NaN`.
-///
-/// This is R's `ISNAN` test, not `R_IsNA`: `anyNA()` returns `FALSE` as soon as
-/// `REAL_NO_NA()` reports true (its own scan tests `ISNAN`, so
-/// `anyNA(c(1, NaN))` is `TRUE`), and `sort()` uses the same hint to skip its
-/// NA handling, which drops NaN too.
-fn real_slice_no_na(s: &[f64]) -> bool {
-    !s.iter().any(|x| x.is_nan())
-}
-
-/// `sum` for a double slice, following R's `rsum`.
-///
-/// With `na_rm`, every `NA` and `NaN` is skipped (`ISNAN`). Without it, the
-/// result is the first element that is R's NA (`R_IsNA`, so a computed NA such
-/// as `NA_real_ * 1` counts), else `NaN` if any element is another NaN. R leaves
-/// the NA-vs-NaN outcome of a sum unspecified; letting NA win matches `min` and
-/// `max`.
-fn real_slice_sum(s: &[f64], na_rm: bool) -> f64 {
-    let mut sum = 0.0;
-    let mut nan = false;
-    for &x in s {
-        if x.is_nan() {
-            if na_rm {
-                continue;
-            }
-            if x.is_na() {
-                return x;
-            }
-            nan = true;
-        } else {
-            sum += x;
-        }
-    }
-    if nan { f64::NAN } else { sum }
-}
-
-/// `min` / `max` for a double slice, following R's `rmin` / `rmax`.
-///
-/// Missing values are handled as in [`real_slice_sum`]: skipped with `na_rm`,
-/// otherwise an NA (`R_IsNA`) wins over a NaN ("any NA trumps all NaNs" in
-/// R's source) and is returned as is, bits included, as R's loop does. `None`
-/// when nothing is left to compare (R then computes the `Inf` / `-Inf` result
-/// and its warning itself).
-fn real_slice_extreme(s: &[f64], na_rm: bool, pick: fn(f64, f64) -> f64) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    let mut nan = false;
-    for &x in s {
-        if x.is_nan() {
-            if na_rm {
-                continue;
-            }
-            if x.is_na() {
-                return Some(x);
-            }
-            nan = true;
-        } else {
-            best = Some(best.map_or(x, |b| pick(b, x)));
-        }
-    }
-    if nan { Some(f64::NAN) } else { best }
-}
-
-// endregion
-
-/// `AltRealData` for any container that derefs to `[f64]`.
-///
-/// Distinguishes R's `NA_real_` from a regular IEEE NaN where R does: `sum`,
-/// `min` and `max` return NA for an NA element and NaN for a NaN element, while
-/// `no_na` treats both as missing (see [`real_slice_no_na`]).
 macro_rules! impl_altreal_slice {
     ($ty:ty) => {
         impl AltRealData for $ty {
@@ -324,21 +197,7 @@ macro_rules! impl_altreal_slice {
                 actual_len
             }
 
-            fn no_na(&self) -> Option<bool> {
-                Some(real_slice_no_na(self))
-            }
-
-            fn sum(&self, na_rm: bool) -> Option<f64> {
-                Some(real_slice_sum(self, na_rm))
-            }
-
-            fn min(&self, na_rm: bool) -> Option<f64> {
-                real_slice_extreme(self, na_rm, f64::min)
-            }
-
-            fn max(&self, na_rm: bool) -> Option<f64> {
-                real_slice_extreme(self, na_rm, f64::max)
-            }
+            numeric_summaries!(AltRealData, (s => s.iter().copied()));
         }
     };
 }
@@ -1008,9 +867,7 @@ impl<const N: usize> AltIntegerData for [i32; N] {
         super::fill_region(start, len, N, buf, |i| self[i])
     }
 
-    fn no_na(&self) -> Option<bool> {
-        Some(!self.iter().any(IsNA::is_na))
-    }
+    numeric_summaries!(AltIntegerData, (s => s.iter().copied()));
 }
 
 impl_len_array!(f64);
@@ -1028,9 +885,7 @@ impl<const N: usize> AltRealData for [f64; N] {
         super::fill_region(start, len, N, buf, |i| self[i])
     }
 
-    fn no_na(&self) -> Option<bool> {
-        Some(real_slice_no_na(self))
-    }
+    numeric_summaries!(AltRealData, (s => s.iter().copied()));
 }
 
 impl_len_array!(bool);
