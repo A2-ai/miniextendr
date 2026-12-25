@@ -219,6 +219,9 @@ impl PivotedQr {
             return Ok(c);
         }
         let reflectors_int = blas_int("k", self.tau.len())?;
+        // LAPACK before 3.12.1 (R 4.4 has one) sets each reflector's diagonal
+        // element to 1 while it applies it. Another thread may read `self`.
+        let mut reflectors = self.factors[..self.m * self.tau.len()].to_vec();
         let trans = if transpose { c"T" } else { c"N" };
         with_workspace(
             "DORMQR",
@@ -226,11 +229,11 @@ impl PivotedQr {
             |_| LinalgError::InvalidOutput { routine: "DORMQR" },
             |work, lwork| {
                 let mut info = 0;
-                // SAFETY: all dimensions are positive and fit c_int; factors
-                // holds the reflectors with lda = m and tau their factors, c
-                // is m x columns with ldc = m, and work holds lwork doubles,
-                // or one for the query. The flags are valid and have one
-                // hidden length each.
+                // SAFETY: all dimensions are positive and fit c_int; the
+                // private copy of the reflectors has lda = m and tau holds
+                // their factors, c is m x columns with ldc = m, and work
+                // holds lwork doubles, or one for the query. The flags are
+                // valid and have one hidden length each.
                 unsafe {
                     sys::dormqr_(
                         c"L".as_ptr(),
@@ -238,7 +241,7 @@ impl PivotedQr {
                         &m_int,
                         &columns_int,
                         &reflectors_int,
-                        self.factors.as_ptr(),
+                        reflectors.as_mut_ptr(),
                         &m_int,
                         self.tau.as_ptr(),
                         c.as_mut_ptr(),
