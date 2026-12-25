@@ -226,3 +226,17 @@ test_that("blas_cholesky refuses what chol() refuses", {
   expect_error(blas_cholesky_inverse(2L, matrix(0, 2, 2), TRUE), "pivot \\[1,1\\]")
   expect_identical(blas_cholesky(0L, double(), TRUE), double())
 })
+
+test_that("blas_triangular_solve matches backsolve() and forwardsolve()", {
+  skip_if_missing_feature("blas-lapack")
+  a <- matrix(c(2, 3, -1, 5, 4, 7, -2, 6, 8), 3)
+  for (transpose in c(FALSE, TRUE)) {
+    x <- matrix(blas_triangular_solve(3L, 4L, a, B, TRUE, transpose), 3)
+    expect_equal(x, backsolve(a, B, transpose = transpose), tolerance = 1e-13)
+    x <- matrix(blas_triangular_solve(3L, 4L, a, B, FALSE, transpose), 3)
+    expect_equal(x, forwardsolve(a, B, transpose = transpose), tolerance = 1e-13)
+  }
+  diag(a)[2] <- 0
+  expect_error(blas_triangular_solve(3L, 4L, a, B, TRUE, FALSE), "pivot \\[2,2\\] is zero")
+  expect_error(backsolve(a, B), "First zero in diagonal \\[2\\]")
+})

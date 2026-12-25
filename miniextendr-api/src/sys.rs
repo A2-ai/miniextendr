@@ -2096,6 +2096,42 @@ unsafe extern "C-unwind" {
         trans_len: FC_LEN_T,
     );
 
+    /// Triangular solve with several right-hand sides, `op(A) X = alpha B` or
+    /// `X op(A) = alpha B`: `F77_NAME(dtrsm)` from `R_ext/BLAS.h` (the
+    /// routine behind `base::backsolve()`).
+    ///
+    /// `side` puts `A` on the left (`L`, `A` is `m x m`) or the right (`R`,
+    /// `n x n`). `uplo` names the triangle of `a` that is read, `transa`
+    /// selects `A` (`N`) or `A'` (`T`, `C`), and with `diag = U` the diagonal
+    /// is taken as ones and not read. `b` is `ldb x n` with
+    /// `ldb >= max(1, m)` and is overwritten with `X`. A zero on the diagonal
+    /// is not reported: it divides.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the four hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dtrsm_(
+        side: *const ::std::os::raw::c_char,
+        uplo: *const ::std::os::raw::c_char,
+        transa: *const ::std::os::raw::c_char,
+        diag: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        side_len: FC_LEN_T,
+        uplo_len: FC_LEN_T,
+        transa_len: FC_LEN_T,
+        diag_len: FC_LEN_T,
+    );
+
     /// Solve `A X = B` for a general square `A` by LU factorisation with
     /// partial pivoting: `F77_NAME(dgesv)` from `R_ext/Lapack.h` (the
     /// routine behind `base::solve()`).
@@ -2307,6 +2343,37 @@ unsafe extern "C-unwind" {
         lda: *const ::std::os::raw::c_int,
         info: *mut ::std::os::raw::c_int,
         uplo_len: FC_LEN_T,
+    );
+
+    /// Triangular solve `op(A) X = B` that looks for a zero on the diagonal
+    /// first: `F77_NAME(dtrtrs)` from `R_ext/Lapack.h`.
+    ///
+    /// The flags are those of [`dtrsm_`] with `A` on the left. `a` is
+    /// `lda x n` with `lda >= max(1, n)`; `b` is `ldb x nrhs` with
+    /// `ldb >= max(1, n)` and is overwritten with `X`. A positive `info = i`
+    /// means that `A(i, i)` is exactly zero and `b` was left alone.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the three hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dtrtrs_(
+        uplo: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        diag: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        nrhs: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+        diag_len: FC_LEN_T,
     );
 
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.

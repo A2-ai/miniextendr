@@ -104,8 +104,8 @@ pub enum LinalgError {
         /// The buffer's length.
         actual: usize,
     },
-    /// The diagonal element `(index, index)` of a triangular factor is
-    /// exactly zero: the matrix is singular and nothing was computed.
+    /// The diagonal element `(index, index)` of a triangular matrix or factor
+    /// is exactly zero: the matrix is singular and nothing was computed.
     Singular {
         /// 1-based index of the zero pivot.
         index: usize,
@@ -171,7 +171,7 @@ impl fmt::Display for LinalgError {
             ),
             Self::Singular { index } => write!(
                 f,
-                "matrix is exactly singular: pivot [{index},{index}] of its triangular factor is zero"
+                "matrix is exactly singular: the pivot [{index},{index}] is zero"
             ),
             Self::ComputationallySingular { rcond } => write!(
                 f,
@@ -585,6 +585,72 @@ fn factored_rcond(order: &c_int, a: &[f64], lu: &[f64], norm: Norm) -> Result<f6
     } else {
         Err(invalid)
     }
+}
+
+/// Solve `A X = B`, or `A' X = B` with `transpose`, for a triangular `A`
+/// through R's LAPACK (`dtrtrs`), as `base::backsolve()` and
+/// `base::forwardsolve()` do.
+///
+/// `a` is `A`, `n x n`, of which only the `triangle` is read, and `b` is `B`,
+/// `n x nrhs`, both column-major; the result is `X`, `n x nrhs`,
+/// column-major. Neither input is modified. `backsolve()` reads
+/// [`Triangle::Upper`] by default and `forwardsolve()` [`Triangle::Lower`].
+///
+/// With `n = 0` or `nrhs = 0` the result is empty, `A` is not inspected and
+/// LAPACK is not called. NaN and infinite values are not looked for: they
+/// pass into the result, but a BLAS may skip a term whose multiplier is zero.
+///
+/// # Errors
+///
+/// [`LinalgError::Singular`] when `A` has a zero on its diagonal, and
+/// [`LinalgError::DimensionTooLarge`], [`LinalgError::SizeOverflow`] or
+/// [`LinalgError::LengthMismatch`] for dimensions that do not fit R's LAPACK
+/// or the buffers.
+///
+/// # Panics
+///
+/// Off R's main thread (through the checked [`sys::dtrtrs_`]).
+#[doc(alias = "backsolve")]
+#[doc(alias = "forwardsolve")]
+pub fn triangular_solve(
+    n: usize,
+    nrhs: usize,
+    a: &[f64],
+    b: &[f64],
+    triangle: Triangle,
+    transpose: bool,
+) -> Result<Vec<f64>, LinalgError> {
+    let (n_int, nrhs_int) = (blas_int("n", n)?, blas_int("nrhs", nrhs)?);
+    check_len("a", n, n, a)?;
+    check_len("b", n, nrhs, b)?;
+    if n == 0 || nrhs == 0 {
+        return Ok(Vec::new());
+    }
+    let trans = if transpose { c"T" } else { c"N" };
+    let mut x = b.to_vec();
+    let mut info: c_int = 0;
+    // SAFETY: n and nrhs are positive and fit c_int; a is n x n with lda = n
+    // and x a fresh n x nrhs buffer with ldb = n (lengths checked above).
+    // The flags are valid and have one hidden length each.
+    unsafe {
+        sys::dtrtrs_(
+            triangle.flag().as_ptr(),
+            trans.as_ptr(),
+            c"N".as_ptr(),
+            &n_int,
+            &nrhs_int,
+            a.as_ptr(),
+            &n_int,
+            x.as_mut_ptr(),
+            &n_int,
+            &mut info,
+            1,
+            1,
+            1,
+        );
+    }
+    check_info("DTRTRS", info, |index| LinalgError::Singular { index })?;
+    Ok(x)
 }
 
 /// Owned result of [`symmetric_eigen`].

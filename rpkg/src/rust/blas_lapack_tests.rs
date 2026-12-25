@@ -12,7 +12,7 @@
 
 use miniextendr_api::linalg::{
     Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod, matrix_product,
-    reciprocal_condition, solve, tcrossprod,
+    reciprocal_condition, solve, tcrossprod, triangular_solve,
 };
 use miniextendr_api::miniextendr;
 use miniextendr_api::sys::{dgemm_, dgesv_};
@@ -147,6 +147,29 @@ pub fn blas_cholesky_solve(
 #[miniextendr]
 pub fn blas_cholesky_inverse(n: i32, factor: &[f64], upper: bool) -> Result<Vec<f64>, String> {
     cholesky_inverse(dim("n", n)?, factor, triangle(upper)).map_err(|e| e.to_string())
+}
+
+/// The solution of a triangular system through `linalg::triangular_solve`
+/// (DTRTRS).
+/// @param n Integer: order of `A`.
+/// @param nrhs Integer: columns of `B` (right-hand sides).
+/// @param a Double vector: `A`, column-major, of which one triangle is read.
+/// @param b Double vector: `B`, column-major.
+/// @param upper Logical scalar: read the upper triangle, as `backsolve()`
+///   does, else the lower one, as `forwardsolve()` does.
+/// @param transpose Logical scalar: solve `A' X = B`.
+/// @return Double vector: `X`, column-major, length `n * nrhs`.
+#[miniextendr]
+pub fn blas_triangular_solve(
+    n: i32,
+    nrhs: i32,
+    a: &[f64],
+    b: &[f64],
+    upper: bool,
+    transpose: bool,
+) -> Result<Vec<f64>, String> {
+    let (n, nrhs) = (dim("n", n)?, dim("nrhs", nrhs)?);
+    triangular_solve(n, nrhs, a, b, triangle(upper), transpose).map_err(|e| e.to_string())
 }
 
 /// Raw `dgemm_`: `alpha * op(A) * op(B) + beta * C`, with every argument

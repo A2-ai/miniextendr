@@ -23,10 +23,12 @@ mod r_test_utils;
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::linalg::{
     LinalgError, Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
-    matrix_product, reciprocal_condition, solve, symmetric_eigen, tcrossprod,
+    matrix_product, reciprocal_condition, solve, symmetric_eigen, tcrossprod, triangular_solve,
 };
 use miniextendr_api::r_str;
-use miniextendr_api::sys::{dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dpotrf_, dsyev_, dsyrk_};
+use miniextendr_api::sys::{
+    dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dpotrf_, dsyev_, dsyrk_, dtrsm_, dtrtrs_,
+};
 use std::os::raw::{c_char, c_int};
 
 const TRIANGLES: [Triangle; 2] = [Triangle::Upper, Triangle::Lower];
@@ -56,6 +58,9 @@ fn blas_lapack_suite() {
         dgecon_from_dgetrf_factors();
         reciprocal_condition_matches_r();
         reciprocal_condition_edge_cases();
+        dtrsm_and_dtrtrs_all_flags();
+        triangular_solve_matches_r();
+        triangular_solve_edge_cases();
         dpotrf_leaves_the_other_triangle_alone();
         cholesky_matches_r();
         cholesky_solve_and_inverse_match_r();
@@ -820,6 +825,161 @@ fn reciprocal_condition_edge_cases() {
         reciprocal_condition(usize::MAX, &[], Norm::One),
         Err(LinalgError::DimensionTooLarge { what: "n", .. })
     ));
+}
+
+// endregion
+
+// region: triangular solves
+
+/// The matrix `op(A)` that DTRSM and DTRTRS see for the given flags.
+fn seen_by_flags(n: usize, a: &[f64], upper: bool, transpose_a: bool, unit: bool) -> Vec<f64> {
+    let mut seen = a.to_vec();
+    for j in 0..n {
+        for i in 0..n {
+            let at = i + j * n;
+            if (upper && i > j) || (!upper && i < j) {
+                seen[at] = 0.0;
+            } else if unit && i == j {
+                seen[at] = 1.0;
+            }
+        }
+    }
+    if transpose_a {
+        transpose(&seen, n, n)
+    } else {
+        seen
+    }
+}
+
+fn dtrsm_and_dtrtrs_all_flags() {
+    // A 3 x 3 matrix with nothing zero, so a wrong triangle shows. The
+    // right-hand side is 3 x 4 for A on the left and 4 x 3 on the right.
+    let a = [2.0, 3.0, -1.0, 5.0, 4.0, 7.0, -2.0, 6.0, 8.0];
+    let b = r_reals(".mx_B"); // 3 x 4
+    for uplo in [c"U", c"L"] {
+        for trans in [c"N", c"T", c"C"] {
+            for diag in [c"N", c"U"] {
+                let op = seen_by_flags(3, &a, uplo == c"U", trans != c"N", diag == c"U");
+                for (side, m, n) in [(c"L", 3, 4), (c"R", 4, 3)] {
+                    let mut x = b.clone();
+                    // SAFETY: a is 3 x 3 with lda = 3 and x is m x n with
+                    // ldb = m, where the side's dimension is 3.
+                    unsafe {
+                        dtrsm_(
+                            side.as_ptr(),
+                            uplo.as_ptr(),
+                            trans.as_ptr(),
+                            diag.as_ptr(),
+                            &to_c_int(m),
+                            &to_c_int(n),
+                            &2.0,
+                            a.as_ptr(),
+                            &3,
+                            x.as_mut_ptr(),
+                            &to_c_int(m),
+                            1,
+                            1,
+                            1,
+                            1,
+                        );
+                    }
+                    let back = if side == c"L" {
+                        matrix_product(m, n, 3, &op, &x)
+                    } else {
+                        matrix_product(m, n, 3, &x, &op)
+                    };
+                    let want: Vec<f64> = b.iter().map(|v| 2.0 * v).collect();
+                    assert_close(&back.unwrap(), &want, 1e-12);
+                }
+
+                let (mut x, mut info) = (b.clone(), -99);
+                // SAFETY: a is 3 x 3 and x 3 x 4, both with leading
+                // dimension 3.
+                unsafe {
+                    dtrtrs_(
+                        uplo.as_ptr(),
+                        trans.as_ptr(),
+                        diag.as_ptr(),
+                        &3,
+                        &4,
+                        a.as_ptr(),
+                        &3,
+                        x.as_mut_ptr(),
+                        &3,
+                        &mut info,
+                        1,
+                        1,
+                        1,
+                    );
+                }
+                assert_eq!(info, 0);
+                assert_close(&matrix_product(3, 4, 3, &op, &x).unwrap(), &b, 1e-12);
+            }
+        }
+    }
+}
+
+fn triangular_solve_matches_r() {
+    let a = r_reals(".mx_P"); // full, so both triangles hold numbers
+    let b = r_reals(".mx_R"); // 4 x 3
+    let (a_before, b_before) = (a.clone(), b.clone());
+    for (triangle, upper) in [(Triangle::Upper, true), (Triangle::Lower, false)] {
+        for transpose in [false, true] {
+            let x = triangular_solve(4, 3, &a, &b, triangle, transpose).unwrap();
+            let [r_upper, r_transpose] =
+                [upper, transpose].map(|x| if x { "TRUE" } else { "FALSE" });
+            let want = r_reals(&format!(
+                "backsolve(.mx_P, .mx_R, upper.tri = {r_upper}, transpose = {r_transpose})"
+            ));
+            assert_close(&x, &want, 1e-13);
+            let op = seen_by_flags(4, &a, upper, transpose, false);
+            assert_close(&matrix_product(4, 3, 4, &op, &x).unwrap(), &b, 1e-13);
+        }
+    }
+    assert_eq!((a, b), (a_before, b_before), "inputs unchanged");
+}
+
+fn triangular_solve_edge_cases() {
+    for triangle in TRIANGLES {
+        for transpose in [false, true] {
+            let solve = |n, nrhs, a: &[f64], b: &[f64]| {
+                triangular_solve(n, nrhs, a, b, triangle, transpose)
+            };
+            assert_eq!(solve(0, 3, &[], &[]), Ok(vec![]));
+            assert_eq!(solve(2, 0, &[0.0; 4], &[]), Ok(vec![]));
+            assert_eq!(solve(1, 2, &[4.0], &[2.0, -8.0]), Ok(vec![0.5, -2.0]));
+            // Every zero on the diagonal counts, the first is reported.
+            assert_eq!(
+                solve(
+                    3,
+                    1,
+                    &[1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0],
+                    &[1.0; 3]
+                ),
+                Err(LinalgError::Singular { index: 2 })
+            );
+            let x = solve(2, 1, &[1.0, 0.0, 0.0, 2.0], &[f64::NAN, 1.0]).unwrap();
+            assert!(x[0].is_nan(), "{x:?}");
+            assert!(matches!(
+                solve(2, 1, &[0.0; 3], &[0.0; 2]),
+                Err(LinalgError::LengthMismatch { what: "a", .. })
+            ));
+            assert!(matches!(
+                solve(2, 1, &[1.0; 4], &[0.0; 4]),
+                Err(LinalgError::LengthMismatch { what: "b", .. })
+            ));
+            assert!(matches!(
+                solve(0, usize::MAX, &[], &[]),
+                Err(LinalgError::DimensionTooLarge { what: "nrhs", .. })
+            ));
+        }
+    }
+    let msg = r_str!(
+        "tryCatch(backsolve(diag(c(1, 0)), c(1, 1)), error = function(e) conditionMessage(e))"
+    )
+    .expect("R backsolve()");
+    let msg = String::try_from_sexp(msg).unwrap();
+    assert!(msg.contains("First zero in diagonal [2]"), "R said: {msg}");
 }
 
 // endregion
