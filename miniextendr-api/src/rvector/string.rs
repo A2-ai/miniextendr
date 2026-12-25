@@ -31,6 +31,7 @@ use crate::{IntoR, OwnedProtect, SEXP, SEXPTYPE, SexpError, SexpExt, SexpNaError
 /// ```compile_fail,E0515
 /// fn escape(s: miniextendr_api::RString) -> &'static str { &s }
 /// ```
+#[derive(Clone)]
 pub struct RString {
     // The decoder's internal lifetime is erased. A borrowed view points only
     // into the immutable CHARSXP kept alive by `root`, never a translation
@@ -78,17 +79,6 @@ impl RString {
     /// is an element, not a length-one character vector; use `IntoR` for that.
     pub fn as_charsxp(&self) -> SEXP {
         self.root.get()
-    }
-}
-
-impl Clone for RString {
-    fn clone(&self) -> Self {
-        // SAFETY: the source root is live and confined to R's thread.
-        let root = unsafe { PoolRoot::new(self.as_charsxp()) };
-        Self {
-            text: self.text.clone(),
-            root,
-        }
     }
 }
 
