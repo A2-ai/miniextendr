@@ -9,7 +9,7 @@ Enable with `features = ["jiff"]`. Bundles the IANA timezone database (`tzdb-bun
 | `jiff::Timestamp` | `POSIXct` (UTC) | Nanosecond precision |
 | `jiff::Zoned` | `POSIXct` + `tzone` attr | IANA name round-tripped |
 | `jiff::civil::Date` | `Date` | Days since 1970-01-01 |
-| `jiff::SignedDuration` | `difftime` (secs) | Signed, nanosecond precision |
+| `jiff::SignedDuration` | `difftime` | Read in its `units`, returned in seconds; signed, nanosecond precision |
 | `jiff::Span` | `ExternalPtr` | Via `RSpan` adapter trait |
 | `jiff::civil::DateTime` | `ExternalPtr` | Via `RDateTime` adapter trait |
 | `jiff::civil::Time` | `ExternalPtr` | Via `RTime` adapter trait |
@@ -18,8 +18,11 @@ All scalar types support `Option<T>`, `Vec<T>`, and `Vec<Option<T>>` variants.
 An R `NA` is refused by `T` and `Vec<T>` and is `None` in the optional forms
 (so is `NULL` for `Option<T>`). `None` returns as `NA`.
 
-`SignedDuration` reads a `difftime` as seconds without looking at its `units`
-attribute, so convert first: `units(x) <- "secs"`.
+`SignedDuration` reads a `difftime` in the unit its `units` attribute names:
+`"secs"`, `"mins"`, `"hours"`, `"days"` or `"weeks"`. So `as.difftime(5, units =
+"mins")` is 300 seconds. Any other value of the attribute is an error, and a
+double without the attribute is a number of seconds. The value is rounded to the
+nearest nanosecond. A duration always returns to R in seconds.
 
 ## Timezone policy
 

@@ -346,7 +346,7 @@ so the rows read back:
 | `jiff::Timestamp`, `time::OffsetDateTime` | `POSIXct`, `tzone = "UTC"` |
 | `jiff::Zoned` | `POSIXct`, `tzone` of the first non-missing value |
 | `jiff::civil::Date`, `time::Date` | `Date` |
-| `jiff::SignedDuration` | `difftime` in seconds |
+| `jiff::SignedDuration` | `difftime` in seconds; read in the unit its `units` names |
 
 R stores one display zone per `POSIXct` vector. In a `jiff::Zoned` column,
 the first non-missing value sets the display zone. All instants survive a

@@ -169,6 +169,12 @@ cached_symbol!(
 );
 
 cached_symbol!(
+    /// Cached `units` symbol (the unit of a `difftime`).
+    #[cfg(feature = "jiff")]
+    pub(crate) fn units_symbol() = c"units"
+);
+
+cached_symbol!(
     /// Cached `__rust_condition__` symbol — the marker attribute on tagged
     /// panic-transport SEXPs. Wrapper code asserts this is `TRUE` in addition
     /// to the class check before re-raising via `.miniextendr_raise_condition`.

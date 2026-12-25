@@ -924,7 +924,7 @@ Many additional types are available via Cargo features:
 | `num-bigint` | `BigInt`, `BigUint` |
 | `rust_decimal` | `Decimal` |
 | `uuid` | `Uuid` |
-| `time` | `Date`, `Time`, `OffsetDateTime` |
+| `time` | `Date`, `OffsetDateTime` |
 | `ndarray` | `Array1`, `Array2`, etc. |
 | `nalgebra` | `Matrix`, `Vector`, etc. |
 | `indexmap` | `IndexMap`, `IndexSet` |

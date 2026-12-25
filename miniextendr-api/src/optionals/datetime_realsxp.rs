@@ -21,6 +21,9 @@
 //!     |v: f64| -> Result<MyType, SexpError> { ... },   // scalar decode
 //!     |t: MyType| -> f64    { ... },                   // scalar encode
 //!     |sexp: SEXP|          { ... },                   // class setter
+//!     // optional: a value read from the vector once per conversion, which
+//!     // the scalar decode can use by this name
+//!     scale = |sexp: SEXP| -> Result<_, SexpError> { ... },
 //! );
 //! ```
 //!
@@ -50,8 +53,15 @@
 /// - `$encode`: a closure expression `|t: $ty| -> f64 { ... }`.
 /// - `$set_class`: a closure expression `|sexp: SEXP| { ... }` that sets the R class
 ///   attribute (e.g. `set_posixct_utc`, `|s| s.set_class(date_class_sexp())`).
+/// - `$context = $read` (optional): `$read` is a closure expression
+///   `|sexp: SEXP| -> Result<_, SexpError> { ... }`, called once per conversion
+///   after the type and length checks and before any element is read. `$decode`
+///   can use its value under the name `$context`.
 macro_rules! impl_realsxp_datetime {
-    ($ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr) => {
+    (
+        $ty:ty, $label:literal, $decode:expr, $encode:expr, $set_class:expr
+        $(, $context:ident = $read:expr)?
+    ) => {
         // region: $ty scalar TryFromSexp
 
         impl $crate::from_r::TryFromSexp for $ty {
@@ -75,6 +85,7 @@ macro_rules! impl_realsxp_datetime {
                         sexp.len()
                     )));
                 }
+                $(let $context = ($read)(sexp)?;)?
                 let v = sexp.real_elt(0);
                 if v.is_nan() {
                     return Err($crate::from_r::SexpError::Na($crate::from_r::SexpNaError {
@@ -117,6 +128,7 @@ macro_rules! impl_realsxp_datetime {
                         sexp.len()
                     )));
                 }
+                $(let $context = ($read)(sexp)?;)?
                 let v = sexp.real_elt(0);
                 if v.is_nan() {
                     return Ok(None);
@@ -148,6 +160,7 @@ macro_rules! impl_realsxp_datetime {
                     }
                     .into());
                 }
+                $(let $context = ($read)(sexp)?;)?
                 let src: &[f64] = unsafe { sexp.as_slice() };
                 let mut result = Vec::with_capacity(src.len());
                 let mut errors = $crate::from_r::BatchedErrors::default();
@@ -192,6 +205,7 @@ macro_rules! impl_realsxp_datetime {
                     }
                     .into());
                 }
+                $(let $context = ($read)(sexp)?;)?
                 let src: &[f64] = unsafe { sexp.as_slice() };
                 let mut result = Vec::with_capacity(src.len());
                 let mut errors = $crate::from_r::BatchedErrors::default();
