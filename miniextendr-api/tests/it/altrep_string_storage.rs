@@ -299,3 +299,43 @@ fn frame_admission_and_positional_reads_skip_lazy_names() {
         assert_eq!(calls(), 2);
     });
 }
+
+#[test]
+fn string_iterator_saves_a_stable_prefix_and_restores_owned_text() {
+    use miniextendr_api::altrep_data::{AltrepSerialize, IterStringData};
+    use miniextendr_api::expression::r_eval_str_global;
+    type Restored = IterStringData<std::iter::Empty<String>>;
+    r_test_utils::with_r_thread(|| unsafe {
+        for n in [0, 1, 2, 3, 7, 8, 9, 511, 512, 513] {
+            let data = IterStringData::from_exact_iter((0..n).map(|i| format!("π{i}")));
+            let first = data.elt(0);
+            let saved = OwnedProtect::new(data.serialized_state());
+            assert_eq!(saved.get().len(), n);
+            assert_eq!(first, (n != 0).then_some("π0"));
+            let restored = Restored::unserialize(saved.get()).unwrap();
+            drop(saved);
+            miniextendr_api::sys::R_gc();
+            let again = OwnedProtect::new(restored.serialized_state());
+            for i in 0..n {
+                assert_eq!(data.elt(i), restored.elt(i));
+                assert_eq!(
+                    again.get().string_elt(isize::try_from(i).unwrap()),
+                    SEXP::charsxp(data.elt(i).unwrap())
+                );
+            }
+        }
+        let short = IterStringData::from_iter(std::iter::once("ok".to_owned()), usize::MAX);
+        assert_eq!(short.serialized_state(), SEXP::null());
+        assert_eq!(short.elt(0), Some("ok"));
+        let na = OwnedProtect::new(vec![None, Some("text")].into_sexp());
+        assert_eq!(Restored::unserialize(na.get()).unwrap().elt(0), Some(""));
+        assert!(Restored::unserialize(SEXP::nil()).is_none());
+        let bytes = OwnedProtect::new(
+            r_eval_str_global(
+                r#"local({x <- rawToChar(as.raw(255)); Encoding(x) <- 'bytes'; c('ok', x)})"#,
+            )
+            .unwrap(),
+        );
+        assert!(Restored::unserialize(bytes.get()).is_none());
+    });
+}
