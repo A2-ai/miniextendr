@@ -2,7 +2,11 @@
 //!
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
-use std::{marker::PhantomData, ops::Range, rc::Rc};
+use std::{
+    marker::PhantomData,
+    ops::{Bound, Range, RangeBounds},
+    rc::Rc,
+};
 
 use crate::externalptr::PoolRoot;
 use crate::from_r::{ElementErrors, NativeBorrow, native_slice_type, try_charsxp_to_cow};
@@ -213,15 +217,31 @@ impl<T: RVectorElement> RVector<T> {
         (0..self.len).map(|i| self.get(i))
     }
 
-    /// Copy an independent range into Rust. Native vectors use bulk or
-    /// bounded region reads. Decoded values report all failing positions.
-    pub fn try_copy(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
-        if range.start > range.end || range.end > self.len {
+    // Normalize inclusive and open bounds before either destination allocates.
+    fn checked_range(&self, bounds: impl RangeBounds<usize>) -> Result<Range<usize>, SexpError> {
+        let start = match bounds.start_bound() {
+            Bound::Included(&i) => i,
+            Bound::Excluded(&i) => i.checked_add(1).ok_or("range start out of bounds")?,
+            Bound::Unbounded => 0,
+        };
+        let end = match bounds.end_bound() {
+            Bound::Included(&i) => i.checked_add(1).ok_or("range end out of bounds")?,
+            Bound::Excluded(&i) => i,
+            Bound::Unbounded => self.len,
+        };
+        if start > end || end > self.len {
             return Err(SexpError::InvalidValue(format!(
-                "range {range:?} out of bounds for a vector of length {}",
+                "range {start}..{end} out of bounds for a vector of length {}",
                 self.len
             )));
         }
+        Ok(start..end)
+    }
+
+    /// Copy an independent range into Rust. Native vectors use bulk or
+    /// bounded region reads. Decoded values report all failing positions.
+    pub fn try_copy(&self, range: impl RangeBounds<usize>) -> Result<Vec<T>, SexpError> {
+        let range = self.checked_range(range)?;
         // SAFETY: this handle roots the checked storage, and the range is in bounds.
         unsafe { T::copy(self, range) }
     }
@@ -289,7 +309,7 @@ impl<T: RVectorElement> RVector<T> {
 
     /// Read all values into independent Rust storage.
     pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
-        self.try_copy(0..self.len)
+        self.try_copy(..)
     }
 }
 
@@ -366,6 +386,25 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
             }
         })?;
         errors.into_result(out, "element")
+    }
+
+    /// Copy native values into an independent, ordinary R vector. Use `..` for
+    /// all values or e.g. `..10` for the first ten. No attributes or links to
+    /// the original owner are retained. Unlike cloning a projected column,
+    /// this lets R collect the rows once all original projections are gone.
+    ///
+    /// This uses the current R values, including edits. It copies directly to
+    /// the rooted destination without a Rust `Vec` or a request for a full
+    /// source pointer. A provider can still choose to materialize internally.
+    pub fn try_copy_to_r(&self, range: impl RangeBounds<usize>) -> Result<Self, SexpError> {
+        let range = self.checked_range(range)?;
+        // SAFETY: self roots the source; the checked range initializes the
+        // entire fresh, non-overlapping destination on success.
+        unsafe {
+            Self::init_native(range.len(), |dst| {
+                copy_range(self.as_sexp(), range.start, dst, range.len())
+            })
+        }
     }
 
     /// Native storage copy used by `#[derive(RNativeType)]` and the primitives.
@@ -660,7 +699,7 @@ fn decode_blocks<S: RNativeType, T>(
 ///
 /// # Safety
 /// As for [`copy_native`].
-pub(crate) unsafe fn copy_range<T: RNativeType>(
+unsafe fn copy_range<T: RNativeType>(
     x: SEXP,
     start: usize,
     dst: *mut T,
