@@ -842,7 +842,6 @@ pub use convert::{
 pub use convert::{AsVctrs, AsVctrsExt};
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
-    TryFromList,
 };
 pub use missing::{Missing, is_missing_arg};
 pub use named_vector::{AtomicElement, NamedVec, NamedVector};

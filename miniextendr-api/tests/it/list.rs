@@ -4,7 +4,7 @@ use crate::r_test_utils;
 
 use miniextendr_api::from_r::{SexpLengthError, TryFromSexp};
 use miniextendr_api::into_r::IntoR;
-use miniextendr_api::list::{IntoList as _, List, TryFromList};
+use miniextendr_api::list::{IntoList as _, List};
 use miniextendr_api::prelude::SexpExt;
 
 #[derive(Clone, miniextendr_api::IntoList, miniextendr_api::DataFrameRow)]
@@ -168,10 +168,10 @@ impl miniextendr_api::list::IntoList for Foo {
     }
 }
 
-impl TryFromList for Foo {
+impl TryFrom<List> for Foo {
     type Error = (String, miniextendr_api::from_r::SexpError);
 
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
+    fn try_from(list: List) -> Result<Self, Self::Error> {
         let expected = 2;
         let actual = list.len() as usize;
         if actual < expected {
@@ -230,7 +230,7 @@ fn derive_into_list_and_back() {
         assert_eq!(list.as_sexp().xlength(), 2);
         assert_eq!(names_as_vec(list), vec!["a", "b"]);
 
-        let roundtrip = Foo::try_from_list(list).unwrap();
+        let roundtrip = Foo::try_from(list).unwrap();
         assert_eq!(
             roundtrip,
             Foo {
@@ -245,7 +245,7 @@ fn derive_into_list_and_back() {
 fn try_from_list_reports_length() {
     r_test_utils::with_r_thread(|| {
         let short = [("a", 1i32)].into_iter().collect::<NamedList>();
-        let err = Foo::try_from_list(short.as_list()).unwrap_err();
+        let err = Foo::try_from(short.as_list()).unwrap_err();
         assert_eq!(err.0, "__len__");
     });
 }
@@ -257,7 +257,7 @@ fn try_from_list_reports_field_name_on_type_error() {
         let bad = [("a", "oops"), ("b", "ok")]
             .into_iter()
             .collect::<NamedList>();
-        let err = Foo::try_from_list(bad.as_list()).unwrap_err();
+        let err = Foo::try_from(bad.as_list()).unwrap_err();
         assert_eq!(err.0, "a");
     });
 }
@@ -414,18 +414,42 @@ fn get_named_returns_first_of_repeated_name() {
 
 #[test]
 fn list_readers_report_all_invalid_positions() {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     r_test_utils::with_r_thread(|| {
         let (_root, list) = r_list("list(a = TRUE, b = 2L, c = TRUE, d = NA_integer_)");
         for error in [
-            Vec::<i32>::try_from_list(list).unwrap_err(),
-            HashMap::<String, i32>::try_from_list(list).unwrap_err(),
-            BTreeMap::<String, i32>::try_from_list(list).unwrap_err(),
+            Vec::<i32>::try_from(list).unwrap_err(),
+            HashSet::<i32>::try_from(list).unwrap_err(),
+            BTreeSet::<i32>::try_from(list).unwrap_err(),
+            HashMap::<String, i32>::try_from(list).unwrap_err(),
+            BTreeMap::<String, i32>::try_from(list).unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(message.contains("elements 1, 3"), "{message}");
             assert!(message.contains("element 4"), "{message}");
+        }
+    });
+}
+
+#[test]
+fn standard_list_conversions_keep_vector_order_and_set_semantics() {
+    use std::collections::{BTreeSet, HashSet};
+
+    r_test_utils::with_r_thread(|| {
+        let (_root, list) = r_list("list(3L, 1L, 3L, 2L)");
+        let values: Vec<i32> = list.try_into().unwrap();
+        let hashed: HashSet<i32> = list.try_into().unwrap();
+        let ordered: BTreeSet<i32> = list.try_into().unwrap();
+        assert_eq!(values, [3, 1, 3, 2]);
+        assert_eq!(hashed, HashSet::from([1, 2, 3]));
+        assert_eq!(ordered, BTreeSet::from([1, 2, 3]));
+        let order: Vec<_> = hashed.iter().copied().collect();
+        let hash_list = unsafe { OwnedProtect::new(hashed.into_list().as_sexp()) };
+        let tree_list = unsafe { OwnedProtect::new(ordered.into_list().as_sexp()) };
+        for (root, expected) in [(hash_list, order), (tree_list, vec![1, 2, 3])] {
+            let list = List::try_from_sexp(root.get()).unwrap();
+            assert_eq!(Vec::<i32>::try_from(list).unwrap(), expected);
         }
     });
 }
@@ -468,8 +492,8 @@ fn map_keys_include_positional_names_when_checking_duplicates() {
     r_test_utils::with_r_thread(|| {
         for (names, repeated) in [("c(NA, '0')", "0"), ("c('1', NA)", "1")] {
             let (_root, list) = r_list(&format!("setNames(list(1L, 2L), {names})"));
-            let hash = HashMap::<String, i32>::try_from_list(list);
-            let tree = BTreeMap::<String, i32>::try_from_list(list);
+            let hash = HashMap::<String, i32>::try_from(list);
+            let tree = BTreeMap::<String, i32>::try_from(list);
             for result in [hash.map(|m| m.len()), tree.map(|m| m.len())] {
                 assert!(
                     matches!(&result, Err(SexpError::DuplicateName(k)) if k == repeated),
@@ -479,8 +503,8 @@ fn map_keys_include_positional_names_when_checking_duplicates() {
         }
 
         let (_root, list) = r_list("setNames(list(1L, 2L, 3L), c('', '', NA))");
-        let hash = HashMap::<String, i32>::try_from_list(list).unwrap();
-        let tree = BTreeMap::<String, i32>::try_from_list(list).unwrap();
+        let hash = HashMap::<String, i32>::try_from(list).unwrap();
+        let tree = BTreeMap::<String, i32>::try_from(list).unwrap();
         for (key, value) in [("", 2), ("2", 3)] {
             assert_eq!(hash.get(key), Some(&value));
             assert_eq!(tree.get(key), Some(&value));
@@ -563,14 +587,14 @@ fn named_list_first_occurrence_wins() {
 fn derive_try_from_list_refuses_repeated_field_name() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list("list(x = 1, x = 2)");
-        match Picked::try_from_list(list) {
+        match Picked::try_from(list) {
             Err(SexpError::DuplicateName(name)) => assert_eq!(name, "x"),
             other => panic!("expected DuplicateName(\"x\"), got {other:?}"),
         }
 
         // A field name repeated later, with other names in between.
         let (_g, list) = r_list("list(y = 0, x = 1, z = 2, y = 3)");
-        match Picked::try_from_list(list) {
+        match Picked::try_from(list) {
             Err(SexpError::DuplicateName(name)) => assert_eq!(name, "y"),
             other => panic!("expected DuplicateName(\"y\"), got {other:?}"),
         }
@@ -589,16 +613,16 @@ fn derive_try_from_list_ignores_other_repeated_names() {
         // A repeated name that is not a field. (`y` is an `Option` field: it
         // must be present, and `NULL` reads as `None`.)
         let (_g, list) = r_list("list(x = 1, y = NULL, extra = 2, extra = 3)");
-        assert_eq!(Picked::try_from_list(list).unwrap(), expected);
+        assert_eq!(Picked::try_from(list).unwrap(), expected);
 
         // A repeated name that matches an ignored field is not read either.
         let (_g, list) = r_list("list(skipped = 5, x = 1, y = NULL, skipped = 6)");
-        assert_eq!(Picked::try_from_list(list).unwrap(), expected);
+        assert_eq!(Picked::try_from(list).unwrap(), expected);
 
         // Fields are found wherever they are, with NA names in between.
         let (_g, list) = r_list(r#"setNames(list(9, 2, 1), c(NA, "y", "x"))"#);
         assert_eq!(
-            Picked::try_from_list(list).unwrap(),
+            Picked::try_from(list).unwrap(),
             Picked {
                 x: 1.0,
                 y: Some(2.0),
@@ -608,7 +632,7 @@ fn derive_try_from_list_ignores_other_repeated_names() {
     });
 }
 
-/// A field named `list`: the generated `try_from_list` must not name its
+/// A field named `list`: the generated `try_from` must not name its
 /// parameter `list`, or the field binding would shadow it for `y`.
 #[derive(Debug, PartialEq, miniextendr_api::TryFromList)]
 struct WithListField {
@@ -621,7 +645,7 @@ fn derive_try_from_list_field_named_list() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list("list(list = c(1, 2), y = 3)");
         assert_eq!(
-            WithListField::try_from_list(list).unwrap(),
+            WithListField::try_from(list).unwrap(),
             WithListField {
                 list: vec![1.0, 2.0],
                 y: 3.0,
@@ -635,14 +659,14 @@ fn derive_try_from_list_missing_and_wrong_type() {
     r_test_utils::with_r_thread(|| {
         // An unnamed list has no field names.
         let (_g, list) = r_list("list(1, 2)");
-        match Picked::try_from_list(list) {
+        match Picked::try_from(list) {
             Err(SexpError::MissingField(name)) => assert_eq!(name, "x"),
             other => panic!("expected MissingField(\"x\"), got {other:?}"),
         }
 
         // A present field of the wrong type reports its conversion error.
         let (_g, list) = r_list(r#"list(x = "one")"#);
-        let err = Picked::try_from_list(list).unwrap_err();
+        let err = Picked::try_from(list).unwrap_err();
         assert!(
             !matches!(
                 err,
@@ -779,7 +803,7 @@ fn try_from_list_ignores_the_class() {
             estimate: 2.0,
             scratch: 3,
         };
-        let back = Fit::try_from_list(fit.into_list()).unwrap();
+        let back: Fit = fit.into_list().try_into().unwrap();
         assert_eq!(
             back,
             Fit {
@@ -794,7 +818,7 @@ fn try_from_list_ignores_the_class() {
             r#"structure(list(estimate = 4), class = "other")"#,
         ] {
             let (_g, list) = r_list(code);
-            assert_eq!(Fit::try_from_list(list).unwrap().estimate, 4.0, "{code}");
+            assert_eq!(Fit::try_from(list).unwrap().estimate, 4.0, "{code}");
         }
     });
 }

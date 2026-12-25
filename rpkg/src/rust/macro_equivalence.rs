@@ -80,7 +80,7 @@ pub fn mx_fit_create(estimate: Vec<f64>, sigma: f64) -> MxFit {
 pub fn mx_fit_roundtrip(estimate: Vec<f64>, sigma: f64) -> Vec<f64> {
     use miniextendr_api::from_r::TryFromSexp;
     use miniextendr_api::into_r::IntoR;
-    use miniextendr_api::list::{IntoList, List, TryFromList};
+    use miniextendr_api::list::{IntoList, List};
 
     let fit = MxFit { estimate, sigma };
     // SAFETY: `#[miniextendr]` fns run on the R main thread. Protect the
@@ -89,7 +89,7 @@ pub fn mx_fit_roundtrip(estimate: Vec<f64>, sigma: f64) -> Vec<f64> {
         let scope = miniextendr_api::gc_protect::ProtectScope::new();
         let list_sexp = scope.protect_raw(fit.into_list().into_sexp());
         let list = List::try_from_sexp(list_sexp).expect("into_list produces a VECSXP");
-        let restored = MxFit::try_from_list(list).expect("MxFit round-trip should succeed");
+        let restored = MxFit::try_from(list).expect("MxFit round-trip should succeed");
         restored.estimate
     }
 }

@@ -2048,22 +2048,28 @@ pub struct FitSummary {
 // R: structure(list(estimate = ..., n = ...), class = c("fit_summary", "summary"))
 ```
 
-**Return-only by default.** List mode generates `PreferList` (return path) but
-**not** `TryFromSexp` on the struct, so a list-mode struct is *not* usable as a
-`#[miniextendr]` function argument directly. To reconstruct one from R, take a
-`List` parameter and call `try_from_list` yourself:
+**Reading a list.** List mode derives `TryFromList`, which implements Rust's
+`TryFrom<List>` rather than `TryFromSexp` for the struct. Accept a `List` at
+the R boundary and convert it with `Record::try_from(x)` or `x.try_into()`:
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::list::{List, TryFromList};
+use miniextendr_api::{List, from_r::SexpError, miniextendr};
+
+#[miniextendr(list)]
+pub struct Record {
+    pub name: String,
+    pub value: i32,
+}
 
 #[miniextendr]
-pub fn use_record(x: List) -> i32 {
-    let r = Record::try_from_list(x).expect("record list");
-    r.value
+pub fn use_record(x: List) -> Result<i32, SexpError> {
+    let record: Record = x.try_into()?;
+    Ok(record.value)
 }
 ```
 
-`TryFromList` reports a `MissingField` error when a named element is absent, a
+The conversion reports a `MissingField` error when a named element is absent, a
 `DuplicateName` error when a field's name appears more than once in the list
 (the struct could keep only one of the values; other repeated names are
 ignored, as unknown names are), and the field's own conversion error (e.g. a

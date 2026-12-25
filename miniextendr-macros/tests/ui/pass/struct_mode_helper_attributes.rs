@@ -44,8 +44,8 @@ struct Dual {
     value: f64,
 }
 
-fn list_contract<T: IntoR + TryFromList>() {}
-fn list_reader<T: TryFromList>() {}
+fn list_contract<T: IntoR + TryFrom<miniextendr_api::List, Error = miniextendr_api::from_r::SexpError>>() {}
+fn list_reader<T: TryFrom<miniextendr_api::List>>() {}
 
 fn main() {
     list_contract::<Cfg>();

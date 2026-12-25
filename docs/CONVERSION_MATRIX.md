@@ -506,7 +506,7 @@ fields that is the batched message, the class they all share (else only
 (#2282; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#failed-elements-of-a-tuple)).
 
-Tuples with 1–12 fields also implement `IntoList` and `TryFromList`, using
+Tuples with 1–12 fields also implement `IntoList` and `TryFrom<List>`, using
 these same positional conversions and batched field errors. Element-wise
 `Coerce` covers all twelve arities, including the singleton; the existing
 blanket supplies its infallible `TryCoerce`. `()` remains R NULL. Fields that

@@ -64,7 +64,8 @@ pub fn default_config() -> Config {
 ```
 
 Requires: `IntoList` (the generated `IntoR` calls `into_list`). Add
-`TryFromList` to reconstruct `Config` from an R `List`.
+`TryFromList` to generate `TryFrom<List>` and read a `Config` with
+`Config::try_from(list)` or `list.try_into()`.
 
 ### Returning data frames
 
