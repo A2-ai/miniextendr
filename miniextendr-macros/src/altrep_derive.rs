@@ -44,7 +44,9 @@
 //!    yourself. The low-level trait impls (`Altrep`, `AltVec`, family
 //!    methods, `InferBase`) are still emitted — `#[altrep(no_lowlevel)]` is
 //!    the additional escape hatch when you also want to control `Altrep` /
-//!    `AltVec` directly. An enum takes only this path.
+//!    `AltVec` directly. An enum takes only this path. `reader = MyReader`
+//!    is the owner-aware variant: implement the data traits on `MyReader<'_>`
+//!    and use `self.owner` for Rust fields and sidecar getters.
 //!
 //! Every path emits `Altrep`, `AltVec`, the family trait, `InferBase`,
 //! `RegisterAltrep` and the class registration. `#[derive(Altrep)]` (see
@@ -77,6 +79,7 @@
 //! | `dataptr` | integer, real, logical, raw, string, complex | `subset`, `list` |
 //! | `serialize` | all | generic structs (#2364) |
 //! | `manual` | all | `field` |
+//! | `reader = Name` | all | field selectors, `no_lowlevel`, `unsafe`, `rust_unwind` |
 //! | `no_lowlevel` | all | `duplicate` |
 //! | `field` | integer, real, logical, raw, string, complex | `len`, `elt`, `elt_delegate`, `manual` |
 //!
@@ -360,6 +363,7 @@ struct AltrepAttrs {
     /// Manual mode: skip `AltrepLen` and `Alt*Data` generation. User provides their own.
     /// Set by `#[altrep(manual)]`. Lowlevel traits + registration still generated.
     manual: bool,
+    reader: Option<syn::Ident>,
     /// Opt-in duplicate policy; absent retains R's materializing default.
     duplicate: Option<syn::LitStr>,
 }
@@ -385,6 +389,7 @@ impl AltrepAttrs {
         let mut guard = None;
         let mut class_name = None;
         let mut manual = false;
+        let mut reader = None;
         let mut duplicate = None;
 
         for attr in &input.attrs {
@@ -419,6 +424,11 @@ impl AltrepAttrs {
                     duplicate = Some(policy);
                 } else if meta.path.is_ident("no_lowlevel") {
                     generate_lowlevel = false;
+                } else if meta.path.is_ident("reader") {
+                    if reader.is_some() {
+                        return Err(meta.error("duplicate `reader`"));
+                    }
+                    reader = Some(meta.value()?.parse::<syn::Ident>()?);
                 } else if meta.path.is_ident("manual") {
                     manual = true;
                 } else if meta.path.is_ident("class") {
@@ -438,7 +448,7 @@ impl AltrepAttrs {
                 } else {
                     return Err(meta.error(
                         "unknown #[altrep(...)] attribute; expected one of: \
-                         `field`, `len`, `elt`, `elt_delegate`, `manual`, `no_lowlevel`, \
+                         `field`, `len`, `elt`, `elt_delegate`, `manual`, `reader`, `no_lowlevel`, \
                          `class`, `dataptr`, `serialize`, `subset`, `duplicate`, `unsafe`, \
                          `rust_unwind`, `r_unwind`",
                     ));
@@ -453,7 +463,28 @@ impl AltrepAttrs {
                 "`duplicate` requires generated low-level traits; remove `no_lowlevel`",
             ));
         }
+        if let Some(name) = &reader {
+            if !generate_lowlevel
+                || field.is_some()
+                || len_field.is_some()
+                || elt_field.is_some()
+                || elt_delegate.is_some()
+            {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "`reader` supplies the length and elements: remove field selectors and `no_lowlevel`",
+                ));
+            }
+            if guard.as_ref().is_some_and(|g| g != "RUnwind") {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "`reader` callbacks need `r_unwind` for sidecar reads",
+                ));
+            }
+            manual = true;
+        }
         let attrs = Self {
+            reader,
             field,
             len_field,
             elt_field,
@@ -553,6 +584,37 @@ impl AltrepAttrs {
                 "use `manual` to write every ALTREP trait yourself",
             ),
             _ => Ok(()),
+        }
+    }
+
+    /// One scoped view per read. The cleanup guard keeps the actual borrow;
+    /// the reborrow carries neither an extra root nor a second RefCell guard.
+    fn reader_impl(&self, input: &syn::DeriveInput) -> TokenStream {
+        let Some(reader) = &self.reader else {
+            return quote! {};
+        };
+        let name = &input.ident;
+        let vis = &input.vis;
+        let (generics, ty, wh) = input.generics.split_for_impl();
+        let mut params = input.generics.clone();
+        params.params.insert(0, syn::parse_quote!('__mx_read));
+        let (decl, args, _) = params.split_for_impl();
+        quote! {
+            /// A read-only view of the ALTREP owner for a single callback.
+            #vis struct #reader #decl #wh {
+                /// Checked access to the Rust fields and R sidecars.
+                pub owner: ::miniextendr_api::ExternalPtrRef<'__mx_read, #name #ty>,
+            }
+            impl #generics ::miniextendr_api::altrep_data::AltrepRead for #name #ty #wh {
+                type Reader<'__mx_read> = #reader #args;
+                unsafe fn with_reader<__MxResult>(x: ::miniextendr_api::SEXP,
+                    read: impl for<'__mx_read> ::core::ops::FnOnce(&Self::Reader<'__mx_read>) -> __MxResult
+                ) -> __MxResult {
+                    unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<Self, _, false>(x, |owner|
+                        read(&#reader { owner: owner.rb() })
+                    ) }.expect("ALTREP data1 ExternalPtr extraction failed")
+                }
+            }
         }
     }
 
@@ -945,7 +1007,7 @@ fn derive_altrep_generic(
     }
 
     let data_traits = if attrs.manual {
-        quote! {}
+        attrs.reader_impl(&input)
     } else if let Some(slice) = &slice {
         let len = slice.len();
         let methods = family.slice.data_methods(slice);
@@ -1260,7 +1322,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
 
     // In manual mode, skip AltrepLen + AltListData generation.
     let data_traits = if attrs.manual {
-        quote! {}
+        attrs.reader_impl(&input)
     } else {
         let len_field = attrs.get_len_field(&input)?;
         let altrep_len_impl = generate_altrep_len(name, generics, &len_field);
@@ -1313,11 +1375,15 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             }
         };
         let elt_impl = if has_serialize {
+            let receiver = match &attrs.reader {
+                Some(reader) => quote! { &#reader { owner: data.rb() } },
+                None => quote! { &**data },
+            };
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
                     unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<#name #ty_generics, _, true>(x, |data|
-                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)
+                        ::miniextendr_api::altrep_data::AltListData::elt(#receiver, ::core::cmp::max(i, 0) as usize)
                     ) }.unwrap_or_else(::miniextendr_api::SEXP::nil)
                 }
             }
@@ -1325,7 +1391,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
-                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data(x, |data| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)) }
+                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepRead>::with_reader(x, |data| ::miniextendr_api::altrep_data::AltListData::elt(data, ::core::cmp::max(i, 0) as usize)) }
                 }
             }
         };

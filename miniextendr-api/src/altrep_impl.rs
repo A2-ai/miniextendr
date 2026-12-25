@@ -160,7 +160,8 @@ unsafe fn altstring_cached_elt<T>(
     i: crate::R_xlen_t,
 ) -> crate::SEXP
 where
-    T: crate::altrep_data::AltrepExtract + crate::altrep_data::AltStringData + 'static,
+    T: crate::altrep_data::AltrepRead + 'static,
+    for<'a> T::Reader<'a>: crate::altrep_data::AltStringData + Sized,
 {
     use crate::SexpExt;
 
@@ -170,8 +171,8 @@ where
     }
     let index = usize::try_from(i).expect("ALTREP element index is non-negative");
     let value = unsafe {
-        T::with_altrep_data(x, |data| {
-            data.with_elt(index, |s| match s {
+        T::with_reader(x, |data| {
+            crate::altrep_data::AltStringData::with_elt(data, index, |s| match s {
                 Some(s) => crate::SEXP::charsxp(s),
                 None => crate::SEXP::na_string(),
             })
@@ -190,10 +191,8 @@ where
 #[doc(hidden)]
 pub unsafe fn altstring_elt<T>(x: crate::SEXP, i: crate::R_xlen_t) -> crate::SEXP
 where
-    T: crate::altrep_traits::Altrep
-        + crate::altrep_data::AltrepExtract
-        + crate::altrep_data::AltStringData
-        + 'static,
+    T: crate::altrep_traits::Altrep + crate::altrep_data::AltrepRead + 'static,
+    for<'a> T::Reader<'a>: crate::altrep_data::AltStringData + Sized,
 {
     // Clamp before touching data2: it is a plain STRSXP, so STRING_ELT would
     // error on a negative index instead of using the clamped one (#1190).
@@ -216,10 +215,8 @@ where
 #[doc(hidden)]
 pub unsafe fn altstring_dataptr<T>(x: crate::SEXP, writable: bool) -> *mut core::ffi::c_void
 where
-    T: crate::altrep_traits::Altrep
-        + crate::altrep_data::AltrepExtract
-        + crate::altrep_data::AltStringData
-        + 'static,
+    T: crate::altrep_traits::Altrep + crate::altrep_data::AltrepRead + 'static,
+    for<'a> T::Reader<'a>: crate::altrep_data::AltStringData + Sized,
 {
     unsafe {
         let n = T::length(x);

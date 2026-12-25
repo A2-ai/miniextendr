@@ -666,9 +666,7 @@ Current design follow-ups include composing container duplication and mutation
 policies [#1924](https://github.com/A2-ai/miniextendr/issues/1924), native-newtype
 vector conversion coherence
 [#1684](https://github.com/A2-ai/miniextendr/issues/1684), lifetimes tied to rooted
-R inputs [#1427](https://github.com/A2-ai/miniextendr/issues/1427), and access to
-sidecar handles from ALTREP callbacks
-[#1880](https://github.com/A2-ai/miniextendr/issues/1880).
+R inputs [#1427](https://github.com/A2-ai/miniextendr/issues/1427).
 
 ## Sidecars in callbacks
 
@@ -679,39 +677,48 @@ accessors: `T::field(&ptr)`, and `T::set_field(&mut ptr, value)` with `mut`.
 An ALTREP vector has no R field methods, so `#[r_data]` takes only `ref` and
 `mut`.
 
-The high-level data traits (`AltrepLen`, `Alt*Data`) receive `&self`, which
-has no way back to its handle, so they can't read sidecars (#1880). A
-callback that needs a sidecar uses `#[altrep(manual, no_lowlevel)]` and gets
-the handle from the ALTREP SEXP:
+When a callback needs a sidecar, name a reader on the family derive. Implement
+`AltrepLen` and the matching `Alt*Data` trait on the generated reader instead
+of on the stored struct. For example, given an integer source:
 
-```rust,ignore
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{AltrepInteger, RNativeType, SEXP, SexpExt};
+use miniextendr_api::altrep_data::{AltIntegerData, AltrepLen};
+use miniextendr_api::externalptr::Sidecar;
+
 #[derive(AltrepInteger)]
-#[altrep(manual, no_lowlevel)]
+#[altrep(reader = SidecarReader)]
 struct SidecarVector {
     #[r_data(ref)]
     values: Sidecar<SEXP>,
 }
 
-impl AltInteger for SidecarVector {
-    const HAS_ELT: bool = true;
-    fn elt(x: SEXP, i: R_xlen_t) -> i32 {
-        // An existing data2 cache takes precedence after materialization.
-        if let Some(cache) = unsafe { materialized_altrep_data2(x) } {
-            return i32::elt(cache, i);
-        }
-        let owner = unsafe { altrep_data1_as_unchecked::<Self>(x) }.unwrap();
-        i32::elt(Self::values(&owner), i)
+impl AltrepLen for SidecarReader<'_> {
+    fn altrep_len(&self) -> usize {
+        SidecarVector::values(&self.owner).len()
+    }
+}
+
+impl AltIntegerData for SidecarReader<'_> {
+    fn elt(&self, i: usize) -> i32 {
+        i32::elt(SidecarVector::values(&self.owner), i.try_into().unwrap())
     }
 }
 ```
 
-`rpkg/src/rust/altrep_sidecar_tests.rs` has the complete class, with
-`Altrep::length`, `AltVec` and `impl_inferbase_integer!`. Its `Dataptr`
-copies into data2 instead of handing R a writable pointer into the sidecar
-vector, which other R code may also reference. Once data2 exists, `Elt` and
-`length` read it. With no serialize or duplicate method, R serializes and
-duplicates the vector as an ordinary one. The default `RUnwind` guard covers
-the sidecar conversions and allocations.
+`self.owner` is an `ExternalPtrRef<'_, SidecarVector>`: read Rust fields
+through it directly, and pass `&self.owner` to the stored type's sidecar
+getters. Each read borrows the current owner for that callback only. A nested
+read gets its own owner. Region and summary methods use the same receiver,
+so a bulk method can fetch a sidecar once before its loop.
+
+`reader` implies manual data traits and requires the default `r_unwind`
+guard and generated low-level callbacks. Don't specify field selectors.
+The bridge handles materialization and R edits. The default integer pointer
+path fills a separate R buffer, not the source vector. Custom pointer,
+subset and serialization methods still belong to the stored type, not to
+the temporary reader. See `rpkg/src/rust/altrep_sidecar_tests.rs`.
 
 A class whose callbacks read only Rust fields can still use a sidecar to keep
 an R value alive. A `duplicate = "clone"` copy clones the handle, so the copy
