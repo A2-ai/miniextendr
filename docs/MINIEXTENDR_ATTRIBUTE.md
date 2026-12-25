@@ -146,7 +146,7 @@ rustdoc-only target or move it to a rustdoc-only line (both below). The key
 must be `"strip"` or `"keep"`, set once. Anything else is a compile error
 (see [MACRO_ERRORS.md](MACRO_ERRORS.md)).
 
-A block that renders no help page (`noexport` without `internal`, or an
+A block that renders no help page (`noexport`, or an
 explicit `@noRd`; on an impl block, its methods too) keeps no links whatever
 the setting: every link in its leading prose and in its non-code tag text loses
 its brackets, since none could render and roxygen2 would still try to resolve

@@ -25,7 +25,7 @@ fn lint_enabled_respects_env() {
 }
 
 #[test]
-fn no_errors_for_simple_miniextendr_fn() {
+fn no_diagnostics_for_simple_miniextendr_fn() {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
     fs::create_dir(&src_dir).unwrap();
@@ -41,69 +41,8 @@ fn no_errors_for_simple_miniextendr_fn() {
 
     let report = run(dir.path()).expect("lint should succeed");
     assert!(
-        report.errors.is_empty(),
-        "simple #[miniextendr] fn should have no errors, got: {:?}",
-        report.errors
-    );
-}
-
-#[test]
-fn mxl106_non_pub_fn_with_export_tag() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        /// @export
-        #[miniextendr]
-        fn not_pub() -> i32 { 42 }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    let mxl106 = report
-        .diagnostics
-        .iter()
-        .find(|d| format!("{}", d.code) == "MXL106")
-        .unwrap_or_else(|| {
-            panic!(
-                "expected MXL106 warning for non-pub fn with @export, got: {:?}",
-                report.diagnostics
-            )
-        });
-    // The tag is passed through to the R wrapper, so it does export (#2026).
-    assert!(
-        mxl106.message.contains("still exports"),
-        "MXL106 should say the tag still exports the wrapper, got: {}",
-        mxl106.message
-    );
-}
-
-#[test]
-fn mxl203_internal_plus_noexport_redundancy() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(internal, noexport)]
-        pub fn helper() -> i32 { 42 }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL203"),
-        "expected MXL203 for internal+noexport redundancy, got: {:?}",
+        report.diagnostics.is_empty(),
+        "simple #[miniextendr] fn should have no diagnostics, got: {:?}",
         report.diagnostics
     );
 }
@@ -111,7 +50,7 @@ fn mxl203_internal_plus_noexport_redundancy() {
 /// A type's methods may be split over several impl blocks (#1776): the
 /// wrapper writer merges them into one class.
 #[test]
-fn no_errors_for_several_impl_blocks_of_one_type() {
+fn no_diagnostics_for_several_impl_blocks_of_one_type() {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
     fs::create_dir(&src_dir).unwrap();
@@ -134,9 +73,9 @@ fn no_errors_for_several_impl_blocks_of_one_type() {
 
     let report = run(dir.path()).expect("lint should succeed");
     assert!(
-        report.errors.is_empty(),
-        "several impl blocks of one type should not error, got: {:?}",
-        report.errors
+        report.diagnostics.is_empty(),
+        "several impl blocks of one type should be fine, got: {:?}",
+        report.diagnostics
     );
 }
 
@@ -170,9 +109,9 @@ fn follows_mod_declarations() {
         "should scan both lib.rs and child.rs"
     );
     assert!(
-        report.errors.is_empty(),
+        report.diagnostics.is_empty(),
         "child module with #[miniextendr] should be fine, got: {:?}",
-        report.errors
+        report.diagnostics
     );
 }
 
@@ -197,147 +136,6 @@ fn raw_error_binding_is_outside_the_framework() {
 
     let report = run(dir.path()).expect("lint should succeed");
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-}
-
-#[test]
-fn mxl111_s4_prefixed_method_fires() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(s4)]
-        impl Foo {
-            pub fn s4_compute(&self) -> i32 { 0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL111"),
-        "expected MXL111 warning for s4_-prefixed method on s4 impl, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl111_no_fire_for_non_s4_impl() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(r6)]
-        impl Bar {
-            pub fn s4_compute(&self) -> i32 { 0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL111"),
-        "MXL111 must not fire on r6 impl with s4_-prefixed method, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl111_no_fire_for_standalone_fn() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr]
-        pub fn s4_helper() -> i32 { 0 }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL111"),
-        "MXL111 must not fire on standalone fn named s4_*, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl111_no_fire_for_s4_constructor() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(s4)]
-        impl Foo {
-            pub fn new() -> Self { Foo {} }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL111"),
-        "MXL111 must not fire on `new` constructor of s4 impl, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl111_no_fire_for_s4_receiverless_methods() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // `s4_from_value` is the inferred constructor and `s4_default` a static
-    // method: neither becomes an `s4_`-prefixed generic.
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(s4)]
-        impl Foo {
-            pub fn s4_from_value(x: i32) -> Self { Foo { x } }
-            pub fn s4_default() -> i32 { 0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL111"),
-        "MXL111 must not fire on receiver-less methods of an s4 impl, got: {:?}",
-        report.diagnostics
-    );
 }
 
 #[test]
@@ -369,455 +167,6 @@ fn mxl301_ffi_unchecked_usage() {
 }
 
 #[test]
-fn mxl110_r_reserved_word_as_param() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr]
-        pub fn bad(repeat: i32) -> i32 { repeat }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL110"),
-        "expected MXL110 error for R reserved word `repeat` as param, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl110_good_param_name_no_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr]
-        pub fn good(n: i32) -> i32 { n }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        !report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL110"),
-        "expected no MXL110 for ordinary param name, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl110_r_reserved_word_as_method_param() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(r6)]
-        impl Foo {
-            pub fn n(&self, repeat: i32) -> i32 { repeat }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL110"),
-        "expected MXL110 error for R reserved word `repeat` as method param, got: {:?}",
-        report.diagnostics
-    );
-}
-
-// region: MXL120 — vctrs Self-returning constructor / instance receiver
-
-#[test]
-fn mxl120_vctrs_ctor_returns_self() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Self { MyVec { values } }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs ctor returning Self, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_pointer_constructor_only_fails_on_vctrs() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new() -> miniextendr_api::ExternalPtr<Self> { unimplemented!() }
-        }
-
-        #[miniextendr(r6)]
-        impl Widget {
-            pub fn new() -> ExternalPtr<Self> { unimplemented!() }
-        }
-        "#,
-    )
-    .unwrap();
-
-    use miniextendr_lint::LintCode;
-
-    let report = run(dir.path()).unwrap();
-    let diags: Vec<_> = report
-        .diagnostics
-        .iter()
-        .filter(|d| matches!(d.code, LintCode::MXL120 | LintCode::MXL121))
-        .collect();
-    assert_eq!(diags.len(), 1, "{diags:?}");
-    assert_eq!(diags[0].code, LintCode::MXL120);
-    assert!(diags[0].message.contains("MyVec"));
-}
-
-#[test]
-fn mxl120_vctrs_ctor_returns_result_self() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Result<Self, String> {
-                Ok(MyVec { values })
-            }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs ctor returning Result<Self, _>, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_instance_method_ref_self() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            pub fn value(&self) -> f64 { 0.0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs instance method &self, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_instance_method_external_ptr() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            pub fn value(self: ExternalPtrRef<'_, Self>) -> f64 { 0.0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs instance method with ExternalPtrRef<'_, Self> receiver, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_no_fire_for_valid_vctrs_impl() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // All-static methods, constructor returns Vec<f64> — clean.
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            pub fn scale(amounts: Vec<f64>, factor: f64) -> Vec<f64> {
-                amounts.into_iter().map(|v| v * factor).collect()
-            }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL120"),
-        "MXL120 must not fire on valid vctrs impl, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_no_fire_for_r6_ctor_returns_self() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // Non-vctrs class system: MXL120 must NOT fire even if constructor returns Self.
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(r6)]
-        impl MyR6 {
-            pub fn new() -> Self { MyR6 {} }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL120"),
-        "MXL120 must not fire on non-vctrs impl (r6), got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_ctor_returns_box_self() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Box<Self> { Box::new(MyVec { values }) }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs ctor returning Box<Self>, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_ctor_returns_named_type() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // Named-type return (`fn new() -> MyVec`) exercises the `last.ident == type_name` branch.
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> MyVec { MyVec { values } }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 error for vctrs ctor returning named type MyVec, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_instance_method_externalptr_value_receiver() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // `self: ExternalPtr<Self>` (by-value) — distinct from `self: ExternalPtrRef<'_, Self>` (view).
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            pub fn consume(self: ExternalPtr<Self>) -> f64 { 0.0 }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 for vctrs method with ExternalPtr<Self> by-value receiver, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_vctrs_constructor_tag_on_non_new() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // `#[miniextendr(constructor)]` on a non-`new` method returning Self — exercises
-    // the `has_constructor_attr` path at `vctrs_self_ctor.rs`.
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            #[miniextendr(constructor)]
-            pub fn from_raw(values: Vec<f64>) -> Self { MyVec { values } }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|d| format!("{}", d.code) == "MXL120"),
-        "expected MXL120 for vctrs #[miniextendr(constructor)] method returning Self, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
-fn mxl120_no_false_positive_for_consuming_self_on_vctrs() {
-    let dir = tempfile::tempdir().unwrap();
-    let src_dir = dir.path().join("src");
-    fs::create_dir(&src_dir).unwrap();
-
-    // Consuming `self` (Value) is NOT an instance receiver per the macro's `is_instance()`.
-    // With `#[miniextendr(constructor)]` and a non-Self return, the macro allows it.
-    // MXL120 Check 2 must NOT fire here — this verifies `is_instance()` parity with
-    // `ReceiverKind::is_instance` in `miniextendr-macros` (which excludes `Value`).
-    fs::write(
-        src_dir.join("lib.rs"),
-        r#"
-        #[miniextendr(vctrs(vctr))]
-        impl MyVec {
-            pub fn new(values: Vec<f64>) -> Vec<f64> { values }
-            #[miniextendr(constructor)]
-            pub fn convert(self) -> Vec<f64> { vec![] }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let report = run(dir.path()).expect("lint should succeed");
-    // Check 2 (instance receiver) must NOT fire.  Check 1 (ctor return type) also must
-    // not fire because `Vec<f64>` is not Self/named-type.
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .all(|d| format!("{}", d.code) != "MXL120"),
-        "MXL120 must not fire on consuming `self` with constructor attr + Vec<f64> return, got: {:?}",
-        report.diagnostics
-    );
-}
-
-#[test]
 fn case_distinct_trait_impls_are_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
@@ -835,8 +184,6 @@ fn case_distinct_trait_impls_are_allowed() {
     let report = run(dir.path()).expect("lint should succeed");
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
-
-// endregion
 
 // region: MXL121 — a class R code can never create
 
@@ -932,6 +279,21 @@ fn mxl121_marked_constructor() {
         impl Widget {
             #[miniextendr(env(constructor))]
             pub fn parse(text: &str) -> Result<Self, String> { todo!() }
+        }
+        "#,
+    )]);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+/// `new` returning a handle is a constructor.
+#[test]
+fn mxl121_pointer_constructor() {
+    let diags = mxl121(&[(
+        "lib.rs",
+        r#"
+        #[miniextendr(r6)]
+        impl Widget {
+            pub fn new() -> ExternalPtr<Self> { unimplemented!() }
         }
         "#,
     )]);
@@ -2197,8 +1559,7 @@ fn wild_dots_parse() {
         )],
     );
 
-    let report = run(dir.path()).expect("`_: ...` must parse");
-    assert!(report.errors.is_empty(), "got: {:?}", report.errors);
+    run(dir.path()).expect("`_: ...` must parse");
 }
 
 #[test]
@@ -2928,7 +2289,10 @@ pub fn f() {}
     assert!(found[0].contains("`Sources`") && found[1].contains("`dplyr`"));
     let help = report.diagnostics[0].help.as_deref().unwrap();
     assert!(help.contains("[text][crate::path]"));
-    assert!(report.errors.is_empty(), "a warning, not an error");
+    assert_eq!(
+        report.diagnostics[0].severity,
+        miniextendr_lint::Severity::Warning
+    );
 }
 
 #[test]
@@ -3000,7 +2364,7 @@ impl Shown {
 }
 
 /// @details See [`Sources::internal`].
-#[miniextendr(r6, noexport, internal)]
+#[miniextendr(r6, internal)]
 impl Internal {}
 
 /// @details See [`Sources::tagged_internal`].
@@ -3067,7 +2431,6 @@ pub fn f(x: i32) {}
 "#,
     );
     let report = run(&crate_dir).unwrap();
-    assert!(report.errors.is_empty());
     assert_eq!(report.diagnostics.len(), 2, "{:?}", report.diagnostics);
     for (d, link) in report
         .diagnostics

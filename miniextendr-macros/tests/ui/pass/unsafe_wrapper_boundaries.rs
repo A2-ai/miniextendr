@@ -108,7 +108,7 @@ pub struct S4Host;
 impl S4Host {
     #[miniextendr(s4(ignore))]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
-    pub fn s4_host_safe(&self) -> i32 { 2 }
+    pub fn host_safe(&self) -> i32 { 2 }
 }
 
 #[derive(ExternalPtr)]

@@ -1067,9 +1067,8 @@ impl<'a> ClassDocBuilder<'a> {
         // no alias, no usage entry, nothing on a shared page — distinct from
         // `internal`, which stays documented under `\keyword{internal}`. Fold a
         // plain `noexport` into the same suppression gate as a user-written
-        // `@noRd`. `internal` wins if both flags are set on the same impl block
-        // (mirrors the standalone-fn `#[miniextendr(internal)]` precedence, where
-        // `internal` + `noexport` together is a compile error).
+        // `@noRd`. The option excludes `internal`; a `@keywords internal` tag
+        // next to it keeps the page.
         let suppress_rd = has_no_rd || (self.attr_noexport && !effective_internal);
 
         let mut lines = Vec::new();
