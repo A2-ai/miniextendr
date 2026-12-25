@@ -222,8 +222,9 @@ async function main() {
   // R's BLAS/LAPACK (`blas-lapack` feature): the side module's dgemm_ /
   // dgesv_ imports must resolve to webR's own wasm libRblas / libRlapack
   // (Phase 2 points BLAS_LIBS / LAPACK_LIBS at them) and compute what R's
-  // own %*% and solve() compute. Gating: a link that resolved to the wrong
-  // signature traps here, not at library().
+  // own %*% and solve() compute, and so must the imports behind the
+  // factorizations. Gating: a link that resolved to the wrong signature
+  // traps here, not at library().
   const blasResult = await webR.evalR(`
     tryCatch({
       if (!exists("blas_solve", envir = asNamespace("miniextendr"))) {
@@ -233,9 +234,33 @@ async function main() {
         b <- matrix(c(1, 2, 3, 4, 5, 6), 3)
         p <- miniextendr::blas_matrix_product(3L, 2L, 3L, as.vector(a), as.vector(b))
         x <- miniextendr::blas_solve(3L, 2L, as.vector(a), as.vector(b))
-        if (identical(p, as.vector(a %*% b)) &&
-            isTRUE(all.equal(x, as.vector(solve(a, b)), tolerance = 1e-13))) "OK"
-        else paste("MISMATCH:", toString(p), "|", toString(x))
+        same <- function(x, y) isTRUE(all.equal(as.vector(x), as.vector(y), tolerance = 1e-12))
+        s <- crossprod(a)
+        u <- miniextendr::blas_cholesky(3L, s, TRUE)
+        qr <- miniextendr::blas_qr(3L, 3L, a, FALSE)
+        svd <- miniextendr::blas_svd(3L, 3L, a)
+        sym <- miniextendr::blas_symmetric_eigen(3L, s, TRUE)
+        gen <- miniextendr::blas_general_eigen(3L, a, TRUE)
+        vectors <- matrix(gen$vectors, 3)
+        ok <- c(
+          product = identical(p, as.vector(a %*% b)),
+          solve = same(x, solve(a, b)),
+          rcond = same(miniextendr::blas_rcond(3L, a, TRUE), rcond(a, "I")),
+          vector = same(miniextendr::blas_matrix_vector_product(3L, 3L, a, b[, 1], TRUE),
+                        crossprod(a, b[, 1])),
+          crossprod = same(miniextendr::blas_crossprod(3L, 3L, a, FALSE), s),
+          triangular = same(miniextendr::blas_triangular_solve(3L, 2L, s, b, TRUE, FALSE),
+                            backsolve(s, b)),
+          cholesky = same(u, chol(s)),
+          cholesky_solve = same(miniextendr::blas_cholesky_solve(3L, 2L, u, b, TRUE), solve(s, b)),
+          cholesky_inverse = same(miniextendr::blas_cholesky_inverse(3L, u, TRUE), solve(s)),
+          qr = same(matrix(qr$q, 3) %*% matrix(qr$r, 3), a[, qr$pivot]),
+          least_squares = same(miniextendr::blas_least_squares(3L, 3L, 2L, a, b), solve(a, b)),
+          svd = same(matrix(svd$u, 3) %*% (svd$d * matrix(svd$vt, 3)), a),
+          symmetric_eigen = same(sym$values, rev(eigen(s, symmetric = TRUE)$values)),
+          general_eigen = same(Mod(a %*% vectors - vectors %*% diag(gen$values)) + 1, rep(1, 9))
+        )
+        if (all(ok)) "OK" else paste("MISMATCH:", toString(names(ok)[!ok]))
       }
     }, error = function(e) paste0("ERROR: ", conditionMessage(e)))
   `);
@@ -248,7 +273,7 @@ async function main() {
     return;
   } else {
     console.log(
-      "[tier3] OK: blas_matrix_product / blas_solve match %*% / solve() through webR's wasm libRblas / libRlapack.",
+      "[tier3] OK: the linalg adapters match base R through webR's wasm libRblas / libRlapack.",
     );
   }
 
