@@ -127,6 +127,11 @@ cached_strsxp!(
 );
 
 cached_strsxp!(
+    /// Cached `"difftime"` class STRSXP.
+    fn difftime_class_sexp() = [c"difftime"]
+);
+
+cached_strsxp!(
     /// Cached `"data.frame"` class STRSXP.
     pub(crate) fn data_frame_class_sexp() = [c"data.frame"]
 );
@@ -158,6 +163,11 @@ cached_strsxp!(
     fn utc_tzone_sexp() = [c"UTC"]
 );
 
+cached_strsxp!(
+    /// Cached `"secs"` scalar string SEXP for a `difftime`'s `units` attribute.
+    fn secs_units_sexp() = [c"secs"]
+);
+
 // endregion
 
 // region: Symbols
@@ -170,7 +180,6 @@ cached_symbol!(
 
 cached_symbol!(
     /// Cached `units` symbol (the unit of a `difftime`).
-    #[cfg(feature = "jiff")]
     pub(crate) fn units_symbol() = c"units"
 );
 
@@ -249,6 +258,16 @@ pub fn set_posixct_tz(sexp: crate::SEXP, iana: &str) {
         tzone_sexp.set_string_elt(0, crate::SEXP::charsxp(iana));
         sexp.set_attr(tzone_symbol(), tzone_sexp);
     }
+}
+
+/// Set class = `"difftime"` and units = `"secs"` on a REALSXP of seconds.
+///
+/// Must be called on R's main thread. Uses cached attribute values, so nothing
+/// is built after the first call.
+pub(crate) fn set_difftime_secs(sexp: crate::SEXP) {
+    use crate::SexpExt as _;
+    sexp.set_class(difftime_class_sexp());
+    sexp.set_attr(units_symbol(), secs_units_sexp());
 }
 
 // endregion

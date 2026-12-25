@@ -885,7 +885,8 @@ pub(super) const OPTION_SCALAR_NAMES: &[&str] = &[
 
 /// Datetime types that `DataFrameRow` stores as one column (`T`) or one NA-able
 /// column (`Option<T>`): miniextendr-api has `IntoR` and `TryFromSexp` for
-/// `Vec<T>` and `Vec<Option<T>>` of each, under its `jiff` / `time` feature.
+/// `Vec<T>` and `Vec<Option<T>>` of each, under its `jiff` / `time` feature,
+/// `std::time::Duration` without one.
 ///
 /// Unlike the scalar names, these are recognized by crate path only:
 /// `jiff::Timestamp`, `::jiff::Timestamp` or `miniextendr_api::jiff::Timestamp`,
@@ -894,6 +895,7 @@ pub(super) const OPTION_SCALAR_NAMES: &[&str] = &[
 /// `DataFrameRow` as before. RISK: a local module named `jiff` or `time`
 /// holding a struct of one of these names reads as the crate's type; spell
 /// that path `self::time::Date` or `crate::time::Date` to flatten it.
+/// `time::Duration` may also be std's, after `use std::time`; it converts too.
 const DATETIME_PATHS: &[&[&str]] = &[
     &["jiff", "Timestamp"],
     &["jiff", "Zoned"],
@@ -901,6 +903,9 @@ const DATETIME_PATHS: &[&[&str]] = &[
     &["jiff", "civil", "Date"],
     &["time", "OffsetDateTime"],
     &["time", "Date"],
+    &["time", "Duration"],
+    &["std", "time", "Duration"],
+    &["core", "time", "Duration"],
 ];
 
 /// The [`DATETIME_PATHS`] entry `tp` spells, with or without a leading `::`

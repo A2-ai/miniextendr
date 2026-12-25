@@ -66,24 +66,49 @@ Deserializing a value cannot recover the original handle's identity.
 
 ### Whole numbers
 
-A number typed in R without `L` is a double. The reader takes a whole double for
-an integer the Rust type asks for: `list(seed = 42, n = 3)` fills
-`struct { seed: u64, n: i32 }`. A fraction or a value outside the type's range is
-an error.
+A number typed in R without `L` is a double. Where the Rust type asks for an
+integer, the reader takes a whole double as well as an R integer: `c(1, 2)` fills
+a `Vec<u64>`, and `list(seed = 42, tries = 3)` fills
+`struct { seed: u64, tries: u8 }`. This holds for every integer type up to 64
+bits, as a scalar, in an `Option`, and as an element of a vector or tuple.
 
-| Field type | From `5` | From `c(5, 6)` | From `5L`, `c(5L, 6L)` |
-|---|---|---|---|
-| `i32`, `i64`, `u32`, `u64`, `isize`, `usize`, `Option` of one | yes | | yes |
-| `i8`, `i16`, `u8`, `u16` | no | | yes |
-| `Vec<i32>` | yes | yes | yes |
-| `Vec` of another integer type | no | no | yes |
+A number the type can't hold is an error that names it, with its position in a
+vector:
 
-Inside a `#[serde(flatten)]` struct, an internally tagged enum or an untagged
-enum, serde stores the value before it knows the field's type, so a double
-arrives as a float and an integer field refuses it. `AsDeserialize<serde_json::Value>` gives
-floats for the same reason. Pass `5L` from R, or read a JSON value with whole
-doubles as integers and hand it to `serde_json::from_value()`: see the
-[`whole_number` option](FEATURES.md#json-options) of the `serde_json` feature.
+```r
+# sizes: Vec<u8>
+list(sizes = c(1, 300))   # 300 is out of range for u8 (element 2)
+list(sizes = c(1, 2.5))   # 2.5 is not a whole number (element 2)
+```
+
+Sometimes serde doesn't say which type it wants: for a `serde_json::Value`, and
+inside a `#[serde(flatten)]` struct or an internally tagged or untagged enum,
+whose values serde stores before it knows the fields. A double is a float
+there, and an integer field refuses it. There are two ways out:
+
+- Pass an integer from R: `5L`.
+- With the `serde_json` feature, read the argument with
+  `json_from_sexp_with()` and the
+  [`whole_number` option](FEATURES.md#json-options) set to `WholeNumberHandling::Integer`,
+  then fill the type with `serde_json::from_value()`.
+
+The [data-frame readers](#columnar-data-frame-assembly) take a whole double for
+`i32`, `i64`, `u32` and `u64` columns, not for narrower ones.
+
+### Repeated names
+
+A map holds one value per key, so reading a list with repeated names as a
+`HashMap`, a `BTreeMap` or a `serde_json::Value` is an error that lists each of
+them once: `duplicate names 'b', 'a'`. An empty name is the key `""`, and an
+`NA` name the key `V` plus its position (`V2`), as for the
+`serde_json` feature's `JsonValue`.
+
+A struct refuses a repeated field (``duplicate field `x` ``) and ignores other
+names, repeated or not. With `#[serde(flatten)]` it reads the list as a map, so
+no name may repeat.
+
+The data-frame readers and `Exact<T>` don't check. Of two columns with the same
+name, a data-frame reader uses the first.
 
 ## Returning serde values
 
@@ -181,16 +206,15 @@ use `serialize`.
 | R Type | Rust Type | Notes |
 |--------|-----------|-------|
 | `logical(1)` | `bool` | Bare (non-`Option`) target: NA is an error |
-| `integer(1)` or an integral double | `i32` | Accepts the full Rust `i32` range. NA requires `Option` |
-| `integer(1)` or an integral double | `u32` / `i64` / `u64` | The value must be in the type's range; see [whole numbers](#whole-numbers) |
+| `integer(1)` or an integral double | `i8` to `i64`, `u8` to `u64` | The type must hold the value ([whole numbers](#whole-numbers)). `i32` takes its full Rust range. NA requires `Option` |
 | `numeric(1)` | `f64` | Bare (non-`Option`) target: NA is an error |
 | `character(1)` | `String` | Bare (non-`Option`) target: NA is an error |
-| `integer` or integral `numeric` vector | `Vec<i32>` | Each value must be in range |
+| `integer` or integral `numeric` vector | `Vec` of any of these | Each value must be in range |
 | `numeric` vector | `Vec<f64>` | |
 | `logical` vector | `Vec<bool>` | |
 | `character` vector | `Vec<String>` | |
 | `raw` vector | `Vec<u8>` / `&[u8]` | |
-| named `list` | struct / `HashMap` | Field matching |
+| named `list` | struct / `HashMap` | Field matching; a map refuses [repeated names](#repeated-names) |
 | unnamed `list` | `Vec<T>` / tuple | Positional |
 | `NULL` | `()` / `Option::None` | |
 | `NA` (any of the four above) or `NULL` | `Option<T>::None` | See [NA and NULL handling](#na-and-null-handling) below |
@@ -832,8 +856,10 @@ Error types include:
 - `TypeMismatch` - Wrong R type for target Rust type
 - `MissingField` - Required struct field not in list
 - `InvalidVariant` - Unknown enum variant name
+- `DuplicateNames` - A list read as a map repeats these names
 - `LengthMismatch` - Wrong length for tuple/array
 - `UnexpectedNa` - NA where not allowed
+- `NotInteger` - A number with a fraction, or outside the range of the integer type
 - `Overflow` - Numeric overflow in conversion
 
 ## Integration with R Object Systems

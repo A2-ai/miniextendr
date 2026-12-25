@@ -648,6 +648,9 @@ fn datetime_crate_paths_are_readable_columns() {
             day: Option<jiff::civil::Date>,
             stamp: time::OffsetDateTime,
             due: Option<::miniextendr_api::time::Date>,
+            wait: time::Duration,
+            took: std::time::Duration,
+            left: Option<::core::time::Duration>,
         }
     };
     let syn::Data::Struct(data) = &input.data else {
@@ -661,7 +664,7 @@ fn datetime_crate_paths_are_readable_columns() {
         assert!(field_reader_capable(&resolved), "field {i}");
     }
     let code = expand(input);
-    assert_eq!(code.matches("DataFrameDateTime").count(), 7, "{code}");
+    assert_eq!(code.matches("DataFrameDateTime").count(), 10, "{code}");
     assert!(code.contains("_assert_datetime_column :: < jiff :: Timestamp >"));
     assert!(code.contains("_assert_datetime_column :: < :: jiff :: Timestamp >"));
     assert!(code.contains("fn try_from_dataframe"));
@@ -741,7 +744,9 @@ fn datetime_bare_names_keep_their_meaning() {
         quote!(self::jiff::Timestamp),
         quote!(jiff::Span),
         quote!(jiff::civil::DateTime),
-        quote!(time::Duration),
+        quote!(Duration),
+        quote!(time::Time),
+        quote!(std::time::Instant),
     ] {
         let ty: syn::Type = syn::parse2(ty).unwrap();
         assert!(

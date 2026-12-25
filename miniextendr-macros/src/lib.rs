@@ -567,8 +567,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///   what `...` takes; the R wrapper refuses the other arguments before
 ///   evaluating any, with a "did you mean" suggestion
 /// - `#[miniextendr(internal)]` suppresses automatic export and marks the help page internal.
-///   `noexport` suppresses automatic export and adds `@noRd`. A `pub fn` requests an
-///   export by default. Use `export` to request one for a private function.
+///   `noexport` suppresses automatic export and adds `@noRd`, so the two exclude each
+///   other. A `pub fn` requests an export by default. Use `export` to request one for a
+///   private function; an `@export` tag there is a compile error.
 ///
 /// On a standalone function, boolean flags also accept an explicit value.
 /// For example, `coerce = false` and `no_coerce` both disable coercion.
@@ -1854,6 +1855,33 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             crate::roxygen::RdPage::suppressed_if(noexport),
         )
     };
+
+    // roxygen2 exports the wrapper of a private function that has an `@export`
+    // tag, so R would see a function Rust keeps private. `export` asks for that.
+    if !matches!(vis, syn::Visibility::Public(_))
+        && !export
+        && crate::roxygen::has_roxygen_tag(&roxygen_tags, "export")
+    {
+        let message = format!(
+            "`{rust_ident}` has an `@export` tag but is not `pub`, so R would export a function \
+             that Rust keeps private. Make it `pub fn`, remove the tag, or replace the tag with \
+             `#[miniextendr(export)]` to export a private function."
+        );
+        // The tag's own line; `doc = "..."` replaces the doc comment.
+        let tag = if doc.is_none() {
+            attrs.iter().find(|attr| {
+                crate::roxygen::attrs_have_roxygen_tag(std::slice::from_ref(attr), "export")
+            })
+        } else {
+            None
+        };
+        return match tag {
+            Some(tag) => syn::Error::new_spanned(tag, message),
+            None => syn::Error::new_spanned(rust_ident, message),
+        }
+        .into_compile_error()
+        .into();
+    }
 
     // Determine lifecycle: explicit attr > #[deprecated] extraction
     let lifecycle_spec = lifecycle.or_else(|| {
@@ -3426,8 +3454,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// - `#[dataframe(flatten)]` — merge a nested row's columns without a prefix. Use this
 ///   attribute alone. The names must be distinct from sibling columns and the tag.
 ///   An expanded field reserves all its positive, one-based column suffixes.
-/// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type.
-///   The resolved type must implement `DataFrameDateTime`.
+/// - `#[dataframe(datetime)]` — use a datetime column for an imported `jiff` or `time` type or
+///   `std::time::Duration`. The resolved type must implement `DataFrameDateTime`.
 /// - `#[dataframe(as_list)]` — keep collection as single list column (no expansion)
 /// - `#[dataframe(as_factor)]` — store a unit-enum field as one factor column. On a struct,
 ///   an `Option<T>` field gives `NA` for `None`.

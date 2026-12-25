@@ -56,40 +56,14 @@ and inherent impls across files (#1777), replacing MXL008.
 
 ## MXL rule catalogue
 
-### Export and visibility rules
+A mistake in the signature, options or tags of one annotated item is a compile
+error of `#[miniextendr]`, not a lint rule: an `@export` tag on a private
+function, `internal` with `noexport`, a parameter named after an R reserved
+word, a doubled `s4_` prefix, a vctrs constructor returning a pointer
+(see `docs/MACRO_ERRORS.md`). The rules below read function bodies, the whole
+crate or the package's `DESCRIPTION`, or are notes a build shouldn't stop for.
 
-**MXL106** — Non-`pub` function with a hand-written `/// @export` tag.
-The macro passes the tag through to the R wrapper, so roxygen exports a
-function that Rust keeps private: the two visibilities disagree.
-Fix: make it `pub fn` to export it, or drop the tag to keep the R wrapper
-internal.
-
-**MXL203** — Redundant `internal` + `noexport`.
-Both `internal` and `noexport` appear on the same item. These are not additive;
-`noexport` alone is sufficient to suppress R-side export.
-Fix: remove the redundant attribute.
-
-### Parameter rules
-
-**MXL110** — Parameter name is an R reserved word.
-An argument name to a `#[miniextendr]` function collides with an R keyword or
-built-in (`if`, `else`, `for`, `function`, `NULL`, `NA`, etc.). The generated
-R wrapper would be syntactically invalid.
-Fix: rename the parameter.
-
-### Codegen-compatibility rules
-
-**MXL111** — `s4_*` method name on an `#[miniextendr(s4)]` impl.
-The S4 class codegen auto-prefixes generated method names with `s4_`. Writing
-`s4_my_method` in Rust produces `s4_s4_my_method` in R.
-Fix: drop the `s4_` prefix from the Rust method name; the codegen adds it.
-
-**MXL120** — Invalid vctrs constructor or receiver.
-A vctrs constructor returns `Self` or a named type (must return `SEXP`), or a
-vctrs impl block includes an instance-method receiver (`&self`, `self: ExternalPtrRef<'_, Self>`, etc.).
-Mirrors the hard error in `miniextendr-macros`.
-Fix: change the return type to `SEXP` and ensure no instance methods are on the
-vctrs impl.
+### Class rules
 
 **MXL121** — A class R code can never create.
 None of the type's inherent impl blocks has a constructor (a
@@ -111,6 +85,18 @@ as in `let record = make_record(inner); ExternalPtr::new(record)`, or code
 inside a macro call such as `vec![..]`) is the case for
 `// mxl::allow(MXL121)` on the impl (its `impl` line, attributes, doc
 comments, or the line above them).
+
+### Documentation and linking rules
+
+**MXL204** — A doc link `[pkg::topic]` into an R package that `DESCRIPTION`
+doesn't declare. Fix: `[text][crate::path]` for a Rust item, or declare the package.
+
+**MXL205** — miniextendr-api's `blas-lapack` feature without the package
+feature that makes Makevars link R's BLAS and LAPACK. Checked in
+`build_script()` from Cargo's metadata.
+
+**MXL206** — A note: a function link in leading prose loses its brackets
+under the default `roxygen_prose_links`. Fix: set the key, either way.
 
 ### FFI safety rules (most-commonly-tripped)
 
@@ -157,9 +143,20 @@ converted and the receiver is borrowed. In a long loop, use
 `miniextendr_api::check_user_interrupt()`. A fixture that raises over the frame on purpose takes
 `// mxl::allow(MXL305)`.
 
+**MXL306** — A raw `SEXP` in a local is still used after another R allocation.
+Fix: root it (`ProtectScope` / `OwnedProtect`) when you create it, or insert
+it into a rooted container at once.
+
 ## How it works
 
 ### Adding a new rule
+
+First check that the lint is the right place. A rule about the signature,
+options or tags of one annotated item belongs in the macro, as a compile error
+with a trybuild case. A rule about the
+classes and wrappers of a whole package belongs in the wrapper writer
+(`miniextendr-api/src/registry.rs`), which sees every registered item. The lint
+is for code neither of them sees.
 
 1. Create a new file under `miniextendr-lint/src/rules/` (e.g., `my_rule.rs`).
 2. Register the rule in `miniextendr-lint/src/rules.rs`.
@@ -190,14 +187,12 @@ exploration escape hatch only; committed code must be clean.
 - `miniextendr-lint/src/crate_index.rs` — module-tree walker: `mod` resolution + cfg evaluation
 - `miniextendr-lint/src/rules.rs` — rule dispatcher
 - `miniextendr-lint/src/rules/ffi_unchecked.rs` — MXL301
-- `miniextendr-lint/src/rules/fn_visibility.rs` — MXL106
-- `miniextendr-lint/src/rules/r_reserved_params.rs` — MXL110
-- `miniextendr-lint/src/rules/s4_method_prefix.rs` — MXL111
-- `miniextendr-lint/src/rules/vctrs_self_ctor.rs` — MXL120
 - `miniextendr-lint/src/rules/no_constructor.rs` — MXL121
-- `miniextendr-lint/src/rules/export_attrs.rs` — MXL203
+- `miniextendr-lint/src/rules/doc_pkg_links.rs` — MXL204
+- `miniextendr-lint/src/rules/stripped_prose_links.rs` — MXL206
 - `miniextendr-lint/src/rules/vec_into_sexp.rs` — MXL302
 - `miniextendr-lint/src/rules/raw_r_eval.rs` — MXL305
+- `miniextendr-lint/src/rules/transient_sexp.rs` — MXL306
 - `miniextendr-lint/src/lint_code.rs` — MXL code registry
 - `miniextendr-lint/src/helpers.rs` — shared AST predicates
 - `miniextendr-lint/CLAUDE.md` — authoritative rule catalogue

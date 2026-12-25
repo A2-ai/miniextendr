@@ -1151,7 +1151,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut preconditions: Option<bool> = None;
         let mut no_call = false;
         let mut internal = false;
-        let mut noexport = false;
+        let mut noexport: Option<proc_macro2::Span> = None;
         let mut blanket = false;
 
         // Parse attributes. The first identifier can be either:
@@ -1462,7 +1462,7 @@ impl syn::parse::Parse for ImplAttrs {
             } else if ident_str == "internal" {
                 internal = true;
             } else if ident_str == "noexport" {
-                noexport = true;
+                noexport = Some(ident.span());
             } else {
                 // A class system identifier, or no option at all.
                 let parsed_system: ClassSystem = ident_str.parse().map_err(|_| {
@@ -1635,6 +1635,12 @@ impl syn::parse::Parse for ImplAttrs {
                 "s7 parent_args requires a parent",
             ));
         }
+        if internal && let Some(span) = noexport {
+            return Err(syn::Error::new(
+                span,
+                crate::miniextendr_fn::INTERNAL_WITH_NOEXPORT,
+            ));
+        }
 
         Ok(ImplAttrs {
             class_system,
@@ -1660,7 +1666,7 @@ impl syn::parse::Parse for ImplAttrs {
             preconditions,
             no_call,
             internal,
-            noexport,
+            noexport: noexport.is_some(),
             blanket,
         })
     }
@@ -3283,7 +3289,7 @@ impl ParsedImpl {
             }
         }
 
-        // MXL120: For vctrs impls, reject constructors that return a pointer,
+        // For vctrs impls, reject constructors that return a pointer,
         // and reject all instance-method receivers (&self, &mut self, self, self: ExternalPtr<Self>).
         //
         // The generated R wrapper passes the constructor result to vctrs::new_vctr() (or
@@ -3308,7 +3314,7 @@ impl ParsedImpl {
                     return Err(syn::Error::new_spanned(
                         &method.sig.output,
                         format!(
-                            "[MXL120] vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
+                            "vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
                              \n\
                              The generated R wrapper passes the constructor result to \
                              `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a \
@@ -3336,7 +3342,7 @@ impl ParsedImpl {
                     return Err(syn::Error::new_spanned(
                         &method.ident,
                         format!(
-                            "[MXL120] vctrs impl method `{}` uses a `{}` receiver, which is not \
+                            "vctrs impl method `{}` uses a `{}` receiver, which is not \
                              supported on `#[miniextendr(vctrs(...))]` impls.\n\
                              \n\
                              A vctrs object is an S3-classed base vector (REALSXP, INTSXP, etc.). \
@@ -5035,13 +5041,30 @@ fn check_r6_static_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 /// generic follows the R method name (`s4_<r_name>`), so `r_name = "x"` next to
 /// a method `x` is one way to get there; two equal `s4(generic = "...")`
 /// overrides are another.
-fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
+///
+/// A default generic starting with `s4_s4_` is refused too: the method's R
+/// name already has the `s4_` the generator puts in front, so R callers would
+/// look for `s4_x()` and find only `s4_s4_x()`.
+fn check_s4_generics(parsed: &ParsedImpl) -> syn::Result<()> {
     if parsed.class_system != ClassSystem::S4 {
         return Ok(());
     }
     let mut seen = std::collections::HashMap::new();
     for method in parsed.instance_methods() {
         let generic = s4_class::s4_generic_name(method);
+        if method.method_attrs.generic.is_none() && generic.starts_with("s4_s4_") {
+            let name = method.r_method_name();
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "the S4 generic of `{}` would be `{generic}`: the wrapper puts `s4_` in \
+                     front of the method's R name, `{name}`. Remove `s4_` from the name to get \
+                     the generic `{name}`, or name the generic yourself with \
+                     `#[miniextendr(s4(generic = \"{name}\"))]`.",
+                    method.ident,
+                ),
+            ));
+        }
         if let Some(previous) = seen.insert(generic.clone(), method) {
             return Err(syn::Error::new_spanned(
                 &method.ident,
@@ -5075,7 +5098,7 @@ fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 ///
 /// Static methods and the other constructors are plain functions and reserve
 /// nothing; S7 property accessors have fixed formals, so an `r_name(...)` on
-/// one is refused (#1842); vctrs impls take no instance methods (MXL120).
+/// one is refused (#1842); vctrs impls take no instance methods.
 fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
     let receiver = |name: &str, method: &str| {
         (
@@ -5648,7 +5671,7 @@ fn check_class_members(parsed: &ParsedImpl) -> syn::Result<()> {
     check_env_member_collisions(parsed)?;
     check_r6_member_names(parsed)?;
     check_r6_static_collisions(parsed)?;
-    check_s4_generic_collisions(parsed)?;
+    check_s4_generics(parsed)?;
     // A replacement method (`s3(generic = "[[<-")`) takes `value` last.
     check_s3_replacement_methods(parsed)?;
     // `dots = empty | forward(..) | data` needs a `...` to describe (#2157).

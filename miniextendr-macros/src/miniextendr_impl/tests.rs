@@ -427,7 +427,7 @@ fn mid_dots_method_param_is_the_one_dots_in_every_class_system() {
         );
     }
 
-    // vctrs impls take no instance methods (MXL120): a static helper.
+    // vctrs impls take no instance methods: a static helper.
     let vctrs: syn::ItemImpl = syn::parse_quote! {
         impl VctrsMidDots {
             pub fn new(x: f64) -> Vec<f64> {
@@ -2045,7 +2045,7 @@ fn s4_generic_collisions_are_rejected_within_one_block() {
             ClassSystem::S4,
             syn::parse_quote! { impl Counter { #members } },
         );
-        let message = check_s4_generic_collisions(&parsed)
+        let message = check_s4_generics(&parsed)
             .expect_err("two methods for one generic and class")
             .to_string();
         assert!(
@@ -2089,7 +2089,7 @@ fn s4_generic_collisions_allow_distinct_generics() {
             ClassSystem::S4,
             syn::parse_quote! { impl Counter { #members } },
         );
-        check_s4_generic_collisions(&parsed).expect("one method per generic");
+        check_s4_generics(&parsed).expect("one method per generic");
     }
     for system in [
         ClassSystem::Env,
@@ -2107,8 +2107,185 @@ fn s4_generic_collisions_allow_distinct_generics() {
                 }
             },
         );
-        check_s4_generic_collisions(&parsed).expect("only S4 emits setMethod()");
+        check_s4_generics(&parsed).expect("only S4 emits setMethod()");
     }
+}
+
+/// The doubled `s4_` is judged on the generic the wrapper defines, not on the
+/// Rust identifier (#1770).
+#[test]
+fn s4_generic_with_a_doubled_prefix_is_refused() {
+    let check = |system: ClassSystem, member: proc_macro2::TokenStream| {
+        check_s4_generics(&parse_impl(
+            system,
+            syn::parse_quote! { impl Counter { #member } },
+        ))
+    };
+    for (member, method, name) in [
+        (
+            quote::quote! { pub fn s4_get(&self) -> i32 { 0 } },
+            "s4_get",
+            "s4_get",
+        ),
+        (
+            quote::quote! { pub fn s4_take(self) -> i32 { 0 } },
+            "s4_take",
+            "s4_take",
+        ),
+        (
+            quote::quote! {
+                #[miniextendr(r_name = "s4_get")]
+                pub fn get(&self) -> i32 { 0 }
+            },
+            "get",
+            "s4_get",
+        ),
+        (
+            quote::quote! {
+                #[miniextendr(postfix = "_code")]
+                pub fn s4(&self) -> i32 { 0 }
+            },
+            "s4",
+            "s4_code",
+        ),
+    ] {
+        let message = check(ClassSystem::S4, member)
+            .expect_err("the generic has a doubled prefix")
+            .to_string();
+        for expected in [
+            format!("the S4 generic of `{method}` would be `s4_{name}`"),
+            format!("Remove `s4_` from the name to get the generic `{name}`"),
+            format!("`#[miniextendr(s4(generic = \"{name}\"))]`"),
+        ] {
+            assert!(message.contains(&expected), "missing {expected}: {message}");
+        }
+    }
+    for member in [
+        // The R name has no prefix, whatever the Rust name.
+        quote::quote! {
+            #[miniextendr(r_name = "get")]
+            pub fn s4_get(&self) -> i32 { 0 }
+        },
+        // An explicit generic is used as written.
+        quote::quote! {
+            #[miniextendr(s4(generic = "s4_get"))]
+            pub fn s4_get(&self) -> i32 { 0 }
+        },
+        quote::quote! {
+            #[miniextendr(s4(generic = "s4_s4_get"))]
+            pub fn get(&self) -> i32 { 0 }
+        },
+        // `Counter_s4_get()` is a static function, `Counter()` the constructor.
+        quote::quote! { pub fn s4_get() -> i32 { 0 } },
+        quote::quote! { pub fn s4_from_value(value: i32) -> Self { Counter } },
+        quote::quote! { pub fn s4get(&self) -> i32 { 0 } },
+    ] {
+        check(ClassSystem::S4, member).expect("no doubled prefix");
+    }
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S7,
+    ] {
+        check(system, quote::quote! { pub fn s4_get(&self) -> i32 { 0 } })
+            .expect("only S4 puts the prefix in front");
+    }
+}
+
+/// A vctrs object is its payload vector: a constructor returns that vector,
+/// never a pointer, and no method takes a receiver.
+#[test]
+fn vctrs_impls_refuse_pointer_constructors_and_receivers() {
+    let parse = |system: ClassSystem, member: proc_macro2::TokenStream| {
+        ParsedImpl::parse(
+            default_impl_attrs(system),
+            syn::parse_quote! { impl Money { #member } },
+        )
+    };
+    for output in [
+        quote::quote!(Self),
+        quote::quote!(Money),
+        quote::quote!(Box<Self>),
+        quote::quote!(Result<Self, String>),
+        quote::quote!(Option<Money>),
+        quote::quote!(miniextendr_api::ExternalPtr<Self>),
+    ] {
+        let message = parse(
+            ClassSystem::Vctrs,
+            quote::quote! { pub fn new(x: Vec<f64>) -> #output { todo!() } },
+        )
+        .expect_err("a pointer is no vctrs payload")
+        .to_string();
+        assert!(
+            message.contains("vctrs constructor `new` cannot return `Self`, `Money`"),
+            "{output}: {message}"
+        );
+    }
+    for (receiver, spelling) in [
+        (quote::quote!(&self), "&self"),
+        (quote::quote!(&mut self), "&mut self"),
+        (quote::quote!(self), "self"),
+        (
+            quote::quote!(self: ExternalPtrRef<'_, Self>),
+            "self: ExternalPtrRef<'_, Self>",
+        ),
+        (
+            quote::quote!(self: ExternalPtr<Self>),
+            "self: ExternalPtr<Self>",
+        ),
+    ] {
+        let message = parse(
+            ClassSystem::Vctrs,
+            quote::quote! { pub fn value(#receiver) -> f64 { 0.0 } },
+        )
+        .expect_err("there is no Rust value to borrow")
+        .to_string();
+        assert!(
+            message.contains(&format!(
+                "vctrs impl method `value` uses a `{spelling}` receiver"
+            )),
+            "{message}"
+        );
+    }
+
+    parse(
+        ClassSystem::Vctrs,
+        quote::quote! {
+            pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+            pub fn scale(x: Vec<f64>, by: f64) -> Vec<f64> { x }
+        },
+    )
+    .expect("a payload constructor and a static method");
+    parse(
+        ClassSystem::R6,
+        quote::quote! {
+            pub fn new() -> Self { Money }
+            pub fn value(&self) -> f64 { 0.0 }
+        },
+    )
+    .expect("only vctrs has no Rust value");
+}
+
+/// The pair is refused in either order; each option alone is not (#1770).
+#[test]
+fn impl_internal_and_noexport_exclude_each_other() {
+    for options in [
+        quote::quote!(internal, noexport),
+        quote::quote!(noexport, s7, internal),
+    ] {
+        let message = syn::parse2::<ImplAttrs>(options)
+            .expect_err("the pair is redundant")
+            .to_string();
+        assert!(
+            message.contains("`internal` and `noexport` cannot be used together"),
+            "{message}"
+        );
+    }
+    let internal = syn::parse2::<ImplAttrs>(quote::quote!(s7, internal)).unwrap();
+    assert!(internal.internal && !internal.noexport);
+    let noexport = syn::parse2::<ImplAttrs>(quote::quote!(noexport)).unwrap();
+    assert!(!noexport.internal && noexport.noexport);
 }
 
 #[test]
@@ -4041,7 +4218,7 @@ fn optional_class_returns_let_null_through_in_every_class_system() {
     ] {
         let mut wrappers = vec![];
         for code in [&statics, &instance] {
-            // vctrs methods take no receiver (MXL120).
+            // vctrs methods take no receiver.
             if system == ClassSystem::Vctrs && std::ptr::eq(code, &instance) {
                 continue;
             }
@@ -4536,7 +4713,7 @@ fn vctrs_wrapper_vctr_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Percent {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            // Static helpers — &self is not allowed on vctrs impls (MXL120)
+            // Static helpers — &self is not allowed on vctrs impls
             pub fn scale(amounts: Vec<f64>, factor: f64) -> Vec<f64> { unimplemented!() }
         }
     };
@@ -4582,7 +4759,7 @@ fn vctrs_wrapper_rcrd_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Rational {
             pub fn new(n: i32, d: i32) -> Vec<i32> { unimplemented!() }
-            // Static helpers — &self is not allowed on vctrs impls (MXL120)
+            // Static helpers — &self is not allowed on vctrs impls
             pub fn numerator(n: Vec<i32>, _d: Vec<i32>) -> Vec<i32> { unimplemented!() }
         }
     };
@@ -4623,7 +4800,7 @@ fn vctrs_wrapper_list_of_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl IntList {
             pub fn new(data: Vec<Vec<i32>>) -> Vec<Vec<i32>> { unimplemented!() }
-            // Static helper — &self is not allowed on vctrs impls (MXL120)
+            // Static helper — &self is not allowed on vctrs impls
             pub fn len(data: Vec<Vec<i32>>) -> i32 { unimplemented!() }
         }
     };
@@ -4682,7 +4859,7 @@ fn vctrs_wrapper_no_abbr() {
 
 #[test]
 fn vctrs_protocol_method_override() {
-    // vctrs protocol overrides must use static methods (MXL120 rejects &self receivers).
+    // vctrs protocol overrides must use static methods (&self receivers are refused).
     // The vctrs(format) attribute maps a static method to the format.<Class> S3 method.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Currency {
@@ -4736,7 +4913,7 @@ fn vctrs_noexport_suppresses_all_rd() {
     // generator owns itself.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Hidden {
-            // Static helper — &self is not allowed on vctrs impls (MXL120)
+            // Static helper — &self is not allowed on vctrs impls
             pub fn payload_sum(values: Vec<f64>) -> f64 { unimplemented!() }
         }
     };
@@ -7010,7 +7187,7 @@ fn snapshot_vctrs_vctr() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Percent {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            // Static methods only — &self not allowed on vctrs impls (MXL120)
+            // Static methods only — &self not allowed on vctrs impls
             pub fn value(amounts: Vec<f64>) -> Vec<f64> { unimplemented!() }
             pub fn scale(amounts: Vec<f64>, factor: f64) -> Vec<f64> { unimplemented!() }
         }
@@ -7033,7 +7210,7 @@ fn snapshot_vctrs_rcrd() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Rational {
             pub fn new(n: i32, d: i32) -> Vec<i32> { unimplemented!() }
-            // Static helper — &self not allowed on vctrs impls (MXL120)
+            // Static helper — &self not allowed on vctrs impls
             pub fn numerator(n: Vec<i32>) -> Vec<i32> { unimplemented!() }
         }
     };
@@ -11207,7 +11384,7 @@ fn snapshot_lazy_dots_s7() {
     insta::assert_snapshot!(wrapper);
 }
 
-/// vctrs methods are static (MXL120): a plain static helper and a `format()`
+/// vctrs methods are static: a plain static helper and a `format()`
 /// protocol method, each with `LazyDots`.
 #[test]
 fn snapshot_lazy_dots_vctrs() {

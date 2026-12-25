@@ -398,7 +398,7 @@ This generates coercion methods for both `double` and `integer`.
 
 For types that need Rust-backed vctrs protocol methods (like a custom `format`), use the impl block approach with `#[miniextendr(vctrs(...))]`.
 
-### Constructors and static methods only (MXL120)
+### Constructors and static methods only
 
 A `#[miniextendr(vctrs(...))]` impl may only contain:
 
@@ -411,7 +411,7 @@ A `#[miniextendr(vctrs(...))]` impl may only contain:
   (or other protocol names). These are emitted as `format.<Class>` S3 methods.
 
 `&self`, `&mut self`, `self`, and the `ExternalPtrRef` / `ExternalPtrMut` / `ExternalPtr<Self>` receivers are **rejected at
-compile time** (MXL120). A vctrs object is an S3-classed base vector — there is no Rust
+compile time**. A vctrs object is an S3-classed base vector — there is no Rust
 `Self` stored in the SEXP. The C wrapper would call `ErasedExternalPtr::from_sexp` on a
 REALSXP/INTSXP and then panic when the downcast fails. Static methods with explicit
 parameters are the correct pattern.

@@ -3,3 +3,15 @@ error: parameter `_if` becomes the R argument `if`, which is an R reserved word,
   |
 9 | pub fn pick(_if: bool) -> bool {
   |             ^^^
+
+error: parameter `repeat` becomes the R argument `repeat`, which is an R reserved word, so the generated R wrapper would not parse. Rename the parameter (for example `repeat_`).
+  --> tests/ui/fn_param_r_reserved_word.rs:15:12
+   |
+15 | pub fn pad(repeat: i32) -> i32 {
+   |            ^^^^^^
+
+error: parameter `next` becomes the R argument `next`, which is an R reserved word, so the generated R wrapper would not parse. Rename the parameter (for example `next_`).
+  --> tests/ui/fn_param_r_reserved_word.rs:27:24
+   |
+27 |     pub fn turn(&self, next: bool) -> bool {
+   |                        ^^^^

@@ -10,4 +10,23 @@ pub fn pick(_if: bool) -> bool {
     true
 }
 
+/// `repeat` is a legal Rust name and an R keyword.
+#[miniextendr]
+pub fn pad(repeat: i32) -> i32 {
+    repeat
+}
+
+pub struct Pager;
+
+#[miniextendr(r6)]
+impl Pager {
+    pub fn new() -> Self {
+        Pager
+    }
+
+    pub fn turn(&self, next: bool) -> bool {
+        next
+    }
+}
+
 fn main() {}

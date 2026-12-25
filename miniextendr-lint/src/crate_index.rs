@@ -16,80 +16,11 @@ use crate::crate_root::CrateRoot;
 use crate::description::{self, Description};
 use crate::doc_links::{self, DocLinks};
 use crate::helpers::{
-    extract_cfg_attrs, extract_path_attr, extract_roxygen_tags, has_derive, has_miniextendr_attr,
-    impl_type_name, is_altrep_struct, parse_miniextendr_impl_attrs,
+    extract_cfg_attrs, extract_path_attr, has_miniextendr_attr, impl_type_name,
+    parse_miniextendr_impl_attrs,
 };
 
-// region: Impl method entry
-
-/// Receiver kind for an impl method, mirroring `ReceiverKind` in `miniextendr-macros`.
-///
-/// Mirror: `miniextendr-macros/src/miniextendr_impl.rs` — `ReceiverKind`.
-/// Keep both in sync: if the macro relaxes one receiver kind, update this enum too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MethodReceiverKind {
-    /// No self — static / associated function.
-    None,
-    /// `&self`
-    Ref,
-    /// `&mut self`
-    RefMut,
-    /// `self` (consuming)
-    Value,
-    /// `self: ExternalPtrRef<'_, Self>`
-    ExternalPtrRef,
-    /// `self: ExternalPtrMut<'_, Self>`
-    ExternalPtrMut,
-    /// `self: ExternalPtr<Self>`
-    ExternalPtrValue,
-}
-
-impl MethodReceiverKind {
-    /// Returns true if this is an instance receiver (any form of `self`).
-    ///
-    /// Mirrors `ReceiverKind::is_instance` in `miniextendr-macros/src/miniextendr_impl.rs`.
-    /// `Value` (consuming `self`) is **excluded** — the macro treats consuming-`self` methods
-    /// separately: they are either constructors (`returns Self` or `#[miniextendr(constructor)]`)
-    /// or finalizers, not ordinary instance calls.  Including `Value` here would produce a
-    /// false-positive for a vctrs method with `#[miniextendr(constructor)]` that consumes `self`.
-    pub fn is_instance(self) -> bool {
-        matches!(
-            self,
-            Self::Ref
-                | Self::RefMut
-                | Self::ExternalPtrRef
-                | Self::ExternalPtrMut
-                | Self::ExternalPtrValue
-        )
-    }
-
-    /// Human-readable spelling used in diagnostic messages.
-    pub fn spelling(self) -> &'static str {
-        match self {
-            Self::None => "(none)",
-            Self::Ref => "&self",
-            Self::RefMut => "&mut self",
-            Self::Value => "self",
-            Self::ExternalPtrRef => "self: ExternalPtrRef<'_, Self>",
-            Self::ExternalPtrMut => "self: ExternalPtrMut<'_, Self>",
-            Self::ExternalPtrValue => "self: ExternalPtr<Self>",
-        }
-    }
-}
-
-/// Per-method data collected during the crate-index pass for impl-method lint rules.
-#[derive(Clone, Debug)]
-pub struct ImplMethodEntry {
-    pub method_name: String,
-    pub line: usize,
-    pub class_system: String,
-    /// Stringified return type tokens (empty string = `()` / no explicit return).
-    pub return_type_str: String,
-    /// Receiver kind detected from the method signature.
-    pub receiver_kind: MethodReceiverKind,
-    /// True when the method carries `#[miniextendr(constructor)]`.
-    pub has_constructor_attr: bool,
-}
+// region: Impl blocks
 
 /// An inherent `#[miniextendr]` impl block, for the rules that look at a type
 /// across all its impl blocks (MXL121).
@@ -97,6 +28,8 @@ pub struct ImplMethodEntry {
 pub struct InherentImpl {
     pub type_name: String,
     pub class_system: String,
+    /// True when one of its methods is marked `constructor`.
+    pub has_constructor_marker: bool,
     /// 1-based line of the `impl` keyword.
     pub line: usize,
     /// 1-based line of the block's first attribute or doc comment (`line`
@@ -109,75 +42,10 @@ pub struct InherentImpl {
 
 // endregion
 
-// region: Lint item types
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LintKind {
-    Function,
-    Impl,
-    Struct,
-    TraitImpl,
-    Vctrs,
-}
-
-#[derive(Clone, Debug)]
-pub struct LintItem {
-    pub kind: LintKind,
-    pub name: String,
-    pub line: usize,
-}
-
-impl PartialEq for LintItem {
-    fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.name == other.name
-    }
-}
-
-impl Eq for LintItem {}
-
-impl std::hash::Hash for LintItem {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.kind.hash(state);
-        self.name.hash(state);
-    }
-}
-
-impl LintItem {
-    pub fn new(kind: LintKind, name: String, line: usize) -> Self {
-        Self { kind, name, line }
-    }
-}
-// endregion
-
 // region: Per-file parsed data
 
 #[derive(Debug, Default)]
 pub struct FileData {
-    // Source items (functions, impls, structs with #[miniextendr])
-    pub miniextendr_items: Vec<LintItem>,
-
-    // Type/derive information
-    pub types_with_external_ptr: HashSet<String>,
-    pub types_with_typed_external: HashSet<String>,
-
-    // Function details
-    pub fn_visibility: HashMap<String, bool>,
-
-    // Module tree (for file discovery)
-    /// Simple `mod child;` declarations (by ident name).
-    pub declared_child_mods: Vec<String>,
-    /// `#[path = "file.rs"] mod name;` declarations: (mod_name, file_path_str).
-    pub path_redirected_mods: Vec<(String, String)>,
-    /// cfg attrs on `mod child;` declarations: mod_name -> cfg strings.
-    pub mod_decl_cfgs: HashMap<String, Vec<String>>,
-
-    // Export control
-    /// (has_internal, has_noexport, line)
-    pub export_control: HashMap<String, (bool, bool, usize)>,
-
-    // Impl method details for per-method lint rules
-    /// Methods per inherent impl type: type_name → `Vec<ImplMethodEntry>`.
-    pub impl_methods: HashMap<String, Vec<ImplMethodEntry>>,
     /// Every inherent `#[miniextendr]` impl block, in source order. (MXL121)
     pub inherent_impls: Vec<InherentImpl>,
     /// The type names a `#[miniextendr]` fn or method returns, bare, as
@@ -188,10 +56,6 @@ pub struct FileData {
     /// The type names the file builds `ExternalPtr`s of itself, in any item,
     /// `#[miniextendr]` or not (`HandBuilt`). (MXL121)
     pub hand_built_types: HashSet<String>,
-
-    // Doc-comment roxygen tags per function/impl name
-    /// Known roxygen tags: "@noRd", "@export", "@keywords internal"
-    pub fn_doc_tags: HashMap<String, Vec<String>>,
 
     // Safety lint data
     /// Lines containing `ffi::*_unchecked()` calls: (function_name, line_number).
@@ -215,11 +79,6 @@ pub struct FileData {
 
     /// Links in the roxygen-bound doc text of `#[miniextendr]` items (MXL204, MXL206).
     pub doc_links: DocLinks,
-
-    // R reserved-word parameter names
-    /// Maps fn/method name → list of (param_name, line) for params that are R reserved words.
-    /// Key for free functions is the function name; for impl methods it is `"TypeName::method_name"`.
-    pub fn_param_names: HashMap<String, Vec<(String, usize)>>,
 }
 // endregion
 
@@ -546,30 +405,6 @@ fn parse_file(path: &Path) -> Result<FileData, String> {
     Ok(data)
 }
 
-/// Extract named parameter names (and their 1-based line numbers) from a function signature.
-///
-/// Skips `self` / `&self` / `&mut self` receiver parameters. Skips unnamed (`_`) parameters.
-fn extract_param_names(sig: &syn::Signature) -> Vec<(String, usize)> {
-    let mut params = Vec::new();
-    for input in &sig.inputs {
-        if let syn::FnArg::Typed(pat_type) = input
-            && let syn::Pat::Ident(pat_ident) = &*pat_type.pat
-        {
-            let name = pat_ident.ident.to_string();
-            // Skip `_` (bare anonymous). Named `_foo` patterns are kept because
-            // the proc-macro forwards the name verbatim (stripping only the leading
-            // underscore in some codegen paths), so they can still collide with R
-            // reserved words.
-            if name == "_" {
-                continue;
-            }
-            let line = pat_ident.ident.span().start().line;
-            params.push((name, line));
-        }
-    }
-    params
-}
-
 /// Record the links in the docs of a `#[miniextendr]` item and,
 /// for an impl block, of its methods.
 ///
@@ -626,39 +461,9 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
         collect_doc_links(item, data);
         match item {
             Item::Fn(item_fn) if has_miniextendr_attr(&item_fn.attrs) => {
-                let line = item_fn.sig.ident.span().start().line;
-                let name = item_fn.sig.ident.to_string();
-
-                data.miniextendr_items
-                    .push(LintItem::new(LintKind::Function, name.clone(), line));
-
-                // Track visibility
-                let is_pub = matches!(item_fn.vis, syn::Visibility::Public(_));
-                data.fn_visibility.insert(name.clone(), is_pub);
-
-                // Track export control
-                let attrs = parse_miniextendr_impl_attrs(&item_fn.attrs);
-                if attrs.internal || attrs.noexport {
-                    data.export_control
-                        .insert(name.clone(), (attrs.internal, attrs.noexport, line));
-                }
-
-                // Track doc-comment roxygen tags
-                let doc_tags = extract_roxygen_tags(&item_fn.attrs);
-                if !doc_tags.is_empty() {
-                    data.fn_doc_tags.insert(name.clone(), doc_tags);
-                }
-
-                // Track parameter names for R reserved-word check (MXL110)
-                let params = extract_param_names(&item_fn.sig);
-                if !params.is_empty() {
-                    data.fn_param_names.insert(name.clone(), params);
-                }
-
                 if let syn::ReturnType::Type(_, ty) = &item_fn.sig.output {
                     collect_returned_types(ty, None, &mut data.returned_types);
                 }
-
                 data.miniextendr_bodies.push(block_lines(&item_fn.block));
             }
             Item::Trait(item_trait) if has_miniextendr_attr(&item_trait.attrs) => {
@@ -671,171 +476,56 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                     }
                 }
             }
-            Item::Struct(item_struct) => {
-                let is_miniextendr_altrep =
-                    has_miniextendr_attr(&item_struct.attrs) && is_altrep_struct(item_struct);
-                let is_derive_altrep = has_derive(&item_struct.attrs, "Altrep");
-                if is_miniextendr_altrep || is_derive_altrep {
-                    let line = item_struct.ident.span().start().line;
-                    data.miniextendr_items.push(LintItem::new(
-                        LintKind::Struct,
-                        item_struct.ident.to_string(),
-                        line,
-                    ));
-                }
-                if has_derive(&item_struct.attrs, "ExternalPtr") {
-                    data.types_with_external_ptr
-                        .insert(item_struct.ident.to_string());
-                }
-                if has_derive(&item_struct.attrs, "Vctrs") {
-                    let line = item_struct.ident.span().start().line;
-                    data.miniextendr_items.push(LintItem::new(
-                        LintKind::Vctrs,
-                        item_struct.ident.to_string(),
-                        line,
-                    ));
-                }
-            }
-            Item::Impl(item_impl) => {
-                // Check for impl TypedExternal for Type
-                if let Some((_, trait_path, _)) = &item_impl.trait_
-                    && let Some(last_seg) = trait_path.segments.last()
-                    && last_seg.ident == "TypedExternal"
-                    && let Some(type_name) = impl_type_name(&item_impl.self_ty)
-                {
-                    data.types_with_typed_external.insert(type_name);
-                }
+            Item::Impl(item_impl) if has_miniextendr_attr(&item_impl.attrs) => {
+                let methods = || {
+                    item_impl.items.iter().filter_map(|item| match item {
+                        syn::ImplItem::Fn(method) => Some(method),
+                        _ => None,
+                    })
+                };
 
-                if has_miniextendr_attr(&item_impl.attrs) {
-                    let line = item_impl.self_ty.span().start().line;
-                    let impl_attrs = parse_miniextendr_impl_attrs(&item_impl.attrs);
+                // Method bodies, inherent and trait (MXL305)
+                data.miniextendr_bodies
+                    .extend(methods().map(|method| block_lines(&method.block)));
 
-                    // Method bodies, inherent and trait (MXL305)
-                    for impl_item in &item_impl.items {
-                        if let syn::ImplItem::Fn(method) = impl_item {
-                            data.miniextendr_bodies.push(block_lines(&method.block));
-                        }
+                let Some(type_name) = impl_type_name(&item_impl.self_ty) else {
+                    continue;
+                };
+
+                // The types its methods return (MXL121)
+                for method in methods() {
+                    let syn::ReturnType::Type(_, ty) = &method.sig.output else {
+                        continue;
+                    };
+                    let mut returned = HashSet::new();
+                    collect_returned_types(ty, Some(&type_name), &mut returned);
+                    if method.sig.receiver().is_some() {
+                        returned.remove(&type_name);
                     }
+                    data.returned_types.extend(returned);
+                }
 
-                    match impl_type_name(&item_impl.self_ty) {
-                        Some(type_name) => {
-                            if let Some((_, trait_path, _)) = &item_impl.trait_ {
-                                // Trait impl
-                                if let Some(trait_seg) = trait_path.segments.last() {
-                                    let trait_name = trait_seg.ident.to_string();
-                                    let full_name = format!("{} for {}", trait_name, type_name);
-                                    data.miniextendr_items.push(LintItem::new(
-                                        LintKind::TraitImpl,
-                                        full_name,
-                                        line,
-                                    ));
-                                }
-                            } else {
-                                // Inherent impl
-                                let class_system =
-                                    impl_attrs.class_system.clone().unwrap_or_default();
-                                data.miniextendr_items.push(LintItem::new(
-                                    LintKind::Impl,
-                                    type_name.clone(),
-                                    line,
-                                ));
-                                let impl_line = item_impl.impl_token.span.start().line;
-                                data.inherent_impls.push(InherentImpl {
-                                    type_name: type_name.clone(),
-                                    class_system: class_system.clone(),
-                                    line: impl_line,
-                                    first_line: item_impl
-                                        .attrs
-                                        .first()
-                                        .map_or(impl_line, |attr| attr.span().start().line),
-                                    allows_mxl121: false,
-                                });
-
-                                // Collect method names for per-method rules (e.g. MXL111, MXL120)
-                                let methods =
-                                    data.impl_methods.entry(type_name.clone()).or_default();
-                                for impl_item in &item_impl.items {
-                                    if let syn::ImplItem::Fn(method) = impl_item {
-                                        let method_name = method.sig.ident.to_string();
-                                        let method_line = method.sig.ident.span().start().line;
-                                        let return_type_str =
-                                            extract_return_type_str(&method.sig.output);
-                                        let receiver_kind = detect_receiver_kind(&method.sig);
-                                        let has_constructor_attr =
-                                            has_constructor_attr(&method.attrs);
-                                        methods.push(ImplMethodEntry {
-                                            method_name,
-                                            line: method_line,
-                                            class_system: class_system.clone(),
-                                            return_type_str,
-                                            receiver_kind,
-                                            has_constructor_attr,
-                                        });
-                                    }
-                                }
-
-                                // Track export control
-                                if impl_attrs.internal || impl_attrs.noexport {
-                                    data.export_control.insert(
-                                        type_name.clone(),
-                                        (impl_attrs.internal, impl_attrs.noexport, line),
-                                    );
-                                }
-                            }
-
-                            // Track parameter names for all methods in the impl block (MXL110)
-                            for impl_item in &item_impl.items {
-                                if let syn::ImplItem::Fn(method) = impl_item {
-                                    let method_name = method.sig.ident.to_string();
-                                    let key = format!("{}::{}", type_name, method_name);
-                                    let params = extract_param_names(&method.sig);
-                                    if !params.is_empty() {
-                                        data.fn_param_names.insert(key, params);
-                                    }
-                                }
-                            }
-
-                            // The types its methods return (MXL121)
-                            for impl_item in &item_impl.items {
-                                let syn::ImplItem::Fn(method) = impl_item else {
-                                    continue;
-                                };
-                                let syn::ReturnType::Type(_, ty) = &method.sig.output else {
-                                    continue;
-                                };
-                                let mut returned = HashSet::new();
-                                collect_returned_types(ty, Some(&type_name), &mut returned);
-                                if detect_receiver_kind(&method.sig) != MethodReceiverKind::None {
-                                    returned.remove(&type_name);
-                                }
-                                data.returned_types.extend(returned);
-                            }
-                        }
-                        None => { /* unsupported impl type, skip */ }
-                    }
+                if item_impl.trait_.is_none() {
+                    let line = item_impl.impl_token.span.start().line;
+                    data.inherent_impls.push(InherentImpl {
+                        type_name,
+                        class_system: parse_miniextendr_impl_attrs(&item_impl.attrs)
+                            .class_system
+                            .unwrap_or_default(),
+                        has_constructor_marker: methods()
+                            .any(|method| has_constructor_attr(&method.attrs)),
+                        line,
+                        first_line: item_impl
+                            .attrs
+                            .first()
+                            .map_or(line, |attr| attr.span().start().line),
+                        allows_mxl121: false,
+                    });
                 }
             }
             Item::Mod(item_mod) => {
                 if let Some((_, child_items)) = &item_mod.content {
-                    // Inline module
                     collect_items_recursive(child_items, data);
-                } else {
-                    // Out-of-line module declaration
-                    let mod_name = item_mod.ident.to_string();
-
-                    // Track cfg attrs on the mod declaration
-                    let cfgs = extract_cfg_attrs(&item_mod.attrs);
-                    if !cfgs.is_empty() {
-                        data.mod_decl_cfgs.insert(mod_name.clone(), cfgs);
-                    }
-
-                    // Check for #[path = "file.rs"] attribute
-                    let path_attr = extract_path_attr(&item_mod.attrs);
-                    if let Some(file_path) = path_attr {
-                        data.path_redirected_mods.push((mod_name, file_path));
-                    } else {
-                        data.declared_child_mods.push(mod_name);
-                    }
                 }
             }
             _ => {}
@@ -1002,7 +692,7 @@ impl<'ast> Visit<'ast> for HandBuilt {
     }
 
     fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
-        if !self.miniextendr_impl || detect_receiver_kind(&method.sig) == MethodReceiverKind::None {
+        if !self.miniextendr_impl || method.sig.receiver().is_none() {
             self.in_fn(|this| visit::visit_impl_item_fn(this, method));
             return;
         }
@@ -1123,88 +813,6 @@ fn scan_ffi_unchecked_calls(lines: &[&str], data: &mut FileData) {
     }
 }
 
-// region: Impl method helpers (MXL120 and future per-method rules)
-
-/// Stringify a `syn::ReturnType` to a compact token string.
-///
-/// Returns an empty string for `-> ()` / no explicit return (both mean unit).
-fn extract_return_type_str(output: &syn::ReturnType) -> String {
-    use quote::ToTokens;
-    match output {
-        syn::ReturnType::Default => String::new(),
-        syn::ReturnType::Type(_, ty) => ty.to_token_stream().to_string(),
-    }
-}
-
-/// Detect the receiver kind from a method signature.
-///
-/// Mirror: `miniextendr-macros/src/miniextendr_impl.rs` — `detect_receiver_kind`.
-/// Keep both in sync: if the macro adds a new receiver variant, update this function too.
-fn detect_receiver_kind(sig: &syn::Signature) -> MethodReceiverKind {
-    let first = match sig.inputs.first() {
-        Some(arg) => arg,
-        None => return MethodReceiverKind::None,
-    };
-    match first {
-        syn::FnArg::Receiver(recv) => {
-            // syn 2.x parses *all* `self` receiver forms as `FnArg::Receiver`, including
-            // the typed forms `self: ExternalPtrRef<'_, Self>`, `self: ExternalPtrMut<'_, Self>`
-            // and `self: ExternalPtr<Self>`.  When a colon token is present the receiver
-            // has an explicit type in `recv.ty`; otherwise `recv.reference` / `recv.mutability`
-            // describe the shorthand `(&)(&mut) self`.
-            if recv.colon_token.is_some() {
-                // Typed form: `self: <ty>`.  Classify by inspecting `recv.ty`.
-                match recv.ty.as_ref() {
-                    syn::Type::Reference(r) if r.mutability.is_some() => MethodReceiverKind::RefMut,
-                    syn::Type::Reference(_) => MethodReceiverKind::Ref,
-                    ty => match self_handle_ty(ty) {
-                        Some("ExternalPtr") => MethodReceiverKind::ExternalPtrValue,
-                        Some("ExternalPtrRef") => MethodReceiverKind::ExternalPtrRef,
-                        Some("ExternalPtrMut") => MethodReceiverKind::ExternalPtrMut,
-                        _ => MethodReceiverKind::None,
-                    },
-                }
-            } else {
-                // Shorthand form: `self`, `&self`, `&mut self`.
-                if recv.mutability.is_some() {
-                    MethodReceiverKind::RefMut
-                } else if recv.reference.is_some() {
-                    MethodReceiverKind::Ref
-                } else {
-                    MethodReceiverKind::Value
-                }
-            }
-        }
-        syn::FnArg::Typed(_) => {
-            // In syn 2.x, typed `self:` forms are represented as `FnArg::Receiver`, so
-            // this arm is only reached for genuinely non-`self` parameters.
-            MethodReceiverKind::None
-        }
-    }
-}
-
-/// The handle `ty` names over `Self`: `"ExternalPtr"` for `ExternalPtr<Self>`,
-/// `"ExternalPtrRef"` / `"ExternalPtrMut"` for the views (`ExternalPtrRef<'_,
-/// Self>`), matched on the last path segment with a `Self` type argument.
-fn self_handle_ty(ty: &syn::Type) -> Option<&'static str> {
-    let syn::Type::Path(p) = ty else {
-        return None;
-    };
-    let last = p.path.segments.last()?;
-    let name = ["ExternalPtr", "ExternalPtrRef", "ExternalPtrMut"]
-        .into_iter()
-        .find(|name| last.ident == name)?;
-    let syn::PathArguments::AngleBracketed(ref args) = last.arguments else {
-        return None;
-    };
-    args.args
-        .iter()
-        .any(|arg| {
-            matches!(arg, syn::GenericArgument::Type(syn::Type::Path(tp)) if tp.path.is_ident("Self"))
-        })
-        .then_some(name)
-}
-
 /// Returns true when the attribute list contains `#[miniextendr(constructor)]` or
 /// `#[miniextendr(r6(constructor))]` / `#[miniextendr(s3(constructor))]` etc.
 fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
@@ -1230,8 +838,6 @@ fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
     }
     false
 }
-
-// endregion
 
 // region: MXL305 — raw R evaluation in a `#[miniextendr]` body
 
