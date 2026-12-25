@@ -1,64 +1,38 @@
-//! Wrapper helpers to force specific `IntoR` representations.
+//! Choose the R representation of a Rust value.
 //!
-//! This module provides two approaches for controlling how Rust types are converted to R:
+//! For a single export, put the policy on the function. Rust callers still
+//! receive the declared type. For example, `prefer = "list"` selects
+//! [`IntoList`] instead of the default `IntoR` conversion:
 //!
-//! ## 1. `As*` Wrappers (Call-site Control)
+//! ```no_run
+//! use miniextendr_api::{IntoList, miniextendr};
 //!
-//! Use these wrappers when you want to override the conversion for a single return value:
+//! #[derive(IntoList)]
+//! pub struct Point { pub x: f64, pub y: f64 }
 //!
-//! - [`AsList<T>`]: Convert `T` to an R list via [`IntoList`]
-//! - [`AsExternalPtr<T>`]: Convert `T` to an R external pointer
-//! - [`AsRNative<T>`]: Convert scalar `T` to a length-1 R vector
-//!
-//! ```ignore
-//! #[miniextendr]
-//! fn get_data() -> AsList<MyStruct> {
-//!     AsList(MyStruct { x: 1, y: 2 })
-//! }
+//! #[miniextendr(prefer = "list")]
+//! pub fn origin() -> Point { Point { x: 0.0, y: 0.0 } }
 //! ```
 //!
-//! ## 2. `Prefer*` Derive Macros (Type-level Control)
+//! To choose the default for a type, use `#[miniextendr(list)]` for list
+//! arguments and results, or `#[derive(IntoList, PreferList)]` for output
+//! alone. `#[derive(ExternalPtr)]` defaults to an external pointer, and
+//! `#[derive(RNativeType, PreferRNativeType)]` to a native scalar.
 //!
-//! Use these derives when a type should *always* use a specific conversion:
+//! For an explicit value, use a tuple constructor or `From`. Each of
+//! [`AsList`], [`AsExternalPtr`], [`AsRNative`], [`AsDataFrame`] and the
+//! feature-gated `AsVctrs` implements `From<T>` for its supported types.
 //!
-//! - `#[derive(IntoList, PreferList)]`: Type always converts to R list
-//! - `#[derive(ExternalPtr)]`: Type always converts to external pointer
-//!   (`PreferExternalPtr` is for a hand-written `TypedExternal` impl)
-//! - `#[derive(RNativeType, PreferRNativeType)]`: Newtype always converts to native R scalar
+//! ```
+//! use miniextendr_api::{AsList, IntoList};
 //!
-//! ```ignore
-//! #[derive(IntoList, PreferList)]
+//! #[derive(IntoList)]
 //! struct Point { x: f64, y: f64 }
 //!
-//! #[miniextendr]
-//! fn make_point() -> Point {  // Automatically becomes R list
-//!     Point { x: 1.0, y: 2.0 }
-//! }
+//! let point = Point { x: 1.0, y: 2.0 };
+//! let as_list: AsList<Point> = point.into();
+//! assert_eq!(as_list.0.x, 1.0);
 //! ```
-//!
-//! ## 3. `#[miniextendr(return = "...")]` Attribute
-//!
-//! Use this when you want to control conversion for a specific `#[miniextendr]` function
-//! without modifying the type itself:
-//!
-//! - `return = "list"`: Wrap result in `AsList`
-//! - `return = "externalptr"`: Wrap result in `AsExternalPtr`
-//! - `return = "native"`: Wrap result in `AsRNative`
-//!
-//! ```ignore
-//! #[miniextendr(return = "list")]
-//! fn get_as_list() -> MyStruct {
-//!     MyStruct { x: 1 }
-//! }
-//! ```
-//!
-//! ## Choosing the Right Approach
-//!
-//! | Situation | Recommended Approach |
-//! |-----------|---------------------|
-//! | Type should *always* convert one way | `Prefer*` derive |
-//! | Override conversion for one function | `As*` wrapper or `return` attribute |
-//! | Type has multiple valid representations | Don't use `Prefer*`; use `As*` or `return` |
 //!
 //! ## A note on the `Collect*` adapters (naming-convention boundary)
 //!
@@ -517,117 +491,6 @@ impl<T: crate::vctrs::IntoVctrs> IntoR for AsVctrs<T> {
         self.try_into_sexp()
     }
 }
-// endregion
-
-// region: Extension traits for ergonomic wrapping
-//
-// These extension traits provide method-style wrapping that works even when
-// the destination type isn't constrained (i.e., `value.wrap_list()` instead
-// of `value.into()` which requires type inference).
-//
-// ```ignore
-// // These all work without type annotations:
-// let wrapped = my_struct.wrap_list();
-// let ptr = my_value.wrap_external_ptr();
-// let native = my_num.wrap_r_native();
-// ```
-
-/// Extension trait for wrapping values as [`AsList`].
-///
-/// This trait is automatically implemented for all types that implement [`IntoList`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsListExt;
-///
-/// #[derive(IntoList)]
-/// struct Point { x: f64, y: f64 }
-///
-/// let point = Point { x: 1.0, y: 2.0 };
-/// let wrapped: AsList<Point> = point.wrap_list();
-/// ```
-pub trait AsListExt: IntoList + Sized {
-    /// Wrap `self` in [`AsList`] for R list conversion.
-    fn wrap_list(self) -> AsList<Self> {
-        AsList(self)
-    }
-}
-
-impl<T: IntoList> AsListExt for T {}
-
-/// Extension trait for wrapping values as [`AsExternalPtr`].
-///
-/// This trait is automatically implemented for all types that implement [`TypedExternal`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsExternalPtrExt;
-///
-/// #[derive(ExternalPtr)]
-/// struct Connection { handle: u64 }
-///
-/// let conn = Connection { handle: 42 };
-/// let wrapped: AsExternalPtr<Connection> = conn.wrap_external_ptr();
-/// ```
-pub trait AsExternalPtrExt: TypedExternal + Sized {
-    /// Wrap `self` in [`AsExternalPtr`] for R external pointer conversion.
-    fn wrap_external_ptr(self) -> AsExternalPtr<Self> {
-        AsExternalPtr(self)
-    }
-}
-
-impl<T: TypedExternal> AsExternalPtrExt for T {}
-
-/// Extension trait for wrapping values as [`AsRNative`].
-///
-/// This trait is automatically implemented for all types that implement [`RNativeType`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsRNativeExt;
-///
-/// let x: f64 = 42.5;
-/// let wrapped: AsRNative<f64> = x.wrap_r_native();
-/// ```
-pub trait AsRNativeExt: RNativeType + Sized {
-    /// Wrap `self` in [`AsRNative`] for native R scalar conversion.
-    fn wrap_r_native(self) -> AsRNative<Self> {
-        AsRNative(self)
-    }
-}
-
-impl<T: RNativeType> AsRNativeExt for T {}
-
-/// Extension trait for wrapping values as [`AsDataFrame`].
-///
-/// Automatically implemented for all `T: IntoDataFrame` (typically `Vec<Row>` where `Row`
-/// derives `DataFrameRow`).
-pub trait AsDataFrameExt: crate::dataframe::IntoDataFrame + Sized {
-    /// Wrap `self` in [`AsDataFrame`] for R data.frame conversion.
-    fn wrap_data_frame(self) -> AsDataFrame<Self> {
-        AsDataFrame(self)
-    }
-}
-
-impl<T: crate::dataframe::IntoDataFrame> AsDataFrameExt for T {}
-
-/// Extension trait for wrapping values as [`AsVctrs`].
-///
-/// Automatically implemented for all `T: IntoVctrs` (typically a `#[derive(Vctrs)]` type).
-#[cfg(feature = "vctrs")]
-pub trait AsVctrsExt: crate::vctrs::IntoVctrs + Sized {
-    /// Wrap `self` in [`AsVctrs`] for R vctrs conversion.
-    fn wrap_vctrs(self) -> AsVctrs<Self> {
-        AsVctrs(self)
-    }
-}
-
-#[cfg(feature = "vctrs")]
-impl<T: crate::vctrs::IntoVctrs> AsVctrsExt for T {}
-
 // endregion
 
 // region: Display/FromStr trait adapters

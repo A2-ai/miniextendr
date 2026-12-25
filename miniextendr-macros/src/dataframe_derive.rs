@@ -1634,7 +1634,7 @@ fn resolve_struct_field(
 /// # Public surface (which verbs to call)
 ///
 /// - Rows → R `data.frame`: `rows.into_dataframe()?` (`/_par`) or
-///   `rows.wrap_data_frame()`, from `IntoDataFrame` / `AsDataFrameExt`.
+///   `AsDataFrame(rows)` for deferred conversion.
 /// - R `data.frame` → rows: `Vec::<Row>::from_dataframe(&df)?` (`/_par`) from
 ///   `FromDataFrame`, or the one-call `Row::try_from_dataframe(sexp)` reader.
 /// - Rows ↔ the pure-Rust columnar companion: the `ColumnarFrame` trait

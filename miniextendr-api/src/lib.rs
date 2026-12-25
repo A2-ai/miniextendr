@@ -831,14 +831,13 @@ pub mod rvalue;
 pub use rvalue::RValue;
 pub mod strvec;
 pub mod typed_list;
-pub use convert::{
-    AsCharacter, AsCharacterVec, AsDataFrame, AsDataFrameExt, AsDenseNumericVec, AsDisplay,
-    AsDisplayVec, AsExternalPtr, AsExternalPtrExt, AsFromStr, AsFromStrVec, AsInteger,
-    AsIntegerVec, AsList, AsListExt, AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, Collect,
-    CollectNA, CollectNAInt, CollectStrings, ColumnSource,
-};
 #[cfg(feature = "vctrs")]
-pub use convert::{AsVctrs, AsVctrsExt};
+pub use convert::AsVctrs;
+pub use convert::{
+    AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
+    AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
+    AsNumericVec, AsRNative, Collect, CollectNA, CollectNAInt, CollectStrings, ColumnSource,
+};
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
 };
