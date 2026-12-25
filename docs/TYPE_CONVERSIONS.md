@@ -296,22 +296,40 @@ pub fn squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 ```
 
 Both constructors root the destination before the first call and need no
-staging `Vec`. They write exact R slots: `i32`, `f64`, `RLogical`, `Rcomplex`,
-`u8`, and compatible transparent `RNativeType` newtypes. Use `RLogical`
-instead of `bool` and native missing sentinels instead of `Option<T>` when
-generating slots. If Rust **already owns** the values, `Altrep(values)` can
+staging `Vec`. If Rust **already owns** the values, `Altrep(values)` can
 transfer their storage. If R already owns them, return the handle unchanged.
 
-### Collecting a native iterator
+### Collecting an iterator
 
 An ordinary Rust iterator can produce the same rooted, ordinary R vector.
 Unlike `RVector::map` and `RVector::filter`, collection is eager. The
 iterator runs once and can borrow local data. When `size_hint()` gives
 matching bounds (as for a mapped range), values go straight into R storage.
-An iterator with unknown length, such as a filter, instead grows a Rust
-`Vec` with the matches and copies them into the final R vector. Its upper
-bound is not a request to allocate that many slots. If you want to transfer
-the Rust allocation instead, collect into a `Vec` and return `Altrep(values)`.
+For unknown lengths, numeric and logical slots grow in a Rust `Vec` before
+the final copy. Character and list slots grow in a rooted R vector so R can
+trace every child. Neither path reserves a filter's upper bound. If you want
+to transfer the Rust allocation instead, collect into a `Vec` and return
+`Altrep(values)`.
+
+`collect`, `from_results`, `from_fn` and `try_from_fn` use the element type
+for encoding. This includes array generators. A `bool` becomes a logical,
+`Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
+`MatchArg` writes canonical labels and `RFactor` writes codes with **all**
+declared levels, including for an empty iterator. As for lazy maps,
+`Option<i32>` always writes doubles: distinguishing `Some(i32::MIN)` from
+`None` never needs a prescan. Other non-native integers must fit non-missing
+R integer slots so the same reader can read them back. Use `f64` explicitly
+for wider numeric storage. Native slots keep their R sentinels. An ordinary
+NaN is not `NA_real_`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn labels(count: usize) -> Result<RVector<Option<String>>, SexpError> {
+    RVector::try_from_iter((0..count).map(|i| (i != 0).then(|| format!("row {i}"))))
+}
+```
 
 <!-- docs-examples-check -->
 ```rust
@@ -328,6 +346,38 @@ use `RVector::try_from_iter(iter)` to propagate it instead. For an iterator
 of `Result<T, SexpError>`, `RVector::from_results(iter)` reports all failing
 positions in the collected order, starting at one. Rust's standard
 `collect::<Result<RVector<_>, _>>()` stops at the first returned error.
+
+### Editing without changing the input
+
+A cloned handle shares an R object. Even the last Rust handle can have aliases
+in R. `make_mut()` on a native vector or array therefore **always detaches**:
+it copies current values into fresh ordinary R storage, shallow-copies R
+attributes (including names and dimensions), then lends an exclusive native
+slice. Use one borrow for all edits. The original, its clones and any lazy
+computations over it keep seeing their old values. An error while detaching
+leaves the handle unchanged. No check of a Rust reference count alone can
+establish R-side uniqueness.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn shift(mut x: RVector<f64>, by: f64) -> Result<RVector<f64>, SexpError> {
+    for value in x.make_mut()?.iter_mut() {
+        *value += by;
+    }
+    Ok(x)
+}
+```
+
+`iter_mut()` belongs to the detached slice, not the shared handle. Logical
+`bool`, `Option<T>`, strings and enums are decoded values, not mutable Rust
+slots in R memory. Transform those with a lazy `map` where supported, or
+collect new values with `RVector::from_results(x.iter().map(...))`. Fresh
+collection does not copy source attributes.
+
+### Reading a typed vector
 
 `T` decides how an element reads:
 

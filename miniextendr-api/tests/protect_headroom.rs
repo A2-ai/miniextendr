@@ -282,6 +282,18 @@ fn named_ints() -> Vec<(String, i32)> {
 }
 
 #[test]
+fn collecting_strings_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let v: miniextendr_api::RVector<_> =
+                (0..N).filter(|_| true).map(|i| i.to_string()).collect();
+            v.get(N - 1).unwrap()
+        });
+        assert_eq!(last, "4999");
+    });
+}
+
+#[test]
 fn direct_native_generation_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {

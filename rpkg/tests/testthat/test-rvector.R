@@ -380,3 +380,33 @@ test_that("iterator destinations survive collection during a partial fill", {
   out <- tryCatch(miniextendr:::gc_stress_rvector_collect(), finally = gctorture(FALSE))
   expect_identical(out, seq.int(0L, 14L, 2L))
 })
+
+test_that("make_mut preserves attributes and never edits an R alias", {
+  x <- structure(matrix(as.double(1:6), 2, dimnames = list(c("a", "b"), NULL)), unit = "ms")
+  alias <- x
+  out <- miniextendr:::detached_scale(x, 2)
+  expect_identical(attributes(out), attributes(x))
+  expect_identical(as.vector(out), 2 * (1:6))
+  expect_identical(as.vector(alias), as.double(1:6))
+  expect_identical(as.vector(x), as.double(1:6))
+  named <- c(a = 3, b = 4)
+  expect_identical(miniextendr:::detached_scale(named, -1), -named)
+  expect_identical(named, c(a = 3, b = 4))
+  expect_identical(miniextendr:::detached_scale(numeric(), 1), numeric())
+  values <- c(NA_real_, NaN, -Inf, 3.5)
+  expect_identical(miniextendr:::collect_optional_doubles(values), values)
+})
+
+test_that("typed collectors keep children rooted and preserve unused levels", {
+  run <- function() {
+    out <- miniextendr:::gc_stress_rvector_children()
+    gc()
+    labels <- paste0("é", seq.int(0L, 18L, 2L))
+    labels[5L] <- NA_character_
+    expect_identical(out, list(labels, factor(c("Green", NA, "Red"), levels = c("Red", "Green", "Blue")),
+                               c(NA_real_, -2147483648, 3), c(FALSE, NA, TRUE)))
+  }
+  run()
+  skip_gc_stress_if_disabled()
+  with_gc_torture(run())
+})
