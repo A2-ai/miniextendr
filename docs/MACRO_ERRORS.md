@@ -477,6 +477,34 @@ A vctrs object is an R vector with a class. The constructor returns the
 vector itself, such as `Vec<f64>`. See
 [Constructors and static methods only](VCTRS.md#constructors-and-static-methods-only).
 
+### "`base = "double"` contradicts the type of the value `new` returns"
+
+The Rust type and the attribute name different R vectors: here `new` returns a
+`Vec<i32>`, an integer vector. Leave `base` out and the type decides, or return
+the vector the attribute names. `kind` and `ptype` are checked in the same way,
+and so are `base` and `ptype` of `#[derive(Vctrs)]`, against the field.
+
+### "`Vec<i64>` doesn't say which R vector the vctrs class holds"
+
+Without `base` (and `kind`, on an impl block), a vctrs class reads its base from
+the Rust type. This type has none: a `Vec<i64>` becomes integers or doubles
+depending on the values, and `SEXP` or `List` can be anything. Write the options,
+as in `vctrs(kind = "vctr", base = "double")` or `#[vctrs(base = "double")]`, or
+return a type with one R type. In a struct with several fields, which is a
+record, mark a field that is not part of the vector `#[vctrs(skip)]`. See
+[The Base Vector](VCTRS.md#the-base-vector-type-or-attribute).
+
+"the vctrs class `Amounts` has no constructor to read `base` from" is the same for
+a type without a constructor in any impl block. "type annotations needed", with a
+note about `one_constructor_or_write_base`, means that two impl blocks have a
+constructor each: keep one.
+
+### "`base = "double"` makes a vector of one field, but `Money` has 2 that aren't skipped"
+
+Every field of a `#[derive(Vctrs)]` struct is part of the vector unless it is marked
+`#[vctrs(skip)]`, and several fields are a record. Skip the others, or write
+`base = "record"`.
+
 ### "vctrs impl method `m` uses a `&self` receiver"
 
 The R object holds no Rust value to borrow. Write a static method that takes

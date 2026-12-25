@@ -225,6 +225,7 @@ mod reexport;
 #[cfg(any(feature = "vctrs", test))]
 mod vctrs_derive;
 mod vctrs_generics;
+mod vctrs_payload;
 
 mod crate_config;
 mod naming;
@@ -664,7 +665,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
 /// | `s3(r_data_accessors, lookup = "list", list_methods)` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. |
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
-/// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(abbr = "pct")` | Build a vctrs class. What the constructor returns decides the kind and the base: `Vec<f64>` is a vctr of doubles, `Vec<Vec<f64>>` a list_of, a struct of several fields with `#[derive(IntoList)]` a record. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(kind = "vctr", base = "double")`, `vctrs(kind = "list_of", ptype = "double()")`, `vctrs(kind = "rcrd")` | The same in the attribute, for a return type that doesn't fix the R type or a class without a constructor. |
 ///
 /// ## R6 Active Bindings
 ///
@@ -3276,6 +3278,9 @@ pub fn derive_altrep(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[into_list(class = "a")]` / `#[into_list(class = ["a", "b"])]` on the
 ///   struct sets the list's `class` attribute to exactly those classes
 ///
+/// A struct of two or more named fields is also a `VctrsPayload`, the record
+/// a `#[miniextendr(vctrs)]` constructor can return.
+///
 /// Each result owns its names and class attributes. A returned `List` is an
 /// unrooted view. Root it before allocating in R again.
 #[proc_macro_derive(IntoList, attributes(into_list, list))]
@@ -3786,22 +3791,39 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 ///
 /// ```ignore
 /// #[derive(Vctrs)]
-/// #[vctrs(class = "percent", base = "double")]
+/// #[vctrs(class = "percent")]
 /// pub struct Percent {
 ///     #[vctrs(data)]
 ///     data: Vec<f64>,
 /// }
 /// ```
 ///
+/// # The base vector
+///
+/// The struct says what the class holds, through
+/// `miniextendr_api::VctrsPayload`:
+///
+/// - One field: the vector its type becomes. `Vec<i32>` is `integer`, and
+///   `Vec<Vec<i32>>` is a list_of with the prototype `integer()`. Aliases, newtypes
+///   with `#[derive(IntoR)]` and types with their own `VctrsPayload` impl work too.
+/// - Several fields: a `record` of them. Mark a field that is not part of the vector
+///   `#[vctrs(skip)]`.
+///
+/// `#[vctrs(base = "integer")]` says the same in the attribute, and generates the same R
+/// code. It is needed when the Rust type doesn't fix the R type (`Vec<i64>`, `SEXP`, a
+/// list of any values, dates) and for a record of one field. A `base` or `ptype` that
+/// contradicts the type is a compile error.
+///
 /// # Attributes
 ///
 /// - `#[vctrs(class = "name")]` - R class name (required)
-/// - `#[vctrs(base = "type")]` selects `double` (default, also `numeric`), `integer`,
-///   `logical`, `character`, `raw`, `list` or `record`.
+/// - `#[vctrs(base = "type")]` selects `double` (also `numeric`), `integer`, `logical`,
+///   `complex`, `character`, `raw`, `list` or `record`.
 /// - `#[vctrs(abbr = "abbr")]` - Abbreviation for `vec_ptype_abbr`
 /// - `#[vctrs(inherit_base = true)]` includes the base type in the class vector.
 ///   It defaults to `true` for `list` and `record`, `false` otherwise.
-/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype expression.
+/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype. The
+///   expression is evaluated in the package's namespace, once.
 /// - `#[vctrs(coerce = "double")]` generates cast and common-type methods with `double`
 ///   for a non-record class.
 /// - `#[vctrs(extends = "parent")]` adds a parent class with the same base type. For atomic
@@ -3811,12 +3833,13 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[vctrs(arith, math)]` opts into `vec_arith` and `vec_math` independently.
 ///
 /// On a field, `#[vctrs(data)]` selects the vector payload and enables `IntoVctrs`.
-/// A record includes each named field except those marked `#[vctrs(skip)]`.
+/// A record includes every field except those marked `#[vctrs(skip)]`, whichever one
+/// has `#[vctrs(data)]`.
 ///
 /// # Generated Implementations
 ///
 /// - `VctrsClass` - Metadata trait for vctrs class information
-/// - `VctrsRecord` (for `base = "record"`) - Field names for record types
+/// - `VctrsRecord` (for a record) - Field names for record types
 #[cfg(feature = "vctrs")]
 #[proc_macro_derive(Vctrs, attributes(vctrs))]
 pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {

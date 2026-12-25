@@ -951,6 +951,9 @@ pub struct ParsedImpl {
     pub cfg_attrs: Vec<syn::Attribute>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     /// R6 parent class name for inheritance (e.g., `"ParentClass"`).
     /// Propagated from [`ImplAttrs::r6_inherit`].
     pub r6_inherit: Option<String>,
@@ -1031,6 +1034,9 @@ pub struct ImplAttrs {
     pub class_name: Option<String>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     // endregion
     // region: R6-specific configuration
     /// R6 parent class for inheritance.
@@ -1134,6 +1140,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut class_system_span: Option<(&str, proc_macro2::Span)> = None;
         let mut class_name = None;
         let mut vctrs_attrs = VctrsAttrs::default();
+        let mut vctrs_written = crate::vctrs_payload::Written::default();
         let mut r6_inherit = None;
         let mut r6_portable = None;
         let mut r6_cloneable = None;
@@ -1245,10 +1252,12 @@ impl syn::parse::Parse for ImplAttrs {
                                     .value()
                                     .parse()
                                     .map_err(|e| syn::Error::new(value.span(), e))?;
+                                vctrs_written.kind = Some((vctrs_attrs.kind, "kind", value));
                             }
                             "base" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.base = Some(value.value());
+                                vctrs_written.base = Some(value);
                             }
                             "inherit_base_type" => {
                                 let value: syn::LitBool = content.parse()?;
@@ -1257,6 +1266,7 @@ impl syn::parse::Parse for ImplAttrs {
                             "ptype" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.ptype = Some(value.value());
+                                vctrs_written.ptype = Some(value);
                             }
                             "abbr" => {
                                 let value: syn::LitStr = content.parse()?;
@@ -1646,6 +1656,7 @@ impl syn::parse::Parse for ImplAttrs {
             class_system,
             class_name,
             vctrs_attrs,
+            vctrs_written,
             r6_inherit,
             r6_portable,
             r6_cloneable,
@@ -3407,6 +3418,7 @@ impl ParsedImpl {
             )),
             cfg_attrs,
             vctrs_attrs: attrs.vctrs_attrs,
+            vctrs_written: attrs.vctrs_written,
             r6_inherit: attrs.r6_inherit,
             r6_portable: attrs.r6_portable,
             r6_cloneable: attrs.r6_cloneable,
@@ -5495,6 +5507,13 @@ pub fn expand_impl(
         None
     };
 
+    // A vctrs block that leaves out `kind`, `base` or `ptype` has one
+    // rendering per payload type.
+    let (payload_items, renderings) = match vctrs_class::payload(&mut parsed) {
+        Ok(payload) => payload,
+        Err(e) => return e.into_compile_error().into(),
+    };
+
     let type_ident = &parsed.type_ident;
     let cfg_attrs = &parsed.cfg_attrs;
 
@@ -5524,7 +5543,8 @@ pub fn expand_impl(
     );
     let r_part = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
     let class_parts = |class: &ClassWrapper, defines: &[String]| {
-        let head = r_part(&class.head);
+        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| r_part(head))
+            .unwrap_or_else(|| r_part(&class.head));
         let class_docs = r_part(&class.class_docs);
         let class_doc_lines = r_part(&class.class_doc_lines);
         let members = r_part(&class.members);
@@ -5565,7 +5585,11 @@ pub fn expand_impl(
         );
     // The read-only form takes the standalone setters away too (#2268).
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
-    let settings = parsed.class_settings();
+    let settings = crate::vctrs_payload::pick(&renderings, |(_, settings)| quote!(#settings))
+        .unwrap_or_else(|| {
+            let settings = parsed.class_settings();
+            quote!(#settings)
+        });
     let parts = class_parts(&class, &parsed.class_definitions());
     let constructor = parsed
         .constructor()
@@ -5638,6 +5662,8 @@ pub fn expand_impl(
 
         #(#cfg_attrs)*
         const _: () = {
+            #payload_items
+
             #demoted_static
 
             // The impl block's share of the R class, merged with the type's

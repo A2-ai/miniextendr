@@ -12,6 +12,7 @@ use crate::SEXP;
 use crate::gc_protect::{OwnedProtect, ProtectScope, Root};
 use crate::list::List;
 use crate::sys::Rf_allocVector;
+pub use crate::vctrs_payload::{VctrsBase, VctrsElement, VctrsPayload};
 use crate::{R_xlen_t, SEXPTYPE, SexpExt};
 
 /// Error type for vctrs object construction.
@@ -619,6 +620,17 @@ pub enum VctrsKind {
     ListOf,
 }
 
+impl VctrsBase {
+    /// The vctrs constructor for a payload of this base.
+    pub const fn kind(self) -> VctrsKind {
+        match self {
+            Self::ListOf(_) => VctrsKind::ListOf,
+            Self::Record => VctrsKind::Rcrd,
+            _ => VctrsKind::Vctr,
+        }
+    }
+}
+
 /// Trait for types that can describe their vctrs class metadata.
 ///
 /// Implement this trait to define how a Rust type should be represented
@@ -679,8 +691,8 @@ pub trait VctrsClass {
     /// For a `ListOf`: an R expression for the prototype every element has,
     /// such as `"integer()"`.
     ///
-    /// `#[derive(Vctrs)]` sets it from `ptype = "..."`, and passes its value to
-    /// [`new_list_of`].
+    /// `#[derive(Vctrs)]` sets it from the element type or from
+    /// `ptype = "..."`, and passes its value to [`new_list_of`].
     const PTYPE: Option<&'static str> = None;
 
     /// For a `ListOf`: the size every element has, `None` when they may differ.

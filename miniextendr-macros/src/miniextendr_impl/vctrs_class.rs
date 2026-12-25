@@ -8,7 +8,10 @@
 //! type is "a vector of X" and you want first-class tibble columns; use
 //! plain S3/S7 for scalar-like objects.
 
-use super::{ParsedImpl, VctrsKind};
+use proc_macro2::TokenStream;
+use quote::quote;
+
+use super::{ClassSystem, ParsedImpl, VctrsKind};
 
 /// The roxygen imports of a vctrs class's roxygen block.
 const VCTRS_IMPORTS: &str =
@@ -354,6 +357,111 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     w.members = lines;
     w.env = super::s3_class::class_env(parsed_impl, class_has_no_rd, should_export);
     w
+}
+
+/// The class definition and the settings of a vctrs block, for one payload.
+type Rendering = (Vec<String>, String);
+
+/// What a vctrs block reads from the type its constructor returns: the items of
+/// the block's `const _`, and, when the attribute leaves out `kind`, `base` or
+/// `ptype`, the block's [`Rendering`] for each payload
+/// ([`pick`](crate::vctrs_payload::pick)). Nothing for another class system.
+///
+/// The constructor's block implements the hidden `ConstructorPayload` for the
+/// type, whose `BASE` a block without a constructor reads. The return type is
+/// named in the body of that constant, where `Self` and elided lifetimes mean
+/// what they mean in the method.
+pub fn payload(
+    parsed: &mut ParsedImpl,
+) -> syn::Result<(TokenStream, Vec<(TokenStream, Rendering)>)> {
+    if parsed.class_system != ClassSystem::Vctrs {
+        return Ok(Default::default());
+    }
+    let written = parsed.vctrs_written.clone();
+    let complete = written.is_complete();
+    let ty = parsed.type_ident.clone();
+    let api = quote! { ::miniextendr_api::vctrs_payload };
+
+    let (what, block, base) = if let Some(constructor) = parsed.constructor() {
+        let output = match &constructor.sig.output {
+            syn::ReturnType::Default => syn::parse_quote_spanned!(constructor.ident.span()=> ()),
+            syn::ReturnType::Type(_, ty) => crate::type_inspect::erase_lifetimes(ty),
+        };
+        let opaque = quote!(#output)
+            .to_string()
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == "impl");
+        let base = if complete && opaque {
+            quote! { ::core::option::Option::None }
+        } else if complete {
+            quote! {{
+                #[allow(unused_imports)]
+                use #api::NoPayload as _;
+                <#api::PayloadOf<#output>>::__MX_BASE
+            }}
+        } else if opaque {
+            return Err(syn::Error::new_spanned(
+                &output,
+                format!(
+                    "`{}` returns an `impl Trait`, which doesn't say what R vector the class \
+                     holds: write it, as in `vctrs(kind = \"vctr\", base = \"double\")`",
+                    constructor.ident,
+                ),
+            ));
+        } else {
+            quote! {
+                ::core::option::Option::Some(<#output as ::miniextendr_api::VctrsPayload>::BASE)
+            }
+        };
+        let (impl_generics, _, where_clause) = parsed.original_impl.generics.split_for_impl();
+        let self_ty = &parsed.original_impl.self_ty;
+        (
+            format!("the value `{}` returns", constructor.ident),
+            quote! {
+                // Named so that no user type spelled in the block is shadowed.
+                struct __MxPayloadBlock;
+                impl #impl_generics #api::ConstructorPayload<__MxPayloadBlock>
+                    for #self_ty #where_clause
+                {
+                    const BASE: ::core::option::Option<::miniextendr_api::VctrsBase> = #base;
+                }
+            },
+            quote! { <#ty as #api::ConstructorPayload<__MxPayloadBlock>>::BASE },
+        )
+    } else if complete {
+        // Without a constructor there is no type to check the attribute
+        // against. The wrapper writer compares the settings of a type's blocks.
+        return Ok(Default::default());
+    } else {
+        (
+            "the value the constructor returns".to_string(),
+            TokenStream::new(),
+            quote! {
+                ::core::option::Option::Some(#api::one_constructor_or_write_base::<#ty, _>())
+            },
+        )
+    };
+
+    let conflicts = written.conflicts(&what);
+    if complete {
+        let check = quote! { const _: () = match #base { #conflicts _ => (), }; };
+        return Ok((quote! { #block #check }, Vec::new()));
+    }
+    let items = quote! {
+        #block
+        const __MX_PAYLOAD: ::miniextendr_api::VctrsBase = match #base {
+            #conflicts
+            ::core::option::Option::Some(base) => base,
+            ::core::option::Option::None => ::core::unreachable!(),
+        };
+    };
+    let renderings = written.renderings(|shape| {
+        parsed.vctrs_attrs.kind = shape.kind;
+        parsed.vctrs_attrs.base = shape.base;
+        parsed.vctrs_attrs.ptype = shape.ptype;
+        (generate_vctrs_class(parsed).head, parsed.class_settings())
+    });
+    Ok((items, renderings))
 }
 
 /// The vctrs class as one string: [`generate_vctrs_class`], rendered.

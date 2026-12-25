@@ -943,6 +943,9 @@ pub mod init;
 /// Provides C-callable loading and type conversion helpers for trait ABI support.
 pub mod trait_abi;
 
+pub mod vctrs_payload;
+pub use vctrs_payload::{VctrsBase, VctrsElement, VctrsPayload};
+
 /// vctrs class construction and trait support.
 ///
 /// Provides helpers for building vctrs-compatible R objects and traits

@@ -155,6 +155,13 @@ fn test_vctrs_list_of_constants() {
     assert_eq!(TestPercent::SIZE, None);
 }
 
+#[test]
+fn a_base_has_the_kind_of_its_constructor() {
+    assert_eq!(VctrsBase::Double.kind(), VctrsKind::Vctr);
+    assert_eq!(VctrsBase::ListOf(&VctrsBase::Raw).kind(), VctrsKind::ListOf);
+    assert_eq!(VctrsBase::Record.kind(), VctrsKind::Rcrd);
+}
+
 // Test VctrsClass with custom additional_classes
 struct TestSubPercent;
 

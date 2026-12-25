@@ -1601,16 +1601,35 @@ is described in [Field syntax on S3, S4 and env classes](CLASS_SYSTEMS.md#field-
 
 ### vctrs-Specific Options
 
+What the constructor returns says what the class holds. The attribute can say the
+same, and generates the same R code:
+
 ```rust
-#[miniextendr(vctrs(
-    kind = "vctr",          // vctr | rcrd | list_of
-    base = "double",        // underlying R type
-    inherit_base_type = true,
-    ptype = "double(0)",    // prototype R expression
-    abbr = "pct",           // vec_ptype_abbr
-))]
-impl Percent { /* ... */ }
+#[miniextendr(vctrs(abbr = "pct"))]                                 // from the type
+impl Percent {
+    pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+}
+
+#[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "pct"))] // from the attribute
+impl Percent {
+    pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+}
 ```
+
+| Option | Type form: the constructor returns | Effect |
+|---|---|---|
+| `kind = "vctr"`, `base = "double"` | `Vec<f64>`, and likewise for the other vectors | A vector of that R type (`new_vctr()`) |
+| `kind = "list_of"`, `ptype = "integer()"` | `Vec<Vec<i32>>` | A list whose elements have that prototype (`new_list_of()`). `ptype` is an R expression. |
+| `kind = "rcrd"` | a struct of two or more named fields with `#[derive(IntoList)]` | A record (`new_rcrd()`) |
+| `inherit_base_type = true` | | Put the base type in the class vector |
+| `abbr = "pct"` | | `vec_ptype_abbr()` |
+
+Written options are checked against the type: a contradiction is a compile error at
+the option. Options left out come from the type, so a return type that doesn't fix the
+R type (`Vec<i64>`, `SEXP`, `List`, `-> impl IntoR`) needs them, and so does a class
+without a constructor. `base` alone means `kind = "vctr"`. `#[derive(Vctrs)]` reads its
+fields in the same way. See
+[The Base Vector](VCTRS.md#the-base-vector-type-or-attribute).
 
 On a static method, `#[miniextendr(vctrs(format))]` supplies the class's
 `format` implementation. Other protocol names include `vec_proxy`,

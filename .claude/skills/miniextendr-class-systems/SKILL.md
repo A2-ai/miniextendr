@@ -303,6 +303,14 @@ Vctrs generates an S3-based class compatible with the vctrs type system:
 
 - Constructor: `new_<class>(...)` wrapping with `vctrs::new_vctr()`,
   `vctrs::new_rcrd()`, or `vctrs::new_list_of()` depending on the `VctrsKind`.
+- `kind`, `base` and `ptype` come from the attribute or, left out, from the type
+  the constructor returns (the field, for `#[derive(Vctrs)]`), through
+  `miniextendr_api::VctrsPayload`. The macro can't see through a type's name, so
+  `miniextendr-macros/src/vctrs_payload.rs` renders the class definition once per
+  payload and a `const` (`__MX_PAYLOAD`) picks one when the crate compiles. An
+  attribute the type contradicts is a const panic at its literal. An impl block
+  without a constructor reads the constant through the hidden
+  `ConstructorPayload` that the constructor's block implements.
 - Protocol boilerplate: `vec_ptype_abbr.<class>`, `vec_ptype2.<class>.<class>`,
   `vec_cast.<class>.<class>`.
 - S3 generics and methods for instance methods.

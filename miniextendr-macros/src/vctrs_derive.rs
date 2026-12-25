@@ -7,7 +7,7 @@
 //!
 //! ```ignore
 //! #[derive(Vctrs)]
-//! #[vctrs(class = "percent", base = "double")]
+//! #[vctrs(class = "percent")]       // `base = "double"`, from the field
 //! pub struct Percent {
 //!     #[vctrs(data)]
 //!     data: Vec<f64>,
@@ -19,7 +19,12 @@
 //! ### Container-level
 //!
 //! - `#[vctrs(class = "name")]` - R class name (required)
-//! - `#[vctrs(base = "double" | "integer" | "list" | "record")]` - Base vector type
+//! - `#[vctrs(base = "double" | "integer" | "list" | "record" | ...)]` - Base vector
+//!   type. Without it the struct decides: several fields that aren't skipped are a
+//!   record, and one field has the base its type gives (`VctrsPayload`, see
+//!   [`crate::vctrs_payload`]). A `base` the struct contradicts is a compile error.
+//! - `#[vctrs(ptype = "integer()")]` - Element prototype of a list. Without it the
+//!   element type gives it.
 //! - `#[vctrs(abbr = "pct")]` - Abbreviation for `vec_ptype_abbr`
 //! - `#[vctrs(inherit_base = true | false)]` - Whether to include base type in class vector
 //! - `#[vctrs(coerce = "double" | "integer" | ...)]` - Additional types this class coerces with
@@ -33,7 +38,7 @@
 //! ### Field-level
 //!
 //! - `#[vctrs(data)]` - Mark field as the underlying data (required for `IntoVctrs`)
-//! - `#[vctrs(skip)]` - Skip field when generating record fields
+//! - `#[vctrs(skip)]` - The field is not part of the vector
 //!
 //! ## Generated S3 Methods
 //!
@@ -58,6 +63,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, Ident};
 
+use crate::miniextendr_impl::VctrsKind;
+use crate::vctrs_payload::{Written, pick};
+
 /// Parsed container-level `#[vctrs(...)]` attributes from a struct definition.
 ///
 /// These control how the struct maps to a vctrs S3 class, including the
@@ -68,8 +76,8 @@ struct VctrsAttrs {
     /// R class name (e.g., `"vctrs_percent"`). Required.
     class: Option<String>,
     /// Base vector type: `"double"`, `"integer"`, `"character"`, `"list"`, `"record"`, etc.
-    /// Defaults to `"double"` if not specified. Kept as the literal, so an
-    /// unknown value is reported there.
+    /// The struct's fields decide it if not specified. Kept as the literal, so
+    /// an unknown or contradictory value is reported there.
     base: Option<syn::LitStr>,
     /// Short abbreviation for `vec_ptype_abbr` display (e.g., `"pct"`).
     abbr: Option<String>,
@@ -87,7 +95,7 @@ struct VctrsAttrs {
     /// matching vctrs' rule that the supertype is the common type).
     extends: Vec<String>,
     /// For `list_of` base type: an R expression for the element prototype (e.g., `"integer()"`).
-    ptype: Option<String>,
+    ptype: Option<syn::LitStr>,
     /// Generate `vec_proxy_equal` S3 method for equality testing.
     proxy_equal: bool,
     /// Generate `vec_proxy_compare` S3 method for comparison and sorting.
@@ -106,8 +114,8 @@ struct VctrsFieldAttrs {
     /// When `true`, this field holds the underlying vector data used by `IntoVctrs`.
     /// Exactly one field should be marked with `#[vctrs(data)]`.
     is_data: bool,
-    /// When `true`, this field is excluded from record field generation.
-    /// Useful for internal caches or derived state that should not appear in the R record.
+    /// When `true`, this field is not part of the vector: a record leaves it out.
+    /// Useful for internal caches or derived state that should not appear in R.
     skip: bool,
 }
 
@@ -115,6 +123,8 @@ struct VctrsFieldAttrs {
 struct FieldInfo {
     /// The field's identifier (name).
     ident: syn::Ident,
+    /// The field's type, which decides `base` when the attribute doesn't.
+    ty: syn::Type,
     /// Parsed `#[vctrs(...)]` attributes on this field.
     attrs: VctrsFieldAttrs,
 }
@@ -148,8 +158,7 @@ fn parse_vctrs_attrs(attrs: &[syn::Attribute]) -> syn::Result<VctrsAttrs> {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     result.extends.push(value.value());
                 } else if meta.path.is_ident("ptype") {
-                    let value: syn::LitStr = meta.value()?.parse()?;
-                    result.ptype = Some(value.value());
+                    result.ptype = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("proxy_equal") {
                     result.proxy_equal = true;
                 } else if meta.path.is_ident("proxy_compare") {
@@ -216,6 +225,7 @@ fn extract_fields(input: &DeriveInput) -> syn::Result<Vec<FieldInfo>> {
                     let attrs = parse_vctrs_field_attrs(&field.attrs)?;
                     result.push(FieldInfo {
                         ident: ident.clone(),
+                        ty: field.ty.clone(),
                         attrs,
                     });
                 }
@@ -230,30 +240,20 @@ fn extract_fields(input: &DeriveInput) -> syn::Result<Vec<FieldInfo>> {
     }
 }
 
-/// Maps a base type string (e.g., `"double"`, `"integer"`, `"record"`) to its
-/// corresponding `SEXPTYPE` token stream. Returns `None` for unrecognized types.
-fn base_to_sexptype(base: &str) -> Option<TokenStream> {
-    match base {
-        "double" | "numeric" => Some(quote! { ::miniextendr_api::SEXPTYPE::REALSXP }),
-        "integer" => Some(quote! { ::miniextendr_api::SEXPTYPE::INTSXP }),
-        "logical" => Some(quote! { ::miniextendr_api::SEXPTYPE::LGLSXP }),
-        "character" => Some(quote! { ::miniextendr_api::SEXPTYPE::STRSXP }),
-        "raw" => Some(quote! { ::miniextendr_api::SEXPTYPE::RAWSXP }),
-        "list" => Some(quote! { ::miniextendr_api::SEXPTYPE::VECSXP }),
-        "record" => Some(quote! { ::miniextendr_api::SEXPTYPE::VECSXP }),
-        _ => None,
-    }
-}
-
-/// Maps a base type string to its `VctrsKind` token stream.
-///
-/// `"record"` maps to `Rcrd`, `"list"` maps to `ListOf`, and all other types map to `Vctr`.
-fn base_to_kind(base: &str) -> TokenStream {
-    match base {
-        "record" => quote! { ::miniextendr_api::vctrs::VctrsKind::Rcrd },
-        "list" => quote! { ::miniextendr_api::vctrs::VctrsKind::ListOf },
-        _ => quote! { ::miniextendr_api::vctrs::VctrsKind::Vctr },
-    }
+/// The vctrs constructor and the `SEXPTYPE` of a written base type
+/// (`"double"`, `"list"`, ...). Returns `None` for unrecognized types.
+fn parse_base(base: &str) -> Option<(VctrsKind, &'static str)> {
+    Some(match base {
+        "double" | "numeric" => (VctrsKind::Vctr, "REALSXP"),
+        "integer" => (VctrsKind::Vctr, "INTSXP"),
+        "logical" => (VctrsKind::Vctr, "LGLSXP"),
+        "character" => (VctrsKind::Vctr, "STRSXP"),
+        "complex" => (VctrsKind::Vctr, "CPLXSXP"),
+        "raw" => (VctrsKind::Vctr, "RAWSXP"),
+        "list" => (VctrsKind::ListOf, "VECSXP"),
+        "record" => (VctrsKind::Rcrd, "VECSXP"),
+        _ => return None,
+    })
 }
 
 /// Configuration for generating R wrapper code for a vctrs S3 class.
@@ -912,6 +912,7 @@ fn base_to_r_constructor(base: &str) -> &'static str {
         "integer" => "integer",
         "logical" => "logical",
         "character" => "character",
+        "complex" => "complex",
         "raw" => "raw",
         "list" => "list",
         "record" => "list",
@@ -928,6 +929,7 @@ fn base_to_r_as_func(base: &str) -> &'static str {
         "integer" => "integer",
         "logical" => "logical",
         "character" => "character",
+        "complex" => "complex",
         "raw" => "raw",
         _ => "double",
     }
@@ -941,8 +943,13 @@ fn base_to_r_as_func(base: &str) -> &'static str {
 ///
 /// - `impl VctrsClass` -- class metadata (name, kind, base type, prototype, abbreviation)
 /// - `impl IntoVctrs` -- if a `#[vctrs(data)]` field is present
-/// - `impl VctrsRecord` -- if base is `"record"` (provides field names)
+/// - `impl VctrsRecord` -- if the class is a record (provides field names)
 /// - `R_WRAPPERS_VCTRS_{Type}` static -- R S3 method wrapper registration
+///
+/// All of it sits in a `const _`, next to the check of `base` and `ptype`
+/// against the field's type. When one of them is left out, that `const _` has
+/// the constant `__MX_PAYLOAD`, the field's `VctrsBase`, and everything that
+/// depends on the base reads it.
 pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -994,44 +1001,156 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
         )
     })?;
 
-    // Get base type (default to "double")
-    let base_value = attrs.base.as_ref().map(syn::LitStr::value);
-    let base = base_value.as_deref().unwrap_or("double");
+    let written_base = attrs
+        .base
+        .as_ref()
+        .map(|lit| {
+            let (kind, sexptype) = parse_base(&lit.value()).ok_or_else(|| {
+                syn::Error::new(
+                    lit.span(),
+                    format!(
+                        "unknown base type '{}'; expected one of: double, integer, logical, \
+                         character, complex, raw, list, record",
+                        lit.value()
+                    ),
+                )
+            })?;
+            syn::Result::Ok((lit, kind, Ident::new(sexptype, Span::call_site())))
+        })
+        .transpose()?;
 
-    // Validate base type (the default is valid, so an unknown one was written)
-    let sexptype = base_to_sexptype(base).ok_or_else(|| {
-        syn::Error::new(
-            attrs.base.as_ref().map_or_else(Span::call_site, syn::LitStr::span),
-            format!(
-                "unknown base type '{}'; expected one of: double, integer, logical, character, raw, list, record",
-                base
-            ),
-        )
-    })?;
-
-    // Get VctrsKind
-    let kind = base_to_kind(base);
-
-    // Determine inherit_base_type
-    // Default: true for list/record, false for others
-    let inherit_base = attrs
-        .inherit_base
-        .unwrap_or(matches!(base, "list" | "record"));
-
-    // A list_of needs a prototype: without one, vctrs refuses the first subset.
-    let ptype_impl = match (base, &attrs.ptype) {
-        ("list", Some(ptype)) => quote! {
-            const PTYPE: ::core::option::Option<&'static str> = ::core::option::Option::Some(#ptype);
-        },
-        ("list", None) => {
+    // Every field that isn't skipped is part of the vector, so several make a
+    // record, and only `base = "record"` makes one of a single field.
+    let vector_fields: Vec<&FieldInfo> = fields.iter().filter(|f| !f.attrs.skip).collect();
+    let is_record = match &written_base {
+        Some((_, VctrsKind::Rcrd, _)) => true,
+        Some((lit, ..)) if vector_fields.len() > 1 => {
+            let names: Vec<String> = vector_fields
+                .iter()
+                .map(|f| format!("`{}`", crate::naming::ident_name(&f.ident)))
+                .collect();
             return Err(syn::Error::new(
-                attrs
-                    .base
-                    .as_ref()
-                    .map_or_else(Span::call_site, syn::LitStr::span),
-                "`base = \"list\"` needs `ptype = \"...\"`, the prototype of the elements, \
-                 such as `ptype = \"integer()\"`",
+                lit.span(),
+                format!(
+                    "`base = {:?}` makes a vector of one field, but `{name}` has {} that aren't \
+                     skipped ({}), which make a record. Mark each field that is not part of the \
+                     vector `#[vctrs(skip)]`, or write `base = \"record\"`",
+                    lit.value(),
+                    names.len(),
+                    names.join(", "),
+                ),
             ));
+        }
+        Some(_) => false,
+        None => vector_fields.len() > 1,
+    };
+
+    // The field that is the vector of a class that isn't a record.
+    let data_field = fields.iter().find(|f| f.attrs.is_data);
+    let payload_field = data_field.or(vector_fields.first().copied());
+    let mut written = Written {
+        ptype: attrs.ptype.clone(),
+        ..Default::default()
+    };
+    match written_base {
+        Some((lit, VctrsKind::Vctr, _)) => written.base = Some(lit.clone()),
+        Some((lit, kind, _)) => written.kind = Some((kind, "base", lit.clone())),
+        None => {}
+    }
+    // Whether the field's type picks something: `__MX_PAYLOAD` is in scope.
+    let by_type = !is_record && !written.is_complete();
+    let payload_items = if is_record {
+        if let (None, Some(ptype)) = (&written_base, &attrs.ptype) {
+            return Err(syn::Error::new(
+                ptype.span(),
+                format!(
+                    "`ptype` is the prototype of a list_of's elements, but `{name}` has {} fields \
+                     that aren't skipped, which make a record",
+                    vector_fields.len(),
+                ),
+            ));
+        }
+        // `base = "record"` takes any field. Without it, the fields say it is
+        // one, so each has to be a vector.
+        let types = written_base
+            .is_none()
+            .then(|| vector_fields.iter().map(|f| &f.ty))
+            .into_iter()
+            .flatten();
+        quote! {
+            #(const _: ::miniextendr_api::VctrsBase = <#types as ::miniextendr_api::VctrsPayload>::BASE;)*
+        }
+    } else {
+        let Some(FieldInfo { ident, ty, .. }) = payload_field else {
+            return Err(syn::Error::new_spanned(
+                name,
+                "every field is `#[vctrs(skip)]`, so nothing is left for the vector",
+            ));
+        };
+        let field = crate::naming::ident_name(ident);
+        let conflicts = written.conflicts(&format!("the field `{field}`"));
+        if by_type {
+            // With `ptype`, the conflicts have an arm for a record.
+            let nested = (written.kind.is_none() && written.ptype.is_none()).then(|| {
+                let message = format!(
+                    "the field `{field}` is itself a record in R: give `{name}` the record's \
+                     fields, one each"
+                );
+                quote::quote_spanned! {ident.span()=>
+                    ::core::option::Option::Some(::miniextendr_api::VctrsBase::Record) => {
+                        ::core::panic!(#message)
+                    }
+                }
+            });
+            quote! {
+                const __MX_PAYLOAD: ::miniextendr_api::VctrsBase = {
+                    let base = <#ty as ::miniextendr_api::VctrsPayload>::BASE;
+                    match ::core::option::Option::Some(base) {
+                        #nested
+                        #conflicts
+                        _ => base,
+                    }
+                };
+            }
+        } else {
+            quote! {
+                const _: () = {
+                    #[allow(unused_imports)]
+                    use ::miniextendr_api::vctrs_payload::NoPayload as _;
+                    match <::miniextendr_api::vctrs_payload::PayloadOf<#ty>>::__MX_BASE {
+                        #conflicts
+                        _ => (),
+                    }
+                };
+            }
+        }
+    };
+
+    // The class metadata: written here, or read from the field's type.
+    let kind = match &written_base {
+        Some((_, VctrsKind::Vctr, _)) => quote! { ::miniextendr_api::vctrs::VctrsKind::Vctr },
+        Some((_, VctrsKind::ListOf, _)) => quote! { ::miniextendr_api::vctrs::VctrsKind::ListOf },
+        _ if is_record => quote! { ::miniextendr_api::vctrs::VctrsKind::Rcrd },
+        _ => quote! { __MX_PAYLOAD.kind() },
+    };
+    let sexptype = match &written_base {
+        Some((.., sexptype)) => quote! { ::miniextendr_api::SEXPTYPE::#sexptype },
+        None if is_record => quote! { ::miniextendr_api::SEXPTYPE::VECSXP },
+        None => quote! { __MX_PAYLOAD.sexptype() },
+    };
+    // Default: true for list/record, false for others
+    let inherit_base = match attrs.inherit_base {
+        Some(inherit) => quote! { #inherit },
+        None => quote! {
+            !::core::matches!(#kind, ::miniextendr_api::vctrs::VctrsKind::Vctr)
+        },
+    };
+    let ptype_impl = match (&attrs.ptype, by_type) {
+        (Some(ptype), _) if by_type || matches!(written.kind, Some((VctrsKind::ListOf, ..))) => {
+            quote! { const PTYPE: ::core::option::Option<&'static str> = ::core::option::Option::Some(#ptype); }
+        }
+        (None, true) => {
+            quote! { const PTYPE: ::core::option::Option<&'static str> = __MX_PAYLOAD.ptype(); }
         }
         _ => TokenStream::new(),
     };
@@ -1064,19 +1183,23 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             const KIND: ::miniextendr_api::vctrs::VctrsKind = #kind;
             const BASE_TYPE: ::core::option::Option<::miniextendr_api::SEXPTYPE> = ::core::option::Option::Some(#sexptype);
             const INHERIT_BASE_TYPE: bool = #inherit_base;
-            const ABBR: ::core::option::Option<&'static str> = #abbr;
             #ptype_impl
+            const ABBR: ::core::option::Option<&'static str> = #abbr;
             #additional_classes_impl
         }
     };
-
-    // Find data field for IntoVctrs
-    let data_field = fields.iter().find(|f| f.attrs.is_data);
 
     // The derive already knows the parent classes in R dispatch order.
     let class_slice_expr = quote! {
         &[<Self as ::miniextendr_api::vctrs::VctrsClass>::CLASS_NAME #(, #extends)*]
     };
+
+    // Empty for a class that isn't a record.
+    let record_field_names: Vec<String> = vector_fields
+        .iter()
+        .filter(|_| is_record)
+        .map(|f| crate::naming::ident_name(&f.ident))
+        .collect();
 
     // Generate IntoVctrs implementation if data field is marked
     let into_vctrs_impl = if let Some(data_field) = data_field {
@@ -1087,79 +1210,67 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             let attrs = <Self as ::miniextendr_api::vctrs::VctrsClass>::attrs(&self, &__scope);
         };
 
-        match base {
-            "record" => {
-                // For records, we need to build a List from all non-skipped fields
-                let record_fields: Vec<_> = fields.iter().filter(|f| !f.attrs.skip).collect();
-                let field_names: Vec<String> = record_fields
-                    .iter()
-                    .map(|f| crate::naming::ident_name(&f.ident))
-                    .collect();
-                let values: Vec<_> = record_fields
-                    .iter()
-                    .map(|field| {
-                        let name = &field.ident;
-                        quote! { self.#name }
-                    })
-                    .collect();
-                let fields = crate::list_macro::fixed_list(
-                    TokenStream::new(),
-                    &values,
-                    Some(&field_names),
-                    None,
-                );
-
-                quote! {
-                    impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
-                        fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
-                            #rooted_attrs
-
-                            // new_rcrd roots the list on entry. Only the literal class
-                            // slice and the borrowed attributes follow the fill.
-                            ::miniextendr_api::vctrs::new_rcrd(#fields, #class_slice_expr, &attrs)
-                        }
-                    }
-                }
+        let body = if is_record {
+            let values: Vec<_> = vector_fields
+                .iter()
+                .map(|field| {
+                    let name = &field.ident;
+                    quote! { self.#name }
+                })
+                .collect();
+            let fields = crate::list_macro::fixed_list(
+                TokenStream::new(),
+                &values,
+                Some(&record_field_names),
+                None,
+            );
+            quote! {
+                // new_rcrd roots the list on entry. Only the literal class
+                // slice and the borrowed attributes follow the fill.
+                ::miniextendr_api::vctrs::new_rcrd(#fields, #class_slice_expr, &attrs)
             }
-            "list" => {
-                // For list_of types
-                quote! {
-                    impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
-                        fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
-                            #rooted_attrs
-                            // Hold the list while the prototype is evaluated on first use.
-                            let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
-                            static PTYPE: ::std::sync::OnceLock<::miniextendr_api::SEXP> = ::std::sync::OnceLock::new();
-                            let ptype = <Self as ::miniextendr_api::vctrs::VctrsClass>::PTYPE
-                                .map(|expr| ::miniextendr_api::vctrs::__mx_ptype(&PTYPE, expr))
-                                .transpose()?;
-                            ::miniextendr_api::vctrs::new_list_of(
-                                unsafe { ::miniextendr_api::list::List::from_raw(data.get()) },
-                                ptype,
-                                <Self as ::miniextendr_api::vctrs::VctrsClass>::SIZE,
-                                #class_slice_expr,
-                                &attrs,
-                            )
-                        }
+        } else {
+            let list = quote! {{
+                // Hold the list while the prototype is evaluated on first use.
+                let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
+                static PTYPE: ::std::sync::OnceLock<::miniextendr_api::SEXP> = ::std::sync::OnceLock::new();
+                let ptype = <Self as ::miniextendr_api::vctrs::VctrsClass>::PTYPE
+                    .map(|expr| ::miniextendr_api::vctrs::__mx_ptype(&PTYPE, expr))
+                    .transpose()?;
+                ::miniextendr_api::vctrs::new_list_of(
+                    unsafe { ::miniextendr_api::list::List::from_raw(data.get()) },
+                    ptype,
+                    <Self as ::miniextendr_api::vctrs::VctrsClass>::SIZE,
+                    #class_slice_expr,
+                    &attrs,
+                )
+            }};
+            let vctr = quote! {{
+                // `new_vctr` roots `data` on entry; nothing allocates in between (#1759).
+                let data = ::miniextendr_api::IntoR::into_sexp(self.#data_ident);
+                ::miniextendr_api::vctrs::new_vctr(
+                    data,
+                    #class_slice_expr,
+                    &attrs,
+                    ::core::option::Option::Some(<Self as ::miniextendr_api::vctrs::VctrsClass>::INHERIT_BASE_TYPE),
+                )
+            }};
+            match written_base {
+                Some((_, VctrsKind::ListOf, _)) => list,
+                Some(_) => vctr,
+                None => quote! {
+                    match <Self as ::miniextendr_api::vctrs::VctrsClass>::KIND {
+                        ::miniextendr_api::vctrs::VctrsKind::ListOf => #list,
+                        _ => #vctr,
                     }
-                }
+                },
             }
-            _ => {
-                // For simple vctrs (double, integer, etc.)
-                quote! {
-                    impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
-                        fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
-                            #rooted_attrs
-                            // `new_vctr` roots `data` on entry; nothing allocates in between (#1759).
-                            let data = ::miniextendr_api::IntoR::into_sexp(self.#data_ident);
-                            ::miniextendr_api::vctrs::new_vctr(
-                                data,
-                                #class_slice_expr,
-                                &attrs,
-                                ::core::option::Option::Some(<Self as ::miniextendr_api::vctrs::VctrsClass>::INHERIT_BASE_TYPE),
-                            )
-                        }
-                    }
+        };
+        quote! {
+            impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
+                fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
+                    #rooted_attrs
+                    #body
                 }
             }
         }
@@ -1167,51 +1278,17 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
         TokenStream::new()
     };
 
-    // Generate VctrsRecord implementation if base is "record"
-    let record_impl = if base == "record" {
-        let field_names: Vec<String> = fields
-            .iter()
-            .filter(|f| !f.attrs.skip)
-            .map(|f| crate::naming::ident_name(&f.ident))
-            .collect();
-        let field_name_strs: Vec<&str> = field_names.iter().map(|s| s.as_str()).collect();
-
+    // Generate VctrsRecord implementation for a record
+    let record_impl = is_record.then(|| {
         quote! {
             impl #impl_generics ::miniextendr_api::vctrs::VctrsRecord for #name #ty_generics #where_clause {
                 fn field_names() -> &'static [&'static str] {
-                    &[#(#field_name_strs),*]
+                    &[#(#record_field_names),*]
                 }
             }
         }
-    } else {
-        TokenStream::new()
-    };
-
-    // Generate R wrapper code for vctrs S3 methods
-    let record_field_names: Vec<String> = if base == "record" {
-        fields
-            .iter()
-            .filter(|f| !f.attrs.skip)
-            .map(|f| crate::naming::ident_name(&f.ident))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let r_wrappers = generate_r_wrappers(&RWrapperOptions {
-        class: &class_name,
-        base,
-        abbr: attrs.abbr.as_deref(),
-        record_fields: &record_field_names,
-        coerce_with: &attrs.coerce_with,
-        extends: &attrs.extends,
-        inherit_base,
-        ptype: attrs.ptype.as_deref(),
-        proxy_equal: attrs.proxy_equal,
-        proxy_compare: attrs.proxy_compare,
-        proxy_order: attrs.proxy_order,
-        arith: attrs.arith,
-        math: attrs.math,
     });
+
     let type_start = name.span().start();
     let source_line_lit = syn::LitInt::new(&type_start.line.to_string(), name.span());
     let source_col_lit = syn::LitInt::new(&(type_start.column + 1).to_string(), name.span());
@@ -1224,7 +1301,62 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     );
     let source_location_doc = crate::source_location_doc(name.span());
 
+    // The R code for a base, under a header that says where it comes from.
+    let r_wrappers = |base: &str, ptype: Option<&str>, kind: VctrsKind| {
+        let r_code = generate_r_wrappers(&RWrapperOptions {
+            class: &class_name,
+            base,
+            abbr: attrs.abbr.as_deref(),
+            record_fields: &record_field_names,
+            coerce_with: &attrs.coerce_with,
+            extends: &attrs.extends,
+            inherit_base: attrs.inherit_base.unwrap_or(kind != VctrsKind::Vctr),
+            ptype,
+            proxy_equal: attrs.proxy_equal,
+            proxy_compare: attrs.proxy_compare,
+            proxy_order: attrs.proxy_order,
+            arith: attrs.arith,
+            math: attrs.math,
+        });
+        quote! {
+            ::core::concat!(
+                "# Generated from Rust derive(Vctrs) on `",
+                ::core::stringify!(#name),
+                "` (",
+                ::core::file!(),
+                ":",
+                #source_line_lit,
+                ":",
+                #source_col_lit,
+                ")",
+                #r_code
+            )
+        }
+    };
+    let content = if by_type {
+        let mut renderings = written.renderings(|shape| {
+            let base = match shape.kind {
+                VctrsKind::ListOf => "list",
+                VctrsKind::Rcrd => return None,
+                VctrsKind::Vctr => shape.base.as_deref().unwrap_or_default(),
+            };
+            Some(r_wrappers(base, shape.ptype.as_deref(), shape.kind))
+        });
+        renderings.retain(|(_, content)| content.is_some());
+        pick(&renderings, |content| quote! { #content })
+    } else {
+        let ptype = attrs.ptype.as_ref().map(syn::LitStr::value);
+        let (base, kind) = match &written_base {
+            Some((lit, kind, _)) => (lit.value(), *kind),
+            None => ("record".to_string(), VctrsKind::Rcrd),
+        };
+        Some(r_wrappers(&base, ptype.as_deref(), kind))
+    };
+
     Ok(quote! {
+        const _: () = {
+        #payload_items
+
         #vctrs_class_impl
         #record_impl
         #into_vctrs_impl
@@ -1239,19 +1371,9 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                 priority: ::miniextendr_api::registry::RWrapperPriority::Vctrs,
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,
-                content: ::core::concat!(
-                    "# Generated from Rust derive(Vctrs) on `",
-                    ::core::stringify!(#name),
-                    "` (",
-                    ::core::file!(),
-                    ":",
-                    #source_line_lit,
-                    ":",
-                    #source_col_lit,
-                    ")",
-                    #r_wrappers
-                ),
+                content: #content,
             };
+        };
     })
 }
 

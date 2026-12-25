@@ -74,6 +74,7 @@
 //! - `ndarray_tests`: N-dimensional array tests (feature: `ndarray`)
 //! - `vctrs_tests`: vctrs compatibility tests (feature: `vctrs`)
 //! - `vctrs_class_example`: vctrs class implementation example (feature: `vctrs`)
+//! - `vctrs_payload_tests`: vctrs classes that read their base from the Rust type (feature: `vctrs`)
 //! - `connection_tests`: R connection handling tests (feature: `connections`)
 //!
 //! # Adapter Tests (Feature-Gated)
@@ -2267,6 +2268,8 @@ pub fn sparse_iter_raw(n: i32) -> SEXP {
 mod vctrs_class_example;
 #[cfg(feature = "vctrs")]
 mod vctrs_derive_example;
+#[cfg(feature = "vctrs")]
+mod vctrs_payload_tests;
 #[cfg(feature = "vctrs")]
 mod vctrs_tests;
 

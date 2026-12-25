@@ -188,9 +188,12 @@ otherwise.
 - **S7**: properties come from `#[miniextendr(s7(getter))]` /
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.
-- **vctrs**: constructor wraps `vctrs::new_vctr()` / `new_rcrd()` /
-  `new_list_of()`. Constructors must return the vector payload (such as
-  `Vec<f64>`). The impl block supports only static methods.
+- **vctrs**: the constructor returns the vector, which the wrapper passes to
+  `vctrs::new_vctr()` / `new_rcrd()` / `new_list_of()`. Its type decides which:
+  `Vec<i32>` is integers, `Vec<Vec<i32>>` a list_of, a struct of fields with
+  `#[derive(IntoList, PreferList)]` a record. A type without one R type
+  (`Vec<i64>`, `SEXP`) needs `vctrs(kind = "vctr", base = "double")`. Static
+  methods only. `#[derive(Vctrs)]` reads its struct's fields the same way.
 
 ## Traits callable from R
 

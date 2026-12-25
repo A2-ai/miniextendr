@@ -830,7 +830,8 @@ pub struct SidecarVctrs {
 }
 
 /// Vctrs class registration for SidecarVctrs.
-#[miniextendr(vctrs)]
+// Without a constructor, no Rust type says what the class holds.
+#[miniextendr(vctrs(kind = "vctr", base = "double"))]
 impl SidecarVctrs {}
 
 /// Test creating a SidecarVctrs with vctrs-compatible sidecar fields.

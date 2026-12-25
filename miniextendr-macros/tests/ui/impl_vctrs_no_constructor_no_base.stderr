@@ -1,0 +1,19 @@
+error[E0277]: the vctrs class `Amounts` has no constructor to read `base` from
+ --> tests/ui/impl_vctrs_no_constructor_no_base.rs:9:6
+  |
+9 | impl Amounts {
+  |      ^^^^^^^ no `#[miniextendr(vctrs)]` impl block of this type has a constructor
+  |
+help: the trait `miniextendr_api::vctrs_payload::ConstructorPayload<_>` is not implemented for `Amounts`
+ --> tests/ui/impl_vctrs_no_constructor_no_base.rs:6:1
+  |
+6 | struct Amounts;
+  | ^^^^^^^^^^^^^^
+  = note: write `base`: `#[miniextendr(vctrs(kind = "vctr", base = "double"))]`, or add `pub fn new(...)` returning the vector
+note: required by a bound in `miniextendr_api::vctrs_payload::one_constructor_or_write_base`
+ --> $WORKSPACE/miniextendr-api/src/vctrs_payload.rs
+  |
+  | pub const fn one_constructor_or_write_base<T, Block>() -> VctrsBase
+  | where
+  |     T: ?Sized + ConstructorPayload<Block>,
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `one_constructor_or_write_base`

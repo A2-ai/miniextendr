@@ -39,7 +39,8 @@ syn = { workspace = true, features = ["visit-mut"] }
 trybuild = "1.0"
 insta = "1"
 # `either`: the UI tests cover `match_arg` / `choices` parameters on `Either<T, R>`.
-miniextendr-api = { workspace = true, features = ["either"] }
+# `vctrs`: the `ui_vctrs` tests check what `#[derive(Vctrs)]` expands to.
+miniextendr-api = { workspace = true, features = ["either", "vctrs"] }
 
 [lints]
 workspace = true
