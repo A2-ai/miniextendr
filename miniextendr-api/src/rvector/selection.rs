@@ -366,22 +366,6 @@ impl Rows {
         })
     }
 
-    // A regular projection cannot introduce duplicate rows. Explicit index
-    // lists can repeat, so keep their existing eager name-repair path.
-    pub(crate) fn names(&self, names: SEXP) -> OwnedProtect {
-        if matches!(self, Self::Run(_) | Self::Stride { .. }) {
-            // Names are plain character data, not the attributes of the source.
-            // SAFETY: the caller keeps the names rooted through selection.
-            return unsafe { self.values(names, 0, 1) };
-        }
-        let n = R_xlen_t::try_from(self.len()).unwrap();
-        let out = unsafe { OwnedProtect::new(SEXP::alloc_strsxp(n)) };
-        for (i, index) in (0..n).zip(self.positions(0)) {
-            out.set_string_elt(i, names.string_elt(R_xlen_t::try_from(index).unwrap()));
-        }
-        out
-    }
-
     /// Select a flat column including its names, dropping any dimensions.
     /// SAFETY: `x` is rooted on R's thread and the selection fits it.
     pub(crate) unsafe fn column(&self, x: SEXP) -> OwnedProtect {
@@ -390,7 +374,8 @@ impl Rows {
         let names = x.get_names();
         if !names.is_nil() {
             let names = unsafe { OwnedProtect::new(names) };
-            out.set_names(self.names(names.get()).get());
+            // Keep the same positions as the values, including repetitions.
+            out.set_names(unsafe { self.values(names.get(), 0, 1) }.get());
         }
         out
     }
@@ -421,8 +406,10 @@ impl Rows {
         out
     }
 
-    // As for gather, but leave all attributes to the caller.
-    unsafe fn values(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
+    /// As for `gather`, but without attributes. Names and dimnames are
+    /// plain character data, even when the source has attributes of its own.
+    /// SAFETY: the source is rooted and the selected positions fit it.
+    pub(crate) unsafe fn values(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
         let len = self
             .len()
             .checked_mul(trailing)

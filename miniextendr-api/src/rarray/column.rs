@@ -171,7 +171,7 @@ impl<T: RVectorElement> From<MatrixSelection<'_, T>> for RVector<T> {
                     if fixed.is_nil() && !names.is_nil() {
                         out.set_names(names.get());
                     } else if !fixed.is_nil() && names.is_nil() {
-                        out.set_names(Rows::Run(start..start + 1).names(fixed.get()).get());
+                        out.set_names(Rows::Run(start..start + 1).values(fixed.get(), 0, 1).get());
                     }
                 } else if !names.is_nil() {
                     out.set_names(names.get());

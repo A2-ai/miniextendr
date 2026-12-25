@@ -3495,6 +3495,76 @@ fn selecting_from_a_time_series_gives_a_plain_vector() {
 }
 
 #[test]
+fn selection_shares_positions_with_lazy_names_after_gc() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let reads = Rc::new(Cell::new(0));
+        let (repeated, dense, sparse) = {
+            let calls = reads.clone();
+            let names = RVector::indexed_fn(4099, move |i| {
+                calls.set(calls.get() + 1);
+                (i != 2).then(|| format!("n{i}"))
+            })
+            .unwrap();
+            let x = RVector::try_from(0..4099).unwrap();
+            x.as_sexp().set_names(names.as_sexp());
+            let repeated = x.select(&[4098, 2, 4098, 0]).unwrap();
+            let dense = x.filter(|i| i % 2 == 0).unwrap();
+            let sparse = x.filter(|i| *i == 1 || *i == 4097).unwrap();
+            assert_eq!(dense.get(2049).unwrap(), 4098);
+            (
+                repeated.names().unwrap().unwrap(),
+                dense.names().unwrap().unwrap(),
+                sparse.names().unwrap().unwrap(),
+            )
+        };
+        unsafe { sys::R_gc() };
+        assert_eq!(reads.get(), 0);
+        assert_eq!(dense.get(2049).unwrap().as_deref(), Some("n4098"));
+        assert_eq!(reads.get(), 1);
+        assert_eq!(repeated.get(0).unwrap(), repeated.get(2).unwrap());
+        assert_eq!(reads.get(), 1);
+        assert!(repeated.get(1).unwrap().is_none());
+        assert_eq!(sparse.get(1).unwrap().as_deref(), Some("n4097"));
+        assert_eq!(reads.get(), 3);
+    });
+}
+
+#[test]
+fn frame_filter_defers_row_labels_but_repeated_rows_repair_them() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let reads = Rc::new(Cell::new(0));
+        let calls = reads.clone();
+        let frame =
+            miniextendr_api::DataFrame::try_from_sexp(r("data.frame(id = 1:1000)").get()).unwrap();
+        let labels = RVector::indexed_fn(1000, move |i| {
+            calls.set(calls.get() + 1);
+            format!("row{i}")
+        })
+        .unwrap();
+        frame.as_sexp().set_row_names(labels.as_sexp());
+        drop(labels);
+        let dense = frame.filter_rows("id", |v: &i32| v % 5 == 0).unwrap();
+        // A sparse filter uses the same index list as arbitrary selections.
+        let sparse = dense
+            .filter_rows("id", |v: &i32| *v == 5 || *v == 995)
+            .unwrap();
+        let names = RVector::<String>::try_from_sexp(sparse.as_sexp().get_row_names()).unwrap();
+        assert_eq!(reads.get(), 0);
+        let repeated = dense.select_rows(&[0, 0]);
+        let repaired =
+            RVector::<String>::try_from_sexp(repeated.as_sexp().get_row_names()).unwrap();
+        drop((frame, dense, sparse, repeated));
+        unsafe { sys::R_gc() };
+        assert_eq!(repaired.get(1).unwrap(), "row4.1");
+        assert_eq!(reads.get(), 1);
+        assert_eq!(names.get(1).unwrap(), "row994");
+        assert_eq!(reads.get(), 2);
+    });
+}
+
+#[test]
 fn filtering_a_frame_scans_only_the_key_and_retains_only_selected_sources() {
     r_test_utils::with_r_thread(|| {
         use miniextendr_api::NamedListBuilder;

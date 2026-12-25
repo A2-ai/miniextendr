@@ -2563,7 +2563,9 @@ fn newest(x: &RVector<f64>, n: usize) -> Result<RVector<f64>, SexpError> {
 For a million-element input, reading the last of 500,000 outputs reads
 index 1 in Rust (position 2 in R). No other value is requested from the
 source. The projection stores only a start, direction, step and length.
-Names use the same lazy projection. An underlying one-pass producer may
+Names use the same lazy projection. `select` and `filter` also share their
+positions with the names vector: reading a selected value does not read its
+name. Repeated positions keep repeated names. An underlying one-pass producer may
 still need to fill its own cache to reach a requested position.
 
 Chaining regular projections over the same axis combines their indices. For

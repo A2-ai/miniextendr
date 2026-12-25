@@ -920,11 +920,12 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &Rows) -> crate::OwnedProtect {
         let row_names = frame.get_row_names();
         if row_names.type_of() == SEXPTYPE::STRSXP {
             let row_names = crate::OwnedProtect::new(row_names);
-            let selected = idx.names(*row_names);
-            // Valid data frames have unique row names. A run, stride or
-            // bitmap only takes distinct positions, so no repair is needed.
-            if !matches!(idx, Rows::Indexed(_))
-                || crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0
+            let selected = idx.values(*row_names, 0, 1);
+            // A filter visits distinct rows, even when sparse enough to store
+            // as an index list. Don't force labels just to prove that again.
+            let may_repeat =
+                matches!(idx, Rows::Indexed(pos) if pos.windows(2).any(|p| p[0] >= p[1]));
+            if !may_repeat || crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0
             {
                 new_list.set_row_names(*selected);
             } else {
@@ -996,7 +997,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
             let new_dimnames = crate::OwnedProtect::new(SEXP::alloc_list(n));
             let row_names = crate::OwnedProtect::new(dimnames.vector_elt(0));
             if *row_names != SEXP::nil() {
-                new_dimnames.set_vector_elt(0, idx.names(*row_names).get());
+                new_dimnames.set_vector_elt(0, idx.values(*row_names, 0, 1).get());
             }
             for i in 1..n {
                 new_dimnames.set_vector_elt(i, dimnames.vector_elt(i));
