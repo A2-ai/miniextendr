@@ -736,7 +736,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
 | `strict` | Check supported integer inputs and reject returns that would lose precision or overflow R integers |
 | `no_strict` | Allow lossy conversions |
-| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"named_list"`, `"named_vector"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
+| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"dataframe"`, `"named_list"`, `"named_vector"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
 
 ```rust
 #[miniextendr(strict)]
@@ -745,6 +745,15 @@ pub fn exact_value(x: i64) -> i64 { x }
 #[miniextendr(prefer = "list")]
 pub fn get_record() -> MyStruct { /* ... */ }
 ```
+
+A [return preference](PREFER_DERIVES.md#function-level-override-prefer) other
+than `"auto"` chooses the conversion of a plain value, `Some(value)` or
+`Ok(value)`. An outer `None` or `Err(())` returns `NULL`. Other errors follow
+the usual error path. This does not change `None` **inside** a vector, which
+still represents a missing element. Use `prefer = "dataframe"` for an eager
+frame from rows, or `prefer = "lazy"` to project their columns on demand.
+Do not combine a preference with `serialize`, `unwrap_in_r`, or explicit class
+wrapping.
 
 ##### Lazy returns without a Rust wrapper
 
@@ -768,10 +777,6 @@ ordinary data frame with lazy columns. Unsupported values fail to compile;
 there is no eager fallback. On an inherent method put `prefer` on the method,
 not on its `impl` block.
 
-`"lazy"`, `"named_list"` and `"named_vector"` accept an outer `Option<T>` or `Result<T, E>`.
-They convert `Some` or `Ok`, return `NULL` for `None`, and preserve the usual error path
-for `Err`. In contrast, `None` inside `Vec<Option<T>>` is an `NA` element.
-Don't combine `prefer` with `serialize`, `unwrap_in_r`, or explicit class wrapping.
 Use `Altrep(values)` in Rust when a nested value or a shaped array needs an
 explicit marker. To migrate a `Lazy<T>` export, return `T` directly and put
 `prefer = "lazy"` on the function.

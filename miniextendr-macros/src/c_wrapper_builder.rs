@@ -925,8 +925,8 @@ impl CWrapperContext {
     ) -> TokenStream {
         let call_slot = crate::naming::call_slot_ident();
         let call = quote!(::core::option::Option::Some(#call_slot));
-        match self.return_pref {
-            ReturnPref::Auto => {}
+        let explicit = match self.return_pref {
+            ReturnPref::Auto => None,
             ReturnPref::Lazy => {
                 use syn::spanned::Spanned;
                 let span = self.output.span();
@@ -935,36 +935,19 @@ impl CWrapperContext {
                 );
                 return conversion_result(&writer, &call);
             }
-            ReturnPref::NamedList => {
-                return return_conversion(
-                    &quote!(<::miniextendr_api::NamedList as ::core::iter::FromIterator<_>>::from_iter(#result_ident)),
-                    &call,
-                );
-            }
-            ReturnPref::NamedVector => {
-                return return_conversion(
-                    &quote!(::miniextendr_api::NamedVector(#result_ident)),
-                    &call,
-                );
-            }
-            ReturnPref::List => {
-                return return_conversion(
-                    &quote!(::miniextendr_api::convert::AsList(#result_ident)),
-                    &call,
-                );
-            }
+            ReturnPref::NamedList => Some(
+                quote!(<::miniextendr_api::NamedList as ::core::iter::FromIterator<_>>::from_iter(#result_ident)),
+            ),
+            ReturnPref::NamedVector => Some(quote!(::miniextendr_api::NamedVector(#result_ident))),
+            ReturnPref::List => Some(quote!(::miniextendr_api::AsList(#result_ident))),
+            ReturnPref::DataFrame => Some(quote!(::miniextendr_api::AsDataFrame(#result_ident))),
             ReturnPref::ExternalPtr => {
-                return return_conversion(
-                    &quote!(::miniextendr_api::convert::AsExternalPtr(#result_ident)),
-                    &call,
-                );
+                Some(quote!(::miniextendr_api::AsExternalPtr(#result_ident)))
             }
-            ReturnPref::Native => {
-                return return_conversion(
-                    &quote!(::miniextendr_api::convert::AsRNative(#result_ident)),
-                    &call,
-                );
-            }
+            ReturnPref::Native => Some(quote!(::miniextendr_api::AsRNative(#result_ident))),
+        };
+        if let Some(value) = explicit {
+            return return_conversion(&value, &call);
         }
         if let Some(checked) =
             crate::conversion_policy::return_conversion(&self.output, result_ident)

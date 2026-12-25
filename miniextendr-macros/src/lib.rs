@@ -2322,8 +2322,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 }
 
 /// A preference chooses the writer, never how to interpret an error.
-/// Lazy and named-pair returns admit an outer Option or Result. Other preferences
-/// wrap a plain value and retain their existing restrictions.
+/// All explicit writers operate on the value inside one outer Option or Result.
 fn apply_return_pref(
     shape: c_wrapper_builder::ReturnHandling,
     pref: miniextendr_fn::ReturnPref,
@@ -2342,55 +2341,26 @@ fn apply_return_pref(
             "`prefer` cannot be combined with `serialize`, `unwrap_in_r`, explicit class wrapping or an extern function",
         ));
     }
-    if matches!(shape, ReturnHandling::IntoR) {
-        return Ok(shape);
+    match shape {
+        ReturnHandling::IntoR | ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => {
+            Ok(shape)
+        }
+        ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
+        _ => Err(syn::Error::new(
+            span,
+            match pref {
+                ReturnPref::Lazy => {
+                    "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result"
+                }
+                ReturnPref::NamedList | ReturnPref::NamedVector => {
+                    "`named_list` and `named_vector` require name/value pairs, optionally inside Option or Result"
+                }
+                _ => {
+                    "`prefer` requires a value, optionally inside Option or Result; unit, raw SEXP and class handles have fixed representations"
+                }
+            },
+        )),
     }
-    let (pref_name, wrapper_name) = match pref {
-        ReturnPref::Auto => unreachable!(),
-        ReturnPref::Lazy | ReturnPref::NamedList | ReturnPref::NamedVector => {
-            return match shape {
-                ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
-                ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => Ok(shape),
-                _ => Err(syn::Error::new(
-                    span,
-                    if pref == ReturnPref::Lazy {
-                        "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result"
-                    } else {
-                        "`named_list` and `named_vector` require name/value pairs, optionally inside Option or Result"
-                    },
-                )),
-            };
-        }
-        ReturnPref::List => ("list", "AsList"),
-        ReturnPref::ExternalPtr => ("externalptr", "AsExternalPtr"),
-        ReturnPref::Native => ("native", "AsRNative"),
-    };
-    let category = match shape {
-        ReturnHandling::Unit => "the unit return type `()`",
-        ReturnHandling::RawSexp => "a raw `SEXP` return type",
-        ReturnHandling::ExternalPtr => {
-            "a `Self`-returning constructor, already converted via `ExternalPtr::new`"
-        }
-        ReturnHandling::OptionUnit => "`Option<()>`",
-        ReturnHandling::OptionSexp => "`Option<SEXP>`",
-        ReturnHandling::OptionIntoR | ReturnHandling::OptionPayload => "`Option<T>`",
-        ReturnHandling::ResultUnit => "`Result<(), E>`",
-        ReturnHandling::ResultSexp => "`Result<SEXP, E>`",
-        ReturnHandling::ResultIntoR => "`Result<T, E>`",
-        ReturnHandling::ResultNullOnErr => "`Result<T, ()>`",
-        _ => "this return type",
-    };
-    Err(syn::Error::new(
-        span,
-        format!(
-            "`prefer = \"{pref_name}\"` cannot be honored on this return type. \
-         `prefer=` only applies to a function returning a plain `T: IntoR` value, \
-         which it wraps in `{wrapper_name}` before conversion. This function's return \
-         type falls into a different codegen category ({category}) with its own fixed \
-         SEXP-shape rule, so there is no plain `T` for `prefer=` to wrap. Remove \
-         `prefer=`, or change the return type to a plain `T`."
-        ),
-    ))
 }
 
 /// Generate main-thread-checked wrappers for R FFI functions.

@@ -4422,6 +4422,8 @@ pub(crate) enum ReturnPref {
     Auto,
     /// Force list conversion via the `AsList` wrapper.
     List,
+    /// Build a data frame from rows via `IntoDataFrame`.
+    DataFrame,
     /// Collect pairs in order into a rooted named list.
     NamedList,
     /// Convert pairs to a named atomic vector.
@@ -4438,6 +4440,7 @@ impl ReturnPref {
     pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
         match value.value().as_str() {
             "list" => Ok(Self::List),
+            "dataframe" => Ok(Self::DataFrame),
             "named_list" => Ok(Self::NamedList),
             "named_vector" => Ok(Self::NamedVector),
             "externalptr" => Ok(Self::ExternalPtr),
@@ -4446,7 +4449,7 @@ impl ReturnPref {
             "lazy" => Ok(Self::Lazy),
             _ => Err(syn::Error::new(
                 value.span(),
-                "prefer must be one of: auto, list, named_list, named_vector, externalptr, vector/native, lazy",
+                "prefer must be one of: auto, list, dataframe, named_list, named_vector, externalptr, vector/native, lazy",
             )),
         }
     }

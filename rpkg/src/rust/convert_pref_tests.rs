@@ -4,7 +4,7 @@
 //! (ExternalPtr, IntoList, RNativeType) to ensure the wrapper forces the
 //! desired representation.
 
-use miniextendr_api::convert::{AsDataFrame, AsExternalPtr, AsList, AsRNative};
+use miniextendr_api::convert::{AsExternalPtr, AsList, AsRNative};
 use miniextendr_api::miniextendr;
 
 #[repr(transparent)]
@@ -161,13 +161,31 @@ pub fn struct_prefer_native(x: i32) -> StructPreferNative {
     value
 }
 
-// Note: `#[miniextendr(prefer = "list")]` on a function returning `Option<T>` used to be
-// a silent no-op (auto-detection produces `OptionIntoR`, which passed through
-// `apply_return_pref` unchanged). It is now a hard compile error — see
-// `miniextendr-macros/tests/ui/fn_prefer_option_return.rs` for the compile-fail
-// regression test (BUG4).
+// A Hybrid defaults to an external pointer. Each preference below must
+// select the payload writer without changing how None and Err are returned.
+#[miniextendr(prefer = "list")]
+/// @rdname convert_pref_tests
+pub fn pref_optional_list(x: i32) -> Option<Hybrid> {
+    (x >= 0).then_some(Hybrid(x))
+}
 
-// region: AsDataFrame call-site wrapper
+#[miniextendr(prefer = "native")]
+/// @rdname convert_pref_tests
+pub fn pref_checked_native(x: i32) -> Result<Hybrid, &'static str> {
+    if x < 0 {
+        Err("negative input")
+    } else {
+        Ok(Hybrid(x))
+    }
+}
+
+#[miniextendr(prefer = "externalptr")]
+/// @rdname convert_pref_tests
+pub fn pref_optional_ptr(x: i32) -> Option<StructPreferNative> {
+    (x >= 0).then_some(StructPreferNative(x))
+}
+
+// region: Data frame return preference
 
 #[derive(miniextendr_api::DataFrameRow, miniextendr_api::IntoList)]
 pub struct PrefRow {
@@ -175,15 +193,15 @@ pub struct PrefRow {
     label: String,
 }
 
-#[miniextendr]
-/// @title Force data.frame conversion at the call site
+#[miniextendr(prefer = "dataframe")]
+/// @title Return rows as a data.frame
 /// @rdname convert_pref_tests
-/// @description Wraps a `Vec<Row>` in `AsDataFrame` to force a `data.frame` return without making
+/// @description Returns rows as a `data.frame` without making
 ///   that the row type's default representation. A build failure surfaces in R as an error.
 /// @examples
 /// pref_rows_as_data_frame()
-pub fn pref_rows_as_data_frame() -> AsDataFrame<Vec<PrefRow>> {
-    AsDataFrame(vec![
+pub fn pref_rows_as_data_frame() -> Vec<PrefRow> {
+    vec![
         PrefRow {
             id: 1,
             label: "a".to_string(),
@@ -192,6 +210,6 @@ pub fn pref_rows_as_data_frame() -> AsDataFrame<Vec<PrefRow>> {
             id: 2,
             label: "b".to_string(),
         },
-    ])
+    ]
 }
 // endregion

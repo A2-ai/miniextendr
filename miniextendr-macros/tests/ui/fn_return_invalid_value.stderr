@@ -1,4 +1,4 @@
-error: prefer must be one of: auto, list, named_list, named_vector, externalptr, vector/native, lazy
+error: prefer must be one of: auto, list, dataframe, named_list, named_vector, externalptr, vector/native, lazy
  --> tests/ui/fn_return_invalid_value.rs:5:24
   |
 5 | #[miniextendr(prefer = "bogus")]
