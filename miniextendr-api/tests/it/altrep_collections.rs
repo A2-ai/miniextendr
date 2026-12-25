@@ -322,6 +322,7 @@ const _: () = {
 #[test]
 fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
     use miniextendr_api::condition::RError;
+    use miniextendr_api::panic_telemetry::{clear_panic_telemetry_hook, set_panic_telemetry_hook};
     #[derive(Clone)]
     struct Fails(bool);
     impl IntoR for Fails {
@@ -343,6 +344,9 @@ fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
         let expected = OwnedProtect::new(error.to_string().into_sexp());
         let x = OwnedProtect::new(Altrep(map).into_sexp());
         x.get().set_attr(SEXP::symbol("expected"), expected.get());
+        let reports = Rc::new(Cell::new(0));
+        let seen = reports.clone();
+        set_panic_telemetry_hook(move |_| seen.set(seen.get() + 1));
         check_in_r(
             x.get(),
             "read <- function() tryCatch(x[[1]], error = identity)
@@ -351,10 +355,14 @@ fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
                inherits(first, 'pkg_error_level'), inherits(second, 'pkg_error_level'),
                identical(conditionMessage(first), attr(x, 'expected')),
                identical(conditionMessage(second), attr(x, 'expected')),
-               identical(first$errors[[1]]$key, 'bad'),
+               identical(first$kind, 'result_err'), identical(second$kind, 'result_err'),
+               identical(first$errors[[1]]$key, 'bad'), identical(second$errors[[1]]$key, 'bad'),
+               inherits(second$errors[[1]]$condition, 'pkg_error_level'),
                identical(x[[2]], 7L)
              )",
         );
+        clear_panic_telemetry_hook();
+        assert_eq!(reports.get(), 0);
         // Unlike R's `[[<-`, the direct setter never reads the old child.
         let replacement = OwnedProtect::new(0_i32.into_sexp());
         x.get().set_vector_elt(0, replacement.get());

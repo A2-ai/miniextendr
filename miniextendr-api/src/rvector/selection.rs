@@ -806,8 +806,8 @@ macro_rules! selected_pointer {
         }
 
         impl $class {
-            // Return the unpositioned cause through intermediate selections.
-            // Only scalar R access attaches a producer index here.
+            // A scalar error names the generating position, not any intermediate
+            // selection. Batches attach their own positions to the bare cause.
             fn read(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, String> {
                 unsafe {
                     let cached = x.altrep_data2_raw();
@@ -820,7 +820,14 @@ macro_rules! selected_pointer {
                         let selection = match &borrowed.source_kind {
                             PointerSource::Selection(g) => g,
                             PointerSource::Generated { read, .. } => {
-                                return read(Self::source(&owner).0, usize::try_from(i).unwrap());
+                                let result =
+                                    read(Self::source(&owner).0, usize::try_from(i).unwrap());
+                                return if batch {
+                                    result
+                                } else {
+                                    result
+                                        .map_err(|message| format!("element {}: {message}", i + 1))
+                                };
                             }
                         };
                         let rows = selection.rows.len();
@@ -837,8 +844,11 @@ macro_rules! selected_pointer {
 
         impl $family for $class {
             fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
-                Self::read(x, i, false)
-                    .unwrap_or_else(|message| panic!("element {}: {message}", i + 1))
+                Self::read(x, i, false).unwrap_or_else(|message| {
+                    crate::unwind_protect::return_altrep_error(crate::condition::plain_err_parts(
+                        message,
+                    ))
+                })
             }
             const HAS_SET_ELT: bool = true;
             fn set_elt(x: SEXP, i: R_xlen_t, v: SEXP) {
@@ -873,7 +883,7 @@ selected_pointer!(
 pub(crate) unsafe fn child(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, String> {
     use crate::altrep::RegisterAltrep;
     let text = x.type_of() == SEXPTYPE::STRSXP;
-    if batch && x.is_altrep() {
+    if x.is_altrep() {
         let inner = unsafe { super::unwrapped(x) };
         if inner.is_altrep() && unsafe { inner.altrep_data1_raw() }.is_external_ptr() {
             let root = unsafe { OwnedProtect::new(inner) };
@@ -887,9 +897,9 @@ pub(crate) unsafe fn child(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, St
                 // like the scalar ALTREP trampoline, even for an uncached child.
                 return crate::altrep_bridge::guarded_altrep_r_call(|| {
                     let child = if text {
-                        SelectedStrings::read(root.get(), i, true)
+                        SelectedStrings::read(root.get(), i, batch)
                     } else {
-                        SelectedList::read(root.get(), i, true)
+                        SelectedList::read(root.get(), i, batch)
                     };
                     child.map(|value| unsafe { OwnedProtect::new(value) })
                 })
