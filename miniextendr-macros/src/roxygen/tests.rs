@@ -1829,7 +1829,7 @@ fn params_not_documented_elsewhere_for_own_page_tags() {
 }
 
 /// Run the standalone-function `@param` generation over a parsed fn item.
-fn generated_fn_param_tags(item: proc_macro2::TokenStream) -> (Vec<String>, Vec<(String, String)>) {
+fn generated_fn_param_tags(item: proc_macro2::TokenStream) -> (Vec<String>, Vec<String>) {
     generated_fn_param_tags_with_call(item, None)
 }
 
@@ -1837,11 +1837,11 @@ fn generated_fn_param_tags(item: proc_macro2::TokenStream) -> (Vec<String>, Vec<
 fn generated_fn_param_tags_with_call(
     item: proc_macro2::TokenStream,
     call_param_doc: Option<&str>,
-) -> (Vec<String>, Vec<(String, String)>) {
+) -> (Vec<String>, Vec<String>) {
     let parsed: crate::miniextendr_fn::MiniextendrFunctionParsed =
         syn::parse2(item).expect("fixture fn parses");
     let mut tags = roxygen_tags_from_attrs(parsed.attrs(), RdPage::Rendered);
-    let placeholders = push_fn_param_tags(
+    let documented = push_fn_param_tags(
         &mut tags,
         parsed.inputs(),
         &parsed,
@@ -1850,7 +1850,7 @@ fn generated_fn_param_tags_with_call(
         None,
     )
     .unwrap();
-    (tags, placeholders)
+    (tags, documented)
 }
 
 /// The same signature under each doc block: one argument the author
@@ -1898,12 +1898,12 @@ fn summary_filler_lines(mode_placeholder: &str) -> Vec<String> {
 
 #[test]
 fn fn_param_tags_fill_every_undocumented_argument_on_its_own_page() {
-    let (tags, placeholders) = generated_fn_param_tags(summary_fn(None));
+    let (tags, documented) = generated_fn_param_tags(summary_fn(None));
     let mode_placeholder = crate::match_arg_keys::param_doc_placeholder("C_pkg_summary", "mode");
     let mut expected = vec!["@param values Numbers to summarise.".to_string()];
     expected.extend(summary_filler_lines(&mode_placeholder));
     assert_eq!(param_lines(&tags), expected, "got {tags:?}");
-    assert_eq!(placeholders, [(mode_placeholder, "mode".to_string())]);
+    assert_eq!(documented, ["mode"]);
 }
 
 #[test]
@@ -1977,12 +1977,12 @@ fn fn_param_tags_skip_an_explicit_dots_parameter() {
 /// the wrapper registry knows, so the fillers stay, marked, for it to decide.
 #[test]
 fn fn_param_tags_leave_an_rdname_block_to_the_registry() {
-    let (tags, placeholders) = generated_fn_param_tags(summary_fn(Some("@rdname summaries")));
+    let (tags, documented) = generated_fn_param_tags(summary_fn(Some("@rdname summaries")));
     let mode_placeholder = crate::match_arg_keys::param_doc_placeholder("C_pkg_summary", "mode");
     let mut expected = vec!["@param values Numbers to summarise.".to_string()];
     expected.extend(summary_filler_lines(&mode_placeholder));
     assert_eq!(param_lines(&tags), expected, "got {tags:?}");
-    assert_eq!(placeholders, [(mode_placeholder, "mode".to_string())]);
+    assert_eq!(documented, ["mode"]);
 }
 
 #[test]
@@ -1992,7 +1992,7 @@ fn fn_param_tags_leave_arguments_to_the_topic_or_inheritance_source() {
         "@inheritParams summaries",
         "@inherit summaries params",
     ] {
-        let (tags, placeholders) = generated_fn_param_tags(summary_fn(Some(doc_tag)));
+        let (tags, documented) = generated_fn_param_tags(summary_fn(Some(doc_tag)));
         // The author's own `@param` stays, exactly once; nothing is generated.
         assert_eq!(
             param_lines(&tags),
@@ -2000,7 +2000,7 @@ fn fn_param_tags_leave_arguments_to_the_topic_or_inheritance_source() {
             "`{doc_tag}`: got {tags:?}"
         );
         assert!(
-            placeholders.is_empty(),
+            documented.is_empty(),
             "`{doc_tag}`: a match_arg doc placeholder needs its @param line"
         );
     }

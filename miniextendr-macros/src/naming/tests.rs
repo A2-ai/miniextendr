@@ -327,3 +327,12 @@ fn package_qualified_generics() {
         assert!(message.contains(why), "{bad}: {message}");
     }
 }
+
+/// `registry::placeholder_name` in `miniextendr-api` reads these back.
+#[test]
+fn placeholder_names_survive_the_closing_underscores() {
+    assert_eq!(placeholder_name("Grid"), "Grid");
+    assert_eq!(placeholder_name("_Grid_a"), "_Grid_a");
+    assert_eq!(placeholder_name("Grid_"), "5.Grid_");
+    assert_eq!(placeholder_name("A__b"), "4.A__b");
+}

@@ -1635,6 +1635,10 @@ pub(crate) const PARAM_FILLER_MARKER: &str = ".__MX_PARAM_FILLER__ ";
 ///    (#2161);
 /// 4. anything else: `(no documentation available)`.
 ///
+/// Returns the Rust names of the parameters that got the placeholder of 2,
+/// whose text the caller registers
+/// ([`choice_entries`](crate::match_arg_keys::choice_entries)).
+///
 /// Each line carries [`PARAM_FILLER_MARKER`], so the wrapper registry decides
 /// whether it is written. Nothing is generated when the block takes its
 /// arguments from elsewhere whatever page it sits on: `@describeIn` (the
@@ -1657,7 +1661,7 @@ pub(crate) fn push_fn_param_tags(
     c_ident: &str,
     call_param_doc: Option<&str>,
     rng_seed_formal: Option<&str>,
-) -> syn::Result<Vec<(String, String)>> {
+) -> syn::Result<Vec<String>> {
     let formals = parsed.formals();
     if let Some(ident) = parsed.dots_ident() {
         let binding = crate::naming::ident_name(ident);
@@ -1671,14 +1675,14 @@ pub(crate) fn push_fn_param_tags(
                 .map_err(|message| syn::Error::new(ident.span(), message))?;
         }
     }
-    let mut match_arg_doc_placeholders = Vec::new();
+    let mut match_arg_documented = Vec::new();
     let missing_default_docs = parsed.missing_default_param_docs();
     let call_line = call_param_doc
         .filter(|_| !param_documented(tags, ".call"))
         .map(|doc| format!("@param .call {doc}"));
     if describe_in_topic(tags).is_some() || inherits_params(tags) {
         tags.extend(call_line);
-        return Ok(match_arg_doc_placeholders);
+        return Ok(match_arg_documented);
     }
     for arg in inputs {
         let syn::FnArg::Typed(pt) = arg else {
@@ -1713,14 +1717,11 @@ pub(crate) fn push_fn_param_tags(
         {
             tags.push(format!("{PARAM_FILLER_MARKER}@param {r_name} {doc}"));
         } else if parsed.has_match_arg_attr(&rust_name) {
-            let doc_placeholder = crate::match_arg_keys::param_doc_placeholder(
-                c_ident,
-                &crate::match_arg_keys::param_key(&rust_name),
-            );
+            let doc_placeholder = crate::match_arg_keys::param_doc_placeholder(c_ident, &rust_name);
             tags.push(format!(
                 "{PARAM_FILLER_MARKER}@param {r_name} {doc_placeholder}"
             ));
-            match_arg_doc_placeholders.push((doc_placeholder, rust_name));
+            match_arg_documented.push(rust_name);
         } else if let Some(doc) = missing_default_docs.get(&r_name) {
             tags.push(format!("{PARAM_FILLER_MARKER}@param {r_name} {doc}"));
         } else if rng_seed_formal == Some(r_name.as_ref()) {
@@ -1734,7 +1735,7 @@ pub(crate) fn push_fn_param_tags(
         }
     }
     tags.extend(call_line);
-    Ok(match_arg_doc_placeholders)
+    Ok(match_arg_documented)
 }
 
 // endregion

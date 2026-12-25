@@ -62,7 +62,10 @@ fn extract_prop_doc_from_tags(doc_tags: &[String]) -> Option<String> {
 /// noise called out in #203.
 fn class_ref_or_any_or_verbatim(name: &str) -> String {
     if is_bare_identifier(name) {
-        format!(".__MX_CLASS_REF_OR_ANY_{name}__")
+        format!(
+            ".__MX_CLASS_REF_OR_ANY_{}__",
+            crate::naming::placeholder_name(name)
+        )
     } else {
         name.to_string()
     }
@@ -761,8 +764,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // The placeholder is replaced in `write_r_wrappers_to_file` with one
         // `#' @prop field doc` line per registered sidecar field.
         if parsed_impl.r_data_accessors.enabled() {
-            let type_name = type_ident.to_string();
-            lines.push(format!(".__MX_S7_SIDECAR_PROP_DOCS_{type_name}__"));
+            lines.push(format!(
+                ".__MX_S7_SIDECAR_PROP_DOCS_{}__",
+                crate::naming::placeholder_name(&type_ident.to_string())
+            ));
         }
     }
 

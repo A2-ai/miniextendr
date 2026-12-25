@@ -445,6 +445,24 @@ Rename one with `#[miniextendr(r_name = "...")]`, or give it another
 `s4(generic = "...")`. Two impl blocks of a type with a method on one generic
 are reported when the package installs.
 
+### "the name `GaugeView` is defined multiple times"
+
+`#[miniextendr]` on `trait Gauge` also defines the View other packages call the
+trait through, `GaugeView`, and the items behind it, `GaugeVTable` and
+`TAG_Gauge`. Another type, trait or constant of one of these names in the same
+module is a duplicate. Rename yours, or move it to another module.
+
+### "symbol `C_mypkg_read` is already defined"
+
+The C symbol of a function is `C_<crate>_<fn>` and that of a method
+`C_<crate>_<Type>__<method>`, without the module, because hand-written R code may
+`.Call()` it. So two `#[miniextendr]` functions called `read`, or two types
+called `Reader` with a method of one name, can't be in different modules of one
+crate. `cargo check` doesn't report it, `cargo build` does, at the second one.
+Rename one of the Rust items and keep the name R sees: `r_name = "..."` on a
+function, `class = "..."` on a type's impl blocks. A function can also set its
+symbol with `c_symbol = "..."`.
+
 ### "unsupported receiver type"
 
 The R handle stores the value itself, so a method can take `self`,

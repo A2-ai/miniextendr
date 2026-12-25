@@ -156,7 +156,10 @@ pub(crate) fn constructor_ref(class_ref: &str) -> String {
 /// verbatim (for namespaced / non-identifier strings).
 pub(crate) fn class_ref_or_verbatim(name: &str) -> String {
     if is_bare_identifier(name) {
-        format!(".__MX_CLASS_REF_{name}__")
+        format!(
+            ".__MX_CLASS_REF_{}__",
+            crate::naming::placeholder_name(name)
+        )
     } else {
         name.to_string()
     }
@@ -192,7 +195,10 @@ pub(crate) fn class_ref_for(system: ClassSystem, name: &str) -> String {
 /// (`<Class>_<Trait>_<member>`, `<Class>_<method>`, #2285). `name` must be a
 /// bare identifier.
 pub(crate) fn quiet_class_ref(name: &str) -> String {
-    format!(".__MX_CLASS_REF_OR_BARE_{name}__")
+    format!(
+        ".__MX_CLASS_REF_OR_BARE_{}__",
+        crate::naming::placeholder_name(name)
+    )
 }
 
 pub(crate) use crate::match_arg_keys::{
@@ -219,7 +225,7 @@ pub(crate) fn choice_param_doc_map(
     let mut out = std::collections::HashMap::new();
     for (rust_name, attrs) in per_param {
         let doc = if attrs.match_arg {
-            match_arg_param_doc_placeholder(c_ident, &crate::match_arg_keys::param_key(rust_name))
+            match_arg_param_doc_placeholder(c_ident, rust_name)
         } else if let Some(doc) = attrs.literal_choices_doc() {
             doc
         } else {
@@ -272,9 +278,8 @@ pub(crate) fn build_match_arg_prelude(
         if !attrs.match_arg {
             continue;
         }
-        let key = crate::match_arg_keys::param_key(rust_name);
-        let placeholder = match_arg_placeholder(c_ident, &key);
-        let aliases = crate::match_arg_keys::aliases_placeholder(c_ident, &key);
+        let placeholder = match_arg_placeholder(c_ident, rust_name);
+        let aliases = crate::match_arg_keys::aliases_placeholder(c_ident, rust_name);
         lines.extend(attribution.match_arg_lines(
             &formals.of(rust_name),
             &placeholder,
@@ -402,11 +407,10 @@ pub(crate) fn effective_r_defaults(
         if !attrs.match_arg {
             continue;
         }
-        let key = crate::match_arg_keys::param_key(rust_name);
         // `Option<T>` (#1473): the formal is NULL (no choice); `no_default`
         // (#1828, refused with `defaults(p = ...)`): none. The prelude spells
         // the choices out through the placeholder either way.
-        if let Some(default) = attrs.choice_formal(&match_arg_placeholder(c_ident, &key)) {
+        if let Some(default) = attrs.choice_formal(&match_arg_placeholder(c_ident, rust_name)) {
             defaults.insert(formals.of(rust_name), default);
         }
     }

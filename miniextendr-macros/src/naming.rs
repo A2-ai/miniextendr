@@ -182,6 +182,19 @@ fn encoded_parts(parts: &[&str]) -> String {
     encoded
 }
 
+/// A Rust type's name inside a write-time placeholder that `__` closes, such
+/// as `.__MX_CLASS_REF_<name>__`. The writer reads the name up to the first
+/// `__`, so one that contains `__` or ends in `_` (`Grid_`) carries its length
+/// in front, `5.Grid_`: no Rust name starts with a digit (#1677). Read by
+/// `registry::placeholder_name` in `miniextendr-api`.
+pub(crate) fn placeholder_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains("__") || name.ends_with('_') {
+        format!("{}.{name}", name.len()).into()
+    } else {
+        name.into()
+    }
+}
+
 /// Free functions, inherent methods and trait members share `C_<crate>_`.
 /// Keep the usual spelling only if splitting recovers the *same* components:
 /// `A___b` splits as `A::_b`, so `A_::b` and the free function `A___b` need

@@ -3,7 +3,7 @@
 
 use miniextendr_api::externalptr::RSidecar;
 use miniextendr_api::wasm_registry_writer::{CallDefRow, format_wasm_registry};
-use miniextendr_api::{ExternalPtr, SEXP, miniextendr, registry};
+use miniextendr_api::{ExternalPtr, MatchArg, SEXP, miniextendr, registry};
 
 miniextendr_api::miniextendr_init!(symbol_joins);
 
@@ -83,6 +83,75 @@ pub fn custom() -> i32 {
     5
 }
 
+#[derive(Copy, Clone, MatchArg)]
+pub enum Line {
+    Solid,
+    Dashed,
+}
+
+#[derive(Copy, Clone, MatchArg)]
+pub enum Shape {
+    Dot,
+    Cross,
+}
+
+// The choice lists of `plot(type_kind)` and `plot_type(kind)` shared a
+// placeholder, and that of `a` started the one of `a__b`.
+#[miniextendr]
+pub fn plot(#[miniextendr(match_arg)] type_kind: Line) -> i32 {
+    type_kind as i32
+}
+
+#[miniextendr]
+pub fn plot_type(#[miniextendr(match_arg)] kind: Shape) -> i32 {
+    kind as i32
+}
+
+#[miniextendr]
+pub fn both(#[miniextendr(match_arg)] a: Line, #[miniextendr(match_arg)] a__b: Shape) -> i32 {
+    a as i32 + a__b as i32
+}
+
+// The writer read the class reference of `Grid_` as `Grid`'s.
+#[derive(ExternalPtr)]
+pub struct Grid(i32);
+
+#[miniextendr(s3, class = "Lattice")]
+impl Grid {
+    pub fn cells(&self) -> i32 {
+        self.0
+    }
+}
+
+#[derive(ExternalPtr)]
+pub struct Grid_(i32);
+
+#[miniextendr(s3, class = "Mesh")]
+impl Grid_ {
+    pub fn cells(&self) -> i32 {
+        self.0
+    }
+}
+
+#[miniextendr]
+pub trait Area {
+    fn area(&self) -> i32;
+}
+
+#[miniextendr(s3)]
+impl Area for Grid {
+    fn area(&self) -> i32 {
+        self.0
+    }
+}
+
+#[miniextendr(s3)]
+impl Area for Grid_ {
+    fn area(&self) -> i32 {
+        self.0
+    }
+}
+
 /// # Safety
 /// The caller supplies an R object valid for the duration of the call.
 #[miniextendr]
@@ -142,4 +211,24 @@ fn r_wrappers_and_wasm_use_the_distinct_native_symbols() {
             "{symbol}"
         );
     }
+}
+
+#[test]
+fn written_choices_and_class_names_follow_their_own_item() {
+    let path = std::env::temp_dir().join(format!("symbol-joins-{}.R", std::process::id()));
+    registry::write_r_wrappers_to_file(path.to_str().unwrap(), None);
+    let r = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    for line in [
+        r#"plot <- function(type_kind = c("Solid", "Dashed")) {"#,
+        r#"plot_type <- function(kind = c("Dot", "Cross")) {"#,
+        r#"both <- function(a = c("Solid", "Dashed"), a__b = c("Dot", "Cross")) {"#,
+        r#"#' @param type_kind One of "Solid", "Dashed"."#,
+        r#"#' @param kind One of "Dot", "Cross"."#,
+        "area.Lattice <- function(x, ...) {",
+        "area.Mesh <- function(x, ...) {",
+    ] {
+        assert!(r.lines().any(|l| l == line), "no `{line}` in:\n{r}");
+    }
+    assert!(!r.contains(".__MX_"), "unresolved placeholder in:\n{r}");
 }

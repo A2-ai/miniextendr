@@ -4222,55 +4222,22 @@ fn generate_method_match_arg_entries(
         let several_ok = attrs.several_ok;
         let choices_ty = crate::match_arg_choices_ty(param_ty, several_ok).clone();
 
-        let key = crate::match_arg_keys::param_key(rust_name);
-
-        // Placeholder that the write-time substitution pass replaces with the
-        // literal `c("a", "b", ...)` default. Shape matches the standalone-fn convention.
-        let placeholder = crate::r_class_formatter::match_arg_placeholder(&c_ident_str, &key);
-        let entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_choices_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-        let doc_placeholder =
-            crate::r_class_formatter::match_arg_param_doc_placeholder(&c_ident_str, &key);
-        let doc_entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_param_doc_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&doc_placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-
         let preferred_default = attrs
             .default
             .as_deref()
             .map(crate::match_arg_keys::extract_match_arg_default)
             .unwrap_or_default();
-        let aliases_placeholder = crate::match_arg_keys::aliases_placeholder(&c_ident_str, &key);
-        let choices_entry_tokens = crate::match_arg_keys::choices_entry_tokens(
+        out.extend(crate::match_arg_keys::choice_entries(
             cfg_attrs,
-            &entry_ident,
-            &placeholder,
-            &aliases_placeholder,
+            &c_ident_str,
+            rust_name,
             &choices_ty,
             &preferred_default,
-        );
-        let param_doc_entry_tokens = crate::match_arg_keys::param_doc_entry_tokens(
-            cfg_attrs,
-            &doc_entry_ident,
-            &doc_placeholder,
-            several_ok,
-            &attrs.choice_doc_suffix(),
-            &entry_ident,
-        );
-
-        out.extend(quote! {
-            #choices_entry_tokens
-            #param_doc_entry_tokens
-        });
+            Some(crate::match_arg_keys::ChoiceDoc {
+                several_ok,
+                suffix: attrs.choice_doc_suffix(),
+            }),
+        ));
     }
 
     out

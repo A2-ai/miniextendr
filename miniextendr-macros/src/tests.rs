@@ -4830,14 +4830,11 @@ fn parsed_fn_formal_reaches_every_r_name() {
     );
 
     let mut tags = vec!["@param conf.level The confidence level.".to_string()];
-    let doc_placeholders =
+    let documented =
         crate::roxygen::push_fn_param_tags(&mut tags, parsed.inputs(), &parsed, "C_f", None, None)
             .unwrap();
     let doc_placeholder = crate::match_arg_keys::param_doc_placeholder("C_f", "fml_trim_mode");
-    assert_eq!(
-        doc_placeholders,
-        [(doc_placeholder.clone(), "fml_trim_mode".to_string())]
-    );
+    assert_eq!(documented, ["fml_trim_mode"]);
     let marker = crate::roxygen::PARAM_FILLER_MARKER;
     assert_eq!(
         tags,

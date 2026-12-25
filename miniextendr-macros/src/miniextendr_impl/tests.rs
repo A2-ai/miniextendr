@@ -6564,7 +6564,7 @@ fn method_choice_params_get_choice_text() {
     };
     let color = "@param color One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.";
     let tags = "@param tags One or more of \"a\", \"b\".";
-    let mode = "@param mode .__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__pick_mode__";
+    let mode = "@param mode .__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__pick.mode.";
     for (class_system, wrapper) in [
         (
             ClassSystem::S3,
@@ -6598,7 +6598,7 @@ fn method_choice_params_get_choice_text() {
     for item in [
         "\\item{\\code{color}}{One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.}",
         "\\item{\\code{tags}}{One or more of \"a\", \"b\".}",
-        "\\item{\\code{mode}}{.__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__pick_mode__}",
+        "\\item{\\code{mode}}{.__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__pick.mode.}",
     ] {
         assert!(
             pick_block.contains(item),
@@ -6650,7 +6650,7 @@ fn constructor_choice_params_get_choice_text() {
         }
     };
     let lines = [
-        "#' @param mode .__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__new_mode__",
+        "#' @param mode .__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__new.mode.",
         "#' @param color One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.",
         "#' @param size (undocumented)",
     ];
@@ -12148,7 +12148,7 @@ fn without_placeholders(text: &str) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + ".__MX_".len()..];
         let end = after
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.')))
             .unwrap_or(after.len());
         rest = &after[end..];
     }
