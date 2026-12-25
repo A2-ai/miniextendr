@@ -56,11 +56,11 @@ pub enum DataFrameError {
     NoNames,
     /// Could not extract `nrow` from `row.names` attribute.
     BadRowNames(String),
-    /// Columns have unequal lengths (when promoting from a named list).
+    /// Columns have unequal row counts (when promoting from a named list).
     UnequalLengths {
-        /// First column length encountered.
+        /// First column row count.
         expected: usize,
-        /// Every mismatched column, in order, with its actual length.
+        /// Every mismatched column, in order, with its actual row count.
         columns: Vec<(String, usize)>,
     },
     /// A row could not be turned into named columns (e.g. unnamed list elements
@@ -807,18 +807,8 @@ impl DataFrame {
         // NROW can call R before the new list is allocated.
         let column = unsafe { crate::OwnedProtect::new(column) };
         assert!(column.is_vector(), "column {name:?} must be a vector");
-        let rows = if !column.is_object() && column.get_dim().is_nil() {
-            column.len()
-        } else {
-            // NROW uses the first dimension of an array and honors class methods
-            // such as dim.data.frame and length.POSIXlt.
-            unsafe {
-                crate::expression::RCall::from_cstr(c"NROW")
-                    .quoted_arg(*column)
-                    .eval_base_as::<usize>()
-            }
-            .unwrap_or_else(|e| panic!("cannot determine the row count of column {name:?}: {e}"))
-        };
+        let rows = column_rows(&column)
+            .unwrap_or_else(|e| panic!("cannot determine the row count of column {name:?}: {e}"));
         let expected = self.nrow();
         assert!(
             rows == expected,
@@ -1757,7 +1747,11 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
     let row_names = sexp.get_row_names();
 
     if row_names.is_nil() {
-        return nrow_from_first_column(sexp);
+        return if sexp.xlength() == 0 {
+            Ok(0)
+        } else {
+            column_rows(&unsafe { crate::OwnedProtect::new(sexp.vector_elt(0)) })
+        };
     }
 
     let rn_type = row_names.type_of();
@@ -1780,24 +1774,24 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
     }
 }
 
-/// Fall back: extract nrow from the length of the first column.
-fn nrow_from_first_column(sexp: SEXP) -> Result<usize, DataFrameError> {
-    let ncol = sexp.xlength();
-    if ncol == 0 {
-        return Ok(0);
+/// R's NROW counts the first axis, not all cells. Ordinary vectors and
+/// arrays need only metadata; classed columns can override dim or length.
+fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
+    if !column.is_object() {
+        let dim = column.get_dim();
+        return if dim.is_nil() {
+            Ok(column.len())
+        } else {
+            usize::try_from(dim.integer_elt(0))
+                .map_err(|_| DataFrameError::Conversion("invalid first dimension".into()))
+        };
     }
-    let first_col = sexp.vector_elt(0);
-    if first_col == SEXP::nil() {
-        return Ok(0);
+    unsafe {
+        crate::expression::RCall::from_cstr(c"NROW")
+            .quoted_arg(column.get())
+            .eval_base_as::<usize>()
     }
-    let len = first_col.xlength();
-    if let Ok(n) = usize::try_from(len) {
-        Ok(n)
-    } else {
-        Err(DataFrameError::BadRowNames(
-            "first column has negative length".to_string(),
-        ))
-    }
+    .map_err(|e| DataFrameError::Conversion(e.to_string()))
 }
 // endregion
 
@@ -1806,12 +1800,12 @@ fn nrow_from_first_column(sexp: SEXP) -> Result<usize, DataFrameError> {
 impl NamedList {
     /// Promote this named list to a [`DataFrame`].
     ///
-    /// Validates equal column lengths, sets the `data.frame` class, and adds compact integer
+    /// Validates equal row counts (R’s `NROW`), sets the `data.frame` class, and adds compact integer
     /// `row.names`.
     ///
     /// # Errors
     ///
-    /// Returns [`DataFrameError::UnequalLengths`] if columns differ in length.
+    /// Returns [`DataFrameError::UnequalLengths`] if columns differ in row count.
     pub fn as_data_frame(&self) -> Result<DataFrame, DataFrameError> {
         self.as_list().as_data_frame()
     }
@@ -1822,19 +1816,21 @@ impl List {
     ///
     /// # Errors
     ///
-    /// Returns [`DataFrameError`] if the list has no names or columns differ in length.
+    /// Returns [`DataFrameError`] if the list has no names or columns differ in row count.
     pub fn as_data_frame(self) -> Result<DataFrame, DataFrameError> {
         let object = crate::RObject::root(self.as_sexp());
         let names = self.names().ok_or(DataFrameError::NoNames)?;
         let n = self.len();
-        let expected = if n == 0 {
-            0
-        } else {
-            self.as_sexp().vector_elt(0).len()
+        // An ALTREP list can return a fresh child. Keep only the current
+        // column protected, including across class dispatch in NROW.
+        let rows = |i| {
+            let column = unsafe { crate::OwnedProtect::new(self.as_sexp().vector_elt(i)) };
+            column_rows(&column)
         };
+        let expected = if n == 0 { 0 } else { rows(0)? };
         let mut columns = Vec::new();
         for i in 1..n {
-            let len = self.as_sexp().vector_elt(i).len();
+            let len = rows(i)?;
             if len != expected {
                 // SAFETY: the list's names are rooted with the object.
                 let name = unsafe { crate::from_r::charsxp_to_string_lossy(names.string_elt(i)) }

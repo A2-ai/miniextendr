@@ -117,7 +117,7 @@ impl NamedListBuilder {
     /// Finish as an owned, GC-rooted data frame with compact `row.names`.
     ///
     /// Returns [`DataFrameError::UnequalLengths`] naming every column whose
-    /// length differs from the first. No recycling is performed. Zero columns
+    /// row count (`NROW`) differs from the first. No recycling is performed. Zero columns
     /// produce a zero-row frame with `names = character(0)`.
     pub fn into_data_frame(mut self) -> Result<DataFrame, DataFrameError> {
         self.finish();

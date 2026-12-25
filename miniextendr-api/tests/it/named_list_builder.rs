@@ -354,6 +354,76 @@ fn frame_roots_survive_input_clone_and_group_drop_order() {
 }
 
 #[test]
+fn frame_promotion_counts_rows_without_reading_lazy_cells() {
+    use miniextendr_api::{RMatrix, RVector};
+    r_test_utils::with_r_thread(|| {
+        for (n, k) in [(2, 3), (3, 0), (0, 3), (100_000, 2)] {
+            let x = RMatrix::<i32>::indexed_fn([n, k], |_| panic!("unexpected cell read")).unwrap();
+            let mut list = NamedListBuilder::new();
+            list.push("m", x.clone());
+            list.push(
+                "v",
+                RVector::<bool>::indexed_fn(n, |_| panic!("unexpected vector read")).unwrap(),
+            );
+            let frame = list.into_data_frame().unwrap();
+            assert_eq!(frame.nrow(), n);
+            assert_eq!(frame.column_raw("m"), Some(x.as_sexp()));
+            assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+        }
+        let mut list = NamedListBuilder::new();
+        list.push("m", RMatrix::from_fn([2, 3], |_| 1).unwrap());
+        list.push("flat", vec![1; 6]);
+        list.push(
+            "cube",
+            miniextendr_api::RArray3D::from_fn([3, 1, 2], |_| 1).unwrap(),
+        );
+        let DataFrameError::UnequalLengths { expected, columns } =
+            list.into_data_frame().unwrap_err()
+        else {
+            panic!("expected row counts")
+        };
+        assert_eq!(expected, 2);
+        assert_eq!(columns, [("flat".into(), 6), ("cube".into(), 3)]);
+    });
+}
+
+#[test]
+fn missing_row_names_use_the_first_axis_and_classed_rows() {
+    r_test_utils::with_r_thread(|| {
+        for (expr, rows) in [
+            ("matrix(1:6, 2)", 2),
+            ("matrix(integer(), 3, 0)", 3),
+            ("data.frame(v=1:4)", 4),
+            ("NULL", 0),
+        ] {
+            let code = format!("structure(list(m={expr}), class='data.frame')");
+            let frame = DataFrame::from_sexp(unsafe { r_eval_str_global(&code).unwrap() }).unwrap();
+            assert_eq!(frame.nrow(), rows);
+        }
+    });
+}
+
+#[test]
+fn classed_columns_dispatch_nrow_during_promotion() {
+    r_test_utils::with_r_thread(|| {
+        with_gctorture(|| {
+            let mut list = NamedListBuilder::new();
+            list.push_sexp("nested", unsafe {
+                r_eval_str_global("data.frame(a=1:3, b=4:6)").unwrap()
+            });
+            list.push("v", vec![0; 3]);
+            let frame = list.into_data_frame().unwrap();
+            allocation_burst();
+            assert_eq!(frame.nrow(), 3);
+            assert_r_identical(
+                frame.column_raw("nested").unwrap(),
+                "data.frame(a=1:3, b=4:6)",
+            );
+        })
+    });
+}
+
+#[test]
 fn length_error_names_every_mismatched_column() {
     r_test_utils::with_r_thread(|| {
         let mut columns = NamedListBuilder::new();
