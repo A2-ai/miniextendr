@@ -821,15 +821,7 @@ impl<T: RVectorElement> RVector<T> {
         &mut self,
         mut edit: impl FnMut(T) -> Result<T, SexpError>,
     ) -> Result<(), SexpError> {
-        self.transaction(|source| {
-            if source.is_altrep() {
-                // Preserve per-element provider errors and do not read ahead on
-                // a live ALTREP source. Each callback may replace its storage.
-                Self::from_results(source.iter().map(|value| value.and_then(&mut edit)))
-            } else {
-                T::edit_ordinary(source, edit)
-            }
-        })
+        self.transaction(|source| T::__mx_edit(source, &mut edit))
     }
 
     fn transaction(
@@ -1119,7 +1111,7 @@ impl<T: MapInput> RVector<T> {
 /// `check` must reject incompatible storage before a safe read can reach
 /// `read` or `copy`. Never retain a pointer into the vector across R calls.
 /// Set `MAY_CALL_R` to false only if ordinary-vector reads cannot signal R
-/// errors. `collect_vector` and `edit_ordinary` must return fresh, fully
+/// errors. `collect_vector` and `__mx_edit` must return fresh, fully
 /// initialized storage matching `Self` and the input length. When also
 /// implementing `RNativeType`, its pointer and
 /// layout must match every admitted native slot. Prefer the derives to
@@ -1136,13 +1128,13 @@ pub unsafe trait RVectorElement: Sized + 'static {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError>;
-    /// Rebuild an ordinary vector, decoding and editing each readable value.
+    /// Build an ordinary vector, decoding and editing each readable value.
     #[doc(hidden)]
-    fn edit_ordinary(
+    fn __mx_edit(
         source: &RVector<Self>,
-        mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+        edit: &mut dyn FnMut(Self) -> Result<Self, SexpError>,
     ) -> Result<RVector<Self>, SexpError> {
-        RVector::from_results(source.iter().map(|value| value.and_then(&mut edit)))
+        RVector::from_results(source.iter().map(|value| value.and_then(&mut *edit)))
     }
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
@@ -1176,23 +1168,36 @@ pub unsafe trait RVectorElement: Sized + 'static {
 // of copied slots, never an R pointer or slice, lives across user code.
 macro_rules! edit_slots {
     () => {
-        fn edit_ordinary(
+        edit_slots!(Self, Ok::<_, SexpError>);
+    };
+    ($input:ty, $decode:expr) => {
+        fn __mx_edit(
             source: &RVector<Self>,
-            mut edit: impl FnMut(Self) -> Result<Self, SexpError>,
+            edit: &mut dyn FnMut(Self) -> Result<Self, SexpError>,
         ) -> Result<RVector<Self>, SexpError> {
-            let mut block = [<Self as map::Input>::Raw::R_NA; BLOCK];
-            let mut offset = BLOCK;
+            let x = source.as_sexp();
+            if x.is_altrep() {
+                // No read-ahead: an edit can publish or replace the buffer.
+                // Resolve each slot afresh and release the producer before edit.
+                return RVector::try_from_fn(source.len(), |i| {
+                    let mut raw = [<$input as map::Input>::Raw::R_NA];
+                    // SAFETY: source roots the checked storage, i is in bounds.
+                    let value = match unsafe { map::Rejected::try_producer(x, i, &mut raw)? } {
+                        Some(mut failed) => ($decode)(failed.decode::<$input>(i, raw[0])?)?,
+                        None => source.get(i)?,
+                    };
+                    edit(value)
+                });
+            }
+            let mut block = [<$input as map::Input>::Raw::R_NA; BLOCK];
             RVector::try_from_fn(source.len(), |i| {
-                if offset == BLOCK {
+                let offset = i % BLOCK;
+                if offset == 0 {
                     let n = BLOCK.min(source.len() - i);
-                    // SAFETY: the source roots the checked slots. Only publish
-                    // the filled range after the bounded copy succeeds.
-                    unsafe { <Self as map::Input>::fill(source.as_sexp(), i, &mut block[..n])? };
-                    offset = 0;
+                    // SAFETY: ordinary checked storage, bounded by the source.
+                    unsafe { <$input as map::Input>::fill(x, i, &mut block[..n])? };
                 }
-                let slot = block[offset];
-                offset += 1;
-                <Self as map::Input>::decode(slot).and_then(&mut edit)
+                edit(($decode)(<$input as map::Input>::decode(block[offset])?)?)
             })
         }
     };
@@ -1381,7 +1386,7 @@ unsafe impl RVectorElement for Option<String> {
 }
 
 macro_rules! present {
-    ($t:ty, $kind:ident, $items:ident => $writer:expr $(, $copy:item)?) => {
+    ($t:ty, $kind:ident, $items:ident => $writer:expr $(, $($extra:item)*)?) => {
 
         unsafe impl RVectorElement for $t {
             fn collect_vector($items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> { $writer }
@@ -1397,7 +1402,7 @@ macro_rules! present {
                     .into()
                 })
             }
-            $($copy)?
+            $($($extra)*)?
         }
     };
 }
@@ -1430,6 +1435,7 @@ impl map::Input for bool {
 present!(
     bool,
     LGLSXP, items => RVector::encoded(items.map(|v| v.map(RLogical::from))),
+    edit_slots!();
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
         decode_blocks(v.object.as_sexp(), range, stride, <Self as map::Input>::decode)
     }
@@ -1443,6 +1449,7 @@ macro_rules! coerced {
     ($source:ty, $decode:ident, $encode:expr => $($t:ty),+) => {$(
 
         unsafe impl RVectorElement for $t {
+            edit_slots!($source, crate::from_r::$decode);
             const MAY_CALL_R: bool = false;
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
                 RVector::encoded(items.map(|v| v.and_then($encode)))

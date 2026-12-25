@@ -648,7 +648,11 @@ fn roots(x: &mut RVector<Option<f64>>) -> Result<(), SexpError> {
 
 Both methods combine read and encoding errors with any errors returned by
 `try_update`, by one-based position. Only a complete success replaces the
-handle. This does not roll back side effects of the closure or deep-copy
+handle. For live ALTREP inputs, each readable value reaches the closure
+before the next read. An edit that materializes the source can therefore
+change what the next read sees. Atomic producer failures skip the closure
+and are grouped by their positions in the vector being edited.
+This does not roll back side effects of the closure or deep-copy
 list children. Use class-specific operations for data frames and S4 objects.
 
 When the R storage type stays the same, all attributes carry over, including
