@@ -207,12 +207,12 @@ impl<T> RVector<T> {
 /// copies the remaining range and shares the vector, not its elements.
 /// `nth`, `nth_back` and `last` request only the chosen index; `count` uses
 /// the length. A one-pass provider may still have to generate a prefix.
-pub struct Iter<'a, T> {
-    vector: std::borrow::Cow<'a, RVector<T>>,
-    remaining: Range<usize>,
+pub struct Iter<'a, T, I = Range<usize>> {
+    pub(crate) vector: std::borrow::Cow<'a, RVector<T>>,
+    pub(crate) remaining: I,
 }
 
-impl<T> Clone for Iter<'_, T> {
+impl<T, I: Clone> Clone for Iter<'_, T, I> {
     fn clone(&self) -> Self {
         Self {
             vector: self.vector.clone(),
@@ -221,7 +221,7 @@ impl<T> Clone for Iter<'_, T> {
     }
 }
 
-impl<T: RVectorElement> Iterator for Iter<'_, T> {
+impl<T: RVectorElement, I: IndexRange> Iterator for Iter<'_, T, I> {
     type Item = Result<T, SexpError>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -245,7 +245,7 @@ impl<T: RVectorElement> Iterator for Iter<'_, T> {
     }
 }
 
-impl<T: RVectorElement> DoubleEndedIterator for Iter<'_, T> {
+impl<T: RVectorElement, I: IndexRange> DoubleEndedIterator for Iter<'_, T, I> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.remaining.next_back().map(|i| self.vector.get(i))
     }
@@ -255,8 +255,11 @@ impl<T: RVectorElement> DoubleEndedIterator for Iter<'_, T> {
     }
 }
 
-impl<T: RVectorElement> ExactSizeIterator for Iter<'_, T> {}
-impl<T: RVectorElement> std::iter::FusedIterator for Iter<'_, T> {}
+impl<T: RVectorElement, I: IndexRange> ExactSizeIterator for Iter<'_, T, I> {}
+impl<T: RVectorElement, I: IndexRange + std::iter::FusedIterator> std::iter::FusedIterator
+    for Iter<'_, T, I>
+{
+}
 
 impl<T: RVectorElement> IntoIterator for RVector<T> {
     type Item = Result<T, SexpError>;

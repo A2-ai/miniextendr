@@ -1765,6 +1765,84 @@ fn uncached_children_outlive_their_list() {
 // region: Shape is independent of storage
 
 #[test]
+fn matrix_selection_skips_positions_before_reading_cells() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let calls = reads.clone();
+        let m = RMatrix::from_fn([7, 7], |[r, c]| i32::try_from(r + 7 * c).unwrap())
+            .unwrap()
+            .try_map(move |v| {
+                calls.set(calls.get() + 1);
+                if v == 16 { Err("bad cell") } else { Ok(v) }
+            });
+        for (axis, start, step) in [(m.row(2).unwrap(), 2, 7), (m.column(2).unwrap(), 14, 1)] {
+            assert_eq!(axis.iter().count(), 7);
+            assert!(axis.iter().nth(usize::MAX).is_none());
+            assert!(axis.iter().nth_back(7).is_none());
+            assert_eq!(reads.get(), 0);
+            assert_eq!(axis.iter().last().unwrap().unwrap(), start + 6 * step);
+            assert_eq!(reads.replace(0), 1);
+            let mut cells = (&axis).into_iter();
+            assert_eq!(cells.nth_back(1).unwrap().unwrap(), start + 5 * step);
+            assert_eq!(cells.nth(3).unwrap().unwrap(), start + 3 * step);
+            assert_eq!(cells.len(), 1);
+            assert_eq!(cells.clone().count(), 1);
+            assert_eq!(reads.get(), 2);
+            assert_eq!(cells.next().unwrap().unwrap(), start + 4 * step);
+            assert!(cells.next_back().is_none());
+            assert_eq!(reads.replace(0), 3);
+            let mut cells = axis.into_iter();
+            let err = cells.nth(2).unwrap().unwrap_err();
+            assert!(err.to_string().contains("bad cell"), "{err}");
+            assert_eq!(cells.next().unwrap().unwrap(), start + 3 * step);
+            assert_eq!(reads.replace(0), 2);
+        }
+        let mut cells = m.row(1).unwrap().iter();
+        assert_eq!(cells.position(|v| v.unwrap() == 15), Some(2));
+        assert_eq!(reads.replace(0), 3);
+        assert_eq!(cells.rposition(|v| v.unwrap() == 36), Some(2));
+        assert_eq!(reads.get(), 2);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(m.as_sexp()).is_null() });
+    });
+}
+
+#[test]
+fn matrix_selection_iteration_covers_empty_and_singleton_axes() {
+    r_test_utils::with_r_thread(|| {
+        for [nr, nc] in [[0, 4], [4, 0], [1, 5], [5, 1], [1, 1], [3, 5], [5, 3]] {
+            let m =
+                RMatrix::from_fn([nr, nc], |[r, c]| i32::try_from(r + nr * c).unwrap()).unwrap();
+            for i in 0..nr {
+                let row = m.row(i).unwrap();
+                assert_eq!(row.iter().len(), nc);
+                let values = row
+                    .into_iter()
+                    .rev()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(
+                    values,
+                    (0..nc)
+                        .rev()
+                        .map(|j| i32::try_from(i + nr * j).unwrap())
+                        .collect::<Vec<_>>()
+                );
+            }
+            for j in 0..nc {
+                let col = m.column(j).unwrap();
+                assert_eq!(col.iter().len(), nr);
+                let mut values = Vec::new();
+                for cell in &col {
+                    values.push(cell.unwrap());
+                }
+                assert_eq!(values, col.try_to_vec().unwrap());
+            }
+        }
+    });
+}
+
+#[test]
 fn newtype_rows_and_columns_share_the_native_reader() {
     #[repr(transparent)]
     #[derive(Debug, Clone, Copy, PartialEq, RNativeType)]
