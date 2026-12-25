@@ -245,8 +245,12 @@ impl Rows {
     pub(crate) fn checked(indices: &[usize], len: usize) -> Result<Self, SexpError> {
         crate::into_r_error::r_length(indices.len()).map_err(|e| e.to_string())?;
         let mut errors = ElementErrors::default();
-        let start = indices.first().copied().unwrap_or(0);
-        let mut run = true;
+        let Some(&first) = indices.first() else {
+            return Ok(Self::Run(0..0));
+        };
+        let mut previous = first;
+        let mut step = 0;
+        let mut regular = true;
         for (i, &row) in indices.iter().enumerate() {
             if row >= len {
                 errors.push(
@@ -254,11 +258,18 @@ impl Rows {
                     format!("row index out of bounds: {row} for length {len}").into(),
                 );
             }
-            run &= row.checked_sub(start) == Some(i);
+            if i == 1 {
+                step = row.abs_diff(first);
+                // Repeated rows need the frame's duplicate-name check.
+                regular = step != 0;
+            } else if i > 1 && regular {
+                regular = row.abs_diff(previous) == step && (row < previous) == (previous < first);
+            }
+            previous = row;
         }
         errors.into_result((), "element")?;
-        Ok(if run {
-            Self::Run(start..start + indices.len())
+        Ok(if regular {
+            Self::regular(first, previous, indices.len())
         } else {
             Self::Indexed(Rc::from(indices))
         })
@@ -268,7 +279,8 @@ impl Rows {
         v: &RVector<T>,
         mut keep: impl FnMut(&T) -> bool,
     ) -> Result<Self, SexpError> {
-        let mut range = 0..0;
+        let mut prefix = 0..0;
+        let mut step = 1;
         let mut indices = Vec::new();
         let mut pages: Box<[Page]> = Box::default();
         let page_count = v.len().div_ceil(512);
@@ -291,25 +303,32 @@ impl Rows {
                 if !keep(&value) {
                     continue;
                 }
-                // Keep a contiguous prefix as a range even when it is very
-                // long. A late gap must not expand it into individual indices.
+                // Keep a regular prefix as two endpoints and a step. Only
+                // expand it once the predicate breaks the progression.
                 if pages.is_empty() {
-                    if range.is_empty() {
-                        range = row..row + 1;
-                        continue;
+                    if indices.is_empty() {
+                        if prefix.is_empty() {
+                            prefix = row..row + 1;
+                            continue;
+                        }
+                        let gap = row - (prefix.end - 1);
+                        if prefix.len() == 1 {
+                            step = gap;
+                        }
+                        if step == gap {
+                            prefix.end = row + 1;
+                            continue;
+                        }
                     }
-                    if range.end == row {
-                        range.end += 1;
-                        continue;
-                    }
-                    if range.len() + indices.len() < cutoff {
+                    let positions = prefix.clone().step_by(step);
+                    if positions.len() + indices.len() < cutoff {
                         indices.push(row);
                         continue;
                     }
                     // The final bitmap, including its rank index, is now
                     // smaller. No predicate replay or source-sized index list.
                     pages = vec![Page::default(); page_count].into_boxed_slice();
-                    for prev in range.clone().chain(std::mem::take(&mut indices)) {
+                    for prev in positions.chain(std::mem::take(&mut indices)) {
                         pages[prev / 512].words[prev / 64 % 8] |= 1 << (prev % 64);
                     }
                 }
@@ -318,11 +337,14 @@ impl Rows {
         }
         errors.into_result((), "element")?;
         if pages.is_empty() {
-            return Ok(if indices.is_empty() {
-                Self::Run(range)
-            } else {
-                Self::Indexed(range.chain(indices).collect())
-            });
+            if indices.is_empty() {
+                return Ok(if step == 1 {
+                    Self::Run(prefix)
+                } else {
+                    Self::regular(prefix.start, prefix.end - 1, prefix.step_by(step).len())
+                });
+            }
+            return Ok(Self::Indexed(prefix.step_by(step).chain(indices).collect()));
         }
         let mut count = 0;
         for page in &mut pages {
@@ -547,31 +569,27 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
                 }
                 continue;
             }
-            if let Rows::Run(range) = &self.rows {
-                let offset = base + range.start + pos;
+            // Give mapped producers the full contiguous destination so one
+            // diagnostic covers the whole request. copy_native bounds reads
+            // from foreign providers. The reversed case uses the same range.
+            let contiguous = match &self.rows {
+                Rows::Run(range) => Some((base + range.start + pos, false)),
+                Rows::Stride {
+                    first,
+                    step: 1,
+                    descending: true,
+                    ..
+                } => Some((base + first + 1 - pos - out.len(), true)),
+                _ => None,
+            };
+            if let Some((offset, reverse)) = contiguous {
                 if out.len() == 1 {
                     out[0] = source.one(offset);
                 } else {
-                    for (i, block) in out.chunks_mut(BLOCK).enumerate() {
-                        source.read_block::<T>(offset + i * BLOCK, block);
+                    source.read_region::<T>(offset, out);
+                    if reverse {
+                        out.reverse();
                     }
-                }
-                continue;
-            }
-            if let Rows::Stride {
-                first,
-                step: 1,
-                descending: true,
-                ..
-            } = &self.rows
-            {
-                // A reversed contiguous region needs one read per block, not
-                // one call into R per element. No skipped slots are evaluated.
-                let mut end = base + first + 1 - pos;
-                for block in out.chunks_mut(BLOCK) {
-                    end -= block.len();
-                    source.read_block::<T>(end, block);
-                    block.reverse();
                 }
                 continue;
             }
@@ -595,7 +613,7 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
                     } else if n == 1 {
                         chunk[0] = source.one(base + row);
                     } else {
-                        source.read_block::<T>(base + row, chunk);
+                        source.read_region::<T>(base + row, chunk);
                     }
                     offset += n;
                 }

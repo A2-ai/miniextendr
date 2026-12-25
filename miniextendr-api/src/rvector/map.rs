@@ -178,8 +178,8 @@ impl<T: MapInput> RVector<T> {
                 let mut rhs = [V::Raw::R_NA; BLOCK];
                 for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
                     let offset = start + chunk * BLOCK;
-                    x.read_block::<T>(offset, &mut lhs[..out.len()]);
-                    y.read_block::<V>(offset, &mut rhs[..out.len()]);
+                    x.read_region::<T>(offset, &mut lhs[..out.len()]);
+                    y.read_region::<V>(offset, &mut rhs[..out.len()]);
                     for (i, slot) in out.iter_mut().enumerate() {
                         pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
                     }
@@ -279,7 +279,7 @@ pub trait Input: Copy {
 
     /// # Safety
     /// The source is rooted, checked for Self and the range was admitted.
-    /// The private destination holds at most BLOCK elements.
+    /// The destination is private. Bound temporary storage, not its length.
     unsafe fn fill(source: SEXP, start: usize, dst: &mut [Self::Raw]) -> Result<(), SexpError> {
         unsafe { copy_range(source, start, dst.as_mut_ptr(), dst.len()) }
     }
@@ -360,7 +360,7 @@ impl Source {
         .unwrap_or(false)
     }
 
-    pub(super) fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
+    pub(super) fn read_region<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
         if !self.with_fill(|input, fill| fill.read(input, start, dst)) {
             // SAFETY: the owner roots and types the source. Read only the
             // requested range and never borrow R storage across user code.
@@ -401,7 +401,7 @@ impl Source {
                     unsafe { T::fill(self.0, start + offset, input) }
                         .unwrap_or_else(|e| panic!("{e}"));
                 } else {
-                    self.read_block::<T>(start + offset, input);
+                    self.read_region::<T>(start + offset, input);
                 }
                 for (i, (&value, slot)) in input.iter().zip(out).enumerate() {
                     visit(start + offset + i, T::decode(value), slot);

@@ -386,7 +386,9 @@ fn above(df: &DataFrame, cutoff: f64) -> Result<DataFrame, SexpError> {
 Both row operations fix the output order and length up front. Nonempty
 columns are ALTREP views, not detached copies. Each keeps its source column
 alive, which for a projected field can retain the underlying Rust rows.
-A contiguous selection stores a range. A filter stores sparse matches as
+A selection of equally spaced distinct rows stores a range or stride, even
+when supplied as indices or discovered by a filter. For irregular matches
+a filter stores sparse rows as
 positions and switches to a bitmap when the positions would take more space
 than the bits and their lookup table. A cumulative count per 512 input rows
 lets a read seek to the requested output position without rescanning the key.
