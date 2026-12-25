@@ -183,7 +183,7 @@ impl<T: MapOutput> Provider for T {
             if let [slot] = dst {
                 match decode(source.get(start)) {
                     Ok(value) => *slot = T::encode(value),
-                    Err(e) => report(start, e.to_string().into()),
+                    Err(e) => report.push(start, e.to_string().into()),
                 }
                 return;
             }
@@ -198,7 +198,7 @@ impl<T: MapOutput> Provider for T {
                 });
                 match decode(value) {
                     Ok(value) => *slot = T::encode(value),
-                    Err(e) => report(start + offset, e.to_string().into()),
+                    Err(e) => report.push(start + offset, e.to_string().into()),
                 }
             }
             assert!(
@@ -246,17 +246,15 @@ impl<T: MapOutput> Provider for T {
             reading.set(false);
             if let Some(failures) = &failures {
                 for (&index, msg) in failures.borrow().range(start..start + dst.len()) {
-                    report(index, msg.clone().into());
+                    report.push(index, msg.clone().into());
                 }
             }
             if let Err(n) = result {
-                report(
-                    n,
-                    format!(
-                        "ALTREP iterator ended before element {} of its declared length {len}",
-                        n + 1
-                    )
-                    .into(),
+                // Several slots may be missing, even before this request.
+                // Never let a consumer decode an unwritten suffix.
+                panic!(
+                    "ALTREP iterator ended before element {} of its declared length {len}",
+                    n + 1
                 );
             }
         };
